@@ -2602,7 +2602,21 @@ it("reads custom parts' connectors at import in tier order, each stud from the s
   });
   const [studBrick, ownStuds, mixedStuds, nonCaBrick, axlePart] = drawnCustomParts(result);
   const axle = connectorsOf(result, axlePart);
-  expect(Array.from(axle.sectionCode)).toContain(COMPILER_WIRE.section.axle);
+  expect(
+    Array.from({ length: axle.count }, (_, face) => face)
+      .filter((face) => axle.source[face] === CONNECTOR_SOURCE.inferred)
+      .map((face) => {
+        const start = axle.sectionStart[face] ?? 0;
+        const end = start + (axle.sectionCount[face] ?? 0);
+        return Array.from(axle.sectionCode.slice(start, end));
+      }),
+  ).toEqual(
+    Array.from({ length: 2 }, () => [
+      COMPILER_WIRE.section.round,
+      COMPILER_WIRE.section.axle,
+      COMPILER_WIRE.section.round,
+    ]),
+  );
   const shadow = connectorsOf(result, studBrick);
   const nonCa = connectorsOf(result, nonCaBrick);
   const inferred = connectorsOf(result, ownStuds);
