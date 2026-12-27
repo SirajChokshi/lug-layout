@@ -885,6 +885,19 @@ describe("KernelSearchWorld", () => {
     expect(extraSlices.reduce((sum, extra) => sum + extra, 0)).toBeGreaterThan(0);
   });
 
+  it("leaves a lifted model's track end out of every search made while it's lifted, not only the first", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    const beside: LatticePose = { x: TRACK_STUDS * STUD_LDU, z: 0, yPlates: 0, rot: 0 };
+    const report = new MateReport();
+    const joins = () => {
+      f.search.evaluate(next.connectors, beside, report);
+      return report.count;
+    };
+    const joinsLifted = () => f.search.withdrawn(new Set([LAID]), joins);
+    expect([joinsLifted(), joinsLifted(), joins(), joinsLifted()]).toEqual([0, 0, 1, 0]);
+  });
+
   it("takes a removed model's track end out with it when its connections were just weighed as if moved", () => {
     const f = fixture();
     const next = laidTrackAndNext(f);
