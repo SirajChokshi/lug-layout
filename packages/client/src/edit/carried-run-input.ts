@@ -44,14 +44,8 @@ export function carriedRunInput(
     }
     if (kept === 0) continue;
     const { lowX, lowZ, highX, highZ } = run.originStuds;
-    encoded.push(
-      lowX * STUD_LDU,
-      lowZ * STUD_LDU,
-      highX * STUD_LDU,
-      highZ * STUD_LDU,
-      kept,
-      ...pieces,
-    );
+    encoded.push(lowX * STUD_LDU, lowZ * STUD_LDU, highX * STUD_LDU, highZ * STUD_LDU, kept);
+    for (const value of pieces) encoded.push(value);
     count++;
   }
   if (count === 0) return null;

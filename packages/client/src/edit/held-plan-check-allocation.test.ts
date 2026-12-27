@@ -1,7 +1,7 @@
 import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
-import type { PlanRegionContext } from "@brr/domain";
+import { coverageKernelOf, type PlanRegionContext } from "@brr/domain";
 import { SCENE_BACKEND, type BackendInfo, type ISceneBackend } from "@brr/render";
 import { Container } from "inversify";
 import { STUD_LDU } from "@brr/math";
@@ -23,6 +23,11 @@ import { layoutConfig } from "../layout/layout-module.test-support.ts";
 const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const WINDOW_MOVES = 10_000;
+const OWN_TRACK_WINDOW_MOVES = 1_000;
+const JOINT_ON_THE_SEAM = 0;
+const ACROSS_THE_SEAM = 40;
+const END_ON_THE_EDGE = 960;
+const OVER_THE_EDGE = 1000;
 const WARM_WINDOWS = 20;
 const WINDOWS = 5;
 const MAX_WINDOWS = 60;
@@ -62,6 +67,45 @@ const MY_SIDING = [
   "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
   "",
 ].join("\n");
+const MY_OWN_STRAIGHTS = [
+  "0 FILE my-own-straights.mpd",
+  "0 my-own-straights.mpd, two of a user's own 9V straights, end to end",
+  "0 Name: my-own-straights.mpd",
+  "0 Author: lug-layout tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+  "0 FILE my-straight.dat",
+  "0 my-straight.dat, the user's own part",
+  "0 Name: my-straight.dat",
+  "0 Author: lug-layout tests",
+  "0 !LDRAW_ORG Unofficial_Part",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat",
+  "1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+  "1 494 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+  "",
+].join("\n");
+const STRAIGHTS_IN_A_YARD = 12;
+const EVERY_STRAIGHT = Array.from(
+  { length: STRAIGHTS_IN_A_YARD },
+  (_, k) => k - (STRAIGHTS_IN_A_YARD - 1) / 2,
+);
+function straightsFile(name: string, at: (k: number) => readonly [number, number]): string {
+  return [
+    `0 ${name}, a user's own model of official 9V straights`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout tests",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    ...EVERY_STRAIGHT.map((k) => {
+      const [x, z] = at(k);
+      return `1 16 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`;
+    }),
+    "",
+  ].join("\n");
+}
+const MY_LONG_LINE = straightsFile("my-long-line.ldr", (k) => [320 * k, 0]);
+const MY_YARD = straightsFile("my-yard.ldr", (k) => [0, 160 * k]);
 const STARTED: BackendInfo = {
   requestedApi: "webgl2",
   activeApi: "webgl2",
@@ -138,6 +182,9 @@ async function started(): Promise<Started> {
   for (const [name, text] of [
     ["my-cottage.ldr", MY_COTTAGE],
     ["my-siding.ldr", MY_SIDING],
+    ["my-own-straights.mpd", MY_OWN_STRAIGHTS],
+    ["my-long-line.ldr", MY_LONG_LINE],
+    ["my-yard.ldr", MY_YARD],
     ["my-two-feet.ldr", MY_TWO_FEET],
     ["my-narrow-foot.ldr", MY_NARROW_FOOT],
   ] as const) {
@@ -226,6 +273,98 @@ it("checks a user's own cottage held across a table's edge and in its middle, mo
     withThePlan: { middle: ALLOCATES_NOTHING, edge: ALLOCATES_NOTHING },
     overTheEdge: [{ kind: "overhang", mm: 8 }],
     inTheMiddle: [],
+  });
+}, 240_000);
+
+it("checks a model of a user's own straights held on and 2 studs across a table seam, and on and 2 studs over a table's edge, move after move, allocating nothing in any window, and says the same of it moved with a cottage, with inlining off", async () => {
+  const { check, plans, models } = await started();
+  const straights = model(models, "my-own-straights.mpd");
+  const group = [{ placeable: straights }, { placeable: model(models, "my-cottage.ldr") }];
+  plans.drawTable({ minX: -1280, minZ: -640, maxX: 0, maxZ: 640 });
+  plans.drawTable({ minX: 0, minZ: -640, maxX: 1280, maxZ: 640 });
+  const regions = plans.tableRegions();
+  const alone = (x: number) => check.hintsFor(straights, x, 0, 0, 0, regions);
+  const both = (x: number) => ({
+    alone: alone(x),
+    together: check.hintsForGroup(group, [heldAt(x), heldAt(640)], regions),
+  });
+  const windowsBetween = (from: number, to: number) => {
+    let move = 0;
+    return allocationWindows(() => void alone((move++ & 1) === 0 ? from : to), {
+      windowCalls: OWN_TRACK_WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
+      windows: WINDOWS,
+    });
+  };
+
+  expect({
+    windowsAtTheSeam: windowsBetween(JOINT_ON_THE_SEAM, ACROSS_THE_SEAM),
+    windowsAtTheEdge: windowsBetween(END_ON_THE_EDGE, OVER_THE_EDGE),
+    jointOnTheSeam: both(JOINT_ON_THE_SEAM),
+    acrossTheSeam: both(ACROSS_THE_SEAM),
+    endOnTheEdge: both(END_ON_THE_EDGE),
+    overTheEdge: both(OVER_THE_EDGE),
+  }).toEqual({
+    windowsAtTheSeam: ALLOCATES_NOTHING,
+    windowsAtTheEdge: ALLOCATES_NOTHING,
+    jointOnTheSeam: { alone: [], together: [] },
+    acrossTheSeam: { alone: [{ kind: "seam" }], together: [{ kind: "seam" }] },
+    endOnTheEdge: { alone: [], together: [] },
+    overTheEdge: { alone: [{ kind: "trackOverhang" }], together: [{ kind: "trackOverhang" }] },
+  });
+}, 240_000);
+
+function heldAt(x: number) {
+  return { x, z: 0, yPlates: 0, rot: 0 };
+}
+
+it("says a model of a user's own straights would overhang the tables or stand off them, held alone and moved with a cottage", async () => {
+  const { check, plans, models } = await started();
+  const straights = model(models, "my-own-straights.mpd");
+  const group = [{ placeable: straights }, { placeable: model(models, "my-cottage.ldr") }];
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  const regions = plans.tableRegions();
+  const hintsAt = (x: number) => ({
+    alone: check.hintsFor(straights, x, 0, 0, 0, regions),
+    together: check.hintsForGroup(group, [heldAt(x), heldAt(0)], regions),
+  });
+
+  expect({
+    joinedToTheEdge: hintsAt(320),
+    overTheEdge: hintsAt(480),
+    offTheTable: hintsAt(1120),
+  }).toEqual({
+    joinedToTheEdge: { alone: [], together: [] },
+    overTheEdge: { alone: [{ kind: "trackOverhang" }], together: [{ kind: "trackOverhang" }] },
+    offTheTable: { alone: [{ kind: "offTables" }], together: [{ kind: "offTables" }] },
+  });
+}, 240_000);
+
+it("asks the layout engine at most three questions per move about a model of twelve straights held over a table's edge", async () => {
+  const { check, plans, models } = await started();
+  const { planId } = plans.drawTable({ minX: -640, minZ: -1280, maxX: 640, maxZ: 1280 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  const regions = plans.tableRegions();
+  const engine = regions[0] && coverageKernelOf(regions[0].coverage).remote;
+  if (!engine) throw new Error("the plan has no layout engine");
+  const asked = [vi.spyOn(engine, "trackPlan"), vi.spyOn(engine, "cover")];
+  const held = (name: string, x: number) => {
+    for (const spy of asked) spy.mockClear();
+    const hints = check.hintsFor(model(models, name), x, 0, 0, 0, regions);
+    return { hints, questions: asked.reduce((count, spy) => count + spy.mock.calls.length, 0) };
+  };
+
+  expect({
+    lineOverBothEdges: held("my-long-line.ldr", 0),
+    yardOverOneEdge: held("my-yard.ldr", 520),
+    yardOffTheTable: held("my-yard.ldr", 840),
+    yardOnTheTable: held("my-yard.ldr", 0),
+  }).toEqual({
+    lineOverBothEdges: { hints: [{ kind: "trackOverhang" }], questions: 1 },
+    yardOverOneEdge: { hints: [{ kind: "trackOverhang" }], questions: 3 },
+    yardOffTheTable: { hints: [{ kind: "offTables" }], questions: 1 },
+    yardOnTheTable: { hints: [], questions: 1 },
   });
 }, 240_000);
 

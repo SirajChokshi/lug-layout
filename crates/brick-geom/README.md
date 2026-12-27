@@ -1,9 +1,10 @@
 # brick-geom
 
-The brick engine's plane geometry, built on `brick-math`: bearings and arcs around a circle, exact homogeneous points, and clipping triangles to boxes. It reads no files and knows no parts. The architecture is in the Project doc `docs/rust-engine-architecture.md`, section 6.
+The brick engine's plane geometry, built on `brick-math`: bearings and arcs around a circle, exact homogeneous points, the outline of overlapping faces, and clipping triangles to boxes. It reads no files and knows no parts. The architecture is in the Project doc `docs/rust-engine-architecture.md`, section 6.
 
 - **Circles.** A `Bearing` is a direction from a circle's centre. It's a `Turn` when the direction identifies to one of 48 equal turns within the 0.0005 LDU identification limit (`brick_math::identify`), and the exact `Direction` otherwise. `span` gives the `ArcSpan` from the first to the last of the bearings an arc passes through, `contains` asks whether an arc holds a bearing, and `covers_circle` whether arcs close the whole circle. `Approximate` and `approximate_span` do the same for float directions with a stated uncertainty.
 - **Homogeneous points.** `Homogeneous` keeps an exact point with a weight, so `relative` gives its direction from a centre without dividing. `clip_between`, `touches_origin` and `ray_crosses` answer, in exact arithmetic, what a polygon of such directions does around the origin.
+- **Outlines.** `outline` gives the plan outline of any set of faces: the rings around what they cover together, holes running the other way. It finds every crossing exactly and rounds only the corners it returns. `None` means a corner lies outside its range of 2^40 units, or the faces cross each other too often to work through.
 - **Clipping.** `clip_to_box` clips a triangle to an axis-aligned box, keeping at most `MAX_CLIPPED_VERTICES` vertices, and `polygon_area` measures what's left.
 
 ```rust

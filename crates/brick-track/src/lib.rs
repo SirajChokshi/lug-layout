@@ -22,6 +22,8 @@ pub mod model_ends;
 #[cfg(feature = "layout")]
 pub mod network;
 pub mod outer_loop;
+#[cfg(feature = "joints")]
+mod piece_outline;
 #[cfg(feature = "facts")]
 pub mod pier_course;
 pub mod plan_room;

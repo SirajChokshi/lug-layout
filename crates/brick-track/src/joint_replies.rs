@@ -13,6 +13,7 @@ use brick_math::zeta16::{
 use num_bigint::BigInt;
 use serde_json::{json, Value};
 
+use crate::piece_outline::outline_pieces;
 use crate::rail_joints::{
     loose_rail_of, rail_curve_of, rail_straight_of, RailBands, RailCurve, RailProfile,
 };
@@ -1492,6 +1493,7 @@ impl<L: Library> JointReader<'_, L> {
             };
             row["system"] = system;
         }
+        outline_pieces(&mut self.trees, rows);
         reply
     }
 }

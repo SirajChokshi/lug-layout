@@ -3,6 +3,7 @@ import {
   attachCoverage,
   CoverageEngineMissing,
   coverageKernelOf,
+  coverHoldsBox,
   type CoverageRemote,
   type RequiredTrackPlan,
 } from "./kernel-cover.ts";
@@ -16,12 +17,15 @@ import {
   PLAN_ASK_PLACE,
   PLAN_ASK_REACH,
   PLAN_ASK_CURVE_SEAM,
+  PLAN_MEETS_TABLE,
   PLAN_TRACK_CROSSES_PLAN_EDGE,
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
   PLAN_TRACK_CROSSES_SEAM,
   PLAN_TRACK_MEETS_OR_OFF,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OVERHANGS,
   type KernelPlanOutline,
   type KernelPlanRegion,
   writeNetworkPose,
@@ -207,6 +211,108 @@ export function carriedTrackCrossesSeam(
     if ((found & PLAN_TRACK_CROSSES_SEAM) !== 0) return true;
   }
   return false;
+}
+
+const movedTables = new WeakMap<Float64Array, { surfaceEdges: Float64Array; reachLdu: number }>();
+
+function tablesMovedBack({ surfaceEdges, reachLdu }: PlanCoverage, x: number, z: number) {
+  let moved = movedTables.get(surfaceEdges);
+  if (moved === undefined) {
+    moved = { surfaceEdges: Float64Array.from(surfaceEdges), reachLdu };
+    movedTables.set(surfaceEdges, moved);
+  }
+  moved.reachLdu = reachLdu;
+  for (let at = 0; at < surfaceEdges.length; at += 2) {
+    moved.surfaceEdges[at] = (surfaceEdges[at] ?? Number.NaN) - x;
+    moved.surfaceEdges[at + 1] = (surfaceEdges[at + 1] ?? Number.NaN) - z;
+  }
+  return moved;
+}
+
+function boundsOnTables(outline: TrackOutline, { surfaceEdges, reachLdu }: PlanCoverage): number {
+  let found = PLAN_TRACK_OFF_TABLES;
+  for (let table = 0; table < surfaceEdges.length; table += 4) {
+    const minX = surfaceEdges[table] ?? Number.NaN;
+    const minZ = surfaceEdges[table + 1] ?? Number.NaN;
+    const maxX = surfaceEdges[table + 2] ?? Number.NaN;
+    const maxZ = surfaceEdges[table + 3] ?? Number.NaN;
+    if (
+      minX <= outline.minX &&
+      minZ <= outline.minZ &&
+      outline.maxX <= maxX &&
+      outline.maxZ <= maxZ
+    ) {
+      return PLAN_MEETS_TABLE;
+    }
+    if (
+      minX - reachLdu <= outline.maxX &&
+      minZ - reachLdu <= outline.maxZ &&
+      outline.minX <= maxX + reachLdu &&
+      outline.minZ <= maxZ + reachLdu
+    ) {
+      found = 0;
+    }
+  }
+  return found;
+}
+
+const PAST_THE_TABLES = PLAN_TRACK_OFF_TABLES | PLAN_TRACK_OVERHANGS;
+const TABLE_FINDINGS = PAST_THE_TABLES | PLAN_MEETS_TABLE;
+
+function partlyOff(found: number): boolean {
+  return (found & PAST_THE_TABLES) !== 0 && (found & PLAN_MEETS_TABLE) !== 0;
+}
+
+function boxInRoom(box: Float64Array, room: KernelPlanRegion["room"]): boolean {
+  return (
+    room.minX < (box[3] ?? Number.NaN) &&
+    (box[0] ?? Number.NaN) < room.maxX &&
+    room.minZ < (box[5] ?? Number.NaN) &&
+    (box[2] ?? Number.NaN) < room.maxZ
+  );
+}
+
+interface TabledRoom {
+  readonly room: KernelPlanRegion["room"];
+  readonly coverage: PlanCoverage & { readonly surfacesFinite: boolean };
+}
+
+export function carriedTrackOffTables(
+  trackAtOrigin: ReadonlyArray<TrackOutline>,
+  { room, coverage }: TabledRoom,
+  box: Float64Array,
+  x: number,
+  z: number,
+): number {
+  if (coverage.surfaceEdges.length === 0 || !coverage.surfacesFinite || !boxInRoom(box, room)) {
+    return 0;
+  }
+  const tables = tablesMovedBack(coverage, x, z);
+  let found = 0;
+  let unsettled = false;
+  for (let k = 0; k < trackAtOrigin.length && !partlyOff(found); k++) {
+    const outline = trackAtOrigin[k];
+    if (outline === undefined) continue;
+    const seen = boundsOnTables(outline, tables);
+    if (seen === 0) unsettled = true;
+    found |= seen;
+  }
+  if (unsettled && !partlyOff(found)) {
+    if ((found & PAST_THE_TABLES) === 0 && coverHoldsBox(coverage, box, coverage.reachLdu)) {
+      return 0;
+    }
+    const engine = trackPlanEngine(coverage);
+    for (let k = 0; k < trackAtOrigin.length && !partlyOff(found); k++) {
+      const outline = trackAtOrigin[k];
+      if (outline === undefined || boundsOnTables(outline, tables) !== 0) continue;
+      const asked = regionOf(tables, EMPTY, null);
+      found |= (runOutline(engine, outline, asked, PLAN_ASK_FINDINGS)[0] ?? 0) & TABLE_FINDINGS;
+    }
+  }
+  if ((found & PAST_THE_TABLES) === 0) return 0;
+  if ((found & PLAN_MEETS_TABLE) !== 0) return PLAN_TRACK_OVERHANGS;
+  const answersToCome = unsettled && coverageKernelOf(coverage).remote?.unsettled === true;
+  return answersToCome ? PLAN_TRACK_OVERHANGS : PLAN_TRACK_OFF_TABLES;
 }
 
 export function outlineSeamFindings(

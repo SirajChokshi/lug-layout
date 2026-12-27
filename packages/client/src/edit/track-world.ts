@@ -31,8 +31,8 @@ import {
   type ISceneBackend,
   type WorldBox,
 } from "@brr/render";
-import type { BundleIndex, PieceKind, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
-import type { ImportedTrack } from "@brr/import";
+import type { BundleIndex, PieceKind, TrackCatalog } from "@brr/schema/bundle";
+import type { DerivedTrackPiece, ImportedTrack } from "@brr/import";
 import type { Issue } from "@brr/schema/decode";
 import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -438,12 +438,12 @@ export class TrackWorld implements ITrackWorld {
   private readonly modelTracks = new Map<string, Map<ImportedTrackContent, ModelTrackEnds>>();
   private readonly stagedTracks = new Map<string, ModelTrackInputs>();
   private kindIndex: TrackKindIndex | null = null;
-  private derived: ReadonlyArray<TrackPiece> = [];
+  private derived: ReadonlyArray<DerivedTrackPiece> = [];
   private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
   private derivedCatalog: TrackCatalog | null = null;
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
-  private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
+  private readonly exactTrackParts = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly runInputs = new WeakMap<
     ModelTrackEnds,
     Map<string, ReturnType<typeof carriedRunInput>>
@@ -1037,7 +1037,7 @@ export class TrackWorld implements ITrackWorld {
     return turns.at(rot);
   }
 
-  private adoptDerived(pieces: ReadonlyArray<TrackPiece>): void {
+  private adoptDerived(pieces: ReadonlyArray<DerivedTrackPiece>): void {
     const parts = this.catalog.parts();
     const fresh = pieces
       .filter((piece) => !this.derived.some((known) => known.part === piece.part))
@@ -1077,16 +1077,16 @@ export class TrackWorld implements ITrackWorld {
 
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
     const carried = this.modelTrack(placeable);
-    if (!this.track || !carried || carried.pieces.length + carried.runs.length === 0) return null;
-    const known = this.exactTrackParts.get(placeable.id);
+    const drawing = this.track;
+    if (!drawing || !carried || carried.pieces.length + carried.runs.length === 0) return null;
+    const known = this.exactTrackParts.get(carried);
     if (known) return known;
-    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const instances = new Set<number>();
     for (const piece of [...carried.pieces, ...carried.runs.flatMap((run) => run.pieces)]) {
-      if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
+      if (drawing.hasOutline(piece.catalogIndex)) instances.add(piece.instance);
     }
     if (instances.size === 0) return null;
-    this.exactTrackParts.set(placeable.id, instances);
+    this.exactTrackParts.set(carried, instances);
     return instances;
   }
 
@@ -1097,9 +1097,8 @@ export class TrackWorld implements ITrackWorld {
     if (instances === null || !drawing || !carried) return null;
     const frame = latticeFrame(at.x, at.z, at.rot);
     if (!frame) return null;
-    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
-    const outlined = heldPieces(carried, frame, 0).filter(
-      (piece) => piece.catalogIndex < catalogSize,
+    const outlined = heldPieces(carried, frame, 0).filter((piece) =>
+      drawing.hasOutline(piece.catalogIndex),
     );
     let runs: ReturnType<typeof carriedRunInput> | undefined = null;
     if (carried.runs.length > 0) {
@@ -1116,9 +1115,7 @@ export class TrackWorld implements ITrackWorld {
       }
       if (runs === undefined) {
         runs = attachRunJudge(
-          carriedRunInput(frame, carried.runs, (catalogIndex) =>
-            catalogIndex < catalogSize ? drawing.runPieceSource(catalogIndex) : null,
-          ),
+          carriedRunInput(frame, carried.runs, (piece) => drawing.runPieceSource(piece)),
         );
         known.set(key, runs);
       }
@@ -1141,10 +1138,9 @@ export class TrackWorld implements ITrackWorld {
     const frame = latticeFrame(at.x, at.z, at.rot);
     if (!frame) return null;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    if (carried.pieces.some((piece) => piece.catalogIndex >= catalogSize)) return null;
     const source = this.carriedPlan;
-    source.pieces = heldPieces(carried, frame, 0).filter(
-      (piece) => piece.catalogIndex < catalogSize,
-    );
+    source.pieces = heldPieces(carried, frame, 0);
     return drawing.carriedRoom(source.pieces.length, source, regions);
   }
 

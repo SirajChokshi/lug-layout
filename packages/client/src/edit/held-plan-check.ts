@@ -1,6 +1,7 @@
 import { runJudge } from "./run-frame-judge.ts";
 import {
   addRunIssues,
+  carriedTrackOffTables,
   coverageKernelOf,
   runScene,
   BOX_STRIDE,
@@ -84,10 +85,9 @@ class HintTally {
     for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
 
-  add(issue: PlanIssue, withTrack: boolean): void {
+  add(issue: PlanIssue): void {
     switch (issue.rule) {
       case "trackOffTable":
-        if (!withTrack) break;
         if (issue.entirelyOffTables) this.offTables = true;
         else this.trackOverhang = true;
         break;
@@ -315,7 +315,7 @@ export class HeldPlanCheck {
     const { issues, tally } = this;
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
-      if (issue !== undefined) tally.add(issue, this.bodyRuns === true);
+      if (issue !== undefined) tally.add(issue);
     }
   }
 
@@ -344,9 +344,14 @@ export class HeldPlanCheck {
     for (let i = 0; i < regions.length; i++) {
       const region = regions[i];
       if (region === undefined) continue;
-      const decided =
-        !runBound && heldPlanFacts(region, this.box, shape, body, track, x, z, this.scratch, facts);
-      if (!decided) this.measureExactly(placeable, region);
+      if (
+        runBound ||
+        !heldPlanFacts(region, this.box, shape, body, track, x, z, this.scratch, facts)
+      ) {
+        this.measureExactly(placeable, region);
+      } else if (track !== null && !facts.offTables && facts.overhangShownMm === 0) {
+        this.tally.addLaid(carriedTrackOffTables(track, region, this.box, x, z));
+      }
     }
     this.tally.addFacts(facts);
   }

@@ -19,6 +19,7 @@ const BOX_FLOATS = 6;
 const RECT_FLOATS = 4;
 const ROOM_FLOATS = 8;
 
+const HELD_KEPT = 0;
 export const HELD_UNSETTLED = 1;
 export const HELD_OFF = 2;
 export const HELD_OVER = 3;
@@ -367,6 +368,16 @@ export function coverFitsExactly(set: CoverSet, by: number): boolean | undefined
 
 export function coverHeld(set: CoverSet, count: number, by: number, footing: boolean): number {
   return call(set, footing ? HELD_FOOTING : HELD, count, by, false);
+}
+
+export function coverHoldsBox(set: CoverSet, box: Float64Array, by: number): boolean {
+  const at = stageSubjects(set, 1);
+  const floats = coverFloats(set);
+  floats[at] = box[0] ?? Number.NaN;
+  floats[at + 1] = box[2] ?? Number.NaN;
+  floats[at + 2] = box[3] ?? Number.NaN;
+  floats[at + 3] = box[5] ?? Number.NaN;
+  return coverHeld(set, 1, by, false) === HELD_KEPT;
 }
 
 export function coverBoxes(set: CoverSet, boxes: Float64Array, count: number, by: number): void {

@@ -7,7 +7,7 @@ import { chosen } from "../edit/editor-choice.test-support.ts";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
-import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
+import { LAYOUT_LINK, LAYOUT_MODULE, PLAN_SERVICE } from "../tokens.ts";
 import {
   editorOn,
   holdingYard,
@@ -548,6 +548,65 @@ async function heldInAssistBeside(
   const placement = await settledHover(wires, editor);
   return { placed: editor.snapshot().placements, placement };
 }
+
+function fileSection(name: string, ...body: ReadonlyArray<string>): ReadonlyArray<string> {
+  return [
+    `0 FILE ${name}`,
+    `0 ${name}, by a user`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout test",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    ...body,
+    "0 NOFILE",
+  ];
+}
+
+it("warns that a user's own two straights would stand across a table seam or overhang the tables while the pointer rests there, and of nothing else while the layout worker answers", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend, container } = await editorOn(wires);
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 2560 });
+  await settle(wires);
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 2560 });
+  await settle(wires);
+  const file = [
+    ...fileSection(
+      "my-pair.mpd",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+    ),
+    ...fileSection(
+      "my-straight.dat",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat",
+      "1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+      "1 494 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+    ),
+    "",
+  ].join("\n");
+  const item = await importedOn(wires, editor, "my-pair.mpd", new TextEncoder().encode(file));
+  await pumped(wires, chosen(editor, item));
+  const plansAt = async (x: number) => {
+    const kinds = new Set<string>();
+    const watch = () => editor.snapshot().hover?.plan.forEach(({ kind }) => kinds.add(kind));
+    backend.aim(x, 1280);
+    editor.pointerMove(0, 0);
+    const unwatch = editor.subscribe(watch);
+    await settledHover(wires, editor);
+    await settle(wires);
+    unwatch();
+    return { settled: editor.snapshot().hover?.plan, seen: [...kinds] };
+  };
+
+  expect({
+    seamOnTheJoint: await plansAt(1280),
+    oneStraightOffTheTables: await plansAt(2600),
+    seamUnderAStraight: await plansAt(1120),
+  }).toEqual({
+    seamOnTheJoint: { settled: [], seen: [] },
+    oneStraightOffTheTables: { settled: [{ kind: "trackOverhang" }], seen: ["trackOverhang"] },
+    seamUnderAStraight: { settled: [{ kind: "seam" }], seen: ["seam"] },
+  });
+}, 120_000);
 
 it("snaps a held generated MILS partner onto its pinned module's seam mate through the layout worker, as the search on the main thread does", async () => {
   const wires: Wire[] = [];

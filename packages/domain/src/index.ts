@@ -930,6 +930,7 @@ export {
   type KernelEndRail,
 } from "./layout-kernel.ts";
 export {
+  carriedTrackOffTables,
   movedTrackMarks,
   outlinePlanFindings,
   outlineSeamFindings,
