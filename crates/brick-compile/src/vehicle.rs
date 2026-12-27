@@ -30,13 +30,13 @@ use brick_math::vec3::{
     rotate, scale, sub,
 };
 use brick_solid::coaxial::{
-    across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, BandStep,
-    Piece, RadicalSum, RollingSurface, Spindle,
+    across, assembled_pieces, clusters, joined_assemblies, keyed_bands, map_line, spindle,
+    Assembly, BandStep, Piece, RadicalSum, RollingSurface, Spindle,
 };
 use brick_solid::pose::{
-    clip_slab, component, corners, enclosing, guide_frame, heading_bounds, identified_pose,
-    inverse, lies_within, plan_axes, plan_overlap_area, shared_box, stands_over, triangle_bounds,
-    volume, world_bounds, PlanFrame,
+    absorb, clip_slab, component, corners, enclosing, guide_frame, heading_bounds, identified_pose,
+    inverse, lies_within, plan_axes, plan_overlap_area, shared_box, spread, stands_over,
+    triangle_bounds, volume, world_bounds, PlanFrame,
 };
 
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -2086,7 +2086,7 @@ fn running<L: Library>(
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
     }
-    let assemblies = assemble(geometry, instances, &mut lines)?;
+    let assemblies = assemble(geometry, instances, faces, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Running {
             bounds,
@@ -2206,6 +2206,7 @@ fn running<L: Library>(
 fn assemble<L: Library>(
     geometry: &mut Geometry<L>,
     instances: &[ModelInstance],
+    faces: &[&[PartFace]],
     lines: &mut [Vec<AxleLine>],
 ) -> Result<Vec<Option<Assembly>>, VehicleError> {
     let mut held: Vec<(Spindle, Rc<Vec<RollingSurface>>)> = Vec::new();
@@ -2217,11 +2218,18 @@ fn assemble<L: Library>(
             Err(VehicleError::NoStudRing) => break,
             read => read?,
         };
-        if let Some(found) = spindle(i, &surfaces) {
-            if horizontal(&placed.matrix, found.axis) {
-                held.push((found, surfaces));
-            }
-        }
+        let turning = spindle(i, &surfaces)
+            .map(|found| (found, surfaces))
+            .or_else(|| {
+                let bands: Vec<RollingSurface> = faces
+                    .get(i)?
+                    .iter()
+                    .filter(|face| face.gender == Gender::Male)
+                    .flat_map(|face| keyed_bands(face.origin, face.direction, &face.sections))
+                    .collect();
+                Some((spindle(i, &bands)?, Rc::new(bands)))
+            });
+        held.extend(turning.filter(|(found, _)| horizontal(&placed.matrix, found.axis)));
     }
     let spindles: Vec<(Spindle, &[RollingSurface])> = held
         .iter()
@@ -2233,6 +2241,12 @@ fn assemble<L: Library>(
         let [line] = axle_lines(&cluster.bands, geometry.gear.rails)[..] else {
             continue;
         };
+        if wheelsets(&cluster.bands)
+            .iter()
+            .any(|profile| profile.grooved(&cluster.bands))
+        {
+            continue;
+        }
         let assembly = Assembly {
             members: cluster.members,
             owner: cluster.frame,
@@ -2288,7 +2302,7 @@ pub fn measured_members<L: Library>(
         let local = geometry.bounds(&placed.part)?;
         lines.push(geometry.axle_lines(placed, &local)?);
     }
-    let assemblies = assemble(&mut geometry, instances, &mut lines)?;
+    let assemblies = assemble(&mut geometry, instances, faces, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Vec::new());
     }
@@ -2828,30 +2842,6 @@ impl<'f> Joins<'f> {
     fn links(&self, part: usize) -> &[usize] {
         self.rigid.get(&part).map(Vec::as_slice).unwrap_or_default()
     }
-
-    fn component(&self, seed: usize, within: impl Fn(usize) -> bool) -> Vec<usize> {
-        self.spread(seed, |part| self.links(part).to_vec(), within)
-    }
-
-    fn spread(
-        &self,
-        seed: usize,
-        next: impl Fn(usize) -> Vec<usize>,
-        within: impl Fn(usize) -> bool,
-    ) -> Vec<usize> {
-        let mut reached = vec![seed];
-        let mut queue = VecDeque::from([seed]);
-        while let Some(part) = queue.pop_front() {
-            for other in next(part) {
-                if within(other) && !reached.contains(&other) {
-                    reached.push(other);
-                    queue.push_back(other);
-                }
-            }
-        }
-        brick_math::sort(&mut reached);
-        reached
-    }
 }
 
 fn trucks<L: Library>(
@@ -2861,6 +2851,7 @@ fn trucks<L: Library>(
     local: &[Bounds],
     axles: &[Axle],
     joins: &Joins,
+    assemblies: &[Option<Assembly>],
 ) -> Result<Vec<Truck>, VehicleError> {
     let members = joins.members;
     let vertical = joins.vertical(members);
@@ -2874,29 +2865,24 @@ fn trucks<L: Library>(
                 None => continue,
             },
         };
-        let mut truck = joins.component(i, |_| true);
+        let mut truck = spread(i, |part| joins.links(part), |_| true);
         if let Some(heading) = plan_axes(&instances[i].matrix) {
             let under: Vec<usize> = Framed::new(members, instances, local, heading, joins)
                 .below(position, joint.cut)
                 .into_iter()
                 .map(|at| members[at])
                 .collect();
-            loop {
-                let loose: Vec<usize> = under
-                    .iter()
-                    .copied()
-                    .filter(|part| truck.binary_search(part).is_err())
-                    .filter(|&part| {
-                        let in_truck = |link: &usize| truck.binary_search(link).is_ok();
-                        !joins.engaged(part).is_empty() && joins.engaged(part).iter().all(in_truck)
-                    })
-                    .collect();
-                if loose.is_empty() {
-                    break;
-                }
-                truck.extend(loose);
-                brick_math::sort(&mut truck);
-            }
+            let spins = |part: &usize| assemblies[*part].is_some();
+            let turns_below = |part: &usize| spins(part) || under.binary_search(part).is_ok();
+            let seeds: Vec<usize> = members.iter().copied().filter(turns_below).collect();
+            truck = absorb(
+                truck,
+                &seeds,
+                |part| joins.engaged(part),
+                |group| {
+                    group.len() == 1 || group.iter().any(spins) && group.iter().all(turns_below)
+                },
+            );
         }
         let fixed = joint
             .receivers
@@ -2953,11 +2939,7 @@ fn split_bodies(trucks: &mut [Truck], axles: &[Axle], joins: &Joins) -> Vec<Vec<
         if in_truck(seed) || seen.contains(&seed) {
             continue;
         }
-        let group = joins.spread(
-            seed,
-            |part| joins.engaged(part).to_vec(),
-            |part| !in_truck(part),
-        );
+        let group = spread(seed, |part| joins.engaged(part), |part| !in_truck(part));
         seen.extend(&group);
         let supported = group.iter().any(|part| {
             axles.iter().any(|axle| axle.instance == *part)
@@ -3320,13 +3302,20 @@ fn analyse<L: Library>(
         .collect::<Result<Vec<Bounds>, GeometryError>>()?;
     let member_at = |i: usize| members.binary_search(&i).unwrap_or_default();
     let mut joins = Joins::new(instances, members, &placed, &running.joined);
-    for &(a, b) in &running.seated {
+    let assemblies = &running.assemblies;
+    let turning_together = members.iter().filter_map(|&part| {
+        let owner = assemblies[part].as_ref()?.owner;
+        (part != owner).then_some((part, owner))
+    });
+    for (a, b) in running.seated.iter().copied().chain(turning_together) {
         if members.binary_search(&a).is_ok() && members.binary_search(&b).is_ok() {
             joins.engaged.entry(a).or_default().push(b);
             joins.engaged.entry(b).or_default().push(a);
         }
     }
-    let mut trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;
+    let mut trucks = trucks(
+        geometry, instances, &placed, &local, &axles, &joins, assemblies,
+    )?;
     let bodies = split_bodies(&mut trucks, &axles, &joins);
     let (bodies, trucks) = ride_trucks(bodies, trucks, &axles, &running.bounds);
     let layout = lay_out(bodies, trucks)?;
