@@ -61,6 +61,7 @@ function Editor() {
         showcase,
         paletteDrag,
         options: CANVAS_OPTIONS,
+        onFilesDropped: () => {},
       }),
       createElement("button", { type: "button", onClick: () => setOpen(true) }, "Shortcuts"),
       createElement("button", { type: "button" }, "Play"),

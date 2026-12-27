@@ -65,8 +65,20 @@ export async function openChosenFile(
   return open({ name: file.name, bytes: new Uint8Array(buffer) });
 }
 
-export function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {
-  return openChosenFile(editor, file, (map) => editor.openBlueBrickFile(map));
+export function openBlueBrickFile(
+  editor: IEditor,
+  file: File,
+  beside: ReadonlyArray<string> = [],
+): Promise<boolean> {
+  return openChosenFile(editor, file, (map) => editor.openBlueBrickFile(map, beside));
+}
+
+export function openDroppedMap(editor: IEditor, files: ReadonlyArray<File>): boolean {
+  const map = blueBrickFile(files);
+  if (map === null) return false;
+  const beside = files.filter((file) => file !== map).map((file) => file.name);
+  void openBlueBrickFile(editor, map, beside);
+  return true;
 }
 
 const NO_FOLDER_PICKING =

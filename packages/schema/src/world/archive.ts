@@ -5,19 +5,21 @@ import {
   IMPORT_DIRECTORY,
   IMPORT_REF_PREFIX,
   MANIFEST_FILE,
+  PLAN_FORMAT,
   STATIONS_FILE,
   WORLD_FORMAT,
   canonicalJson,
   compareSuperChunks,
   decodeWorldSchemaVersion,
   noteShardPath,
-  otherFormatStated,
   parseJsonText,
   shardPath,
+  statedFormat,
   unexpectedFiles,
   type ArchiveText,
   type SuperChunk,
 } from "./fields.ts";
+import { WORLD_FILE_REASON } from "./file-reasons.ts";
 import { NoteShardV2, worldNotes, type NoteShardEntryV2 } from "./notes.ts";
 import { readStationsFile, stationsText, type StoredStations } from "./stations.ts";
 import { WorldManifestV1, WorldShardV1, type ConsistRecordV1, type ShardEntryV1 } from "./v1.ts";
@@ -439,6 +441,7 @@ function notAWorld(format: string): Issue {
   return {
     path: `${MANIFEST_FILE}.format`,
     message: `is "${format}", not "${WORLD_FORMAT}": this isn't a Brick Railroad world file this app reads`,
+    ...(format === PLAN_FORMAT ? { code: WORLD_FILE_REASON.plan } : {}),
   };
 }
 
@@ -449,8 +452,10 @@ export function readWorldFiles(
   if (!json.ok) return json;
   const version = decodeWorldSchemaVersion(json.value, MANIFEST_FILE);
   if (!version.ok) {
-    const format = otherFormatStated(json.value);
-    return format === null ? version : { ok: false, issues: [notAWorld(format)] };
+    const format = statedFormat(json.value);
+    return format === null || format === WORLD_FORMAT
+      ? version
+      : { ok: false, issues: [notAWorld(format)] };
   }
   switch (version.value) {
     case 1:

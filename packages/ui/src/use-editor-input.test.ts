@@ -112,6 +112,7 @@ function Layout({
         showcase,
         paletteDrag,
         options: CANVAS_OPTIONS,
+        onFilesDropped: () => {},
       }),
       createElement(EditorHud, { editor, snapshot, panels, plans, thumbnails }),
       children,
