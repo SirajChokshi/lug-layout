@@ -23307,23 +23307,28 @@ export class Editor implements IEditor, IEditedWorld {
       digests.push(digest);
     }
     digests.sort();
-    const rest = JSON.stringify(
-      [
-        digests,
-        this.trackRecords(),
-        this.consistRecords(),
-        this.annotations.records(),
-        this.plans.plans(),
-        this.plans.activePlanId(),
-        this.plans.tableTypes(),
-        this.layers.table().layers,
-        this.groupTable.groups,
-        this.events.event(),
-        this.stationList,
-        this.stationRouteList,
-      ],
-      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
-    );
+    const stampContents = [
+      digests,
+      this.trackRecords(),
+      this.consistRecords(),
+      this.annotations.records(),
+      this.plans.plans(),
+      this.plans.activePlanId(),
+      this.plans.tableTypes(),
+      this.layers.table().layers,
+      this.groupTable.groups,
+      this.events.event(),
+      this.stationList,
+      this.stationRouteList,
+    ];
+    let rest: string;
+    try {
+      rest = JSON.stringify(stampContents);
+    } catch {
+      rest = JSON.stringify(stampContents, (_key, value: unknown) =>
+        typeof value === "bigint" ? `${value}n` : value,
+      );
+    }
     return digestText(rest);
   }
 
