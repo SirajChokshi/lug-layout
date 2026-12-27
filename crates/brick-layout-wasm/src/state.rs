@@ -27,6 +27,7 @@ pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
 pub const REFUSED: i32 = -3;
+pub const BAD_TRACK_STAGING: i32 = -43;
 pub const BAD_ID: i32 = -4;
 pub const REGISTRY_BROKEN: i32 = -5;
 pub const NO_SUCH_PLUGIN: i32 = -6;
@@ -2197,6 +2198,46 @@ pub(crate) mod tests {
             standing_cell(8, usize::MAX),
             brick_layout::volume::NO_OVERLAP
         );
+    }
+
+    #[test]
+    fn answers_whether_a_model_stands_on_the_bare_table() {
+        use crate::{
+            brr_layout_volumes_drop, brr_layout_volumes_load, brr_layout_volumes_new,
+            brr_layout_volumes_standing,
+        };
+        let world = brr_layout_volumes_new() as u32;
+        let stage = |words: &[u32]| {
+            crate::STATE.with_borrow_mut(|state| {
+                state.words(words.len());
+                state.words[..words.len()].copy_from_slice(words);
+            });
+        };
+        let cells = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        stage(&cells);
+        assert_eq!(brr_layout_volumes_load(world, 3, 0, 2, 1, 0, 0, 0), 0);
+
+        let ask = |world: u32, y_plates: i32, rot: u32, input: &[u32]| {
+            stage(input);
+            let status =
+                brr_layout_volumes_standing(world, 3, 0, 0, 0, y_plates, rot, 0, input.len());
+            let answer = (status == 0).then(|| crate::STATE.with_borrow(|state| state.out.clone()));
+            (status, answer)
+        };
+        let bare = [u32::MAX, u32::MAX, 0];
+        assert_eq!(ask(world, 0, 0, &bare), (0, Some(vec![1, 0])));
+        assert_eq!(ask(world, 3, 0, &bare), (0, Some(vec![0, 0])));
+        assert_eq!(ask(world, 0, 4, &bare), (crate::lattice::BAD_POSE, None));
+        assert_eq!(
+            ask(world, 0, 0, &[u32::MAX, u32::MAX]),
+            (crate::state::BAD_TRACK_STAGING, None)
+        );
+        assert_eq!(
+            ask(world + 100, 0, 0, &bare),
+            (crate::volumes::UNKNOWN_VOLUMES_WORLD, None)
+        );
+
+        brr_layout_volumes_drop(world);
     }
 
     const REPEATED_JOINS: u32 = 40;

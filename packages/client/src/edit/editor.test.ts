@@ -229,7 +229,7 @@ import {
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LayoutTrackEngine } from "../layout/layout-link.ts";
+import { LAYOUT_PENDING, LayoutTrackEngine } from "../layout/layout-link.ts";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { heightText, sizeText } from "./size-labels.ts";
@@ -8127,6 +8127,62 @@ describe("a reopened world whose own models are still importing", () => {
       timeout: 10_000,
     });
   }, 240_000);
+
+  it.each([
+    { change: "saved with more track laid", turns: false },
+    { change: "saved with the other train turned round", turns: true },
+  ])(
+    "keeps a train that couldn't be loaded this time in its place among the trains when the world is $change",
+    async ({ turns }) => {
+      const factory = new IDBFactory();
+      const open = (imports: Promise<void> | null) =>
+        startEditor([LOCOMOTIVE.slice(4)], new BundleDirectoryFetcher(), [], (bound) => {
+          const importer = new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER));
+          bound
+            .rebind(MODEL_IMPORTER)
+            .toConstantValue(imports === null ? importer : new HeldImporter(importer, imports));
+          bound.rebind(INDEXED_DB).toConstantValue(factory);
+          bound.get(NOTICES);
+        });
+      const { editor, backend, catalog } = await open(null);
+      drawOval(editor, backend, TRACK_ITEM_ID, MOVE_OVAL_HALF_STRAIGHT_LDU);
+      await loadCatalogItem(catalog, LOCOMOTIVE);
+      const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+      const place = placer(editor, backend);
+      await place(wagons, 0, 0);
+      await place(LOCOMOTIVE, 0, MOVE_OVAL_FAR_STRAIGHT_Z);
+      await editor.saveWorld();
+      const placed = trainLabels(editor);
+      const broken = Promise.reject(new Error("the file can't be read"));
+      broken.catch(() => undefined);
+      const { editor: without, backend: view } = await open(broken);
+      await vi.waitFor(() => expect(without.snapshot().readOnly).toBe(false), { timeout: 60_000 });
+      const loaded = trainLabels(without);
+      const unloaded = without.snapshot().unloaded.length;
+      if (turns) {
+        without.chooseItem(null);
+        view.aim(0, MOVE_OVAL_FAR_STRAIGHT_Z);
+        without.click(0, 0, 0);
+        without.rotate(0);
+      } else {
+        await chosen(without, TRACK_ITEM_ID);
+        view.aim(-400, -MOVE_OVAL_FAR_STRAIGHT_Z);
+        without.dragStart(0, 0);
+        view.aim(400, -MOVE_OVAL_FAR_STRAIGHT_Z);
+        without.dragMove(0, 0);
+        without.dragEnd(0, 0, 0);
+      }
+      await without.saveWorld();
+      const { undoDepth } = without.snapshot().history;
+      const { editor: reopened } = await open(null);
+
+      expect(placed).toEqual([MY_WAGONS_LABEL, LOCOMOTIVE_NAME]);
+      expect({ loaded, unloaded }).toEqual({ loaded: [LOCOMOTIVE_NAME], unloaded: 1 });
+      expect(undoDepth).toBe(1);
+      expect(trainLabels(reopened)).toEqual(placed);
+    },
+    240_000,
+  );
 
   it("opens a world with a ruler on one of its own models still importing, shows the ruler at once, and keeps it once the model is in", async () => {
     const factory = new IDBFactory();
@@ -33892,6 +33948,104 @@ function clickedDown(editor: IEditor, spots: ReadonlyArray<number>): boolean[] {
     return press !== null;
   });
 }
+
+async function editorWithDelayedLayout() {
+  const worker = loopbackLayout(layoutKernelOf, () => {
+    const [main, far] = messageChannelPorts({ count: 0 });
+    return [
+      {
+        postMessage: (message, transfer) => main.postMessage(message, transfer),
+        addEventListener: (type, listener) =>
+          main.addEventListener(type, (event) => {
+            setTimeout(() => listener(event), 20);
+          }),
+      },
+      far,
+    ];
+  });
+  const { editor, backend, frame } = await startEditor(
+    ["10185-1"],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+      bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+    },
+  );
+  const custom = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  return { editor, backend, frame, custom };
+}
+
+function orderedPlacements(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId.map((ref, i) => [
+    refs[ref]?.startsWith("import:") ? "imported" : refs[ref],
+    placements.x[i],
+    placements.z[i],
+    placements.yPlates[i],
+    placements.rot[i],
+  ]);
+}
+
+it("places both clicks made with a set while it loads when I pick my own model before the third", async () => {
+  const { editor, backend, frame, custom } = await editorWithDelayedLayout();
+  backend.aim(0, 0);
+  editor.chooseItem("omr:10185-1");
+  clickedDown(editor, [0, 1920]);
+  editor.chooseItem(custom);
+  clickedDown(editor, [3840]);
+  for (let k = 0; k < 150 && editor.snapshot().placements < 3; k++) {
+    await frame();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(orderedPlacements(editor)).toEqual([
+    ["omr:10185-1", 0, 0, 0, 0],
+    ["omr:10185-1", 1920, 0, 0, 0],
+    ["imported", 3840, 0, 0, 0],
+  ]);
+}, 120_000);
+
+it("keeps later clicks in order when picking another part waits for the layout after a set loads", async () => {
+  const { editor, backend, frame, custom } = await editorWithDelayedLayout();
+  const internal = editor as unknown as {
+    editing: number;
+    chooseItemNow: (id: string | null) => void;
+  };
+  backend.aim(0, 0);
+  editor.chooseItem("omr:10185-1");
+  clickedDown(editor, [0, 1920]);
+  let fired = false;
+  const choose = internal.chooseItemNow.bind(editor);
+  vi.spyOn(internal, "chooseItemNow").mockImplementation((id) => {
+    if (!fired && id === custom && internal.editing > 0 && editor.snapshot().placements > 0) {
+      fired = true;
+      throw LAYOUT_PENDING;
+    }
+    choose(id);
+  });
+  editor.chooseItem(custom);
+  clickedDown(editor, [-1920]);
+  for (let k = 0; k < 100; k++) {
+    await frame();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const placements = orderedPlacements(editor);
+    if (placements.length === 3 && placements[2]?.[1] === -1920) break;
+  }
+  expect(fired).toBe(true);
+  expect(orderedPlacements(editor)).toEqual([
+    ["omr:10185-1", 0, 0, 0, 0],
+    ["omr:10185-1", 1920, 0, 0, 0],
+    ["imported", -1920, 0, 0, 0],
+  ]);
+}, 120_000);
 
 it("lays each of four straights where I clicked it down when the layout worker answers the first click only after the last, running each click once", async () => {
   const started = await editorWithHeldAnswers();

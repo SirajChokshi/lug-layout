@@ -44,6 +44,8 @@ const QUESTIONS_AT_ONCE = 5000;
 const JOBS_IN_TURN = 20;
 const TURNS_EACH = 6;
 const HOVERED_SPOT = 7;
+const SPOTS_HOVERED = 200;
+const HOVER_SWEEPS = 20;
 const NO_DRIVE = { until: () => undefined };
 const passMessages = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
 const until = async (done: () => boolean): Promise<void> => {
@@ -357,14 +359,16 @@ it("gives back the room its answers took when another world opens, and answers t
   });
 });
 
-it("keeps the second half of a hover's answer though thousands of questions were asked since the first", async () => {
+async function linkHovering(
+  answersTo: (args: Float64Array) => ReadonlyArray<number>,
+  hovered: (flight: number) => void = () => undefined,
+) {
   const [main, worker] = messageChannelPorts({ count: 0 });
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
     worker,
     LAYOUT_RPC_PROTOCOL,
   );
-  const hovers: number[] = [];
-  const hovered = (flight: number, words: number[]): void =>
+  const reply = (flight: number, words: ReadonlyArray<number>): void =>
     host.post({
       kind: "hovered",
       generation: flight,
@@ -380,8 +384,8 @@ it("keeps the second half of a hover's answer though thousands of questions were
     } else if (request.kind === "batch") {
       for (const ask of asksIn(request.words, request.count)) {
         if (ask.op !== LAYOUT_ASK.hover) continue;
-        hovers.push(ask.generation);
-        hovered(ask.generation, [0, 0, HOVER_FOLLOW.later]);
+        reply(ask.generation, answersTo(ask.args));
+        hovered(ask.generation);
       }
     }
   });
@@ -397,27 +401,64 @@ it("keeps the second half of a hover's answer though thousands of questions were
   );
   await container.get(LAYOUT_MODULE).install();
   const link = container.get(LAYOUT_LINK);
-  const laid = container.get(LAID_TRACK);
-  const pointedAt = (): number => {
+  const pointAt = (spot: number): number => {
     const words = link.request();
-    words.push(HOVERED_SPOT);
+    words.push(spot);
     return words.count;
   };
-  const shared = pointedAt();
-  expect(() => link.hover({ model: -1, volumes: -1, baseTop: 0, flags: 0, turnWalk: 0 })).toThrow(
-    "hasn't answered yet",
+  const hover = (spot: number): number => {
+    const words = pointAt(spot);
+    expect(() => link.hover({ model: -1, volumes: -1, baseTop: 0, flags: 0, turnWalk: 0 })).toThrow(
+      "hasn't answered yet",
+    );
+    link.flush();
+    return words;
+  };
+  return { container, link, reply, pointAt, hover };
+}
+
+it("keeps the second half of a hover's answer though thousands of questions were asked since the first", async () => {
+  const flights: number[] = [];
+  const { container, link, reply, pointAt, hover } = await linkHovering(
+    () => [0, 0, HOVER_FOLLOW.later],
+    (flight) => flights.push(flight),
   );
-  link.flush();
-  await until(() => hovers.length === 1);
+  const laid = container.get(LAID_TRACK);
+  const shared = hover(HOVERED_SPOT);
+  await until(() => flights.length === 1);
   await passMessages();
   for (let k = 0; k < QUESTIONS_AT_ONCE; k++) {
     expect(() => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k)).toThrow("hasn't answered yet");
   }
-  hovered(hovers[0] ?? -1, [1, 0, HOVER_FOLLOW.now, LAYOUT_ASK.accepts, shared, 0, 1, 42]);
+  reply(flights[0] ?? -1, [1, 0, HOVER_FOLLOW.now, LAYOUT_ASK.accepts, shared, 0, 1, 42]);
   await passMessages();
 
-  pointedAt();
+  pointAt(HOVERED_SPOT);
   expect(link.ask(LAYOUT_ASK.accepts).next()).toBe(42);
+});
+
+it("takes no more room for answers that every hover over the same spots sends again", async () => {
+  const answer = Array.from({ length: LONG_ANSWER_WORDS }, () => 1);
+  const { link, hover } = await linkHovering((args) => [
+    1,
+    0,
+    HOVER_FOLLOW.none,
+    LAYOUT_ASK.accepts,
+    0,
+    3,
+    ...args.subarray(0, 3),
+    LONG_ANSWER_WORDS,
+    ...answer,
+  ]);
+  const room = link["answers"].words.length;
+  for (let sweep = 0; sweep < HOVER_SWEEPS; sweep++) {
+    for (let spot = 0; spot < SPOTS_HOVERED; spot++) {
+      hover(spot);
+      await link.idle();
+    }
+  }
+
+  expect(link["answers"].words.length).toBe(room);
 });
 
 it("asks a question again when the layout worker is replaced before it answers", async () => {
