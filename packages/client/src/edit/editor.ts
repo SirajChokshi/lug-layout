@@ -18073,6 +18073,9 @@ export class Editor implements IEditor, IEditedWorld {
       if (layers.isLocked(layer)) locked.push(member);
       else shown.push(member);
     };
+    for (const { handle } of this.railYard.trains()) {
+      if (!this.railYard.trainHidden(handle)) take({ kind: "train", train: handle });
+    }
     for (const model of this.placed.models()) take({ kind: "model", model });
     const placements = this.boxedPlacements;
     this.trackWorld.drawing()?.placementsWithin(EVERY_BOX, placements);
@@ -24543,9 +24546,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private regroupSelection(action: RegroupAction, eventTimeMs: number): void {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
-    if (this.selection.members.length === 0 || this.selection.trains.length > 0) return;
+    const chosen = this.selection.members.filter((member) => member.kind !== "train");
+    if (chosen.length === 0) return;
     if (this.refusedForChild(action)) return;
-    const members = this.grouping.tagged(this.grouping.withGroups(this.selection.members));
+    const members = this.grouping.tagged(this.grouping.withGroups(chosen));
     const change =
       action === "group"
         ? groupingChange(this.groupTable, members, () => groupName(this.groupTable))
@@ -24563,6 +24567,7 @@ export class Editor implements IEditor, IEditedWorld {
       const builder = group?.owner === undefined ? undefined : this.roster.contributor(group.owner);
       return group && builder ? [`${group.name} was ${builder.name}'s`] : [];
     });
+    if (this.selection.trains.length > 0) this.select(chosen, this.selection.rememberedPivot);
     this.show(this.history.regroup(change.value), eventTimeMs);
     if (action === "ungroup" && unowned.length > 0) {
       this.update({
@@ -24664,10 +24669,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private selectionLabels(
-    members: ReadonlyArray<SelectionMember>,
+    chosen: ReadonlyArray<SelectionMember>,
     grouping: SelectionGrouping,
   ): SelectionLabels | null {
-    if (members.some((member) => member.kind === "train")) return null;
+    const members = chosen.filter((member) => member.kind !== "train");
     const [groupId, otherGroup] = grouping.groupIds;
     if (
       groupId !== undefined &&

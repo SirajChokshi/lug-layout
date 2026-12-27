@@ -18552,8 +18552,42 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     clipboard: editor.snapshot().clipboard,
     note: editor.snapshot().selectionNote,
   }).toEqual({
-    clipboard: selected + 1,
-    note: `Copied ${selected + 1}`,
+    clipboard: selected,
+    note: `Copied ${selected}`,
+  });
+}, 120_000);
+
+it("selects a builder's own wagons with everything, so Delete clears the layout, while the Track filter leaves them out and the track selected with them still takes a group and an owner", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, -500, 0);
+  expect(container.get(CONTRIBUTOR_ROSTER).add("Noor").ok).toBe(true);
+  editor.chooseItem(null);
+  const pieces = editor.snapshot().track?.pieces ?? 0;
+  const selected = () => {
+    const { tally, groups, labels } = editor.snapshot().selection ?? {};
+    return { pieces: tally?.pieces, trains: tally?.trains, groups, owner: labels?.owner };
+  };
+  const selectAll = (kinds: SelectionFilter["kinds"]) => {
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds });
+    editor.selectAll();
+    return selected();
+  };
+
+  expect(selectAll("track")).toEqual({ pieces, trains: 0, groups: [], owner: null });
+  expect(selectAll("everything")).toEqual({ pieces, trains: 1, groups: [], owner: null });
+  editor.groupSelection(0);
+  expect(selected()).toEqual({ pieces, trains: 0, groups: ["Group 1"], owner: null });
+  editor.undo(0);
+  selectAll("everything");
+  editor.labelSelection({ owner: 0 }, 0);
+  expect(selected()).toEqual({ pieces, trains: 0, groups: [], owner: 0 });
+  selectAll("everything");
+  editor.deleteSelection(0);
+  const { trains, track, selectionRefusal } = editor.snapshot();
+  expect({ trains, pieces: track?.pieces, selectionRefusal }).toEqual({
+    trains: [],
+    pieces: 0,
+    selectionRefusal: null,
   });
 }, 120_000);
 
