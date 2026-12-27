@@ -125,6 +125,13 @@ function journaled(request: LayoutRequest): boolean {
   }
 }
 
+function slantedState(request: LayoutRequest): boolean {
+  return (
+    request.kind === "engine" &&
+    (request.call.op === "slantedHold" || request.call.op === "slantedParts")
+  );
+}
+
 function replayOwes(request: LayoutRequest): boolean {
   if (request.kind === "pins") return true;
   if (request.kind !== "envelopes") return false;
@@ -1421,7 +1428,9 @@ export class LayoutLink {
   resetJournal(): void {
     this.answers.shrink();
     this.laidJournaled = false;
-    const kept = this.journal.filter((request) => request.kind === "facts");
+    const kept = this.journal.filter(
+      (request) => request.kind === "facts" || slantedState(request),
+    );
     this.journal.length = 0;
     for (const request of kept) this.journal.push(request);
     this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
@@ -1429,9 +1438,9 @@ export class LayoutLink {
   }
 
   private remember(request: LayoutRequest): void {
-    const before = this.journal.length;
+    const last = this.journal[this.journal.length - 1];
     this.journalRequest(request);
-    if (this.journal.length > before && this.journal[before - 1] === this.journalEdits) {
+    if (last === this.journalEdits && this.journal[this.journal.length - 1] !== last) {
       this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
     }
   }
@@ -1471,6 +1480,26 @@ export class LayoutLink {
           request.call.op === "supportReplace"
         ) {
           this.journal.push(structuredClone(request));
+        } else if (
+          request.call.op === "slantedHold" ||
+          request.call.op === "slantedParts" ||
+          request.call.op === "slantedRelease"
+        ) {
+          const call = request.call;
+          let to = 0;
+          for (const kept of this.journal) {
+            if (
+              kept.kind === "engine" &&
+              (kept.call.op === "slantedHold" || kept.call.op === "slantedParts") &&
+              kept.call.body === call.body &&
+              (call.op === "slantedRelease" || kept.call.op === call.op)
+            ) {
+              continue;
+            }
+            this.journal[to++] = kept;
+          }
+          this.journal.length = to;
+          if (call.op !== "slantedRelease") this.journal.push(structuredClone(request));
         }
         return;
       case "pins":
@@ -1727,6 +1756,19 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (
+      !this.recovering &&
+      !this.holding &&
+      this.editsQueued &&
+      this.batchWords.count > 0 &&
+      request.kind === "engine" &&
+      (request.call.op === "slantedHold" ||
+        request.call.op === "slantedParts" ||
+        request.call.op === "slantedRelease")
+    ) {
+      this.rememberBatch(this.batchWords.words, this.batchWords.count);
+      this.editsQueued = false;
+    }
     this.remember(request);
     if (this.recovering) this.holdBatch();
     if (this.recovering || this.holding) {
