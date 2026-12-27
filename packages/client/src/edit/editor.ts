@@ -387,6 +387,7 @@ import type {
   PartWithoutConnectorRecord,
   PlaceableConnectorTables,
 } from "../connect/connector-tables.ts";
+import type { KernelArticulation } from "@brr/domain";
 import {
   type CatalogColorView,
   type CatalogItemView,
@@ -807,7 +808,13 @@ import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { idleTime } from "./idle-time.ts";
 import { exportFileStem, exportOwnerName } from "./export-file-name.ts";
-import { layoutLdrawInput, snapshotLayoutLdrawSource } from "./layout-ldraw.ts";
+import {
+  layoutLdrawInput,
+  seatedModelInput,
+  seatedModelText,
+  snapshotLayoutLdrawSource,
+  standingModelOf,
+} from "./layout-ldraw.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
 import { catalogItemOf } from "../catalog/catalog-listing.ts";
@@ -1442,6 +1449,8 @@ export interface EditorSnapshot
   readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
+  readonly heldPose: "standing" | "seated" | null;
+  readonly heldOfferedLabel: string | null;
   readonly queuedPlacement: QueuedPlacement | null;
   readonly trains: ReadonlyArray<RailTrainView>;
   readonly notRunning: ReadonlyArray<NotRunningModelView>;
@@ -1704,6 +1713,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setNoteTool(tool: NoteToolKind | null): void;
   finishNote(): void;
   cycleFillGrid(): void;
+  toggleSeated(): Promise<void>;
   fillTables(eventTimeMs: number): void;
   tableFillPlate(): TableFillPlate | null;
   clearRulers(): void;
@@ -4757,6 +4767,8 @@ export class Editor implements IEditor, IEditedWorld {
     engine: { layout: { state: "loading" } },
     trainClearance: { state: "noTrains", trains: [], blocked: [], gap: null, checking: false },
     connectorGaps: [],
+    heldPose: null,
+    heldOfferedLabel: null,
     queuedPlacement: null,
     trains: [],
     notRunning: [],
@@ -5559,6 +5571,15 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly trackSeatPending = new Map<string, Placeable>();
   private readonly trackSeat = new Int32Array(NETWORK_SEAT_WORDS);
   private readonly trackSeatOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly seatedItems = new Map<string, string>();
+  private readonly standingItems = new Map<string, string>();
+  private readonly restoredPoses = new Set<string>();
+  private readonly heldArticulations = new WeakMap<
+    PlaceableConnectorTables,
+    KernelArticulation | null
+  >();
+  private seating: string | null = null;
+  private seatingNext: string | null = null;
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
   private unansweredTip: string | null = null;
@@ -5730,7 +5751,10 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(HOLE_PINS) private readonly holePins: IHolePins,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
-    @inject(MODEL_TABLES) private readonly modelTables: Pick<IModelTables, "prebuilt">,
+    @inject(MODEL_TABLES) private readonly modelTables: Pick<
+      IModelTables,
+      "prebuilt" | "articulation"
+    >,
     @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
@@ -5972,7 +5996,16 @@ export class Editor implements IEditor, IEditedWorld {
   private update(unjoined: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
     const before = this.state;
     const joins = this.selectionJoinsOf(before.selectionJoins);
-    let patch = joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    const heldPose = (unjoined.mode ?? before.mode) === "place" ? this.heldPose() : null;
+    const joined =
+      joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    const held = heldPose === "seated" ? this.heldPoseSource() : null;
+    const heldOfferedLabel = held ? (this.offeredItems.get(held.id)?.item.label ?? null) : null;
+    let patch = {
+      ...joined,
+      ...(heldPose === before.heldPose ? {} : { heldPose }),
+      ...(heldOfferedLabel === before.heldOfferedLabel ? {} : { heldOfferedLabel }),
+    };
     const released = before.lastFill;
     if (
       released?.supportRefusal !== undefined &&
@@ -7619,7 +7652,15 @@ export class Editor implements IEditor, IEditedWorld {
     for (let kept = item; ;) {
       this.keepOffered(kept);
       const framedFrom = this.frameVariants.sourceOf(kept);
-      const source = framedFrom === kept ? this.tippedFrom.get(kept)?.source : framedFrom;
+      const turnedFrom = this.turnedFrames.familyOf(kept)?.source;
+      const turnedSource =
+        turnedFrom === undefined ? undefined : this.frameVariants.sourceOf(turnedFrom);
+      const source =
+        framedFrom !== kept
+          ? framedFrom
+          : turnedSource !== undefined && this.standingItems.has(turnedSource)
+            ? turnedSource
+            : (this.tippedFrom.get(kept)?.source ?? this.standingItems.get(kept));
       if (source === undefined || source === kept) return;
       kept = source;
     }
@@ -10422,6 +10463,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.active = placeable;
     this.activeRefId = placeable && refId !== null ? refId : -1;
+    if (placeable) this.restoreSeatedPose();
     this.activeTrain =
       placeable && this.trackWorld.carriedParts(placeable).size === 0
         ? this.catalog.playModel(placeable)
@@ -10892,6 +10934,136 @@ export class Editor implements IEditor, IEditedWorld {
       this.restOffsetOf = placeable;
     }
     return this.restOffset;
+  }
+
+  private heldPoseSource(): Placeable | null {
+    if (!this.active) return null;
+    const turned = this.turnedFrames.familyOf(this.active.id);
+    const id = this.frameVariants.sourceOf(turned?.source ?? this.active.id);
+    if (id === this.active.id) return this.active;
+    const ref = this.catalog.itemRefId(id);
+    return ref === null ? null : (this.catalog.placeables()[ref] ?? null);
+  }
+
+  private heldPose(): "standing" | "seated" | null {
+    const held = this.heldPoseSource();
+    if (held === null) return null;
+    if (this.standingItems.has(held.id)) return "seated";
+    const loaded = this.connectorTables.loaded(held);
+    if (!loaded) return null;
+    if (!this.heldArticulations.has(loaded)) {
+      this.heldArticulations.set(loaded, null);
+      void this.modelTables.articulation(held, loaded.tables).then(
+        (found) => {
+          this.heldArticulations.set(loaded, found ?? null);
+          if (this.heldPoseSource()?.id === held.id) this.update({});
+        },
+        () => {
+          this.heldArticulations.set(loaded, null);
+        },
+      );
+    }
+    return this.heldArticulations.get(loaded) ? "standing" : null;
+  }
+
+  private restoreSeatedPose(): void {
+    const held = this.heldPoseSource();
+    if (
+      held === null ||
+      importedSha256(held.id) === null ||
+      this.standingItems.has(held.id) ||
+      this.restoredPoses.has(held.id)
+    ) {
+      return;
+    }
+    const refId = this.catalog.itemRefId(held.id);
+    if (refId === null) return;
+    this.restoredPoses.add(held.id);
+    void this.catalog
+      .ldrawCatalog()
+      .then(async (catalog) => {
+        const file = await catalog.modelFile(refId);
+        if (file.kind !== "original") return;
+        const standing = standingModelOf(file.text);
+        if (standing === null || standing === held.id) return;
+        const source = this.catalog.itemRefId(standing);
+        if (source === null) return;
+        const loaded = await this.catalog.load(source);
+        await this.connectorTables.load(loaded);
+        this.standingItems.set(held.id, standing);
+        if (!this.seatedItems.has(standing) && file.text.startsWith("0 FILE brr-seated.ldr")) {
+          this.seatedItems.set(standing, held.id);
+        }
+        this.update({});
+      })
+      .catch(() => {
+        this.restoredPoses.delete(held.id);
+      });
+  }
+
+  private holdPoseVariant(variant: string): void {
+    const turned = this.active ? this.turnedFrames.familyOf(this.active.id) : undefined;
+    if (turned) this.ghostRot = turned.sourceRot;
+    this.holdFrameVariant(variant);
+  }
+
+  async toggleSeated(): Promise<void> {
+    const held = this.heldPoseSource();
+    if (held === null || this.state.readOnly || this.state.mode !== "place") return;
+    if (this.seating !== null) {
+      if (this.seating !== held.id) this.seatingNext = held.id;
+      return;
+    }
+    const standing = this.standingItems.get(held.id);
+    if (standing !== undefined) {
+      this.holdPoseVariant(standing);
+      return;
+    }
+    const loaded = this.connectorTables.loaded(held);
+    const articulation = loaded ? this.heldArticulations.get(loaded) : undefined;
+    const refId = this.catalog.itemRefId(held.id);
+    if (!articulation || refId === null) return;
+    const known = this.seatedItems.get(held.id);
+    if (known !== undefined) {
+      this.holdPoseVariant(known);
+      return;
+    }
+    this.seating = held.id;
+    this.countBuilderClaim();
+    const claim = this.handOwner;
+    try {
+      const input = await seatedModelInput(
+        held,
+        refId,
+        articulation,
+        await this.catalog.ldrawCatalog(),
+        this.catalog.parts(),
+        this.catalog.colors(),
+      );
+      const text = seatedModelText(await this.catalog.writeLayout(input), held.id);
+      const outcome = await this.session.addModelFile(
+        { name: input.name, bytes: new TextEncoder().encode(text) },
+        "offer",
+      );
+      if (outcome.kind !== "added") throw new Error(outcome.reason);
+      const ref = this.catalog.itemRefId(outcome.item);
+      if (ref === null) throw new Error("the seated model is not available");
+      const seated = await this.catalog.load(ref);
+      await this.connectorTables.load(seated);
+      this.seatedItems.set(held.id, outcome.item);
+      this.standingItems.set(outcome.item, held.id);
+      this.countBuilderClaim();
+      if (this.handOwner === claim && this.heldPoseSource()?.id === held.id) {
+        this.holdPoseVariant(outcome.item);
+      }
+    } catch (error) {
+      this.update({ catalogError: `${held.label} couldn't sit down: ${errorText(error)}` });
+    } finally {
+      this.seating = null;
+      const next = this.seatingNext;
+      this.seatingNext = null;
+      if (next !== null && this.heldPoseSource()?.id === next) await this.toggleSeated();
+    }
   }
 
   private followTip(placeable: Placeable, model: ModelConnectors, mode: PlacementMode): boolean {
@@ -12816,6 +12988,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdChecked(checked: Placeable): void {
     this.active = checked;
+    this.restoreSeatedPose();
     if (!this.ghostOnRails && !this.fillTool?.previewing) this.showHeldGhost(checked);
   }
 

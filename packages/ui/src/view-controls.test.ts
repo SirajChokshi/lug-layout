@@ -76,6 +76,7 @@ it("says what a right-drag does in the view that is showing: orbit in 3D, pan in
       welcomeOpen: false,
       camera,
       onTryAgain: () => undefined,
+      onToggleSeated: () => undefined,
     }),
   );
   const inOrbit = rightDrag();
@@ -114,6 +115,7 @@ it("gives the first-use tip for the step at hand: click to set a held table type
         welcomeOpen: false,
         camera: container.get(EDITOR_CAMERA),
         onTryAgain: () => undefined,
+        onToggleSeated: () => undefined,
       }),
     );
     const tip = shown.querySelector(".tool-first-tip-text")?.textContent;

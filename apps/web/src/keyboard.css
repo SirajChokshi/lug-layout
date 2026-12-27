@@ -603,7 +603,12 @@
   min-width: 0;
 }
 
-.tool-first-tip-done {
+.tool-pose {
+  white-space: nowrap;
+}
+
+.tool-first-tip-done,
+.tool-pose {
   flex: none;
   padding-inline: var(--space-3);
   border: 1px solid var(--border-control);

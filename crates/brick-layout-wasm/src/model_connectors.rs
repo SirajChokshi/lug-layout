@@ -207,10 +207,11 @@ impl State {
         };
         match model_table(&shapes, &parts, &instances) {
             Ok(table) => {
-                self.models
-                    .remember_table(&table, &faces, starts, part, matrices);
                 write_table(&mut self.out, &table);
-                table.exposed.len() as i32
+                let exposed = table.exposed.len() as i32;
+                self.models
+                    .remember_table(table, faces, starts, part, matrices, shapes);
+                exposed
             }
             Err(error) => {
                 self.detail = refusal_detail(error);
