@@ -551,3 +551,18 @@ fn a_path_whose_turn_is_not_a_number_is_still_drawn_without_it() {
     assert_ne!(turned, STRAIGHT);
     assert_eq!(path_sources(&path_model(&turned, ""), &donors()), straight);
 }
+
+#[test]
+fn a_line_that_does_not_parse_inside_a_rebuilt_path_is_still_reported() {
+    let damaged = "1 4 0 0 0 1 0 0 0 1 0 0 0 oops 3005.dat\n";
+    let text = beside_a_brick(&path_model(STRAIGHT, damaged));
+    let line = text
+        .lines()
+        .position(|line| line == damaged.trim_end())
+        .map(|at| at + 1);
+    let model = bake(&text, &donors());
+    assert_eq!(model.instances[1].part, "my-path.ldr");
+    assert_eq!(model.damaged_lines.iter().copied().max(), line);
+    assert_eq!(model.damaged_lines.len(), 1);
+    assert_eq!(model.sections.len(), 1);
+}

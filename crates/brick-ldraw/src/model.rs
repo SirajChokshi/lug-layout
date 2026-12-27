@@ -1477,7 +1477,9 @@ fn bake_identified(
         sections: sections
             .iter()
             .enumerate()
-            .filter(|(index, _)| reached.contains(index))
+            .filter(|(index, section)| {
+                reached.contains(index) && (*index == main || section.path.is_none())
+            })
             .map(|(_, section)| section.header.with_shown_title(&section.name))
             .collect(),
         instances,
@@ -2110,6 +2112,7 @@ fn walk(
                     },
                 );
                 if let Some(path) = &model.sections[child].path {
+                    out.reached.insert(child);
                     synth.end_run();
                     let element = &model.sections[child];
                     out.lsynth.path_element(
