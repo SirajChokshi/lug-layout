@@ -297,6 +297,10 @@ export class LookPipeline {
     this.focalPx.value = focalLengthPx;
   }
 
+  get scenePass(): PassNode | undefined {
+    return this.stillPass ?? undefined;
+  }
+
   render(stillChanged: boolean, keepsStill: boolean): void {
     this.stillPass?.drawNext(stillChanged, keepsStill);
     const camera = this.camera;

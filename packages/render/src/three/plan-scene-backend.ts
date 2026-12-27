@@ -866,6 +866,18 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.source.heldChanged();
   }
 
+  heldStrokeSamples(): ReadonlyArray<Mesh | LineSegments> {
+    const fit = this.fitHeld.children[0];
+    const strokes: Array<Mesh | LineSegments> = [...this.held.strokeSamples()];
+    if (fit instanceof LineSegments) strokes.push(new LineSegments(fit.geometry, fit.material));
+    return strokes;
+  }
+
+  heldGlyphSample(): Mesh | null {
+    const page = this.atlas.pages[0];
+    return page ? this.held.glyphSample(page) : null;
+  }
+
   drawsHeld(): boolean {
     return this.heldComplete && this.held.drawn;
   }

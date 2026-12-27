@@ -6844,6 +6844,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.holdingDropRender,
     );
     frames.setBeforeRender(this.flushLayoutEdits);
+    this.backend.holdIdleWork?.(
+      () =>
+        this.state.openingFile !== null ||
+        this.state.farTier === "loading" ||
+        !meshesSettled(this.state.meshes) ||
+        this.layoutWaiting() ||
+        this.pendingCompletion("interaction") !== "",
+    );
     layoutLink.onAnswers(this.layoutAnswered);
     layoutLink.onFailure(this.layoutFailed);
     catalog.onSwap((previous, next) => this.undrawnMerged(previous, next));
