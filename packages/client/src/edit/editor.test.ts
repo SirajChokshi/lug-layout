@@ -44791,7 +44791,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       listed: [
         [
           "track 0",
-          "track piece 2859c01x (on 3811 Baseplate 32 × 32, Green, 31 studs from the left and 20 studs from the back)",
+          "track piece 2859c01x (on 3811 Baseplate 32 x 32, Green, 31 studs from the left and 20 studs from the back)",
         ],
       ],
       marked: ["Not loaded: track piece 2859c01x"],
@@ -44942,11 +44942,11 @@ describe("worlds the round-2 critic hand-edited", () => {
         listed: [
           [
             "placement 0",
-            "99999 in Red (on 3811 Baseplate 32 × 32, Green, 18 studs from the left and 21 studs from the back)",
+            "99999 in Red (on 3811 Baseplate 32 x 32, Green, 18 studs from the left and 21 studs from the back)",
           ],
           [
             "placement 1",
-            "99999-1 in Red (on 3811 Baseplate 32 × 32, Green, 16 studs from the left and 16 studs from the back)",
+            "99999-1 in Red (on 3811 Baseplate 32 x 32, Green, 16 studs from the left and 16 studs from the back)",
           ],
           ["placement 2", "3811 in colour 9999 (at the layout's starting point)"],
           ["placement 3", "3811zz in Green (32 studs forward from the layout's starting point)"],
