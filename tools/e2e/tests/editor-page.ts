@@ -22,6 +22,13 @@ const WORKING_VIEW_DISTANCE_LDU = 2_600;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
+const TRACK_TOOL_BRUSHES: Readonly<Record<string, string>> = {
+  "track:ldraw:74746": NINE_VOLT_TRACK,
+  "track:ldraw:74746@8": "rebrickable-theme:236@8",
+  "track:ldraw:53401": "rebrickable-theme:66",
+  "track:ldraw:3240bc01": "rebrickable-theme:234",
+  "track:ldraw:3228bc01": "rebrickable-theme:235",
+};
 
 const READY_TIMEOUT_MS = 150_000;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
@@ -852,27 +859,61 @@ export class EditorPage {
     );
   }
 
+  private async openTrackInspector(): Promise<void> {
+    if ((await this.root.getAttribute("data-mode")) !== "track") {
+      await this.page.locator('[data-action="draw-track"]').click();
+      await expect(this.root).toHaveAttribute("data-mode", "track");
+    }
+    await showDrawer(this.page, "toggle-side-drawer");
+    const dock = this.page.locator('.side-panel [data-action="toggle-side-panel"]');
+    if ((await dock.count()) > 0 && (await dock.getAttribute("aria-expanded")) === "false") {
+      await dock.click();
+    }
+    const section = this.page.locator(".track-tool-section");
+    if ((await section.getAttribute("open")) === null) {
+      await section.locator("> summary").click();
+    }
+  }
+
   async chooseTrackSystem(brush: string): Promise<void> {
-    await showDrawer(this.page, "toggle-library");
-    const category = this.page.locator(`.palette [data-track-category="${brush}"]`);
+    await this.openTrackInspector();
+    const category = this.page.locator(`.track-tool-section [data-brush="${brush}"]`);
     await category.click();
     await expect(category).toHaveAttribute("aria-checked", "true");
+    await showDrawer(this.page, "toggle-library");
   }
 
   private async revealTrackItem(item: string): Promise<void> {
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     if (!item.startsWith(TRACK_ITEM_PREFIX) || (await button.count()) > 0) return;
-    await showDrawer(this.page, "toggle-library");
-    const systems = this.page.locator(".palette [data-track-category]");
+    await this.openTrackInspector();
+    const systems = this.page.locator(".track-tool-section [data-brush]");
     const count = await systems.count();
     for (let system = 0; system < count; system++) {
+      await showDrawer(this.page, "toggle-side-drawer");
       await systems.nth(system).click();
-      if ((await button.count()) > 0) return;
+      if ((await button.count()) > 0) {
+        await showDrawer(this.page, "toggle-library");
+        return;
+      }
     }
-    throw new Error(`no track system in the library lists ${item}`);
+    throw new Error(`no track system lists ${item}`);
   }
 
   async pick(item: string): Promise<void> {
+    if (item.startsWith("track:")) {
+      await this.openTrackInspector();
+      const brush = TRACK_TOOL_BRUSHES[item] ?? item;
+      const mapped = this.page.locator(`.track-tool-section [data-brush="${brush}"]`);
+      const choice =
+        (await mapped.count()) > 0
+          ? mapped
+          : this.page.locator(`.track-tool-section [data-brush="${item}"]`);
+      await choice.click();
+      await expect(choice).toHaveAttribute("aria-checked", "true");
+      await expect(this.root).toHaveAttribute("data-mode", "track");
+      return;
+    }
     await showDrawer(this.page, "toggle-library");
     await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);

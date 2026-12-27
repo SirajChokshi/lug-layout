@@ -569,6 +569,21 @@ function EditorShell({
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const [trackSettingsShown, setTrackSettingsShown] = useState(false);
+  const openTrack = useCallback(() => {
+    setTrackSettingsShown(true);
+    panels.setOpen("side", true);
+    if (narrow) setDrawer("side");
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const section = document.querySelector<HTMLDetailsElement>("details.track-tool-section");
+        if (section) {
+          section.open = true;
+          section.scrollIntoView({ block: "nearest" });
+        }
+      }),
+    );
+  }, [panels, narrow]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
@@ -800,7 +815,12 @@ function EditorShell({
           catalog={snapshot.catalog}
           trackTools={snapshot.trackTools}
         >
-          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+          <PalettePanel
+            editor={editor}
+            snapshot={snapshot}
+            palette={palette}
+            onOpenTrack={openTrack}
+          />
         </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
@@ -823,7 +843,12 @@ function EditorShell({
           />
           <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
-          <TrackToolSection editor={editor} snapshot={snapshot} />
+          <TrackToolSection
+            editor={editor}
+            snapshot={snapshot}
+            search={palette.search}
+            revealed={trackSettingsShown}
+          />
           {snapshot.mode === "select" && (
             <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           )}

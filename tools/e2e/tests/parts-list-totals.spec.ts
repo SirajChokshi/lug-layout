@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
-import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
+import { EditorPage, NINE_VOLT_TRACK, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
@@ -110,8 +110,12 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   expect(shopSign.status, shopSign.text).toBe("placeable");
   await editor.placeAt(shopSign.item, { x: 400, z: 0 });
   await editor.escape();
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
+  await page
+    .locator(".track-tool-section")
+    .getByRole("checkbox", { name: /Third-party track/u })
+    .check();
   await editor.chooseTrackSystem(FX_BRICKS);
-  await page.getByRole("checkbox", { name: /Third-party track/u }).check();
   const curve = (await page.locator(FX_CURVE).first().getAttribute("data-item")) ?? "";
   await editor.placeAt(curve, { x: 800, z: 0 });
   await editor.escape();
