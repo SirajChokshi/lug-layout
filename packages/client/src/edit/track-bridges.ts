@@ -1,3 +1,4 @@
+import { isLayoutPending } from "../layout/layout-link.ts";
 import type { IPlacementSearch } from "../layout/layout-placement-search.ts";
 import type { ConnectorTable, ModelConnectors, PartInstances } from "@brr/domain";
 import { chunkKey, chunkOf } from "@brr/math";
@@ -64,6 +65,35 @@ export class TrackBridges {
 
   bridge(a: number, aSide: BridgeSide, b: number, bSide: BridgeSide): boolean {
     if (this.pieces.length === 0) return false;
+    try {
+      return this.bridges(a, aSide, b, bSide);
+    } catch (error) {
+      if (isLayoutPending(error)) this.askSeats(aSide, bSide);
+      throw error;
+    }
+  }
+
+  private askSeats(aSide: BridgeSide, bSide: BridgeSide): void {
+    for (const p of this.touching(aSide.box)) {
+      const piece = this.pieces[p];
+      if (!piece) continue;
+      this.askSeat(p);
+      for (const q of piece.joints) {
+        const joined = this.pieces[q];
+        if (joined && boxesTouch(joined.box, bSide.box)) this.askSeat(q);
+      }
+    }
+  }
+
+  private askSeat(p: number): void {
+    try {
+      this.seatsOf(p);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
+  }
+
+  private bridges(a: number, aSide: BridgeSide, b: number, bSide: BridgeSide): boolean {
     for (const p of this.touching(aSide.box)) {
       const piece = this.pieces[p];
       if (!piece) continue;

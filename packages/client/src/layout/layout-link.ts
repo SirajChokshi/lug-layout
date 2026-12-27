@@ -1482,6 +1482,7 @@ export class LayoutLink {
         return;
       case "closureStep":
         this.owedReplies--;
+        this.closureStepped = true;
         this.closureListener?.(reply);
         this.arrive();
         return;
@@ -1492,6 +1493,15 @@ export class LayoutLink {
         this.arrive();
         return;
       case "clearance":
+        if (reply.more) {
+          this.envelopeListener?.(reply);
+          return;
+        }
+        this.owedEnvelopes.delete(reply.job);
+        if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
+        this.envelopeListener?.(reply);
+        this.arrive();
+        return;
       case "outline":
         this.owedEnvelopes.delete(reply.job);
         if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
@@ -1847,8 +1857,18 @@ export class LayoutLink {
         }
         return;
       case "envelopes":
-        if (request.call.op === "check" || request.call.op === "outline") {
-          this.owedEnvelopes.set(request.call.job, structuredClone(request));
+        const envelope = request.call;
+        if (envelope.op === "check" || envelope.op === "outline") {
+          this.owedEnvelopes.set(envelope.job, structuredClone(request));
+        } else if (envelope.op === "dropGuideway" || envelope.op === "dropEnvelope") {
+          const made = envelope.op === "dropGuideway" ? "guideway" : "envelope";
+          const at = this.journal.findIndex(
+            (kept) =>
+              kept.kind === "envelopes" &&
+              kept.call.op === made &&
+              kept.call.handle === envelope.handle,
+          );
+          if (at >= 0) this.journal.splice(at, 1);
         } else {
           this.journal.push(structuredClone(request));
         }
@@ -2262,6 +2282,14 @@ export class LayoutLink {
 
   private readonly heldPosts: LayoutRequest[] = [];
 
+  private closureStepped = false;
+
+  takeClosureStepped(): boolean {
+    const stepped = this.closureStepped;
+    this.closureStepped = false;
+    return stepped;
+  }
+
   onClosureStep(listener: (step: ClosureStepped) => void): void {
     this.closureListener = listener;
   }
@@ -2310,6 +2338,10 @@ export class LayoutLink {
   private editorEdit(call: EngineCall): void {
     this.editorEpoch++;
     this.engine(call);
+  }
+
+  get editorVersion(): number {
+    return this.editorEpoch;
   }
 
   private editorKey(key: string): string {
@@ -3917,6 +3949,7 @@ export class LayoutTrackEngine {
   }
 
   private sentOutlines(id: number, added: number): void {
+    if (added > 0) this.clearanceChanged(id);
     if (id >= this.askedBelow) return;
     const outlines = this.outlines.lists.of(id);
     for (let index = outlines.length - added; index < outlines.length; index++) {
@@ -3981,10 +4014,17 @@ export class LayoutTrackEngine {
     return this.send(op);
   }
 
-  currentRevision(): number {
+  private readonly clearanceVersions = new Map<number, number>();
+  private lastClearanceVersion = 0;
+
+  clearanceVersion(id: number): number {
     this.askedBelow = this.nextId;
     this.sync();
-    return this.revision;
+    return this.clearanceVersions.get(id) ?? 0;
+  }
+
+  private clearanceChanged(id: number): void {
+    this.clearanceVersions.set(id, ++this.lastClearanceVersion);
   }
 
   private begin(op: number): LayoutWords {
@@ -4109,6 +4149,7 @@ export class LayoutTrackEngine {
 
   clearanceDrop(id: number): void {
     if (!this.outlines.lists.drop(id)) return;
+    this.clearanceVersions.delete(id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
     this.sendEdit();
@@ -4118,6 +4159,7 @@ export class LayoutTrackEngine {
     const removed = this.clearanceCount(id) - count;
     if (removed <= 0) return this.clearanceCount(id);
     this.outlines.lists.truncate(id, count);
+    this.clearanceChanged(id);
     const words = this.mutate(TRACK_ENGINE.clearanceTruncate);
     words.push(id);
     words.push(count);
