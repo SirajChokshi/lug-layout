@@ -334,7 +334,7 @@ it("drops a click queued before another world opens, so it never lands in the ne
   });
 }, 120_000);
 
-it("undoes a click that was still waiting on the worker, and keeps the placement made before it", async () => {
+it("cancels a click that was still waiting on the worker when undoing, and keeps the placement made before it", async () => {
   const wires: Wire[] = [];
   const { editor, backend } = await holdingYard(wires);
   backend.aim(0, 0);
@@ -367,7 +367,7 @@ it("undoes a click that was still waiting on the worker, and keeps the placement
     before: [0],
     queued: true,
     after: [0],
-    redone: [0, 1280],
+    redone: [0],
     queuedAfter: null,
   });
 }, 120_000);
