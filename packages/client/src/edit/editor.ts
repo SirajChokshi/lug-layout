@@ -1539,6 +1539,7 @@ export interface EditorSnapshot
   readonly ghostRot: number;
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
+  readonly pendingTrains?: ReadonlyArray<number>;
   readonly selectionRefusal: string | null;
   readonly takingOut: string | null;
   readonly insideView: "off" | "loading" | "on";
@@ -2768,6 +2769,7 @@ interface GroupEdit extends ModelCheck {
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
+  readonly alone?: boolean;
   readonly riders?: CarriedAlong;
   readonly landing: HeldLanding | null;
   readonly copiedTrains: ReadonlyArray<CopiedTrain>;
@@ -2823,6 +2825,7 @@ interface TrackSkip {
 
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
 const NO_RIDING_TRAINS: ReadonlySet<ConsistHandle> = new Set();
+const RAIL_WORK = ["rails", "model track", "track graph"];
 const NOTHING_RIDES: RidingTrains = { trains: [], block: null };
 const HALF_TURN_RADIANS = Math.PI;
 
@@ -3722,6 +3725,8 @@ const NO_SELECTION_NOTES = {
   selectionOpensJoins: 0,
   selectionLeaves: NO_LEFT_JOINS,
 } as const;
+const NO_NOTES_CHANGED = {} as const;
+const NO_PENDING_TRAINS: ReadonlyArray<number> = [];
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";
 const SEATS_PENDING =
@@ -21417,6 +21422,22 @@ export class Editor implements IEditor, IEditedWorld {
     return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on ${state} layer "${layer?.name ?? ""}"`;
   }
 
+  private trainKept(train: ConsistHandle): boolean {
+    if (this.trainView(train) !== null) return true;
+    if (!train.live || !this.railsOwed()) return false;
+    this.trainBoxOwed = true;
+    return true;
+  }
+
+  private railsOwed(): boolean {
+    return (
+      this.trackWorld.drawing()?.graphSettling === true ||
+      RAIL_WORK.some((key) => this.deferredWork.has(key))
+    );
+  }
+
+  private trainBoxOwed = false;
+
   private selectableWhole(chosen: ReadonlyArray<SelectionMember>): ReadonlyArray<SelectionMember> {
     const whole = this.grouping.withGroups(chosen);
     const blocked = new Set<number>();
@@ -21426,7 +21447,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     return whole.filter((member) => {
       if (member.kind === "train") {
-        return this.trainView(member.train) !== null && this.selectable(member);
+        return this.trainKept(member.train) && this.selectable(member);
       }
       const group = this.grouping.outermostOf(member);
       return this.selectable(member) && (group === null || !blocked.has(group));
@@ -22064,9 +22085,13 @@ export class Editor implements IEditor, IEditedWorld {
     const members = this.selection.members;
     if (members.every((member) => member.kind === "train")) {
       const standing = members.filter(
-        (member) => member.kind === "train" && this.trainView(member.train) !== null,
+        (member) => member.kind === "train" && this.trainKept(member.train),
       );
       if (standing.length !== members.length) this.select(standing);
+    }
+    if (this.trainBoxOwed && !this.selectionMidEdit()) {
+      this.trainBoxOwed = false;
+      this.reselectShown(NO_NOTES_CHANGED);
     }
     const onRails = new Set(this.railYard.trains().map((train) => train.handle));
     this.update({
@@ -25270,15 +25295,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.showSelection();
   }
 
-  private reselectShown(): void {
+  private reselectShown(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
     const members = this.selection.members;
     if (members.length === 0 || this.selectionMidEdit()) return;
     const kept = this.selectableWhole(members);
     if (kept.length !== members.length) this.selection.replace(kept, null);
-    this.showSelection();
+    this.showSelection(notes);
   }
 
-  private showSelection(): void {
+  private showSelection(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
     this.selectionRevision++;
     const selection = this.selection.view(this.views);
     const members = this.selection.members;
@@ -25291,7 +25316,16 @@ export class Editor implements IEditor, IEditedWorld {
       }) ?? [],
     );
     this.judgeSelectionAsOneBody();
-    this.update({ selection, ...NO_SELECTION_NOTES });
+    const pendingTrains =
+      selection === null && this.railsOwed()
+        ? members.flatMap((member) =>
+            (member.kind === "train" || member.kind === "vehicle") && member.train.live
+              ? [this.trainSlot(member.train)]
+              : [],
+          )
+        : NO_PENDING_TRAINS;
+    if (pendingTrains.length > 0) this.trainBoxOwed = true;
+    this.update({ selection, pendingTrains, ...notes });
   }
 
   private selectionMidEdit(): boolean {
@@ -25570,6 +25604,13 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       const vehicle = this.selection.vehicle;
+      if (
+        this.selection.members.some(
+          (member) => member.kind === "train" || member.kind === "vehicle",
+        ) &&
+        this.railsOwed()
+      )
+        throw LAYOUT_PENDING;
       if (vehicle) {
         if (!this.state.readOnly) this.turnVehicle(vehicle.train, vehicle.member, eventTimeMs);
         return;
@@ -26292,6 +26333,15 @@ export class Editor implements IEditor, IEditedWorld {
   placeMoreLikeSelection(eventTimeMs: number): void {
     this.settleEdit(() => {
       const { readOnly } = this.state;
+      if (
+        !readOnly &&
+        this.railsOwed() &&
+        this.selection.members.length > 0 &&
+        this.selection.members.every(
+          (member) => member.kind === "train" || member.kind === "vehicle",
+        )
+      )
+        throw LAYOUT_PENDING;
       const selection =
         this.replayingInput !== null ? this.selection.view(this.views) : this.state.selection;
       if (!selection || readOnly) return;
@@ -27353,7 +27403,7 @@ export class Editor implements IEditor, IEditedWorld {
     let edit: GroupEdit;
     if (held.kind === "move") {
       edit = {
-        ...this.groupEdit(this.selection.acting, "move"),
+        ...this.groupEdit(this.selection.acting, "move", held.alone),
         models: held.models,
         pieces: held.pieces,
         trains: held.trains,
@@ -28852,6 +28902,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): GroupEdit {
     const picked = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
     const laid = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
+    if (this.railsOwed() && this.consists.consists().length > 0) throw LAYOUT_PENDING;
     const riders = alone || action === "delete" ? NO_RIDERS : this.carriedWith(picked, laid);
     const models = [...picked, ...riders.models];
     const indices = [...laid, ...riders.pieces];
@@ -28869,6 +28920,7 @@ export class Editor implements IEditor, IEditedWorld {
         (riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
         riding.block ??
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
+      alone,
       trackSkip: this.trackSkip(pieces, exempt),
       riders,
       landing: null,
