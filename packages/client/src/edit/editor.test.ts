@@ -32893,9 +32893,14 @@ async function tippedCopiesSettled(editor: IEditor): Promise<void> {
 
 async function turnedCopiesSettled(editor: IEditor): Promise<void> {
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
-  await vi.waitFor(() => expect(editor["turnedFrames"]["building"].size).toBe(0), {
-    timeout: 30_000,
-  });
+  await vi.waitFor(
+    () =>
+      expect({
+        turned: editor["turnedFrames"]["building"].size,
+        framed: editor["frameVariants"]["building"].size,
+      }).toEqual({ turned: 0, framed: 0 }),
+    { timeout: 30_000 },
+  );
 }
 
 async function backgroundLoadsSettled(editor: IEditor): Promise<void> {
@@ -33336,6 +33341,7 @@ it.each([
     for (let turn = 0; turn < turns; turn++) editor.rotate(0);
     await armSeated();
     editor.click(0, 0, 0);
+    await turnedCopiesSettled(editor);
 
     expect({ waited, early, seat: early.map((pose) => pose.replace(/^\S+ /u, "")) }).toEqual({
       waited: true,
