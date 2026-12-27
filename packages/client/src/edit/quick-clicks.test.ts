@@ -379,6 +379,30 @@ it.each([
 );
 
 it(
+  "places another axle just like the one in a hole when I ask for more in precise placement",
+  async () => {
+    const builder = await builderWith(AXLES);
+    const steps: ReadonlyArray<Step> = [
+      pick(0),
+      TURN,
+      clickAt(20),
+      ESCAPE,
+      clickAt(20, -50),
+      { kind: "mode" },
+      { kind: "place more" },
+      clickAt(320, 320),
+    ];
+    for (const step of steps) {
+      builder.act(step);
+      await builder.settled();
+    }
+
+    expect([...builder.editor.placedModels.values()].toSorted()).toEqual([1, 2]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
   "leaves no gap in a row like the axle in a hole of the world I reopened",
   async () => {
     const before = await builderWith(AXLES);
