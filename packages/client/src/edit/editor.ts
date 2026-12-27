@@ -35,6 +35,8 @@ import {
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { meshesSettled, NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
+  rectsOverlap,
+  roomRect,
   pointInRoom,
   regionHolds,
   BomCounter,
@@ -546,6 +548,7 @@ import {
   modelSubject,
   oldPartSubject,
   partSubject,
+  planSubject,
   trackPieceSubject,
   trainSubject,
 } from "../outcomes/reason-subjects.ts";
@@ -4112,6 +4115,18 @@ function planRefusal(planName: string, { cause, reason }: RefusedClick): PlanOpe
     return { kind: "refused", issues: [{ path: planName, message: reason }] };
   }
   return { kind: cause !== null && IN_THE_WAY.has(cause.code) ? "overlaps" : "blocked", reason };
+}
+
+function overOtherPlans({ before, after }: PlanChange): { plan: Subject; over: Subject[] } {
+  const opened = after.regions.at(-1);
+  if (!opened) throw new Error("no plan was opened");
+  const room = roomRect(opened);
+  return {
+    plan: planSubject(opened.id, opened.name),
+    over: before.regions
+      .filter((region) => rectsOverlap(roomRect(region), room))
+      .map(({ id, name }) => planSubject(id, name)),
+  };
 }
 
 function shapesWaitText(subject: string, other: string): string {
@@ -19380,7 +19395,10 @@ export class Editor implements IEditor, IEditedWorld {
     const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
     const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
     if (summary === null || serial === null) return;
-    const plan = edit.plan && planEditOutcome(edit.plan, this.planBoxes());
+    const plan =
+      edit.plan && summary.kind !== "open-plan"
+        ? planEditOutcome(edit.plan, this.planBoxes())
+        : null;
     const changes = [
       ...(plan ? plan.changes : editChanges(edit, this.subjectNames, this.joiningPins)),
       ...(extra?.changes ?? []),
@@ -19394,9 +19412,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const outcome = settleOutcome(changes, reasons, "no-change");
     const object = extra?.object;
+    const looseParts = edit.changes.filter(
+      ({ to }) => to !== null && this.subjectNames.isLoosePart(to.refId),
+    ).length;
     const action = plan
       ? plan.action
-      : { ...editAction(summary), ...(object !== undefined && { object }) };
+      : { ...editAction(summary, looseParts), ...(object !== undefined && { object }) };
     if (edit.step === "do") {
       this.stepTitles.set(serial, actionLabel(action, outcome));
       this.outcomes.report(action, outcome);
@@ -28722,13 +28743,13 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { models, pieces } };
   }
 
-  async addPlan({ plan, shards, missing }: StoredPlan): Promise<PlanOpening> {
+  async addPlan({ plan, shards, missing, event }: StoredPlan): Promise<PlanOpening> {
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return { kind: "refused", issues: stored.issues };
     if (stored.value.pieces.length > 0) await this.loadedSupport();
-    let opening: PlanOpening = { kind: "opened" };
+    let opening: PlanOpening = { kind: "blocked", reason: "" };
     const dropped = await this.whenLayoutAnswers(() => {
-      opening = this.openStoredPlan(plan, shards, stored.value, missing);
+      opening = this.openStoredPlan(plan, shards, stored.value, missing, event);
     });
     return dropped === null ? opening : { kind: "blocked", reason: dropped };
   }
@@ -28738,6 +28759,7 @@ export class Editor implements IEditor, IEditedWorld {
     shards: StoredPlan["shards"],
     { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
     missing: StoredPlan["missing"],
+    event: StoredPlan["event"],
   ): PlanOpening {
     const modelPoses = models.map((member) => member.pose);
     const targets = { modelPoses, piecePoses: pieces.map((piece) => piece.pose) };
@@ -28765,6 +28787,8 @@ export class Editor implements IEditor, IEditedWorld {
             })),
           }
         : null;
+    const adopted =
+      event && this.events.event() === null ? { event: { before: null, after: event } } : null;
     const planLayer = this.planLayerFor(change);
     const opened = this.history.commit(
       "open-plan",
@@ -28776,13 +28800,17 @@ export class Editor implements IEditor, IEditedWorld {
         ? { before: this.leftOut, after: [...this.leftOut, ...missing.leftOut] }
         : null,
       [],
-      unloaded
-        ? { ...(planLayer ?? { notes: null, layers: null, event: null }), unloaded }
+      unloaded || adopted
+        ? {
+            ...(planLayer ?? { notes: null, layers: null, event: null }),
+            ...adopted,
+            ...(unloaded && { unloaded }),
+          }
         : planLayer,
     );
     this.show(opened, performance.now());
     if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
-    return { kind: "opened" };
+    return { kind: "opened", ...overOtherPlans(change) };
   }
 
   private holdsExactly(
