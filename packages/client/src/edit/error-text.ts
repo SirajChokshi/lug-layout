@@ -12,11 +12,18 @@ const BROWSER_NETWORK_ERROR =
 const NETWORK_FAILED = "the connection failed; check it and try again";
 const SILENT_DOWNLOAD = /GET \S+ sent nothing for [\d.]+ s$/;
 const DOWNLOAD_STOPPED = "the download stopped; check your connection and try again";
+const STORAGE_LINK_ERROR =
+  /Connection to Indexed Database server lost(?:\. Refresh the page to try again)?$/;
+const STORAGE_LINK_LOST = "this browser lost its connection to the site's storage";
 const PART_LIBRARY_UNREACHED =
   "the part library can't be reached; check your connection and try again";
 
 export function storageIsFull(error: unknown): boolean {
   return error instanceof Error && error.name === STORAGE_FULL;
+}
+
+export function storageLinkLost(text: string): boolean {
+  return text.endsWith(STORAGE_LINK_LOST);
 }
 
 export function connectionFailed(error: unknown): boolean {
@@ -31,5 +38,6 @@ export function errorText(error: unknown): string {
   return text
     .replace(/\.+$/, "")
     .replace(BROWSER_NETWORK_ERROR, NETWORK_FAILED)
-    .replace(SILENT_DOWNLOAD, DOWNLOAD_STOPPED);
+    .replace(SILENT_DOWNLOAD, DOWNLOAD_STOPPED)
+    .replace(STORAGE_LINK_ERROR, STORAGE_LINK_LOST);
 }

@@ -173,7 +173,7 @@ import type {
 } from "../sheets/sheet-sets.ts";
 import { variantSourceTag } from "../catalog/catalog-listing.ts";
 import { NOT_AN_UNDERLAY_IMAGE, underlayImageType } from "../underlay/underlay-image.ts";
-import { errorText, releaseOfflineData, storageIsFull } from "./error-text.ts";
+import { errorText, releaseOfflineData, storageIsFull, storageLinkLost } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName, exportOwnerName } from "./export-file-name.ts";
 import { tippedVariantFile } from "./tipped-variant.ts";
@@ -208,7 +208,14 @@ function sourcesFirst<T extends { readonly file: StoredImport }>(entries: Readon
     .map(({ entry }) => entry);
 }
 
+const EDITS_KEPT = "The edits stay in this tab and are saved with the next change.";
 const SHEET_SETS_KEPT = "They stay in this tab and are saved with the next change.";
+const EXPORT_THEN_RELOAD =
+  "If this message stays, export the world (File menu, .brr.zip), then reload the page.";
+
+function keptText(reason: string, kept: string): string {
+  return storageLinkLost(reason) ? EXPORT_THEN_RELOAD : kept;
+}
 
 function nextStationIdOf(stations: ReadonlyArray<StationRecordV1>): number {
   return stations.reduce((next, station) => Math.max(next, station.id + 1), 0);
@@ -219,7 +226,7 @@ function newerStationsText({ schemaVersion }: NewerStationsFile): string {
 }
 
 function sheetSetSaveFailure(reason: string): string {
-  return `saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
+  return `saving the print sheets failed: ${reason}. ${keptText(reason, SHEET_SETS_KEPT)}`;
 }
 function unreadableSheetSetsText(unreadable: UnreadableSheetSets): string {
   if ("error" in unreadable) {
@@ -253,7 +260,7 @@ function unlistedKitsText(error: unknown): string {
 }
 
 function noticeWithSheetSetFailure(notice: string, reason: string): string {
-  return `${notice} Saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
+  return `${notice} Saving the print sheets failed: ${reason}. ${keptText(reason, SHEET_SETS_KEPT)}`;
 }
 
 interface UnstoredSheetSets {
@@ -261,6 +268,13 @@ interface UnstoredSheetSets {
   readonly reason: string;
   readonly fileError: string;
   readonly fileErrorOnceStored: string | null;
+}
+
+function unsavedLinkText(name: string, error: unknown): string | null {
+  const reason = errorText(error);
+  return storageLinkLost(reason)
+    ? `${name} isn't being saved: ${reason}. ${EXPORT_THEN_RELOAD}`
+    : null;
 }
 
 function unrestoredWorldText(name: string, error: unknown): string {
@@ -1576,7 +1590,7 @@ export class WorldSession implements IWorldSession {
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
-  private errorBeingRetried: string | null = null;
+  private errorsBeingRetried: ReadonlyArray<string | null | undefined> = [];
   private copyLost = false;
   private copyLostText: string | null = null;
   private unstoredModels: ReadonlyArray<string> = [];
@@ -2382,9 +2396,9 @@ export class WorldSession implements IWorldSession {
           ? error.message
           : error instanceof StoredByNewerVersion
             ? `saving failed: ${errorText(error)}.`
-            : `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
+            : `saving failed: ${errorText(error)}. ${keptText(errorText(error), EDITS_KEPT)}`;
       this.update({ fileError });
-      this.reportSavePending(saveRefusal(error, fileError));
+      this.reportSavePending(error, saveRefusal(error, fileError));
     } finally {
       this.worldSavesInFlight -= 1;
     }
@@ -2393,6 +2407,7 @@ export class WorldSession implements IWorldSession {
     } else if (landed === "stored") {
       if (this.copyLost && unstored.length === 0) await this.keepStoredCopy();
       this.reportSavedOnceStored();
+      if (this.unstoredSheetSets !== null) this.retrySaveLater();
     }
   }
 
@@ -2420,7 +2435,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private syncUnsaved(): void {
-    if (!this.saveFailed) this.stopRetryingSave();
+    if (!this.failedSaveToRetry()) this.stopRetryingSave();
     const unsavedEdits =
       !this.openWorldDeleted() &&
       (this.unsavedContent() ||
@@ -2490,15 +2505,19 @@ export class WorldSession implements IWorldSession {
   saveAgainIfFailed(): Promise<void> {
     return this.inFileQueue(async () => {
       if (!this.failedSaveToRetry()) return;
-      this.errorBeingRetried = this.lastSaveError;
-      await this.saveNow().finally(() => {
-        this.errorBeingRetried = null;
-      });
+      this.errorsBeingRetried = [this.lastSaveError, this.unstoredSheetSets?.reason];
+      try {
+        if (this.copyLost) await this.keepStoredCopy();
+        await this.saveNow();
+        if (this.canSave()) await this.storeUnstoredSheetSets();
+      } finally {
+        this.errorsBeingRetried = [];
+      }
     });
   }
 
   private failedSaveToRetry(): boolean {
-    return this.saveFailed && !this.openWorldDeleted();
+    return (this.saveFailed || this.unstoredSheetSets !== null) && !this.openWorldDeleted();
   }
 
   private retrySaveLater(): void {
@@ -2561,12 +2580,12 @@ export class WorldSession implements IWorldSession {
     });
   }
 
-  private reportSavePending(cause: Reason): void {
+  private reportSavePending(error: unknown, cause: Reason): void {
     this.savePending = true;
-    if (this.errorBeingRetried === null || this.lastSaveError !== this.errorBeingRetried) {
+    if (!this.errorsBeingRetried.includes(errorText(error))) {
       reportRefused(this.outcomes, SAVE, cause, "document");
     }
-    if (cause.code === REASON.storageFull) this.stopRetryingSave();
+    if (storageIsFull(error)) this.stopRetryingSave();
     else this.retrySaveLater();
   }
 
@@ -2710,10 +2729,10 @@ export class WorldSession implements IWorldSession {
       this.lastSaveError = errorText(error);
       this.syncUnsaved();
       this.setWorldView(current, { save: "failed" });
-      const fileError = failureText(current.name, error);
+      const fileError = unsavedLinkText(current.name, error) ?? failureText(current.name, error);
       this.copyLostText = fileError;
       this.update({ fileError });
-      this.reportSavePending(saveRefusal(error, fileError));
+      this.reportSavePending(error, saveRefusal(error, fileError));
       this.watchStoredCopy();
       return null;
     }
@@ -3434,7 +3453,7 @@ export class WorldSession implements IWorldSession {
     this.unstoredSheetSets = { worldId, reason, fileError, fileErrorOnceStored: notice };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
     this.update({ fileError });
-    this.reportSavePending(failedBecause(fileError));
+    this.reportSavePending(error, failedBecause(fileError));
   }
 
   private async versionsCleared(id: string): Promise<boolean> {
