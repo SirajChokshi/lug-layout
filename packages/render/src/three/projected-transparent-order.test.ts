@@ -167,11 +167,62 @@ it("culls and orders items exactly as three's drawing pipeline and the transpare
   expect(mismatches).toEqual([]);
 });
 
+it("culls and orders cached instances as three's drawing pipeline does across camera moves, with a parent transform, scaled instances, WebGPU clip space and a reversed depth buffer", () => {
+  const random = seeded(0xca4e);
+  const order = new ProjectedTransparentOrder();
+  const parent = new Matrix4().makeRotationY(0.7).setPosition(120, -16, -80);
+  const mismatches: string[] = [];
+  let culled = 0;
+  let kept = 0;
+  for (const part of PART_SPHERES) {
+    for (const count of [0, 1, 2, 17, 40]) {
+      const local = Float32Array.from(scatteredWorlds(random, count + 1));
+      const worlds = new Float64Array(count * 16);
+      for (let item = 0; item < count; item++) {
+        new Matrix4()
+          .multiplyMatrices(parent, new Matrix4().fromArray(local, (item + 1) * 16))
+          .toArray(worlds, item * 16);
+      }
+      order.cacheInstances(local, 1, parent, part, count);
+      const cameras = [
+        perspectiveCamera(random),
+        planCamera(random),
+        webGpu(perspectiveCamera(random)),
+        cuttingCamera(random),
+        webGpu(cuttingCamera(random)),
+        levelOrthographicCamera(random),
+        reversed(perspectiveCamera(random)),
+        reversed(cuttingCamera(random)),
+        reversed(planCamera(random)),
+      ];
+      for (const camera of cameras) {
+        const visible = order.projectCached(camera, count);
+        const drawn = [...order.visibleItems.subarray(0, visible)];
+        const expected = threesDrawOrder(camera, worlds, [part], count);
+        culled += count - visible;
+        kept += visible;
+        if (JSON.stringify(drawn) !== JSON.stringify(expected)) {
+          mismatches.push(
+            `${count} ${camera.type}: ${JSON.stringify(drawn)} vs ${JSON.stringify(expected)}`,
+          );
+        }
+      }
+    }
+  }
+
+  expect(mismatches).toEqual([]);
+  expect(culled).toBeGreaterThan(0);
+  expect(kept).toBeGreaterThan(0);
+});
+
 it("refuses array cameras, whose culling it doesn't reproduce", () => {
   const order = new ProjectedTransparentOrder();
   const worlds = new Float64Array(16);
 
   expect(() => order.project(new ArrayCamera(), worlds, PART_SPHERES, 2)).toThrow(
+    "array cameras aren't reproduced",
+  );
+  expect(() => order.projectCached(new ArrayCamera(), 0)).toThrow(
     "array cameras aren't reproduced",
   );
 });

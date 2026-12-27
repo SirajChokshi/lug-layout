@@ -491,7 +491,7 @@ export class SheetBlocks {
       );
     const hidden = ordered.length - shown.length;
     return hidden > 0
-      ? [...shown, `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`]
+      ? [...shown, `and ${plural(hidden, "more issue", "more issues")}: see Checks in the app`]
       : shown;
   }
 

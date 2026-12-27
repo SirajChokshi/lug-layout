@@ -15,6 +15,7 @@ import type { Placeable } from "./placeable.ts";
 const BOX_MAX_Y = 4;
 
 export interface PlanPlacement {
+  readonly viewHidden?: Uint8Array | null;
   readonly placeable: Placeable;
   readonly x: number;
   readonly z: number;
@@ -112,6 +113,7 @@ export class PlanChunks {
     const owner = new Uint32Array(count);
     const partStarts = new Uint32Array(count + 1);
     const partList: number[] = [];
+    let opened: Uint8Array | null = null;
     let i = 0;
     for (const placement of placements) {
       const ref = this.spriteOf(placement.placeable);
@@ -124,6 +126,10 @@ export class PlanChunks {
       pose[p + PLAN_POSE_ROT] = placement.rot;
       rest[i] = placement.yLdu;
       owner[i] = standInOwner(placement.id);
+      if (placement.viewHidden) {
+        opened ??= new Uint8Array(count);
+        opened[i] = 1;
+      }
       distinctParts(placement.placeable, partList);
       partStarts[i + 1] = partList.length;
       i++;
@@ -138,6 +144,7 @@ export class PlanChunks {
       owner,
       partStarts,
       parts: Uint32Array.from(partList),
+      ...(opened ? { opened } : {}),
     });
   }
 

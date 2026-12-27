@@ -1,3 +1,5 @@
+import type { Page } from "@playwright/test";
+
 export interface GroundSample {
   readonly sx: number;
   readonly sy: number;
@@ -87,4 +89,109 @@ export function fitGroundMap(samples: ReadonlyArray<GroundSample>): GroundMap {
       };
     },
   };
+}
+
+interface PointerInputState {
+  altKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  buttons: number;
+  pointerId: number;
+}
+
+interface SamplingDocument extends Document {
+  groundPointerInput?: PointerInputState;
+}
+
+export function trackGroundPointerInput(): void {
+  const current: SamplingDocument = document;
+  if (current.groundPointerInput) return;
+  const state: PointerInputState = {
+    altKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    metaKey: false,
+    buttons: 0,
+    pointerId: 1,
+  };
+  current.groundPointerInput = state;
+  const record = (event: Event): void => {
+    if (!event.isTrusted) return;
+    if (event instanceof KeyboardEvent || event instanceof MouseEvent) {
+      state.altKey = event.altKey;
+      state.ctrlKey = event.ctrlKey;
+      state.shiftKey = event.shiftKey;
+      state.metaKey = event.metaKey;
+    }
+    if (event instanceof PointerEvent && event.pointerType === "mouse") {
+      state.buttons = event.buttons;
+      state.pointerId = event.pointerId;
+    }
+  };
+  for (const type of ["keydown", "keyup", "pointerdown", "pointerup", "pointermove"]) {
+    window.addEventListener(type, record, { capture: true, passive: true });
+  }
+}
+
+export async function sampleGround(
+  page: Page,
+  points: ReadonlyArray<{ readonly sx: number; readonly sy: number }>,
+): Promise<ReadonlyArray<GroundSample>> {
+  const result = await page.evaluate(
+    async (candidates) => {
+      const current: SamplingDocument = document;
+      const input = current.groundPointerInput;
+      if (!input) throw new Error("the ground sampling input tracker is missing");
+      const root = document.querySelector(".editor");
+      const samples: GroundSample[] = [];
+      let last: { sx: number; sy: number } | null = null;
+      for (const { sx, sy } of candidates) {
+        const element = document.elementFromPoint(sx, sy);
+        if (!element?.matches("canvas.scene")) continue;
+        element.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            composed: true,
+            clientX: sx,
+            clientY: sy,
+            screenX: sx,
+            screenY: sy,
+            pointerType: "mouse",
+            isPrimary: true,
+            button: -1,
+            ...input,
+          }),
+        );
+        last = { sx, sy };
+        if (root?.getAttribute("data-layout-worker") === "waiting") {
+          await new Promise<void>((resolve, reject) => {
+            const observer = new MutationObserver(() => {
+              if (root.getAttribute("data-layout-worker") !== "waiting") {
+                observer.disconnect();
+                window.clearTimeout(timer);
+                resolve();
+              }
+            });
+            const timer = window.setTimeout(() => {
+              observer.disconnect();
+              reject(new Error("the layout worker did not finish sampling the ground"));
+            }, 60_000);
+            observer.observe(root, { attributes: true, attributeFilter: ["data-layout-worker"] });
+          });
+        }
+        const value = root?.getAttribute("data-hover");
+        if (!value) continue;
+        const [x, z] = value.split(",").map(Number);
+        if (x === undefined || z === undefined) {
+          throw new Error(`unreadable hover "${value}"`);
+        }
+        samples.push({ sx, sy, x, z });
+      }
+      return { samples, last };
+    },
+    [...points],
+  );
+  if (result.last) await page.mouse.move(result.last.sx, result.last.sy);
+  return result.samples;
 }

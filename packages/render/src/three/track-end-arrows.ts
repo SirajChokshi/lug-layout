@@ -380,6 +380,7 @@ export class TrackEndArrows {
   private readonly scale = new Float64Array(1);
   private slots = new SlotBuffer(new Float32Array(0), ARROW_SLOT_FLOATS);
   private rimOrderedFor: Camera | null = null;
+  private drawnParts = -1;
   private readonly arrowTurn = new Euler();
   private readonly arrowQuaternion = new Quaternion();
   private readonly arrowLocal = new Matrix4();
@@ -417,8 +418,10 @@ export class TrackEndArrows {
     this.arrowCount = markers.length;
     const items = this.arrowCount * PARTS_PER_ARROW;
     if (items > this.slots.count) this.reserve(items);
+    let drawnParts = 1 << POST;
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
       const { kind, headingRadians, widthLdu } = markerAt(markers, arrow);
+      drawnParts |= 1 << this.headParts[kind];
       this.caps[arrow] =
         widthLdu === null
           ? Number.POSITIVE_INFINITY
@@ -437,6 +440,23 @@ export class TrackEndArrows {
     }
     this.mesh.visible = items > 0;
     this.rim.visible = items > 0;
+    if (drawnParts !== this.drawnParts) {
+      this.drawnParts = drawnParts;
+      const geometry = this.mesh.geometry;
+      const index = geometry.getIndex();
+      if (index) {
+        const { indices, vertexParts } = this.template;
+        let count = 0;
+        for (let i = 0; i < indices.length; i++) {
+          const vertex = indices[i] ?? 0;
+          if ((drawnParts & (1 << (vertexParts[vertex] ?? 0))) !== 0) {
+            index.setX(count++, vertex);
+          }
+        }
+        index.needsUpdate = true;
+        geometry.setDrawRange(0, count);
+      }
+    }
     this.place(renderOriginX, renderOriginZ);
   }
 
@@ -545,6 +565,7 @@ export class TrackEndArrows {
     const geometry = this.geometryFor(this.slots);
     this.mesh.geometry = geometry;
     this.rim.geometry = geometry;
+    this.drawnParts = -1;
     previous.dispose();
   }
 

@@ -109,7 +109,7 @@ struct Primitive {
 
 struct Loaded {
     solid: PartSolid,
-    first_ray: Vec<RayTerms>,
+    first_ray: std::cell::OnceCell<Vec<RayTerms>>,
 }
 
 struct Shared<'a> {
@@ -185,13 +185,11 @@ impl SolidTable {
             self.verdicts.fill(EMPTY_VERDICT);
             self.waived.clear();
         }
-        self.probes[part] = vec![UNPROBED; solid.triangles.len() * AXES];
-        let first = first_ray(&self.rays);
-        let first_ray = solid.triangles[..solid.body_triangles]
-            .iter()
-            .map(|t| ray_terms(t, &first))
-            .collect();
-        self.parts[part] = Some(Loaded { solid, first_ray });
+        self.probes[part] = Vec::new();
+        self.parts[part] = Some(Loaded {
+            solid,
+            first_ray: std::cell::OnceCell::new(),
+        });
     }
 
     pub fn bounds_meet(&self, a: usize, ma: &Matrix, b: usize, mb: &Matrix) -> bool {
@@ -805,7 +803,11 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
         return OUTSIDE;
     }
     let body = &solid.triangles[..solid.body_triangles];
-    let mut place = parity(body, &loaded.first_ray, p, shared.rays);
+    let prepared = loaded.first_ray.get_or_init(|| {
+        let first = first_ray(shared.rays);
+        body.iter().map(|t| ray_terms(t, &first)).collect()
+    });
+    let mut place = parity(body, prepared, p, shared.rays);
     if place == INSIDE {
         return INSIDE;
     }
@@ -935,7 +937,7 @@ fn inside_near(shared: &Shared, loaded: &Loaded, probes: &mut [f64], t: usize) -
 fn crosses_from_face(
     shared: &Shared,
     own: &Loaded,
-    own_probes: &mut [f64],
+    own_probes: &mut Vec<f64>,
     t: usize,
     other: &Loaded,
     to_other: &Matrix,
@@ -947,6 +949,9 @@ fn crosses_from_face(
     }
     if place != ON_SURFACE {
         return false;
+    }
+    if own_probes.is_empty() {
+        own_probes.resize(own.solid.triangles.len() * AXES, UNPROBED);
     }
     let Some(near) = inside_near(shared, own, own_probes, t) else {
         return false;

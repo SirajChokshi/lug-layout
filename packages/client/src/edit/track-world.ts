@@ -1,3 +1,12 @@
+import {
+  headroomInput,
+  NO_HEADROOM,
+  type HeadroomOwner,
+  type HeadroomReport,
+  type HeadroomSection,
+  type HeadroomUnder,
+} from "../plan/bridge-headroom.ts";
+import type { HeadroomSpans } from "./track-drawing.ts";
 import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   SOLID_BOX_FLOATS,
@@ -30,7 +39,8 @@ import {
   type ISceneBackend,
   type WorldBox,
 } from "@brr/render";
-import type { BundleIndex, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
+import type { BundleIndex, PieceKind, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
+import type { ImportedTrack } from "@brr/import";
 import type { Issue } from "@brr/schema/decode";
 import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -227,6 +237,7 @@ export interface ITrackWorld extends PlanTrackSource {
   drawing(): TrackDrawing | null;
   laidInstances(): ChunkInstances | null;
   pieceCatalog(): TrackCatalog["pieces"];
+  modelTrackKinds(placeable: Placeable): ReadonlyArray<readonly [ModelTrackKind, number]>;
   requestPieceMeshes(): void;
   requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
@@ -298,6 +309,7 @@ export interface ITrackWorld extends PlanTrackSource {
   unsupportedCount(): number | null;
   unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
+  headroom(): HeadroomReport;
   raisedTrack(): RaisedTrackRows;
   trackOverRoad(): TrackOwners;
   lowClearanceCount(): number | null;
@@ -327,6 +339,7 @@ interface MeasuredSupport {
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
 const CROSSING_FRAME_RISE_LDU = 24;
+const NO_CROSSING_PIECES: ReadonlyArray<PlacedTrackPiece> = [];
 
 function crossingFrame(
   { tracks }: LevelCrossing,
@@ -364,6 +377,33 @@ export interface ModelTrackJoins {
 }
 const WITHDRAWN_CAPACITY = 64;
 const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
+export type ModelTrackKind = PieceKind | "unknown";
+
+interface TrackKindIndex {
+  readonly catalog: TrackCatalog;
+  readonly derived: ReadonlyArray<TrackPiece>;
+  readonly partCount: number;
+  readonly kindOf: ReadonlyMap<string, PieceKind>;
+  readonly carried: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly unknown: ReadonlySet<string>;
+}
+
+function carriedTrackParts(
+  placed: ReadonlyArray<Pick<PlacedTrackSubPart, "partId" | "catalogPart">>,
+): Map<string, ReadonlyArray<string>> {
+  const carried = new Map<string, string[]>();
+  for (const { partId, catalogPart } of placed) {
+    const parts = carried.get(partId);
+    if (parts) parts.push(catalogPart);
+    else carried.set(partId, [catalogPart]);
+  }
+  return carried;
+}
+
+function riddenTrack(row: ImportedTrack["parts"][number]): boolean {
+  return (row.gate ?? []).some((end) => end.riders.length > 0);
+}
+
 const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
 const UNPLACED_MATRIX_FLOATS = 12;
@@ -398,6 +438,7 @@ export class TrackWorld implements ITrackWorld {
   private pendingRestored: TrackDrawing | null = null;
   private readonly modelTracks = new Map<string, Map<ImportedTrackContent, ModelTrackEnds>>();
   private readonly stagedTracks = new Map<string, ModelTrackInputs>();
+  private kindIndex: TrackKindIndex | null = null;
   private derived: ReadonlyArray<TrackPiece> = [];
   private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
   private derivedCatalog: TrackCatalog | null = null;
@@ -419,6 +460,15 @@ export class TrackWorld implements ITrackWorld {
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
   private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
   private lowTrack: ReadonlyArray<LowClearance> | null = null;
+  private headroomCache: {
+    readonly spans: HeadroomSpans;
+    readonly roads: ReadonlyArray<RoadPlacement>;
+    readonly models: ReadonlyArray<PlacedModel>;
+    readonly input: Float64Array;
+    gaps: Float64Array | null;
+    report: HeadroomReport | null;
+  } | null = null;
+  private unidentifiedHeadroom: HeadroomReport | null = null;
   private crossingRamps: CrossingRamps | null = null;
   private suggested: ReadonlyArray<SuggestedCrossing> = [];
   private suggestedViews: ReadonlyArray<CrossingView> | null = null;
@@ -573,6 +623,75 @@ export class TrackWorld implements ITrackWorld {
 
   pieceCatalog(): TrackCatalog["pieces"] {
     return this.trackCatalog?.pieces ?? [];
+  }
+
+  modelTrackKinds(placeable: Placeable): ReadonlyArray<readonly [ModelTrackKind, number]> {
+    const catalog = this.trackCatalog;
+    if (!catalog) return [];
+    const parts = this.catalog.parts();
+    if (
+      this.kindIndex === null ||
+      this.kindIndex.catalog !== catalog ||
+      this.kindIndex.derived !== this.derived ||
+      this.kindIndex.partCount !== parts.length
+    ) {
+      const kindOf = new Map<string, PieceKind>();
+      for (const piece of [...catalog.pieces, ...this.derived]) kindOf.set(piece.part, piece.kind);
+      for (const part of parts) {
+        const kind = kindOf.get(part.id);
+        if (kind === undefined) continue;
+        for (const old of part.movedFrom ?? []) if (!kindOf.has(old)) kindOf.set(old, kind);
+      }
+      this.kindIndex = {
+        catalog,
+        derived: this.derived,
+        partCount: parts.length,
+        kindOf,
+        carried: carriedTrackParts(this.libraryPlaced),
+        unknown: new Set(parts.flatMap((part) => (part.role === "track" ? [part.id] : []))),
+      };
+    }
+    const index = this.kindIndex;
+    const imported = this.catalog.importedTrack(placeable);
+    const localKinds = new Map<string, PieceKind>();
+    const localUnknown = new Set<string>();
+    for (const row of imported?.parts ?? []) {
+      if (!riddenTrack(row)) continue;
+      localUnknown.add(row.partId);
+      if (row.piece !== undefined && !index.kindOf.has(row.partId) && !localKinds.has(row.partId)) {
+        localKinds.set(row.partId, row.piece.kind);
+      }
+    }
+    const kindOf = (id: string): PieceKind | undefined =>
+      index.kindOf.get(id) ?? localKinds.get(id);
+    const localCarried = carriedTrackParts(imported?.placed ?? []);
+    const counts = new Map<ModelTrackKind, number>();
+    const add = (kind: ModelTrackKind): void => {
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    };
+    const instances = placeable.parts;
+    for (let i = 0; i < instances.count; i++) {
+      const id = parts[instances.partIndex[i] ?? -1]?.id;
+      if (id === undefined) continue;
+      const kind = kindOf(id);
+      if (kind !== undefined) {
+        add(kind);
+        continue;
+      }
+      const inner = index.carried.get(id);
+      const own = localCarried.get(id);
+      for (const part of inner ?? []) add(kindOf(part) ?? "unknown");
+      for (const part of own ?? []) add(kindOf(part) ?? "unknown");
+      if (
+        inner === undefined &&
+        own === undefined &&
+        (index.unknown.has(id) || localUnknown.has(id))
+      ) {
+        add("unknown");
+      }
+    }
+    for (const pair of imported?.paired ?? []) add(kindOf(pair.catalogPart) ?? "unknown");
+    return [...counts];
   }
 
   requestPieceMeshes(): void {
@@ -1277,6 +1396,145 @@ export class TrackWorld implements ITrackWorld {
     return { laid, carriers };
   }
 
+  headroom(): HeadroomReport {
+    const track = this.track;
+    if (!track || track.raisedCount() === 0) {
+      this.headroomCache = null;
+      if (!track) return NO_HEADROOM;
+      const unidentified: HeadroomOwner[] = [];
+      for (const model of this.heldTrackModels) {
+        const carried = this.modelTrack(model.placeable);
+        if (carried && carried.unidentified.length > 0) {
+          unidentified.push({ kind: "model", id: model.id });
+        }
+      }
+      if (unidentified.length === 0) {
+        this.unidentifiedHeadroom = null;
+        return NO_HEADROOM;
+      }
+      const previous = this.unidentifiedHeadroom;
+      if (
+        previous &&
+        previous.train === track.tallestTrain &&
+        previous.unidentified?.length === unidentified.length &&
+        previous.unidentified.every(
+          (owner, i) => owner.id === unidentified[i]?.id && owner.kind === unidentified[i]?.kind,
+        )
+      ) {
+        return previous;
+      }
+      this.unidentifiedHeadroom = {
+        train: track.tallestTrain,
+        sections: [],
+        unidentified,
+      };
+      return this.unidentifiedHeadroom;
+    }
+    const spans = track.headroomSpans();
+    const roads = this.roads;
+    const models = this.heldTrackModels;
+    let cache = this.headroomCache;
+    if (!cache || cache.spans !== spans || cache.roads !== roads || cache.models !== models) {
+      cache = {
+        spans,
+        roads,
+        models,
+        input: headroomInput(spans, roads),
+        gaps: null,
+        report: null,
+      };
+      this.headroomCache = cache;
+    }
+    const train = track.tallestTrain;
+    if (cache.report && cache.report.train === train) return cache.report;
+    const gaps: Float64Array = cache.gaps ?? this.installedKernel().verticalGaps(cache.input);
+    cache.gaps = gaps;
+    const owner = (piece: number): HeadroomOwner | null => {
+      if (piece < track.pieceCount) return { kind: "track", id: piece };
+      const carrier = this.carrierOf(piece);
+      return carrier ? { kind: "model", id: carrier.id } : null;
+    };
+    const under = new Map<number, HeadroomUnder[]>();
+    for (let i = 0; i + 3 < gaps.length; i += 4) {
+      const upper = gaps[i] ?? 0;
+      const lower = gaps[i + 1] ?? 0;
+      const gapLdu = gaps[i + 2] ?? 0;
+      const uncertain = gaps[i + 3] === 1;
+      if (upper === lower) continue;
+      if (uncertain && lower >= 0 && track.tracksJoined(upper, lower)) continue;
+      let entry: HeadroomUnder | null = null;
+      if (lower < 0) {
+        const road = roads[-1 - lower];
+        if (road) {
+          entry = {
+            owner: { kind: "model", id: road.id },
+            kind: "road",
+            gapLdu,
+            unverified: true,
+            uncertain,
+          };
+        }
+      } else {
+        const below = owner(lower);
+        if (below) {
+          entry = {
+            owner: below,
+            kind: "track",
+            gapLdu,
+            unverified: spans.unverified[lower] === true,
+            uncertain,
+          };
+        }
+      }
+      if (!entry) continue;
+      const found = entry;
+      const list = under.get(upper) ?? [];
+      const same = list.findIndex(
+        (known) =>
+          known.kind === found.kind &&
+          known.owner.kind === found.owner.kind &&
+          known.owner.id === found.owner.id,
+      );
+      if (same < 0) list.push(entry);
+      else {
+        const known = list[same];
+        if (known) {
+          list[same] = {
+            ...(entry.gapLdu < known.gapLdu ? entry : known),
+            unverified: entry.unverified || known.unverified,
+            uncertain: entry.uncertain === true || known.uncertain === true,
+          };
+        }
+      }
+      under.set(upper, list);
+    }
+    const [bottom] = track.verticalRange();
+    const sections: HeadroomSection[] = [];
+    for (const piece of spans.raised) {
+      const above = owner(piece);
+      if (!above) continue;
+      sections.push({
+        owner: above,
+        under: under.get(piece) ?? [],
+        groundGapLdu: (spans.bottom[piece] ?? 0) - bottom,
+        unverified: spans.unverified[piece] === true,
+      });
+    }
+    const missing = spans.missing.flatMap((piece) => {
+      const found = owner(piece);
+      return found ? [found] : [];
+    });
+    const unidentified: HeadroomOwner[] = [];
+    for (const model of models) {
+      const carried = this.modelTrack(model.placeable);
+      if (carried && carried.unidentified.length > 0) {
+        unidentified.push({ kind: "model", id: model.id });
+      }
+    }
+    cache.report = { train, sections, missing, unidentified };
+    return cache.report;
+  }
+
   trackOverRoad(): TrackOwners {
     return this.splitByOwner(this.suggested.flatMap((crossing) => crossing.trackPlacements));
   }
@@ -1316,8 +1574,8 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     const ramps = this.crossingRamps;
     if (!track || !ramps) return;
-    const pieces = track.crossingPieces();
     const roads = this.roads;
+    const pieces = roads.length === 0 ? NO_CROSSING_PIECES : track.crossingPieces();
     const inputs = this.crossingInputs;
     if (
       this.suggested.length === 0 &&

@@ -1,0 +1,63 @@
+{
+  "format": "brr.shard",
+  "placements": [
+    {
+      "color": 2,
+      "pose": {
+        "heading": 0,
+        "height": 0,
+        "position": ["81920", "0", "0", "0", "10240", "0", "0", "0"]
+      },
+      "ref": "ldraw:3811"
+    },
+    {
+      "color": 2,
+      "pose": {
+        "heading": 0,
+        "height": 0,
+        "position": ["81920", "0", "0", "0", "20480", "0", "0", "0"]
+      },
+      "ref": "ldraw:3811"
+    },
+    {
+      "color": 2,
+      "pose": {
+        "heading": 0,
+        "height": 0,
+        "position": ["81920", "0", "0", "0", "30720", "0", "0", "0"]
+      },
+      "ref": "ldraw:3811"
+    },
+    {
+      "color": 2,
+      "pose": {
+        "heading": 0,
+        "height": 0,
+        "position": ["81920", "0", "0", "0", "40960", "0", "0", "0"]
+      },
+      "ref": "ldraw:3811"
+    }
+  ],
+  "schemaVersion": 3,
+  "superChunk": [1, 0],
+  "track": [
+    {
+      "index": 15,
+      "pose": {
+        "heading": 4,
+        "height": 0,
+        "position": ["81920", "0", "0", "0", "20480", "0", "0", "0"]
+      },
+      "ref": "ldraw:74746"
+    },
+    {
+      "index": 16,
+      "pose": {
+        "heading": 4,
+        "height": 0,
+        "position": ["81920", "0", "0", "0", "25600", "0", "0", "0"]
+      },
+      "ref": "ldraw:74747"
+    }
+  ]
+}

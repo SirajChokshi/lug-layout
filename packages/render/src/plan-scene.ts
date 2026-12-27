@@ -23,6 +23,7 @@ export interface PlanInstances {
   readonly owner: Uint32Array;
   readonly partStarts: Uint32Array;
   readonly parts: Uint32Array;
+  readonly opened?: Uint8Array;
 }
 
 export interface PlanPartLines {

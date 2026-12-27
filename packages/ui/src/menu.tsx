@@ -6,6 +6,7 @@ export interface MenuItem {
   readonly shortcut?: string;
   readonly disabled?: boolean;
   readonly checked?: boolean;
+  readonly toggle?: boolean;
   readonly separatorBefore?: boolean;
   readonly onSelect: () => void;
 }
@@ -143,8 +144,14 @@ export function Menu({
             >
               <button
                 type="button"
-                role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-                aria-checked={item.checked}
+                role={
+                  item.toggle !== undefined
+                    ? "menuitemcheckbox"
+                    : item.checked === undefined
+                      ? "menuitem"
+                      : "menuitemradio"
+                }
+                aria-checked={item.toggle ?? item.checked}
                 className="menu-item"
                 data-action={item.action}
                 disabled={item.disabled}

@@ -215,6 +215,7 @@ export interface DragRoute {
   readonly fitMiss: ReadonlyArray<Reason>;
   readonly fitGhost: SmartFit | null;
   readonly frame: TrackFrame;
+  readonly reachable: ReadonlyArray<TrackMove>;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -485,6 +486,7 @@ export class TrackDrag {
   private seatsPending: boolean;
   private start: Pose16 | null;
   private moves: ReadonlyArray<TrackMove> = NO_MOVES;
+  private reachable: ReadonlyArray<TrackMove> = NO_MOVES;
   private blockedMove: TrackMove | null = null;
   private blocker = NO_OBSTACLE;
   private closure: ClosureState = null;
@@ -648,6 +650,10 @@ export class TrackDrag {
       if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
     }
     this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
+    this.reachable =
+      this.closure !== "impossible" || this.goal === null
+        ? NO_MOVES
+        : (smart?.reachable ?? this.unjoined(followed).moves);
     const end = this.runEnd(this.runStart, this.moves);
     const miss = this.missSpan;
     miss[0] = end.endXStuds - hitX / STUD_LDU;
@@ -873,6 +879,7 @@ export class TrackDrag {
       last !== null &&
       last.start === start &&
       last.moves === this.moves &&
+      last.reachable === this.reachable &&
       last.blockedMove === this.blockedMove &&
       last.closure === this.closure &&
       last.goal === this.goal &&
@@ -899,6 +906,7 @@ export class TrackDrag {
       fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
       fitGhost: smart?.fitGhost ?? null,
       frame: smart?.frame ?? NO_RUN_FRAME,
+      reachable: this.reachable,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;

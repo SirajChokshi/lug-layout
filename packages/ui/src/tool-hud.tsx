@@ -6,7 +6,6 @@ import {
   toolHints,
   TOOL_TIP_TEXTS,
   toolTipId,
-  type EditorMode,
   type EditorSnapshot,
   type IEditorCamera,
   type HotbarSlotView,
@@ -46,6 +45,7 @@ interface ToolStatusProps {
   readonly welcomeOpen: boolean;
   readonly camera: IEditorCamera;
   readonly onTryAgain: () => void;
+  readonly onToggleSeated: () => void;
 }
 
 interface HotbarDockProps {
@@ -288,11 +288,11 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
 
 function useToolTip(
   toolTips: IToolTips,
-  mode: EditorMode,
+  snapshot: Pick<EditorSnapshot, "mode" | "armedTable">,
   shellMode: ShellMode,
   ready: boolean,
 ): string | null {
-  const tool = toolTipId(mode, shellMode);
+  const tool = toolTipId(snapshot, shellMode);
   const shown = useSyncExternalStore(
     (listener) => toolTips.subscribe(listener),
     () => toolTips.shown(),
@@ -311,6 +311,7 @@ export function ToolStatus({
   welcomeOpen,
   camera,
   onTryAgain,
+  onToggleSeated,
 }: ToolStatusProps) {
   const { mode: viewMode } = useCameraSnapshot(camera);
   const view = toolHints(snapshot, play, shellMode, viewMode);
@@ -319,7 +320,7 @@ export function ToolStatus({
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   const tip = useToolTip(
     toolTips,
-    snapshot.mode,
+    snapshot,
     shellMode,
     snapshot.status === "ready" && !welcomeOpen,
   );
@@ -356,6 +357,20 @@ export function ToolStatus({
             </button>
           </span>
         )}
+        {snapshot.mode === "place" &&
+          snapshot.heldPose !== null &&
+          !snapshot.readOnly &&
+          shellMode !== "play" && (
+            <button
+              type="button"
+              className="tool-pose"
+              data-action="toggle-seated"
+              aria-pressed={snapshot.heldPose === "seated"}
+              onClick={onToggleSeated}
+            >
+              {snapshot.heldPose === "seated" ? "Stand up" : "Sit down"}
+            </button>
+          )}
         {view.hints.length > 0 && (
           <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
             {view.hints.map((hint) => (
@@ -383,7 +398,7 @@ export function ToolTip({
 }: Pick<ToolStatusProps, "snapshot" | "shellMode" | "toolTips" | "welcomeOpen">) {
   const tip = useToolTip(
     toolTips,
-    snapshot.mode,
+    snapshot,
     shellMode,
     snapshot.status === "ready" && !welcomeOpen,
   );

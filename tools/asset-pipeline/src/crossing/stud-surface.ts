@@ -1,9 +1,9 @@
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { INHERIT_COLOR } from "../ldraw/walk.ts";
+import { INHERIT_COLOR, type PlacedPolygon } from "../ldraw/walk.ts";
 import { nativeTrack, rootsOf } from "../track/native-track.ts";
-import { planOutline, type BakedOutline } from "./plan-outline.ts";
+import { batchedPlanOutlines, type BakedOutline } from "./plan-outline.ts";
 
 export interface BakedStudSurface {
   readonly yLdu: number;
@@ -33,12 +33,24 @@ export function studSurfaces(
     ),
     "track-geometry stud-surfaces",
   );
+  const inputs: PlacedPolygon[][] = [];
+  for (const { surface, error } of rows) {
+    if (error !== undefined) {
+      batchedPlanOutlines(inputs);
+      throw new Error(error);
+    }
+    if (surface) {
+      inputs.push(surface.polygons.map((vertices) => ({ color: INHERIT_COLOR, vertices })));
+    }
+  }
+  const outlines = batchedPlanOutlines(inputs);
+  let index = 0;
   return new Map(
-    rows.map(({ file, surface, error }) => {
-      if (error !== undefined) throw new Error(error);
+    rows.map(({ file, surface }) => {
       if (!surface) return [file, null];
-      const polygons = surface.polygons.map((vertices) => ({ color: INHERIT_COLOR, vertices }));
-      return [file, { yLdu: surface.yLdu, above: planOutline(polygons) }];
+      const above = outlines[index++];
+      if (!above) throw new Error(`track-geometry plan-outlines returned no outline for ${file}`);
+      return [file, { yLdu: surface.yLdu, above }];
     }),
   );
 }

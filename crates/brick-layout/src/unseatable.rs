@@ -97,13 +97,6 @@ impl UnseatableCheck {
         }
     }
 
-    pub fn reserve(&mut self, connectors: usize, models: usize) {
-        self.boxed
-            .reserve(connectors.saturating_sub(self.boxed.len()));
-        self.models
-            .reserve(models.saturating_sub(self.models.len()));
-    }
-
     pub fn begin_model(&mut self, owner: u32) {
         let at = self.boxed.len();
         self.models.push(ModelSpan {

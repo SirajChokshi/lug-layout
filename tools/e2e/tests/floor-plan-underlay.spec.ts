@@ -81,10 +81,19 @@ test("a floor plan scaled by its 10 m scale bar stays with the world through a r
   await expect(page.locator(".underlay-calibrator")).toHaveCount(0);
   await expect(section).toHaveAttribute("data-underlay", "");
 
-  await section
-    .locator('input[aria-label="Choose a PNG or JPEG floor plan"]')
-    .setInputFiles(planFile);
+  const choose = section.locator('[data-action="choose-underlay"]');
+  const fileField = section.locator('input[aria-label="Choose a PNG or JPEG floor plan"]');
   const dialog = page.locator(".underlay-calibrator");
+  await choose.focus();
+  await fileField.setInputFiles(planFile);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(choose).toBeFocused();
+
+  const asked = page.waitForEvent("filechooser");
+  await choose.click();
+  await (await asked).setFiles(planFile);
   const picture = dialog.locator(".underlay-picture img");
   await expect
     .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
@@ -103,6 +112,7 @@ test("a floor plan scaled by its 10 m scale bar stays with the world through a r
   await dialog.locator('input[name="underlay-distance"]').fill(String(SCALE_BAR_M));
   await dialog.locator('[data-action="apply-underlay-scale"]').click();
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#layout")).toBeFocused();
   await expect(section).toHaveAttribute("data-underlay", sha256);
   await expect(section.locator("[data-underlay-mm-per-pixel]")).toHaveAttribute(
     "data-underlay-mm-per-pixel",
