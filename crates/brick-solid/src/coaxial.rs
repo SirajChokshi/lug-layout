@@ -3,12 +3,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::pose::inverse;
+use brick_connect::{FaceSection, AXLE};
 use brick_ldraw::flatten::{ExactTriangle, Triangle};
 use brick_math::affine::{Affine, Vec3, TRANSLATION_ENTRIES};
 use brick_math::exact::{Exact, ExactRational, ExactVec3};
 use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::{axis_unit, dot};
+use brick_math::vec3::{axis_unit, direction_sign, dot};
 
 pub use crate::band::{steeper, BandStep, RadicalSum};
 
@@ -37,6 +38,39 @@ impl RollingSurface {
             .iter()
             .all(|step| step.grid().is_some())
     }
+
+    pub fn reaches(&self, radius: &BandStep) -> bool {
+        self.radii.iter().any(|own| own >= radius)
+    }
+}
+
+pub fn keyed_bands(
+    origin: [i32; 3],
+    direction: u8,
+    sections: &[FaceSection],
+) -> Vec<RollingSurface> {
+    let axis = usize::from(direction / 2);
+    let [p, q] = across(axis);
+    let mut root = origin[axis];
+    let mut bands = Vec::with_capacity(sections.len());
+    for section in sections {
+        let [length, size] = [section.length, section.size]
+            .map(|ldu| sixteenths(ldu).and_then(|value| i32::try_from(value).ok()));
+        let (AXLE, Some(length), Some(size)) = (section.code, length, size) else {
+            return Vec::new();
+        };
+        let tip = root + direction_sign(direction) * length;
+        let at = [origin[p], origin[q]];
+        bands.push(RollingSurface::grid(
+            axis,
+            at,
+            root.min(tip),
+            root.max(tip),
+            [size, size],
+        ));
+        root = tip;
+    }
+    bands
 }
 
 pub fn across(axis: usize) -> [usize; 2] {
