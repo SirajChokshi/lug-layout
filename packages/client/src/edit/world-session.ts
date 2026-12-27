@@ -394,6 +394,7 @@ export interface WorldExport extends ExportedWorld {
 
 interface PackedWorld extends WorldExport {
   readonly missing: ReadonlyArray<string>;
+  readonly lacksLastEdits: boolean;
 }
 
 export interface ReportedWorldExport extends WorldExport {
@@ -1453,6 +1454,13 @@ function modelFilesMissing(missing: ReadonlyArray<string>): Reason[] {
   return [{ code: REASON.explained, subjects: [], detail }];
 }
 
+function lastEditsMissing(lacksLastEdits: boolean): Reason[] {
+  if (!lacksLastEdits) return [];
+  const detail =
+    "the layout engine stopped before your last edits were applied, so the export doesn't have them";
+  return [{ code: REASON.explained, subjects: [], detail }];
+}
+
 function bySha256<T extends { readonly sha256: string }>(models: ReadonlyArray<T>): T[] {
   const sorted = [...models];
   sorted.sort((a, b) => (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0));
@@ -1722,9 +1730,16 @@ export class WorldSession implements IWorldSession {
       throw new Error("the open world isn't shown whole; reload the page to open it again");
     }
     await this.savePendingEditsNow();
-    if (this.planEditsWaiting()) {
+    if (this.planEditsWaiting() && !this.exportsWithoutPendingEdits()) {
       throw new Error(`Can't export yet: ${this.pendingEditsDetail()}`);
     }
+  }
+
+  private exportsWithoutPendingEdits(): boolean {
+    return (
+      this.pendingEditsStopped() &&
+      (this.state.storageError !== null || this.unsavedContent() || this.copyLost)
+    );
   }
 
   private readonly planEditsWaitingChanged = (): void => {
@@ -4630,7 +4645,7 @@ export class WorldSession implements IWorldSession {
 
   async exportWorld(): Promise<ReportedWorldExport> {
     try {
-      const { missing, ...packed } = await this.packWorld();
+      const { missing, lacksLastEdits, ...packed } = await this.packWorld();
       const name = this.current?.name ?? "";
       const id = this.current?.id ?? null;
       const count = id === null ? 0 : await this.versionCount(id);
@@ -4655,7 +4670,7 @@ export class WorldSession implements IWorldSession {
               { kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } },
               ...modelFilesSkipped(missing),
             ],
-            [...staying, ...modelFilesMissing(missing)],
+            [...modelFilesMissing(missing), ...lastEditsMissing(lacksLastEdits), ...staying],
           );
         },
         undelivered: (error) => {
@@ -4755,6 +4770,7 @@ export class WorldSession implements IWorldSession {
         ),
         bytes,
         missing,
+        lacksLastEdits: this.planEditsWaiting(),
         delivered: () => {
           if (worldId !== null) this.modelsExported(worldId, imports);
         },
