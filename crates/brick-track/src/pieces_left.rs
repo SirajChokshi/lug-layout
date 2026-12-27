@@ -47,10 +47,12 @@ impl PiecesLeft {
                         };
                     };
                     by_heading[heading].entry(offset).or_insert_with(|| {
-                        next.push(RunEnd {
-                            coefficients,
-                            heading,
-                        });
+                        if pieces < MOST_PIECES {
+                            next.push(RunEnd {
+                                coefficients,
+                                heading,
+                            });
+                        }
                         pieces
                     });
                 }
