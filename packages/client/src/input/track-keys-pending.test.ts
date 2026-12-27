@@ -201,3 +201,36 @@ it("refuses track keys in a read-only world while the track preview waits", asyn
       .map((piece) => piece.ref),
   ).not.toContain(CURVE);
 }, 120_000);
+
+it.each([
+  { keys: ["w", "Escape", "a"], custom: false, mode: "track" },
+  { keys: ["w", "Escape", "a"], custom: true, mode: "track" },
+  { keys: ["w", "a", "u", "a"], custom: false, mode: "measure" },
+  { keys: ["w", "a", "Escape", "Escape", "a"], custom: false, mode: "select" },
+  { keys: ["w", "a", "z", "a"], custom: false, mode: "zone" },
+])(
+  "gives A its meaning for the current tool when $keys are pressed quickly (imported railway: $custom)",
+  async ({ keys, custom, mode }) => {
+    const run = async (separate: boolean) => {
+      const s = await open(custom);
+      const initial = s.editor.snapshot().placementMode;
+      for (const key of keys) {
+        s.press(key);
+        if (separate) await s.flush();
+      }
+      await s.flush();
+      const state = s.editor.snapshot();
+      return {
+        track: s.track(),
+        mode: state.mode,
+        switched: state.placementMode !== initial,
+      };
+    };
+    const quick = await run(false);
+    const separate = await run(true);
+
+    expect(quick).toEqual(separate);
+    expect({ mode: quick.mode, switched: quick.switched }).toEqual({ mode, switched: true });
+  },
+  120_000,
+);

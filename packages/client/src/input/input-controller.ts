@@ -13,6 +13,7 @@ import {
   commandBlocker,
   commandEnabled,
   commandForKey,
+  commandsForKey,
   commandSpec,
   drivesHeldPart,
   holdsPart,
@@ -439,7 +440,9 @@ export class InputController implements IInputController {
       blocked?.status === "no-change" &&
       (match.id === "undo" || match.id === "redo") &&
       this.editor.queuedEditsWaiting?.() === true;
-    const deferTrack = blocked !== null && this.keyEnabled(match.id);
+    const shared = commandsForKey(press, typing, untouched).length > 1;
+    const deferTrack =
+      blocked !== null ? this.keyEnabled(match.id) : shared && this.defersTrackCommand(match.id);
     const block = deferHistory || deferTrack ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
@@ -449,17 +452,28 @@ export class InputController implements IInputController {
       this.editor.inOrder(
         () => {
           this.editor.updateTrackPreview();
+          const resolved =
+            commandForKey(press, typing, (id) => this.enabled(id), untouched) ?? match;
           const later = commandBlocker(
-            match.id,
+            resolved.id,
             this.editor.snapshot(),
             this.play.snapshot(),
             this.viewing(),
           );
           if (later !== null) {
-            if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, later);
+            if (!press.repeat) {
+              const original =
+                commandBlocker(
+                  match.id,
+                  this.editor.snapshot(),
+                  this.play.snapshot(),
+                  this.viewing(),
+                ) ?? later;
+              reportBlockedCommand(this.outcomes, match.id, original);
+            }
             return;
           }
-          this.runMatchNow(match, press.timeStampMs);
+          this.runMatchNow(resolved, press.timeStampMs);
         },
         false,
         placementCommand(match.id, this.editor.snapshot()),
