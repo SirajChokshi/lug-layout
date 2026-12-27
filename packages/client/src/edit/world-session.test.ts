@@ -559,6 +559,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return UNWATCHED;
   }
 
+  async forgetRead(): Promise<void> {}
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -6634,10 +6636,135 @@ async function storedColumns(origin: IDBFactory, id: string): Promise<number[]> 
     .toSorted((a, b) => a - b);
 }
 
+describe("a world this tab opened before another tab edited it", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["with", { locks: new OriginLocks() }],
+    ["without", {}],
+  ])(
+    "is deleted from the list, newest copy and all, once this tab has another world open, %s Web Locks",
+    async (_, navigator) => {
+      vi.stubGlobal("navigator", navigator);
+      vi.stubGlobal("BroadcastChannel", undefined);
+      const origin = new IDBFactory();
+      const { session, edited, repository } = await sessionOnIndexedDb({ origin });
+      session.placementsEdited(edited.place(0));
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+      const id = session.view().world?.id ?? "";
+      expect(await session.newWorld("Next")).toBe(true);
+      const other = await sessionOnIndexedDb({ origin });
+      expect(await other.session.openWorld(id)).toBe(true);
+      other.session.placementsEdited(other.edited.place(1));
+      await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+      expect(await other.session.newWorld("Elsewhere")).toBe(true);
+
+      const deleted = await session.deleteWorld(id);
+
+      expect({
+        deleted,
+        fileError: session.view().fileError,
+        listed: worldNames(session).toSorted(),
+        stored: (await repository.list()).map(({ name }) => name).toSorted(),
+        tombstoned: await repository.tombstoned(id),
+      }).toEqual({
+        deleted: true,
+        fileError: null,
+        listed: ["Elsewhere", "Next"],
+        stored: ["Elsewhere", "Next"],
+        tombstoned: true,
+      });
+    },
+  );
+
+  it("stays when it was the untouched first world, this tab opens an archive over it and the other tab, without Web Locks, has saved work in it", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const origin = new IDBFactory();
+    const opener = await sessionOnIndexedDb({ origin });
+    const builder = await sessionOnIndexedDb({ origin });
+    const id = builder.session.view().world?.id ?? "";
+    const archive = worldOneArchive(opener.repository);
+    const create = opener.repository.create.bind(opener.repository);
+    vi.spyOn(opener.repository, "create").mockImplementationOnce(async (...args) => {
+      builder.session.placementsEdited(builder.edited.place(1));
+      await vi.waitFor(() => expect(builder.session.view().unsavedEdits).toBe(false));
+      return create(...args);
+    });
+
+    expect(await opener.session.importWorld(archive)).toBe(true);
+
+    expect(worldNames(opener.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
+    expect(await storedColumns(origin, id)).toEqual([1]);
+  });
+});
+
 describe("a stale tab without Web Locks", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  it.each([
+    [
+      "is checked before the next one opens",
+      "checkStored",
+      false,
+      "new world failed: Another tab saved a newer copy",
+    ],
+    [
+      "waits for the next one's file to be read",
+      "readArchive",
+      true,
+      '"World 1" was edited while "Yard" was opening, and those edits couldn\'t be saved (Another tab saved a newer copy',
+    ],
+  ] as const)(
+    "stays on its world when an edit made while it %s can't be saved over another tab's newer copy",
+    async (_, step, heldAlready, told) => {
+      vi.stubGlobal("navigator", {});
+      vi.stubGlobal("BroadcastChannel", undefined);
+      const origin = new IDBFactory();
+      const { session, edited, repository } = await sessionOnIndexedDb({ origin });
+      const other = await sessionOnIndexedDb({ origin });
+      const id = session.view().world?.id ?? "";
+      const archive = showArchive(repository, [PLATE], { ...SHOW, name: "Yard" });
+      const run = repository[step].bind(repository) as (...args: unknown[]) => unknown;
+      vi.spyOn(repository, step as "checkStored").mockImplementationOnce((async (
+        ...args: unknown[]
+      ) => {
+        other.session.placementsEdited(other.edited.place(1));
+        await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+        session.placementsEdited(edited.place(0));
+        await vi.waitFor(() => expect(session.view().savedElsewhere).toBe(heldAlready));
+        return run(...args);
+      }) as IWorldRepository["checkStored"]);
+
+      const left = await (step === "checkStored"
+        ? session.newWorld("Yard")
+        : session.importWorld(archive));
+
+      const { world, unsavedEdits, savedElsewhere, fileError } = session.view();
+      expect({
+        left,
+        on: world?.name,
+        placed: edited.placements,
+        unsavedEdits,
+        savedElsewhere,
+        worlds: (await repository.list()).map(({ name }) => name),
+        stored: await storedColumns(origin, id),
+      }).toEqual({
+        left: false,
+        on: "World 1",
+        placed: 1,
+        unsavedEdits: true,
+        savedElsewhere: true,
+        worlds: ["World 1"],
+        stored: [1],
+      });
+      expect(fileError).toContain(told);
+    },
+  );
 
   it("keeps the newer work another tab saved, holds this tab's edits unsaved, and opens the newer copy when asked", async () => {
     vi.stubGlobal("navigator", {});

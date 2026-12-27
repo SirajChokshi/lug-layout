@@ -10112,15 +10112,20 @@ export class Editor implements IEditor, IEditedWorld {
         (await this.session.blank(madeName, batch.mapModels)) &&
         this.state.world?.id === made
       ) {
-        await this.backToWorld(left, made);
+        await this.backToWorld(left, made, madeName, batch.mapModels);
       }
       throw error;
     }
   }
 
-  private async backToWorld(left: string | null, made: string | null): Promise<void> {
+  private async backToWorld(
+    left: string | null,
+    made: string | null,
+    madeName: string,
+    mapModels: ReadonlySet<string>,
+  ): Promise<void> {
     if (left === null || made === null || left === made) return;
-    if (await this.openWorld(left)) await this.deleteWorld(made);
+    if (await this.openWorld(left)) await this.session.deleteBlank(made, madeName, mapModels);
   }
 
   private async refuseBlueBrickAhead(

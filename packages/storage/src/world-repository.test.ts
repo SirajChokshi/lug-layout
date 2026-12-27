@@ -1221,6 +1221,9 @@ it.each([
     await expect(
       first.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES }),
     ).rejects.toBeInstanceOf(WorldSavedElsewhere);
+    await first.forgetRead(id);
+    await first.tombstone(id);
+    expect(await second.tombstoned(id)).toBe(true);
   },
 );
 

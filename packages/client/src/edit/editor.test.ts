@@ -215,6 +215,7 @@ import {
   type StoredWorldCheck,
   type WorldChange,
   worldDatabaseName,
+  storageModule,
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
@@ -20344,6 +20345,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   watchStored(): () => void {
     return UNWATCHED;
   }
+
+  async forgetRead(): Promise<void> {}
 
   async create(
     header: WorldHeader,
@@ -61415,6 +61418,59 @@ describe("BlueBrick maps", () => {
           worlds: [mine, keptName].toSorted(),
         },
       });
+    },
+    240_000,
+  );
+
+  it.each([
+    ["before the map is refused", "refused"],
+    ["as this tab goes back to the world before it", "leaving"],
+    ["while the world before it opens again", "returning"],
+  ] as const)(
+    "keep their new world when another tab saves it %s",
+    async (_, moment) => {
+      const { editor, container } = await storingEditor(new IDBFactory());
+      const mine = editor.snapshot().world?.id ?? "";
+      const importer = container.get(MODEL_IMPORTER);
+      const original = importer.blueBrickParts.bind(importer);
+      const parts = Promise.withResolvers<never>();
+      let waiting = false;
+      vi.spyOn(importer, "blueBrickParts").mockImplementation((bytes, targets) => {
+        if (editor.snapshot().world?.name !== "club-square") return original(bytes, targets);
+        waiting = true;
+        return parts.promise;
+      });
+      const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+      await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 60_000 });
+      const made = editor.snapshot().world?.id ?? "";
+      const tab = new Container();
+      tab.load(storageModule);
+      tab.rebind(INDEXED_DB).toConstantValue(container.get(INDEXED_DB));
+      const other = tab.get(WORLD_REPOSITORY);
+      const savedByAnotherTab = async (): Promise<void> => {
+        const stored = await other.read(made);
+        if (!stored.ok) throw new Error("the new world couldn't be read");
+        const header = { ...worldHeader(stored.value.manifest), name: "Square for the show" };
+        await other.save(made, { header, put: [], drop: [], putNotes: [], dropNotes: [] });
+      };
+      const repository = container.get(WORLD_REPOSITORY);
+      const read = repository.read.bind(repository);
+      const openWorld = editor.openWorld.bind(editor);
+      if (moment === "refused") await savedByAnotherTab();
+      vi.spyOn(editor, "openWorld").mockImplementation(async (id) => {
+        if (moment === "leaving") await savedByAnotherTab();
+        return openWorld(id);
+      });
+      vi.spyOn(repository, "read").mockImplementation(async (id) => {
+        if (moment === "returning" && id === mine) await savedByAnotherTab();
+        return read(id);
+      });
+      parts.reject(new Error("the parts couldn't be laid"));
+
+      expect(await opening).toBe(false);
+
+      expect((await other.list()).map(({ name }) => name)).toContain("Square for the show");
+      expect(await other.tombstoned(made)).toBe(false);
     },
     240_000,
   );

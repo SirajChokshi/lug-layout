@@ -707,6 +707,7 @@ export interface IWorldSession extends IWorldFiles {
   ldrawExportHeader(recapture?: () => void): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
   blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
+  deleteBlank(id: string, name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
@@ -2930,6 +2931,7 @@ export class WorldSession implements IWorldSession {
         `"${this.current?.name ?? ""}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
       );
     }
+    if (this.heldEditsUnsaved()) throw new Error(savedElsewhereText(this.current?.name ?? ""));
     if (this.openingModels === null) {
       this.keepOpenPicture(this.current?.id ?? null, true, true);
       this.pictures.flush();
@@ -3512,6 +3514,8 @@ export class WorldSession implements IWorldSession {
   private async meetNewerSave(current: OpenWorld): Promise<void> {
     const { id } = current;
     if (id === null || this.current?.id !== id) return;
+    await this.landWaitingEdits();
+    if (this.current?.id !== id) return;
     if (!this.unsavedContent() && !this.sheetSetsUnsaved() && !this.saveFailed) {
       this.update({ readOnly: true });
       const reloaded = await this.loadWorld(id, "reloaded").then(
@@ -3529,6 +3533,11 @@ export class WorldSession implements IWorldSession {
       return;
     }
     this.holdNewerSave(current);
+  }
+
+  private async landWaitingEdits(): Promise<void> {
+    await this.editedWorld().settleGesture();
+    await this.waitForPendingEdits();
   }
 
   private holdNewerSave(current: OpenWorld): void {
@@ -3592,13 +3601,21 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (error instanceof WorldSavedElsewhere && current?.id === worldId) {
         const fileError = savedElsewhereText(current.name);
-        this.unstoredSheetSets = {
+        const refused = {
           worldId,
           reason: errorText(error),
           fileError,
           fileErrorOnceStored: null,
         };
-        this.holdNewerSave(current);
+        this.unstoredSheetSets = refused;
+        await this.landWaitingEdits();
+        if (
+          this.current?.id === worldId &&
+          this.unstoredSheetSets === refused &&
+          !this.state.savedElsewhere
+        ) {
+          this.holdNewerSave(this.current);
+        }
         return false;
       }
       if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, error);
@@ -3674,7 +3691,27 @@ export class WorldSession implements IWorldSession {
     });
   }
 
+  private heldEditsUnsaved(): boolean {
+    return (
+      this.state.savedElsewhere &&
+      (this.unsavedContent() || this.sheetSetsUnsaved()) &&
+      !this.discarding &&
+      !this.openWorldDeleted()
+    );
+  }
+
+  private lateEditsRefused(next: string): Error {
+    const left = this.current?.name ?? "";
+    const why = this.planEditsWaiting()
+      ? this.pendingEditsDetail()
+      : (this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "");
+    return new Error(
+      `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${why}), so "${left}" stays open`,
+    );
+  }
+
   private async storeLateEdits(next: string): Promise<void> {
+    if (this.heldEditsUnsaved()) throw this.lateEditsRefused(next);
     while (
       (this.unsavedContent() || this.sheetSetsUnsaved() || this.planEditsWaiting()) &&
       this.canSave() &&
@@ -3689,13 +3726,7 @@ export class WorldSession implements IWorldSession {
         this.lateEditsStoredIn = this.current?.id ?? null;
         continue;
       }
-      const left = this.current?.name ?? "";
-      const why = this.planEditsWaiting()
-        ? this.pendingEditsDetail()
-        : (this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "");
-      throw new Error(
-        `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${why}), so "${left}" stays open`,
-      );
+      throw this.lateEditsRefused(next);
     }
   }
 
@@ -4578,7 +4609,7 @@ export class WorldSession implements IWorldSession {
           }
           this.deletions.announce(id);
           await this.leaveDeleted(id, name);
-        } else if (await this.removeUnopened(id)) {
+        } else if (await this.removeUnopened(id, () => this.newestGoes(id))) {
           this.deletions.announce(id);
         } else {
           throw new Error(OPEN_IN_ANOTHER_TAB);
@@ -4647,10 +4678,35 @@ export class WorldSession implements IWorldSession {
     return true;
   }
 
-  private async removeUnopened(id: string): Promise<boolean> {
+  deleteBlank(id: string, name: string, mapModels: ReadonlySet<string>): Promise<boolean> {
+    return this.fileAction(
+      "delete",
+      async () => {
+        if (this.current?.id === id) return;
+        const blank = (): Promise<boolean> => this.storedBlank(id, name, mapModels);
+        if (!(await this.removeUnopened(id, blank))) return;
+        this.deletions.announce(id);
+        await this.refreshWorlds();
+        this.reportDone(FILE_ACTIONS.delete, quotedName(name), [
+          { kind: "removed", subject: { kind: SUBJECT.world, id, name } },
+        ]);
+      },
+      true,
+    );
+  }
+
+  private async newestGoes(id: string): Promise<boolean> {
+    await this.repository.forgetRead(id);
+    return true;
+  }
+
+  private async removeUnopened(
+    id: string,
+    goes: () => Promise<boolean> = async () => true,
+  ): Promise<boolean> {
     const lease = await this.locks.hold(id);
     try {
-      if (!lease.exclusive) return false;
+      if (!lease.exclusive || !(await goes())) return false;
       await this.forgetWorld(id);
       return true;
     } finally {
@@ -5770,6 +5826,7 @@ export class WorldSession implements IWorldSession {
     }
     const issues = this.editedWorld().validate(stored);
     if (issues.length > 0) throw new Error(issueText(issues));
+    if (this.heldEditsUnsaved()) throw this.lateEditsRefused(manifest.name);
     if (this.state.storageError !== null) {
       await this.loadShards(null, archive.value, stored, started, "opened", null, underlay);
       this.keptModels = keptHere;
@@ -5830,7 +5887,24 @@ export class WorldSession implements IWorldSession {
     if (current === null) return false;
     if (current.id !== null && (await this.mayHaveVersions(current.id))) return false;
     if (this.current === null || this.current.id !== current.id) return false;
-    const { models = [], ...saved } = this.persisted(this.current).manifest;
+    return this.holdsOnlyMapModels(this.persisted(this.current).manifest, name, mapModels);
+  }
+
+  private async storedBlank(
+    id: string,
+    name: string,
+    mapModels: ReadonlySet<string>,
+  ): Promise<boolean> {
+    if (await this.mayHaveVersions(id)) return false;
+    const stored = await this.repository.read(id);
+    return stored.ok && this.holdsOnlyMapModels(stored.value.manifest, name, mapModels);
+  }
+
+  private holdsOnlyMapModels(
+    { models = [], ...saved }: WorldManifestV2,
+    name: string,
+    mapModels: ReadonlySet<string>,
+  ): boolean {
     return (
       models.every((model) => mapModels.has(`${IMPORT_REF_PREFIX}${model}`)) &&
       this.savesAsNew(saved, name)

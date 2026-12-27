@@ -241,6 +241,7 @@ export interface IWorldRepository {
     stations?: StoredStations | null,
   ): Promise<WorldIndexEntry>;
   read(id: string): Promise<Decoded<StoredWorld>>;
+  forgetRead(id: string): Promise<void>;
   save(id: string, change: WorldChange): Promise<WorldIndexEntry>;
   restore(
     id: string,
@@ -1183,6 +1184,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   read(id: string): Promise<Decoded<StoredWorld>> {
     return this.inTurn(id, () => this.readCopy(id));
+  }
+
+  forgetRead(id: string): Promise<void> {
+    return this.inTurn(id, async () => void this.bases.delete(id));
   }
 
   private async settleLeftRemoval(id: string): Promise<void> {
