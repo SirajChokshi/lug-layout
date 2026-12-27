@@ -278,6 +278,10 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         vehicle_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        saved_vehicles: Option<Vec<Vehicle<Range>>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved_vehicle_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         glyph: Option<Range>,
         #[serde(skip_serializing_if = "Option::is_none")]
         glyph_issue: Option<String>,

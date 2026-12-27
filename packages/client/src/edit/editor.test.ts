@@ -2798,13 +2798,24 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
   if (!archive.ok) throw new Error(issueText(archive.issues));
   const seated = archive.value.imports.find((file) => file.name === MY_WAGONS_FILE);
   if (!seated) throw new Error("the saved world keeps the wagons' file");
-  const unseated = new Uint8Array(
-    await readFile(
-      new URL(
-        "../../../import/test-data/my-unseated-container-and-tank-wagons.ldr",
-        import.meta.url,
-      ),
-    ),
+  const unseated = new TextEncoder().encode(
+    (
+      await readFile(
+        new URL(
+          "../../../import/test-data/my-unseated-container-and-tank-wagons.ldr",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+    )
+      .split("\n")
+      .map((line) => {
+        if (!line.startsWith("1 ") || !line.endsWith(" 2878c01.dat")) return line;
+        const fields = line.split(" ");
+        fields[3] = String(Number(fields[3]) + 30);
+        return fields.join(" ");
+      })
+      .join("\n"),
   );
   const unseatedSha = createHash("sha256").update(unseated).digest("hex");
   const { imports, ...contents } = archive.value;
@@ -2842,9 +2853,7 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
       ).toEqual([
         [
           MY_WAGONS_FILE,
-          expect.stringContaining(
-            "4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat",
-          ),
+          expect.stringContaining("a body needs two apart along it to stay on the rails"),
         ],
       ]),
     { timeout: 60_000 },
@@ -2874,6 +2883,102 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
     locomotiveDriven?.xLdu !== locomotiveAt?.xLdu || locomotiveDriven?.zLdu !== locomotiveAt?.zLdu,
   ).toBe(true);
   expect(await wagonsAt()).toEqual(wagonsStood);
+}, 240_000);
+
+it("runs only the strictly connected wagon of a newly placed mixed model, before and after saving, and both wagons of the same model saved earlier", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      importsInThread(bound, [{ file: MY_WAGONS_FILE, part: MY_WAGONS_ROOF }]);
+      bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+    },
+  );
+  trackDrawer(editor, backend)([-1600, 0], [1600, 0]);
+  const mixed = new TextEncoder().encode(
+    (await readFile(MY_WAGONS, "utf8"))
+      .split("\n")
+      .map((line) => {
+        const fields = line.split(" ");
+        if (fields[0] === "1" && fields.at(-1) === "2878c01.dat" && Number(fields[2]) < -320) {
+          fields[3] = String(Number(fields[3]) + 2);
+          return fields.join(" ");
+        }
+        return line;
+      })
+      .join("\n"),
+  );
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+  const valid = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(valid, 0, 0);
+  editor.chooseItem(null);
+  const ordinary = await container
+    .get(WORLD_REPOSITORY)
+    .readArchive((await editor.exportWorld()).bytes);
+  if (!ordinary.ok) throw new Error(issueText(ordinary.issues));
+  expect(ordinary.value.manifest.consists).toHaveLength(1);
+  expect(ordinary.value.manifest.consists?.[0]).not.toHaveProperty("strictConnections");
+  editor.undo(0);
+
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: mixed });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const placeable = catalog.placeables().find((candidate) => candidate?.id === item);
+  if (!placeable) throw new Error("the mixed model wasn't imported");
+  expect(catalog.playModel(placeable)?.model.vehicles).toHaveLength(1);
+  expect(catalog.savedTrainModel(placeable)?.model.vehicles).toHaveLength(2);
+
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const running = async () => {
+    await play.start();
+    const counts = play.snapshot().trains.map((train) => train.vehicles);
+    play.stop();
+    return counts;
+  };
+  const repository = container.get(WORLD_REPOSITORY);
+  const savedTrains = async () => {
+    const exported = await repository.readArchive((await editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+    return exported.value.manifest.consists ?? [];
+  };
+  expect(await running()).toEqual([1]);
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([true]);
+
+  editor.undo(0);
+  expect(await savedTrains()).toEqual([]);
+  editor.redo(0);
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([true]);
+  expect(await running()).toEqual([1]);
+
+  const saved = (await editor.exportWorld()).bytes;
+  const archive = await repository.readArchive(saved);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const legacy = repository.packArchive({
+    ...archive.value,
+    manifest: {
+      ...archive.value.manifest,
+      consists: (archive.value.manifest.consists ?? []).map((train) => {
+        const older = { ...train };
+        delete older.strictConnections;
+        return older;
+      }),
+    },
+  });
+
+  expect(await editor.importWorld(legacy)).toBe(true);
+  expect(await running()).toEqual([2]);
+  const legacyAgain = (await editor.exportWorld()).bytes;
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([undefined]);
+
+  expect(await editor.importWorld(saved)).toBe(true);
+  expect(await running()).toEqual([1]);
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([true]);
+
+  expect(await editor.importWorld(legacyAgain)).toBe(true);
+  expect(await running()).toEqual([2]);
 }, 240_000);
 
 it("seats the More sets well car's magnet when its pinned file is imported", async () => {

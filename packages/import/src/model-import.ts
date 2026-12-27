@@ -511,8 +511,14 @@ function joinedShards(
 }
 
 function withPartsByFileName(outcome: BakeOutcome): BakeOutcome {
-  if (outcome.status !== "baked" || outcome.vehicleIssue === null) return outcome;
-  return { ...outcome, vehicleIssue: withoutReservedPaths(outcome.vehicleIssue) };
+  if (outcome.status !== "baked") return outcome;
+  return {
+    ...outcome,
+    vehicleIssue: outcome.vehicleIssue === null ? null : withoutReservedPaths(outcome.vehicleIssue),
+    ...(outcome.savedVehicleIssue == null
+      ? {}
+      : { savedVehicleIssue: withoutReservedPaths(outcome.savedVehicleIssue) }),
+  };
 }
 
 function placementBake(baked: BakedModel): PlacementBake {
@@ -526,6 +532,12 @@ function placementBake(baked: BakedModel): PlacementBake {
     cells: baked.cells,
     vehicles: baked.vehicles,
     vehicleIssue: baked.vehicleIssue,
+    ...(baked.savedVehicles === undefined
+      ? {}
+      : {
+          savedVehicles: baked.savedVehicles,
+          savedVehicleIssue: baked.savedVehicleIssue ?? null,
+        }),
   };
 }
 
