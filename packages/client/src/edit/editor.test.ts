@@ -60340,6 +60340,51 @@ describe("names and owners", () => {
     });
   });
 
+  it("moves the models and the track of a pasted group to the builder the copy is given, except a model with its own owner, and leaves the group it came from alone", async () => {
+    const { editor, backend, container, owner: maria } = await placedCottages();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const [tomas, lena] = ["Tomas", "Lena"].map((name) => {
+      const added = roster.add(name);
+      if (!added.ok) throw new Error(`${name} wasn't added`);
+      return added.value;
+    });
+    if (tomas === undefined || lena === undefined) throw new Error("the builders weren't added");
+    selectAt(editor, backend, 400, 0);
+    editor.labelSelection({ owner: lena }, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [0, 400], [320, 400]);
+    editor.chooseItem(null);
+    editor.selectAll();
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Street", owner: maria }, 0);
+    const holdings = () =>
+      [maria, tomas, lena].map(
+        (builder) => editor.builderHoldings().get(builder) ?? { models: 0, track: 0 },
+      );
+    const [original] = holdings();
+
+    editor.copySelection();
+    editor.pasteClipboard();
+    clickGround(editor, backend, 200, 2_000);
+    editor.cancelGesture();
+    const pasted = holdings();
+    editor.labelSelection({ owner: tomas }, 0);
+
+    expect(original).toEqual({ models: 1, track: expect.any(Number) });
+    const track = original?.track ?? 0;
+    expect(track).toBeGreaterThan(0);
+    expect(pasted).toEqual([
+      { models: 2, track: 2 * track },
+      { models: 0, track: 0 },
+      { models: 2, track: 0 },
+    ]);
+    expect(holdings()).toEqual([
+      { models: 1, track },
+      { models: 1, track },
+      { models: 2, track: 0 },
+    ]);
+  });
+
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);
