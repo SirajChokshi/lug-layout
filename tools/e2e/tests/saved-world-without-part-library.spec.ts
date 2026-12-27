@@ -44,7 +44,10 @@ test("a saved world reopens from this device, with its trains, after the browser
             });
             return urls.filter((href) => {
               const url = new URL(href);
-              if (url.origin !== location.origin) return !keys.has(`ldraw-library/${href}`);
+              if (url.origin !== location.origin) {
+                const path = url.pathname.slice(1).split("/").map(decodeURIComponent).join("/");
+                return !keys.has(`ldraw-file/${path}`);
+              }
               const library =
                 /^\/(?:bundle|library-bake|library-connectors|shadow-library)\//u.exec(
                   url.pathname,
