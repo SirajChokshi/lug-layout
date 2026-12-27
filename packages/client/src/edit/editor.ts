@@ -23115,8 +23115,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private settleTurnedRoad(): void {
     if (this.pendingTurns === HELD_TURN) return;
-    const settle = (): void => this.settleHeldTurn();
-    if (!this.active?.road || !this.hovering || this.unlessLayoutWaits(settle)) return;
+    if (!this.active?.road || !this.hovering) return;
+    const settle = (): void => {
+      this.settleHeldTurn();
+      if (this.replayingInput === null) this.showTurned();
+    };
+    if (this.unlessLayoutWaits(settle)) return;
     this.rememberActionInput(settle);
     this.queueContinuation(settle);
   }
@@ -23130,6 +23134,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.query.awaitsPublish) throw LAYOUT_PENDING;
     if (this.active?.road) this.roadFallback(this.pendingTurns);
   }
+
+  private readonly showTurned = (): void => {
+    const snap = this.settleGhostHere();
+    this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
+    this.reframeFill();
+  };
 
   rotate(eventTimeMs: number, direction: TurnDirection = 1): void {
     this.settleEdit(() => {
@@ -23166,11 +23176,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.pendingTurns = this.snapTurnTaken ? HELD_TURN : ANY_TURN;
         this.pendingTurnsAtX = nearestStud(this.hitX);
         this.pendingTurnsAtZ = nearestStud(this.hitZ);
-        this.settleOr("turn", () => {
-          const snap = this.settleGhostHere();
-          this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
-          this.reframeFill();
-        });
+        this.settleOr("turn", this.showTurned);
         if (!drafting) this.settleTurnedRoad();
         return;
       }
