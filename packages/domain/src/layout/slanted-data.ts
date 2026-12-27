@@ -12,15 +12,23 @@ export interface PackedSlanted {
   readonly parts: Int32Array;
 }
 
-export function expandSlanted(
-  packed: PackedSlanted,
-  registeredMatrices: Float64Array | undefined,
-): Float64Array {
-  const matrices = packed.matrices ?? registeredMatrices;
+export interface SlantedSource {
+  readonly packed: PackedSlanted;
+  readonly registeredMatrices: () => Float64Array | undefined;
+}
+
+export function slantedSourceLength({ packed }: SlantedSource): number {
+  return HEADER_FLOATS + packed.instances * MATRIX_FLOATS + packed.connectors * CONNECTOR_FLOATS;
+}
+
+export function writeSlantedSource(
+  { packed, registeredMatrices }: SlantedSource,
+  out: Float64Array,
+): void {
   const matrixFloats = packed.instances * MATRIX_FLOATS;
+  const matrices = packed.matrices ?? registeredMatrices();
   if (matrices === undefined || matrices.length < matrixFloats)
     throw new RangeError("slanted connectors need the model's part matrices");
-  const out = new Float64Array(HEADER_FLOATS + matrixFloats + packed.connectors * CONNECTOR_FLOATS);
   out[0] = packed.instances;
   out[1] = packed.connectors;
   out.set(matrices.subarray(0, matrixFloats), HEADER_FLOATS);
@@ -36,5 +44,4 @@ export function expandSlanted(
       for (let k = 0; k < TEMPLATE_FLOATS; k++) out[at + 1 + k] = packed.templates[from + k] ?? 0;
     }
   }
-  return out;
 }
