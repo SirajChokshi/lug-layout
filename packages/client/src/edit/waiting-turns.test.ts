@@ -233,3 +233,131 @@ it.each([
   },
   120_000,
 );
+
+it.each([
+  {
+    name: "official",
+    custom: false,
+    end: "positive z",
+    side: 1,
+    direction: 1,
+    earlierClick: false,
+    clickBeforeAnswer: true,
+    expected: [
+      [0, 0, 0],
+      [0, 640, 2],
+    ],
+  },
+  {
+    name: "official",
+    custom: false,
+    end: "negative z",
+    side: -1,
+    direction: -1,
+    earlierClick: true,
+    clickBeforeAnswer: false,
+    expected: [
+      [0, -640, 2],
+      [0, 0, 0],
+      [0, 640, 0],
+    ],
+  },
+  {
+    name: "imported",
+    custom: true,
+    end: "positive z",
+    side: 1,
+    direction: 1,
+    earlierClick: true,
+    clickBeforeAnswer: false,
+    expected: [
+      [0, 0, 0],
+      [40, -640, 0],
+      [40, 640, 2],
+    ],
+  },
+  {
+    name: "imported",
+    custom: true,
+    end: "negative z",
+    side: -1,
+    direction: -1,
+    earlierClick: false,
+    clickBeforeAnswer: true,
+    expected: [
+      [0, 0, 0],
+      [40, -640, 2],
+    ],
+  },
+] as const)(
+  "keeps the snap of my $name road when I turn it at the $end end and move away before the layout worker answers",
+  async ({ custom, side, direction, earlierClick, clickBeforeAnswer, expected }) => {
+    const s = await start();
+    const item = custom
+      ? await importUsersBricks(s.editor, "my-road.ldr", [
+          "1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat",
+        ])
+      : "ldraw:44336p04@72";
+    await placeAt(s.editor, s.backend, item, 0, 0);
+    await s.settled();
+    await chosen(s.editor, item);
+    s.aim(-800, -600);
+    await s.settled();
+
+    s.hold();
+    if (earlierClick) s.click(40, -660 * side);
+    s.aim(40, 660 * side);
+    s.editor.rotate(0, direction);
+    s.aim(-800, -1200);
+    s.aim(40, 660 * side);
+    if (clickBeforeAnswer) s.click(40, 660 * side);
+    s.release();
+    await s.settled();
+    if (!clickBeforeAnswer) {
+      s.click(40, 660 * side);
+      await s.settled();
+    }
+
+    expect(poses(s.editor)).toEqual(expected);
+    s.editor.undo(0);
+    await s.settled();
+    expect(poses(s.editor)).toHaveLength(expected.length - 1);
+    s.editor.redo(0);
+    await s.settled();
+    expect(poses(s.editor)).toEqual(expected);
+  },
+  120_000,
+);
+
+it.each([
+  { name: "official", custom: false },
+  { name: "imported", custom: true },
+])(
+  "keeps the turn I gave my $name road away from other roads when I then move to another road",
+  async ({ custom }) => {
+    const s = await start();
+    const item = custom
+      ? await importUsersBricks(s.editor, "my-road.ldr", [
+          "1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat",
+        ])
+      : "ldraw:44336p04@72";
+    await placeAt(s.editor, s.backend, item, 0, 0);
+    await s.settled();
+    await chosen(s.editor, item);
+    s.aim(1200, -1200);
+    await s.settled();
+
+    s.hold();
+    s.editor.rotate(0);
+    s.aim(40, 660);
+    s.click(40, 660);
+    s.release();
+    await s.settled();
+
+    expect(poses(s.editor)).toEqual([
+      [0, 0, 0],
+      [0, 640, 1],
+    ]);
+  },
+  120_000,
+);
