@@ -957,7 +957,12 @@ export class PlanEvaluation {
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
     else if (delta.cleared) this.replaceTrackIssues(NO_TRACK_ISSUES);
-    if (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0) this.runOutlines = null;
+    if (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0) {
+      this.runOutlines = null;
+      for (const state of this.regions) {
+        if (state.ctx.tables.length === 0) state.issueVersion++;
+      }
+    }
     if (delta.trackRunsWritten) this.replaceTrackRuns(delta, delta.trackRuns, delta.trackRunCount);
     else if (delta.cleared) this.replaceTrackRuns(delta, NO_RUNS, 0);
     this.version++;

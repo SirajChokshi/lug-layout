@@ -338,12 +338,14 @@ function todaysLocated(
     try {
       const { minX, minZ, maxX, maxZ } = model.todays.box;
       let minY = Number.NaN;
+      let maxY = Number.NaN;
       try {
         minY = model.todays.box.minY;
+        maxY = model.todays.box.maxY;
       } catch {
         minY = Number.NaN;
       }
-      return { minX, minY, minZ, maxX, maxY: Number.NaN, maxZ };
+      return { minX, minY, minZ, maxX, maxY, maxZ };
     } catch {
       return null;
     }
