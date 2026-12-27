@@ -3537,11 +3537,42 @@ export class LayoutTrackEngine {
     return this.readPlan(this.finish());
   }
 
+  private readonly roomCache: { input: Float64Array; revisionAt: number; output: Int32Array }[] =
+    [];
+
   trackRoomRun(turnable: boolean): Int32Array {
     const words = this.begin(TRACK_ENGINE.roomRun);
+    const revisionAt = words.count - 1;
     this.writePlan(words);
     words.push(turnable ? 1 : 0);
-    return this.readPlan(this.finish());
+    const input = words.words;
+    const cache = this.link.status.state === "loaded" ? this.roomCache : [];
+    for (const cached of cache) {
+      if (cached.input.length !== words.count || cached.revisionAt !== revisionAt) continue;
+      let same = true;
+      for (let k = words.count - 1; k >= 0; k--) {
+        if (k !== revisionAt && !Object.is(cached.input[k], input[k])) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        if (this.planFound.length < cached.output.length)
+          this.planFound = new Int32Array(cached.output.length);
+        this.planFound.set(cached.output);
+        return this.planFound;
+      }
+    }
+    const answer = this.finish();
+    const count = answer.peek(0);
+    const found = this.readPlan(answer);
+    if (this.roomCache.length >= 4) this.roomCache.shift();
+    this.roomCache.push({
+      input: words.words.slice(0, words.count),
+      revisionAt,
+      output: found.slice(0, count),
+    });
+    return found;
   }
 
   trackPlanRoom(pieces: number, sizes: Float64Array): void {
