@@ -14098,6 +14098,24 @@ function framedModule(name: string, author: string, base: number, built: Readonl
 const RED_TOWER = [1, 2].map((k) => `1 4 100 ${-24 * k} 100 1 0 0 0 1 0 0 0 1 3001.dat`);
 const BLUE_SHED = [1, 2].map((k) => `1 1 -100 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
 
+async function moduleRemovedSinceAVersion(origin: IDBFactory) {
+  const { editor, backend, container } = await storingEditor(origin);
+  const module = membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]);
+  const item = await importUserFile(editor, MODULE_FILE, module);
+  const saved = () =>
+    vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+  await placer(editor, backend)(item, 0, 0);
+  await saved();
+  expect(await editor.saveVersion("Before the show")).toBe(true);
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  editor.removeFromLibrary(item);
+  await saved();
+  return { editor, container, module, item };
+}
+
 describe("a member's own module in the library", () => {
   it("offers a file with its own name and title as an update only when every part of the placed module is still in it and no two authors are named, not for another module on the same frame", async () => {
     const { editor, backend } = await startModuleEditor();
@@ -14211,7 +14229,7 @@ describe("a member's own module in the library", () => {
   }, 240_000);
 
   it("keeps a model removed from one world in the other worlds that keep it, on this device and in the open session", async () => {
-    const { editor } = await startModuleEditor();
+    const { editor, container } = await startModuleEditor();
     const item = await importUserFile(
       editor,
       MODULE_FILE,
@@ -14226,10 +14244,74 @@ describe("a member's own module in the library", () => {
     editor.chooseItem(null);
     editor.removeFromLibrary(item);
     const inSecond = listed();
+    const second = editor.snapshot().world?.id ?? "";
     expect(await editor.openWorld(first)).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
 
+    const left = await container.get(WORLD_REPOSITORY).read(second);
+
     expect({ inSecond, inFirst: listed() }).toEqual({ inSecond: false, inFirst: true });
+    expect(left.ok && (left.value.manifest.models ?? [])).toEqual([]);
+  }, 240_000);
+
+  it.each(["in the same visit", "after a reload"])(
+    "leaves a member's module removed from Your models out of the library and the world's exports when the world is compared, %s, with a version that places it",
+    async (visit) => {
+      const origin = new IDBFactory();
+      const first = await moduleRemovedSinceAVersion(origin);
+      const { module, item } = first;
+      const { editor, container } =
+        visit === "after a reload" ? await storingEditor(origin) : first;
+
+      const compared = await editor.compareWithVersion(editor.versions[0]?.version ?? null);
+      await vi.waitFor(() => expect(editor.comparison).not.toBeNull());
+      const { comparison } = editor;
+      const inLibrary = () => editor.snapshot().catalog.some(({ id }) => id === item);
+      const listed = inLibrary();
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      await importUserFile(editor, MODULE_FILE, module);
+      const again = saidLast(container.get(OUTCOMES))?.headline;
+
+      expect({ compared, comparison }).toMatchObject({
+        compared: true,
+        comparison: { name: "Before the show", added: 0, removed: 1, moved: 0 },
+      });
+      expect({
+        listed,
+        kept: archive.value.manifest.models ?? [],
+        carried: archive.value.imports.map(({ name }) => name),
+      }).toEqual({ listed: false, kept: [], carried: [] });
+      expect({ again, listed: inLibrary() }).toEqual({
+        again: `${MODULE_FILE} added`,
+        listed: true,
+      });
+    },
+    240_000,
+  );
+
+  it("lists a member's removed module again when undo puts it back after a reload, a comparison with a version that places it and a visit to another world", async () => {
+    const origin = new IDBFactory();
+    const { item } = await moduleRemovedSinceAVersion(origin);
+    const { editor } = await storingEditor(origin);
+    const world = editor.snapshot().world?.id ?? "";
+    expect(await editor.compareWithVersion(editor.versions[0]?.version ?? null)).toBe(true);
+    expect(await editor.newWorld("Another")).toBe(true);
+    expect(await editor.openWorld(world)).toBe(true);
+    const shown = () => ({
+      placed: editor.snapshot().placements,
+      listed: editor.snapshot().catalog.some(({ id }) => id === item),
+    });
+    const before = shown();
+
+    editor.undo(0);
+
+    expect({ before, undone: shown() }).toEqual({
+      before: { placed: 0, listed: false },
+      undone: { placed: 1, listed: true },
+    });
   }, 240_000);
 });
 

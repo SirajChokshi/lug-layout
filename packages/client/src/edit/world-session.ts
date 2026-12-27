@@ -741,7 +741,7 @@ export interface IWorldSession extends IWorldFiles {
     filesCountedIn?: ImportProgressWatcher,
     refusal?: () => string | null,
   ): Promise<ModelFileOutcome>;
-  keepModelFile(item: string): void;
+  keepModelFile(item: string, inOpenWorld?: boolean): void;
   forgetModelFiles(items: ReadonlyArray<string>): void;
   modelNumber(item: string): number | null;
   swapModelNumbers(one: string, other: string): ReadonlyMap<string, number>;
@@ -771,7 +771,7 @@ export interface ModelFileInput {
   readonly standsInFor?: string;
 }
 
-export type ModelImportNotice = "announce" | "quiet" | "offer";
+export type ModelImportNotice = "announce" | "quiet" | "list" | "offer";
 
 export type ModelFileOutcome =
   | {
@@ -4017,6 +4017,7 @@ export class WorldSession implements IWorldSession {
     settledEach?: (sha256: string, refusal: string | null) => void,
     sources: ReadonlyArray<string> = NO_SOURCES,
     failed: string[] | null = null,
+    notice: ModelImportNotice = kept === this.keptModels ? "quiet" : "list",
   ): Promise<ReadonlyArray<LibraryImport>> {
     const placed = referencedImports(stored.shards, stored.consists);
     const found: StoredImport[] = [];
@@ -4053,7 +4054,7 @@ export class WorldSession implements IWorldSession {
     if (queue.length > 1) this.editedWorld().prefetchImportedModels(queue.map(({ file }) => file));
     for (const [at, { file: each, forPlacement }] of queue.entries()) {
       const file = this.numberedImport(each, storedNumbers);
-      const adding = this.addWorldModel(file, forPlacement);
+      const adding = this.addWorldModel(file, notice, forPlacement && notice !== "offer");
       const next = queue[at + 1];
       if (next !== undefined) {
         this.editedWorld().prepareImportedModel(this.numberedImport(next.file, storedNumbers));
@@ -4173,13 +4174,17 @@ export class WorldSession implements IWorldSession {
     return pulled;
   }
 
-  private addWorldModel(file: LibraryImport, forPlacement: boolean): Promise<ModelFileOutcome> {
+  private addWorldModel(
+    file: LibraryImport,
+    notice: ModelImportNotice,
+    forPlacement: boolean,
+  ): Promise<ModelFileOutcome> {
     const openingFile = this.state.openingFile;
     if (openingFile !== null && !openingFile.starter) {
       this.update({ openingFile: { ...openingFile, model: file.name } });
     }
     return this.editedWorld()
-      .addImportedModel(file, "quiet", forPlacement)
+      .addImportedModel(file, notice, forPlacement)
       .catch((error: unknown) => {
         throw new ImportedModelFailure(file.name, error);
       });
@@ -4893,6 +4898,9 @@ export class WorldSession implements IWorldSession {
             (sha256) => this.repository.importedFile(sha256),
             null,
             LEAVES_REFUSED_OUT,
+            NO_SOURCES,
+            null,
+            "offer",
           );
           await this.editedWorld().compareWith({
             version: entry.version,
@@ -6129,7 +6137,7 @@ export class WorldSession implements IWorldSession {
     return replaced?.number;
   }
 
-  keepModelFile(item: string): void {
+  keepModelFile(item: string, inOpenWorld = true): void {
     if (!item.startsWith(IMPORT_REF_PREFIX)) return;
     const sha256 = item.slice(IMPORT_REF_PREFIX.length);
     const released = this.releasedOffers.get(sha256);
@@ -6141,7 +6149,7 @@ export class WorldSession implements IWorldSession {
     const file = this.importedFiles.get(sha256);
     if (!file) return;
     if (this.unstoredOffers.delete(sha256)) this.storeImportedFile(file, file.name);
-    this.keepModel(sha256);
+    if (inOpenWorld) this.keepModel(sha256);
   }
 
   forgetModelFiles(items: ReadonlyArray<string>): void {
