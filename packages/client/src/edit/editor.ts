@@ -810,7 +810,7 @@ import { consistLabel, trainLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { idleTime } from "./idle-time.ts";
-import { exportFileStem } from "./export-file-name.ts";
+import { exportFileStem, exportOwnerName } from "./export-file-name.ts";
 import { layoutLdrawInput, snapshotLayoutLdrawSource } from "./layout-ldraw.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
@@ -4812,6 +4812,8 @@ export class Editor implements IEditor, IEditedWorld {
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
+  private readonly unloadedIds = new WeakMap<object, string>();
+  private readonly unloadedCounts = new Map<string, number>();
   private leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT;
   private stationList: ReadonlyArray<StationRecordV1> = NO_STATIONS;
   private stationRouteList: ReadonlyArray<StationRouteV1> = NO_STATION_ROUTES;
@@ -18644,6 +18646,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.state.world?.name ?? "";
   }
 
+  exportName(): string {
+    return exportOwnerName(this.worldName(), this.events.event()?.title);
+  }
+
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
     return this.annotations.records().flatMap((note): SheetNote[] => {
@@ -19187,7 +19193,7 @@ export class Editor implements IEditor, IEditedWorld {
     const scope = region
       ? [`region_${region.minX}_${region.minZ}_${region.maxX}_${region.maxZ}`]
       : [];
-    return { name: exportFileStem(this.worldName(), ...scope), placements, tables: null };
+    return { name: exportFileStem(this.exportName(), ...scope), placements, tables: null };
   }
 
   private builderBom(
@@ -19227,7 +19233,7 @@ export class Editor implements IEditor, IEditedWorld {
     const stem =
       builder === null ? UNOWNED_STEM : (this.roster.contributor(builder)?.name ?? String(builder));
     return {
-      name: exportFileStem(this.worldName(), stem),
+      name: exportFileStem(this.exportName(), stem),
       placements,
       tables: null,
       broughtTables: tablesBroughtBy(this.plans.plans(), this.plans.tableTypes(), builder),
@@ -19271,7 +19277,7 @@ export class Editor implements IEditor, IEditedWorld {
       placements += this.countTrain(handle, counter, contents);
     }
     return {
-      name: exportFileStem(this.worldName(), plan.name),
+      name: exportFileStem(this.exportName(), plan.name),
       placements,
       tables: tableNeeds(plan, this.plans.tableTypes()),
     };
@@ -19312,7 +19318,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (only === undefined) throw new Error("nothing is selected");
     const scope = second === undefined ? `selection-${only}` : `selection-${items.length}-items`;
     return {
-      name: exportFileStem(this.worldName(), scope),
+      name: exportFileStem(this.exportName(), scope),
       placements: placementCount,
       tables: null,
     };
@@ -24410,7 +24416,10 @@ export class Editor implements IEditor, IEditedWorld {
       const known = vehicles.every(({ ref, color }) => resolve(ref, color));
       const piece = this.pieceRef(record.track, resolve);
       if (!known || !piece) {
-        unresolvedConsists.push(this.currentConsist(record));
+        const current = this.currentConsist(record);
+        const listedId = this.unloadedIds.get(record);
+        if (listedId !== undefined) this.unloadedIds.set(current, listedId);
+        unresolvedConsists.push(current);
         return;
       }
       const issues: Issue[] = [];
@@ -24577,42 +24586,51 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...reasonFor(REASON.partsUnloaded, subjects), count: records };
   }
 
+  private unloadedId(kind: string, record: object): string {
+    const known = this.unloadedIds.get(record);
+    if (known !== undefined) return known;
+    const count = this.unloadedCounts.get(kind) ?? 0;
+    this.unloadedCounts.set(kind, count + 1);
+    const id = `${kind} ${count}`;
+    this.unloadedIds.set(record, id);
+    return id;
+  }
+
   private unloadedViews(): ReadonlyArray<UnloadedView> {
-    const placed = this.unresolved.map((record, i): UnloadedView => {
+    const placed = this.unresolved.map((record): UnloadedView => {
       const what = this.unloadedWhat(record);
       return {
-        id: `placement ${i}`,
+        id: this.unloadedId("placement", record),
         what,
         label: locatedLabel(what, this.location(record.x, record.z)),
         at: { x: record.x, y: record.yPlates * PLATE_LDU, z: record.z },
       };
     });
-    const laid = this.unresolvedTrack.map((record, i): UnloadedView => {
+    const laid = this.unresolvedTrack.map((record): UnloadedView => {
       const studs = zeta16FloorStuds(decodeTrackPosition(record.position));
       const x = Number(studs.x) * STUD_LDU;
       const z = Number(studs.z) * STUD_LDU;
       const what = `track piece ${partNumber(record.ref)}`;
       return {
-        id: `track ${i}`,
+        id: this.unloadedId("track", record),
         what,
         label: locatedLabel(what, this.location(x, z)),
         at: { x, y: record.yPlates * PLATE_LDU, z },
       };
     });
-    const trains = this.unresolvedConsists.map((record, i): UnloadedView => {
+    const trains = this.unresolvedConsists.map((record): UnloadedView => {
       const what = `train ${this.unloadedTrain(record)}`;
-      return { id: `train ${i}`, what, label: what, at: null };
+      return { id: this.unloadedId("train", record), what, label: what, at: null };
     });
     return [...placed, ...laid, ...trains];
   }
 
   removeUnloaded(id: string): void {
     if (this.state.readOnly) return;
-    const [kind, at] = id.split(" ");
-    const index = Number(at);
-    const removedPlacement = kind === "placement" ? this.unresolved[index] : undefined;
-    const removedTrack = kind === "track" ? this.unresolvedTrack[index] : undefined;
-    const removedTrain = kind === "train" ? this.unresolvedConsists[index] : undefined;
+    const named = (record: object): boolean => this.unloadedIds.get(record) === id;
+    const removedPlacement = this.unresolved.find(named);
+    const removedTrack = this.unresolvedTrack.find(named);
+    const removedTrain = this.unresolvedConsists.find(named);
     if (!removedPlacement && !removedTrack && !removedTrain) return;
     const removedTrackRecords = removedTrack ? this.trackRecords() : [];
     this.unresolved = this.unresolved.filter((record) => record !== removedPlacement);
@@ -24909,7 +24927,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.session.ldrawExportHeader(),
       this.catalog.ldrawCatalog(),
     ]);
-    const stem = exportFileStem(header.worldName);
+    const stem = exportFileStem(this.exportName());
     const input = await layoutLdrawInput(
       header,
       source,
