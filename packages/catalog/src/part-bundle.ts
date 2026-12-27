@@ -337,6 +337,11 @@ interface CatalogPartIds {
   readonly components?: ReadonlyArray<CatalogPartComponent>;
   readonly stickerSheet?: boolean;
   readonly notSoldAlone?: boolean;
+  readonly pieceOfPart?: boolean;
+  readonly assembledAs?: ReadonlyArray<{
+    readonly assembly: string;
+    readonly with: ReadonlyArray<CatalogPartComponent & { readonly quantity: number }>;
+  }>;
 }
 
 interface CatalogColorIds {

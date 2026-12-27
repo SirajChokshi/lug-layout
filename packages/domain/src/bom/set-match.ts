@@ -1,5 +1,12 @@
 import { isCustomPartId, type RealSetMatch } from "@brr/schema/bundle";
-import { ONE_SHEET, catalogColor, resolveLines, type Crosswalk } from "./catalog-ids.ts";
+import {
+  ONE_SHEET,
+  catalogColor,
+  isPieceOfPart,
+  resolveLines,
+  type Crosswalk,
+  type ResolvedLine,
+} from "./catalog-ids.ts";
 
 export interface SetInventoryCount {
   readonly quantity: number;
@@ -55,10 +62,13 @@ function unmappedReason(part: string | null, color: number | null): Unmapped["re
   return "part";
 }
 
-function modelCounts(inputs: SetMatchInputs): { counts: Counts; unmapped: Unmapped[] } {
+function modelCounts(
+  inputs: SetMatchInputs,
+  lines: ReadonlyArray<ModelLine>,
+): { counts: Counts; unmapped: Unmapped[] } {
   const counts: Counts = new Map();
   const unmapped: Unmapped[] = [];
-  for (const line of resolveLines(inputs.lines, inputs.crosswalk)) {
+  for (const line of lines) {
     const base = { part: line.part, ldrawColor: line.ldrawColor, quantity: line.quantity };
     if (isCustomPartId(line.part)) {
       unmapped.push({ ...base, reason: "custom" });
@@ -68,6 +78,7 @@ function modelCounts(inputs: SetMatchInputs): { counts: Counts; unmapped: Unmapp
       unmapped.push({ ...base, reason: "third-party" });
       continue;
     }
+    if (isPieceOfPart(line.part, inputs.crosswalk)) continue;
     const entry = inputs.crosswalk.parts.get(line.part);
     const part = entry?.rebrickable ?? null;
     const color = catalogColor(inputs.crosswalk, entry, line.ldrawColor, "rebrickable");
@@ -79,6 +90,39 @@ function modelCounts(inputs: SetMatchInputs): { counts: Counts; unmapped: Unmapp
     else add(counts, key(part, color), line.quantity);
   }
   return { counts, unmapped };
+}
+
+function drawnPieces(line: ResolvedLine, wholes: number): ModelLine[] {
+  const drawn = new Map<string, ModelLine>();
+  for (const { part, ldrawColor, quantity } of line.assembledFrom ?? []) {
+    const piece = key(part, ldrawColor);
+    drawn.set(piece, { part, ldrawColor, quantity: (drawn.get(piece)?.quantity ?? 0) + quantity });
+  }
+  return [...drawn.values()].map((piece) => ({
+    ...piece,
+    quantity: (piece.quantity * wholes) / line.quantity,
+  }));
+}
+
+function unmatchedAsDrawn(
+  inputs: SetMatchInputs,
+  resolved: ReadonlyArray<ResolvedLine>,
+  model: Counts,
+): ModelLine[] {
+  const pieces: ModelLine[] = [];
+  for (const line of resolved) {
+    if (line.assembledFrom === undefined) continue;
+    const entry = inputs.crosswalk.parts.get(line.part);
+    const part = entry?.rebrickable ?? null;
+    const color = catalogColor(inputs.crosswalk, entry, line.ldrawColor, "rebrickable");
+    if (part === null || color === null) continue;
+    const whole = key(part, color);
+    const unmatched = Math.min(model.get(whole) ?? 0, line.quantity);
+    if (unmatched === 0) continue;
+    model.set(whole, (model.get(whole) ?? 0) - unmatched);
+    pieces.push(...drawnPieces(line, unmatched));
+  }
+  return pieces;
 }
 
 function inventoryCounts(inventory: SetInventory): Counts {
@@ -146,7 +190,8 @@ function remaining(counts: Counts): Array<{ part: string; color: number; quantit
 }
 
 export function setMatch(inputs: SetMatchInputs): RealSetMatch {
-  const { counts: model, unmapped } = modelCounts(inputs);
+  const resolved = resolveLines(inputs.lines, inputs.crosswalk);
+  const { counts: model, unmapped } = modelCounts(inputs, resolved);
   if (!inputs.inventory) {
     return {
       set: inputs.set,
@@ -163,6 +208,10 @@ export function setMatch(inputs: SetMatchInputs): RealSetMatch {
   if (decomposeAssemblies(set, inputs.compositionOf)) {
     matched += matchStages(model, set, inputs.familyOf);
   }
+  const drawn = modelCounts(inputs, unmatchedAsDrawn(inputs, resolved, model));
+  for (const [piece, quantity] of drawn.counts) add(model, piece, quantity);
+  unmapped.push(...drawn.unmapped);
+  if (drawn.counts.size > 0) matched += matchStages(model, set, inputs.familyOf);
   const missing = remaining(model).map((line) => ({
     ...line,
     category: inputs.categoryOf(line.part),

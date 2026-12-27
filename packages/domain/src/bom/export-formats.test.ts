@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import { BomCounter } from "./bom-counter.ts";
-import { resolveLines, toCatalog, type Crosswalk, type PartCrosswalkEntry } from "./catalog-ids.ts";
+import {
+  resolveLines,
+  soldAssembled,
+  toCatalog,
+  type Crosswalk,
+  type PartCrosswalkEntry,
+} from "./catalog-ids.ts";
 import {
   brickLinkWantedListXml,
   plainBomCsv,
@@ -306,4 +312,134 @@ it("reports a sticker sheet unmapped in the plain CSV, the Rebrickable CSV and t
       "\r\n",
     ),
   ).toContain("ldraw:4174735a,0,3,43822,,10020stk01,,,BrickLink id from an LDraw keyword only");
+});
+
+it("keeps a piece of a part out of both catalogs' lots and out of what they leave unmapped, and still reports a part with no id as unmapped", () => {
+  const withHose: Crosswalk = {
+    ...crosswalk,
+    parts: new Map<string, PartCrosswalkEntry>([
+      ...crosswalk.parts,
+      ["ldraw:my-section", { rebrickable: null, bricklink: null, pieceOfPart: true }],
+    ]),
+  };
+  const counter = new BomCounter(["ldraw:3001", "ldraw:my-section", "ldraw:my-unknown"], [4]);
+  counter.add(0, 4, 2);
+  counter.add(1, 4, 24);
+  counter.add(2, 4, 1);
+
+  expect(
+    (["rebrickable", "bricklink"] as const).map((system) => {
+      const catalog = toCatalog(counter.lines(), withHose, system);
+      return {
+        lots: catalog.lines.map((line) => [line.part, line.quantity]),
+        unmapped: catalog.unmapped.map((line) => [line.part, line.quantity]),
+        pieces: catalog.pieces.map((line) => [line.part, line.quantity]),
+      };
+    }),
+  ).toEqual(
+    [1, 2].map(() => ({
+      lots: [["3001", 2]],
+      unmapped: [["ldraw:my-unknown", 1]],
+      pieces: [["ldraw:my-section", 24]],
+    })),
+  );
+});
+
+const YELLOW = 14;
+const BLUE = 1;
+
+const withFigures: Crosswalk = {
+  parts: new Map<string, PartCrosswalkEntry>([
+    [
+      "ldraw:my-torso",
+      {
+        rebrickable: null,
+        bricklink: null,
+        assembledAs: [
+          {
+            assembly: "ldraw:my-red-armed-figure",
+            with: [
+              { part: "ldraw:my-arm", color: 4, quantity: 2 },
+              { part: "ldraw:my-hand", color: YELLOW, quantity: 2 },
+            ],
+          },
+          {
+            assembly: "ldraw:my-figure",
+            with: [
+              { part: "ldraw:my-arm", color: 16, quantity: 2 },
+              { part: "ldraw:my-hand", color: YELLOW, quantity: 2 },
+            ],
+          },
+        ],
+      },
+    ],
+    ["ldraw:my-figure", { rebrickable: "figure", bricklink: null }],
+    ["ldraw:my-red-armed-figure", { rebrickable: "red-armed", bricklink: "red-armed-b" }],
+    ["ldraw:my-arm", { rebrickable: "arm", bricklink: "arm-b" }],
+    ["ldraw:my-hand", { rebrickable: "hand", bricklink: "hand-b" }],
+  ]),
+  colors: new Map([
+    [4, { rebrickable: 4, bricklink: 5 }],
+    [BLUE, { rebrickable: BLUE, bricklink: 7 }],
+    [YELLOW, { rebrickable: YELLOW, bricklink: 3 }],
+  ]),
+};
+
+function figuresDrawnApart() {
+  const counter = new BomCounter(
+    ["ldraw:my-torso", "ldraw:my-arm", "ldraw:my-hand"],
+    [4, BLUE, YELLOW],
+  );
+  counter.add(0, BLUE, 3);
+  counter.add(1, BLUE, 4);
+  counter.add(1, 4, 2);
+  counter.add(0, 4, 1);
+  counter.add(2, YELLOW, 7);
+  return counter.lines();
+}
+
+it("lists a part a shop sells only assembled as the first assembly the plan draws every piece of, in the assembly's own colours and as many as are complete, and leaves the rest as drawn", () => {
+  expect(
+    (["rebrickable", "bricklink"] as const).map((system) => {
+      const catalog = toCatalog(figuresDrawnApart(), withFigures, system);
+      return {
+        lots: catalog.lines.map((line) => [line.part, line.color, line.quantity]),
+        unmapped: catalog.unmapped.map((line) => [line.part, line.ldrawColor, line.quantity]),
+      };
+    }),
+  ).toEqual([
+    {
+      lots: [
+        ["figure", BLUE, 2],
+        ["hand", YELLOW, 1],
+        ["red-armed", BLUE, 1],
+      ],
+      unmapped: [["ldraw:my-torso", 4, 1]],
+    },
+    {
+      lots: [
+        ["arm-b", 7, 4],
+        ["hand-b", 3, 5],
+        ["red-armed-b", 7, 1],
+      ],
+      unmapped: [
+        ["ldraw:my-torso", BLUE, 2],
+        ["ldraw:my-torso", 4, 1],
+      ],
+    },
+  ]);
+});
+
+it("says in the spreadsheet how many pieces the plan draws each assembled part as, and counts them", () => {
+  const resolved = resolveLines(figuresDrawnApart(), withFigures);
+  const rows = plainBomCsv(resolved, withFigures, [], DISCLAIMER).trimEnd().split("\r\n");
+  expect([soldAssembled(resolved), rows.slice(1, -1)]).toEqual([
+    { pieces: 15, parts: 3 },
+    [
+      "ldraw:my-hand,14,1,hand,14,hand-b,3,,",
+      "ldraw:my-torso,4,1,,4,,5,,",
+      "ldraw:my-red-armed-figure,1,1,red-armed,1,red-armed-b,7,,sold assembled: the plan draws it as 5 separate pieces",
+      "ldraw:my-figure,1,2,figure,1,,7,,sold assembled: the plan draws it as 10 separate pieces",
+    ],
+  ]);
 });

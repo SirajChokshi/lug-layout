@@ -639,6 +639,7 @@ import {
 } from "./off-lattice-parts.ts";
 
 import { ConnectorSites } from "./connector-sites.ts";
+import { placeableLines } from "./placeable-lines.ts";
 import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
 import {
   PlacementQuery,
@@ -21106,6 +21107,19 @@ export class Editor implements IEditor, IEditedWorld {
         if (!placeable) return [];
         const model = { ...placeable, shortName: this.catalog.shortName(placeable) };
         return lsynthInputs(model, this.catalog.lsynth(placeable), count, colorNamer(colors));
+      }),
+      models: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, copies]) => {
+        const placeable = placeables[refId];
+        if (!placeable || placeable.parts.count === 1) return [];
+        return [
+          {
+            sourceId: placeable.id,
+            source: placeable.label,
+            shortSource: this.catalog.shortName(placeable),
+            copies,
+            lines: () => placeableLines(placeable, this.catalog.parts(), this.catalog.colors()),
+          },
+        ];
       }),
       unloaded: this.unloadedLines(scope),
       leftOut: this.leftOutLines(scope),

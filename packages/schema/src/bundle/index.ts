@@ -1860,6 +1860,18 @@ export const RejectedAssemblyIds = v.object({
 });
 export type RejectedAssemblyIds = v.InferOutput<typeof RejectedAssemblyIds>;
 
+const CrosswalkAssemblyPiece = v.object({
+  part: v.string(),
+  color: Integer,
+  quantity: v.pipe(Integer, v.minValue(1)),
+});
+
+export const CrosswalkAssembly = v.object({
+  assembly: v.string(),
+  with: v.array(CrosswalkAssemblyPiece),
+});
+export type CrosswalkAssembly = v.InferOutput<typeof CrosswalkAssembly>;
+
 export const CrosswalkPart = v.object({
   rebrickable: v.nullable(v.string()),
   bricklink: v.nullable(v.string()),
@@ -1873,6 +1885,8 @@ export const CrosswalkPart = v.object({
   components: v.optional(v.array(CrosswalkComponent)),
   stickerSheet: v.optional(v.literal(true)),
   notSoldAlone: v.optional(v.literal(true)),
+  pieceOfPart: v.optional(v.literal(true)),
+  assembledAs: v.optional(v.array(CrosswalkAssembly)),
 });
 export type CrosswalkPart = v.InferOutput<typeof CrosswalkPart>;
 

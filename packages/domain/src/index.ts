@@ -567,9 +567,12 @@ export {
 } from "./bom/count-placements.ts";
 export {
   catalogOf,
+  isPieceOfPart,
   resolveLines,
+  soldAssembled,
   toCatalog,
   type CatalogBom,
+  type SoldAssembled,
   type StickerFold,
   type CatalogSystem,
   type Crosswalk,

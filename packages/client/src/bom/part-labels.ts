@@ -52,7 +52,9 @@ function customFileName(partId: string): string {
 
 function tidyTitle(partId: string, title: string | null): string | null {
   if (title === null) return null;
-  const tidy = isCustomPartId(partId) ? title.replaceAll(/\s+/gu, " ").trim() : builderName(title);
+  const tidy = isCustomPartId(partId)
+    ? title.replaceAll(/\s+/gu, " ").trim()
+    : builderName(isMovedPartTitle(partId, title) ? title : partDisplayTitle(partId, title));
   return tidy === "" ? null : tidy;
 }
 
@@ -134,5 +136,6 @@ export const UNCOUNTED_WHY_TEXT: Readonly<Record<UncountedWhy, string>> = {
   lsynth: "an LSynth hose or string, listed once rather than per segment",
   notLoaded: "a placement this catalog has no part or colour for, so it isn't counted",
   partNotFound: "a part the import couldn't find or read, so it isn't counted",
+  pieceOfPart: "a piece of a hose, chain or other part, not a part on its own, so it isn't counted",
   unknownColour: "in a colour LDraw doesn't define, so these aren't drawn or counted",
 };

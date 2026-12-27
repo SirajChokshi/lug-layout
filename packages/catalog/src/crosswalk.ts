@@ -36,6 +36,8 @@ export function crosswalkMaps(
           ...(ids.components ? { components: ids.components } : {}),
           ...(ids.stickerSheet ? { stickerSheet: true } : {}),
           ...(ids.notSoldAlone ? { notSoldAlone: true } : {}),
+          ...(ids.pieceOfPart ? { pieceOfPart: true } : {}),
+          ...(ids.assembledAs ? { assembledAs: ids.assembledAs } : {}),
         },
       ]),
     ),

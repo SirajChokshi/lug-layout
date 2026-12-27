@@ -37,6 +37,12 @@ const inputs: CrosswalkInputs = {
     { r: "80394", b: ["80394"], l: ["80394a"] },
     { r: "2446", b: ["2446"], l: ["30124b"] },
     { r: "30284", b: ["30284"], l: ["30284"] },
+    { r: "973c27h01pr1271", b: ["973pb0192c01"], l: ["76382p1j"] },
+    { r: "973c01h01pr1271", b: [], l: ["76382p1jr"] },
+    { r: "3818", b: ["982"], l: ["3818"] },
+    { r: "3819", b: ["981"], l: ["3819"] },
+    { r: "170c01", b: ["x186"], l: ["170c01"] },
+    { r: "64022", b: ["88492c00"], l: ["64022"] },
   ],
   apiColors: [
     {
@@ -168,6 +174,15 @@ const inputs: CrosswalkInputs = {
     ["3741a", facts("Plant Flower Stem", "BrickLink 3741")],
     ["3741b", facts("Plant Flower Stem", "BrickLink 3741b")],
     ["4343", facts("~Door  1 x  4 x  5 Frame")],
+    ["4344", facts("~Door  1 x  4 x  5 Glass")],
+    ["73436", shortcut("Door  1 x  4 x  5 Left with Smoke Glass", ["4343", 16], ["4344", 39])],
+    ["4343c00", shortcut("~Door  1 x  4 x  5 Frame with Glass", ["4343", 16], ["4344", 39])],
+    ["2495sub", shortcut("~Minifig Hand Truck Assembly", ["2495", 16], ["2496", 0])],
+    ["750", facts("Hose Flexible End  1 x  1 x  0.667 with Tabs")],
+    ["756", facts("~Hose Flexible Segment Center Section")],
+    ["756old", facts("~Moved to 756")],
+    ["30104k02", { ...facts("Minifig Chain Link"), ldrawOrg: "Part Flexible_Section" }],
+    ["73590z", shortcut("Hose Flexible  8.5L with Tabs", ["750", 16], ["756", 16], ["750", 16])],
     ["4343a", facts("Door  1 x  4 x  5 Frame", "BrickLink 4343")],
     ["2454", facts("~Brick  1 x  2 x  5 (Obsolete)")],
     ["2454a", facts("Brick  1 x  2 x  5 with Hollow Studs", "BrickLink 2454")],
@@ -193,6 +208,60 @@ const inputs: CrosswalkInputs = {
     ["6190b", facts("Bar  1 x  3 Square", "BrickLink 6190b")],
     ["25893", facts("~Tile Special (Obsolete)")],
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
+    ["973p1j", facts("Minifig Torso with Green Dungarees Pattern")],
+    ["973p2x", facts("Minifig Torso with Zip Pattern")],
+    ["3818", facts("Minifig Arm Right")],
+    ["3819", facts("Minifig Arm Left")],
+    ["3819old", facts("~Moved to 3819")],
+    ["3820", facts("Minifig Hand")],
+    [
+      "76382p1j",
+      shortcut(
+        "Minifig Torso with Arms and Hands with Green Dungarees Pattern",
+        ["973p1j", 16],
+        ["3818", 16],
+        ["3819old", 16],
+        ["3820", 14],
+        ["3820", 14],
+      ),
+    ],
+    [
+      "76382p1jr",
+      shortcut(
+        "Minifig Torso with Red Arms and Hands with Green Dungarees Pattern",
+        ["973p1j", 16],
+        ["3818", 4],
+        ["3819", 4],
+        ["3820", 4],
+        ["3820", 4],
+      ),
+    ],
+    [
+      "76382p2x",
+      shortcut(
+        "Minifig Torso with Arms and Hands with Zip Pattern",
+        ["973p2x", 16],
+        ["3818", 16],
+        ["3819", 16],
+        ["3820", 14],
+        ["3820", 14],
+      ),
+    ],
+    ["170", facts("~Technic Gearbox Casing")],
+    ["171", facts("Technic Gearbox Cover")],
+    ["170c01", shortcut("Technic Gearbox (Complete)", ["170", 16], ["171", 16])],
+    ["88492", facts("Train Track Flexible Segment Female Half")],
+    ["88493", facts("Train Track Flexible Segment Male Half")],
+    ["64022", shortcut("Train Track Flexible Segment", ["88493", 16], ["88492", 16])],
+    ["64022c01", facts("~Moved to 64022")],
+    ["4070", facts("Brick  1 x  1 with Headlight")],
+    [
+      "4070d01",
+      {
+        ...shortcut("Brick  1 x  1 with Headlight with Sticker", ["4070", 16], ["4174735a", 16]),
+        keywords: ["BrickLink 4070pb01"],
+      },
+    ],
   ]),
   stickers: new Set(["4174735a", "4125165i", "4188571a", "6148328vc01", "4521703u"]),
   inventoryColors: new Map([
@@ -209,6 +278,14 @@ const inputs: CrosswalkInputs = {
 };
 
 const crosswalk = deriveCrosswalk(inputs, {});
+
+function arms(color: number, hands: number) {
+  return [
+    { part: "ldraw:3818", color, quantity: 1 },
+    { part: "ldraw:3819", color, quantity: 1 },
+    { part: "ldraw:3820", color: hands, quantity: 2 },
+  ];
+}
 
 describe("crosswalk derivation", () => {
   it.each([
@@ -388,7 +465,73 @@ describe("crosswalk derivation", () => {
 
   it("leaves an obsolete file unmapped when two current files share its number and title, or when its file isn't obsolete", () => {
     expect(crosswalk.parts["ldraw:3741"]).toBeUndefined();
-    expect(crosswalk.parts["ldraw:4343"]).toBeUndefined();
+    const frame = crosswalk.parts["ldraw:4343"];
+    expect([frame?.rebrickable, frame?.bricklink]).toEqual([null, null]);
+  });
+
+  it("marks as a piece of a part a file LDraw files as a section of a flexible part, or titles with ~, when no shop lists it, it isn't moved or obsolete and it doesn't expand into parts: a hose's sections, a chain's links and a door's frame, but not the hose's end, a ~ file BrickLink sells, an obsolete brick or a ~ assembly of two parts", () => {
+    expect(
+      [
+        "756",
+        "30104k02",
+        "4343",
+        "750",
+        "3556",
+        "2454",
+        "3741",
+        "2495sub",
+        "2865",
+        "756old",
+        "3001",
+      ].map((id) => crosswalk.parts[`ldraw:${id}`]?.pieceOfPart ?? false),
+    ).toEqual([true, true, true, false, false, false, false, false, false, true, false]);
+  });
+
+  it("leaves a shortcut whole when its file draws a piece of a part, so a door isn't listed as a frame and a glass no shop sells, and marks a ~ assembly of pieces as a piece itself", () => {
+    expect(
+      ["73436", "73590z", "4343c00", "2495sub"].map((id) => {
+        const part = crosswalk.parts[`ldraw:${id}`];
+        return [part?.components?.length, part?.pieceOfPart];
+      }),
+    ).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, true],
+      [2, undefined],
+    ]);
+  });
+
+  it("records, on a piece a shop lists only assembled, each assembly LDraw draws it once in, in the assembly's own colour, with the other pieces by their current file, colour and count: a printed torso with its arms and hands, each half of a flexible track segment", () => {
+    expect([
+      crosswalk.parts["ldraw:973p1j"],
+      crosswalk.parts["ldraw:88493"]?.assembledAs,
+      crosswalk.parts["ldraw:88492"]?.assembledAs,
+    ]).toEqual([
+      {
+        rebrickable: null,
+        bricklink: null,
+        via: { rebrickable: null, bricklink: null },
+        assembledAs: [
+          { assembly: "ldraw:76382p1j", with: arms(16, 14) },
+          { assembly: "ldraw:76382p1jr", with: arms(4, 4) },
+        ],
+      },
+      [{ assembly: "ldraw:64022", with: [{ part: "ldraw:88492", color: 16, quantity: 1 }] }],
+      [{ assembly: "ldraw:64022", with: [{ part: "ldraw:88493", color: 16, quantity: 1 }] }],
+    ]);
+  });
+
+  it("records an assembly only on such pieces: not on one both shops list alone, one the assembly draws twice or in a fixed colour, one whose assembly no shop lists, or one drawn with a sticker or with a piece that is never counted", () => {
+    expect(
+      Object.entries(crosswalk.parts).flatMap(([id, part]) => (part.assembledAs ? [id] : [])),
+    ).toEqual([
+      "ldraw:190190a",
+      "ldraw:37365p01",
+      "ldraw:37366p01",
+      "ldraw:88492",
+      "ldraw:88493",
+      "ldraw:973p1j",
+    ]);
   });
 
   it("gives an obsolete file, and a file moved to it, the Rebrickable part of their number when a current variant of the same shape is that part, and never when the number now names another shape", () => {

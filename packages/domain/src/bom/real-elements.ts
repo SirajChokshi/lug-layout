@@ -1,6 +1,12 @@
 import { isCustomPartId, type ElementExistence } from "@brr/schema/bundle";
 import type { BomLine } from "./bom-counter.ts";
-import { catalogColor, resolveLines, type Crosswalk, type ResolvedLine } from "./catalog-ids.ts";
+import {
+  catalogColor,
+  isPieceOfPart,
+  resolveLines,
+  type Crosswalk,
+  type ResolvedLine,
+} from "./catalog-ids.ts";
 
 export type UnverifiableReason =
   | "custom"
@@ -53,7 +59,8 @@ export function realElementsOf(
   const neverProduced: MappedElement[] = [];
   const unverifiable: UnverifiableElement[] = [];
   let checked = 0;
-  for (const line of resolveLines(lines, crosswalk)) {
+  const pending = [...resolveLines(lines, crosswalk)];
+  for (let line = pending.pop(); line !== undefined; line = pending.pop()) {
     if (isCustomPartId(line.part)) {
       unverifiable.push({ ...line, reason: "custom" });
       continue;
@@ -62,6 +69,7 @@ export function realElementsOf(
       unverifiable.push({ ...line, reason: "third-party" });
       continue;
     }
+    if (isPieceOfPart(line.part, crosswalk)) continue;
     const entry = crosswalk.parts.get(line.part);
     const rebrickablePart = entry?.rebrickable ?? null;
     const rebrickableColor = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
@@ -70,6 +78,10 @@ export function realElementsOf(
       continue;
     }
     const status = existence.status(rebrickablePart, rebrickableColor);
+    if (line.assembledFrom !== undefined && (status === "never" || status === "unlisted")) {
+      pending.push(...line.assembledFrom);
+      continue;
+    }
     switch (status) {
       case "produced":
         checked++;

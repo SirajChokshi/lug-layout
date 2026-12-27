@@ -2793,6 +2793,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2021-09-11 [Philo] Split for reuse; 2022-09-15 [PTadmin] Official Update 2022-05 |
 | `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
 | `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
+| `packages/test-fixtures/user-files/my-figures-in-pieces.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-flower-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-friends-garden.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `my-grouped-ball.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |

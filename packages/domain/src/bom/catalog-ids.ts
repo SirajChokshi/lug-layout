@@ -8,6 +8,15 @@ interface PartComponent {
   readonly color: number;
 }
 
+interface AssemblyPiece extends PartComponent {
+  readonly quantity: number;
+}
+
+export interface PartAssembly {
+  readonly assembly: string;
+  readonly with: ReadonlyArray<AssemblyPiece>;
+}
+
 export interface PartCrosswalkEntry {
   readonly rebrickable: string | null;
   readonly bricklink: string | null;
@@ -15,6 +24,8 @@ export interface PartCrosswalkEntry {
   readonly components?: ReadonlyArray<PartComponent>;
   readonly stickerSheet?: boolean;
   readonly notSoldAlone?: boolean;
+  readonly pieceOfPart?: boolean;
+  readonly assembledAs?: ReadonlyArray<PartAssembly>;
 }
 
 export const INHERITED_COLOR = 16;
@@ -57,6 +68,7 @@ export type MissingMapping = "part" | "color" | "part-and-color";
 
 export interface ResolvedLine extends BomLine {
   readonly expandedFrom: string | null;
+  readonly assembledFrom?: ReadonlyArray<ResolvedLine>;
 }
 
 export interface UnmappedLine extends ResolvedLine {
@@ -77,6 +89,7 @@ export interface CatalogBom {
   readonly system: CatalogSystem;
   readonly lines: ReadonlyArray<CatalogLine>;
   readonly unmapped: ReadonlyArray<UnmappedLine>;
+  readonly pieces: ReadonlyArray<ResolvedLine>;
   readonly custom: ReadonlyArray<ResolvedLine>;
   readonly thirdParty: ReadonlyArray<ThirdPartyLine>;
   readonly folded: StickerFold;
@@ -91,6 +104,10 @@ function foldOf(merged: ReadonlyMap<string, CatalogLine>, merging: ReadonlyMap<s
     sheets += line.quantity;
   }
   return { stickers, sheets };
+}
+
+export function isPieceOfPart(part: string, crosswalk: Crosswalk): boolean {
+  return crosswalk.parts.get(part)?.pieceOfPart === true;
 }
 
 function missingMapping(part: string | null): MissingMapping {
@@ -128,6 +145,111 @@ function resolvedKey({ part, ldrawColor, expandedFrom }: ResolvedLine): string {
   return `${part}\u0000${ldrawColor}\u0000${expandedFrom ?? ""}`;
 }
 
+function drawnKey(part: string, ldrawColor: number): string {
+  return `${part}\u0000${ldrawColor}`;
+}
+
+class DrawnPieces {
+  private readonly lines: ReadonlyArray<ResolvedLine>;
+  private readonly left: number[];
+  private readonly at = new Map<string, number[]>();
+
+  constructor(lines: ReadonlyArray<ResolvedLine>) {
+    this.lines = lines;
+    this.left = lines.map((line) => line.quantity);
+    lines.forEach((line, index) => {
+      const key = drawnKey(line.part, line.ldrawColor);
+      this.at.set(key, [...(this.at.get(key) ?? []), index]);
+    });
+  }
+
+  private leftAt(index: number): number {
+    return this.left[index] ?? 0;
+  }
+
+  leftOf(key: string): number {
+    return (this.at.get(key) ?? []).reduce((sum, index) => sum + this.leftAt(index), 0);
+  }
+
+  take(key: string, wanted: number): ResolvedLine[] {
+    const taken: ResolvedLine[] = [];
+    let missing = wanted;
+    for (const index of this.at.get(key) ?? []) {
+      const line = this.lines[index];
+      const quantity = Math.min(this.leftAt(index), missing);
+      if (line === undefined || quantity === 0) continue;
+      this.left[index] = this.leftAt(index) - quantity;
+      missing -= quantity;
+      taken.push({ ...line, quantity });
+    }
+    return taken;
+  }
+
+  remaining(): ResolvedLine[] {
+    return this.lines.flatMap((line, index) =>
+      this.leftAt(index) > 0 ? [{ ...line, quantity: this.leftAt(index) }] : [],
+    );
+  }
+}
+
+function piecesOf(line: ResolvedLine, assembly: PartAssembly): ReadonlyMap<string, number> {
+  const pieces = new Map([[drawnKey(line.part, line.ldrawColor), 1]]);
+  for (const piece of assembly.with) {
+    const color = piece.color === INHERITED_COLOR ? line.ldrawColor : piece.color;
+    const key = drawnKey(piece.part, color);
+    pieces.set(key, (pieces.get(key) ?? 0) + piece.quantity);
+  }
+  return pieces;
+}
+
+function assembled(
+  lines: ReadonlyArray<ResolvedLine>,
+  crosswalk: Crosswalk,
+  system: CatalogSystem,
+): ReadonlyArray<ResolvedLine> {
+  const drawn = new DrawnPieces(lines);
+  const wholes = new Map<string, ResolvedLine>();
+  for (const line of lines) {
+    for (const assembly of crosswalk.parts.get(line.part)?.assembledAs ?? []) {
+      if ((crosswalk.parts.get(assembly.assembly)?.[system] ?? null) === null) continue;
+      const pieces = [...piecesOf(line, assembly)];
+      const complete = Math.min(
+        ...pieces.map(([key, each]) => Math.floor(drawn.leftOf(key) / each)),
+      );
+      if (complete === 0) continue;
+      const key = drawnKey(assembly.assembly, line.ldrawColor);
+      const whole = wholes.get(key);
+      wholes.set(key, {
+        part: assembly.assembly,
+        ldrawColor: line.ldrawColor,
+        quantity: (whole?.quantity ?? 0) + complete,
+        expandedFrom: null,
+        assembledFrom: [
+          ...(whole?.assembledFrom ?? []),
+          ...pieces.flatMap(([piece, each]) => drawn.take(piece, each * complete)),
+        ],
+      });
+    }
+  }
+  return wholes.size === 0 ? lines : [...drawn.remaining(), ...wholes.values()];
+}
+
+export interface SoldAssembled {
+  readonly pieces: number;
+  readonly parts: number;
+}
+
+export function soldAssembled(lines: ReadonlyArray<ResolvedLine>): SoldAssembled {
+  let pieces = 0;
+  let parts = 0;
+  for (const { assembledFrom, quantity } of lines) {
+    if (assembledFrom === undefined) continue;
+    pieces += assembledFrom.reduce((sum, piece) => sum + piece.quantity, 0);
+    parts += quantity;
+  }
+  return { pieces, parts };
+}
+
 export function resolveLines(
   lines: ReadonlyArray<BomLine>,
   crosswalk: Crosswalk,
@@ -141,7 +263,7 @@ export function resolveLines(
     const existing = merged.get(key);
     merged.set(key, existing ? { ...existing, quantity: existing.quantity + line.quantity } : line);
   }
-  return [...merged.values()];
+  return assembled([...merged.values()], crosswalk, system);
 }
 
 export function toCatalog(
@@ -162,9 +284,14 @@ export function catalogOf(
   const unmapped: UnmappedLine[] = [];
   const custom: ResolvedLine[] = [];
   const thirdParty: ThirdPartyLine[] = [];
+  const pieces: ResolvedLine[] = [];
   for (const line of resolved) {
     if (isCustomPartId(line.part)) {
       custom.push(line);
+      continue;
+    }
+    if (isPieceOfPart(line.part, crosswalk)) {
+      pieces.push(line);
       continue;
     }
     const vendor = crosswalk.thirdParty?.get(line.part);
@@ -200,5 +327,13 @@ export function catalogOf(
   const sorted = [...merged.values()].toSorted((a, b) =>
     a.part === b.part ? a.color - b.color : a.part < b.part ? -1 : 1,
   );
-  return { system, lines: sorted, unmapped, custom, thirdParty, folded: foldOf(merged, merging) };
+  return {
+    system,
+    lines: sorted,
+    unmapped,
+    pieces,
+    custom,
+    thirdParty,
+    folded: foldOf(merged, merging),
+  };
 }

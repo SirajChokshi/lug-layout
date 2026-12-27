@@ -19,6 +19,7 @@ const crosswalk: Crosswalk = {
     ["ldraw:3626c", { rebrickable: "3626c", bricklink: null }],
     ["ldraw:4092", { rebrickable: "4092", bricklink: null }],
     ["ldraw:3815", { rebrickable: null, bricklink: null }],
+    ["ldraw:hose-section", { rebrickable: null, bricklink: null, pieceOfPart: true }],
     ["ldraw:sticker-a", { rebrickable: "sheet", bricklink: "sheet", stickerSheet: true }],
     ["ldraw:sticker-b", { rebrickable: "sheet", bricklink: "sheet", stickerSheet: true }],
   ]),
@@ -139,6 +140,11 @@ describe("badge L2, matching a model to its set's Rebrickable inventory", () => 
     expect(decode(RealSetMatch, result).ok).toBe(true);
   });
 
+  it("leaves the sections a file draws a hose in out of the comparison, neither needed from the set nor unmapped", () => {
+    const result = match("9002-1", [line("ldraw:hose-section", BLACK, 48)]);
+    expect([result.verdict, result.missing, result.unmapped]).toEqual(["buildable", [], []]);
+  });
+
   it("counts a sticker sheet once at the sheet's own colour, however many of its stickers the model places", () => {
     expect(
       match("9004-1", [line("ldraw:sticker-a", WHITE, 1), line("ldraw:sticker-b", RED, 2)]),
@@ -149,6 +155,112 @@ describe("badge L2, matching a model to its set's Rebrickable inventory", () => 
     expect(match("9999-1", [line("ldraw:3001", RED, 1)])).toMatchObject({
       verdict: "no-inventory",
       inventory: null,
+    });
+  });
+});
+
+describe("badge L2, a part the set lists only assembled", () => {
+  const YELLOW = 14;
+  const printedTorso = "973c27h01pr1271";
+  const torsoCrosswalk: Crosswalk = {
+    parts: new Map([
+      [
+        "ldraw:973p1j",
+        {
+          rebrickable: null,
+          bricklink: null,
+          assembledAs: [
+            {
+              assembly: "ldraw:76382p1j",
+              with: [
+                { part: "ldraw:3818", color: 16, quantity: 1 },
+                { part: "ldraw:3819", color: 16, quantity: 1 },
+                { part: "ldraw:3820", color: YELLOW, quantity: 2 },
+              ],
+            },
+          ],
+        },
+      ],
+      ["ldraw:76382p1j", { rebrickable: printedTorso, bricklink: null }],
+      ["ldraw:3818", { rebrickable: "3818", bricklink: null }],
+      ["ldraw:3819", { rebrickable: "3819", bricklink: null }],
+      ["ldraw:3820", { rebrickable: "3820", bricklink: null }],
+    ]),
+    colors: new Map(
+      [WHITE, RED, YELLOW].map((color) => [color, { rebrickable: color, bricklink: null }]),
+    ),
+  };
+  const sets = new SetInventories({
+    inventories: [
+      { id: "20", version: "1", set_num: "9020-1" },
+      { id: "21", version: "1", set_num: "9021-1" },
+    ],
+    inventoryParts: [
+      row("20", printedTorso, WHITE, 1),
+      row("21", printedTorso, WHITE, 1),
+      row("21", "3818", WHITE, 1),
+      row("21", "3819", WHITE, 1),
+      row("21", "3820", YELLOW, 2),
+    ],
+    inventoryMinifigs: [],
+    inventorySets: [],
+  });
+
+  function matchTorso(lines: ReadonlyArray<ModelLine>, set = "9020-1") {
+    return setMatch({
+      set,
+      inventory: sets.setInventory(set),
+      lines,
+      crosswalk: torsoCrosswalk,
+      familyOf: (part) => part,
+      ldrawOf: () => null,
+      categoryOf: () => null,
+      compositionOf: () => undefined,
+    });
+  }
+
+  it("matches a printed torso the file draws as a torso, two arms and two hands to the one assembled torso the set lists, and not when an arm is another colour than the assembly's", () => {
+    const hands = line("ldraw:3820", YELLOW, 2);
+    const drawnApart = [
+      line("ldraw:973p1j", WHITE, 1),
+      line("ldraw:3818", WHITE, 1),
+      line("ldraw:3819", WHITE, 1),
+      hands,
+    ];
+    expect(matchTorso(drawnApart)).toMatchObject({
+      verdict: "exact",
+      matched: 1,
+      missing: [],
+      surplus: [],
+      unmapped: [],
+    });
+    const oneRedArm = [
+      line("ldraw:973p1j", WHITE, 1),
+      line("ldraw:3818", WHITE, 1),
+      line("ldraw:3819", RED, 1),
+      hands,
+    ];
+    expect(matchTorso(oneRedArm)).toMatchObject({
+      verdict: "fails",
+      matched: 0,
+      surplus: [{ part: printedTorso, color: WHITE, quantity: 1 }],
+      unmapped: [{ part: "ldraw:973p1j", ldrawColor: WHITE, quantity: 1, reason: "part" }],
+    });
+  });
+
+  it("goes back to the pieces as drawn for an assembled part the set doesn't list, so a set that lists one assembled torso and another's arms and hands apart still matches two figures drawn apart", () => {
+    const twoDrawnApart = [
+      line("ldraw:973p1j", WHITE, 2),
+      line("ldraw:3818", WHITE, 2),
+      line("ldraw:3819", WHITE, 2),
+      line("ldraw:3820", YELLOW, 4),
+    ];
+    expect(matchTorso(twoDrawnApart, "9021-1")).toMatchObject({
+      verdict: "exact",
+      matched: 5,
+      missing: [],
+      surplus: [],
+      unmapped: [{ part: "ldraw:973p1j", ldrawColor: WHITE, quantity: 1, reason: "part" }],
     });
   });
 });

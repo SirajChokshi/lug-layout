@@ -100,6 +100,7 @@ const EMPTY_CATALOG = {
   unmapped: [],
   custom: [],
   thirdParty: [],
+  pieces: [],
   folded: NO_FOLD,
 };
 
@@ -121,6 +122,8 @@ function partsList(changes: object = {}): BillOfMaterials {
     bricklink: EMPTY_CATALOG,
     files: {},
     lsynth: [],
+    pieces: [],
+    soldAssembled: { pieces: 0, parts: 0 },
     shopping: null,
     tables: null,
     names: { part: () => null, color: () => null },
@@ -196,6 +199,7 @@ function emptyCatalog(system: CatalogBom["system"]): CatalogBom {
     unmapped: [],
     custom: [],
     thirdParty: [],
+    pieces: [],
     folded: { stickers: 0, sheets: 0 },
   };
 }
@@ -216,6 +220,7 @@ it("lists every left-out piece of an imported layout, counting two of one name a
     parts: 0,
     splitAssemblies: 0,
     splitParts: 0,
+    soldAssembled: { parts: 0, pieces: 0 },
     ldraw: [],
     listed: { parts: 0, lines: 0 },
     uncounted: [],
@@ -226,6 +231,7 @@ it("lists every left-out piece of an imported layout, counting two of one name a
     bricklink: emptyCatalog("bricklink"),
     files: { rebrickableCsv: "", brickLinkXml: "", plainCsv: "" },
     lsynth: [],
+    pieces: [],
     shopping: null,
     soldWhole: 0,
     sheetCopies: { rebrickable: new Map(), bricklink: new Map() },

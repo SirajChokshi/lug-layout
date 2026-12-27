@@ -124,6 +124,12 @@ function toGetText(bom: BillOfMaterials): string {
       `${integer.format(bom.splitParts)} more for the ${counted(bom.splitAssemblies, "assembly counted as the parts it's sold as", "assemblies counted as the parts they're sold as")}`,
     );
   }
+  const { pieces, parts } = bom.soldAssembled;
+  if (parts > 0) {
+    changes.push(
+      `${integer.format(pieces - parts)} fewer for the ${integer.format(pieces)} pieces sold assembled as ${counted(parts, "part", "parts")}`,
+    );
+  }
   if (fewer > 0) {
     const copied = bom.rebrickable.lines.some((line) => line.stickerSheet && line.quantity > 1);
     changes.push(
@@ -134,7 +140,7 @@ function toGetText(bom: BillOfMaterials): string {
   const placed = `the ${integer.format(bom.parts)} placed`;
   if (changes.length === 0) return `${total}, as placed`;
   if (changes.length === 1) return `${total}: ${placed} and ${changes[0] ?? ""}`;
-  return `${total}: ${placed}, ${changes.join(", and ")}`;
+  return `${total}: ${placed}, ${changes.slice(0, -1).join(", ")}, and ${changes.at(-1) ?? ""}`;
 }
 
 function foldDifferenceText(catalog: CatalogBom, basis: StickerFold): string | null {
@@ -147,8 +153,10 @@ function foldDifferenceText(catalog: CatalogBom, basis: StickerFold): string | n
 
 function soldWholeText(soldWhole: number): string | null {
   if (soldWhole === 0) return null;
-  const fewerOrMore = soldWhole > 0 ? "fewer" : "more";
-  return `it counts each assembly BrickLink sells whole as one, ${integer.format(Math.abs(soldWhole))} ${fewerOrMore} than Parts to get`;
+  if (soldWhole > 0) {
+    return `it counts each assembly BrickLink sells whole as one, ${integer.format(soldWhole)} fewer than Parts to get`;
+  }
+  return `it lists piece by piece what BrickLink doesn't sell assembled, ${integer.format(-soldWhole)} more than Parts to get`;
 }
 
 interface LeftOut {
@@ -725,6 +733,29 @@ export function BomPanel({
                     </li>
                   ))}
                 </ul>
+              </details>
+            )}
+            {bom.pieces.length > 0 && (
+              <details data-kind="pieces" open>
+                <summary>
+                  Pieces of parts, not counted ({integer.format(quantityOf(bom.pieces))})
+                </summary>
+                <ul>
+                  {bom.pieces.map((line) => (
+                    <li
+                      key={`${line.sourceId} ${line.part} ${line.ldrawColor}`}
+                      data-part={line.part}
+                    >
+                      {integer.format(line.quantity)}× {partLabel(bom.names, line.part)},{" "}
+                      {colourLabel(bom.names, line.ldrawColor)} · {line.shortSource}
+                    </li>
+                  ))}
+                </ul>
+                <p className="bom-note">
+                  LDraw draws a hose, chain or string in sections and some parts in pieces. No shop
+                  sells a piece alone, so these aren't counted and the Rebrickable and BrickLink
+                  files leave them out. Count each whole hose, chain or part yourself.
+                </p>
               </details>
             )}
             {bom.rebrickable.thirdParty.length > 0 && (

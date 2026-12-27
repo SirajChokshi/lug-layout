@@ -7,6 +7,7 @@ import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
 const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
 const FLOWER_BED = userFile("my-flower-bed.ldr");
+const FIGURES = userFile("my-figures-in-pieces.ldr");
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
 const FX_BRICKS = "thirdparty-fxbricks";
@@ -304,6 +305,103 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
       "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
       "3020 Plate 2 × 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
     ],
+    offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
+  });
+});
+
+test("the parts list counts a user's own figure drawn as a printed torso, two arms and two hands as the one assembled torso the shops sell, in its totals, own vs buy and every file, leaves the figure with arms of another colour as drawn, and doesn't count the sections of a hose", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const figures = await editor.importModel(FIGURES);
+  expect(figures.status, figures.text).toBe("placeable");
+  await editor.placeAt(figures.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  await editor.chooseMode("plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: LIST_TIMEOUT_MS,
+  });
+  const totals = {
+    placed: await row(page, "Parts placed").innerText(),
+    toGet: await row(page, "Parts to get").innerText(),
+    rebrickable: await row(page, "Rebrickable file").innerText(),
+    bricklink: await row(page, "BrickLink file").innerText(),
+  };
+  const sections = await page.locator('.bom details[data-kind="pieces"] li').allInnerTexts();
+  const wholeList = page.getByRole("group", { name: "Whole list" });
+  const rebrickableCsv = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "Rebrickable part list (.csv)" }),
+  );
+  const wantedList = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
+  );
+  const plainCsv = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
+  const owned = test.info().outputPath(OWNED);
+  await writeFile(owned, "Part,Color,Quantity\n973c27h01pr1271,15,1\n");
+  const ownVsBuy = page.locator(".own-vs-buy");
+  await ownVsBuy.locator('input[type="file"]').setInputFiles(owned);
+  const summaryLine = ownVsBuy.getByText(/^Own \d/u);
+  await expect(summaryLine).toHaveCount(1, { timeout: LIST_TIMEOUT_MS });
+  const summary = await summaryLine.innerText();
+  const toBuyCsv = await downloaded(
+    page,
+    page.getByRole("group", { name: "To buy" }).getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
+
+  const [toGet = 0, placed = 0, fewer = 0, pieces = 0, assembled = 0] = numbers(totals.toGet);
+  const [rbHeld = 0, , rbLeft = 0] = numbers(totals.rebrickable);
+  const [blHeld = 0, , blLeft = 0] = numbers(totals.bricklink);
+  const [own = 0, need = 0, buy = 0] = numbers(summary);
+  const counted = csvRows(plainCsv).filter((line) => !line.includes("not counted"));
+  const offBy = {
+    toGetFromPlaced: toGet - (placed - fewer),
+    fewerFromPieces: fewer - (pieces - assembled),
+    rebrickableRow: toGet - (rbHeld + rbLeft),
+    bricklinkRow: toGet - (blHeld + blLeft),
+    rebrickableFile: rbHeld - quantitiesIn(csvRows(rebrickableCsv)),
+    bricklinkFile: blHeld - wantedQuantity(wantedList),
+    plainFile: toGet - quantitiesIn(counted),
+    ownVsBuy: toGet - need,
+    ownPlusBuy: need - (own + buy),
+    toBuyFile: buy - quantitiesIn(csvRows(toBuyCsv)),
+  };
+
+  expect({
+    totals,
+    sections,
+    rebrickable: csvRows(rebrickableCsv),
+    wanted: wantedItems(wantedList),
+    assembled: csvRows(plainCsv).filter((line) => line.includes("sold assembled")),
+    summary,
+    offBy,
+  }).toEqual({
+    totals: {
+      placed: "13 in 8 part and colour lines",
+      toGet: "9: the 13 placed and 4 fewer for the 5 pieces sold assembled as 1 part",
+      rebrickable:
+        "6 parts in 5 lots · 3 parts have no Rebrickable id, so the file leaves them out",
+      bricklink: "6 parts in 5 lots · 3 parts have no BrickLink id, so the file leaves them out",
+    },
+    sections: ["10× 756 Hose Flexible Segment Center Section, Black · my-figures-in-pieces.ldr"],
+    rebrickable: ["3020,2,1", "3818,4,1", "3819,4,1", "3820,14,2", "973c27h01pr1271,15,1"],
+    wanted: [
+      "3020 in colour 6 × 1",
+      "973pb0192c01 in colour 1 × 1",
+      "981 in colour 5 × 1",
+      "982 in colour 5 × 1",
+      "983 in colour 3 × 2",
+    ],
+    assembled: [
+      "ldraw:76382p1j,15,1,973c27h01pr1271,15,973pb0192c01,1,,sold assembled: the plan draws it as 5 separate pieces",
+    ],
+    summary: "Own 1 of 9 · buy 8",
     offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
   });
 });

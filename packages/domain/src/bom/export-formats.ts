@@ -81,6 +81,7 @@ export type UncountedWhy =
   | "lsynth"
   | "notLoaded"
   | "partNotFound"
+  | "pieceOfPart"
   | "unknownColour";
 
 export interface UncountedItem {
@@ -95,14 +96,20 @@ export interface UncountedItem {
 const CUSTOM_PART_NOTE = "custom part from an imported file, not buyable";
 const NOT_SOLD_ALONE_NOTE = "not sold alone";
 
+function soldAssembledNote(pieces: ReadonlyArray<ResolvedLine>): string {
+  const drawn = pieces.reduce((sum, piece) => sum + piece.quantity, 0);
+  return `sold assembled: the plan draws it as ${drawn} separate pieces`;
+}
+
 function lineNote(
-  partId: string,
+  line: ResolvedLine,
   part: PartCrosswalkEntry | undefined,
   vendor: string | undefined,
 ): string | null {
-  if (isCustomPartId(partId)) return CUSTOM_PART_NOTE;
+  if (isCustomPartId(line.part)) return CUSTOM_PART_NOTE;
   if (vendor !== undefined)
     return `third-party part from ${vendor}, not on Rebrickable or BrickLink`;
+  if (line.assembledFrom !== undefined) return soldAssembledNote(line.assembledFrom);
   if (part?.notSoldAlone === true) return NOT_SOLD_ALONE_NOTE;
   return part?.bricklink && part.bricklinkFromKeywordOnly ? KEYWORD_ONLY_NOTE : null;
 }
@@ -153,7 +160,7 @@ export function plainBomCsv(
         part?.bricklink ?? null,
         catalogColor(crosswalk, part, line.ldrawColor, "bricklink"),
         line.expandedFrom,
-        noted(lineNote(line.part, part, crosswalk.thirdParty?.get(line.part)), fileColor),
+        noted(lineNote(line, part, crosswalk.thirdParty?.get(line.part)), fileColor),
       ];
     }),
     ...uncounted.map((item) => [

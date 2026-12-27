@@ -1,5 +1,6 @@
 import {
   CROSSWALK_FORMAT,
+  type CrosswalkAssembly,
   type CrosswalkColor,
   type CrosswalkFile,
   type CrosswalkPart,
@@ -12,7 +13,15 @@ import {
 export const LDRAW_NAMESPACE = "ldraw:";
 
 const MOVED_PREFIX = "~Moved to ";
-const OBSOLETE_PREFIX = "~";
+const UNLISTED_PREFIX = "~";
+const FLEXIBLE_SECTION_QUALIFIER = "Flexible_Section";
+const LDRAW_MAIN_COLOUR = 16;
+const SHOPS = ["rebrickable", "bricklink"] as const;
+const UNMAPPED_PART: CrosswalkPart = {
+  rebrickable: null,
+  bricklink: null,
+  via: { rebrickable: null, bricklink: null },
+};
 const OBSOLETE_TITLE_SUFFIX = /\s*\(Obsolete\)\s*$/u;
 const OBSOLETE_CATEGORY = "Obsolete";
 const LEADING_NUMBER = /^\d+/u;
@@ -100,13 +109,23 @@ export function movedTarget(facts: LdrawPartFacts | undefined): string | undefin
 }
 
 function isObsolete(facts: LdrawPartFacts | undefined): boolean {
-  if (!facts?.title.startsWith(OBSOLETE_PREFIX)) return false;
+  if (!facts?.title.startsWith(UNLISTED_PREFIX)) return false;
   return OBSOLETE_TITLE_SUFFIX.test(facts.title) || facts.category === OBSOLETE_CATEGORY;
+}
+
+function drawsPieceOfPart(facts: LdrawPartFacts | undefined): boolean {
+  if (facts === undefined) return false;
+  if (facts.ldrawOrg.split(/\s+/u).includes(FLEXIBLE_SECTION_QUALIFIER)) return true;
+  return (
+    facts.title.startsWith(UNLISTED_PREFIX) &&
+    movedTarget(facts) === undefined &&
+    !isObsolete(facts)
+  );
 }
 
 function replacementTitle(title: string): string {
   return title
-    .replace(OBSOLETE_PREFIX, "")
+    .replace(UNLISTED_PREFIX, "")
     .replace(OBSOLETE_TITLE_SUFFIX, "")
     .replace(/\s+/gu, " ")
     .trim();
@@ -294,7 +313,8 @@ function isUnresolved(part: CrosswalkPart): boolean {
     part.components === undefined &&
     part.rebrickableAlternatives === undefined &&
     part.bricklinkAlternatives === undefined &&
-    part.rejectedAssemblyIds === undefined
+    part.rejectedAssemblyIds === undefined &&
+    part.pieceOfPart === undefined
   );
 }
 
@@ -314,6 +334,7 @@ class PartResolver {
   private readonly currentByTitle = new Map<string, string[]>();
   private readonly variantsByName = new Map<string, string[]>();
   private readonly canonicalByTitle = new Map<string, string[]>();
+  private readonly pieces = new Map<string, boolean>();
   private readonly inputs: CrosswalkInputs;
   private readonly assemblyIds: AssemblyIdsByPiece;
 
@@ -548,12 +569,32 @@ class PartResolver {
       ...(rebrickableAlternatives.length > 0 ? { rebrickableAlternatives } : {}),
       ...(bricklinkAlternatives.length > 0 ? { bricklinkAlternatives } : {}),
       ...rejections.summary(),
-      ...this.components(id, rebrickable),
+      ...this.componentsOrPiece(id, rebrickable, bricklink),
       ...(this.namesItsSheet(id, via, rebrickable, bricklink)
         ? { stickerSheet: true as const }
         : {}),
       ...(this.isUnsoldSticker(id, rebrickable, bricklink) ? { notSoldAlone: true as const } : {}),
     };
+  }
+
+  private componentsOrPiece(
+    id: string,
+    rebrickable: string | null,
+    bricklink: string | null,
+  ): Pick<CrosswalkPart, "components" | "pieceOfPart"> {
+    const expanded = this.components(id, rebrickable);
+    const sold = rebrickable !== null || bricklink !== null || expanded.components !== undefined;
+    return !sold && drawsPieceOfPart(this.inputs.ldrawParts.get(id))
+      ? { pieceOfPart: true }
+      : expanded;
+  }
+
+  private isPieceOfPart(id: string): boolean {
+    const known = this.pieces.get(id);
+    if (known !== undefined) return known;
+    const piece = this.resolve(id).pieceOfPart === true;
+    this.pieces.set(id, piece);
+    return piece;
   }
 
   private isUnsoldSticker(
@@ -583,6 +624,7 @@ class PartResolver {
     if (rebrickable !== null || !expandsToComponents(facts)) return {};
     const components = facts?.components ?? [];
     if (components.length === 0) return {};
+    if (components.some((component) => this.isPieceOfPart(component.id))) return {};
     return {
       components: components.map(({ id: part, color }) => ({
         part: LDRAW_NAMESPACE + part,
@@ -694,6 +736,65 @@ function reverseBrickLinkParts(
   return { candidates, variants };
 }
 
+function otherPieces(
+  components: ReadonlyArray<LdrawComponent>,
+  piece: string,
+): CrosswalkAssembly["with"] {
+  const counted = new Map<string, CrosswalkAssembly["with"][number]>();
+  for (const { id, color } of components) {
+    if (id === piece) continue;
+    const key = `${id}\u0000${color}`;
+    const part = LDRAW_NAMESPACE + id;
+    counted.set(key, { part, color, quantity: (counted.get(key)?.quantity ?? 0) + 1 });
+  }
+  return [...counted.values()];
+}
+
+function withAssemblies(
+  parts: Readonly<Record<string, CrosswalkPart>>,
+  inputs: CrosswalkInputs,
+): Record<string, CrosswalkPart> {
+  const assembledAs = new Map<string, CrosswalkAssembly[]>();
+  for (const assembly of sortedUnique(inputs.ldrawParts.keys())) {
+    const facts = inputs.ldrawParts.get(assembly);
+    const whole = parts[LDRAW_NAMESPACE + assembly];
+    if (!facts || !whole || fileKind(facts) !== "canonical" || facts.components.length < 2) {
+      continue;
+    }
+    const components = facts.components.map(({ id, color }) => ({
+      id: canonicalTarget(id, inputs.ldrawParts),
+      color,
+    }));
+    const recognisable = components.every(
+      ({ id }) => !inputs.stickers.has(id) && parts[LDRAW_NAMESPACE + id]?.pieceOfPart !== true,
+    );
+    if (!recognisable) continue;
+    for (const { id: piece, color } of components) {
+      const own = parts[LDRAW_NAMESPACE + piece] ?? UNMAPPED_PART;
+      const soldOnlyWhole = SHOPS.some((shop) => whole[shop] !== null && own[shop] === null);
+      const drawnOnce = components.filter(({ id }) => id === piece).length === 1;
+      if (!soldOnlyWhole || !drawnOnce || color !== LDRAW_MAIN_COLOUR || piece === assembly) {
+        continue;
+      }
+      pushTo(assembledAs, piece, {
+        assembly: LDRAW_NAMESPACE + assembly,
+        with: otherPieces(components, piece),
+      });
+    }
+  }
+  const completed = { ...parts };
+  for (const [piece, assemblies] of assembledAs) {
+    const id = LDRAW_NAMESPACE + piece;
+    completed[id] = { ...(parts[id] ?? UNMAPPED_PART), assembledAs: assemblies };
+  }
+  return Object.fromEntries(
+    sortedUnique(Object.keys(completed)).flatMap((id) => {
+      const part = completed[id];
+      return part === undefined ? [] : [[id, part] as const];
+    }),
+  );
+}
+
 function reverseBrickLinkColors(colors: Record<string, CrosswalkColor>): Record<string, number[]> {
   const reverse = new Map<number, number[]>();
   for (const [code, color] of Object.entries(colors)) {
@@ -741,7 +842,7 @@ export function deriveCrosswalk(
     ...inputs.ldrawParts.keys(),
     ...inputs.apiParts.flatMap((part) => part.l.filter(isLdrawFileName)),
   ];
-  const parts = Object.fromEntries(
+  const resolved = Object.fromEntries(
     sortedUnique(ldrawIds).flatMap((id) => {
       const part = resolver.resolve(id);
       const listed =
@@ -750,10 +851,12 @@ export function deriveCrosswalk(
         part.components !== undefined ||
         part.rebrickableAlternatives !== undefined ||
         part.rejectedAssemblyIds !== undefined ||
-        part.notSoldAlone !== undefined;
+        part.notSoldAlone !== undefined ||
+        part.pieceOfPart !== undefined;
       return listed ? [[LDRAW_NAMESPACE + id, part] as const] : [];
     }),
   );
+  const parts = withAssemblies(resolved, inputs);
   const colors = deriveColors(inputs);
   const reverse = reverseBrickLinkParts(inputs, assemblyIds);
   const stickerSheetColor = sheetColor(Object.values(parts), inputs);

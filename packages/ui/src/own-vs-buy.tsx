@@ -144,8 +144,10 @@ function foldDifferenceClause(fold: StickerFold, basis: StickerFold): string {
 
 function soldWholeClause(soldWhole: number): string {
   if (soldWhole === 0) return "";
-  const fewerOrMore = soldWhole > 0 ? "fewer" : "more";
-  return ` and counts each assembly BrickLink sells whole as one, ${integer.format(Math.abs(soldWhole))} ${fewerOrMore}`;
+  if (soldWhole > 0) {
+    return ` and counts each assembly BrickLink sells whole as one, ${integer.format(soldWhole)} fewer`;
+  }
+  return ` and lists piece by piece what BrickLink doesn't sell assembled, ${integer.format(-soldWhole)} more`;
 }
 
 function plainClause(toBuy: string, plainParts: number, fold: StickerFold): string {

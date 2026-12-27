@@ -4,6 +4,7 @@ import {
   brickLinkWantedListXml,
   catalogOf,
   EXACT_PARTS_ONLY,
+  isPieceOfPart,
   RealSetInputs,
   ownVsBuy,
   partsLedger,
@@ -11,6 +12,7 @@ import {
   rebrickableCsv,
   resolveLines,
   sheetCopies,
+  soldAssembled,
   withSheetCopies,
   type BomCounter,
   type BudgetCost,
@@ -27,6 +29,7 @@ import {
   type RepeatedModel,
   type ResolvedLine,
   type SheetCopies,
+  type SoldAssembled,
   type StickerFold,
   type TableNeeds,
   type UncountedItem,
@@ -36,6 +39,7 @@ import {
 import type { LsynthElementLine } from "@brr/import";
 import { inject, injectable } from "inversify";
 import { partItemId } from "../edit/placeable.ts";
+import { partLabel } from "./part-labels.ts";
 import type { ShoppingGroup, ShoppingList } from "./shopping-list.ts";
 
 export type BomScope =
@@ -98,6 +102,23 @@ export function lsynthInputs(
   }));
 }
 
+export interface PlacedModel {
+  readonly sourceId: string;
+  readonly source: string;
+  readonly shortSource: string;
+  readonly copies: number;
+  readonly lines: () => ReadonlyArray<BomLine>;
+}
+
+export interface PieceLine {
+  readonly sourceId: string;
+  readonly source: string;
+  readonly shortSource: string;
+  readonly part: string;
+  readonly ldrawColor: number;
+  readonly quantity: number;
+}
+
 export interface UnloadedLine {
   readonly ref: string;
   readonly ldrawColor?: number;
@@ -151,6 +172,7 @@ export interface BomInput {
   readonly repeated?: ReadonlyArray<RepeatedModel>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly lsynth: ReadonlyArray<LsynthInput>;
+  readonly models?: ReadonlyArray<PlacedModel>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
   readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly shopping: ShoppingList | null;
@@ -307,6 +329,7 @@ export interface BillOfMaterials {
   readonly parts: number;
   readonly splitAssemblies: number;
   readonly splitParts: number;
+  readonly soldAssembled: SoldAssembled;
   readonly soldWhole: number;
   readonly ldraw: ReadonlyArray<BomLine>;
   readonly sheetCopies: ShopSheetCopies;
@@ -319,6 +342,7 @@ export interface BillOfMaterials {
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
   readonly lsynth: ReadonlyArray<LsynthLine>;
+  readonly pieces: ReadonlyArray<PieceLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
   readonly names: PartNames;
@@ -370,6 +394,9 @@ const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
 const NOTHING_BROUGHT: ReadonlyArray<BroughtModel> = [];
 const NO_TABLES_BROUGHT: ReadonlyArray<BroughtTables> = [];
 const NOTHING_REPEATED: ReadonlyArray<RepeatedModel> = [];
+const NO_MODELS: ReadonlyArray<PlacedModel> = [];
+const PLACED_ALONE = "placed on its own";
+const NO_MODEL = "";
 
 function lineKey(part: string, ldrawColor: number): string {
   return `${part}\u0000${ldrawColor}`;
@@ -422,6 +449,60 @@ function withoutLsynthSegments(
   return { lines: kept, lsynth: listed, removed };
 }
 
+function countedLines({ lines, lsynth }: ItemParts, crosswalk: Crosswalk): ReadonlyArray<BomLine> {
+  return withoutLsynthSegments(lines, lsynth, crosswalk).lines.filter(
+    (line) => !isPieceOfPart(line.part, crosswalk),
+  );
+}
+
+interface WithoutPieces {
+  readonly lines: ReadonlyArray<BomLine>;
+  readonly pieces: ReadonlyArray<PieceLine>;
+}
+
+function withoutPieces(
+  lines: ReadonlyArray<BomLine>,
+  models: ReadonlyArray<PlacedModel>,
+  segments: ReadonlyArray<RemovedSegment>,
+  crosswalk: Crosswalk,
+): WithoutPieces {
+  const left = new Map<string, number>();
+  for (const line of lines) {
+    if (isPieceOfPart(line.part, crosswalk)) {
+      left.set(lineKey(line.part, line.ldrawColor), line.quantity);
+    }
+  }
+  if (left.size === 0) return { lines, pieces: [] };
+  const asSegments = new Map<string, number>();
+  for (const segment of segments) {
+    const key = `${segment.sourceId}\u0000${lineKey(segment.part, segment.ldrawColor)}`;
+    asSegments.set(key, (asSegments.get(key) ?? 0) + segment.quantity);
+  }
+  const pieces: PieceLine[] = [];
+  for (const { lines: partsOf, copies, ...model } of models) {
+    for (const { part, ldrawColor, quantity } of partsOf()) {
+      const key = lineKey(part, ldrawColor);
+      const drawn = quantity * copies - (asSegments.get(`${model.sourceId}\u0000${key}`) ?? 0);
+      const taken = Math.min(drawn, left.get(key) ?? 0);
+      if (taken <= 0) continue;
+      left.set(key, (left.get(key) ?? 0) - taken);
+      pieces.push({ ...model, part, ldrawColor, quantity: taken });
+    }
+  }
+  for (const line of lines) {
+    const quantity = left.get(lineKey(line.part, line.ldrawColor)) ?? 0;
+    if (quantity <= 0) continue;
+    pieces.push({
+      ...line,
+      quantity,
+      sourceId: NO_MODEL,
+      source: PLACED_ALONE,
+      shortSource: PLACED_ALONE,
+    });
+  }
+  return { lines: lines.filter((line) => !isPieceOfPart(line.part, crosswalk)), pieces };
+}
+
 function withoutExpandedSegments(
   groups: ReadonlyArray<ShoppingGroup>,
   removed: ReadonlyArray<RemovedSegment>,
@@ -445,13 +526,12 @@ function withoutExpandedSegments(
 
 function shoppingWithoutSegments(
   shopping: ShoppingList | null,
-  lsynth: ReadonlyArray<LsynthLine>,
   removed: ReadonlyArray<RemovedSegment>,
 ): ShoppingList | null {
-  if (shopping === null || lsynth.length === 0) return shopping;
+  if (shopping === null || removed.length === 0) return shopping;
   const segments = new Map<string, number>();
-  for (const line of lsynth) {
-    segments.set(line.sourceId, (segments.get(line.sourceId) ?? 0) + line.segmentsNotCounted);
+  for (const segment of removed) {
+    segments.set(segment.sourceId, (segments.get(segment.sourceId) ?? 0) + segment.quantity);
   }
   const counted = (groups: ShoppingList["asSets"]): ShoppingList["asSets"] =>
     groups.map((group) => ({
@@ -465,7 +545,7 @@ function shoppingWithoutSegments(
     }));
   return {
     ...shopping,
-    asSets: counted(shopping.asSets),
+    asSets: withoutExpandedSegments(counted(shopping.asSets), removed),
     asParts: withoutExpandedSegments(counted(shopping.asParts), removed),
   };
 }
@@ -484,6 +564,18 @@ function lsynthUncounted(line: LsynthLine): UncountedItem {
     quantity: line.quantity,
     why: "lsynth",
     reason: `LSynth hose or string, listed once rather than per segment: its ${segments} counted`,
+  };
+}
+
+function pieceUncounted(line: PieceLine, names: PartNames): UncountedItem {
+  return {
+    source: line.source,
+    item: partLabel(names, line.part),
+    ldrawColor: line.ldrawColor,
+    quantity: line.quantity,
+    why: "pieceOfPart",
+    reason:
+      "a piece of a hose, chain or other part that LDraw draws only as part of the whole and no shop sells alone, so it isn't counted: count the whole part yourself",
   };
 }
 
@@ -594,14 +686,19 @@ export class BomService implements IBomService {
   async billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials> {
     const input = source.bomInput(scope);
     const { crosswalk, disclaimer } = await this.crosswalkOf(input.lod);
-    const {
-      lines: ldraw,
-      lsynth,
-      removed,
-    } = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
+    const segments = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
+    const { lsynth } = segments;
+    const { lines: ldraw, pieces } = withoutPieces(
+      segments.lines,
+      input.models ?? NO_MODELS,
+      segments.removed,
+      crosswalk,
+    );
+    const removed = [...segments.removed, ...pieces];
     const notCounted = [
       ...input.uncounted,
       ...lsynth.map(lsynthUncounted),
+      ...pieces.map((line) => pieceUncounted(line, input.names)),
       ...unloadedItems(input.unloaded),
       ...leftOutItems(input.leftOut),
     ];
@@ -616,6 +713,7 @@ export class BomService implements IBomService {
       bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
     };
     const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer, input.names);
+    const whole = soldAssembled(resolved.rebrickable);
     return {
       name: input.name,
       scope,
@@ -628,7 +726,8 @@ export class BomService implements IBomService {
       vehicles: input.vehicles,
       parts: listed.parts,
       splitAssemblies: splitAssemblies(ldraw, crosswalk),
-      splitParts: quantityOf(resolved.rebrickable) - listed.parts,
+      splitParts: quantityOf(resolved.rebrickable) + whole.pieces - whole.parts - listed.parts,
+      soldAssembled: whole,
       soldWhole: soldWholeOnBrickLink(views.rebrickable, views.bricklink),
       ldraw,
       sheetCopies: copies,
@@ -638,7 +737,8 @@ export class BomService implements IBomService {
       unloaded: input.unloaded,
       leftOut: input.leftOut,
       lsynth,
-      shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
+      pieces,
+      shopping: shoppingWithoutSegments(input.shopping, removed),
       tables: input.tables,
       names: input.names,
       ...views,
@@ -665,7 +765,7 @@ export class BomService implements IBomService {
       if (!item || !loaded) return null;
       const { crosswalk } = await loaded;
       return {
-        lines: withoutLsynthSegments(item.lines, item.lsynth, crosswalk).lines,
+        lines: countedLines(item, crosswalk),
         unresolved: item.unresolved,
         singlePart: item.singlePart,
       };
@@ -678,11 +778,7 @@ export class BomService implements IBomService {
           const parts = placed.partsOf(holder);
           const known = holderLines.get(parts);
           if (known) return known;
-          const { lines, lsynth } = parts;
-          const resolved = resolveLines(
-            withoutLsynthSegments(lines, lsynth, crosswalk).lines,
-            crosswalk,
-          );
+          const resolved = resolveLines(countedLines(parts, crosswalk), crosswalk);
           holderLines.set(parts, resolved);
           return resolved;
         };

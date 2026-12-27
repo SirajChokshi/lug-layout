@@ -170,6 +170,55 @@ describe("badge L1, real elements", () => {
     expect(result.checked).toBe(1);
   });
 
+  it("checks a part sold only assembled as that assembly when the plan draws all its pieces and the assembly was produced in its colour, piece by piece when it wasn't, and never checks a piece of a part", () => {
+    const assembled: Crosswalk = {
+      ...crosswalk,
+      parts: new Map<string, PartCrosswalkEntry>([
+        ...crosswalk.parts,
+        [
+          "ldraw:my-torso",
+          mappedTo(null, {
+            assembledAs: [
+              {
+                assembly: "ldraw:my-figure",
+                with: [{ part: "ldraw:3001", color: 16, quantity: 2 }],
+              },
+            ],
+          }),
+        ],
+        ["ldraw:my-figure", mappedTo("3815")],
+        ["ldraw:my-section", mappedTo(null, { pieceOfPart: true })],
+      ]),
+    };
+    const result = realElementsOf(
+      [
+        line("ldraw:my-torso", RED),
+        line("ldraw:3001", RED, 2),
+        line("ldraw:my-torso", WHITE),
+        line("ldraw:3001", WHITE, 2),
+        line("ldraw:my-section", RED, 24),
+      ],
+      assembled,
+      existence,
+    );
+    expect({
+      level: result.level,
+      checked: result.checked,
+      neverProduced: result.neverProduced,
+      unverifiable: result.unverifiable.map((element) => [
+        element.part,
+        element.ldrawColor,
+        element.quantity,
+        element.reason,
+      ]),
+    }).toEqual({
+      level: "unverifiable",
+      checked: 2,
+      neverProduced: [],
+      unverifiable: [["ldraw:my-torso", WHITE, 1, "part"]],
+    });
+  });
+
   it("checks an assembly through its components, in the colours they take from it", () => {
     const result = realElementsOf([line("ldraw:76382", WHITE, 2)], crosswalk, existence);
     expect(result.level).toBe("never-produced");

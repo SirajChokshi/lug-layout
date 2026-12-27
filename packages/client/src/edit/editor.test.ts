@@ -4645,9 +4645,9 @@ it("warns without blocking when the pinned sets' inventories show a never-produc
       ],
     ],
     realSet:
-      "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 24 pieces aren't in set 4554-1",
+      "2150-1 Train Station (1996) at stud 200, 100: 26 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 8 pieces aren't in set 4554-1",
     rereadUnchanged: true,
-    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
+    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 26 pieces aren't in set 2150-1",
   });
 }, 120_000);
 
@@ -19099,7 +19099,7 @@ it("clears the never-produced pairs of a pinned set's file with its recorded err
       "realElementsUnverifiable",
       "warning",
       false,
-      "has 7 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
+      "has 4 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 73436 in White ×1 (no Rebrickable part).",
     ],
   ];
 
@@ -19121,7 +19121,7 @@ it("clears the never-produced pairs of a pinned set's file with its recorded err
       ...inEitherFile,
     ],
     realSets:
-      "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1; 2150-1 Train Station (1996) at stud 200, 300: 36 pieces aren't in set 2150-1",
+      "2150-1 Train Station (1996) at stud 200, 100: 26 pieces aren't in set 2150-1; 2150-1 Train Station (1996) at stud 200, 300: 28 pieces aren't in set 2150-1",
   });
 }, 240_000);
 
