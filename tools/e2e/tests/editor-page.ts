@@ -25,6 +25,7 @@ const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
+const LAYOUT_IDLE_MS = 60_000;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
 const SAMPLE_STEPS_PX = [140, 70] as const;
 const MIN_SAMPLE_ROWS = 2;
@@ -345,7 +346,17 @@ interface PlanState {
   readonly plans: ReadonlyArray<PlanRegion>;
   readonly placements: ReadonlyArray<PlanFootprint>;
   readonly tableTopY: number;
-  readonly checks: ReadonlyArray<{ readonly issues: ReadonlyArray<PlanRow> }>;
+  readonly checks: ReadonlyArray<{
+    readonly issues: ReadonlyArray<PlanRow>;
+    readonly tables: ReadonlyArray<{
+      readonly surface: {
+        readonly minX: number;
+        readonly minZ: number;
+        readonly maxX: number;
+        readonly maxZ: number;
+      };
+    }>;
+  }>;
 }
 
 function column(values: ReadonlyArray<number>, index: number): number {
@@ -354,12 +365,41 @@ function column(values: ReadonlyArray<number>, index: number): number {
   return value;
 }
 
+export async function layoutIdle(page: Page): Promise<void> {
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout-worker", "idle", {
+    timeout: LAYOUT_IDLE_MS,
+  });
+}
+
 export function isStudAligned(ldu: number): boolean {
   return Number.isInteger(ldu / STUD);
 }
 
 export function byPosition(a: Pose, b: Pose): number {
   return a.x - b.x || a.z - b.z || a.yPlates - b.yPlates;
+}
+
+export async function planTableCentre(page: Page, plan: number): Promise<LatticePoint> {
+  let surface:
+    | { readonly minX: number; readonly minZ: number; readonly maxX: number; readonly maxZ: number }
+    | undefined;
+  await expect
+    .poll(
+      async () => {
+        const text = await page.locator("#plan-state").textContent();
+        if (!text) return false;
+        const state: PlanState = JSON.parse(text);
+        surface = state.checks[plan]?.tables[0]?.surface;
+        return surface !== undefined;
+      },
+      { message: `plan ${plan} has no table`, timeout: LAYOUT_IDLE_MS },
+    )
+    .toBe(true);
+  if (!surface) throw new Error(`plan ${plan} has no table`);
+  return {
+    x: Math.round((surface.minX + surface.maxX) / 2 / STUD) * STUD,
+    z: Math.round((surface.minZ + surface.maxZ) / 2 / STUD) * STUD,
+  };
 }
 
 export async function startEmpty(page: Page): Promise<void> {
@@ -560,6 +600,11 @@ export class EditorPage {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         }),
     );
+    await this.layoutIdle();
+  }
+
+  async layoutIdle(): Promise<void> {
+    await layoutIdle(this.page);
   }
 
   async saved(): Promise<void> {
@@ -591,6 +636,7 @@ export class EditorPage {
   }
 
   async hud(label: string): Promise<string> {
+    await this.layoutIdle();
     return this.page.evaluate((wanted) => {
       for (const row of document.querySelectorAll(".editor-hud dl > div")) {
         if (row.querySelector("dt")?.textContent === wanted) {
@@ -677,6 +723,7 @@ export class EditorPage {
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
     await this.page.mouse.move(point.sx, point.sy);
+    await this.layoutIdle();
     const value = await this.root.getAttribute("data-hover");
     if (!value) return null;
     const [x, z] = value.split(",").map(Number);
@@ -906,6 +953,7 @@ export class EditorPage {
   }
 
   async toolHud(): Promise<string> {
+    await this.layoutIdle();
     return this.page.evaluate(() =>
       [".tool-hud", ".placement-chip:not([hidden])"]
         .map((selector) => document.querySelector(selector)?.textContent ?? "")
@@ -1053,6 +1101,7 @@ export class EditorPage {
   }
 
   async snapState(): Promise<string> {
+    await this.layoutIdle();
     return (await this.root.getAttribute("data-snap-state")) ?? "";
   }
 
@@ -1089,6 +1138,7 @@ export class EditorPage {
   }
 
   async toolHint(): Promise<string> {
+    await this.layoutIdle();
     const said = await this.page.evaluate(() =>
       [".tool-hud", ".placement-chip:not([hidden])"]
         .map((selector) => document.querySelector<HTMLElement>(selector)?.innerText ?? "")
@@ -1158,6 +1208,7 @@ export class EditorPage {
   }
 
   async selectionCount(): Promise<number> {
+    await this.layoutIdle();
     return Number(await this.root.getAttribute("data-selection-count"));
   }
 
@@ -1169,6 +1220,7 @@ export class EditorPage {
   }
 
   async trackCounts(): Promise<TrackCounts> {
+    await this.layoutIdle();
     const panel = this.page.locator("section.track-panel");
     const read = async (name: string): Promise<string> =>
       (await panel.getAttribute(`data-${name}`)) ?? "";
@@ -1181,6 +1233,7 @@ export class EditorPage {
   }
 
   async trackChoice(): Promise<TrackChoice | null> {
+    await this.layoutIdle();
     const strip = this.page.locator(".track-extend-panel .track-extend");
     if ((await strip.count()) === 0) return null;
     return {
@@ -1195,6 +1248,7 @@ export class EditorPage {
   }
 
   async loopOffers(): Promise<ReadonlyArray<LoopOffer>> {
+    await this.layoutIdle();
     const panel = this.loopsPanel();
     await expect
       .poll(
@@ -1226,6 +1280,7 @@ export class EditorPage {
   }
 
   async modelTrack(): Promise<ModelTrack> {
+    await this.layoutIdle();
     const panel = this.page.locator("section.track-panel");
     return {
       pieces: Number(await panel.getAttribute("data-model-pieces")),
@@ -1264,6 +1319,7 @@ export class EditorPage {
   }
 
   private async editState(): Promise<EditState> {
+    await this.layoutIdle();
     const read = async (): Promise<EditState> => {
       const text = await editStateText(this.page);
       if (!text) throw new Error("the editor state dump is missing; open the editor with state=1");
@@ -1595,8 +1651,10 @@ export class EditorPage {
   }
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
+    const items = this.page.locator(`[data-venue="${list}"]`);
+    const added = await items.count();
     await this.page.locator(`[data-action="add-${list}"]`).click();
-    const added = (await this.page.locator(`[data-venue="${list}"]`).count()) - 1;
+    await expect(items).toHaveCount(added + 1);
     await this.editVenueItem(list, added, rect, choice);
   }
 
@@ -1642,6 +1700,7 @@ export class EditorPage {
       | "module-open"
       | "module-mismatch",
   ): Promise<number> {
+    await this.layoutIdle();
     return Number(await this.root.getAttribute(`data-${name}`));
   }
 }

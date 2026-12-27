@@ -50,7 +50,7 @@ class FakeWorker extends EventTarget {
   terminated = false;
 
   postMessage(message: Sent): void {
-    this.received.push(message);
+    this.received.push({ ...message });
   }
 
   terminate(): void {

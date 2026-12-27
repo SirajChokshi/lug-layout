@@ -90,6 +90,7 @@ pub(crate) struct Job {
     pub(crate) clearance: u32,
     pub(crate) studless_tops: u32,
     pub(crate) work: Work,
+    pub(crate) saved: lug_engine::track::ClearanceTail,
 }
 
 pub(crate) enum Work {
@@ -1728,28 +1729,13 @@ impl State {
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
             work: Work::Closure(closure),
+            saved: Default::default(),
         };
         slot(&mut self.tracks.jobs, job)
     }
 
     pub fn closure_drop(&mut self, handle: u32) {
-        let Tracks {
-            clearances, jobs, ..
-        } = &mut self.tracks;
-        if let Some(entry) = jobs.get_mut(handle as usize) {
-            if let Some(Job {
-                clearance,
-                work: Work::Drag(drag),
-                ..
-            }) = entry
-            {
-                if let Some(held) = clearances
-                    .get_mut(*clearance as usize)
-                    .and_then(Option::as_mut)
-                {
-                    drag.release(held);
-                }
-            }
+        if let Some(entry) = self.tracks.jobs.get_mut(handle as usize) {
             *entry = None;
         }
     }

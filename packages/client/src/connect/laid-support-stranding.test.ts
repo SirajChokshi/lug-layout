@@ -1,13 +1,12 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import type { LatticePose } from "@brr/domain";
+import { placementChoice, type LatticePose } from "@brr/domain";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogBody } from "../layout/boxed-volumes.test-support.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import { bindTestLayoutLoader, engineSearchIn } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { CONNECTION_SOLVER, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
-import { placementChoice } from "./placement-search.ts";
+import { PLACEABLE_CATALOG } from "../tokens.ts";
 
 const LAID_STUDS = (1 << 30) - 1;
 const SEATED = 1;
@@ -21,12 +20,12 @@ it(
   async () => {
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-    await installTestLayoutKernel(container);
+    bindTestLayoutLoader(container);
+    const search = await engineSearchIn(container);
+    const solver = search["solver"];
     container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
     const catalog = container.get(PLACEABLE_CATALOG);
     await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
-    const search = container.get(PLACEMENT_SEARCH);
-    const solver = container.get(CONNECTION_SOLVER);
     const brick = await catalogBody(container, OFFICIAL_BRICK);
     const laid = await catalogBody(container, OFFICIAL_BRICK);
     search.insertFixed(LAID_STUDS, laid.model);

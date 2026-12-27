@@ -1,16 +1,11 @@
 import type { PartShapeAsset } from "@brr/catalog";
-import {
-  NETWORK_POSE_WORDS,
-  NETWORK_SEAT_WORDS,
-  writeNetworkPose,
-  type LayoutKernel,
-} from "@brr/domain";
+import { NETWORK_POSE_WORDS, NETWORK_SEAT_WORDS, writeNetworkPose } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { OffGridInstance, TrackCatalog } from "@brr/schema/bundle";
+import type { LayoutLink } from "../layout/layout-link.ts";
 
 const PIECE_WORDS = 7;
 const HALF_STEPS_PER_STEP = 2;
-const OFFSETS = 2;
 
 export const SEAT_X = 0;
 export const SEAT_Z = 1;
@@ -88,11 +83,12 @@ export function modelTrackFrameInput(
 
 const NO_PIECES = Uint32Array.of(0);
 
+export type TrackSeats = Pick<LayoutLink, "trackSeat">;
+
 export class ModelTrackFrames {
   private readonly inputs = new WeakMap<object, ModelTrackFrameInput | null>();
-  private readonly pose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private loaded: object | null = null;
-  private seated = 0;
+  private seated: Uint32Array = NO_PIECES;
   readonly seat = new Int32Array(NETWORK_SEAT_WORDS);
 
   forget(): void {
@@ -107,30 +103,25 @@ export class ModelTrackFrames {
     return this.inputs.has(model);
   }
 
-  load(kernel: LayoutKernel, model: object, input: ModelTrackFrameInput | null): void {
+  load(model: object, input: ModelTrackFrameInput | null): void {
     let staged = this.inputs.get(model);
     if (staged === undefined) {
       staged = input;
       this.inputs.set(model, staged);
     }
     this.loaded = model;
-    this.seated = kernel.networkSeatModel(staged?.words ?? NO_PIECES).length / OFFSETS;
+    this.seated = staged?.words ?? NO_PIECES;
   }
 
   find(
-    kernel: LayoutKernel,
+    seats: TrackSeats,
     x: number,
     z: number,
     yPlates: number,
     rot: number,
     cells: number,
   ): boolean {
-    if (this.seated === 0) return false;
-    const pose = this.pose;
-    pose.x = x;
-    pose.z = z;
-    pose.yPlates = yPlates;
-    pose.rot = rot;
-    return kernel.networkSeat(pose, cells, this.seat);
+    if (this.seated === NO_PIECES || (this.seated[0] ?? 0) === 0) return false;
+    return seats.trackSeat(this.seated, x, z, yPlates, rot, cells, this.seat);
   }
 }

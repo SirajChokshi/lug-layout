@@ -235,6 +235,7 @@ test("a fill of custom sheds onto a baseplate clicks once with sound on and stay
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   await dragFill(editor);
   await expect(sound).toHaveAttribute("data-join-sounds", "1");
+  expect((await editor.poses()).filter((pose) => pose.item === shed)).toEqual(filled);
   expect(await recordedPeak(page)).toBeGreaterThan(AUDIBLE);
 });
 
