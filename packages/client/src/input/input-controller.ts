@@ -46,7 +46,7 @@ import { inPlay, type ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
-import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
+import { controlOwnsKey, RANGE_KEYS, type KeyFocus } from "./key-focus.ts";
 
 export interface KeyPress extends KeyInput {
   readonly repeat: boolean;
@@ -396,7 +396,7 @@ export class InputController implements IInputController {
     }
     if (overlay) {
       if (closesOverlay(match.id)) this.shell?.closeOverlay();
-      return "editor";
+      return RANGE_KEYS.has(key) ? "native" : "editor";
     }
     if (
       key === ESCAPE &&
