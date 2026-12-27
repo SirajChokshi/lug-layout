@@ -50,6 +50,10 @@ function customFileName(partId: string): string {
   return partId.slice(CUSTOM_PART_NAMESPACE.length).replace(RESERVED_FOLDERS, "");
 }
 
+export function ownPartFile(partId: string): string | null {
+  return isCustomPartId(partId) ? customFileName(partId).toLowerCase() : null;
+}
+
 function tidyTitle(partId: string, title: string | null): string | null {
   if (title === null) return null;
   const tidy = isCustomPartId(partId) ? title.replaceAll(/\s+/gu, " ").trim() : builderName(title);
