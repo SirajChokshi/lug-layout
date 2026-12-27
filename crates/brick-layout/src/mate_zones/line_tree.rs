@@ -3,6 +3,7 @@ use crate::technic_fit::BOX_INTS;
 
 const LEAF: usize = 8;
 pub(super) const INDEXED_PARTS: usize = 32;
+pub(super) const INDEXED_QUERIES: usize = 16;
 
 #[derive(Debug)]
 struct Branch {
@@ -15,6 +16,7 @@ struct Branch {
 #[derive(Debug, Default)]
 pub(super) struct LineTree {
     pub(super) partner: i32,
+    pub(super) built: bool,
     boxes: Vec<[f64; BOX_INTS]>,
     order: Vec<usize>,
     branches: Vec<Branch>,
@@ -22,6 +24,7 @@ pub(super) struct LineTree {
 
 impl LineTree {
     pub(super) fn build(&mut self, parts: PosedParts<'_>) {
+        self.built = true;
         self.boxes.clear();
         self.boxes
             .extend((0..parts.boxes.len()).map(|at| parts.posed_box(at as i32)));

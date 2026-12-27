@@ -6,7 +6,7 @@ use crate::volume::{VolumePose, ZoneCover};
 
 mod line_tree;
 
-use line_tree::{LineTree, INDEXED_PARTS};
+use line_tree::{LineTree, INDEXED_PARTS, INDEXED_QUERIES};
 
 const AXES: usize = 3;
 const X: usize = 0;
@@ -271,7 +271,7 @@ impl MateZones {
         self.zone_of_joint.resize(joints, NO_ZONE);
         let mut region = [0.0; BOX_INTS];
         let mut trees = 0;
-        for row in rows {
+        for (index, row) in rows.iter().enumerate() {
             if row.instance == NO_INSTANCE || row.partner_instance == NO_INSTANCE {
                 continue;
             }
@@ -284,27 +284,50 @@ impl MateZones {
                 };
                 let mut matches = std::mem::take(&mut self.line_matches);
                 matches.clear();
-                if other.boxes.len() >= INDEXED_PARTS {
-                    let at = match self.line_trees[..trees]
-                        .iter()
-                        .position(|tree| tree.partner == row.partner)
-                    {
-                        Some(at) => at,
-                        None => {
-                            if trees == self.line_trees.len() {
-                                self.line_trees.push(LineTree::default());
+                let at = if other.boxes.len() >= INDEXED_PARTS {
+                    Some(
+                        match self.line_trees[..trees]
+                            .iter()
+                            .position(|tree| tree.partner == row.partner)
+                        {
+                            Some(at) => at,
+                            None => {
+                                if trees == self.line_trees.len() {
+                                    self.line_trees.push(LineTree::default());
+                                }
+                                let queries = rows[index..]
+                                    .iter()
+                                    .filter(|next| {
+                                        next.partner == row.partner
+                                            && next.instance != NO_INSTANCE
+                                            && next.partner_instance == ANY_INSTANCE
+                                            && next.engaged.is_some()
+                                    })
+                                    .take(INDEXED_QUERIES)
+                                    .count();
+                                let tree = &mut self.line_trees[trees];
+                                tree.partner = row.partner;
+                                tree.built = false;
+                                if queries >= INDEXED_QUERIES {
+                                    tree.build(other);
+                                }
+                                trees += 1;
+                                trees - 1
                             }
-                            self.line_trees[trees].partner = row.partner;
-                            self.line_trees[trees].build(other);
-                            trees += 1;
-                            trees - 1
-                        }
-                    };
-                    self.line_trees[at].find(engaged, &mut matches);
+                        },
+                    )
                 } else {
-                    matches.extend((0..other.boxes.len()).filter(|&theirs| {
-                        holds_the_line(&other.posed_box(theirs as i32), engaged)
-                    }));
+                    None
+                };
+                match at {
+                    Some(at) if self.line_trees[at].built => {
+                        self.line_trees[at].find(engaged, &mut matches);
+                    }
+                    _ => {
+                        matches.extend((0..other.boxes.len()).filter(|&theirs| {
+                            holds_the_line(&other.posed_box(theirs as i32), engaged)
+                        }));
+                    }
                 }
                 for &theirs in &matches {
                     let named = MateRow {
@@ -790,10 +813,23 @@ mod tests {
                     }
                 }
             }
-            zones.collect(&rows, rows.len(), held, |_| Some(below));
-            let actual: Vec<i32> = zones.zones.iter().map(|zone| zone.theirs).collect();
-            assert!(!expected.is_empty());
-            assert_eq!(actual, expected, "turn {rot}");
+            for repeats in [1, INDEXED_QUERIES] {
+                let mut repeated = Vec::new();
+                let mut wanted = Vec::new();
+                for repeat in 0..repeats {
+                    for row in &rows {
+                        repeated.push(MateRow {
+                            joint: row.joint + (repeat * rows.len()) as u32,
+                            ..*row
+                        });
+                    }
+                    wanted.extend(expected.iter().copied());
+                }
+                zones.collect(&repeated, repeated.len(), held, |_| Some(below));
+                let actual: Vec<i32> = zones.zones.iter().map(|zone| zone.theirs).collect();
+                assert!(!wanted.is_empty());
+                assert_eq!(actual, wanted, "turn {rot}, {repeats} repeats");
+            }
         }
     }
 }
