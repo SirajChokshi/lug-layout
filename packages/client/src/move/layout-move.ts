@@ -1,6 +1,7 @@
 import { LAYOUT_MOVE_PROTOCOL, RpcEndpoint } from "@brr/rpc";
 import {
   STORED_DATA,
+  StoredDataSourceGone,
   type BringProgress,
   type BroughtLayouts,
   type IStoredData,
@@ -51,7 +52,7 @@ function messageOf(error: unknown): string {
 
 function answered<T>(reply: Promise<T>, failure: string): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(failure)), REPLY_TIMEOUT_MS);
+    const timer = setTimeout(() => reject(new StoredDataSourceGone(failure)), REPLY_TIMEOUT_MS);
     void reply.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }

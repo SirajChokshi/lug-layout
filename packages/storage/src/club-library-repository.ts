@@ -5,7 +5,7 @@ import { openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 
-const CLUB_DATABASE = "brr-club-library";
+export const CLUB_DATABASE = "brr-club-library";
 const CLUB_INDEX = "library";
 const CLUB_BYTES = "files";
 const CLUB_KEY = "club";
