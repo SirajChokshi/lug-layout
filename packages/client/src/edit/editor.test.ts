@@ -3947,7 +3947,7 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   return item;
 }
 
-it("drops a model's worker-built tables when a world closes with the model neither placed nor held", async () => {
+it("drops a model's worker-built studs, boxes and track when a world closes with the model neither placed nor held, and keeps the cells it stands on", async () => {
   const { editor, container } = await startImportingEditor();
   const prebuilt = container.get(MODEL_TABLES).prebuilt;
   const sign = await importUserFile(
@@ -3970,8 +3970,8 @@ it("drops a model's worker-built tables when a world closes with the model neith
   expect(prebuilt.of({ id: bed })).toBeDefined();
 
   expect(await editor.newWorld("Second")).toBe(true);
-  expect(prebuilt.of({ id: sign })).toBeUndefined();
-  expect(prebuilt.of({ id: bed })).toBeUndefined();
+  expect(prebuilt.of({ id: sign })).toEqual({ volumes: expect.anything() });
+  expect(prebuilt.of({ id: bed })).toEqual({ volumes: expect.anything() });
 }, 120_000);
 
 const GLOW_IN_DARK_OPAQUE = 21;
