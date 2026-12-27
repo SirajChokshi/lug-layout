@@ -4651,6 +4651,22 @@ function showArchive(
   });
 }
 
+function unownedNotesArchive(repository: IWorldRepository): Uint8Array {
+  const shards = worldShards([PLATE], []);
+  const notes = LABELS.map((shard) => ({
+    ...shard,
+    notes: shard.notes.map(({ owner: _owner, ...note }) => note),
+  }));
+  const { contributors: _contributors, ...header } = SHOW;
+  return repository.packArchive({
+    manifest: worldManifest(header, shards.map(shardEntry), notes.map(noteShardEntry)),
+    shards,
+    notes,
+    credits: "credits",
+    imports: [],
+  });
+}
+
 function emptyPlan(id: string, name: string) {
   return {
     id,
@@ -5365,7 +5381,7 @@ describe("kits", () => {
       credits: "credits",
       imports: [],
     });
-    const withNotes = await session.addKitFiles(oneKitFile(showArchive(repository, [PLATE])));
+    const withNotes = await session.addKitFiles(oneKitFile(unownedNotesArchive(repository)));
     const notesError = session.view().fileError;
     expect(await session.addKitFiles(oneKitFile(plain))).toBe(true);
     const added = session.view().kits;
@@ -5496,7 +5512,7 @@ describe("kits", () => {
     const bobs: ChosenFile = { name: "bob.brr.zip", read: async () => worldOf(2) };
     const withNotes: ChosenFile = {
       name: "cleo.brr.zip",
-      read: async () => showArchive(repository, [PLATE]),
+      read: async () => unownedNotesArchive(repository),
     };
     const moved: ChosenFile = {
       name: "dev.brr.zip",
@@ -5579,6 +5595,25 @@ describe("kits", () => {
       withoutClub: { listed: ["personal Yard"], places: true },
       withoutPersonal: { listed: ["club Yard"], places: true },
     });
+  });
+
+  it("keeps a builder's kit with notes in the club library and opens it as a world instead of placing it", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb();
+    const bytes = showArchive(repository, [PLATE]);
+    expect(await session.addKitFiles(oneKitFile(bytes))).toBe(true);
+    const kit = session.view().kits.find((entry) => entry.name === "Show");
+    if (!kit) throw new Error("the builder's kit wasn't added");
+    expect(kit.library).toBe("club");
+
+    expect(await session.placeKit(kit.id)).toBe(false);
+    expect(session.view().fileError).toContain("choose Open to edit it as a world");
+    expect(edited.heldKits).toEqual([]);
+
+    expect(await session.openKit(kit.id)).toBe(true);
+    const stored = await repository.read(session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the builder's kit didn't open");
+    expect(stored.value.notes).toEqual(LABELS);
+    expect(stored.value.manifest.contributors).toEqual(SHOW.contributors);
   });
 
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
