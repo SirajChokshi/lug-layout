@@ -195,6 +195,9 @@ export class IndexedDbAssetCache implements IAssetCache {
       db.close();
       this.connection = Promise.resolve(null);
     });
+    db.addEventListener("close", () => {
+      this.connection = undefined;
+    });
     return db;
   }
 
