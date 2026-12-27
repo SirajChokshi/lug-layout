@@ -95,6 +95,7 @@ impl<'a> PlanTriangles<'a> {
                 ])
             })
             .collect::<Result<Vec<Point>, GlyphError>>()?;
+        let mirrored = matrix.determinant() < 0.0;
         for (color, corners, order) in mesh.faces_in_file_order() {
             let color = resolve_color(color, inherited);
             let layer = if self.colours.translucent(color) || is_translucent_file_colour(color) {
@@ -102,7 +103,10 @@ impl<'a> PlanTriangles<'a> {
             } else {
                 Layer::Opaque
             };
-            let corners = corners.map(|index| points[index as usize]);
+            let mut corners = corners.map(|index| points[index as usize]);
+            if mirrored {
+                corners.swap(1, 2);
+            }
             if faces_up(&corners) {
                 let [min, max] = self.reach.get_or_insert([corners[0]; 2]);
                 for corner in &corners {

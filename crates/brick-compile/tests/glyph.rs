@@ -263,6 +263,18 @@ fn a_quarter_turn_and_a_whole_stud_move_turn_and_move_the_glyph() {
 }
 
 #[test]
+fn a_part_placed_by_a_mirrored_matrix_shows_its_top_like_a_plain_one() {
+    let glyphs = Glyphs::new(fixture_library());
+    for part in ["3001.dat", "3040b.dat", "87087.dat"] {
+        assert_eq!(
+            glyphs.model(&format!("1 4 0 0 0 -1 0 0 0 1 0 0 0 1 {part}\n")),
+            glyphs.model(&format!("1 4 0 0 0 1 0 0 0 1 0 0 0 1 {part}\n")),
+            "{part}"
+        );
+    }
+}
+
+#[test]
 fn a_model_glyph_is_its_parts_glyphs_whatever_order_its_lines_come_in() {
     let glyphs = Glyphs::new(fixture_library());
     assert_eq!(
