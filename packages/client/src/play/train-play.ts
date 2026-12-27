@@ -166,6 +166,7 @@ export interface PlaySnapshot {
   readonly missing: PlayMissing | null;
   readonly error: string | null;
   readonly notice: string | null;
+  readonly refusedThrows: number;
   readonly trains: ReadonlyArray<PlayTrainView>;
   readonly driven: number;
   readonly vehicles: number;
@@ -402,6 +403,7 @@ const IDLE: PlaySnapshot = {
   missing: null,
   error: null,
   notice: null,
+  refusedThrows: 0,
   trains: [],
   driven: 0,
   vehicles: 0,
@@ -991,7 +993,10 @@ export class TrainPlay implements ITrainPlay {
       if (this.throwsInFlight[index] === 0) this.thrownTo[index] = NOT_THROWN;
       this.refusedSwitch = index;
       this.lockNotice = this.lockedNotice(index, current.label);
-      this.update({ notice: this.lockNotice });
+      this.update({
+        notice: this.lockNotice,
+        refusedThrows: this.state.refusedThrows + 1,
+      });
       this.publishStatus();
     });
   }
