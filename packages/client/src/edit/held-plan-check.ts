@@ -171,6 +171,15 @@ class HintTally {
   }
 }
 
+function askAside(regions: ReadonlyArray<PlanRegionContext>, aside: boolean): void {
+  for (let i = 0; i < regions.length; i++) {
+    const region = regions[i];
+    if (region === undefined) continue;
+    const remote = coverageKernelOf(region.coverage).remote;
+    if (remote !== undefined) remote.aside = aside;
+  }
+}
+
 function coverageRevision(regions: ReadonlyArray<PlanRegionContext>): number {
   let revision = 0;
   for (let i = 0; i < regions.length; i++) {
@@ -261,11 +270,14 @@ export class HeldPlanCheck {
     pose.rot = rot;
     this.issues.length = 0;
     this.tally.clear();
+    askAside(regions, true);
     try {
       this.collect(placeable, regions);
     } catch (error) {
       this.placeable = null;
       throw error;
+    } finally {
+      askAside(regions, false);
     }
     this.tallyIssues();
     return this.recall();
@@ -282,16 +294,21 @@ export class HeldPlanCheck {
     this.regions = null;
     this.issues.length = 0;
     this.tally.clear();
-    for (let member = 0; member < models.length; member++) {
-      const model = models[member];
-      const at = poses[member];
-      if (model === undefined || at === undefined) continue;
-      pose.x = at.x;
-      pose.z = at.z;
-      pose.yPlates = at.yPlates;
-      pose.rot = at.rot;
-      this.collect(model.placeable, regions);
-      this.settleMember();
+    askAside(regions, true);
+    try {
+      for (let member = 0; member < models.length; member++) {
+        const model = models[member];
+        const at = poses[member];
+        if (model === undefined || at === undefined) continue;
+        pose.x = at.x;
+        pose.z = at.z;
+        pose.yPlates = at.yPlates;
+        pose.rot = at.rot;
+        this.collect(model.placeable, regions);
+        this.settleMember();
+      }
+    } finally {
+      askAside(regions, false);
     }
     this.tally.addLaid(laid);
     this.tallyIssues();
