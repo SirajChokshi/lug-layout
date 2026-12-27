@@ -123,6 +123,21 @@ it("pairs each group's near geometry with its first run's shell, and gives later
   ]);
 });
 
+const drawnRows = (rows: number[][], count: 5 | 6): string[] =>
+  rows.flatMap((row) =>
+    Array.from({ length: row[count] ?? 0 }, (_, n) =>
+      [row[0], row[1], row[3], (row[4] ?? 0) + n].join(),
+    ),
+  );
+
+it("draws the detailed geometry of a see-through part in its shell, inner walls included", () => {
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
+  const rows = rowsOf(page, FAR, Uint8Array.of(1));
+
+  expect(drawnRows(rows, 6).toSorted()).toEqual(drawnRows(rows, 5).toSorted());
+  expect(rows.filter((row) => (row[6] ?? 0) > 0).every((row) => row[7] === 1)).toBe(true);
+});
+
 it("gives a page without a far level one near row per group and geometry, and no shells", () => {
   const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
