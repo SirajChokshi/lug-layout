@@ -21510,6 +21510,7 @@ export class Editor implements IEditor, IEditedWorld {
       return this.redraw(edit, eventTimeMs, sample, used, extra);
     } finally {
       this.tellSession();
+      this.scheduleDeletionChecks();
     }
   }
 
@@ -25370,6 +25371,7 @@ export class Editor implements IEditor, IEditedWorld {
         : NO_PENDING_TRAINS;
     if (pendingTrains.length > 0) this.trainBoxOwed = true;
     this.update({ selection, pendingTrains, ...notes });
+    this.scheduleDeletionChecks();
   }
 
   private selectionMidEdit(): boolean {
@@ -26038,7 +26040,15 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const chosen = this.selection.members;
       if (chosen.length === 0) return;
-      const edit = this.groupEdit(chosen, "delete");
+      let edit: GroupEdit;
+      try {
+        edit = this.groupEdit(chosen, "delete");
+      } catch (error) {
+        if (isLayoutPending(error) && this.layoutLink.deferred) {
+          this.askDeletionChecks(chosen, false);
+        }
+        throw error;
+      }
       if (edit.block) {
         this.refuse(edit.block, `${DELETE_REFUSED} ${edit.block.reason}`, DELETE);
         return;
@@ -26058,6 +26068,55 @@ export class Editor implements IEditor, IEditedWorld {
         leaving,
       );
       this.select([]);
+    });
+  }
+
+  private deletionChecksScheduled = false;
+
+  private scheduleDeletionChecks(): void {
+    if (
+      this.deletionChecksScheduled ||
+      this.selection.members.length === 0 ||
+      !this.layoutLink.deferred
+    )
+      return;
+    this.deletionChecksScheduled = true;
+    queueMicrotask(this.prepareDeletionChecks);
+  }
+
+  private readonly prepareDeletionChecks = (): void => {
+    this.deletionChecksScheduled = false;
+    const chosen = this.selection.members;
+    if (
+      chosen.length === 0 ||
+      this.selection.child ||
+      this.selection.vehicle ||
+      this.state.status !== "ready" ||
+      this.state.readOnly ||
+      this.gesture ||
+      this.editing > 0 ||
+      this.queuedEdits.length > 0 ||
+      this.selectionMidEdit() ||
+      this.layoutLink.status.state !== "loaded" ||
+      this.layoutLink.held ||
+      noteToolOf(this.state.mode) !== null ||
+      this.state.mode === "measure" ||
+      this.state.mode === "table"
+    )
+      return;
+    this.askDeletionChecks(chosen, true);
+  };
+
+  private askDeletionChecks(chosen: ReadonlyArray<SelectionMember>, support: boolean): void {
+    const models = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
+    const indices = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
+    if (models.length === 0 && indices.length === 0) return;
+    this.askTogether(2, (question) => {
+      if (question === 0) {
+        if (support) this.supportBlock(models, this.pieceMembers(indices), "delete");
+      } else {
+        this.carriedAlong.with(models, indices, () => false);
+      }
     });
   }
 
