@@ -1534,6 +1534,7 @@ export interface EditorSnapshot
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
   readonly heldPose: "standing" | "seated" | null;
+  readonly heldOfferedLabel: string | null;
   readonly queuedPlacement: QueuedPlacement | null;
   readonly trains: ReadonlyArray<RailTrainView>;
   readonly notRunning: ReadonlyArray<NotRunningModelView>;
@@ -5135,6 +5136,7 @@ export class Editor implements IEditor, IEditedWorld {
     trainClearance: { state: "noTrains", trains: [], blocked: [], gap: null, checking: false },
     connectorGaps: [],
     heldPose: null,
+    heldOfferedLabel: null,
     queuedPlacement: null,
     trains: [],
     notRunning: [],
@@ -6439,7 +6441,13 @@ export class Editor implements IEditor, IEditedWorld {
     const heldPose = (unjoined.mode ?? before.mode) === "place" ? this.heldPose() : null;
     const joined =
       joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
-    const patch = heldPose === before.heldPose ? joined : { ...joined, heldPose };
+    const held = heldPose === "seated" ? this.heldPoseSource() : null;
+    const heldOfferedLabel = held ? (this.offeredItems.get(held.id)?.item.label ?? null) : null;
+    const patch = {
+      ...joined,
+      ...(heldPose === before.heldPose ? {} : { heldPose }),
+      ...(heldOfferedLabel === before.heldOfferedLabel ? {} : { heldOfferedLabel }),
+    };
     if (
       !changesAny(before, patch) &&
       (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
