@@ -23,6 +23,11 @@ export interface CachedBake {
   readonly fresh: FreshBake | null;
 }
 
+export interface LookedUpBake {
+  readonly key: string;
+  readonly kept: BakeOutcome | null;
+}
+
 export class BakeCache {
   constructor(
     private readonly compilerKey: string,
@@ -35,9 +40,28 @@ export class BakeCache {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake> {
+    const looked = await this.lookUp(compiler, request, library, records);
+    return this.bakeLookedUp(looked, compiler, request, library, records);
+  }
+
+  async lookUp(
+    compiler: BrickCompiler,
+    request: BakeRequest,
+    library: LibraryFiles,
+    records: RecordFiles | null,
+  ): Promise<LookedUpBake> {
     const key = await this.keyOf(request, library, records, compiler.donorTable());
     const stored = await this.cache.get(key);
-    const kept = stored === undefined ? null : storedBake(stored);
+    return { key, kept: stored === undefined ? null : storedBake(stored) };
+  }
+
+  bakeLookedUp(
+    { key, kept }: LookedUpBake,
+    compiler: BrickCompiler,
+    request: BakeRequest,
+    library: LibraryFiles,
+    records: RecordFiles | null,
+  ): CachedBake {
     if (kept !== null) return { outcome: kept, cached: true, fresh: null };
     const { outcome, reply } = compiler.bakeWithReply(request, library, records);
     return { outcome, cached: false, fresh: outcome.status === "baked" ? { key, reply } : null };

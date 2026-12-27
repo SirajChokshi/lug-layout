@@ -70,6 +70,7 @@ export interface ImportWorkerRequest extends ImportSources {
   readonly kind: "import";
   readonly ticket: number;
   readonly input: ImportInput;
+  readonly localBakeHelpers?: number;
 }
 
 export interface OpenRecordsRequest extends ImportSources {
@@ -157,6 +158,11 @@ export type ModelTableResponse =
 
 export interface FlushBakesRequest {
   readonly kind: "flushBakes";
+  readonly acknowledge?: true;
+}
+
+export interface ImportWorkerFlushed {
+  readonly kind: "flushed";
 }
 
 export interface ThumbnailRequest {

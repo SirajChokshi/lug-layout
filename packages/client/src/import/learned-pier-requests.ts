@@ -23,6 +23,10 @@ export class LearnedPierRequests {
   private courses: ReadonlyArray<MeasuredPierCourse> = [];
   private caps: ReadonlyArray<MeasuredPierCourse> = [];
 
+  get learned(): number {
+    return this.courses.length + this.caps.length;
+  }
+
   learn(learned: ImportedPierCourses | undefined): void {
     if (learned === undefined) return;
     this.courses = merged(this.courses, learned.courses.map(measured));

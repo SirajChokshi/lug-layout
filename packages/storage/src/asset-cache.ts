@@ -1,4 +1,5 @@
 import { inject, injectable } from "inversify";
+import { openBroadcastChannel } from "./broadcast-channel.ts";
 import { openDatabase, requestResult, transactionDone, type StoreSpec } from "./indexed-db.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
 import {
@@ -13,6 +14,7 @@ export const BAKE_CACHE_DATABASE_NAME = "brr-bakes";
 export const DEFAULT_ASSET_CACHE_BUDGET_BYTES = 256 * 1024 * 1024;
 const QUOTA_SHARE = 0.1;
 const TOUCH_FLUSH_MS = 2000;
+const MAX_INDEXED_KEYS = 20_000;
 const BYTES_STORE = "bytes";
 const ENTRY_STORE = "entries";
 const LEDGER_STORE = "ledger";
@@ -39,6 +41,11 @@ interface AssetEntry {
 interface StoringBatch {
   readonly assets: Map<string, ArrayBuffer>;
   readonly stored: Promise<void>;
+}
+
+interface KeyChannel {
+  postMessage(keys: ReadonlyArray<string>, transfer: ReadonlyArray<Transferable>): void;
+  close(): void;
 }
 
 interface Ledger {
@@ -106,6 +113,9 @@ export class IndexedDbAssetCache implements IAssetCache {
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private waiting: StoringBatch | null = null;
   private storing: Promise<void> = Promise.resolve();
+  private knownKeys: Set<string> | null = null;
+  private keyIndex: Promise<void> | undefined;
+  private keyChannel: KeyChannel | null = null;
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
@@ -117,6 +127,11 @@ export class IndexedDbAssetCache implements IAssetCache {
   async get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
     const db = await this.database();
     if (db === null) return undefined;
+    if (this.keyChannel !== null) {
+      this.keyIndex ??= this.loadKeys(db);
+      await this.keyIndex;
+      if (this.knownKeys !== null && !this.knownKeys.has(key)) return undefined;
+    }
     const value = await this.read(db, key).catch(() => undefined);
     if (!(value instanceof ArrayBuffer)) return undefined;
     this.touch(key);
@@ -175,13 +190,42 @@ export class IndexedDbAssetCache implements IAssetCache {
     return requestResult(db.transaction(BYTES_STORE).objectStore(BYTES_STORE).get(key));
   }
 
+  private async loadKeys(db: IDBDatabase): Promise<void> {
+    const known = this.knownKeys ?? new Set<string>();
+    this.knownKeys = known;
+    try {
+      const keys = await requestResult(
+        db.transaction(BYTES_STORE).objectStore(BYTES_STORE).getAllKeys(),
+      );
+      for (const key of keys) if (typeof key === "string") known.add(key);
+      if (known.size > MAX_INDEXED_KEYS) this.knownKeys = null;
+    } catch {
+      this.knownKeys = null;
+    }
+  }
+
+  private rememberKeys(keys: ReadonlyArray<unknown>): void {
+    if (this.knownKeys === null) return;
+    for (const key of keys) if (typeof key === "string") this.knownKeys.add(key);
+    if (this.knownKeys.size > MAX_INDEXED_KEYS) this.knownKeys = null;
+  }
+
   private async store(
     db: IDBDatabase,
     assets: ReadonlyMap<string, ArrayBuffer>,
     budget: number,
   ): Promise<void> {
     const transaction = db.transaction([BYTES_STORE, ENTRY_STORE, LEDGER_STORE], "readwrite");
+    const keys = [...assets.keys()];
+    this.announceKeys(keys);
     await Promise.all([this.write(transaction, assets, budget), transactionDone(transaction)]);
+    this.announceKeys(keys);
+  }
+
+  private announceKeys(keys: ReadonlyArray<string>): void {
+    if (this.keyChannel === null) return;
+    this.rememberKeys(keys);
+    this.keyChannel.postMessage(keys, []);
   }
 
   private database(): Promise<IDBDatabase | null> {
@@ -191,12 +235,31 @@ export class IndexedDbAssetCache implements IAssetCache {
 
   private async connect(): Promise<IDBDatabase> {
     const db = await openDatabase(this.factory, this.databaseName, STORES);
+    const channel =
+      this.databaseName === BAKE_CACHE_DATABASE_NAME
+        ? openBroadcastChannel(`${BAKE_CACHE_DATABASE_NAME}-keys`)
+        : null;
+    if (channel !== null) {
+      channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+        if (Array.isArray(event.data)) this.rememberKeys(event.data);
+      });
+      this.keyChannel = channel;
+      this.knownKeys = new Set<string>();
+    }
+    const forgetKeys = (): void => {
+      this.keyChannel?.close();
+      this.keyChannel = null;
+      this.knownKeys = null;
+      this.keyIndex = undefined;
+    };
     db.addEventListener("versionchange", () => {
       db.close();
       this.connection = Promise.resolve(null);
+      forgetKeys();
     });
     db.addEventListener("close", () => {
       this.connection = undefined;
+      forgetKeys();
     });
     return db;
   }

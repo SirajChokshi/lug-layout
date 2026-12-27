@@ -10,6 +10,7 @@ import type {
   ImportProgressListener,
   ImportWorkerPlaced,
   ImportWorkerBundleParts,
+  ImportWorkerFlushed,
   ImportWorkerProgress,
   ImportWorkerStarted,
   ImportWorkerRequest,
@@ -68,7 +69,7 @@ function failureFrom({ message, libraryFailure, reason }: FailedReply): Error {
 
 type LayoutReply = Extract<ImportWorkerResponse, { readonly kind: "layoutParts" }>;
 
-export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;
+export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket" | "localBakeHelpers">;
 
 export interface IImportWorkerPool {
   run(
@@ -97,6 +98,8 @@ export interface IImportWorkerPool {
   compilerIdentity(): Promise<string | null>;
   openRecords(request: Omit<OpenRecordsRequest, "kind">): void;
   prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
+  batchImports?(models: number): () => void;
+  importLanes?(): number;
   cancelImports(): void;
 }
 
@@ -104,7 +107,8 @@ type ImportWorkerMessage =
   | ImportWorkerResponse
   | ImportWorkerPlaced
   | ImportWorkerProgress
-  | ImportWorkerBundleParts;
+  | ImportWorkerBundleParts
+  | ImportWorkerFlushed;
 
 interface RequestWorker {
   readonly worker: Worker;
@@ -128,6 +132,13 @@ interface RequestWorker {
   readonly lost: Promise<never>;
   lose(reason: Error): void;
   compilerKey: string | null;
+  readonly flushes: Array<() => void>;
+  readonly gone: Promise<void>;
+  readonly leave: () => void;
+  running: Promise<unknown>;
+  batched: boolean;
+  retired: (() => void) | null;
+  abandon: (() => void) | null;
 }
 
 type WorkerRequest =
@@ -153,9 +164,24 @@ interface Listening {
   readonly onBundleParts: BundlePartsListener | undefined;
 }
 
+interface BesideWorker {
+  readonly worker: RequestWorker;
+  listening: Listening | null;
+  placed: boolean;
+  busy: boolean;
+  readonly cancelled: PromiseWithResolvers<never>;
+}
+
+interface ImportBatch {
+  readonly models: number;
+}
+
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
 const UNLOADED_IMPORTER_REST_MS = 5_000;
 const UNREADABLE_REPLY = "the import worker sent an unreadable message";
+const FLUSH_LIMIT_MS = 60_000;
+const ABANDONED_IMPORT_LIMIT_MS = 60_000;
+const MOST_BESIDE_WORKERS = 3;
 const NO_COMPILER = "Can't import models: this build of the app has no model compiler.";
 const NO_LAYOUT_MODULE =
   "Can't read a model's connectors: this build of the app has no layout module.";
@@ -178,6 +204,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private compiler: Promise<PostedCompiler> | null = null;
   private tableWorker: Promise<TableWorker> | null = null;
   private silentAt = Number.NEGATIVE_INFINITY;
+  private readonly batches = new Set<ImportBatch>();
+  private beside: ReadonlyArray<BesideWorker> = [];
+  private readonly retiring = new Set<RequestWorker>();
+  private readonly retiringLanes = new Set<BesideWorker>();
+  private besideCompiler: PostedCompiler | null = null;
 
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
@@ -192,6 +223,10 @@ export class ImportWorkerPool implements IImportWorkerPool {
     onProgress?: ImportProgressListener,
     onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
+    const lane = this.waiting > 0 ? this.beside.find((candidate) => !candidate.busy) : undefined;
+    if (lane !== undefined) {
+      return this.runBeside(lane, request, transfer, { onPlaced, onProgress, onBundleParts });
+    }
     this.waiting++;
     const generation = this.generation;
     const turn = this.queue;
@@ -202,6 +237,188 @@ export class ImportWorkerPool implements IImportWorkerPool {
     );
     this.queue = Promise.allSettled([turn, result]).then(() => this.importSettled());
     return result;
+  }
+
+  batchImports(models: number): () => void {
+    const batch = { models };
+    this.batches.add(batch);
+    return () => {
+      this.batches.delete(batch);
+      if (this.batches.size > 0) return;
+      this.releaseBeside();
+      const primary = this.primary;
+      if (primary?.batched === true) {
+        void primary.running
+          .then(() => this.flush(primary))
+          .then(() => {
+            if (this.batches.size === 0 && this.beside.length === 0) primary.batched = false;
+          });
+      }
+    };
+  }
+
+  importLanes(): number {
+    return 1 + this.beside.length;
+  }
+
+  private startBeside(compiler: PostedCompiler): void {
+    this.besideCompiler = compiler;
+    if (this.batches.size === 0 || this.beside.length > 0 || this.retiring.size > 0) return;
+    const models = Math.max(...[...this.batches].map((batch) => batch.models));
+    const count = Math.min(MOST_BESIDE_WORKERS, this.helperCount, models - 1);
+    if (count <= 0) {
+      this.besideCompiler = null;
+      return;
+    }
+    this.releaseHelpers();
+    const started: BesideWorker[] = [];
+    try {
+      for (let index = 0; index < count; index++) started.push(this.startBesideWorker(compiler));
+    } catch {
+      this.beside = started;
+      this.releaseBeside();
+      return;
+    }
+    this.beside = started;
+  }
+
+  private startBesideWorker(compiler: PostedCompiler): BesideWorker {
+    const worker = this.start((reason) => this.dropBeside(lane, reason));
+    const cancelled = Promise.withResolvers<never>();
+    cancelled.promise.catch(() => undefined);
+    const lane: BesideWorker = {
+      worker,
+      listening: null,
+      placed: false,
+      busy: false,
+      cancelled,
+    };
+    worker.endpoint.listen((message) => {
+      if (message.kind === "flushed") {
+        worker.flushes.shift()?.();
+        return;
+      }
+      const listening = lane.listening;
+      if (listening === null || !("ticket" in message) || message.ticket !== listening.ticket) {
+        return;
+      }
+      if (message.kind === "placed") {
+        lane.placed = true;
+        listening.onPlaced?.(message.placed);
+      }
+      if (message.kind === "progress") listening.onProgress?.(message.resolved, message.total);
+      if (message.kind === "bundleParts") listening.onBundleParts?.(message.partIds);
+    });
+    worker.endpoint.post({ kind: "useCompiler", ...compiler }, []);
+    worker.compilerKey = compiler.key;
+    return lane;
+  }
+
+  private dropBeside(lane: BesideWorker, reason: Error): void {
+    lane.worker.lose(reason);
+    if (lane.worker.retired !== null) {
+      lane.worker.retired();
+      return;
+    }
+    this.beside = this.beside.filter((other) => other !== lane);
+    lane.worker.worker.terminate();
+    lane.worker.leave();
+    if (this.beside.length === 0) this.besideCompiler = null;
+  }
+
+  private async runBeside(
+    lane: BesideWorker,
+    request: ImportRun,
+    transfer: Transferable[],
+    listeners: Omit<Listening, "ticket">,
+  ): Promise<ImportResult> {
+    const ticket = this.nextTicket++;
+    lane.busy = true;
+    lane.placed = false;
+    lane.listening = { ticket, ...listeners };
+    const { worker } = lane;
+    const asked = this.ask(
+      worker,
+      { ...request, kind: "import", ticket, localBakeHelpers: this.helperCount },
+      transfer,
+    );
+    worker.running = asked.catch(() => undefined);
+    const generation = this.generation;
+    try {
+      const response = await Promise.race([asked, lane.cancelled.promise]).catch(
+        (error: unknown) => {
+          if (
+            error instanceof ImportCancelled ||
+            lane.placed ||
+            transfer.length > 0 ||
+            generation !== this.generation
+          ) {
+            throw error;
+          }
+          return null;
+        },
+      );
+      if (response === null) {
+        return await this.run(
+          request,
+          transfer,
+          listeners.onPlaced,
+          listeners.onProgress,
+          listeners.onBundleParts,
+        );
+      }
+      if (response.kind === "imported") return response.model;
+      if (response.kind === "failed") throw failureFrom(response);
+      throw new Error(`the import worker answered an import with ${response.kind}`);
+    } finally {
+      lane.listening = null;
+      lane.busy = false;
+    }
+  }
+
+  private flush(worker: RequestWorker): Promise<void> {
+    const flushed = new Promise<void>((resolve) => worker.flushes.push(resolve));
+    worker.endpoint.post({ kind: "flushBakes", acknowledge: true }, []);
+    return Promise.race([flushed, worker.gone]);
+  }
+
+  private releaseBeside(): void {
+    this.besideCompiler = null;
+    const lanes = this.beside;
+    this.beside = [];
+    for (const lane of lanes) {
+      this.retiringLanes.add(lane);
+      this.retireFlushed(lane.worker, () => this.retiringLanes.delete(lane));
+    }
+  }
+
+  private retireFlushed(worker: RequestWorker, released: () => void): void {
+    this.retiring.add(worker);
+    let limit: ReturnType<typeof setTimeout> | null = null;
+    const finish = (): void => {
+      if (limit !== null) clearTimeout(limit);
+      if (!this.retiring.delete(worker)) return;
+      worker.retired = null;
+      worker.abandon = null;
+      released();
+      worker.worker.terminate();
+      worker.leave();
+      worker.lose(new ImportCancelled());
+      if (this.besideCompiler !== null && this.retiring.size === 0) {
+        this.startBeside(this.besideCompiler);
+      }
+    };
+    worker.retired = finish;
+    worker.abandon = () => {
+      limit ??= setTimeout(finish, ABANDONED_IMPORT_LIMIT_MS);
+    };
+    void Promise.race([worker.running, worker.gone]).then(() => {
+      if (worker.retired === null) return;
+      worker.abandon = null;
+      if (limit !== null) clearTimeout(limit);
+      limit = setTimeout(finish, FLUSH_LIMIT_MS);
+      void this.flush(worker).then(finish, finish);
+    });
   }
 
   private importSettled(): void {
@@ -215,15 +432,32 @@ export class ImportWorkerPool implements IImportWorkerPool {
     this.generation += 1;
     this.cancelled.resolve();
     this.cancelled = Promise.withResolvers<void>();
+    const abandoned: RequestWorker[] = [];
+    for (const lane of [...this.beside, ...this.retiringLanes]) {
+      if (!lane.busy || lane.placed) continue;
+      lane.cancelled.reject(new ImportCancelled());
+      abandoned.push(lane.worker);
+    }
+    this.releaseBeside();
+    for (const worker of abandoned) worker.abandon?.();
     const primary = this.primary;
     if (primary === null || (this.listening === null && this.filesBeingRead === 0)) return;
     if (this.listening !== null && this.listening.ticket === this.placedTicket) return;
+    if (primary.batched) {
+      this.primary = null;
+      this.releaseHelpers();
+      primary.lose(new ImportCancelled());
+      this.retireFlushed(primary, () => undefined);
+      primary.abandon?.();
+      return;
+    }
     this.retire(primary, new ImportCancelled());
   }
 
   private retire(primary: RequestWorker, reason: Error): void {
     if (this.primary === primary) this.primary = null;
     primary.worker.terminate();
+    primary.leave();
     this.releaseHelpers();
     primary.lose(reason);
   }
@@ -256,20 +490,51 @@ export class ImportWorkerPool implements IImportWorkerPool {
     this.cancelIdleRelease();
     const { primary, compiler } = await this.withCompiler();
     if (this.helperFailed) this.releaseHelpers();
-    if (this.helpers.length < this.helperCount) this.startHelpers(primary, compiler);
+    const local =
+      this.beside.length > 0 ||
+      this.besideCompiler !== null ||
+      (this.retiring.size > 0 && this.helperCount > 0);
+    const generation = this.generation;
+    if (!local && this.helpers.length < this.helperCount) this.startHelpers(primary, compiler);
     const ticket = this.nextTicket++;
     this.listening = { ticket, ...listeners };
+    const batched = this.batches.size > 0;
+    if (local && batched) primary.batched = true;
+    const asked = primary.endpoint.request(
+      {
+        ...request,
+        kind: "import",
+        ticket,
+        ...(local ? { localBakeHelpers: this.helperCount } : {}),
+      },
+      transfer,
+    );
+    primary.running = asked.catch(() => undefined);
     try {
-      const response = await this.ask(primary, { ...request, kind: "import", ticket }, transfer);
+      const response = await Promise.race([asked, primary.lost]);
       switch (response.kind) {
-        case "imported":
-          if (response.model.report.bakeHelpersFailed > 0) this.releaseHelpers();
+        case "imported": {
+          const { report } = response.model;
+          if (report.bakeHelpersFailed > 0) this.releaseHelpers();
+          if (
+            batched &&
+            generation === this.generation &&
+            this.batches.size > 0 &&
+            this.beside.length === 0 &&
+            this.helperCount > 0 &&
+            report.bakeShardsFromCache < report.bakeShards
+          ) {
+            this.startBeside(compiler);
+            primary.batched = true;
+          }
           return response.model;
+        }
         case "failed":
           throw failureFrom(response);
         case "placed":
         case "progress":
         case "bundleParts":
+        case "flushed":
           throw new Error(
             `the import worker replied with a ${response.kind} notice instead of a result`,
           );
@@ -312,6 +577,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "progress":
       case "bundleParts":
+      case "flushed":
       case "layoutParts":
       case "assemblePartFiles":
       case "studioSource":
@@ -355,6 +621,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "progress":
       case "bundleParts":
+      case "flushed":
       case "rollingDiagnostics":
       case "assemblePartFiles":
       case "studioSource":
@@ -389,6 +656,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "blueBrickLayout":
       case "blueBrickParts":
       case "bundleParts":
+      case "flushed":
       case "writeLayout":
       case "thumbnail":
         throw new Error(`the import worker answered a part file request with ${response.kind}`);
@@ -411,6 +679,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "progress":
       case "bundleParts":
+      case "flushed":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -438,6 +707,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "progress":
       case "bundleParts":
+      case "flushed":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -470,6 +740,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "layoutParts":
       case "studioSource":
       case "bundleParts":
+      case "flushed":
       case "blueBrickLayout":
       case "blueBrickParts":
       case "assemblePartFiles":
@@ -500,6 +771,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "progress":
       case "bundleParts":
+      case "flushed":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -531,6 +803,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "placed":
       case "progress":
       case "bundleParts":
+      case "flushed":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -667,6 +940,8 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   private startPrimary(): RequestWorker {
     const primary = this.start((reason) => {
+      primary.leave();
+      primary.retired?.();
       if (this.primary !== primary) return;
       if (reason instanceof ImporterSilent) this.silentAt = performance.now();
       this.retire(primary, reason);
@@ -692,18 +967,29 @@ export class ImportWorkerPool implements IImportWorkerPool {
     const heard = (): void => clearTimeout(silence);
     worker.addEventListener("message", heard, { once: true });
     lost.catch(heard);
+    const { promise: gone, resolve: leave } = Promise.withResolvers<void>();
     const started: RequestWorker = {
       worker,
       endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL),
       lost,
       lose,
       compilerKey: null,
+      flushes: [],
+      gone,
+      leave,
+      running: Promise.resolve(),
+      batched: false,
+      retired: null,
+      abandon: null,
     };
     worker.addEventListener("error", (event) =>
       onCrash(event.message ? new Error(event.message) : new ImporterUnloaded()),
     );
     worker.addEventListener("messageerror", () => onCrash(new Error(UNREADABLE_REPLY)));
-    started.endpoint.listen((message) => this.notified(message));
+    started.endpoint.listen((message) => {
+      if (message.kind === "flushed") started.flushes.shift()?.();
+      else this.notified(message);
+    });
     return started;
   }
 

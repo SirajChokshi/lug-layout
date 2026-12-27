@@ -172,6 +172,7 @@ export {
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerBundleParts,
+  type ImportWorkerFlushed,
   type ImportWorkerProgress,
   type ImportWorkerStarted,
   type ImportSources,

@@ -1,14 +1,17 @@
 import type { IByteCache } from "@brr/import";
 
-const HELD_BYTES_LIMIT = 64 * 1024 * 1024;
+export const HELD_BYTES_LIMIT = 64 * 1024 * 1024;
+export const BATCH_HELD_BYTES_LIMIT = 8 * 1024 * 1024;
 
 export interface IHeldWrites extends IByteCache {
   flush(): Promise<void>;
+  limit?(bytes: number): void;
 }
 
 export class HeldWrites implements IHeldWrites {
   private readonly held = new Map<string, Uint8Array>();
   private heldBytes = 0;
+  private heldLimit = HELD_BYTES_LIMIT;
   private flushing: Promise<void> = Promise.resolve();
 
   constructor(private readonly cache: IByteCache) {}
@@ -20,7 +23,11 @@ export class HeldWrites implements IHeldWrites {
   async put(key: string, bytes: Uint8Array): Promise<void> {
     this.heldBytes += bytes.length - (this.held.get(key)?.length ?? 0);
     this.held.set(key, bytes);
-    if (this.heldBytes > HELD_BYTES_LIMIT) void this.flush();
+    if (this.heldBytes > this.heldLimit) void this.flush();
+  }
+
+  limit(bytes: number): void {
+    this.heldLimit = bytes;
   }
 
   flush(): Promise<void> {

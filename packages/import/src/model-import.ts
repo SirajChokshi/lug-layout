@@ -944,6 +944,7 @@ export class ModelImportEngine {
     private readonly glyphs: PlanGlyphCache | null = null,
     private readonly bakes: BakeCache | null = null,
     private readonly wheelsets = new CompiledWheelsets(),
+    private readonly localHelpers = 0,
   ) {}
 
   async importText(
@@ -1724,13 +1725,16 @@ export class ModelImportEngine {
       authoredPoseParts,
     };
     let cached = UNCACHED_GLYPH;
-    const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
+    const local = this.helpers.length === 0 && this.localHelpers > 0;
+    const helperCount = local ? this.localHelpers : this.helpers.length;
+    const split = HELPER_SLICES * helperCount + PRIMARY_SLICES;
+    let of = split;
     const visibility = (from: number, slices: number): VisibilityBakeRequest => ({
       ...inputs,
       shard: { from, to: from + slices, of, visibilityOnly: true },
     });
-    const helped = this.helpers.map((helper, index) => ({
-      helper,
+    const helped = Array.from({ length: helperCount }, (_, index) => ({
+      helper: this.helpers[index],
       request: visibility(PRIMARY_SLICES + HELPER_SLICES * index, HELPER_SLICES),
     }));
     let helpersFailed = 0;
@@ -1751,22 +1755,43 @@ export class ModelImportEngine {
         }
       }
       await this.settleNestedPaths(library);
-      const placementRequest: PlacementBakeRequest = {
+      const placementFor = (slices: number): PlacementBakeRequest => ({
         ...inputs,
         faces,
-        shard: { from: 0, to: 0, of, visibilityOnly: false },
+        shard: { from: 0, to: 0, of: slices, visibilityOnly: false },
         keepParts: true,
-      };
+      });
       const primaryStarted = this.now();
-      const placement = await this.bake(placementRequest, library, records);
+      of = split;
+      let placement: CachedBake;
+      if (helperCount > 0 && this.bakes !== null) {
+        const splitRequest = placementFor(split);
+        const splitBake = await this.bakes.lookUp(this.compiler, splitRequest, library, records);
+        let chosen = splitBake;
+        let request = splitRequest;
+        if (splitBake.kept === null) {
+          const wholeRequest = placementFor(PRIMARY_SLICES);
+          const wholeBake = await this.bakes.lookUp(this.compiler, wholeRequest, library, records);
+          if (wholeBake.kept !== null || local) {
+            of = PRIMARY_SLICES;
+            chosen = wholeBake;
+            request = wholeRequest;
+          }
+        }
+        const baked = this.bakes.bakeLookedUp(chosen, this.compiler, request, library, records);
+        placement = { ...baked, outcome: withPartsByFileName(baked.outcome) };
+      } else {
+        placement = await this.bake(placementFor(of), library, records);
+      }
       const placed = placement.outcome;
       if (placed.status === "need") {
         await this.fetchNeeded(library, new Set(placed.paths), spent);
         continue;
       }
       const seat = placed.status === "baked" ? placementCarry(placed) : {};
-      const assisted = helped.map(({ helper, request }) => {
+      const assisted = (of === split ? helped : []).map(({ helper, request }) => {
         const seated = { ...request, ...seat };
+        if (helper === undefined) return { request: seated, outcome: null };
         const outcome = helper.bake(seated, library, records);
         outcome.catch(() => undefined);
         return { request: seated, outcome };
@@ -1795,11 +1820,16 @@ export class ModelImportEngine {
       const answered = await Promise.all(
         assisted.map(async ({ request, outcome }) => ({
           request,
-          outcome: await settledWithin(outcome, deadlineMs),
+          local: outcome === null,
+          outcome: outcome === null ? null : await settledWithin(outcome, deadlineMs),
         })),
       );
       const shards = primaryCover === null ? [placement] : [placement, primaryCover];
-      for (const { request, outcome } of answered) {
+      for (const { request, outcome, local: here } of answered) {
+        if (here) {
+          shards.push(await this.bake(request, library, records));
+          continue;
+        }
         if (outcome !== null && !asksForHeldFiles(outcome.outcome, library)) {
           shards.push(outcome);
           continue;

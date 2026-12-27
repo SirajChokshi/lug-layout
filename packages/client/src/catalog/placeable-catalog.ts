@@ -878,6 +878,7 @@ const IMPORTS_LOOKED_AHEAD = 8;
 interface LookAhead {
   readonly wanted: ReadonlySet<string>;
   readonly waiting: Map<string, ImportedFile>;
+  readonly endBatch: () => void;
 }
 
 interface StartedImport {
@@ -1290,7 +1291,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly failedChecks = new Map<string, UncheckedImport>();
   private readonly adopting = new Set<string>();
   private readonly lookedAhead = new Set<string>();
-  private preparing: Promise<unknown> | null = null;
+  private preparing = 0;
   private readonly warmed = new Set<PartReach>();
   private nextPrepared: ImportedFile | null = null;
   private lookAheads: ReadonlyArray<LookAhead> = [];
@@ -2052,6 +2053,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   dispose(): void {
     this.disposed = true;
+    for (const { endBatch } of this.lookAheads) endBatch();
   }
 
   cancelImports(): void {
@@ -2068,10 +2070,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const waiting = files.filter(({ sha256 }) => this.itemRefId(importRef(sha256)) === null);
     this.importer.prefetchRecords(waiting, this.lod).catch(() => undefined);
     const bySha256 = new Map(waiting.map((file) => [file.sha256, file] as const));
-    const list = { wanted: new Set(bySha256.keys()), waiting: bySha256 };
+    const list = {
+      wanted: new Set(bySha256.keys()),
+      waiting: bySha256,
+      endBatch: this.importer.batchImports?.(bySha256.size) ?? (() => undefined),
+    };
     this.lookAheads = [...this.lookAheads, list];
     this.prepareNext();
     return () => {
+      list.endBatch();
       this.lookAheads = this.lookAheads.filter((other) => other !== list);
       this.dropLookedAhead((sha256) => !this.lookAheads.some(({ wanted }) => wanted.has(sha256)));
       this.prepareNext();
@@ -2102,7 +2109,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private prepareNext(): void {
-    if (this.preparing !== null) return;
+    const lanes = this.importer.importLanes?.() ?? 1;
+    if (this.preparing >= lanes) return;
     const file = this.nextPrepared ?? this.nextLookedAhead();
     this.nextPrepared = null;
     if (file === null) return;
@@ -2121,11 +2129,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         this.lookedAhead.delete(file.sha256);
       },
     );
-    this.preparing = settled;
+    this.preparing++;
     void settled.then(() => {
-      this.preparing = null;
+      this.preparing--;
       this.prepareNext();
     });
+    if (lanes > 1) this.prepareNext();
   }
 
   async detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null> {

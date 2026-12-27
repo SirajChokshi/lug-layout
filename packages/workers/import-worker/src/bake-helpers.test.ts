@@ -79,6 +79,7 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
     commit: string,
     helpers: ReadonlyArray<IBakeHelper>,
     bakes: BakeCache | null = null,
+    localBakeHelpers = 0,
   ) => {
     const source = { ...manifest.source, commit };
     const engine = new ModelImportEngine(
@@ -91,6 +92,8 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
       null,
       null,
       bakes,
+      undefined,
+      localBakeHelpers,
     );
     return engine.importText({
       fileName,
@@ -215,6 +218,60 @@ it(
     expect(again.report.bakeShards).toBe(first.report.bakeShards);
     expect(again.report.bakeShardsFromCache).toBe(again.report.bakeShards);
     expect(again.bake).toEqual(first.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "shares saved bakes of a custom file between a worker with helpers and a worker that bakes the same shards itself",
+  async () => {
+    const { manifest, module, importText } = await bundleInputs();
+    const text = await readFile(terrainModuleFile, "utf8");
+    const cache = memoryByteCache();
+    const helped = () =>
+      importText(
+        "terrain-module.ldr",
+        text,
+        manifest.source.commit,
+        helpersOverPorts(reactors(module, HELPERS), cache),
+        new BakeCache(COMPILER_KEY, cache),
+      );
+    const local = () =>
+      importText(
+        "terrain-module.ldr",
+        text,
+        manifest.source.commit,
+        [],
+        new BakeCache(COMPILER_KEY, cache),
+        HELPERS,
+      );
+
+    const first = await helped();
+    const parallel = await local();
+    expect(parallel.report.bakeShards).toBe(first.report.bakeShards);
+    expect(parallel.report.bakeShardsFromCache).toBe(first.report.bakeShards);
+    expect(parallel.report.bakeHelpersFailed).toBe(0);
+    expect(parallel.bake).toEqual(first.bake);
+
+    const otherCache = memoryByteCache();
+    const cold = await importText(
+      "terrain-module.ldr",
+      text,
+      manifest.source.commit,
+      [],
+      new BakeCache(COMPILER_KEY, otherCache),
+      HELPERS,
+    );
+    const reopened = await importText(
+      "terrain-module.ldr",
+      text,
+      manifest.source.commit,
+      helpersOverPorts(reactors(module, HELPERS), otherCache),
+      new BakeCache(COMPILER_KEY, otherCache),
+    );
+    expect(cold.report.bakeShardsFromCache).toBe(0);
+    expect(reopened.report.bakeShardsFromCache).toBe(cold.report.bakeShards);
+    expect(reopened.bake).toEqual(cold.bake);
   },
   BAKE_TIMEOUT_MS,
 );
