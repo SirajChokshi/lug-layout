@@ -9011,6 +9011,9 @@ describe("a reopened world whose own models are still importing", () => {
         models: manifest.models ?? [],
         placed: shards.flatMap((shard) => shard.placements).length,
         files: imports.map((file) => `import:${file.sha256}`).toSorted(),
+        credited: credited(archive.value.credits)
+          .imported.flatMap((line) => /^ {2}\S.* \(sha256 (.+)\)$/u.exec(line)?.[1] ?? [])
+          .map((sha256) => `import:${sha256}`),
       };
     };
     const opened = await editor.openWorld(refusing ?? "");
@@ -9028,9 +9031,10 @@ describe("a reopened world whose own models are still importing", () => {
         models: [cottage, shed].map((id) => id.slice("import:".length)).toSorted(),
         placed: 2,
         files: [cottage, shed].toSorted(),
+        credited: [cottage, shed].toSorted(),
       },
       back: true,
-      after: { world: "Kept", models: [], placed: 1, files: [] },
+      after: { world: "Kept", models: [], placed: 1, files: [], credited: [] },
     });
   }, 240_000);
 
@@ -9251,6 +9255,39 @@ describe("a reopened world whose own models are still importing", () => {
     expect(undoneAfter).toEqual(authored);
     expect(layeredPoses(reopened.editor)).toEqual(withOne);
     expect(reopened.editor.snapshot().catalog.some((item) => item.id === shed)).toBe(true);
+  }, 240_000);
+
+  it("credits a kept model in an export made while it still imports, by the authors and licence its file names, and with its parts once it's in", async () => {
+    const { editor, container, shed, imports, libraryIn } = await worldKeepingShed(
+      new IDBFactory(),
+    );
+    const creditsNow = async () => {
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      return credited(archive.value.credits).imported;
+    };
+    const stillImporting = await creditsNow();
+    imports.resolve();
+    await libraryIn();
+
+    const named = `  my-shed.mpd (sha256 ${shed.slice("import:".length)})`;
+    expect({ stillImporting, in: await creditsNow() }).toEqual({
+      stillImporting: [
+        named,
+        "    Authors: lug-layout test; lug-layout test [James Jessiman]",
+        `    License: ${CC_BY_4}`,
+        "    Parts not listed: this app hadn't loaded it",
+      ],
+      in: [
+        named,
+        "    Authors: lug-layout test",
+        `    License: ${CC_BY_4}`,
+        "    Custom parts, compiled from this file and drawn only on the device that opens it:",
+        `      my-brick.dat: My brick, the user's own part, by lug-layout test [James Jessiman], ${CC_BY_4}`,
+      ],
+    });
   }, 240_000);
 
   it("neither lists nor saves a kept model that lands after another world opened, and lists it once its own world is open again", async () => {
