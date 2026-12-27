@@ -5192,6 +5192,7 @@ class ActionInput {
   placementModeOverride = false;
   selection: ReadonlyArray<SelectionMember> = [];
   selectionPivot: LatticePoint | null = null;
+  triedSelection: ReadonlyArray<SelectionMember> | null = null;
   copied: Copied | null = null;
   drag: "start" | "move" | "end" | null = null;
   madeAt = 0;
@@ -5238,6 +5239,7 @@ class ActionInput {
     this.placementModeOverride = input.placementModeOverride;
     this.selection = input.selection;
     this.selectionPivot = input.selectionPivot;
+    this.triedSelection = input.triedSelection;
     this.copied = input.copied;
     this.drag = input.drag;
     this.ray.set(input.ray);
@@ -13420,6 +13422,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.placementModeOverride = this.state.placementModeOverride;
     input.selection = this.selection.members;
     input.selectionPivot = this.selection.rememberedPivot;
+    input.triedSelection = null;
     input.copied = this.copied;
     return input;
   }
@@ -13443,6 +13446,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.pendingItem = this.state.pendingItem;
     input.selection = this.selection.members;
     input.selectionPivot = this.selection.rememberedPivot;
+    input.triedSelection = null;
     input.copied = this.copied;
     if (ownItem !== null && heldItem !== null && this.tipOf(ownItem) === this.tipOf(heldItem)) {
       input.ghostRot = this.turnOnCopy(own.ghostRot, ownItem, heldItem);
@@ -13581,6 +13585,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.writeActionTools(input);
     const installed = this.saveActionInput();
     const turnsMade = this.heldTurnsMade;
+    const tried = input.triedSelection;
     this.replayingInput = input;
     this.liveView.capture(this.backend);
     this.replayView = input.view.sameAs(this.liveView) ? null : input.view;
@@ -13633,17 +13638,20 @@ export class Editor implements IEditor, IEditedWorld {
         merged.placementMode = live.placementMode;
         merged.placementModeOverride = live.placementModeOverride;
       }
-      if (result.selection === installed.selection) {
+      const selected = result.selection !== installed.selection;
+      const pickedSince = selected && tried !== null && !sameSelection(live.selection, tried);
+      if (!selected || pickedSince) {
         merged.selection = live.selection;
         merged.selectionPivot = live.selectionPivot;
       }
       if (result.copied === installed.copied) merged.copied = live.copied;
       if (previous === null) {
-        this.forwardActionChanges(input, installed, result, turned);
+        this.forwardActionChanges(input, installed, result, turned, tried);
         this.settledRoadTurn = null;
       }
       this.writeActionCursor(merged);
       this.writeActionTools(merged);
+      if (pickedSince) this.settleOr("selection", () => this.showSelection({}));
       if (
         viewMoved ||
         !this.sameActionCursor(live, input) ||
@@ -13722,6 +13730,7 @@ export class Editor implements IEditor, IEditedWorld {
     before: ActionInput,
     after: ActionInput,
     turned: boolean,
+    tried: ActionInput["triedSelection"],
   ): void {
     const roadSettled = this.settledRoadTurn;
     if (
@@ -13754,6 +13763,7 @@ export class Editor implements IEditor, IEditedWorld {
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
+    const reselected = tried !== null && before.selection !== after.selection;
     const placement =
       before.placementMode !== after.placementMode ||
       before.placementModeOverride !== after.placementModeOverride;
@@ -13761,6 +13771,7 @@ export class Editor implements IEditor, IEditedWorld {
       !tool &&
       !turn &&
       !selection &&
+      !reselected &&
       !placement &&
       before.copied === after.copied &&
       before.keyboardCursor === after.keyboardCursor &&
@@ -13792,7 +13803,7 @@ export class Editor implements IEditor, IEditedWorld {
         later.snapTurnTaken = after.snapTurnTaken;
         later.keptRoadSnap = after.keptRoadSnap;
       }
-      if (selection) {
+      if (reselected ? sameSelection(later.selection, tried) : selection) {
         later.selection = after.selection;
         later.selectionPivot = after.selectionPivot;
       }
@@ -14117,6 +14128,7 @@ export class Editor implements IEditor, IEditedWorld {
       retry = !(completed || this.shownEdits !== shown);
       if (retry) {
         this.failedInput = saved ?? this.saveActionInput(buffer);
+        if (!saved) this.noteTriedSelection(this.failedInput);
       } else {
         this.failedInput = null;
       }
@@ -14145,10 +14157,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private noteTriedSelection(input: ActionInput): void {
+    const left = this.selection.members;
+    if (left !== input.selection) input.triedSelection = left;
+  }
+
   private runWithActionInput(input: ActionInput, run: () => void): boolean {
     let completed = false;
     this.withActionInput(input, () => {
       completed = this.unlessLayoutWaits(run);
+      if (!completed) this.noteTriedSelection(input);
     });
     return completed;
   }
@@ -18267,10 +18285,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectAll(): void {
-    let selected: ReadonlyArray<SelectionMember> | null = null;
     this.settleEdit(() => {
       if (this.state.mode !== "select" || this.gesture) return;
-      if (selected !== null && this.selection.members !== selected) return;
       const shown: SelectionMember[] = [];
       const locked: SelectionMember[] = [];
       const layers = this.layers.table();
@@ -18290,7 +18306,6 @@ export class Editor implements IEditor, IEditedWorld {
       for (const placement of placements) take({ kind: "track", placement });
       this.select(shown);
       this.reportLeftOut(locked, shown);
-      selected = this.selection.members;
       this.waitForTrainPlaces();
     });
   }
