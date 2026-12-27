@@ -135,6 +135,13 @@ it("restarts a failed layout worker on a world with trains without stopping the 
   await settle(wires);
   editor.click(0, 0, 0);
   await settle(wires);
+  await vi.waitFor(
+    async () => {
+      await settle(wires);
+      expect(editor.snapshot().trains).toHaveLength(1);
+    },
+    { timeout: 30_000 },
+  );
   editor["frameWork"](performance.now());
   await settle(wires);
   const trains = editor.snapshot().trains.length;
