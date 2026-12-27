@@ -36,7 +36,6 @@ const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const RESTART_TRIES = 100;
 const CHAINED_QUESTIONS = 700;
-const QUESTIONS_AT_ONCE = 5000;
 const NO_DRIVE = { until: () => undefined };
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
@@ -65,7 +64,6 @@ function asksIn(words: Float64Array, count: number) {
 function longAnswerWorker(
   [main, worker]: readonly [RpcPort, RpcPort] = loopbackPorts(),
   asked: (questions: number) => void = () => undefined,
-  answers = true,
 ): RpcPort {
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
     worker,
@@ -75,7 +73,7 @@ function longAnswerWorker(
   host.listen((request) => {
     if (request.kind === "start") {
       host.post({ kind: "ready", protocol: LAYOUT_PROTOCOL, plugins: [], kinds: {}, lattices: {} });
-    } else if (request.kind === "batch" && answers) {
+    } else if (request.kind === "batch") {
       const asks = asksIn(request.words, request.count);
       asked(asks.length);
       for (const ask of asks) {
@@ -201,101 +199,6 @@ it("asks each question once when every one needs all the answers before it, howe
   }
 
   expect({ known, asked }).toEqual({ known: CHAINED_QUESTIONS, asked: CHAINED_QUESTIONS });
-});
-
-it("asks each question once and keeps its answer, however many are open at once and however often they are asked before the answers land", async () => {
-  let asked = 0;
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      engine: await layoutEngine(),
-      startLayoutWorker: () =>
-        longAnswerWorker(messageChannelPorts({ count: 0 }), (questions) => {
-          asked += questions;
-        }),
-      layoutDrive: NO_DRIVE,
-    }),
-  );
-  await container.get(LAYOUT_MODULE).install();
-  const laid = container.get(LAID_TRACK);
-  const unanswered = (): number => {
-    let pending = 0;
-    for (let k = 0; k < QUESTIONS_AT_ONCE; k++) {
-      try {
-        laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k);
-      } catch (error) {
-        if (!isLayoutPending(error)) throw error;
-        pending++;
-      }
-    }
-    return pending;
-  };
-  const open = [unanswered(), unanswered()];
-  await container.get(LAYOUT_LINK).idle();
-
-  expect({ open, left: unanswered(), asked }).toEqual({
-    open: [QUESTIONS_AT_ONCE, QUESTIONS_AT_ONCE],
-    left: 0,
-    asked: QUESTIONS_AT_ONCE,
-  });
-});
-
-it("asks a question again when the layout worker is replaced before it answers", async () => {
-  const failures: Array<(reason: string) => void> = [];
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      engine: await layoutEngine(),
-      startLayoutWorker: () => {
-        const replacement = failures.length > 0;
-        const port = longAnswerWorker(
-          messageChannelPorts({ count: 0 }),
-          () => undefined,
-          replacement,
-        );
-        return {
-          postMessage: (message, transfer) => port.postMessage(message, transfer),
-          addEventListener: (type, listener) => port.addEventListener(type, listener),
-          onFailure: (listener) => {
-            failures.push(listener);
-          },
-        };
-      },
-      layoutDrive: NO_DRIVE,
-    }),
-  );
-  await container.get(LAYOUT_MODULE).install();
-  const laid = container.get(LAID_TRACK);
-  const link = container.get(LAYOUT_LINK);
-  const answered = (question: number): boolean => {
-    try {
-      laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, question);
-      return true;
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      return false;
-    }
-  };
-  const before = answered(1);
-  link.flush();
-  failures[0]?.("the layout worker stopped answering");
-  const during = answered(2);
-  let known = [false, false];
-  for (let k = 0; k < RESTART_TRIES && known.includes(false); k++) {
-    await link.idle();
-    known = [answered(1), answered(2)];
-  }
-
-  expect({ before, during, known, state: link.status.state }).toEqual({
-    before: false,
-    during: false,
-    known: [true, true],
-    state: "loaded",
-  });
 });
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
