@@ -6449,6 +6449,69 @@ describe("kits", () => {
     });
   });
 
+  it("names the pieces a member's layout had already left out when their world is added as a club kit, alone, with another member's or beside a different kit of the same name, and again when the kit is picked up", async () => {
+    const edited = new ModelYard();
+    const { session, repository, container } = await sessionOnIndexedDb({ edited });
+    const outcomes = container.get(OUTCOMES);
+    const shed = await customModel("my-shed.ldr", 4);
+    const shards = worldShards([{ ...PLATE, ref: importRef(shed.sha256) }], []);
+    const leftOut = ["lamp.ldr", "sign.ldr"].map((name) => ({
+      layout: "my-yard.mpd",
+      name,
+      reason: "it has only comments, no parts",
+      x: 0,
+      z: 0,
+    }));
+    const worldNamed = (name: string, header: Partial<WorldHeader> = {}): ChosenFile => ({
+      name: `${name}.brr.zip`,
+      read: async () =>
+        repository.packArchive({
+          manifest: worldManifest({ ...SHOW, name, ...header }, shards.map(shardEntry)),
+          shards,
+          notes: [],
+          credits: "credits",
+          imports: [shed],
+        }),
+    });
+    const adas = worldNamed("Ada's yard", { leftOut });
+    const pieces = "2 pieces already left out of my-yard.mpd (lamp.ldr, sign.ldr)";
+
+    await session.addKitFiles([adas]);
+    const addedAlone = latestSaid(outcomes);
+    await session.placeKit(session.view().kits[0]?.id ?? "");
+    const pickedUp = { said: latestSaid(outcomes), note: session.view().fileNote };
+    await session.addKitFiles([adas, worldNamed("Bob's yard")]);
+    const addedTogether = latestSaid(outcomes);
+    await session.addKitFiles([worldNamed("Ada's yard", { leftOut: leftOut.slice(1) })]);
+    const addedBesideNamesake = latestSaid(outcomes);
+
+    expect({ addedAlone, pickedUp, addedTogether, addedBesideNamesake }).toEqual({
+      addedAlone: {
+        status: "applied",
+        headline: `Added kit "Ada's yard" to Club kits`,
+        detail: `it comes without ${pieces}`,
+      },
+      pickedUp: {
+        said: {
+          status: "applied",
+          headline: `Holding kit "Ada's yard"`,
+          detail: `Ada's yard is held without ${pieces}.`,
+        },
+        note: `Ada's yard is held without ${pieces}.`,
+      },
+      addedTogether: {
+        status: "applied",
+        headline: "Added 2 kits to Club kits",
+        detail: `Ada's yard.brr.zip: it comes without ${pieces}`,
+      },
+      addedBesideNamesake: {
+        status: "applied",
+        headline: `Added kit "Ada's yard (2)" to Club kits`,
+        detail: `it comes without 1 piece already left out of my-yard.mpd (sign.ldr); Club kits already has a different kit named "Ada's yard"`,
+      },
+    });
+  });
+
   it("refuses to place a kit whose stored copy was damaged, saying the file is damaged and to copy it again, and holds nothing", async () => {
     const { session, repository, edited, container } = await sessionOnIndexedDb();
     edited.place(0);

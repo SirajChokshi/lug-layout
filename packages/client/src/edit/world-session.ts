@@ -5264,7 +5264,9 @@ export class WorldSession implements IWorldSession {
         }));
         const leftBehind = leftBehindText(member, trains, unloaded);
         this.update({ fileNote: leftBehind });
-        if (leftBehind !== null) this.reportHeldWithout(member.name, leftBehind);
+        if (leftBehind !== null) {
+          this.reportHeldWithout("adding to this world", SUBJECT.world, member.name, leftBehind);
+        }
       }),
       true,
     );
@@ -5277,17 +5279,16 @@ export class WorldSession implements IWorldSession {
     };
   }
 
-  private reportHeldWithout(name: string, leftBehind: string): void {
+  private reportHeldWithout(
+    action: FileActionName,
+    kind: Subject["kind"],
+    name: string,
+    leftBehind: string,
+  ): void {
     this.reportDone(
-      FILE_ACTIONS["adding to this world"],
+      FILE_ACTIONS[action],
       quotedName(name),
-      [
-        {
-          kind: "extension",
-          code: CHANGE.held,
-          subjects: [{ kind: SUBJECT.world, id: name, name }],
-        },
-      ],
+      [{ kind: "extension", code: CHANGE.held, subjects: [{ kind, id: name, name }] }],
       [{ code: REASON.explained, subjects: [], detail: leftBehind }],
     );
   }
@@ -5499,6 +5500,11 @@ export class WorldSession implements IWorldSession {
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
           this.editedWorld().holdKit(kit.name, carriedShards(manifest, shards), claim),
         );
+        const without = alreadyLeftOut(manifest.leftOut ?? []);
+        if (without.length === 0) return;
+        const leftBehind = `${kit.name} is held without ${joinedList(without)}.`;
+        this.update({ fileNote: leftBehind });
+        this.reportHeldWithout("placing the kit", SUBJECT.kit, kit.name, leftBehind);
       },
       true,
     );
@@ -5516,8 +5522,12 @@ export class WorldSession implements IWorldSession {
           const scoped = files.length === 1 ? [] : [namedFile(file.name)];
           try {
             const shelve = this.whileReading(file.name, () => this.shelveKitFile(file));
-            const { name, listed } = await shelve();
+            const { name, listed, without } = await shelve();
             kits.set(listed, { kind: SUBJECT.kit, id: listed, name: listed });
+            if (without.length > 0) {
+              const detail = `it comes without ${joinedList(without)}`;
+              reasons.push({ code: REASON.explained, subjects: scoped, detail });
+            }
             reasons.push(...this.kitNumbered(name, listed, "club", scoped));
           } catch (error) {
             if (files.length === 1) throw error;
@@ -5541,9 +5551,11 @@ export class WorldSession implements IWorldSession {
     return finished && kits.size > 0;
   }
 
-  private async shelveKitFile(
-    file: ChosenFile,
-  ): Promise<{ readonly name: string; readonly listed: string }> {
+  private async shelveKitFile(file: ChosenFile): Promise<{
+    readonly name: string;
+    readonly listed: string;
+    readonly without: ReadonlyArray<string>;
+  }> {
     const bytes = await file.read();
     const archive = await this.repository.readArchive(bytes);
     if (!archive.ok) throw issuesError(archive.issues);
@@ -5565,7 +5577,11 @@ export class WorldSession implements IWorldSession {
       await this.ensureImports({ shards, consists: [] }, carried, null);
       return this.editedWorld().partsIn(shards);
     });
-    return { name: manifest.name, listed: await this.storeKit(manifest, "club", bytes, parts) };
+    return {
+      name: manifest.name,
+      listed: await this.storeKit(manifest, "club", bytes, parts),
+      without: alreadyLeftOut(manifest.leftOut ?? []),
+    };
   }
 
   async exportKit(id: string): Promise<ExportedWorld | null> {
