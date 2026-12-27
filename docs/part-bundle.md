@@ -73,7 +73,7 @@ A row is dropped when the other pass already reports the same triangles with rou
 ### Wheelsets
 
 `brick_compile::wheelset::wheelsets` finds a part's wheelsets in its served rolling surfaces alone, with no rail data, and the compile publishes them as `extras.rolling.wheelsets` (`RollingWheelset` in `@brr/schema`), only on parts that have one. Everything is exact, in sixteenths along the axle line (`axis`, `at`). On one axle line:
-- **Pair:** two wheels that mirror each other exactly about one centre (`centreHalves`, twice the centre in sixteenths). A line with no such centre, or more than one, holds no wheelset.
+- **Pair:** two wheels that mirror each other exactly about one centre (`centreHalves`, twice the centre in sixteenths). A line with no such centre, or more than one, holds no wheelset. Nor does one with too many bands to try every centre, such as a long ribbed hose (`MAX_MIRROR_READINGS` for one part).
 - **Wheel:** on each side, one contiguous run of bands that continues inboard of the wheel, toward the centre, as an axle or a stub.
 - **Flange:** the innermost crest where the run reaches its largest radius (`flange.from`, `flange.to`, `flange.radius`); an outer rim of the same radius beyond the tread leaves the tread between them.
 - **Axle:** the bands that cross the centre or lie wholly inboard of the flange; its radius is their largest.
