@@ -163,7 +163,6 @@ export function withLearnedCourses(
 }
 
 export class PierKitBook<K> {
-  private bundled: Promise<PierCourses> | null = null;
   private produced: Promise<ReadonlyMap<string, ReadonlyArray<number>>> | null = null;
   private pending: Promise<K> | null = null;
   private version = -1;
@@ -245,15 +244,22 @@ export class PierKitBook<K> {
   }
 
   private async courses(learned: LearnedPierCourses): Promise<PierCourses> {
-    this.bundled ??= this.loader
-      .loadManifest(PIER_PARTS_LOD)
-      .then(({ pierCourses }) => pierCourses);
-    const bundled = await this.bundled;
-    if (learned.version === 0) return bundled;
-    this.produced ??= Promise.all([
-      this.loader.loadCrosswalk(PIER_PARTS_LOD),
-      this.loader.loadLibraryParts(PIER_PARTS_LOD),
-    ]).then(([crosswalk, library]) => (library ? producedColors(library, crosswalk) : new Map()));
-    return withLearnedCourses(bundled, learned, await this.produced);
+    const { pierCourses } = await this.loader.loadManifest(PIER_PARTS_LOD);
+    if (learned.version === 0) return pierCourses;
+    this.produced ??= this.colorsProduced();
+    return withLearnedCourses(pierCourses, learned, await this.produced);
+  }
+
+  private async colorsProduced(): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    try {
+      const [crosswalk, library] = await Promise.all([
+        this.loader.loadCrosswalk(PIER_PARTS_LOD),
+        this.loader.loadLibraryParts(PIER_PARTS_LOD),
+      ]);
+      return library ? producedColors(library, crosswalk) : new Map();
+    } catch (error) {
+      this.produced = null;
+      throw error;
+    }
   }
 }

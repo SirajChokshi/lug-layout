@@ -415,3 +415,29 @@ it("writes a pier whose library 3001.dat sits beside the builder's own embedded 
   expect(sections.has(own.reference)).toBe(true);
   expect(own.reference).toMatch(/^brr-custom\/[0-9a-f]{12}\/3001\.dat$/u);
 }, 120_000);
+
+it("works the pier parts out again after a download they need failed once", async () => {
+  const { container, catalog, importTall } = await pierEditor(false);
+  await importTall("my-tall-brick.ldr", "tall-brick.dat");
+  const loader = container.get(PART_BUNDLE_LOADER);
+  const dropped = new TypeError("Failed to fetch");
+  const kits = new PierKitBook<number>(
+    loader,
+    () => catalog.pierCourses(),
+    ({ courses }) => courses.length,
+    () => undefined,
+  );
+  const tries: Array<number | string> = [];
+  const work = async (): Promise<void> => {
+    tries.push(await kits.ready().catch((error: Error) => error.message));
+  };
+
+  vi.spyOn(loader, "loadManifest").mockRejectedValueOnce(dropped);
+  await work();
+  vi.spyOn(loader, "loadCrosswalk").mockRejectedValueOnce(dropped);
+  await work();
+  await work();
+
+  expect(tries).toEqual(["Failed to fetch", "Failed to fetch", expect.any(Number)]);
+  expect(kits.stale()).toBe(false);
+}, 120_000);
