@@ -25470,24 +25470,22 @@ it("leaves in a builder's hand what they picked up while their file was still im
   });
 }, 120_000);
 
+const MY_DEPOT = new TextEncoder().encode(
+  [
+    "0 FILE my-depot.mpd",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
+    "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+    "0 FILE my-cart.ldr",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "0 FILE my-wall.ldr",
+    "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "",
+  ].join("\n"),
+);
+
 it("leaves in a builder's hand what they picked up while a library part, or a piece of their own file, that they picked first was still loading: a baseplate, then the copy of it they carry, with the part and the piece both listed", async () => {
   const { editor, backend } = await startImportingEditor(undefined, [], pinnedMirror);
-  const depot = await importUserFile(
-    editor,
-    "my-depot.mpd",
-    new TextEncoder().encode(
-      [
-        "0 FILE my-depot.mpd",
-        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
-        "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
-        "0 FILE my-cart.ldr",
-        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-        "0 FILE my-wall.ldr",
-        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-        "",
-      ].join("\n"),
-    ),
-  );
+  const depot = await importUserFile(editor, "my-depot.mpd", MY_DEPOT);
 
   const brick = editor.pickLibraryModel({
     name: "3004 Brick 1 x 2 in Red.ldr",
@@ -46810,6 +46808,127 @@ it("holds a kit asked for while the baseplate a builder clicked down is still lo
     activeItem: null,
     carried: "paste",
     placements: 1,
+  });
+}, 120_000);
+
+async function heldOnceTheClickLands(
+  ask: (editor: IEditor, mine: ReadonlyArray<ModelFileInput>) => Promise<unknown>,
+  land = (gate: HeldText) => gate.open(),
+) {
+  const gate = new HeldText(new BundleDirectoryFetcher(), (path) => path.includes("/model-"));
+  const { editor, backend } = await startEditor([PLACEABLE_SET], gate, [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const mine = ["3001", "3003"].map((part) => ({
+    name: `my-${part}.ldr`,
+    bytes: new TextEncoder().encode(`1 4 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat\n`),
+  }));
+  const names = new Map<string, string>();
+  for (const { name, bytes } of mine) names.set(await importUserFile(editor, name, bytes), name);
+  placerNow(editor, backend)(SET, 0, 0);
+  await ask(editor, mine);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  land(gate);
+  await queueSettled(editor);
+  await settledChoice(editor);
+  const held = editor.snapshot().activeItem ?? "";
+  return { waited, placed: posesOf(editor), held: names.get(held) ?? held };
+}
+
+function pickFirstModel(editor: IEditor, [model]: ReadonlyArray<ModelFileInput>) {
+  if (!model) throw new Error("the builder has no model");
+  return editor.pickLibraryModel(model);
+}
+
+function importTheirFiles(editor: IEditor, mine: ReadonlyArray<ModelFileInput>) {
+  return editor.importModelFiles(
+    mine.map(({ name, bytes }) => ({ name, read: async () => bytes })),
+  );
+}
+
+function landedHolding(held: string) {
+  return { waited: true, placed: [`${SET} 0,0 y0`], held };
+}
+
+it("holds the model a builder picked from the library, or the last file they imported, after what they picked before it while the set they clicked down still loads, also when that set can't be loaded, and keeps in hand the track they pick after asking for the model", async () => {
+  const pickTrack = (editor: IEditor) => editor.chooseItem(TRACK_ITEM_ID);
+  const seen = {
+    trackThenModel: await heldOnceTheClickLands((editor, mine) => {
+      pickTrack(editor);
+      return pickFirstModel(editor, mine);
+    }),
+    trackThenFiles: await heldOnceTheClickLands((editor, mine) => {
+      pickTrack(editor);
+      return importTheirFiles(editor, mine);
+    }),
+    files: await heldOnceTheClickLands(importTheirFiles),
+    modelThenClickOfASetThatFails: await heldOnceTheClickLands(
+      (editor, mine) => {
+        const picked = pickFirstModel(editor, mine);
+        editor.click(0, 0, 0);
+        return picked;
+      },
+      (gate) => gate.fail("the connection dropped"),
+    ),
+    modelThenTrack: await heldOnceTheClickLands((editor, mine) => {
+      const picked = pickFirstModel(editor, mine);
+      pickTrack(editor);
+      return picked;
+    }),
+  };
+
+  expect(seen).toEqual({
+    trackThenModel: landedHolding("my-3001.ldr"),
+    trackThenFiles: landedHolding("my-3003.ldr"),
+    files: landedHolding("my-3003.ldr"),
+    modelThenClickOfASetThatFails: { ...landedHolding("my-3001.ldr"), placed: [] },
+    modelThenTrack: landedHolding(TRACK_ITEM_ID),
+  });
+}, 120_000);
+
+it("holds a piece a builder picks from their own file while an undo with a baseplate in hand, or two clicks with it, still wait for the layout worker", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, container, holdAnswers, giveAnswers } = started;
+  const depot = await importUserFile(editor, "my-depot.mpd", MY_DEPOT);
+  const cart = await editor.pickSetPiece(depot, "my-cart.ldr");
+  if (cart.kind !== "added") throw new Error("the cart wasn't picked");
+  const pickedBehind = async (act: () => void) => {
+    await chosen(editor, BASEPLATE);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await workerAnswers(started);
+    holdAnswers();
+    act();
+    const done = () => {
+      const { placements, history } = editor.snapshot();
+      return { placements, redo: history.redo };
+    };
+    const atOnce = done();
+    await editor.pickSetPiece(depot, "my-cart.ldr");
+    giveAnswers();
+    await workerAnswers(started);
+    return { atOnce, answered: done(), held: editor.snapshot().activeItem };
+  };
+
+  expect({
+    undo: await pickedBehind(() => {
+      container.get(PLAN_SERVICE).drawTable({ minX: -640, minZ: 640, maxX: 640, maxZ: 1920 });
+      editor.undo(0);
+    }),
+    clicks: await pickedBehind(() => clickedDown(editor, [960, 1920])),
+  }).toEqual({
+    undo: {
+      atOnce: { placements: 0, redo: null },
+      answered: { placements: 0, redo: "plan" },
+      held: cart.item,
+    },
+    clicks: {
+      atOnce: { placements: 0, redo: "plan" },
+      answered: { placements: 2, redo: null },
+      held: cart.item,
+    },
   });
 }, 120_000);
 

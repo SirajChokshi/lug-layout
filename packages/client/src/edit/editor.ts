@@ -11788,18 +11788,32 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private handOver(claim: number, id: string | null, fromKeyboard: boolean): void {
+    if (id === null) this.takeHandUnlessOvertaken(claim, () => this.chooseItem(null));
+    else this.settleEdit(() => this.handOverInOrder(claim, id, fromKeyboard));
+  }
+
+  private handOverInOrder(claim: number, id: string, fromKeyboard: boolean): void {
+    if (this.clickQueued() && this.afterQueuedClick.length > 0) {
+      this.afterQueuedClick.push(() => this.handOverInOrder(claim, id, fromKeyboard));
+      return;
+    }
+    this.takeHandUnlessOvertaken(claim, () => this.chooseItemFrom(id, fromKeyboard));
+  }
+
+  private takeHandUnlessOvertaken(claim: number, take: () => void): void {
     this.countBuilderClaim();
-    if (this.handOwner > claim) return;
-    this.takeHand(claim, () => {
-      if (id === null) this.chooseItem(null);
-      else this.chooseItemFrom(id, fromKeyboard);
-    });
+    if (this.handOwner <= claim) this.takeHand(claim, take);
   }
 
   private takeHand(claim: number, take: () => void): void {
     take();
-    this.handSeen = this.handNow();
+    this.seeHand();
     this.handOwner = Math.max(this.handOwner, claim);
+    if (this.clickQueued()) this.afterQueuedClick.push(() => this.seeHand());
+  }
+
+  private seeHand(): void {
+    this.handSeen = this.handNow();
   }
 
   private takeHandUnlessFull(claim: number, take: () => void): boolean {
@@ -12006,6 +12020,7 @@ export class Editor implements IEditor, IEditedWorld {
         (error: unknown) => {
           if (this.state.pendingItem !== id) return;
           this.queueClick(null);
+          if (sameHand(this.handNow(), this.handSeen)) this.handSeen = EMPTY_HAND;
           this.update({
             mode: "select",
             activeItem: null,
