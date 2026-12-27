@@ -1,5 +1,5 @@
 import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
-import { STUD_LDU } from "@brr/math";
+import { STUD_LDU, ZETA16_ORDER } from "@brr/math";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { chosen } from "../edit/editor-choice.test-support.ts";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
-import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
+import { LAYOUT_LINK, LAYOUT_MODULE, OUTCOMES } from "../tokens.ts";
 import {
   editorOn,
   holdingYard,
@@ -729,3 +729,60 @@ it("lays a whole run of track in the layout worker after one round of questions,
     ),
   ).toEqual([]);
 }, 120_000);
+
+it("says a loop closed once the layout worker has answered, for the edit that closed it and no other", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend, container } = await editorOn(wires);
+  const outcomes = container.get(OUTCOMES);
+  const said = async () => {
+    await settle(wires);
+    return outcomes.latest()?.text.headline;
+  };
+  const lay = async (from: readonly [number, number], to: readonly [number, number]) => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    editor.dragStart(0, 0);
+    for (let step = 1; step <= 16; step++) {
+      const [x, z] = [0, 1].map(
+        (k) => (from[k] ?? 0) + (((to[k] ?? 0) - (from[k] ?? 0)) * step) / 16,
+      );
+      backend.aim(x ?? 0, z ?? 0);
+      editor.dragMove(0, 0);
+      await settle(wires);
+    }
+    editor.dragEnd(0, 0, 0);
+    return said();
+  };
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  await settle(wires);
+  const straight = await lay([-400, 0], [400, 0]);
+  const [east, west] = [0, ZETA16_ORDER / 2].map((heading) => {
+    const end = editor.dump().trackEnds.find((open) => open.heading === heading);
+    if (!end) throw new Error("a straight run has two ends");
+    return [end.xLdu, end.zLdu].map((ldu) => Math.round(ldu / STUD_LDU) * STUD_LDU);
+  });
+  const loop = await lay([east?.[0] ?? 0, east?.[1] ?? 0], [west?.[0] ?? 0, west?.[1] ?? 0]);
+  const lone = await lay([-160, 4800], [160, 4800]);
+  editor.chooseItem(null);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  editor.deleteSelection(0);
+  const opened = await said();
+  editor.undo(0);
+  const undone = await said();
+  editor.redo(0);
+  const redone = await said();
+
+  expect({ straight, loop, lone, opened, undone, redone }).toEqual({
+    straight: expect.stringMatching(/^Laid \d+ track pieces$/u),
+    loop: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+    lone: "Laid 1 track piece",
+    opened: "Deleted 1 track piece",
+    undone: "Undid delete 1 track piece, closed the loop",
+    redone: "Redid delete 1 track piece",
+  });
+}, 240_000);

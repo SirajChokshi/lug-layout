@@ -1,4 +1,10 @@
-import { refusedOutcome, unchangedOutcome, type Outcome, type Reason } from "@brr/schema/outcome";
+import {
+  refusedOutcome,
+  unchangedOutcome,
+  type Change,
+  type Outcome,
+  type Reason,
+} from "@brr/schema/outcome";
 import { injectable } from "inversify";
 import { outcomeText, type OutcomeAction, type OutcomeText } from "./outcome-text.ts";
 
@@ -14,6 +20,7 @@ export interface ReportedOutcome {
 
 export interface IOutcomes {
   report(action: OutcomeAction, outcome: Outcome, surface?: OutcomeSurface): ReportedOutcome;
+  addChange(reported: ReportedOutcome, change: Change): void;
   latest(): ReportedOutcome | null;
   latestOn(surface: OutcomeSurface): ReportedOutcome | null;
   recent(): ReadonlyArray<ReportedOutcome>;
@@ -58,6 +65,20 @@ export class OutcomeChannel implements IOutcomes {
     this.shownView = null;
     this.notify();
     return reported;
+  }
+
+  addChange({ serial, action, outcome, surface }: ReportedOutcome, change: Change): void {
+    const slot = serial % RECENT_OUTCOMES;
+    if (this.ring[slot]?.serial !== serial) return;
+    const told = { ...outcome, changes: [...outcome.changes, change] };
+    const reported = { serial, action, outcome: told, surface, text: outcomeText(action, told) };
+    this.ring[slot] = reported;
+    if (this.latestBySurface.get(surface)?.serial === serial) {
+      this.latestBySurface.set(surface, reported);
+    }
+    this.keptView = null;
+    this.shownView = null;
+    this.notify();
   }
 
   dropShown(): void {

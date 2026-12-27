@@ -4524,12 +4524,13 @@ function fillSupportRefusal(cause: Reason | null): { readonly supportRefusal?: R
 }
 
 const NO_EXTRA: EditExtra = { changes: [], reasons: [] };
+const LOOP_CLOSED: Change = { kind: "extension", code: CHANGE.loopClosed, subjects: [] };
 
 function withLoopClosed(extra: EditExtra | null): EditExtra {
   const base = extra ?? NO_EXTRA;
   return {
     ...base,
-    changes: [...base.changes, { kind: "extension", code: CHANGE.loopClosed, subjects: [] }],
+    changes: [...base.changes, LOOP_CLOSED],
   };
 }
 
@@ -14880,6 +14881,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly settleTrackGraph = (): void => {
     if (this.trackWorld.settleGraph()) this.settleOr("track graph", this.trackGraphSettledNow);
     this.finishTrackJoinSound();
+    this.tellClosedLoop();
   };
 
   private readonly trackGraphSettledNow = (): void => {
@@ -20350,17 +20352,17 @@ export class Editor implements IEditor, IEditedWorld {
       : `Stations ${gone.join(", ")} lost their track pieces, so no train stops there.`;
   }
 
-  private reportEdit(edit: AppliedEdit, extra: EditExtra | null): void {
+  private reportEdit(edit: AppliedEdit, extra: EditExtra | null): ReportedOutcome | null {
     const undone = edit.step === "undo";
     const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
     const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
-    if (summary === null || serial === null) return;
+    if (summary === null || serial === null) return null;
     const plan = edit.plan && planEditOutcome(edit.plan, this.planBoxes());
     const changes = [
       ...(plan ? plan.changes : editChanges(edit, this.subjectNames, this.joiningPins)),
       ...(extra?.changes ?? []),
     ];
-    if (!changes.some((change) => change.kind !== "skipped")) return;
+    if (!changes.some((change) => change.kind !== "skipped")) return null;
     const reasons = [...(extra?.reasons ?? []), ...(plan?.reasons ?? [])];
     const stranded = this.strandedStations(edit);
     if (stranded !== null) {
@@ -20374,11 +20376,10 @@ export class Editor implements IEditor, IEditedWorld {
       : { ...editAction(summary), ...(object !== undefined && { object }) };
     if (edit.step === "do") {
       this.stepTitles.set(serial, actionLabel(action, outcome));
-      this.outcomes.report(action, outcome);
-      return;
+      return this.outcomes.report(action, outcome);
     }
     const title = this.stepTitles.get(serial) ?? actionLabel(action, outcome);
-    this.outcomes.report({ ...(undone ? UNDO : REDO), object: title }, outcome);
+    return this.outcomes.report({ ...(undone ? UNDO : REDO), object: title }, outcome);
   }
 
   private placeableAt(refId: number): Placeable {
@@ -20966,11 +20967,15 @@ export class Editor implements IEditor, IEditedWorld {
       for (const model of applied.added) this.searchable(model);
     });
     let closedLoop = false;
+    let circuitsAwaited: number | null = null;
     let drawTrack = nothingToDraw;
     applyData(() => {
-      const circuitsBefore = trackChanged ? this.trackWorld.closedCircuits() : 0;
+      const circuitsBefore = trackChanged ? this.settledCircuits() : null;
       drawTrack = this.trackWorld.applyData(edit.track);
-      closedLoop = trackChanged && this.trackWorld.closedCircuits() > circuitsBefore;
+      if (circuitsBefore === null) return;
+      const circuits = this.settledCircuits();
+      if (circuits === null) circuitsAwaited = circuitsBefore;
+      else closedLoop = circuits > circuitsBefore;
     });
     if (groups !== null && documentOnly) this.partsRevision++;
     applyData(() => this.relistPlacedAgain());
@@ -21049,7 +21054,11 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.layoutChanged();
     }
-    this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    const reported = this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    this.loopAwaited =
+      reported === null || circuitsAwaited === null
+        ? null
+        : { reported, circuitsBefore: circuitsAwaited };
     const joined = joins !== null && this.joinedSince(joins);
     this.markVersionStale();
     let hovered: EditorSnapshot["hover"];
@@ -21114,6 +21123,24 @@ export class Editor implements IEditor, IEditedWorld {
     if ((track?.joinedPairs() ?? 0) > before) {
       this.update({ joinSerial: this.state.joinSerial + 1 });
     }
+  }
+
+  private loopAwaited: {
+    readonly reported: ReportedOutcome;
+    readonly circuitsBefore: number;
+  } | null = null;
+
+  private settledCircuits(): number | null {
+    return this.trackWorld.drawing()?.graphSettling ? null : this.trackWorld.closedCircuits();
+  }
+
+  private tellClosedLoop(): void {
+    if (this.loopAwaited === null) return;
+    const circuits = this.settledCircuits();
+    if (circuits === null) return;
+    const { reported, circuitsBefore } = this.loopAwaited;
+    this.loopAwaited = null;
+    if (circuits > circuitsBefore) this.outcomes.addChange(reported, LOOP_CLOSED);
   }
 
   private fillJoins(changes: ReadonlyArray<{ readonly to: PlacementRequest["to"] }>): boolean {
@@ -31758,6 +31785,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.noteQueuedEdits();
     this.deferredWork.clear();
     this.trackJoinSoundBefore = null;
+    this.loopAwaited = null;
     this.queuedClick = null;
     this.afterQueuedClick.length = 0;
     this.followingActions = null;
