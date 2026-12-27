@@ -39,7 +39,7 @@ import { inPlay, type ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
-import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
+import { controlOwnsKey, RANGE_KEYS, type KeyFocus } from "./key-focus.ts";
 
 export interface KeyPress extends KeyInput {
   readonly repeat: boolean;
@@ -126,7 +126,7 @@ export interface IInputController {
   pointerDown(pointer: PointerInput): boolean;
   pointerMove(pointer: PointerInput): void;
   pointerUp(pointer: PointerInput, cancelled: boolean, offCanvas?: boolean): void;
-  pointerLeave(): void;
+  pointerLeave(touch?: boolean): void;
   hover(ndcX: number, ndcY: number): void;
   wheel(input: WheelInput): void;
   pinch(scaleRatio: number): void;
@@ -389,7 +389,7 @@ export class InputController implements IInputController {
     }
     if (overlay) {
       if (closesOverlay(match.id)) this.shell?.closeOverlay();
-      return "editor";
+      return RANGE_KEYS.has(key) ? "native" : "editor";
     }
     if (
       key === ESCAPE &&
@@ -804,8 +804,8 @@ export class InputController implements IInputController {
     else if (kind === "box" || kind === "move") this.editor.cancelGesture();
   }
 
-  pointerLeave(): void {
-    this.editor.pointerLeave();
+  pointerLeave(touch = false): void {
+    this.editor.pointerLeave(touch);
   }
 
   hover(ndcX: number, ndcY: number): void {

@@ -135,7 +135,7 @@ import {
   type FileColorCodes,
   type FileColored,
 } from "../scene/file-colors.ts";
-import { withStuds } from "../scene/stud-stream.ts";
+import { recoloredStuds, withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
 import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
 import type { RoadSurfaces } from "../layout/road-index.ts";
@@ -399,9 +399,10 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
   warmImports(reach: PartReach): void;
   prepareImport(file: ImportedFile): void;
-  prefetchImports(files: ReadonlyArray<ImportedFile>): void;
+  prefetchImports(files: ReadonlyArray<ImportedFile>): () => void;
   detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
+  dispose(): void;
   addImported(
     file: LibraryImport,
     onProgress?: ImportProgressWatcher,
@@ -427,6 +428,8 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   standingModel(placeable: Placeable): PlayModel | null;
+  savedTrainModel(placeable: Placeable): PlayModel | null;
+  savedTrainIssue(placeable: Placeable): string | null;
   vehicleIssue(placeable: Placeable): string | null;
   placeableSize(placeable: Placeable): ItemSize;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
@@ -865,6 +868,12 @@ const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
 const PREPARED_IMPORTS_KEPT = 8;
 const NONE_KNOWN: ReadonlyArray<never> = [];
+const IMPORTS_LOOKED_AHEAD = 8;
+
+interface LookAhead {
+  readonly wanted: ReadonlySet<string>;
+  readonly waiting: Map<string, ImportedFile>;
+}
 
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
@@ -934,6 +943,8 @@ const NO_REAL_SET_INPUTS: RealSetLoad = { kind: "loaded", inputs: null };
 type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors" | "shape"> & {
   readonly fileInstanceCount: number;
   readonly vehicleIssue?: string | null;
+  readonly savedVehicles?: ReadonlyArray<PartVehicle>;
+  readonly savedVehicleIssue?: string | null;
 };
 
 type PlacedSource = Pick<
@@ -993,6 +1004,15 @@ function refusedFile(error: unknown): RefusedImport {
 
 function isRefusedImport(value: object): value is RefusedImport {
   return "refusal" in value;
+}
+
+type OnGrid<Bake extends PlacementBake> = Bake & {
+  readonly lattice: NonNullable<Bake["lattice"]>;
+  readonly cells: NonNullable<Bake["cells"]>;
+};
+
+function onGrid<Bake extends PlacementBake>(bake: Bake | null): bake is OnGrid<Bake> {
+  return bake !== null && bake.lattice !== null && bake.cells !== null;
 }
 
 function latticeRefusal(
@@ -1219,6 +1239,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private trainRefIds: ReadonlyArray<number> = [];
   private placeablesByRefId: Array<Placeable | null> = [];
   private readonly loads = new Map<number, Promise<Placeable>>();
+  private disposed = false;
   private readonly undrawnMerges = new Map<number, Promise<void>>();
   private readonly undrawnReady = new Map<number, UndrawnSet>();
   private readonly failedUndrawn = new Map<number, [ModelRecord, string, UndrawnParts]>();
@@ -1238,6 +1259,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private learnedPierCourses: LearnedPierCourses = NO_LEARNED_PIERS;
   private readonly playModels = new Map<string, PlayModel>();
   private readonly standingModels = new Map<string, PlayModel>();
+  private readonly savedTrainModels = new Map<
+    string,
+    { readonly model: PlayModel; readonly issue: string | null }
+  >();
   private readonly vehicleIssues = new Map<string, string>();
   private readonly sizes = new WeakMap<Placeable, ItemSize>();
   private readonly bakes = new Map<string, BakedStructure>();
@@ -1255,12 +1280,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly broughtRecords = new Map<string, PartConnectors>();
   private readonly prepared = new Map<string, StartedImport>();
   private readonly adoptionCancels = new Set<AdoptionCancel>();
-  private readonly finishedImports = new WeakSet<StartedImport>();
+  private readonly finishedImports = new WeakMap<StartedImport, ImportResult>();
   private readonly importing = new Set<string>();
   private readonly failedChecks = new Map<string, UncheckedImport>();
+  private readonly adopting = new Set<string>();
+  private readonly lookedAhead = new Set<string>();
   private preparing: Promise<unknown> | null = null;
   private readonly warmed = new Set<PartReach>();
   private nextPrepared: ImportedFile | null = null;
+  private lookAheads: ReadonlyArray<LookAhead> = [];
   private farReady = false;
   private farModelNames: ReadonlySet<string> = new Set();
 
@@ -1372,18 +1400,33 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (produced.length === 0) {
         throw new Error(`${part.id} has no produced colour in the bundle`);
       }
-      return produced.map(({ ldraw: code }) =>
-        partPlaceable(
-          this.roads,
-          part,
-          palette.indexOf(part.id),
-          code,
-          colorDisplayName(colorOf(index.colors, code).name),
-          palette.parts,
-          colors,
-          index.tablePlane.depthBelowTopLdu,
-        ),
-      );
+      const partIndex = palette.indexOf(part.id);
+      let first: Placeable | null = null;
+      return produced.map(({ ldraw: code }) => {
+        const colorName = colorDisplayName(colorOf(index.colors, code).name);
+        if (first === null) {
+          first = partPlaceable(
+            this.roads,
+            part,
+            partIndex,
+            code,
+            colorName,
+            palette.parts,
+            colors,
+            index.tablePlane.depthBelowTopLdu,
+          );
+          return first;
+        }
+        const colorIndex = colors.indexOfCode(code);
+        return {
+          ...first,
+          id: `${part.id}@${code}`,
+          label: `${first.groupLabel}, ${colorName}`,
+          worldColor: code,
+          parts: { ...first.parts, colorIndex: Uint16Array.of(colorIndex) },
+          studs: recoloredStuds(first.studs, palette.parts[partIndex], colorIndex),
+        };
+      });
     });
     const slots: CatalogSlot[] = placeables.flatMap((placeable) => {
       if (!placeable) return [];
@@ -1570,6 +1613,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     void idleTime()
       .then(async () => {
         for (const entry of undrawn) {
+          if (this.disposed) return;
           const refId = this.itemRefId(`${entry.origin}:${entry.name}`);
           if (refId === null || this.undrawnMerges.has(refId)) continue;
           const record = await this.loader
@@ -1595,7 +1639,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): Promise<void> {
     const known = this.undrawnMerges.get(refId);
     if (known) return known;
+    if (this.disposed) return Promise.resolve();
     const merging = this.importUndrawnParts(record, source, undrawn).then(async (set) => {
+      if (this.disposed) return;
       this.undrawnReady.set(refId, set);
       const previous = this.unswapped.get(refId) ?? this.placeablesByRefId[refId];
       if (!previous) return;
@@ -1603,7 +1649,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.assembly(previous);
       const next = await this.settledLayout(() => this.undrawnSetPlaceable(set));
       const swap = () =>
-        Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
+        this.disposed
+          ? Promise.resolve([])
+          : Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
       try {
         await swap().catch(() => idleTime().then(swap));
         this.placeablesByRefId[refId] = next;
@@ -1620,6 +1668,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.failedUndrawn.delete(refId);
     merging.catch((error: unknown) => {
       this.undrawnMerges.delete(refId);
+      if (this.disposed) return;
       this.failedUndrawn.set(refId, [record, source, undrawn]);
       if (this.retriedUndrawn.has(refId)) {
         this.reportUndrawnFailure(record, error);
@@ -1991,47 +2040,81 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     });
   }
 
+  dispose(): void {
+    this.disposed = true;
+  }
+
   cancelImports(): void {
     this.nextPrepared = null;
+    this.dropLookedAhead((sha256) => {
+      const started = this.prepared.get(sha256);
+      return started === undefined || !this.finishedImports.has(started);
+    });
     this.importer.cancelImports();
     for (const adoption of this.adoptionCancels) adoption.cancel();
   }
 
-  prefetchImports(files: ReadonlyArray<ImportedFile>): void {
+  prefetchImports(files: ReadonlyArray<ImportedFile>): () => void {
     const waiting = files.filter(({ sha256 }) => this.itemRefId(importRef(sha256)) === null);
     this.importer.prefetchRecords(waiting, this.lod).catch(() => undefined);
+    const bySha256 = new Map(waiting.map((file) => [file.sha256, file] as const));
+    const list = { wanted: new Set(bySha256.keys()), waiting: bySha256 };
+    this.lookAheads = [...this.lookAheads, list];
+    this.prepareNext();
+    return () => {
+      this.lookAheads = this.lookAheads.filter((other) => other !== list);
+      this.dropLookedAhead((sha256) => !this.lookAheads.some(({ wanted }) => wanted.has(sha256)));
+      this.prepareNext();
+    };
+  }
+
+  private dropLookedAhead(unwanted: (sha256: string) => boolean): void {
+    for (const sha256 of this.lookedAhead) {
+      if (!unwanted(sha256)) continue;
+      this.lookedAhead.delete(sha256);
+      this.prepared.delete(sha256);
+    }
   }
 
   prepareImport(file: ImportedFile): void {
-    if (
-      this.prepared.has(file.sha256) ||
-      this.importing.has(file.sha256) ||
-      this.itemRefId(importRef(file.sha256)) !== null
-    ) {
-      return;
-    }
-    if (this.preparing !== null) {
-      this.nextPrepared = file;
+    if (this.importBegun(file)) return;
+    this.nextPrepared = file;
+    this.prepareNext();
+  }
+
+  private importBegun({ sha256 }: ImportedFile): boolean {
+    return (
+      this.prepared.has(sha256) ||
+      this.adopting.has(sha256) ||
+      this.importing.has(sha256) ||
+      this.itemRefId(importRef(sha256)) !== null
+    );
+  }
+
+  private prepareNext(): void {
+    if (this.preparing !== null) return;
+    const file = this.nextPrepared ?? this.nextLookedAhead();
+    this.nextPrepared = null;
+    if (file === null) return;
+    if (this.importBegun(file)) {
+      this.prepareNext();
       return;
     }
     const started = this.startImport(file);
     this.prepared.set(file.sha256, started);
-    for (const sha256 of this.prepared.keys()) {
-      if (this.prepared.size <= PREPARED_IMPORTS_KEPT) break;
-      this.prepared.delete(sha256);
-    }
+    this.dropOldPrepared();
     const settled = started.imported.then(
       () => undefined,
       () => {
-        if (this.prepared.get(file.sha256) === started) this.prepared.delete(file.sha256);
+        if (this.prepared.get(file.sha256) !== started) return;
+        this.prepared.delete(file.sha256);
+        this.lookedAhead.delete(file.sha256);
       },
     );
     this.preparing = settled;
     void settled.then(() => {
       this.preparing = null;
-      const next = this.nextPrepared;
-      this.nextPrepared = null;
-      if (next !== null) this.prepareImport(next);
+      this.prepareNext();
     });
   }
 
@@ -2079,6 +2162,27 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
+  private nextLookedAhead(): ImportedFile | null {
+    for (const { wanted, waiting } of this.lookAheads.toReversed()) {
+      const held = [...this.lookedAhead].filter((sha256) => wanted.has(sha256)).length;
+      for (const [sha256, file] of waiting) {
+        if (held >= IMPORTS_LOOKED_AHEAD) return null;
+        waiting.delete(sha256);
+        if (this.importBegun(file)) continue;
+        this.lookedAhead.add(sha256);
+        return file;
+      }
+    }
+    return null;
+  }
+
+  private dropOldPrepared(): void {
+    for (const sha256 of this.prepared.keys()) {
+      if (this.prepared.size - this.lookedAhead.size <= PREPARED_IMPORTS_KEPT) return;
+      if (!this.lookedAhead.has(sha256)) this.prepared.delete(sha256);
+    }
+  }
+
   private startImport(file: ImportedFile): StartedImport {
     let announce: PlacementListener | null = null;
     const placement = new Promise<PlacedImport>((resolve) => {
@@ -2091,13 +2195,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       progress.report,
       (partIds) => void this.loader.loadPartSet(this.lod, partIds, []).catch(() => undefined),
     );
-    return { placement, imported, progress };
+    const started = { placement, imported, progress };
+    imported.then(
+      (result) => {
+        this.finishedImports.set(started, result);
+        this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
+      },
+      () => undefined,
+    );
+    return started;
   }
 
   private takePrepared(file: ImportedFile): StartedImport {
     const prepared = this.prepared.get(file.sha256);
     if (prepared === undefined) return this.startImport(file);
     this.prepared.delete(file.sha256);
+    if (this.lookedAhead.delete(file.sha256)) this.prepareNext();
     return prepared;
   }
 
@@ -2108,12 +2221,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): Promise<ImportOutcome> {
     this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
+    this.adopting.add(file.sha256);
+    for (const { waiting } of this.lookAheads) waiting.delete(file.sha256);
+    try {
+      return await this.takeImport(file, onProgress, connectors);
+    } finally {
+      this.adopting.delete(file.sha256);
+    }
+  }
+
+  private async takeImport(
+    file: LibraryImport,
+    onProgress: ImportProgressWatcher | undefined,
+    connectors: ConnectorNeed,
+  ): Promise<ImportOutcome> {
     const started = this.takePrepared(file);
     if (onProgress !== undefined) started.progress.watch(onProgress);
-    started.imported.then(
-      () => this.finishedImports.add(started),
-      () => undefined,
-    );
     try {
       return await this.adoptImport(file, started, connectors);
     } catch (error) {
@@ -2162,11 +2285,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await adoption
-      .until(Promise.race([placement, imported.then(() => null)]))
-      .catch((error: unknown) => refusedFile(error));
+    const finished = this.finishedImports.get(started)?.bake ?? null;
+    const first = onGrid(finished)
+      ? null
+      : await adoption
+          .until(Promise.race([placement, imported.then(() => null)]))
+          .catch((error: unknown) => refusedFile(error));
     if (first !== null && isRefusedImport(first)) return first;
-    if (first === null || first.bake.lattice === null || first.bake.cells === null) {
+    if (first === null || !onGrid(first.bake)) {
       const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));
       if (isRefusedImport(result)) return result;
       if (connectors === "required") requireConnectors(result.report);
@@ -2178,7 +2304,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(
       file,
       placedModel(first),
-      { ...first, vehicleIssue: first.bake.vehicleIssue },
+      {
+        ...first,
+        vehicleIssue: first.bake.vehicleIssue,
+        ...(first.bake.savedVehicles === undefined
+          ? {}
+          : {
+              savedVehicles: first.bake.savedVehicles,
+              savedVehicleIssue: first.bake.savedVehicleIssue ?? null,
+            }),
+      },
       await adoption.until(sets),
       adoption,
     );
@@ -2247,7 +2382,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
     const { bake } = result;
     this.keepOriginFrame(file.sha256, bake?.originFrame ?? null);
-    if (!bake || bake.lattice === null || bake.cells === null) {
+    if (!onGrid(bake)) {
       const { bakeIssue } = result.report;
       if (bakeIssue !== null)
         return { ...reports, kind: "refused", refusal: bakeIssue, lattice: false };
@@ -2260,11 +2395,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...result,
       fileInstanceCount: result.report.instanceCount,
       vehicleIssue: bake.vehicleIssue,
+      ...(bake.savedVehicles === undefined
+        ? {}
+        : {
+            savedVehicles: bake.savedVehicles,
+            savedVehicleIssue: bake.savedVehicleIssue ?? null,
+          }),
     };
     const added = await this.addPlaceable(file, model, parts, sets, adoption);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
-    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     this.importGapsById.set(added.placeable.id, importGaps(result.report));
     this.lsynthById.set(added.placeable.id, result.lsynth);
@@ -2350,6 +2490,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
     else if (parts.vehicleIssue != null || model.vehicleIssue !== undefined)
       this.standingModels.set(placeable.id, rolling);
+    if (parts.savedVehicles !== undefined) {
+      this.savedTrainModels.set(placeable.id, {
+        model: playModel(
+          identity,
+          { ...model, vehicles: parts.savedVehicles },
+          set,
+          palette,
+          this.colors(),
+          this.studBoxes,
+        ),
+        issue: parts.savedVehicleIssue ?? null,
+      });
+    }
     this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);
     this.importPartsById.set(placeable.id, null);
@@ -2579,7 +2732,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
     const checked = this.importedPlaceable(pending.id, pending.label, covered, credit);
     this.importedTracks.set(checked, result.track);
-    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.placeablesByRefId[refId] = checked;
     this.bakes.set(checked.id, withGlyph({ ...model, cells: covered.cells }, bake));
     return { ...reports, kind: "checked", placeable: checked };
@@ -2649,6 +2801,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   standingModel(placeable: Placeable): PlayModel | null {
     return this.standingModels.get(placeable.id) ?? null;
+  }
+
+  savedTrainModel(placeable: Placeable): PlayModel | null {
+    return this.savedTrainModels.get(placeable.id)?.model ?? this.playModel(placeable);
+  }
+
+  savedTrainIssue(placeable: Placeable): string | null {
+    const saved = this.savedTrainModels.get(placeable.id);
+    return saved === undefined ? this.vehicleIssue(placeable) : saved.issue;
   }
 
   placeableSize(placeable: Placeable): ItemSize {
@@ -2932,6 +3093,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         ? null
         : await undrawnCacheKey(compiler, this.bundleVersion, this.lod, text);
     const cached = key === null ? null : await cachedUndrawnParts(this.assets, key);
+    if (this.disposed) throw new ImportCancelled();
     const parts =
       cached !== null && undrawnIds(undrawn, cached) !== null
         ? cached
@@ -2941,6 +3103,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       throw new Error(`${entry.name}'s parts left out of its bundle can't be drawn`);
     }
     if (key !== null && parts !== cached) keepUndrawnParts(this.assets, key, parts);
+    if (this.disposed) throw new ImportCancelled();
     const compiled = parts.compiled.filter((part) => ids.includes(part.partId));
     const set = await this.loader.loadPartSet(this.lod, ids, compiled);
     for (const { partId, source: from } of compiled) this.compiledSources.set(partId, from);
@@ -3038,6 +3201,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
     else if (bake.vehicleIssue != null || model.vehicleIssue !== undefined)
       this.standingModels.set(placeable.id, rolling);
+    if (bake.savedVehicles !== undefined) {
+      this.savedTrainModels.set(placeable.id, {
+        model: playModel(
+          identity,
+          { ...model, vehicles: bake.savedVehicles },
+          set,
+          palette,
+          this.colors(),
+          this.studBoxes,
+        ),
+        issue: bake.savedVehicleIssue ?? null,
+      });
+    }
     this.noteVehicleIssue(placeable, bake);
     this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);

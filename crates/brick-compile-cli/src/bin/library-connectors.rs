@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -28,6 +29,7 @@ struct Args {
     out: PathBuf,
     shard: usize,
     shards: usize,
+    selected: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -63,6 +65,11 @@ fn parse_args() -> Result<Args, String> {
         out: take("--out")?.into(),
         shard,
         shards,
+        selected: argv
+            .iter()
+            .any(|a| a == "--parts")
+            .then(|| take("--parts").map(PathBuf::from))
+            .transpose()?,
     })
 }
 
@@ -153,7 +160,14 @@ fn run(args: &Args) -> Result<usize, String> {
     for package in PACKAGES {
         fs::create_dir_all(args.out.join(package)).map_err(|e| e.to_string())?;
     }
-    let parts = library_parts(&args.ldraw)?;
+    let mut parts = library_parts(&args.ldraw)?;
+    if let Some(selected) = &args.selected {
+        let selected: HashSet<String> = serde_json::from_slice(
+            &fs::read(selected).map_err(|e| format!("{}: {e}", selected.display()))?,
+        )
+        .map_err(|e| format!("{}: {e}", selected.display()))?;
+        parts.retain(|part| selected.contains(part));
+    }
     let mut summary = String::new();
     let mut written = 0;
     for path in parts

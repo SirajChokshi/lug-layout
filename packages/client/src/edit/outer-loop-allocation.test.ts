@@ -2,6 +2,7 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { zeta16ToStuds } from "@brr/math";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -38,7 +39,7 @@ async function withUsersLoop(name = USERS_LOOP) {
   expect(await editor.importModelFile({ name, bytes: new Uint8Array(readFileSync(file)) })).toBe(
     true,
   );
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);

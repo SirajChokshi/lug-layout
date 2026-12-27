@@ -1,5 +1,5 @@
 import type { GithubMirror } from "@brr/schema/bundle";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -181,9 +181,25 @@ function shadowPatchesFlags(run: ShadowPatchesRun): ReadonlyArray<string> {
 
 async function shadowPatchesCommand(run: ShadowPatchesRun): Promise<void> {
   const lock = await readLock();
-  const { problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
-  if (problems.length > 0) throw new Error(problems.join("\n"));
-  await restoreShadowLibrary(lock);
+  const build = spawn(
+    "cargo",
+    ["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "shadow-patches"],
+    { cwd: repoRoot, stdio: ["ignore", "inherit", "inherit"] },
+  );
+  const built = new Promise<void>((done) => {
+    build.once("error", () => done());
+    build.once("close", () => done());
+  });
+  try {
+    const { problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
+    if (problems.length > 0) throw new Error(problems.join("\n"));
+    await restoreShadowLibrary(lock);
+  } catch (error) {
+    build.kill();
+    await built;
+    throw error;
+  }
+  await built;
   const cargo = spawnSync(
     "cargo",
     [

@@ -2,12 +2,26 @@
   "$schema": "https://turborepo.com/schema.json",
   "globalDependencies": ["crates/*/constants.json"],
   "tasks": {
+    "//#lint": {},
+    "//#lint:boundaries": {},
+    "//#check:strip-only": {},
+    "//#format:check": {},
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
     },
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
     "typecheck": {
-      "dependsOn": ["^typecheck"]
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/verified-facts/**/*.json",
+        "$TURBO_ROOT$/packages/test-fixtures/**/*.json",
+        "$TURBO_ROOT$/tools/e2e/test-seconds.json"
+      ],
+      "outputs": ["*.tsbuildinfo", "bench/*.tsbuildinfo"]
     },
     "test": {
       "dependsOn": ["^build"]
@@ -49,6 +63,14 @@
         "third-party-track.json",
         "bluebrick-aliases.json",
         "$TURBO_ROOT$/crates/**",
+        "!$TURBO_ROOT$/crates/*/tests/**",
+        "!$TURBO_ROOT$/crates/*/examples/**",
+        "!$TURBO_ROOT$/crates/*/benches/**",
+        "!$TURBO_ROOT$/crates/*/README.md",
+        "!$TURBO_ROOT$/crates/brick-compile-wasm/src/**",
+        "!$TURBO_ROOT$/crates/brick-compile-wasm/build.rs",
+        "!$TURBO_ROOT$/crates/brick-sim-wasm/src/**",
+        "!$TURBO_ROOT$/crates/brick-studio/src/**",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
         "$TURBO_ROOT$/rust-toolchain.toml",
@@ -207,8 +229,10 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/asset-pipeline/dist/library-connectors/**",
-        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**"
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**",
+        "$TURBO_ROOT$/infra/cloudflare/ldraw-library.json"
       ],
+      "env": ["BRR_PRODUCTION_BUILD"],
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {
@@ -230,7 +254,7 @@
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,
-      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED", "E2E_SHARD"]
+      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED", "E2E_SHARD", "E2E_TEST_SECONDS"]
     },
     "@brr/e2e#e2e:library-bake": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],

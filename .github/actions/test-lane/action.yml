@@ -22,6 +22,8 @@ runs:
     - if: ${{ inputs.turbo-key != '' }}
       shell: bash
       run: pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
+    - if: ${{ inputs.lane == 'lint' || inputs.lane == 'build' || inputs.lane == 'browser' || inputs.lane == 'webgpu' }}
+      uses: ./.github/actions/web-checks-cache
     - shell: bash
       env:
         LANE: ${{ inputs.lane }}

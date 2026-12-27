@@ -2,6 +2,7 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { NO_LOOK } from "../edit/aimed-backend.test-support.ts";
@@ -66,7 +67,7 @@ export async function importedSiding(plate: string): Promise<ImportedSiding> {
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   expect(await editor.importModelFile({ name: SIDING, bytes: sidingFile(plate) })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   const catalog = container.get(PLACEABLE_CATALOG);
   const placeable = catalog.placeables().find((candidate) => candidate?.id === item);

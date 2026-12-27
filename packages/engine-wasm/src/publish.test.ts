@@ -1,6 +1,15 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9,12 +18,7 @@ import { expect, it } from "vitest";
 
 const PUBLISH = fileURLToPath(new URL("./publish.ts", import.meta.url));
 const BUILD_OUTPUTS = Array.from({ length: 4 }, (_, build) => `build-${build}.wasm`);
-const PROC = "/proc";
-const OWN_THREADS = "/proc/self/task";
-const WAITING_FOR_A_FIFO_WRITER = "wait_for_partner";
-const UNREADABLE_WCHANS: ReadonlySet<string> = new Set(["", "0"]);
-const PROC_POLL_MS = 5;
-const PUBLISHER_STARTUP_WITHOUT_WCHAN_MS = 500;
+const FIFO_POLL_MS = 5;
 const MODULE = Uint8Array.from({ length: 1 << 20 }, (_, index) => index % 251);
 const OLDER_MODULE = Uint8Array.from({ length: 1 << 10 }, (_, index) => index % 7);
 
@@ -36,72 +40,25 @@ function publish(built: string, published: string): Publisher {
   return { child, pid: child.pid, exited };
 }
 
-async function wchan(path: string): Promise<string> {
-  return (await readFile(join(path, "wchan"), "utf8").catch(() => "")).trim();
-}
-
-async function wchanIsReadable(): Promise<boolean> {
-  const threads = await readdir(OWN_THREADS).catch(() => []);
-  const wchans = await Promise.all(threads.map((thread) => wchan(join(OWN_THREADS, thread))));
-  return wchans.some((name) => !UNREADABLE_WCHANS.has(name));
-}
-
-async function parentOf(pid: string): Promise<number | undefined> {
-  const stat = await readFile(join(PROC, pid, "stat"), "utf8").catch(() => "");
-  const [, parent] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return parent === undefined ? undefined : Number(parent);
-}
-
-async function publishersWaitingForTheirBuild(publishers: ReadonlyArray<number>): Promise<number> {
-  const pids = (await readdir(PROC)).filter((entry) => /^\d+$/u.test(entry));
-  const parents = new Map(
-    await Promise.all(pids.map(async (pid) => [Number(pid), await parentOf(pid)] as const)),
-  );
-  const publisherOf = (pid: number): number | undefined => {
-    let ancestor: number | undefined = pid;
-    while (ancestor !== undefined && !publishers.includes(ancestor)) {
-      ancestor = parents.get(ancestor);
-    }
-    return ancestor;
-  };
-  const waiting = await Promise.all(
-    pids.map(async (pid) => {
-      const publisher = publisherOf(Number(pid));
-      if (publisher === undefined) return undefined;
-      return (await wchan(join(PROC, pid))) === WAITING_FOR_A_FIFO_WRITER ? publisher : undefined;
-    }),
-  );
-  return new Set(waiting.filter((publisher) => publisher !== undefined)).size;
-}
-
-async function untilEveryPublisherWaitsForItsBuild(
-  publishers: ReadonlyArray<Publisher>,
+async function openWhenPublisherReads(
+  output: string,
+  publisher: Publisher,
   signal: AbortSignal,
-): Promise<void> {
-  if (!(await wchanIsReadable())) {
-    await sleep(PUBLISHER_STARTUP_WITHOUT_WCHAN_MS, undefined, { signal });
-    return;
-  }
-  const pids = publishers.map(({ pid }) => pid);
-  while ((await publishersWaitingForTheirBuild(pids)) < pids.length) {
-    const gone = publishers.find(
-      ({ child }) => child.exitCode !== null || child.signalCode !== null,
-    );
-    if (gone !== undefined) {
+): Promise<FileHandle> {
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return await open(output, constants.O_WRONLY | constants.O_NONBLOCK);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENXIO")) throw error;
+    }
+    const { child, pid } = publisher;
+    if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(
-        `publisher ${gone.pid} exited with ${gone.child.exitCode ?? gone.child.signalCode} before it waited for its build`,
+        `publisher ${pid} exited with ${child.exitCode ?? child.signalCode} before it waited for its build`,
       );
     }
-    await sleep(PROC_POLL_MS, undefined, { signal });
-  }
-}
-
-async function finishBuild(output: string): Promise<void> {
-  const handle = await open(output, "w");
-  try {
-    await handle.writeFile(MODULE);
-  } finally {
-    await handle.close();
+    await sleep(FIFO_POLL_MS, undefined, { signal });
   }
 }
 
@@ -139,8 +96,27 @@ it.for([
       await releaseEveryPublisher(outputs, publishers);
       await rm(work, { recursive: true, force: true });
     });
-    await untilEveryPublisherWaitsForItsBuild(publishers, signal);
-    await Promise.allSettled(outputs.map(finishBuild));
+    const held: FileHandle[] = [];
+    try {
+      for (const [index, output] of outputs.entries()) {
+        const publisher = publishers[index];
+        if (publisher === undefined) throw new Error(`no publisher for ${output}`);
+        held.push(await openWhenPublisherReads(output, publisher, signal));
+      }
+      const writers = await Promise.all(outputs.map((output) => open(output, "w")));
+      await Promise.all(held.map((handle) => handle.close()));
+      await Promise.allSettled(
+        writers.map(async (writer) => {
+          try {
+            await writer.writeFile(MODULE);
+          } finally {
+            await writer.close();
+          }
+        }),
+      );
+    } finally {
+      await Promise.all(held.map((handle) => handle.close()));
+    }
 
     expect(await Promise.all(publishers.map(({ exited }) => exited))).toEqual(outputs.map(() => 0));
     expect(await readdir(dist)).toEqual(["brick-layout.wasm"]);
