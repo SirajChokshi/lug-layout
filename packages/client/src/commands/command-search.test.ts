@@ -168,6 +168,7 @@ function search(
     recent,
     remote,
     library,
+    otherWordSources: [],
     ...sets,
     enabled: (id: CommandId) => id !== "delete",
     placed: (items, named) =>
@@ -410,6 +411,7 @@ describe("palette search", () => {
     const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
     const sources = {
       ...NO_SETS,
+      otherWordSources: [],
       catalog: withTree,
       index: new PaletteIndex([...catalog, tree]),
       recent: [],
