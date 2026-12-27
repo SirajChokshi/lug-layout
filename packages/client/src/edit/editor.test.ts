@@ -33338,7 +33338,7 @@ it.each([
     editor.undo(0);
     editor.chooseItem(null);
     await chosen(editor, arm);
-    for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+    for (let turn = turns + 1; turn % 4 !== turns; turn++) editor.rotate(0);
     await armSeated();
     editor.click(0, 0, 0);
     await turnedCopiesSettled(editor);
@@ -33630,6 +33630,7 @@ it("holds my arm at the turn I gave it with R while two clicks waited, the secon
   giveAnswers();
   await workerAnswers(started);
   await hoverSettled(started, [960, 0]);
+  await turnedCopiesSettled(editor);
 
   expect({
     bothWait,
