@@ -83,17 +83,23 @@ test("a pointer 12.5 px from a train-set lever's head pairs it, and the same dis
     const x = base.x + base.width / 2;
     const y = base.y + base.height / 2;
     await page.mouse.move(x - distance, y);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+        }),
+    );
   };
 
   await restBeside(unset);
-  await page.waitForTimeout(300);
   await expect(unset).toHaveAttribute("data-paired", "false");
   await restBeside(trainSet);
   await expect(trainSet).toHaveAttribute("data-paired", "true");
   await restBeside(trainSet, RING_OUTER_PROBE_PX);
   await expect(trainSet).toHaveAttribute("data-paired", "true");
   await restBeside(unset);
-  await page.waitForTimeout(300);
   await expect(unset).toHaveAttribute("data-paired", "false");
   await expect(trainSet).toHaveAttribute("data-paired", "false");
 });

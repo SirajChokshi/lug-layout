@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use brick_compile::bake::{
     translated, BakeError, FarVoxels, LatticeShape, ModelBaker, VehiclesError,
@@ -22,6 +23,7 @@ use brick_compile_cli::rails::{rail_head_texts, rail_heads};
 use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
 };
+use brick_compile_cli::visibility_cache::FileVisibilityCache;
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
@@ -42,6 +44,7 @@ use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, ModelLattice};
+use brick_solid::occlusion::with_visibility_cache;
 use brick_solid::part_facts::{Admission, FactsLedger, FactsPart};
 use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
@@ -76,6 +79,7 @@ struct Args {
     third_party_root: Option<PathBuf>,
     track_catalog: Option<PathBuf>,
     part_roles: PathBuf,
+    visibility_cache: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -111,6 +115,7 @@ fn parse_args() -> Result<Args, String> {
         third_party_root: values.get("--third-party-root").map(PathBuf::from),
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
         part_roles: take("--part-roles")?.into(),
+        visibility_cache: values.get("--visibility-cache").map(PathBuf::from),
     })
 }
 
@@ -1782,7 +1787,18 @@ fn run(args: &Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    match parse_args().and_then(|args| run(&args)) {
+    let result = parse_args().and_then(|args| match &args.visibility_cache {
+        Some(directory) if args.lod == Lod::Far => {
+            let cache = Rc::new(FileVisibilityCache::new(directory.clone()));
+            let result = with_visibility_cache(cache.clone(), || run(&args));
+            if result.is_ok() {
+                cache.prune();
+            }
+            result
+        }
+        Some(_) | None => run(&args),
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("brick-compile: {message}");

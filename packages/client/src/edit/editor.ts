@@ -22,7 +22,7 @@ import {
   type PartModelLattice,
 } from "@brr/catalog";
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
-import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
+import { meshesSettled, NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
   pointInRoom,
   regionHolds,
@@ -1562,6 +1562,9 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameStats(): EditorStats | null;
   renderedFrames(): number;
   frameOwed(): boolean;
+  subscribeFrames(listener: (completed: boolean) => void): () => void;
+  pendingCompletion(scope: "interaction" | "camera" | "render"): string;
+  publishFrameStats(): void;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   followKeyboardPicks(keyboardPicks: () => boolean): void;
@@ -5751,6 +5754,43 @@ export class Editor implements IEditor, IEditedWorld {
 
   frameOwed(): boolean {
     return this.frames.frameOwed();
+  }
+
+  subscribeFrames(listener: (completed: boolean) => void): () => void {
+    return this.frames.subscribeFrames(listener);
+  }
+
+  pendingCompletion(scope: "interaction" | "camera" | "render"): string {
+    const state = this.state;
+    if (state.status === "loading") return "editor loading";
+    if (state.opening !== null) return "world opening";
+    if (this.frames.resizePending()) return "canvas resizing";
+    if (!this.camera.glideSettled()) return "camera moving";
+    if (scope === "camera") return "";
+    if (this.clickQueued()) return "queued placement";
+    if (this.query.searching) return "placement query";
+    const rendering = this.frames.frameOwed();
+    if (rendering && !this.playView) return "rendering";
+    if (scope === "render") {
+      if (state.farTier === "loading") return "far tier loading";
+      if (!meshesSettled(state.meshes)) return "meshes loading";
+      if (state.studChecks > 0) return "stud checks";
+      if (
+        this.clearanceDirty ||
+        this.clearanceBusy() ||
+        this.clearance.revision() !== this.verdictRevision ||
+        this.clearance.namesRevision() !== this.verdictNames ||
+        this.shownEnvelope !== this.clearance.revision()
+      )
+        return "train clearance";
+      if (this.backend.deferredRenderPending?.()) return "deferred rendering";
+    }
+    if (rendering) return "playing";
+    return "";
+  }
+
+  publishFrameStats(): void {
+    this.frames.publishStats();
   }
 
   subscribeFrameStats(listener: () => void): () => void {
@@ -23740,8 +23780,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.compareWithVersion(version);
   }
 
-  removeVersion(version: number): Promise<boolean> {
-    return this.session.removeVersion(version);
+  removeVersion(world: string, version: number): Promise<boolean> {
+    return this.session.removeVersion(world, version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {
