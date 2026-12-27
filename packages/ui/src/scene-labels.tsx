@@ -9,6 +9,7 @@ import {
   type INoteEditSession,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { observeOverlaySize, overlaySize } from "./overlay-size.ts";
 
 const LABEL_MOVE_PX = 0.25;
 const LABEL_RISE_PX = 16;
@@ -83,8 +84,7 @@ function placeLabels(
   notes: INoteEditSession,
 ): void {
   editor.projectLabels(points);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const { width, height } = overlaySize(layer);
   const nodes = layer.children;
   const room = (notes.texts().length + notes.legends().length) * NOTE_COVER_FLOATS;
   if (scratch.cover.length < room) {
@@ -204,13 +204,17 @@ export function SceneLabels({ editor, notes, snapshot }: SceneLabelsProps) {
       cover: new Float64Array(0),
     };
     const placed: Array<PlacedLabel | null> = [];
+    const stopObservingSize = observeOverlaySize(layer);
     let frame = 0;
     const tick = (): void => {
       placeLabels(editor, layer, count, points, shown, pills, scratch, placed, notes);
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObservingSize();
+    };
   }, [editor, notes, count, pills]);
   return (
     <svg className="scene-labels" ref={layerRef} aria-hidden="true">

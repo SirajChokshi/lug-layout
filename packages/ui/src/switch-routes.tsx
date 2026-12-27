@@ -7,6 +7,7 @@ import {
   type SwitchRoutesView,
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { observeOverlaySize, overlaySize } from "./overlay-size.ts";
 
 const MIN_LEG_PX = 28;
 const ARROW_PATH = "M 2 0 L -9 -6 L -9 6 Z";
@@ -56,8 +57,7 @@ function placeLegs(
   nodes: Array<LegNodes | null>,
 ): void {
   routes.project(points);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const { width, height } = overlaySize(layer);
   const groups = layer.children;
   for (let l = 0; l < view.legs.length; l++) {
     const leg = view.legs[l];
@@ -121,13 +121,17 @@ export function SwitchRoutes({ routes }: { readonly routes: ISwitchRoutes }) {
     if (!layer || view.legs.length === 0) return;
     const points = new Float64Array(view.points * PROJECTION_FLOATS);
     const nodes: Array<LegNodes | null> = [];
+    const stopObservingSize = observeOverlaySize(layer);
     let frame = 0;
     const tick = (): void => {
       placeLegs(layer, routes, view, points, nodes);
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObservingSize();
+    };
   }, [routes, view]);
   if (view.legs.length === 0) return null;
   return (

@@ -10,6 +10,7 @@ import {
   type PlayTrainView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { observeOverlaySize, overlaySize } from "./overlay-size.ts";
 import { passNavigationToCanvas } from "./canvas-navigation.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -44,8 +45,7 @@ function placeTags(
   placed: Array<PlacedLabel | null>,
 ): void {
   play.projectTrains(points);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const { width, height } = overlaySize(layer);
   const nodes = tagNodes(layer, count);
   for (let i = 0; i < count; i++) {
     let tag = placed[i] ?? null;
@@ -139,8 +139,7 @@ function placeRouteLines(
   points: Float64Array,
 ): void {
   play.projectRouteLines(points);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const { width, height } = overlaySize(layer);
   const nodes = layer.children;
   for (let l = 0; l < routes.lines.length; l++) {
     const line = routes.lines[l];
@@ -166,13 +165,17 @@ function TrainRoutes({ play }: { readonly play: ITrainPlay }) {
     const layer = layerRef.current;
     if (!layer || routes.lines.length === 0) return;
     const points = new Float64Array(routes.points * PROJECTION_FLOATS);
+    const stopObservingSize = observeOverlaySize(layer);
     let frame = 0;
     const tick = (): void => {
       placeRouteLines(play, layer, routes, points);
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObservingSize();
+    };
   }, [play, routes]);
   if (routes.lines.length === 0) return null;
   return (
@@ -200,6 +203,7 @@ export function TrainTags({ play }: { readonly play: ITrainPlay }) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
+    const stopObservingSize = observeOverlaySize(layer);
     let frame = 0;
     const tick = (): void => {
       placeTags(play, layer, count, points, placed);
@@ -210,6 +214,7 @@ export function TrainTags({ play }: { readonly play: ITrainPlay }) {
     return () => {
       cancelAnimationFrame(frame);
       releaseNavigation();
+      stopObservingSize();
     };
   }, [play, count]);
   if (count === 0) return null;

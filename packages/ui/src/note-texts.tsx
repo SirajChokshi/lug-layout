@@ -16,6 +16,7 @@ import {
 } from "@brr/client";
 import type { LegendNoteV2 } from "@brr/schema/world";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { observeOverlaySize, overlaySize } from "./overlay-size.ts";
 
 const FONT_UNITS = 100;
 const MIN_TEXT_PX = 3;
@@ -37,8 +38,7 @@ function placeTexts(
 ): void {
   notes.projectTexts(points);
   notes.projectLegends(points, notes.texts().length * TEXT_PROJECTION_FLOATS);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const { width, height } = overlaySize(layer);
   for (let i = 0; i < count; i++) {
     const node = layer.children[i];
     if (!(node instanceof SVGGElement) || node.transform.baseVal.numberOfItems === 0) continue;
@@ -120,13 +120,17 @@ export function NoteTexts({ notes }: { readonly notes: INoteEditSession }) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * TEXT_PROJECTION_FLOATS);
     const matrix = layer.createSVGMatrix();
+    const stopObservingSize = observeOverlaySize(layer);
     let frame = 0;
     const tick = (): void => {
       placeTexts(notes, layer, count, points, matrix);
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObservingSize();
+    };
   }, [notes, count]);
   return (
     <svg className="note-texts" ref={layerRef} aria-hidden="true">
