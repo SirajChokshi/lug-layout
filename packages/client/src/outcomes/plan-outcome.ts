@@ -1,7 +1,5 @@
 import {
   mmRectInWorld,
-  NO_COVERAGE_KERNEL,
-  regionContext,
   survivingTables,
   type LduRect,
   type PlanChange,
@@ -29,8 +27,8 @@ export interface PlanEditOutcome {
 type TableChange = "moved" | "resized" | "turned";
 
 interface ChangedTable {
-  readonly region: PlanRegion;
   readonly before: PlanTable;
+  readonly was: LduRect;
   readonly change: TableChange;
 }
 
@@ -69,7 +67,7 @@ function changedTables(change: PlanChange): ChangedTable[] {
       const was = mmRectInWorld(before, table.rect);
       const placed = mmRectInWorld(after, now.rect);
       if (sameRect(was, placed)) continue;
-      changed.push({ region: before, before: table, change: tableChange(was, placed) });
+      changed.push({ before: table, was, change: tableChange(was, placed) });
     }
   }
   return changed;
@@ -96,14 +94,7 @@ function overlaps(box: PlanBox, rect: LduRect): boolean {
 
 function surfacesOf(regions: ReadonlyArray<PlanRegion>): LduRect[] {
   return regions.flatMap((region) =>
-    regionContext(region, NO_COVERAGE_KERNEL).tables.map((table) => table.surface),
-  );
-}
-
-function tableSurface(region: PlanRegion, id: string): LduRect | null {
-  return (
-    regionContext(region, NO_COVERAGE_KERNEL).tables.find((table) => table.id === id)?.surface ??
-    null
+    region.footprint.tables.map((table) => mmRectInWorld(region, table.rect)),
   );
 }
 
@@ -158,10 +149,8 @@ export function planEditOutcome(
   const surfacesAfter = surfacesOf(change.after.regions);
   const leftOff = boxes.filter(
     (box) =>
-      changed.some(({ region, before }) => {
-        const was = tableSurface(region, before.id);
-        return was !== null && overlaps(box, was);
-      }) && !surfacesAfter.some((surface) => overlaps(box, surface)),
+      changed.some(({ was }) => overlaps(box, was)) &&
+      !surfacesAfter.some((surface) => overlaps(box, surface)),
   );
   return {
     action: tableAction(changed),
