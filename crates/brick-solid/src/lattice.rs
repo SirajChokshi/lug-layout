@@ -6,6 +6,7 @@ use brick_math::affine::{Affine, Vec3};
 pub use brick_math::identify::IDENTIFY_LDU;
 use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
+use rustc_hash::FxHashMap;
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const ORIGIN_ON_CELL_CORNER: [u32; 2] = [STUD_LDU as u32 / 2; 2];
@@ -173,16 +174,32 @@ fn same_phase(a: [f64; 2], b: [f64; 2]) -> bool {
 }
 
 fn majority_phase(phases: &[[f64; 2]]) -> Option<[f64; 2]> {
-    let agreeing: Vec<usize> = phases
+    let mut index: FxHashMap<[u64; 2], usize> = FxHashMap::default();
+    let mut groups: Vec<([f64; 2], usize)> = Vec::new();
+    for &phase in phases {
+        let key = phase.map(|value| (value + 0.0).to_bits());
+        let at = *index.entry(key).or_insert_with(|| {
+            groups.push((phase, 0));
+            groups.len() - 1
+        });
+        groups[at].1 += 1;
+    }
+    let agreeing: Vec<usize> = groups
         .iter()
-        .map(|&a| phases.iter().filter(|&&b| same_phase(a, b)).count())
+        .map(|&(a, _)| {
+            groups
+                .iter()
+                .filter(|&&(b, _)| same_phase(a, b))
+                .map(|&(_, count)| count)
+                .sum()
+        })
         .collect();
     let best = agreeing.iter().copied().max()?;
-    let mut winners = phases
+    let mut winners = groups
         .iter()
         .zip(&agreeing)
         .filter(|(_, &count)| count == best)
-        .map(|(&phase, _)| phase);
+        .map(|(&(phase, _), _)| phase);
     let first = winners.next()?;
     winners
         .all(|other| same_phase(first, other))
