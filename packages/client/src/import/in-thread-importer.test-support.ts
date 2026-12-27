@@ -69,6 +69,7 @@ interface RunningImport {
   readonly test: unknown;
   readonly file: string;
   readonly record: OutsidePartFailure;
+  readonly background: boolean;
 }
 
 const runningImports = new Map<Promise<unknown>, RunningImport>();
@@ -97,12 +98,26 @@ export function checkOutsidePartDeclarations(): void {
   }
 }
 
+export async function settleBackgroundPierImports(): Promise<void> {
+  const test = TestRunner.getCurrentTest();
+  for (;;) {
+    const pending: Promise<unknown>[] = [];
+    for (const [running, entry] of runningImports) {
+      if (entry.test === test && entry.background) pending.push(running);
+    }
+    if (pending.length === 0) return;
+    await Promise.allSettled(pending);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
 function keptInItsTest<T>(
   running: Promise<T>,
   file: string,
   record: OutsidePartFailure,
+  background = false,
 ): Promise<T> {
-  runningImports.set(running, { test: TestRunner.getCurrentTest(), file, record });
+  runningImports.set(running, { test: TestRunner.getCurrentTest(), file, record, background });
   const settled = (): void => {
     runningImports.delete(running);
   };
@@ -644,6 +659,7 @@ export class InThreadModelImporter implements IModelImporter {
       this.cancellable(this.imported(fileName, text, lod, {}, onProgress)),
       fileName,
       this.recordFailure,
+      fileName.startsWith("track-pier-") && text.startsWith("0 Track pier "),
     );
   }
 
@@ -802,8 +818,15 @@ export class InThreadModelImporter implements IModelImporter {
     return blueBrickParts(await this.compiler(), bytes, targets);
   }
 
+  private retainedCompiler: Promise<BrickCompiler> | null = null;
+
+  retainingCompiler(): InThreadModelImporter {
+    this.retainedCompiler ??= compiledCompiler().then((module) => new BrickCompiler(module));
+    return this;
+  }
+
   private async compiler(): Promise<BrickCompiler> {
-    return new BrickCompiler(await compiledCompiler());
+    return this.retainedCompiler ?? new BrickCompiler(await compiledCompiler());
   }
 }
 

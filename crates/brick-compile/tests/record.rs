@@ -251,7 +251,12 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
             .lattice(&drawn, &shapes.iter().collect::<Vec<_>>())
             .expect("lattice");
         let cover = baker
-            .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
+            .cover(
+                &drawn,
+                &shapes.iter().collect::<Vec<_>>(),
+                lattice.as_ref(),
+                CoverShard::WHOLE,
+            )
             .expect("cover");
         let vehicles = baker
             .vehicles(&drawn, &vec![&[][..]; drawn.len()], &rails)

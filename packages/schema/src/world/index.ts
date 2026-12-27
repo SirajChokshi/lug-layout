@@ -130,6 +130,7 @@ export {
   STATION_DIRECTIONS,
   STATION_DWELL_TICKS_MAX,
   STATION_STOP_SIDES,
+  SignalRecordV1,
   StationRecordV1,
   StationRouteV1,
   StationsFileV1,

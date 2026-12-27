@@ -1,4 +1,5 @@
 import {
+  CONFIRMATIONS,
   EDITOR,
   mainThreadModules,
   OUTCOMES,
@@ -10,6 +11,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { ConfirmationsContext } from "./confirm-dialog.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 
@@ -30,7 +32,17 @@ function worldMenuServices() {
   return {
     editor: container.get(EDITOR),
     outcomes: container.get(OUTCOMES),
+    confirmations: container.get(CONFIRMATIONS),
   };
+}
+
+function worldMenu(services: ReturnType<typeof worldMenuServices>, snapshot: EditorSnapshot) {
+  const { confirmations, ...props } = services;
+  return createElement(
+    ConfirmationsContext.Provider,
+    { value: confirmations },
+    createElement(WorldMenu, { ...props, snapshot }),
+  );
 }
 
 it("keeps a world's standing storage warning on the World card beside a newer result, which never replaces it", () => {
@@ -47,10 +59,7 @@ it("keeps a world's standing storage warning on the World card beside a newer re
   );
 
   render(
-    createElement(WorldMenu, {
-      ...services,
-      snapshot: { ...editor.snapshot(), status: "ready", storageWarnings: [UNSTORED] },
-    }),
+    worldMenu(services, { ...editor.snapshot(), status: "ready", storageWarnings: [UNSTORED] }),
   );
 
   expect(screen.getByText('Exported "World 1" to World-1.brr.zip')).toBeTruthy();
@@ -70,7 +79,7 @@ it("opens the World card while a world opens and folds it again over the open's 
     ...ready,
     openingFile: { file: "club-loop.brr.zip", model: null },
   };
-  const menu = (snapshot: EditorSnapshot) => createElement(WorldMenu, { ...services, snapshot });
+  const menu = (snapshot: EditorSnapshot) => worldMenu(services, snapshot);
 
   const { rerender } = render(menu(opening));
   const card = screen.getByRole("group", { name: "World" });
@@ -107,23 +116,20 @@ it("keeps offering to try an unfinished import again after a newer file result t
   );
 
   render(
-    createElement(WorldMenu, {
-      ...services,
-      snapshot: {
-        ...editor.snapshot(),
-        status: "ready",
-        importRetry: ["my-depot.ldr"],
-        modelImport: {
-          file: "my-depot.ldr",
-          status: "refused",
-          item: null,
-          reason: "the part library didn't answer",
-          report: null,
-          studio: null,
-          offLattice: [],
-          restTie: null,
-          outcome: imported,
-        },
+    worldMenu(services, {
+      ...editor.snapshot(),
+      status: "ready",
+      importRetry: ["my-depot.ldr"],
+      modelImport: {
+        file: "my-depot.ldr",
+        status: "refused",
+        item: null,
+        reason: "the part library didn't answer",
+        report: null,
+        studio: null,
+        offLattice: [],
+        restTie: null,
+        outcome: imported,
       },
     }),
   );
@@ -133,14 +139,15 @@ it("keeps offering to try an unfinished import again after a newer file result t
 });
 
 it("keeps a file's result on the World card however much the builder edits after it", () => {
-  const { editor, outcomes } = worldMenuServices();
+  const services = worldMenuServices();
+  const { editor, outcomes } = services;
   outcomes.report(
     { name: "Import a model", done: "Imported", object: "my-depot.ldr" },
     { status: "applied", changes: [], reasons: [] },
     "document",
   );
   const snapshot: EditorSnapshot = { ...editor.snapshot(), status: "ready" };
-  render(createElement(WorldMenu, { editor, outcomes, snapshot }));
+  render(worldMenu(services, snapshot));
   act(() => {
     for (let edit = 0; edit < 100; edit++) {
       outcomes.report(
@@ -184,7 +191,11 @@ it("shows no save badge and no Retry beside a world that was deleted, and both b
       world: { ...DELETED_TEST_WORLD, save },
     };
     const { container: root, unmount } = render(
-      createElement(WorldTitle, { editor, snapshot, showcase, narrow: false }),
+      createElement(
+        ConfirmationsContext.Provider,
+        { value: container.get(CONFIRMATIONS) },
+        createElement(WorldTitle, { editor, snapshot, showcase, narrow: false }),
+      ),
     );
     const seen = {
       badge: root.querySelector(".world-save")?.textContent ?? null,
@@ -221,7 +232,7 @@ it("opens the World card by itself for a deleted world and shows that it was del
     world: DELETED_TEST_WORLD,
   };
 
-  render(createElement(WorldMenu, { ...services, snapshot }));
+  render(worldMenu(services, snapshot));
   const card = screen.getByRole("group", { name: "World" });
 
   expect({

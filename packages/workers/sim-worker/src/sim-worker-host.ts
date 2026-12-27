@@ -79,6 +79,24 @@ export class SimWorkerHost {
       case "command": {
         const session = this.loaded().session;
         const accepted = session.apply(request.command);
+        if (
+          accepted &&
+          (request.command.kind === "uncouple" || request.command.kind === "couple")
+        ) {
+          this.spareFrames.length = 0;
+          this.postFrame();
+          this.endpoint.reply(id, {
+            kind: "commanded",
+            accepted,
+            tick: session.simulation.tick,
+            regrouped: {
+              layout: session.layout,
+              vehicleOrder: session.simulation.vehicleOrder(),
+              routes: session.simulation.routes?.offered ?? [],
+            },
+          });
+          return;
+        }
         this.endpoint.reply(id, { kind: "commanded", accepted, tick: session.simulation.tick });
         if (!this.stopPump) this.postFrame();
         return;
@@ -128,7 +146,11 @@ export class SimWorkerHost {
   private postFrame(): void {
     const { session } = this.loaded();
     const sim = session.simulation;
-    const data = this.spareFrames.pop() ?? new Float64Array(session.layout.floats);
+    const spare = this.spareFrames.pop();
+    const data =
+      spare !== undefined && spare.length === session.layout.floats
+        ? spare
+        : new Float64Array(session.layout.floats);
     session.writeFrame(data);
     this.endpoint.post(
       {

@@ -432,8 +432,13 @@ export class PaletteSearch implements IPaletteSearch {
   private searched(): PaletteSearchSnapshot {
     const { tab } = this.filters;
     const { query, color } = this.filters.current();
-    const parsed = LibraryQuery.parse(query);
     const catalog = this.catalog.snapshot();
+    const parsed = LibraryQuery.parse(query).withCatalogWords([
+      catalog.index,
+      catalog.assemblies,
+      this.library,
+      this.omrSets,
+    ]);
     const { index, skipped, unplaceable, assemblies } = catalog;
     const names: BrushNames = new Map(
       catalog.trackBrushes.map((brush) => [brush.brush, brush.name]),

@@ -1,5 +1,6 @@
-import { NO_ROW } from "@brr/domain";
-import type { WorldBox } from "@brr/render";
+import { NO_ROW, type LduRect, type TableTop } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
+import { GUIDE_GRID_STUDS, type WorldBox } from "@brr/render";
 import { BOX_FLOATS } from "../camera/projected-fit.ts";
 import type { PlanPlacementsView } from "./plan-service.ts";
 
@@ -45,4 +46,75 @@ export function placementBoxes(
 
 function everyRow(): boolean {
   return true;
+}
+
+export interface FitPlan {
+  readonly tables: ReadonlyArray<TableTop>;
+  readonly obstacles: ReadonlyArray<LduRect>;
+  readonly rooms: ReadonlyArray<LduRect>;
+}
+
+export function encodeTableFits(
+  view: PlanPlacementsView,
+  plans: ReadonlyArray<FitPlan>,
+): Float64Array<ArrayBuffer> {
+  let placements = 0;
+  for (let row = view.first(); row !== NO_ROW; row = view.next(row)) placements++;
+  let length = 3 + placements * 4;
+  for (const plan of plans) {
+    length += 3 + plan.tables.length * 5 + (plan.obstacles.length + plan.rooms.length) * 4;
+  }
+  const input = new Float64Array(length);
+  let at = 0;
+  const write = (rect: LduRect): void => {
+    input[at++] = rect.minX;
+    input[at++] = rect.minZ;
+    input[at++] = rect.maxX;
+    input[at++] = rect.maxZ;
+  };
+  input[at++] = GUIDE_GRID_STUDS * STUD_LDU;
+  input[at++] = placements;
+  for (let row = view.first(); row !== NO_ROW; row = view.next(row)) {
+    input[at++] = view.minX(row);
+    input[at++] = view.minZ(row);
+    input[at++] = view.maxX(row);
+    input[at++] = view.maxZ(row);
+  }
+  input[at++] = plans.length;
+  for (const plan of plans) {
+    input[at++] = plan.tables.length;
+    for (const table of plan.tables) {
+      write(table.surface);
+      input[at++] = table.typeId === undefined ? 0 : 1;
+    }
+    for (const rects of [plan.obstacles, plan.rooms]) {
+      input[at++] = rects.length;
+      for (const rect of rects) write(rect);
+    }
+  }
+  return input;
+}
+
+export function decodeTableFits(
+  tables: ReadonlyArray<TableTop>,
+  output: Float64Array,
+): ReadonlyMap<string, LduRect> {
+  const fitted = new Map<string, LduRect>();
+  tables.forEach((table, index) => {
+    const at = index * 5;
+    const minX = output[at + 1];
+    const minZ = output[at + 2];
+    const maxX = output[at + 3];
+    const maxZ = output[at + 4];
+    if (
+      output[at] === 1 &&
+      minX !== undefined &&
+      minZ !== undefined &&
+      maxX !== undefined &&
+      maxZ !== undefined
+    ) {
+      fitted.set(table.id, { minX, minZ, maxX, maxZ });
+    }
+  });
+  return fitted;
 }

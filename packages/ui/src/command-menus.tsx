@@ -1,4 +1,5 @@
 import {
+  commandActive,
   commandEnabled,
   commandSpec,
   type CommandId,
@@ -35,6 +36,8 @@ const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["select-all", "group", "ungroup"],
   ["clear-rulers"],
 ];
+
+const VIEW_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [["toggle-joins"]];
 
 const HELP_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["open-palette", "show-shortcuts"],
@@ -83,6 +86,7 @@ function CommandMenu({
               shortcut: shortcutText(id),
               separatorBefore: group > 0 && index === 0,
               disabled: !commandEnabled(id, snapshot, play),
+              ...(id === "toggle-joins" ? { toggle: commandActive(id, snapshot) } : {}),
               onSelect: () => input.run(id, performance.now()),
             })),
         );
@@ -103,6 +107,10 @@ export function FileMenu(props: MenuProps) {
 
 export function EditMenu(props: MenuProps) {
   return <CommandMenu label="Edit" groups={EDIT_MENU} {...props} />;
+}
+
+export function ViewMenu(props: MenuProps) {
+  return <CommandMenu label="View" groups={VIEW_MENU} {...props} />;
 }
 
 export function HelpMenu(props: MenuProps) {
