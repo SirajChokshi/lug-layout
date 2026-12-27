@@ -8,6 +8,7 @@ import {
   FETCH_POOL_POLICY,
   INHERIT_COLOR,
   LIBRARY_PART_CATALOG,
+  AssetResponseError,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
   type BricklinkPartCandidates,
@@ -602,6 +603,7 @@ class InFlightFetcher implements IAssetFetcher {
   constructor(
     private readonly files: IAssetFetcher,
     private readonly failing: (path: string) => boolean = () => false,
+    private readonly failure: (path: string) => Error = () => new TypeError("Failed to fetch"),
   ) {}
 
   private async track<T>(path: string, read: () => Promise<T>): Promise<T> {
@@ -610,7 +612,7 @@ class InFlightFetcher implements IAssetFetcher {
     this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
     try {
       await new Promise((resolve) => setTimeout(resolve, 1));
-      if (this.failing(path)) throw new TypeError("Failed to fetch");
+      if (this.failing(path)) throw this.failure(path);
       return await read();
     } finally {
       this.inFlight--;
@@ -1268,6 +1270,42 @@ it("starts without the far tier when its files cannot be fetched", async () => {
     "the part library can't be reached; check your connection and try again",
   );
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
+}, 120_000);
+
+it("asks for the far tier again after its files didn't answer, and draws from it once they do", async () => {
+  let refusing = true;
+  const fetcher = new InFlightFetcher(
+    new BundleDirectoryFetcher(),
+    (path) => refusing && path.startsWith("far/"),
+  );
+  const { editor } = await startEditor([PLACEABLE_SET], fetcher);
+  const without = await farTierSettled(editor);
+
+  refusing = false;
+  editor.retryStart();
+  const answered = await snapshotWhen(editor, ({ farTier }) => farTier === "ready");
+
+  expect(without.farTier).toBe("unavailable");
+  expect(answered).toMatchObject({ status: "ready", farTierError: null });
+}, 120_000);
+
+it("doesn't ask again for a far tier the parts host no longer has", async () => {
+  const fetcher = new InFlightFetcher(
+    new BundleDirectoryFetcher(),
+    (path) => path.startsWith("far/"),
+    (path) => new AssetResponseError(path, 404),
+  );
+  const { editor } = await startEditor([PLACEABLE_SET], fetcher);
+  await farTierSettled(editor);
+  const askedFar = () => fetcher.paths.filter((path) => path.startsWith("far/")).length;
+  const asked = askedFar();
+
+  editor.retryStart();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(asked).toBeGreaterThan(0);
+  expect(askedFar()).toBe(asked);
+  expect(editor.snapshot().farTier).toBe("unavailable");
 }, 120_000);
 
 it("waits for the layout module's fetch before it opens the world, then opens it with the module loaded", async () => {

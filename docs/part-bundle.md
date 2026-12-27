@@ -268,6 +268,8 @@ Coordinator decision, Dec 1, pending owner review. If the bundle's index can't b
 
 While the index is loading, once it has waited 10 s (`BUNDLE_WAIT_NOTICE_MS`) and the link has carried nothing for as long, the loading line adds "Still waiting for the part library…". The read itself still runs until it answers or stalls (*Stalled reads* above). Other start-up failures, such as WebGL, still say "The editor couldn't start" with their reason.
 
+**The far tier** loads after the editor is ready, and the editor works without it: every chunk is drawn in full detail. When its manifest, part table or stud meshes don't answer (no response, a stall, 429 or 5xx), it's asked for again on the same back-off and at once when the browser fires `online`. Any other failure ends it for the visit.
+
 ## Throttled reads
 
 The bucket's `r2.dev` address is rate-limited: Cloudflare documents it as not for production, with a variable limit of "hundreds of requests/second", past which requests are throttled with `429 Too Many Requests`. Those 429s carry no CORS headers, so the page sees each one as a network error. A custom domain (`part_bundle_domain` in `infra/cloudflare`) isn't limited this way. Until the bucket has one, reads ride the throttle out:

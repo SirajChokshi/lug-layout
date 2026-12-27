@@ -1,3 +1,4 @@
+export { assetRemoved, assetUnanswered } from "./asset-failure.ts";
 export { AssetResponseError } from "./asset-response-error.ts";
 export { AssetStalledError } from "./asset-stalled-error.ts";
 export { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
