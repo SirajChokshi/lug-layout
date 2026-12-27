@@ -5,6 +5,7 @@ import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -96,7 +97,7 @@ it(
         bytes: new Uint8Array(await readFile(MY_CRANE_YARD)),
       }),
     ).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const yard = editor.snapshot().modelImport?.item;
     if (!yard) throw new Error("the crane yard didn't import");
 

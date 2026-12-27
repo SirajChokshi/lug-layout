@@ -63,6 +63,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
@@ -767,7 +768,7 @@ it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
     const first = editor.snapshot().world?.id ?? "";
     await edit(editor, backend);
-    await vi.waitFor(() =>
+    await expectWhenNotified(editor, () =>
       expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
     );
     const before = await repository.read(first);
@@ -895,7 +896,7 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("failed"));
 
   const downloaded = await starters.open(downloadFails);
   const afterDownload = starters.view();
