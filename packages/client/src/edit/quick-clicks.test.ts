@@ -256,6 +256,13 @@ const CASES: ReadonlyArray<Case> = [
     ],
   },
   {
+    name: "a track piece laid as my first click, and a brick placed on it",
+    parts: TRACK,
+    held: [],
+    quick: [pick(1), clickAt(640, 640), pick(0), clickAt(640, 640)],
+    layout: ["ldraw:74746 at 32,0,0,0,32,0,0,0 up 0 heading 0", "part 0 at 640,640 up 1 turned 0"],
+  },
+  {
     name: "a table filled with bricks turned after another one was placed",
     parts: { ...PLAIN, table: { minX: 320, minZ: 320, maxX: 480, maxZ: 400 } },
     held: [pick(0)],
