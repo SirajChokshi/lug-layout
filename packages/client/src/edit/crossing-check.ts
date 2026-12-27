@@ -1,5 +1,10 @@
 import type { PartShapeAsset } from "@brr/catalog";
-import { studPointText, type CrossingOwner, type RoadPlacement } from "@brr/domain";
+import {
+  locatedLabel,
+  type CrossingOwner,
+  type PlanCrossing,
+  type RoadPlacement,
+} from "@brr/domain";
 import { isRot90, PLATE_LDU } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU, type LevelCrossingFacts } from "@brr/schema/bundle";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -187,11 +192,16 @@ export class CrossingChecker {
   private generation = 0;
   private running = false;
   private queued: (() => void) | null = null;
+  private describe: (() => ReadonlyArray<PlanCrossing>) | null = null;
 
   constructor(
     private readonly source: CrossingCheckSource,
-    private readonly plans: Pick<IPlanService, "setCrossings">,
+    private readonly plans: Pick<IPlanService, "setCrossings" | "location">,
   ) {}
+
+  relocate(): void {
+    if (this.describe !== null) this.plans.setCrossings(this.describe());
+  }
 
   refresh(hasCrossings: boolean, force = false): void {
     const input = hasCrossings ? this.source.crossingCheckInput() : null;
@@ -199,11 +209,16 @@ export class CrossingChecker {
       this.generation++;
       this.last = null;
       this.queued = null;
+      this.describe = null;
       this.plans.setCrossings([]);
       return;
     }
-    if (!force && this.last !== null && sameInput(this.last, input)) return;
+    if (!force && this.last !== null && sameInput(this.last, input)) {
+      this.relocate();
+      return;
+    }
     this.last = input;
+    this.describe = null;
     const generation = ++this.generation;
     this.plans.setCrossings(null);
     const start = (): void => {
@@ -220,22 +235,30 @@ export class CrossingChecker {
         .then((output) => {
           if (generation !== this.generation) return;
           const results = decodeCrossingCheck(output, input.facts);
-          this.plans.setCrossings(
-            results.map((crossing) => {
-              const at = studPointText(crossing.x, crossing.z);
+          const crossingOwners = results.map((crossing) => owners(crossing.tracks));
+          this.describe = () =>
+            results.map((crossing, index) => {
+              const at = locatedLabel(
+                "Level crossing",
+                this.plans.location(crossing.x, crossing.z),
+              );
               return {
-                owners: owners(crossing.tracks),
+                owners: crossingOwners[index] ?? [],
                 missing: crossing.missing.map((piece) => {
                   if (piece.kind === "noRamp") {
-                    return `Level crossing at ${at}: no crossing ramp fits here. Use straight track across the road so ramps can reach the rail top.`;
+                    return `${at}: no crossing ramp fits here. Use straight track across the road so ramps can reach the rail top.`;
                   }
                   const part = piece.part ?? "";
                   const title = input.parts.find((asset) => asset.id === part)?.title ?? part;
-                  return `Level crossing at ${at}: missing ${part.replace("ldraw:", "")} ${title} at ${studPointText(piece.x, piece.z)}, rising toward ${side(piece)}.`;
+                  const missing = locatedLabel(
+                    `${part.replace("ldraw:", "")} ${title}`,
+                    this.plans.location(piece.x, piece.z),
+                  );
+                  return `${at}: missing ${missing}, rising toward ${side(piece)}.`;
                 }),
               };
-            }),
-          );
+            });
+          this.relocate();
         })
         .catch(() => {
           if (generation === this.generation) this.plans.setCrossings(null);
@@ -254,5 +277,6 @@ export class CrossingChecker {
   dispose(): void {
     this.generation++;
     this.queued = null;
+    this.describe = null;
   }
 }

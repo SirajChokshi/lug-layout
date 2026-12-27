@@ -24683,6 +24683,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ unloaded, queuedPlacement });
     }
     if (!this.mappingRequested && this.plans.plans().length > 0) void this.mapParts();
+    if (
+      this.reportedPlans.regions !== this.plans.plans() ||
+      this.reportedPlans.activePlanId !== this.plans.activePlanId()
+    ) {
+      this.crossingChecker?.relocate();
+    }
     this.reportPlans();
     this.settleOr("plan guides", () => {
       if (this.state.mode === "table" && this.tables?.planChanged()) this.showGuides();

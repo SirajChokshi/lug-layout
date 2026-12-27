@@ -247,7 +247,9 @@ test("a plan over a user's own road and track lists each missing crossing ramp a
   await expect.poll(async () => (await missing()).length).toBe(suggested);
   for (const row of await missing()) {
     expect(row.severity).toBe("error");
-    expect(row.message).toMatch(/missing 4515 Slope Brick 10 6 x 8 at stud/u);
+    expect(row.message).toMatch(
+      /^Level crossing \(.+\): missing 4515 Slope Brick 10 6 x 8 \(.+\), rising toward /u,
+    );
   }
 
   await crossing.getByRole("button", { name: /^Place \d+ ramps?$/u }).click();

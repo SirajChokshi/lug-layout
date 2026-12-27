@@ -29668,9 +29668,9 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
       .toSorted(),
   ).toEqual(
     [
-      "missing 4515 Slope Brick 10 6 x 8 at stud 5, 73, rising toward +x.",
-      "missing 4515 Slope Brick 10 6 x 8 at stud 59, 73, rising toward −x.",
-      "missing 4515 Slope Brick 10 6 x 8 at stud 59, 87, rising toward −x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 1, 5 studs from the left and 9 studs from the back), rising toward +x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 2, 27 studs from the left and 9 studs from the back), rising toward −x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 2, 27 studs from the left and 23 studs from the back), rising toward −x.",
     ].toSorted(),
   );
 
