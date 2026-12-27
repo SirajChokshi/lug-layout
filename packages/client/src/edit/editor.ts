@@ -8819,6 +8819,7 @@ export class Editor implements IEditor, IEditedWorld {
   private syncTrackBridges(): void {
     const drawing = this.trackWorld.drawing();
     const source = drawing?.seatPieces() ?? NO_SEAT_PIECES;
+    this.seatsAwaitingGraph = drawing?.graphSettling ?? false;
     if (source === this.syncedSeatPieces) return;
     const previous = this.syncedSeatPieces;
     const pieces =
@@ -8827,7 +8828,6 @@ export class Editor implements IEditor, IEditedWorld {
         : source;
     const wanted = seatSignatures(pieces);
     this.syncedSeatPieces = source;
-    this.seatsAwaitingGraph = drawing?.graphSettling ?? false;
     let changed = false;
     for (const [signature, box] of this.bridgedPieces) {
       if (wanted.has(signature)) continue;
