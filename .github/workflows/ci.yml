@@ -422,14 +422,40 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
+        id: seats-records
         name: Restore the pinned records the seats and pins phases read, which the run computes and checks against the pin itself on a miss
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') && steps.seats-records.outputs.cache-hit != 'true' }}
+        id: seats-records-artifact
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.seats-records.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/library-connector-records
+      - if: ${{ steps.seats-records-artifact.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          mkdir -p tools/asset-pipeline/dist
+          zstd -dc "$RUNNER_TEMP/library-connector-records/library-connectors.tar.zst" | tar -C tools/asset-pipeline/dist -xf -
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: connector-results
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-connectors-results
+          key: library-connectors-results-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: library-connectors-results-${{ matrix.part }}-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: connector-check
         name: Check this part's phases of library-connectors --check, which the parts together run once each
         run: pnpm --filter @brr/asset-pipeline library-connectors --check --only ${{ matrix.phases }}
+      - if: ${{ steps.connector-check.outputs.connector-cache-updated == 'true' && env.SAVE_CACHES == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-connectors-results
+          key: library-connectors-results-${{ matrix.part }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') }}
         id: records-cache
         uses: actions/cache/restore@v4
