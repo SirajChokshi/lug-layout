@@ -23639,6 +23639,41 @@ it.each<{
   120_000,
 );
 
+it("keeps undo across a reload when choosing another active plan was the last thing done before it", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend, container } = await open();
+  const plans = container.get(PLAN_SERVICE);
+  const hall = {
+    name: "Hall",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  };
+  const first = plans.createPlan(hall);
+  plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await editor.saveWorld();
+  const { undoDepth } = editor.snapshot().history;
+  plans.activatePlan(first);
+  await editor.saveWorld();
+
+  const reloaded = (await open()).editor;
+  await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+    timeout: 10_000,
+  });
+  reloaded.undo(0);
+
+  expect(reloaded.snapshot()).toMatchObject({
+    placements: 0,
+    history: { undoDepth: undoDepth - 1, redoDepth: 1 },
+  });
+}, 120_000);
+
 it("keeps each world's undo and redo with that world across switching worlds and reloading the page, for a model from the builder's own file and laid track", async () => {
   const factory = new IDBFactory();
   const open = () =>
