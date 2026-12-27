@@ -75,6 +75,11 @@ fn along(origin: Vector, axis: Vector, by: f64) -> Vector {
     ]
 }
 
+fn unit(v: Vector) -> Vector {
+    let length = dot(v, v).sqrt();
+    v.map(|k| k / length)
+}
+
 pub fn turned(turn: &Turn, v: Vector) -> Vector {
     [dot(turn[0], v), dot(turn[1], v), dot(turn[2], v)]
 }
@@ -191,11 +196,10 @@ fn joins(held: &SlantedConnector, placed: &SlantedConnector) -> Option<f64> {
     } else {
         (placed, held)
     };
-    let l = dot(male.axis, male.axis).sqrt();
-    let unit = [male.axis[0] / l, male.axis[1] / l, male.axis[2] / l];
+    let line = unit(male.axis);
     let g = sub(female.origin, male.origin);
-    let reach = dot(g, unit);
-    let across = along(g, unit, -reach);
+    let reach = dot(g, line);
+    let across = along(g, line, -reach);
     (across.iter().all(|v| v.abs() <= JOIN_EPSILON_LDU) && opposed_axes(held.axis, placed.axis))
         .then_some(reach)
 }
@@ -528,26 +532,22 @@ pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<
             .push(i);
     }
     for (i, connector) in all.iter().enumerate() {
-        if length_of(connector, shapes) > JOINT_REACH_LDU {
-            for (j, other) in all.iter().enumerate() {
-                if inside_mated(connector, other, shapes) {
-                    closed[i] = true;
-                    closed[j] = true;
-                }
-            }
-            continue;
-        }
-        let [cx, cy, cz] = cell_of(connector.origin, cell);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let Some(near) = cells.get(&[cx + dx, cy + dy, cz + dz]) else {
-                        continue;
-                    };
-                    for &j in near {
-                        if j > i && inside_mated(connector, &all[j], shapes) {
-                            closed[i] = true;
-                            closed[j] = true;
+        let line = unit(connector.axis);
+        let steps = (length_of(connector, shapes) / cell) as i32;
+        for step in -steps..=steps {
+            let beside = along(connector.origin, line, f64::from(step) * cell);
+            let [cx, cy, cz] = cell_of(beside, cell);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        let Some(near) = cells.get(&[cx + dx, cy + dy, cz + dz]) else {
+                            continue;
+                        };
+                        for &j in near {
+                            if (j > i || steps > 0) && inside_mated(connector, &all[j], shapes) {
+                                closed[i] = true;
+                                closed[j] = true;
+                            }
                         }
                     }
                 }
@@ -1114,23 +1114,26 @@ mod tests {
     }
 
     #[test]
-    fn a_tilted_clip_holds_a_long_bar_anywhere_along_it() {
+    fn a_tilted_clip_holds_a_long_bar_anywhere_along_it_also_when_the_bar_is_stretched() {
         let shapes = bar_and_clip();
-        let bar = tilted(MALE, BAR, 1, 0.0);
-        for step in -32..=32 {
-            let at = f64::from(step) * 8.0;
-            let clip = tilted(FEMALE, CLIP, 2, at);
-            let gripped = (0.0..=BAR_LENGTH - CLIP_LENGTH).contains(&at);
-            assert_eq!(
-                (
-                    joints_between(&[clip], &[bar], &shapes).len(),
-                    joints_between(&[bar], &[clip], &shapes).len(),
-                    open_connectors(vec![bar, clip], &shapes).len(),
-                    open_connectors(vec![clip, bar], &shapes).len(),
-                ),
-                if gripped { (1, 1, 0, 0) } else { (0, 0, 2, 2) },
-                "a clip {at} LDU along the bar"
-            );
+        for stretch in [1.0, 8.0] {
+            let mut bar = tilted(MALE, BAR, 1, 0.0);
+            bar.axis = bar.axis.map(|v| v * stretch);
+            for step in -32..=32 {
+                let at = f64::from(step) * 8.0;
+                let clip = tilted(FEMALE, CLIP, 2, at);
+                let gripped = (0.0..=BAR_LENGTH - CLIP_LENGTH).contains(&at);
+                assert_eq!(
+                    (
+                        joints_between(&[clip], &[bar], &shapes).len(),
+                        joints_between(&[bar], &[clip], &shapes).len(),
+                        open_connectors(vec![bar, clip], &shapes).len(),
+                        open_connectors(vec![clip, bar], &shapes).len(),
+                    ),
+                    if gripped { (1, 1, 0, 0) } else { (0, 0, 2, 2) },
+                    "a clip {at} LDU along a bar stretched {stretch} times"
+                );
+            }
         }
     }
 
