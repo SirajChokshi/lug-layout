@@ -4,6 +4,10 @@ use rustc_hash::FxHashMap;
 
 use crate::live_keys::entry_reusing_dead;
 
+mod tile_cells;
+
+use tile_cells::{NamedCells, TileCells};
+
 const TILE_SHIFT: i32 = 6;
 const TILE: i32 = 1 << TILE_SHIFT;
 const TILE_MASK: i32 = TILE - 1;
@@ -35,7 +39,7 @@ pub enum PlaneError {
 enum TileOwners {
     Empty,
     Sole(i32),
-    Mixed(Box<[i32]>),
+    Mixed(TileCells),
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +62,7 @@ pub struct StudPlane {
     fill: Vec<u32>,
     empty_tiles: usize,
     owners: Vec<TileOwners>,
-    spare_cells: Vec<Box<[i32]>>,
+    spare_cells: Vec<NamedCells>,
     stacks: FxHashMap<u32, Vec<i32>>,
     reach: Option<Reach>,
 }
@@ -161,7 +165,7 @@ impl StudPlane {
         match &self.owners[slot as usize] {
             TileOwners::Empty => CellOwner::Nobody,
             TileOwners::Sole(owner) => CellOwner::Sole(*owner),
-            TileOwners::Mixed(cells) => match cells[local] {
+            TileOwners::Mixed(cells) => match cells.at(local) {
                 NO_OWNER => CellOwner::Nobody,
                 STACKED => CellOwner::Stacked,
                 owner => CellOwner::Sole(owner),
@@ -290,7 +294,7 @@ impl StudPlane {
         }
         if stacked > 0 {
             let below = match &self.owners[s] {
-                TileOwners::Mixed(cells) => cells[local],
+                TileOwners::Mixed(cells) => cells.at(local),
                 TileOwners::Sole(sole) => *sole,
                 TileOwners::Empty => return,
             };
@@ -305,18 +309,10 @@ impl StudPlane {
                 return;
             }
             let first = s * TILE_ROWS;
-            let mut cells = self
-                .spare_cells
-                .pop()
-                .unwrap_or_else(|| vec![NO_OWNER; TILE_CELLS].into_boxed_slice());
-            for (row, &bits) in cells
-                .as_chunks_mut::<TILE_ROWS>()
-                .0
-                .iter_mut()
-                .zip(&self.rows[first..first + TILE_ROWS])
-            {
-                for (x, cell) in row.iter_mut().enumerate() {
-                    *cell = if (bits >> x) & 1 != 0 { sole } else { NO_OWNER };
+            let mut cells = TileCells::reusing(self.spare_cells.pop());
+            for (row, &bits) in self.rows[first..first + TILE_ROWS].iter().enumerate() {
+                for x in (0..TILE_ROWS).filter(|x| (bits >> x) & 1 != 0) {
+                    cells.put(row * TILE_ROWS + x, sole);
                 }
             }
             self.owners[s] = TileOwners::Mixed(cells);
@@ -325,9 +321,9 @@ impl StudPlane {
             return;
         };
         if stacked == 0 {
-            cells[local] = owner;
-        } else if cells[local] != owner {
-            cells[local] = STACKED;
+            cells.put(local, owner);
+        } else if cells.at(local) != owner {
+            cells.put(local, STACKED);
         }
     }
 
@@ -344,7 +340,7 @@ impl StudPlane {
             TileOwners::Sole(sole) if *sole != owner => {
                 return Err(PlaneError::NotInTile { owner });
             }
-            TileOwners::Mixed(cells) if cells[local] != STACKED && cells[local] != owner => {
+            TileOwners::Mixed(cells) if ![STACKED, owner].contains(&cells.at(local)) => {
                 return Err(PlaneError::NotInCell { owner });
             }
             _ => {}
@@ -355,7 +351,7 @@ impl StudPlane {
             pop_stacked(&mut self.stacks, stack_key(slot, local), owner)?
         };
         if let TileOwners::Mixed(cells) = &mut self.owners[s] {
-            cells[local] = left;
+            cells.put(local, left);
         }
         self.fill[s] -= 1;
         if self.fill[s] == 0 {
@@ -369,7 +365,7 @@ impl StudPlane {
         if let TileOwners::Mixed(cells) =
             std::mem::replace(&mut self.owners[tile], TileOwners::Empty)
         {
-            self.spare_cells.push(cells);
+            self.spare_cells.extend(cells.spare());
         }
     }
 
