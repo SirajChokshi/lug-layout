@@ -3263,6 +3263,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const record = this.chunks.get(key);
     if (record) this.releaseHolds(record);
     this.removeChunk(key);
+    if (this.chunks.size === 0) this.studBatches?.clear();
     this.disposeRetiredRowsWhenHeadless();
     this.plan.setPartPage(key, null);
   }

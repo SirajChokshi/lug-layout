@@ -64,7 +64,6 @@ new StudBatches(scene, camera, () => combined, new DrawnParts(camera, scene, () 
 const saved = items.map((item) => ({ ...item }));
 
 function restore(count: number): void {
-  opaque.length = 0;
   for (let i = 0; i < count; i++) {
     const item = items[i];
     const original = saved[i];
@@ -73,9 +72,10 @@ function restore(count: number): void {
       item.object = original.object;
       item.geometry = original.geometry;
       item.material = original.material;
-      opaque.push(item);
+      opaque[i] = item;
     }
   }
+  opaque.length = count;
 }
 
 function cached(): void {

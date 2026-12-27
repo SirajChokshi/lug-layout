@@ -63,7 +63,13 @@ function translatedOnly(object: Object3D): boolean {
 
 export class StudBatch {
   alive = true;
-  readonly current: StudMesh[] = [];
+  readonly current: Array<StudMesh | undefined> = [];
+  currentCount = 0;
+
+  resetCurrent(): void {
+    for (let i = 0; i < this.currentCount; i++) this.current[i] = undefined;
+    this.currentCount = 0;
+  }
   private cached: StudMesh[] = [];
   private geometries: BufferGeometry[] = [];
   private translations: InstancedBufferAttribute[] = [];
@@ -102,8 +108,7 @@ export class StudBatch {
   }
 
   update(): StudMesh | null {
-    const current = this.current;
-    if (current.length < 2) return null;
+    if (this.currentCount < 2) return null;
     if (this.valid && this.matches()) return this.mesh;
     this.rebuild();
     return this.mesh;
@@ -111,8 +116,8 @@ export class StudBatch {
 
   private matches(): boolean {
     const current = this.current;
-    if (current.length !== this.cached.length) return false;
-    for (let i = 0; i < current.length; i++) {
+    if (this.currentCount !== this.cached.length) return false;
+    for (let i = 0; i < this.currentCount; i++) {
       const mesh = current[i];
       if (!mesh || mesh.batch !== this) return false;
       const s = mesh.batchSlot;
@@ -143,7 +148,7 @@ export class StudBatch {
     const first = current[0];
     if (!first) return;
     let count = 0;
-    for (let i = 0; i < current.length; i++) count += current[i]?.geometry.instanceCount ?? 0;
+    for (let i = 0; i < this.currentCount; i++) count += current[i]?.geometry.instanceCount ?? 0;
 
     if (!this.mesh || this.mesh.capacity < count) {
       this.releaseMesh();
@@ -180,7 +185,7 @@ export class StudBatch {
         old.batchSlot = -1;
       }
     }
-    const n = current.length;
+    const n = this.currentCount;
     if (this.counts.length < n) {
       const size = Math.max(n, this.counts.length * 2);
       this.versions = new Float64Array(size * 2);
@@ -261,7 +266,7 @@ export class StudBatch {
     this.geometries.length = 0;
     this.translations.length = 0;
     this.bases.length = 0;
-    this.current.length = 0;
+    this.resetCurrent();
     this.releaseMesh();
     this.valid = false;
   }
@@ -351,7 +356,7 @@ export class StudBatches {
       if (item && this.eligible(item)) {
         batch = this.batchFor(item, item.object);
         if (batch) {
-          batch.current.push(item.object);
+          batch.current[batch.currentCount++] = item.object;
           batch.lastUsed = pass;
         }
       }
@@ -360,7 +365,7 @@ export class StudBatches {
 
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i];
-      if (batch && batch.current.length > 1) batch.update();
+      if (batch && batch.currentCount > 1) batch.update();
     }
 
     let kept = 0;
@@ -368,7 +373,7 @@ export class StudBatches {
       const item = list[i];
       if (!item) continue;
       const batch = assigned[i];
-      if (batch && batch.current.length > 1 && batch.mesh) {
+      if (batch && batch.currentCount > 1 && batch.mesh) {
         if (batch.current[0] !== item.object) continue;
         const mesh = batch.mesh;
         item.id = mesh.id;
@@ -384,11 +389,13 @@ export class StudBatches {
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i];
       if (!batch) continue;
-      batch.current.length = 0;
+      batch.resetCurrent();
       if (pass - batch.lastUsed > UNUSED_PASSES) batch.dispose();
       else batches[active++] = batch;
     }
     batches.length = active;
-    assigned.length = 0;
+    for (let i = 0; i < assigned.length; i++) {
+      if (assigned[i] !== undefined) assigned[i] = undefined;
+    }
   }
 }
