@@ -810,6 +810,21 @@ fn a_lifted_brick_snaps_back_to_where_a_search_saw_it_standing() {
     assert_eq!(joint_near(&mut scene, &mut walker, beside, 1), None);
 }
 
+#[test]
+fn a_search_follows_track_joints_that_come_and_go() {
+    let mut scene = standing(brick(1), &[]);
+    let mut walker = Walker::default();
+    for joint in [None, Some(along_x(STUD_LDU, 0)), None] {
+        walker.plugin.clear();
+        if let Some(pose) = joint {
+            walker.plugin.propose(false, pose);
+            walker.plugin.at(pose, 1, []);
+        }
+        let near = joint_near(&mut scene, &mut walker, along_x(0, 0), 1);
+        assert_eq!(near, joint);
+    }
+}
+
 struct JoinsGroups;
 
 impl Described for JoinsGroups {

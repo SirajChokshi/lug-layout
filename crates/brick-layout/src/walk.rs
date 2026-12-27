@@ -1090,7 +1090,8 @@ impl Walker {
                 self.count_level(worlds, &flight.aim, pose.turn, pose.y_plates)?;
             }
             let dense = self.memo.dense[slot];
-            let proposed = self.memo.proposed[slot];
+            let plugged = self.plugin.votes_at(pose);
+            let proposed = self.memo.proposed[slot] || plugged > 0;
             let rest_level = self.rest_level_at(&window, pose);
             if dense == 0 && !proposed && !rest_level {
                 continue;
@@ -1105,7 +1106,8 @@ impl Walker {
             if self.memo.verdict[slot] == BLOCKED {
                 continue;
             }
-            let votes = dense as u32 + self.proposal_at(worlds, &flight.aim, pose, slot)?;
+            let votes =
+                dense as u32 + plugged + self.proposal_at(worlds, &flight.aim, pose, slot)?;
             if votes == 0 && !rest_level {
                 continue;
             }
@@ -1240,8 +1242,7 @@ impl Walker {
         if self.memo.proposal[slot] == UNKNOWN {
             let votes = worlds
                 .solver
-                .votes(aim.solver_part, pose, Votes::Proposed)?
-                + self.plugin.votes_at(pose);
+                .votes(aim.solver_part, pose, Votes::Proposed)?;
             self.memo.proposal[slot] = votes as i32;
         }
         Ok(self.memo.proposal[slot] as u32)
