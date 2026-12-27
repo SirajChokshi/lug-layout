@@ -153,6 +153,7 @@ interface Manifest {
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
     readonly flexibleDonors?: { readonly file: string; readonly sha256: string };
     readonly cavityProbe: string;
+    readonly axleProbe?: string;
   };
   readonly tablePlane: { readonly depthBelowTopLdu: number };
   readonly models: ReadonlyArray<{
