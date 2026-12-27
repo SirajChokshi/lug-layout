@@ -311,6 +311,13 @@ impl Scene<'_> {
             }
             _ if random.below(3) == 0 => {
                 self.world.network_clear();
+                if random.below(3) == 0 {
+                    for plate in self.plates.drain(..) {
+                        assert!(self.world.unplace(plate.id));
+                        self.houses.retain(|house| house.id != plate.id);
+                        self.gone.push(plate.id);
+                    }
+                }
                 for plate in &self.plates {
                     self.world
                         .network_add(plate.id, &plate.kind.surface, &pose_of(plate))
