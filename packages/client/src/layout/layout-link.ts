@@ -198,6 +198,7 @@ export class LayoutPending extends Error {
 export const LAYOUT_PENDING = new LayoutPending();
 
 const EDITOR_TICKETS = 256;
+const ANY_WORLD = "any|";
 
 function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
   return {
@@ -1610,8 +1611,15 @@ export class LayoutLink {
     return `${this.editorEpoch}:${this.worldA}:${this.worldB}|${key}`;
   }
 
-  private editorQuery(query: string, call: (ticket: number) => EngineCall): EditorAnswer {
-    const key = this.editorKey(query);
+  private buildQuery(query: string, call: (ticket: number) => EngineCall): EditorAnswer {
+    return this.editorQuery(query, call, `${ANY_WORLD}${query}`);
+  }
+
+  private editorQuery(
+    query: string,
+    call: (ticket: number) => EngineCall,
+    key = this.editorKey(query),
+  ): EditorAnswer {
     const known = this.editorTickets.get(key);
     if (known !== undefined) {
       this.editorUsed.set(known, ++this.uses);
@@ -1636,7 +1644,7 @@ export class LayoutLink {
     for (const [key, ticket] of this.editorTickets) {
       if (this.editorTickets.size < EDITOR_TICKETS) break;
       if (
-        !key.startsWith(current) ||
+        !(key.startsWith(current) || key.startsWith(ANY_WORLD)) ||
         (this.editorAnswers.get(ticket) &&
           (this.editorUsed.get(ticket) ?? 0) <= this.previousBatchStart)
       ) {
@@ -2010,7 +2018,7 @@ export class LayoutLink {
     if (known) return known;
     const id = this.bodyBuildIds.get(facts) ?? this.nextId++;
     this.bodyBuildIds.set(facts, id);
-    const answer = this.editorQuery(`bodyBuild:${id}`, (ticket) => ({
+    const answer = this.buildQuery(`bodyBuild:${id}`, (ticket) => ({
       op: "bodyBuild",
       ticket,
       facts,
@@ -2021,7 +2029,7 @@ export class LayoutLink {
   }
 
   modelBuild(staged: StagedModelTable): Uint32Array {
-    const answer = this.editorQuery(`modelBuild:${stagedKey(staged)}`, (ticket) => ({
+    const answer = this.buildQuery(`modelBuild:${stagedKey(staged)}`, (ticket) => ({
       op: "modelBuild",
       ticket,
       staged,

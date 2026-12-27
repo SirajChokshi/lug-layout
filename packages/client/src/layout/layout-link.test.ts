@@ -526,3 +526,69 @@ it("keeps every pending and recent editor answer when one operation asks more qu
   expect(readAll()).toEqual(owners.map((owner) => owner * 3 + 1));
   expect(state.asked).toBe(owners.length);
 });
+
+it("reads each of 700 model builds without asking again when the world changes before their answers are read", async () => {
+  const asked: number[] = [];
+  const worker = (): RpcPort => {
+    const [main, other] = messageChannelPorts({ count: 0 });
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      other,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    host.listen((request) => {
+      if (request.kind === "start") {
+        host.post({
+          kind: "ready",
+          protocol: LAYOUT_PROTOCOL,
+          plugins: [],
+          kinds: {},
+          lattices: {},
+        });
+      } else if (request.kind === "engine" && request.call.op === "modelBuild") {
+        const { staged, ticket } = request.call;
+        asked.push(staged.words[0] ?? -1);
+        host.post({ kind: "editor", ticket, answer: { op: "modelBuild", out: staged.words } });
+      }
+    });
+    return main;
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const numbers = Array.from({ length: 700 }, (_, number) => number);
+  const read = () =>
+    numbers.map((number) => {
+      try {
+        const out = link.modelBuild({
+          words: Uint32Array.of(number),
+          floats: new Float64Array(0),
+          shapes: { shapes: 0, sections: 0, groupUnits: 0 },
+          parts: 0,
+          faces: 0,
+          instances: 0,
+          submodels: 0,
+        });
+        return out[0];
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        return "waits";
+      }
+    });
+
+  expect(new Set(read())).toEqual(new Set(["waits"]));
+  link.changeWorld(Float64Array.of(1), 1);
+  await link.idle();
+  expect(read()).toEqual(numbers);
+  link.changeWorld(Float64Array.of(2), 1);
+  expect(read()).toEqual(numbers);
+  expect(asked).toEqual(numbers);
+});

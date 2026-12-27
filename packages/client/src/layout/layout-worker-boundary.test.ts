@@ -1,4 +1,4 @@
-import { type LayoutRequest } from "@brr/domain";
+import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
@@ -679,3 +679,54 @@ it("settles where a held module lands beside a placed copy, and the pins its cli
     ],
   });
 }, 240_000);
+function builtAndLaid(requests: ReadonlyArray<LayoutRequest>): string[] {
+  const steps: string[] = [];
+  for (const request of requests) {
+    if (request.kind === "engine" && request.call.op === "modelBuild") steps.push("build");
+    if (request.kind !== "batch") continue;
+    const words = request.words;
+    for (let at = 0; at < request.count;) {
+      const asking = words[at] === LAYOUT_BATCH.ask;
+      const head = asking ? 4 : 3;
+      if (!asking && words[at + 1] === LAYOUT_EDIT.insertFixed) steps.push("lay");
+      at += head + (words[at + head - 1] ?? 0);
+    }
+  }
+  return steps;
+}
+
+it("lays a whole run of track in the layout worker after one round of questions, and every answer brings only its own words", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  await settle(wires);
+  const worker = wires[0];
+  if (!worker) throw new Error("no layout worker started");
+  worker.sent.length = 0;
+  worker.received.length = 0;
+  backend.aim(-800, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, 0);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  const pieces = editor["trackWorld"].pieceCount;
+  const steps = builtAndLaid(worker.sent);
+  const answers = worker.received.filter((reply) => reply.kind === "answer");
+
+  expect(pieces).toBeGreaterThan(4);
+  expect(steps).toEqual([
+    ...Array.from({ length: pieces }, () => "build"),
+    ...Array.from({ length: pieces }, () => "lay"),
+  ]);
+  expect(answers.length).toBeGreaterThan(0);
+  expect(
+    answers.filter(
+      ({ args, argCount, answer, answerCount }) =>
+        args.length !== argCount || answer.length !== answerCount,
+    ),
+  ).toEqual([]);
+}, 120_000);
