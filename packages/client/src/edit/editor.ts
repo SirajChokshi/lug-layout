@@ -44,6 +44,7 @@ import {
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  floorRects,
   SLOT_LIVE,
   type ChunkView,
   ownerAt,
@@ -907,7 +908,6 @@ import type {
   ModelFileInput,
   ModelFileOutcome,
   ModelImportNotice,
-  PlanAnnotations,
   PlanContents,
   PlanOpening,
   ReportedWorldExport,
@@ -4717,9 +4717,7 @@ function studText(ldu: number): number {
   return ldu / STUD_LDU;
 }
 
-function trackRecordSpot({
-  position,
-}: Pick<TrackRecordV2, "position">): Pick<UnloadedPlace, "x" | "z"> {
+function trackRecordSpot({ position }: TrackRecordV2): Pick<UnloadedPlace, "x" | "z"> {
   const studs = zeta16FloorStuds(decodeTrackPosition(position));
   return { x: Number(studs.x) * STUD_LDU, z: Number(studs.z) * STUD_LDU };
 }
@@ -27578,6 +27576,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { ok: false, issues: [...issuesOf(imported), ...issuesOf(trainImports)] };
     }
     const records = this.memberRecords(models, pieces);
+    const missing = this.missingFrom(planId);
     return {
       ok: true,
       value: {
@@ -27587,26 +27586,57 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
-        missing: this.missingFrom(planId),
+        missing,
         labelsLeft: this.labelsAmong(models, pieces),
-        annotationsLeft: this.annotationsLeftBy(planId),
+        annotationsLeft: {
+          notes: this.notesLeftBy(planId),
+          stations: this.stationsOn(
+            [...records.placements, ...(missing?.placements ?? [])],
+            [...records.track, ...(missing?.track ?? [])],
+          ),
+        },
       },
     };
   }
 
-  private annotationsLeftBy(planId: string): PlanAnnotations {
-    const rooms = this.plans
+  private notesLeftBy(planId: string): NoteRecordV2["kind"][] {
+    const plans = this.plans
       .plans()
-      .map(({ id }) => ({ id, room: this.plans.regionView(id).room }));
-    const notes = this.sheetNotes(this.annotations.records()).filter((note) => {
-      const under = rooms.filter(({ room }) => noteLiesOver(note, room));
-      return under.length === 0 || under.some(({ id }) => id === planId);
-    });
-    const stations = this.stationList.filter(({ piece }) => {
-      const { x, z } = piece.on === "track" ? trackRecordSpot(piece) : piece;
-      return this.scopeHolds({ kind: "plan", planId }, x, z);
-    });
-    return { notes: notes.map(({ kind }) => kind), stations: stations.length };
+      .map((region) => ({ id: region.id, floors: floorRects(region) }));
+    return this.sheetNotes(this.annotations.records())
+      .filter((note) => {
+        const under = plans.filter(({ floors }) =>
+          floors.some((floor) => noteLiesOver(note, floor)),
+        );
+        return under.length === 0 || under.some(({ id }) => id === planId);
+      })
+      .map(({ kind }) => kind);
+  }
+
+  private stationsOn(
+    placements: ReadonlyArray<
+      Pick<PlacementRecordV2, "ref" | "color" | "x" | "z" | "yPlates" | "rot">
+    >,
+    track: ReadonlyArray<Pick<TrackRecordV2, "ref" | "heading" | "position" | "yPlates">>,
+  ): number {
+    const refs = this.catalog.refs();
+    const kept = new Set([
+      ...placements.map(({ ref, color, x, z, yPlates, rot }) =>
+        JSON.stringify([ref, color, x, z, yPlates, rot]),
+      ),
+      ...track.map(({ ref, heading, position, yPlates }) =>
+        JSON.stringify([ref, heading, position, yPlates]),
+      ),
+    ]);
+    return this.stationList.filter(({ piece }) => {
+      if (piece.on === "track") {
+        return kept.has(JSON.stringify([piece.ref, piece.heading, piece.position, piece.yPlates]));
+      }
+      const target = this.catalog.resolveRef(piece.ref, piece.color);
+      const ref = target === null ? piece.ref : refs[target.refId];
+      const color = target === null ? piece.color : target.colorId;
+      return kept.has(JSON.stringify([ref, color, piece.x, piece.z, piece.yPlates, piece.rot]));
+    }).length;
   }
 
   private missingFrom(planId: string): PlanMissingPieces | null {

@@ -4965,6 +4965,7 @@ export class WorldSession implements IWorldSession {
       ...venueBuildersNamed(plan),
       ...labelsNamed(labelsLeft),
       ...annotationsNamed(annotationsLeft),
+      ...(this.underlay() === null ? [] : ["the floor plan underlay"]),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),

@@ -145,6 +145,7 @@ import {
   zeta16ToStuds,
   ZETA16_ZERO,
   type Pose16,
+  zeta16FloorStuds,
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -192,6 +193,7 @@ import {
   type WorldIndexEntry,
   type WorldManifestV2,
   WorldShardV2,
+  decodeTrackPosition,
 } from "@brr/schema/world";
 import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
@@ -310,6 +312,7 @@ import {
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  UNDERLAY_SERVICE,
   LAYOUT_DRIVE,
   LAYOUT_WORKER,
   MODEL_TABLES,
@@ -61268,6 +61271,136 @@ describe("names and owners", () => {
     expect(pieces).toBeGreaterThan(1);
     expect(await savedPlanSaid({ editor, container }, planId)).toEqual(
       planLeavesOut(`the builders of ${pieces} track pieces, 1 layer and 1 station`),
+    );
+  }, 240_000);
+
+  it("says a saved plan file leaves out each station marked on a track piece or a model it keeps across the room's wall, and none marked on a piece it leaves behind", async () => {
+    const { editor, backend, container } = await placedCottages();
+    await placer(editor, backend)(BASEPLATE, 1440, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-104 * STUD, 40 * STUD], [-24 * STUD, 40 * STUD]);
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const laid = editor.dump().laidTrack;
+    const straightFrom = (stud: number): StationRecordV1["piece"] => {
+      const piece = laid.find(
+        ({ position }) => Number(zeta16FloorStuds(decodeTrackPosition(position)).x) === stud,
+      );
+      if (!piece) throw new Error(`no track starts at stud ${stud}`);
+      const { ref, heading, position, yPlates } = piece;
+      return { on: "track", ref, heading, position, yPlates };
+    };
+    const baseplate: StationRecordV1["piece"] = {
+      on: "model",
+      ref: "ldraw:3811",
+      color: 2,
+      x: 1440,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+      piece: 0,
+    };
+    const saidWith = async (...pieces: ReadonlyArray<StationRecordV1["piece"]>) => {
+      const stations = pieces.map((piece, id) => ({
+        id,
+        piece,
+        route: 0,
+        direction: "forward" as const,
+        offsetSixteenths: 0,
+        stopSide: "both" as const,
+        dwellTicks: 60,
+      }));
+      expect(editor.setStations(stations)).toBe(true);
+      return savedPlanSaid({ editor, container }, planId);
+    };
+
+    expect({
+      acrossTheWall: await saidWith(straightFrom(-72)),
+      modelAcrossTheWall: await saidWith(baseplate),
+      outside: await saidWith(straightFrom(-104)),
+      all: await saidWith(straightFrom(-104), straightFrom(-72), straightFrom(-40), baseplate),
+    }).toEqual({
+      acrossTheWall: planLeavesOut("1 station"),
+      modelAcrossTheWall: planLeavesOut("1 station"),
+      outside: { status: "applied", detail: null },
+      all: planLeavesOut("3 stations"),
+    });
+  }, 240_000);
+
+  it("judges which notes a saved plan file leaves out by the floor of an L-shaped room, not by the box around it", async () => {
+    const { editor, container } = await startEditor();
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const hall = (name: string, sizeMm: number, chunk: number) =>
+      plans.createPlan({
+        name,
+        roomWidthMm: sizeMm,
+        roomDepthMm: sizeMm,
+        originChunkX: chunk,
+        originChunkZ: chunk,
+      });
+    const corner = hall("L hall", 8192, 4);
+    plans.addVenueItem(corner, "rooms", {
+      name: "Main",
+      rect: { x: 0, z: 0, width: 8192, depth: 3072 },
+    });
+    plans.addVenueItem(corner, "rooms", {
+      name: "Side",
+      rect: { x: 0, z: 3072, width: 3072, depth: 5120 },
+    });
+    const notch = hall("Notch hall", 1024, 20);
+    const far = hall("Far hall", 1024, 80);
+    const label = (text: string, x: number, z: number) => {
+      const added = annotations.add({
+        kind: "text",
+        layer: 1,
+        text,
+        x,
+        z,
+        rot: 0,
+        heightStuds: 3,
+        color: "#202020",
+      });
+      if (!added.ok) throw new Error(`the label ${text} wasn't added`);
+      return added.value;
+    };
+    const said = async () => ({
+      corner: (await savedPlanSaid({ editor, container }, corner)).detail,
+      notch: (await savedPlanSaid({ editor, container }, notch)).detail,
+      far: (await savedPlanSaid({ editor, container }, far)).detail,
+    });
+    const box = plans.regionView(notch).room;
+    const oneLabel = planLeavesOut("1 label").detail;
+
+    const bar = label("Bar", (box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2);
+    const inTheOtherHall = await said();
+    annotations.remove(bar);
+    label("Car park", box.maxX + 640, box.maxZ + 640);
+    const onNoFloor = await said();
+
+    expect({ inTheOtherHall, onNoFloor }).toEqual({
+      inTheOtherHall: { corner: null, notch: oneLabel, far: null },
+      onNoFloor: { corner: oneLabel, notch: oneLabel, far: oneLabel },
+    });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the world's floor plan underlay", async () => {
+    const { editor, container } = await placedCottages();
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const image = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3);
+    const issues = await container
+      .get(UNDERLAY_SERVICE)
+      .edit(
+        { from: [100, 50], to: [600, 50], distanceMm: 4000, x: 0, z: 0 },
+        { name: "hall.png", bytes: image },
+      );
+
+    expect(issues).toEqual([]);
+    expect(await savedPlanSaid({ editor, container }, planId)).toEqual(
+      planLeavesOut("the floor plan underlay"),
     );
   }, 240_000);
 
