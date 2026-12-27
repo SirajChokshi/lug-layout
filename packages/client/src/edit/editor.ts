@@ -6814,7 +6814,12 @@ export class Editor implements IEditor, IEditedWorld {
       },
     });
     frames.setFrameWork(this.frameWork);
-    frames.holdRender(() => this.query.unanswered && !this.ghostMoved, this.holdingDropRender);
+    frames.holdRender(
+      () =>
+        (this.query.unanswered && !this.ghostMoved) ||
+        (this.gesture?.kind === "move" && this.gesture.placement === null),
+      this.holdingDropRender,
+    );
     frames.setBeforeRender(this.flushLayoutEdits);
     layoutLink.onAnswers(this.layoutAnswered);
     layoutLink.onFailure(this.layoutFailed);
