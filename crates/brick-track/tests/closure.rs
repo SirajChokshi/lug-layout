@@ -479,7 +479,7 @@ impl Scene {
 }
 
 #[test]
-fn a_closure_past_the_table_of_last_pieces_still_lays_the_fewest() {
+fn a_closure_of_more_than_seven_pieces_still_lays_the_fewest() {
     let kit = kit(GENTLE);
     let mut far = 0;
     for seed in 0..FAR_SCENES {
