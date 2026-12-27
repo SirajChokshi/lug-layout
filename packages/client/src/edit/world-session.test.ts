@@ -1198,7 +1198,7 @@ describe("unsaved edits after a failed save", () => {
     const { session } = await sessionOnIndexedDb();
     for (let i = 0; i < 3; i++) await session.saveVersion("");
     const first = session.versions.find((saved) => saved.name === "Version 1");
-    await session.removeVersion(first?.version ?? 0);
+    await session.removeVersion(session.view().world?.id ?? "", first?.version ?? 0);
     const offered = unusedVersionName(session.versions);
     await session.saveVersion("");
 
@@ -5520,6 +5520,31 @@ describe("saved versions", () => {
     expect(await session.openWorld(id)).toBe(true);
     expect(await session.openVersion(1)).toBe(true);
     expect(session.view().world?.name).toBe("World 1, Before the show (2)");
+  });
+
+  it("stay when another world opens between asking to delete one of them and deleting it", async () => {
+    const { session, edited, repository, id, versionNames } = await versionedWorld();
+    await session.newWorld("Other");
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveVersion("Other's only copy")).toBe(true);
+    const other = session.view().world?.id ?? "";
+    expect(await session.openWorld(id)).toBe(true);
+
+    const opening = session.openWorld(other);
+    const removed = await session.removeVersion(id, 1);
+    await opening;
+
+    expect({
+      removed,
+      said: session.view().fileError,
+      kept: await versionNames(),
+      others: (await repository.versions(other)).map(({ name }) => name),
+    }).toEqual({
+      removed: false,
+      said: "deleting the version failed: another world opened meanwhile, so it was kept",
+      kept: ["Before the show"],
+      others: ["Other's only copy"],
+    });
   });
 
   it("keep the stations they were saved with when opened as a new world or used to bring a lost world back", async () => {

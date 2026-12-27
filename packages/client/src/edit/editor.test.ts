@@ -51717,7 +51717,10 @@ it("keeps a comparison shown in a read-only tab when the holding tab saves, and 
   expect(reader.editor.comparison).toEqual({ ...before, added: 1 });
 
   await holder.editor.saveVersion("Two straights");
-  await holder.editor.removeVersion(holder.editor.versions[0]?.version ?? 0);
+  await holder.editor.removeVersion(
+    holder.editor.snapshot().world?.id ?? "",
+    holder.editor.versions[0]?.version ?? 0,
+  );
   layStraight(6_400);
   await saved();
   await vi.waitFor(() => expect(reader.editor.dump().laidTrack).toHaveLength(3));
