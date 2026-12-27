@@ -192,6 +192,7 @@ function factsOfIssues(issues: ReadonlyArray<PlanIssue>): HeldPlanFacts {
       0,
       ...offTable.filter((issue) => !issue.entirelyOffTables).map((i) => i.overhangShownMm),
     ),
+    trackOverhang: issues.some((issue) => issue.rule === "trackOffTable"),
     seam: issues.some((issue) => issue.rule === "seam"),
     reach: issues.some((issue) => issue.rule === "reach"),
   };
@@ -219,6 +220,7 @@ it("says what the plan's own issues say about a held box standing on its whole f
       obstacle: false,
       offTables: false,
       overhangShownMm: 0,
+      trackOverhang: false,
       seam: false,
       reach: false,
     };

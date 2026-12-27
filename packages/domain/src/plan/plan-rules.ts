@@ -51,7 +51,6 @@ import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.t
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
-  carriedTrackCrossesSeam,
   curveOutlineCrossesSeam,
   outlineMeetsObstacle,
   outlineOutOfReach,
@@ -59,6 +58,8 @@ import {
   outlinesSeamFindings,
   outlineCrossesWalls,
   rectsOutOfReach,
+  recordHeldTrack,
+  type HeldTrackFacts,
 } from "../kernel-track-plan.ts";
 import {
   PLAN_MEETS_TABLE,
@@ -1012,12 +1013,9 @@ function outOfReachText(region: PlanRegion, inTheWay: ReadonlyArray<StandingObst
     : `${inTheWay.length} obstacles are in the way`;
 }
 
-export interface HeldPlanFacts {
+export interface HeldPlanFacts extends HeldTrackFacts {
   planEdge: boolean;
   obstacle: boolean;
-  offTables: boolean;
-  overhangShownMm: number;
-  seam: boolean;
   reach: boolean;
 }
 
@@ -1144,8 +1142,9 @@ export function heldPlanFacts(
     if (fitBox !== null && !heldOffTable(ctx.coverage, fitBox, 0, scratch, out)) return false;
   }
   if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
-  if (trackAtOrigin !== null && !out.seam) {
-    out.seam = carriedTrackCrossesSeam(trackAtOrigin, ctx.coverage, ctx.seams, anchorX, anchorZ);
+  if (trackAtOrigin !== null) {
+    const hasBody = footingCount > 0 || bodyBox !== null;
+    recordHeldTrack(trackAtOrigin, ctx, anchorX, anchorZ, hasBody, arm === FIT_MEASURED, out);
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
