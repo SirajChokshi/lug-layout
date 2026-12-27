@@ -577,17 +577,7 @@ pub extern "C" fn brr_layout_volumes_standing(
     word_count: usize,
 ) -> i32 {
     let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| {
-        #[cfg(feature = "track")]
-        {
-            state.standing_on_table(handle, held, table_ldu, word_count)
-        }
-        #[cfg(not(feature = "track"))]
-        {
-            let _ = (handle, held, table_ldu, word_count);
-            REFUSED
-        }
-    })
+    STATE.with_borrow_mut(|state| state.standing_on_table(handle, held, table_ldu, word_count))
 }
 
 #[allow(unsafe_code)]
