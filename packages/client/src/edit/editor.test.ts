@@ -33086,6 +33086,52 @@ it.each([
   120_000,
 );
 
+it("lays each of four straights where I clicked it down when the layout worker answers the first click only after the last, running each click once", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, holdAnswers, giveAnswers } = started;
+  const click = editor.click.bind(editor);
+  let clicks = 0;
+  vi.spyOn(editor, "click").mockImplementation((...at) => {
+    if (++clicks > 20) throw new Error("four clicks ran more than 20 times");
+    click(...at);
+  });
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  await workerAnswers(started);
+  holdAnswers();
+  backend.aim(0, 0);
+  const spots = [0, 960, 1920, 2880];
+  const waited = spots.map((x) => {
+    const [ndcX, ndcY] = ndcOf([x, 0]);
+    editor.pointerMove(ndcX, ndcY);
+    const press = editor.deferPointerGesture(ndcX, ndcY);
+    if (press === null) editor.click(ndcX, ndcY, 0);
+    else press.end(ndcX, ndcY, 0, false, false);
+    return press !== null;
+  });
+  const laidAtOnce = editor.dump().laidTrack.length;
+  giveAnswers();
+  const answered = await workerAnswers(started);
+
+  expect({
+    waited,
+    laidAtOnce,
+    answered,
+    endsAt: editor
+      .dump()
+      .trackEnds.map(({ xLdu }) => xLdu)
+      .toSorted((a, b) => a - b),
+    clicks,
+    refusedClicks: editor.refusedClicks,
+  }).toEqual({
+    waited: [false, true, true, true],
+    laidAtOnce: 0,
+    answered: true,
+    endsAt: spots.flatMap((x) => [x, x + 320]),
+    clicks: 4,
+    refusedClicks: 0,
+  });
+}, 120_000);
+
 it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
     await holdingMyModuleWhileTheHoleWorldLoads();
