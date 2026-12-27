@@ -420,13 +420,22 @@ def find_bundle(lookup):
     )
     deadline = time.monotonic() + MAX_WAIT_SECONDS
     while True:
-        message = lookup.attempt()
+        try:
+            message = lookup.attempt()
+        except Exception as error:
+            warn(f"could not list part bundle artifacts: {error}")
+            message = None
         if message:
             return message
         if lookup.downloads >= MAX_DOWNLOADS:
             return None
         for run_id in list(active):
-            if not any(job.get("status") != "completed" for job in bundle_jobs(run_id)):
+            try:
+                jobs = bundle_jobs(run_id)
+            except Exception as error:
+                warn(f"could not read the jobs of run {run_id}: {error}")
+                continue
+            if not any(job.get("status") != "completed" for job in jobs):
                 del active[run_id]
         if not active:
             return lookup.attempt()
