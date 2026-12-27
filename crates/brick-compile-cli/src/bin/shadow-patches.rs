@@ -1705,6 +1705,7 @@ struct ExtractionInputs<'a> {
     table: &'a PrimitiveTable,
     vocabulary: &'a SectionVocabulary,
     probe: &'a str,
+    axle: &'a str,
 }
 
 fn drawn_round_trip(
@@ -1731,7 +1732,8 @@ fn drawn_round_trip(
             copies: &[],
         }),
         PrimitiveConnectors::new(library, inputs.table.clone()),
-        InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?,
+        InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?
+            .with_axle_section(inputs.axle),
     );
     let extraction = extractor.extract(&path);
     let lines: Vec<String> = patch.text.lines().map(str::to_string).collect();
@@ -1772,7 +1774,8 @@ fn survey_shard(
             copies: &[],
         }),
         PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
-        InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?,
+        InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?
+            .with_axle_section(inputs.axle),
     );
     let mut found = Vec::new();
     for (index, name) in parts.iter().enumerate().skip(shard).step_by(shards) {
@@ -2355,14 +2358,24 @@ fn run() -> Result<bool, String> {
                 .ok_or(format!("{inferred}: cavityProbe must be a part path"))
         })
         .transpose()?;
+    let axle = values
+        .get("--inferred")
+        .map(|inferred| {
+            read_json(Path::new(inferred))?["axleProbe"]
+                .as_str()
+                .map(str::to_string)
+                .ok_or(format!("{inferred}: axleProbe must be a part path"))
+        })
+        .transpose()?
+        .unwrap_or_default();
     let table = values
         .get("--primitives")
         .map(|path| PrimitiveTable::from_json(&read_json(Path::new(path))?))
         .transpose()?;
     let mut features = match (&vocabulary, &probe) {
-        (Some(vocabulary), Some(probe)) => {
-            Some(InferredFeatures::new(&library, vocabulary.clone(), probe)?)
-        }
+        (Some(vocabulary), Some(probe)) => Some(
+            InferredFeatures::new(&library, vocabulary.clone(), probe)?.with_axle_section(&axle),
+        ),
         _ => None,
     };
     let inputs = match (&table, &vocabulary, &probe) {
@@ -2370,6 +2383,7 @@ fn run() -> Result<bool, String> {
             table,
             vocabulary,
             probe,
+            axle: &axle,
         }),
         _ => None,
     };
@@ -2392,7 +2406,8 @@ fn run() -> Result<bool, String> {
         (Some(inputs), Some(shadow)) => Some(ConnectorExtractor::new(
             ShadowSnaps::new(&library, shadow),
             PrimitiveConnectors::new(&library, inputs.table.clone()),
-            InferredFeatures::new(&library, inputs.vocabulary.clone(), inputs.probe)?,
+            InferredFeatures::new(&library, inputs.vocabulary.clone(), inputs.probe)?
+                .with_axle_section(inputs.axle),
         )),
         _ => None,
     };

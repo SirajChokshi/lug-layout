@@ -114,6 +114,7 @@ export interface ImportJob {
   readonly sectionVocabulary: SectionVocabulary;
   readonly flexibleDonors?: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
+  readonly axleProbe?: string;
   readonly bundlePartIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
   readonly colors: ReadonlyArray<CompilerColor>;
@@ -1208,6 +1209,7 @@ export class ModelImportEngine {
         primitives: job.primitives,
         sectionVocabulary: job.sectionVocabulary,
         cavityProbe: job.cavityProbe,
+        ...(job.axleProbe !== undefined ? { axleProbe: job.axleProbe } : {}),
         infer:
           inference.kind === "inferred"
             ? unscreened.map((candidate) => candidate.reference)
@@ -1980,6 +1982,7 @@ export class ModelImportEngine {
           primitives: job.primitives,
           sectionVocabulary: job.sectionVocabulary,
           cavityProbe: job.cavityProbe,
+          ...(job.axleProbe !== undefined ? { axleProbe: job.axleProbe } : {}),
           infer: request.infer,
           shadowPatchManifest: request.shadowPatchManifest,
         },

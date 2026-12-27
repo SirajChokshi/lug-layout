@@ -1,13 +1,14 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 use crate::bands::coaxial_radius;
+use crate::profile::{collides, Point, Profile};
 use crate::technic::is_circular_primitive;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::Exact;
-use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
+use brick_math::identify::{identifies, sixteenth, IDENTIFY_ACCEPTED_LDU, IDENTIFY_LDU};
 use brick_math::trig::{atan2, cos, sin};
 
 const DIRECTIONS: usize = 64;
@@ -276,6 +277,7 @@ fn raw_polygons(
     }
     let mut polygons: Vec<Vec<Vec3>> = Vec::new();
     let mut covered = vec![false; edges.len()];
+    let mut circles: HashMap<u64, Vec<Vec3>> = HashMap::new();
     for (index, &(a, b)) in edges.iter().enumerate() {
         if covered[index] {
             continue;
@@ -299,11 +301,13 @@ fn raw_polygons(
             step / 2.0
         };
         let seed = rotate(bisector, axis.direction, toward_a);
-        let on_circle: Vec<Vec3> = edges
-            .iter()
-            .flat_map(|&(u, v)| [u, v])
-            .filter(|&p| identifies_each(p, unit(p).map(|c| c * radius)))
-            .collect();
+        let on_circle: &[Vec3] = circles.entry(radius.to_bits()).or_insert_with(|| {
+            edges
+                .iter()
+                .flat_map(|&(u, v)| [u, v])
+                .filter(|&p| identifies_each(p, unit(p).map(|c| c * radius)))
+                .collect()
+        });
         let first = (0..3).fold(seed, |from, _| {
             if on_circle.is_empty() {
                 return from;
@@ -334,7 +338,7 @@ fn raw_polygons(
                 .count()
         };
         let mut bounds: Vec<f64> = Vec::new();
-        for &p in &on_circle {
+        for &p in on_circle {
             let bearing = atan2(dot(cross(first, p), axis.direction), dot(first, p));
             let k = (bearing / step).round();
             let at = rotate(first, axis.direction, k * step);
@@ -541,9 +545,19 @@ impl CircleLattice {
         axis: &BoreAxis,
         radius: f64,
     ) -> Option<Tessellation> {
+        let bound = IDENTIFY_ACCEPTED_LDU * axis.direction.len() as f64;
+        let faces: Vec<&Triangle> = faces
+            .iter()
+            .copied()
+            .filter(|t| {
+                t.points
+                    .iter()
+                    .any(|&p| (radial(p, axis) - radius).abs() <= bound)
+            })
+            .collect();
         self.rings(radius)
             .iter()
-            .filter_map(|ring| tessellation_of(faces, |p| ring.corner(p, axis), same_direction))
+            .filter_map(|ring| tessellation_of(&faces, |p| ring.corner(p, axis)))
             .max_by_key(|t| t.drawn.iter().filter(|&&d| d).count())
     }
 
@@ -576,11 +590,9 @@ impl CircleLattice {
                         positions: ring.iter().map(|d| d.map(|c| c * r)).collect(),
                     })
                     .collect();
-                tessellation_of(
-                    faces,
-                    |p| circles.iter().find_map(|circle| circle.corner(p, axis)),
-                    same_direction,
-                )
+                tessellation_of(faces, |p| {
+                    circles.iter().find_map(|circle| circle.corner(p, axis))
+                })
             })
             .max_by_key(|t| t.drawn.iter().filter(|&&d| d).count())
     }
@@ -771,7 +783,7 @@ struct InteriorMesh<'m> {
     lattice: CircleLattice,
     welded: Vec<Triangle>,
     relief: Vec<Option<f64>>,
-    axle_outline: &'m [[f64; 2]],
+    axle: Option<&'m Profile>,
 }
 
 impl<'m> InteriorMesh<'m> {
@@ -850,7 +862,7 @@ impl<'m> InteriorMesh<'m> {
             lattice,
             welded: Vec::new(),
             relief: Vec::new(),
-            axle_outline: &[],
+            axle: None,
         };
         mesh.welded = mesh.welded_triangles();
         mesh.relief = vec![None; triangles.len()];
@@ -1009,13 +1021,13 @@ impl<'m> InteriorMesh<'m> {
         if self.outward_wall(from, to, mouth) {
             return Slab::Unidentified { radius: narrowest };
         }
-        if narrowest < mouth.bore_radius - IDENTIFY_LDU
-            || self.crosses_axis(from, to)
-            || self.enters(from, to, mouth.bore_radius).is_some()
-        {
+        let entered = self.enters(from, to, mouth.bore_radius).is_some();
+        let crossing = self.crosses_axis(from, to);
+        if narrowest < mouth.bore_radius - IDENTIFY_LDU || crossing || entered {
             let free: Vec<f64> = rays.iter().map(|r| r.unwrap_or(f64::INFINITY)).collect();
             if free.iter().all(|r| r.is_finite())
-                && !self.crosses_axis(from, to)
+                && !crossing
+                && !entered
                 && self.polygon_bound(&free, mouth.bore_radius)
                 && !self.unidentified_wall(from, to, mouth)
             {
@@ -1026,7 +1038,10 @@ impl<'m> InteriorMesh<'m> {
                 };
             }
             if free.iter().all(|r| r.is_finite()) && locks(&free, mouth.bore_radius) {
-                if self.unidentified_wall(from, to, mouth) || !self.holds_axle(middle) {
+                if crossing
+                    || self.unidentified_wall(from, to, mouth)
+                    || !self.axle_fits(from, to, mouth.bore_radius, &[])
+                {
                     return Slab::Unidentified { radius: narrowest };
                 }
                 return Slab::Clear {
@@ -1077,32 +1092,28 @@ impl<'m> InteriorMesh<'m> {
     }
 
     fn chorded(&self, triangle: &Triangle, radius: f64) -> bool {
-        let p = triangle.points;
-        on_facet(&p, &self.axis, radius, &self.tessellations)
-            || (0..3)
-                .filter(|&k| {
-                    chord_of_bore(
-                        p[k],
-                        p[(k + 1) % 3],
-                        &self.axis,
-                        radius,
-                        &self.tessellations,
-                    )
-                })
-                .count()
-                >= 2
+        outside_polygon(&triangle.points, &self.axis, radius, &self.tessellations)
     }
 
     fn intrudes_across(&self, from: f64, to: f64, radius: f64) -> bool {
+        self.intrusions_across(from, to, radius).next().is_some()
+    }
+
+    fn intrusions_across(
+        &self,
+        from: f64,
+        to: f64,
+        radius: f64,
+    ) -> impl Iterator<Item = Vec<Vec3>> + '_ {
         let inside = radius - IDENTIFY_LDU;
-        self.near.iter().any(|&i| {
+        self.near.iter().filter_map(move |&i| {
             if self.walls[i].is_some_and(|w| w >= inside) {
-                return false;
+                return None;
             }
             let triangle = &self.triangles[i];
             let (low, high) = depth_span(triangle, &self.axis);
             if high < from - IDENTIFY_LDU || low > to + IDENTIFY_LDU {
-                return false;
+                return None;
             }
             let polygon = clipped_to(
                 &clipped_to(&triangle.points, &self.axis, from, true),
@@ -1110,53 +1121,48 @@ impl<'m> InteriorMesh<'m> {
                 to,
                 false,
             );
-            if polygonal_wall(&polygon, &self.axis, inside, &self.tessellations) {
-                return false;
-            }
-            polygon
-                .iter()
-                .any(|&p| inside_bore(radial(p, &self.axis), inside))
-                || (0..polygon.len()).any(|k| {
-                    let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-                    !chord_of_bore(u, v, &self.axis, inside, &self.tessellations)
-                        && !edge_inside(u, v, &self.axis, inside).is_empty()
-                })
-                || covers_axis(&polygon, &self.axis)
+            (inside_bore(polygon_distance(&polygon, &self.axis), inside)
+                && !outside_polygon(&triangle.points, &self.axis, inside, &self.tessellations)
+                && !outside_polygon(&polygon, &self.axis, inside, &self.tessellations))
+            .then_some(polygon)
         })
     }
 
-    fn holds_axle(&self, depth: f64) -> bool {
-        let outline = self.axle_outline;
-        if outline.len() < 3 {
+    fn axle_fits(&self, from: f64, to: f64, bore: f64, boundary: &[Vec<Vec3>]) -> bool {
+        let Some(profile) = self.axle else {
             return false;
-        }
+        };
+        let outline = profile.outline();
         let (e1, e2) = across(self.axis.direction);
-        let centre = along(self.axis.point, self.axis.direction, depth);
         let flat = |p: Vec3| {
-            let d = sub(p, centre);
+            let d = sub(p, self.axis.point);
             [dot(d, e1), dot(d, e2)]
         };
-        let mut walls: Vec<[[f64; 2]; 2]> = Vec::new();
+        let mut faces: Vec<Vec<Vec3>> = Vec::new();
         for &i in &self.near {
-            let triangle = &self.triangles[i];
-            let (low, high) = depth_span(triangle, &self.axis);
-            if high < depth || low > depth || identifies(high - low) {
+            if self.walls[i].is_some_and(|w| w >= bore - IDENTIFY_LDU) {
                 continue;
             }
-            let mut cut: Vec<[f64; 2]> = Vec::new();
-            for k in 0..3 {
-                let (p, q) = (triangle.points[k], triangle.points[(k + 1) % 3]);
-                let (dp, dq) = (depth_of(p, &self.axis), depth_of(q, &self.axis));
-                if (dp - depth) * (dq - depth) > 0.0 || dp == dq {
-                    continue;
-                }
-                let t = (depth - dp) / (dq - dp);
-                cut.push(flat([0, 1, 2].map(|j| p[j] + (q[j] - p[j]) * t)));
+            let triangle = &self.triangles[i];
+            let (low, high) = depth_span(triangle, &self.axis);
+            if high <= from + IDENTIFY_LDU || low >= to - IDENTIFY_LDU {
+                continue;
             }
-            if cut.len() == 2 {
-                walls.push([cut[0], cut[1]]);
+            let polygon = clipped_to(
+                &clipped_to(&triangle.points, &self.axis, from + IDENTIFY_LDU, true),
+                &self.axis,
+                to - IDENTIFY_LDU,
+                false,
+            );
+            if polygon_distance(&polygon, &self.axis) < profile.radius() {
+                faces.push(polygon);
             }
         }
+        let projected: Vec<Vec<Point>> = faces
+            .iter()
+            .chain(boundary)
+            .map(|face| face.iter().map(|&p| flat(p)).collect())
+            .collect();
         let tip = outline
             .iter()
             .copied()
@@ -1164,43 +1170,67 @@ impl<'m> InteriorMesh<'m> {
             .unwrap_or([1.0, 0.0]);
         let tip_angle = atan2(tip[1], tip[0]);
         let quarter = PI / 2.0;
-        let mut turns: Vec<f64> = (0..DIRECTIONS / ARMS)
-            .map(|k| 2.0 * PI * k as f64 / DIRECTIONS as f64)
-            .collect();
-        for wall in &walls {
-            for p in wall {
-                turns.push((atan2(p[1], p[0]) - tip_angle).rem_euclid(quarter));
+        let mut turns: Vec<f64> = Vec::new();
+        let candidates = projected
+            .iter()
+            .flatten()
+            .filter(|&&p| p != [0.0, 0.0])
+            .map(|p| atan2(p[1], p[0]) - tip_angle)
+            .chain((0..DIRECTIONS / ARMS).map(|k| 2.0 * PI * k as f64 / DIRECTIONS as f64));
+        for turn in candidates {
+            let turn = turn.rem_euclid(quarter);
+            if !turns.iter().any(|&t| {
+                let d = (t - turn).abs();
+                d.min(quarter - d) * profile.radius() <= IDENTIFY_LDU
+            }) {
+                turns.push(turn);
             }
         }
         turns.into_iter().any(|turn| {
-            let (c, s) = (cos(turn), sin(turn));
-            let axle: Vec<[f64; 2]> = outline
-                .iter()
-                .map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c])
-                .collect();
-            let inside_axle = |p: [f64; 2]| {
-                let mut inside = false;
-                for k in 0..axle.len() {
-                    let (a, b) = (axle[k], axle[(k + 1) % axle.len()]);
-                    if (a[1] > p[1]) != (b[1] > p[1]) {
-                        let x = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
-                        if p[0] < x {
-                            inside = !inside;
+            let placed = profile.placed([0.0, 0.0], turn);
+            let pockets = placed.eroded_pockets(IDENTIFY_LDU);
+            if pockets.is_empty() {
+                return false;
+            }
+            let toothed = pockets.iter().all(|pocket| {
+                let mut intervals: Vec<(f64, f64)> = faces
+                    .iter()
+                    .filter_map(|face| {
+                        let mut inside = face.clone();
+                        for k in 0..pocket.len() {
+                            let (a, b) = (pocket[k], pocket[(k + 1) % pocket.len()]);
+                            inside = clip_by(&inside, |p| {
+                                let q = flat(p);
+                                (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+                            });
+                            if inside.is_empty() {
+                                return None;
+                            }
                         }
+                        let span = inside
+                            .iter()
+                            .map(|&p| depth_of(p, &self.axis))
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), d| {
+                                (low.min(d), high.max(d))
+                            });
+                        (span.1 - span.0 > IDENTIFY_LDU).then_some(span)
+                    })
+                    .collect();
+                intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut reached = from + IDENTIFY_LDU;
+                for (low, high) in intervals {
+                    if low > reached + IDENTIFY_LDU {
+                        break;
                     }
+                    reached = reached.max(high);
                 }
-                inside
-            };
-            let origin = [0.0, 0.0];
-            walls.iter().all(|&[u, v]| {
-                let wall_side = side_of(u, v, origin);
-                wall_side != Ordering::Equal
-                    && axle
-                        .iter()
-                        .all(|&p| side_of(u, v, p) != wall_side.reverse())
-                    && !inside_axle(u)
-                    && !inside_axle(v)
-            })
+                reached >= to - IDENTIFY_LDU - IDENTIFY_LDU
+            });
+            if !toothed {
+                return false;
+            }
+            let axle = placed.eroded(IDENTIFY_LDU);
+            !projected.iter().any(|face| collides(&axle, face))
         })
     }
 
@@ -1253,16 +1283,6 @@ impl<'m> InteriorMesh<'m> {
     }
 }
 
-fn side_of(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> Ordering {
-    let [ax, ay] = a.map(Exact::from_f64);
-    let [bx, by] = b.map(Exact::from_f64);
-    let [px, py] = p.map(Exact::from_f64);
-    bx.sub(&ax)
-        .mul(&py.sub(&ay))
-        .sub(&by.sub(&ay).mul(&px.sub(&ax)))
-        .sign()
-}
-
 fn outward(triangle: &Triangle, axis: &BoreAxis) -> bool {
     if triangle.double_sided {
         return false;
@@ -1307,41 +1327,68 @@ struct Tessellation {
     directions: Vec<Vec3>,
     corners: Vec<Corner>,
     drawn: Vec<bool>,
-    same: fn(Vec3, Vec3) -> bool,
 }
 
 impl Tessellation {
-    fn within_one_segment(&self, a: Vec3, b: Vec3, axis: &BoreAxis) -> bool {
-        let side = |u: Vec3, v: Vec3| dot(cross(u, v), axis.direction);
-        let n = self.directions.len();
-        (0..n).filter(|&k| self.drawn[k]).any(|k| {
-            let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
-            let inside = |d: Vec3| {
-                (side(low, d) >= 0.0 || (self.same)(d, low))
-                    && (side(d, high) >= 0.0 || (self.same)(d, high))
-                    && side(low, high) >= 0.0
-            };
-            inside(a) && inside(b)
-        })
-    }
-
     fn holds_facet(&self, radials: &[Vec3], axis: &BoreAxis, radius: f64) -> bool {
         let side = |u: Vec3, v: Vec3| dot(cross(u, v), axis.direction);
         let n = self.directions.len();
         (0..n).filter(|&k| self.drawn[k]).any(|k| {
             let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
+            let (l, h) = (unit(low), unit(high));
+            let within = |distance: f64| distance >= 0.0 || identifies(distance);
+            let at_corner = |d: Vec3, corner: Vec3| {
+                let length = magnitude(d);
+                identifies_each(d, corner.map(|c| c * length))
+            };
             let inside = |d: Vec3| {
-                (side(low, d) >= 0.0 || (self.same)(d, low))
-                    && (side(d, high) >= 0.0 || (self.same)(d, high))
-                    && side(low, high) >= 0.0
+                side(low, high) >= 0.0
+                    && ((within(side(l, d)) && within(side(d, h)))
+                        || at_corner(d, l)
+                        || at_corner(d, h))
             };
             if !radials.iter().all(|&d| inside(d)) {
                 return false;
             }
-            let (l, h) = (unit(low), unit(high));
             let normal = unit([0, 1, 2].map(|j| l[j] + h[j]));
             let chord = radius * dot(l, normal);
             radials.iter().all(|&d| !inside_bore(dot(d, normal), chord))
+        })
+    }
+
+    fn holds_polygon(&self, radials: &[Vec3], axis: &BoreAxis, radius: f64) -> bool {
+        if self.holds_facet(radials, axis, radius) {
+            return true;
+        }
+        let side = |u: Vec3, v: Vec3| dot(cross(u, v), axis.direction);
+        let n = self.directions.len();
+        (0..n).all(|k| {
+            let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
+            if side(low, high) < 0.0 {
+                return false;
+            }
+            let (l, h) = (unit(low), unit(high));
+            if radials.iter().all(|&d| side(l, d) < 0.0)
+                || radials.iter().all(|&d| side(d, h) < 0.0)
+            {
+                return true;
+            }
+            let normal = unit([0, 1, 2].map(|j| l[j] + h[j]));
+            let chord = radius * dot(l, normal);
+            let outside = |d: Vec3| !inside_bore(dot(d, normal), chord);
+            if self.drawn[k] && radials.iter().all(|&d| outside(d)) {
+                return true;
+            }
+            let piece = clip_by(&clip_by(radials, |d| side(l, d)), |d| side(d, h));
+            if self.drawn[k] {
+                piece.iter().all(|&d| outside(d))
+            } else {
+                let placed: Vec<Vec3> = piece
+                    .iter()
+                    .map(|&d| [0, 1, 2].map(|j| d[j] + axis.point[j]))
+                    .collect();
+                placed.is_empty() || !inside_bore(polygon_distance(&placed, axis), radius)
+            }
         })
     }
 
@@ -1360,10 +1407,10 @@ impl Tessellation {
 fn tessellation_of(
     faces: &[&Triangle],
     locate: impl Fn(Vec3) -> Option<Corner>,
-    same: fn(Vec3, Vec3) -> bool,
 ) -> Option<Tessellation> {
+    let located: Vec<[Option<Corner>; 3]> = faces.iter().map(|t| t.points.map(&locate)).collect();
     let mut corners: Vec<Corner> = Vec::new();
-    for corner in faces.iter().flat_map(|t| t.points).filter_map(&locate) {
+    for corner in located.iter().flatten().flatten().copied() {
         if !corners.iter().any(|k| k.index == corner.index) {
             corners.push(corner);
         }
@@ -1371,10 +1418,9 @@ fn tessellation_of(
     corners.sort_by_key(|c| c.index);
     let n = corners.len();
     let mut drawn = vec![false; n];
-    for triangle in faces {
+    for triangle in &located {
         for k in 0..3 {
-            let (u, v) = (triangle.points[k], triangle.points[(k + 1) % 3]);
-            let (Some(a), Some(b)) = (locate(u), locate(v)) else {
+            let (Some(a), Some(b)) = (triangle[k], triangle[(k + 1) % 3]) else {
                 continue;
             };
             if a.index == b.index {
@@ -1395,7 +1441,6 @@ fn tessellation_of(
         directions,
         corners,
         drawn,
-        same,
     })
 }
 
@@ -1520,6 +1565,54 @@ fn covers_axis(polygon: &[Vec3], axis: &BoreAxis) -> bool {
     s.iter().any(|&v| v != 0.0) && (s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0))
 }
 
+fn polygon_distance(polygon: &[Vec3], axis: &BoreAxis) -> f64 {
+    if covers_axis(polygon, axis) {
+        return 0.0;
+    }
+    (0..polygon.len())
+        .map(|k| {
+            let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+            let a = radial_vector(u, axis);
+            let d = sub(radial_vector(v, axis), a);
+            let l = dot(d, d);
+            let t = if l > 0.0 {
+                (-dot(a, d) / l).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = along(a, d, t);
+            dot(q, q).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn tangent_depths(triangle: &Triangle, polygon: &[Vec3], axis: &BoreAxis, radius: f64) -> Vec<f64> {
+    let [a, b, c] = triangle.points;
+    let normal = cross(sub(b, a), sub(c, a));
+    let axial = dot(normal, axis.direction);
+    let across_normal = sub(normal, axis.direction.map(|v| v * axial));
+    let length = dot(across_normal, across_normal).sqrt();
+    if axial == 0.0 || length == 0.0 {
+        return Vec::new();
+    }
+    let direction = across_normal.map(|v| v / length);
+    let level = dot(normal, sub(a, axis.point));
+    [radius, -radius]
+        .into_iter()
+        .filter_map(|reach| {
+            let depth = (level - length * reach) / axial;
+            let point = along(along(axis.point, axis.direction, depth), direction, reach);
+            let sides: Vec<f64> = (0..polygon.len())
+                .map(|k| {
+                    let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                    dot(cross(sub(v, u), sub(point, u)), normal)
+                })
+                .collect();
+            (sides.iter().all(|&v| v >= 0.0) || sides.iter().all(|&v| v <= 0.0)).then_some(depth)
+        })
+        .collect()
+}
+
 fn entrance_depth(
     triangle: &Triangle,
     axis: &BoreAxis,
@@ -1528,27 +1621,41 @@ fn entrance_depth(
     to: f64,
     tessellations: &[Tessellation],
 ) -> Option<f64> {
+    let (low, high) = depth_span(triangle, axis);
+    if high < from + IDENTIFY_LDU || low > to - IDENTIFY_LDU {
+        return None;
+    }
     let polygon = clipped_to(
         &clipped_to(&triangle.points, axis, from + IDENTIFY_LDU, true),
         axis,
         to - IDENTIFY_LDU,
         false,
     );
-    if polygon.len() < 3 || polygonal_wall(&polygon, axis, inside, tessellations) {
+    if polygon.len() < 3
+        || !inside_bore(polygon_distance(&polygon, axis), inside)
+        || outside_polygon(&triangle.points, axis, inside, tessellations)
+        || outside_polygon(&polygon, axis, inside, tessellations)
+    {
         return None;
     }
-    let mut candidates: Vec<f64> = Vec::new();
+    let mut candidates: Vec<f64> = tangent_depths(triangle, &polygon, axis, inside);
     for k in 0..polygon.len() {
         let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
         if inside_bore(radial(u, axis), inside) {
             candidates.push(depth_of(u, axis));
         }
-        if chord_of_bore(u, v, axis, inside, tessellations) {
-            continue;
-        }
         for t in edge_inside(u, v, axis, inside) {
             candidates.push(depth_of([0, 1, 2].map(|j| u[j] + t * (v[j] - u[j])), axis));
         }
+    }
+    if candidates.is_empty() {
+        if identifies(high - low) {
+            return Some(depth_of(polygon[0], axis));
+        }
+        return polygon
+            .iter()
+            .map(|&p| depth_of(p, axis))
+            .min_by(f64::total_cmp);
     }
     candidates.into_iter().min_by(f64::total_cmp)
 }
@@ -1558,63 +1665,29 @@ fn depth_of(p: Vec3, axis: &BoreAxis) -> f64 {
 }
 
 fn clipped_to(polygon: &[Vec3], axis: &BoreAxis, bound: f64, keep_above: bool) -> Vec<Vec3> {
-    let kept = |p: Vec3| {
+    clip_by(polygon, |p| {
         if keep_above {
-            depth_of(p, axis) >= bound
+            depth_of(p, axis) - bound
         } else {
-            depth_of(p, axis) <= bound
+            bound - depth_of(p, axis)
         }
-    };
+    })
+}
+
+fn clip_by(polygon: &[Vec3], distance: impl Fn(Vec3) -> f64) -> Vec<Vec3> {
     let mut out = Vec::with_capacity(polygon.len() + 1);
     for k in 0..polygon.len() {
         let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-        if kept(a) {
+        let (da, db) = (distance(a), distance(b));
+        if da >= 0.0 {
             out.push(a);
         }
-        if kept(a) != kept(b) {
-            let (da, db) = (depth_of(a, axis), depth_of(b, axis));
-            let t = (bound - da) / (db - da);
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
             out.push([0, 1, 2].map(|j| a[j] + t * (b[j] - a[j])));
         }
     }
     out
-}
-
-fn chord_of_bore(
-    u: Vec3,
-    v: Vec3,
-    axis: &BoreAxis,
-    inside: f64,
-    tessellations: &[Tessellation],
-) -> bool {
-    if inside_bore(radial(u, axis), inside) || inside_bore(radial(v, axis), inside) {
-        return false;
-    }
-    let (a, b) = (radial_vector(u, axis), radial_vector(v, axis));
-    tessellations
-        .iter()
-        .any(|t| t.within_one_segment(a, b, axis))
-}
-
-fn polygonal_wall(
-    points: &[Vec3],
-    axis: &BoreAxis,
-    radius: f64,
-    tessellations: &[Tessellation],
-) -> bool {
-    on_facet(points, axis, radius, tessellations)
-        || (0..points.len())
-            .filter(|&k| {
-                chord_of_bore(
-                    points[k],
-                    points[(k + 1) % points.len()],
-                    axis,
-                    radius,
-                    tessellations,
-                )
-            })
-            .count()
-            >= 2
 }
 
 fn on_facet(points: &[Vec3], axis: &BoreAxis, radius: f64, tessellations: &[Tessellation]) -> bool {
@@ -1622,6 +1695,18 @@ fn on_facet(points: &[Vec3], axis: &BoreAxis, radius: f64, tessellations: &[Tess
     tessellations
         .iter()
         .any(|t| t.holds_facet(&radials, axis, radius))
+}
+
+fn outside_polygon(
+    points: &[Vec3],
+    axis: &BoreAxis,
+    radius: f64,
+    tessellations: &[Tessellation],
+) -> bool {
+    let radials: Vec<Vec3> = points.iter().map(|&p| radial_vector(p, axis)).collect();
+    tessellations
+        .iter()
+        .any(|t| t.holds_polygon(&radials, axis, radius))
 }
 
 fn edge_inside(u: Vec3, v: Vec3, axis: &BoreAxis, inside: f64) -> Vec<f64> {
@@ -1672,10 +1757,10 @@ pub(crate) fn measured_interior(
     triangles: &[Triangle],
     spans: &[ReferenceSpan],
     mouth: &HoleMouth,
-    axle_outline: &[[f64; 2]],
+    axle: Option<&Profile>,
 ) -> Result<Interior, InteriorMiss> {
     let mesh = &InteriorMesh {
-        axle_outline,
+        axle,
         ..InteriorMesh::of(triangles, spans, mouth)
     };
     let counterbore = mouth.counterbore_length;
@@ -1712,22 +1797,59 @@ pub(crate) fn measured_interior(
         }
     };
     let mut end = InteriorEnd::Through;
-    if mesh.intrudes_across(counterbore, counterbore, mouth.bore_radius) {
-        return Err(InteriorMiss::Closed);
-    }
-    for pair in depths.windows(2) {
-        let (from, to) = (pair[0], pair[1]);
-        if to <= counterbore + IDENTIFY_LDU || from >= mouth.far - IDENTIFY_LDU {
-            continue;
+    let walked: Vec<(f64, f64)> = depths
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .filter(|&(from, to)| to > counterbore + IDENTIFY_LDU && from < mouth.far - IDENTIFY_LDU)
+        .collect();
+    let mut pending: Option<Slab> = None;
+    let mut notch_end = 0;
+    let axle_slab = |slab: &Slab| {
+        matches!(
+            slab,
+            Slab::Clear {
+                shape: BoreShape::Axle { .. }
+            }
+        )
+    };
+    for (index, &(from, to)) in walked.iter().enumerate() {
+        let slab = pending.take().unwrap_or_else(|| mesh.slab(from, to, mouth));
+        if index == 0 {
+            let boundary: Vec<_> = mesh
+                .intrusions_across(counterbore, counterbore, mouth.bore_radius)
+                .collect();
+            if !boundary.is_empty()
+                && !(axle_slab(&slab) && mesh.axle_fits(from, to, mouth.bore_radius, &boundary))
+            {
+                return Err(InteriorMiss::Closed);
+            }
         }
-        match mesh.slab(from, to, mouth) {
+        match slab {
             Slab::Clear { shape } => {
                 push(&mut sections, shape, to - from);
-                if to <= mouth.far + IDENTIFY_LDU && mesh.intrudes_across(to, to, mouth.bore_radius)
-                {
-                    sixteenth(to).ok_or(InteriorMiss::Refused)?;
-                    end = InteriorEnd::Blind;
-                    break;
+                if to <= mouth.far + IDENTIFY_LDU {
+                    let boundary: Vec<_> =
+                        mesh.intrusions_across(to, to, mouth.bore_radius).collect();
+                    if !boundary.is_empty() {
+                        let mut axle: Option<(f64, f64)> =
+                            matches!(shape, BoreShape::Axle { .. }).then_some((from, to));
+                        if mesh.axle.is_some() {
+                            if let Some(&(a, b)) = walked.get(index + 1) {
+                                let next = mesh.slab(a, b, mouth);
+                                if axle_slab(&next) {
+                                    axle = Some((axle.map_or(a, |(start, _)| start), b));
+                                }
+                                pending = Some(next);
+                            }
+                        }
+                        if !axle.is_some_and(|(a, b)| {
+                            mesh.axle_fits(a, b, mouth.bore_radius, &boundary)
+                        }) {
+                            sixteenth(to).ok_or(InteriorMiss::Refused)?;
+                            end = InteriorEnd::Blind;
+                            break;
+                        }
+                    }
                 }
             }
             Slab::Unidentified { radius } => {
@@ -1737,6 +1859,40 @@ pub(crate) fn measured_interior(
                 });
             }
             Slab::Open => {
+                let bore = BoreShape::Round {
+                    radius: mouth.bore_radius,
+                };
+                if index >= notch_end
+                    && sections.len() > 1
+                    && sections.last().is_some_and(|s| s.shape == bore)
+                {
+                    for (next, &(a, b)) in walked.iter().enumerate().skip(index) {
+                        match mesh.slab(a, b, mouth) {
+                            Slab::Open => {
+                                let rays = mesh.rays((a + b) / 2.0, mouth.bore_radius);
+                                if !rays
+                                    .iter()
+                                    .any(|r| r.is_some_and(|d| identifies(d - mouth.bore_radius)))
+                                {
+                                    break;
+                                }
+                            }
+                            Slab::Clear { shape } => {
+                                if shape == bore
+                                    && !mesh.intrudes_across(from, a, mouth.bore_radius)
+                                {
+                                    notch_end = next;
+                                }
+                                break;
+                            }
+                            Slab::Blocked | Slab::Unidentified { .. } => break,
+                        }
+                    }
+                }
+                if index < notch_end {
+                    push(&mut sections, bore, to - from);
+                    continue;
+                }
                 if mesh.intrudes_across(from, mouth.far, mouth.bore_radius) {
                     return Err(InteriorMiss::Refused);
                 }
@@ -1880,7 +2036,6 @@ mod tests {
             directions: corners.iter().map(|c| c.direction).collect(),
             drawn: vec![true; corners.len()],
             corners,
-            same: same_direction,
         };
         assert_eq!(
             tessellation.widest_segment(),

@@ -65,6 +65,7 @@ fn inferred(library: &MemoryLibrary) -> InferredFeatures<'_, MemoryLibrary> {
             .expect("the vocabulary parses"),
         &probe,
     )
+    .and_then(|features| features.with_axle_config(&pipeline_json("inferred-connectors.json")))
     .expect("the probe measures")
 }
 
@@ -470,9 +471,22 @@ fn a_users_own_housing_seats_a_pin_in_each_side_hole_past_whose_bore_a_relief_op
         .next()
         .expect("the user's file has its model");
     let (shell, near_pin, far_pin) = (0, 2, 3);
+    let mut blocked_files = library.0.clone();
     assert_eq!(
         seated_pairs_with(library, model),
         [(near_pin, shell), (far_pin, shell)].into()
+    );
+    blocked_files
+        .get_mut("parts/my-pin-housing.dat")
+        .expect("the user's housing")
+        .push_str("4 16 10 -10 -28 10 10 -28 3 10 -12 3 -10 -12\n");
+    let blocked = MemoryLibrary(blocked_files);
+    let extraction = extractor(&blocked, &shadow).extract("parts/my-pin-housing.dat");
+    let remaining = pin_holes(&extraction.connectors);
+    assert_eq!(remaining, vec![holes[0].clone()], "{:?}", extraction.issues);
+    assert_eq!(
+        seated_pairs_with(blocked, model),
+        [(near_pin, shell)].into()
     );
 }
 
@@ -640,10 +654,10 @@ fn a_counterbore_whose_shoulder_is_a_ring_keeps_its_bore_past_it() {
             .map(|hole| (hole.3, hole.4.clone()))
             .collect::<Vec<_>>(),
         vec![
-            (Caps::One, vec![round(8.0, 2.0), round(6.0, 5.0)]),
-            (Caps::One, vec![round(8.0, 2.0), round(6.0, 2.0)]),
+            (Caps::None, vec![round(8.0, 2.0), round(6.0, 5.0)]),
+            (Caps::None, vec![round(8.0, 2.0), round(6.0, 2.0)]),
         ],
-        "each hole's bore runs past its shoulder to a far floor"
+        "each hole's bore runs past its shoulder and opens where its walls end"
     );
 }
 
@@ -761,12 +775,15 @@ fn a_raw_bore_cut_by_a_notch_keeps_its_pin_holes_without_its_shadow_file() {
     let pairs = primitives(&library).unresolved_pairs("parts/2607.dat");
     let measured = inferred(&library).hole_inner_ends("parts/2607.dat", pairs);
     let holes = pin_holes(&measured.connectors);
-    assert_eq!(holes.len(), 2, "{holes:?}");
-    assert!(
-        holes.iter().all(|hole| hole
-            .4
+    assert_eq!(
+        holes
             .iter()
-            .all(|section| section.shape == SectionShape::Round)),
+            .map(|hole| (hole.3, hole.4.clone()))
+            .collect::<Vec<_>>(),
+        vec![(
+            Caps::None,
+            vec![round(8.0, 2.0), round(6.0, 16.0), round(8.0, 2.0)]
+        )],
         "{holes:?}"
     );
 }
@@ -848,6 +865,204 @@ fn a_mirrored_outward_cylinder_between_two_mouths_is_not_a_pin_hole() {
         "{:?}",
         extraction.issues
     );
+}
+
+#[test]
+fn a_clipping_statement_in_a_cylinder_applies_its_winding_or_keeps_the_current_one() {
+    let cases: [(&[&str], bool); 8] = [
+        (&["0 BFC CLIP CW"], true),
+        (&["0 BFC NOCLIP CW"], true),
+        (&["0 BFC CW CLIP"], true),
+        (&["0 BFC CLIP CCW"], false),
+        (&["0 BFC CLIP"], false),
+        (&["0 BFC NOCLIP"], false),
+        (&["0 BFC CW", "0 BFC NOCLIP"], true),
+        (&["0 BFC CLIP CW", "0 BFC NOCLIP CCW"], false),
+    ];
+    for (statements, inward) in cases {
+        let mut files = fixture_library().0;
+        let cylinder = files
+            .get("p/4-4cyli.dat")
+            .expect("the library has the cylinder")
+            .clone();
+        let at = cylinder
+            .lines()
+            .position(|line| line.starts_with("4 "))
+            .expect("the cylinder draws faces");
+        let mut lines: Vec<String> = cylinder.lines().map(str::to_string).collect();
+        lines.splice(at..at, statements.iter().map(|s| s.to_string()));
+        files.insert("p/8-8cyli.dat".to_string(), lines.join("\n") + "\n");
+        files.insert(
+            "parts/fork.dat".to_string(),
+            ends_only() + "1 16 0 0 -16 6 0 0 0 0 -6 0 32 0 8-8cyli.dat\n",
+        );
+        let library = MemoryLibrary(files);
+        let shadow = restored_library("ldcad-shadow-bundle");
+        let extraction = extractor(&library, &shadow).extract("parts/fork.dat");
+        let holes = pin_holes(&extraction.connectors);
+        if inward {
+            assert_eq!(holes.len(), 1, "{statements:?}: {:?}", extraction.issues);
+            assert_eq!(holes[0].1, Source::Primitive, "{statements:?}: {holes:?}");
+            assert_eq!(holes[0].3, Caps::None, "{statements:?}: {holes:?}");
+        } else {
+            assert!(holes.is_empty(), "{statements:?}: {holes:?}");
+            assert!(
+                !refused_mouths(&extraction.issues).is_empty(),
+                "{statements:?}: {:?}",
+                extraction.issues
+            );
+        }
+    }
+}
+
+#[test]
+fn imported_bores_refuse_faces_that_enter_anywhere_along_the_hole() {
+    let bore = ends_only() + &raw_ring(16, 6.0, 0.0, 4, -16.0, 16.0);
+    let clear = extract(bore.clone());
+    assert_eq!(
+        pin_holes(&clear.connectors)
+            .into_iter()
+            .map(|hole| (hole.3, hole.4))
+            .collect::<Vec<_>>(),
+        vec![(
+            Caps::None,
+            vec![round(8.0, 2.0), round(6.0, 32.0), round(8.0, 2.0)]
+        )],
+        "{:?}",
+        clear.issues
+    );
+    let obstructions: [(&str, Vec<[f64; 3]>); 3] = [
+        (
+            "wide slanted face",
+            vec![
+                [20.0, -20.0, 16.0],
+                [20.0, 20.0, 16.0],
+                [3.0, 20.0, -16.0],
+                [3.0, -20.0, -16.0],
+            ],
+        ),
+        (
+            "triangle with one corner inside",
+            vec![[12.0, 0.0, 16.0], [12.0, 1.0, 16.0], [2.0, 0.2, -16.0]],
+        ),
+        (
+            "single tilted facet",
+            vec![
+                [6.0, 0.0, -16.0],
+                [5.8, 0.0, 16.0],
+                [5.3585, 2.2197, 16.0],
+                [5.5434, 2.2962, -16.0],
+            ],
+        ),
+    ];
+    for (name, points) in obstructions {
+        for quarter in 0..4 {
+            let mut face = format!("{} 16", points.len());
+            for &[x, y, z] in &points {
+                let (x, y) = match quarter {
+                    0 => (x, y),
+                    1 => (-y, x),
+                    2 => (-x, -y),
+                    _ => (y, -x),
+                };
+                face += &format!(" {x} {y} {z}");
+            }
+            face.push('\n');
+            let extraction = extract(bore.clone() + &face);
+            assert!(
+                pin_holes(&extraction.connectors).is_empty(),
+                "{name}, quarter {quarter}: {:?}",
+                pin_holes(&extraction.connectors)
+            );
+        }
+    }
+    let cone =
+        extract(ends_only() + "0 BFC INVERTNEXT\n1 16 0 0 -16 5 0 0 0 0 -5 0 32 0 4-4con1.dat\n");
+    assert!(
+        pin_holes(&cone.connectors).is_empty(),
+        "{:?}",
+        pin_holes(&cone.connectors)
+    );
+}
+
+#[test]
+fn imported_axle_holes_between_peg_holes_hold_an_axle_until_something_blocks_it() {
+    for primitive in ["axlehole.dat", "axl5hol8.dat"] {
+        let part = ends_only() + &format!("1 16 0 0 -16 1 0 0 0 0 -1 0 32 0 {primitive}\n");
+        let extraction = extract(part.clone());
+        let holes = pin_holes(&extraction.connectors);
+        assert_eq!(holes.len(), 1, "{primitive}: {:?}", extraction.issues);
+        assert_eq!(holes[0].3, Caps::None, "{primitive}: {holes:?}");
+        assert_eq!(
+            holes[0].4,
+            vec![
+                round(8.0, 2.0),
+                Section {
+                    shape: SectionShape::Axle,
+                    radius: 6.0,
+                    length: 32.0,
+                },
+                round(8.0, 2.0),
+            ],
+            "{primitive}"
+        );
+        let capped =
+            extract(part.clone() + &format!("1 16 0 0 16 {SIX_ALONG_PLUS_Z} 4-4disc.dat\n"));
+        let capped_holes = pin_holes(&capped.connectors);
+        assert!(
+            !capped_holes.is_empty() && capped_holes.iter().all(|hole| hole.3 == Caps::One),
+            "{primitive}: {capped_holes:?} {:?}",
+            capped.issues
+        );
+        let blocked = extract(part + "4 16 20 -20 16 20 20 16 0 20 -16 0 -20 -16\n");
+        assert!(
+            pin_holes(&blocked.connectors)
+                .iter()
+                .all(|hole| hole.3 == Caps::One),
+            "{primitive}: {:?}",
+            pin_holes(&blocked.connectors)
+        );
+        assert!(
+            pin_holes(&blocked.connectors).iter().all(|hole| {
+                hole.4
+                    .iter()
+                    .filter(|section| section.shape == SectionShape::Axle)
+                    .map(|section| section.length)
+                    .sum::<f64>()
+                    < 32.0
+            }),
+            "{primitive}: {:?}",
+            pin_holes(&blocked.connectors)
+        );
+    }
+}
+
+#[test]
+fn imported_reliefs_are_published_only_at_sizes_in_the_section_vocabulary() {
+    for (radius, published) in [(7.0, true), (6.125, false)] {
+        let bore = raw_ring(16, 6.0, 0.0, 3, -16.0, -6.0)
+            + &raw_ring(16, radius, 0.0, 3, -6.0, 6.0)
+            + &raw_ring(16, 6.0, 0.0, 3, 6.0, 16.0);
+        let extraction = extract(ends_only() + &bore);
+        let holes = pin_holes(&extraction.connectors);
+        if published {
+            assert_eq!(holes.len(), 1, "{radius}: {:?}", extraction.issues);
+            assert!(holes[0].4.contains(&round(radius, 12.0)), "{holes:?}");
+        } else {
+            assert!(holes.is_empty(), "{radius}: {holes:?}");
+            assert!(
+                extraction.issues.iter().any(|issue| matches!(
+                    issue,
+                    Issue::Uninferred {
+                        reason: Uninferred::UnidentifiedSize { size, .. },
+                        ..
+                    } if *size == radius
+                )),
+                "{:?}",
+                extraction.issues
+            );
+        }
+    }
 }
 
 #[test]

@@ -1429,6 +1429,7 @@ export const BundleCompiler = v.object({
   sectionVocabulary: SectionVocabularyRef,
   flexibleDonors: v.optional(SectionVocabularyRef),
   cavityProbe: v.string(),
+  axleProbe: v.optional(v.string()),
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
   shadowLibrary: v.optional(ShadowLibraryIndexRef),
@@ -2223,6 +2224,7 @@ export const CompilerConnectorInputs = v.strictObject({
   primitives: v.nullable(PrimitiveConnectorTable),
   sectionVocabulary: SectionVocabulary,
   cavityProbe: v.string(),
+  axleProbe: v.optional(v.string()),
   infer: StringList,
   shadowPatchManifest: v.nullable(ShadowPatchManifest),
 });

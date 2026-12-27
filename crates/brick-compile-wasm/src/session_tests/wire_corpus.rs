@@ -228,6 +228,7 @@ impl Inputs {
             "primitives": self.table,
             "sectionVocabulary": self.vocabulary,
             "cavityProbe": self.probe,
+            "axleProbe": json_file("tools/asset-pipeline/inferred-connectors.json")["axleProbe"],
             "infer": infer,
             "shadowPatchManifest": self.manifest,
         })
@@ -362,6 +363,10 @@ impl ModelFaces {
                 SectionVocabulary::from_json(&inputs.vocabulary).expect("the vocabulary reads"),
                 &inputs.probe,
             )
+            .and_then(|features| {
+                features
+                    .with_axle_config(&json_file("tools/asset-pipeline/inferred-connectors.json"))
+            })
             .expect("the cavity probe measures"),
         );
         let mut baker = ModelBaker::new(

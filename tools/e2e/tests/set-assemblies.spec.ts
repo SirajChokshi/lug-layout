@@ -65,6 +65,9 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
   expect(minifig.status, minifig.text).toBe("placeable");
   const onThePlatform = await editor.topFaceCentre(platformBox);
   await page.mouse.click(onThePlatform.sx, onThePlatform.sy);
+  await expect
+    .poll(async () => (await editor.poses()).some((pose) => pose.item === minifig.item))
+    .toBe(true);
   await editor.escape();
 
   const standing = (await editor.poses()).find((pose) => pose.item === minifig.item);

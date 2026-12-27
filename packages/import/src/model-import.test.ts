@@ -153,6 +153,7 @@ interface Manifest {
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
     readonly flexibleDonors?: { readonly file: string; readonly sha256: string };
     readonly cavityProbe: string;
+    readonly axleProbe?: string;
   };
   readonly tablePlane: { readonly depthBelowTopLdu: number };
   readonly models: ReadonlyArray<{
@@ -363,6 +364,9 @@ async function importWith(
     sectionVocabulary,
     flexibleDonors,
     cavityProbe: manifest.compiler.cavityProbe,
+    ...(manifest.compiler.axleProbe !== undefined
+      ? { axleProbe: manifest.compiler.axleProbe }
+      : {}),
     bundlePartIds: partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
     colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
@@ -2577,10 +2581,42 @@ it("keeps a builder's own right train door and its half-turned glass joined by t
 });
 
 it("reads custom parts' connectors at import in tier order, each stud from the shadow library where it has a snap, else the primitive table, else geometry, all flagged unverified, whatever licence the part names", async () => {
-  const result = await importWith(pinnedMirror, "custom-bricks.mpd", await customBricks(), {
+  const axleHousing = [
+    "0 FILE my-axle-housing.dat",
+    "0 my-axle-housing.dat",
+    "0 Name: my-axle-housing.dat",
+    "0 Author: lug-layout tests",
+    "0 BFC CERTIFY CCW",
+    "1 16 0 0 -18 1 0 0 0 0 -1 0 1 0 peghole.dat",
+    "1 16 0 0 18 1 0 0 0 0 1 0 -1 0 peghole.dat",
+    "1 16 0 0 -16 1 0 0 0 0 -1 0 32 0 axlehole.dat",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  const bricks = (await customBricks()).replace(
+    "0 NOFILE\n",
+    "1 4 0 0 200 1 0 0 0 1 0 0 0 1 my-axle-housing.dat\n0 NOFILE\n",
+  );
+  const result = await importWith(pinnedMirror, "custom-bricks.mpd", bricks + axleHousing, {
     shadowLibrary: await pinnedShadowLibrary(),
   });
-  const [studBrick, ownStuds, mixedStuds, nonCaBrick] = drawnCustomParts(result);
+  const [studBrick, ownStuds, mixedStuds, nonCaBrick, axlePart] = drawnCustomParts(result);
+  const axle = connectorsOf(result, axlePart);
+  expect(
+    Array.from({ length: axle.count }, (_, face) => face)
+      .filter((face) => axle.source[face] === CONNECTOR_SOURCE.inferred)
+      .map((face) => {
+        const start = axle.sectionStart[face] ?? 0;
+        const end = start + (axle.sectionCount[face] ?? 0);
+        return Array.from(axle.sectionCode.slice(start, end));
+      }),
+  ).toEqual(
+    Array.from({ length: 2 }, () => [
+      COMPILER_WIRE.section.round,
+      COMPILER_WIRE.section.axle,
+      COMPILER_WIRE.section.round,
+    ]),
+  );
   const shadow = connectorsOf(result, studBrick);
   const nonCa = connectorsOf(result, nonCaBrick);
   const inferred = connectorsOf(result, ownStuds);
@@ -2597,6 +2633,7 @@ it("reads custom parts' connectors at import in tier order, each stud from the s
     ["own-stud-brick.dat", "custom"],
     ["mixed-stud-brick.dat", "custom"],
     ["nonca-brick.dat", "custom"],
+    ["my-axle-housing.dat", "custom"],
   ]);
   expect(maleSlots(shadow, CONNECTOR_SOURCE.shadow)).toEqual(BRICK_STUDS);
   expect(maleSlots(nonCa, CONNECTOR_SOURCE.shadow)).toEqual(BRICK_STUDS);

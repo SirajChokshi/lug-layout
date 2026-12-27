@@ -46,11 +46,27 @@ export const NO_ROAD_SURFACE: RoadSurface = {
   occupied: new Uint8Array(0),
 };
 
+type TopsOf = Pick<Placeable, "partBoxes" | "restDipLdu">;
+
 export interface TopsSource {
-  topBoxesOf(placeable: Placeable): Float64Array;
+  topBoxesOf(placeable: TopsOf): Float64Array;
 }
 
 export type RoadWorldOf = () => RoadWorld;
+
+export interface ILayoutRoads extends RoadWorld {
+  body(
+    key: number,
+    boxes: ArrayLike<number>,
+    count: number,
+    road: boolean,
+    rebuild?: () => ArrayLike<number>,
+  ): void;
+}
+
+function topsRebuild(tops: TopsSource, of: TopsOf): () => Float64Array {
+  return () => tops.topBoxesOf(of);
+}
 
 const TOP_BOX_FLOATS = 5;
 const EVERY_CELL = 2 ** 31 - 1;
@@ -227,7 +243,7 @@ export class LiftVerdicts {
 const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
 
 export class RoadIndex implements TopsListener {
-  private world: RoadWorld | null = null;
+  private world: ILayoutRoads | null = null;
   private bodies = new WeakMap<Placeable, number>();
   private readonly models = new Map<number, PlacedModel>();
   readonly worldOf: RoadWorldOf = () => {
@@ -238,7 +254,7 @@ export class RoadIndex implements TopsListener {
 
   constructor(private readonly tops: TopsSource) {}
 
-  useWorld(world: RoadWorld, placed: ReadonlyArray<PlacedModel>): void {
+  useWorld(world: ILayoutRoads, placed: ReadonlyArray<PlacedModel>): void {
     this.world = world;
     this.bodies = new WeakMap();
     this.cleared();
@@ -275,12 +291,18 @@ export class RoadIndex implements TopsListener {
     this.world?.unplaceAll();
   }
 
-  private bodyOf(world: RoadWorld, placeable: Placeable): number {
+  private bodyOf(world: ILayoutRoads, placeable: Placeable): number {
     const known = this.bodies.get(placeable);
     if (known !== undefined) return known;
     const key = world.newKey();
     const boxes = this.tops.topBoxesOf(placeable);
-    world.body(key, boxes, boxes.length / TOP_BOX_FLOATS, placeable.road !== null);
+    world.body(
+      key,
+      boxes,
+      boxes.length / TOP_BOX_FLOATS,
+      placeable.road !== null,
+      topsRebuild(this.tops, { partBoxes: placeable.partBoxes, restDipLdu: placeable.restDipLdu }),
+    );
     this.bodies.set(placeable, key);
     return key;
   }

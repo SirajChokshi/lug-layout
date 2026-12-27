@@ -75,6 +75,7 @@ pub struct ConnectorInference<'r> {
     parsed_primitives: OnceCell<Result<PrimitiveTable, String>>,
     vocabulary: SectionVocabulary,
     cavity_probe: &'r str,
+    axle_probe: Option<&'r str>,
     verified_patches: Option<HashSet<String>>,
     copies: Vec<GeometryCopy>,
 }
@@ -91,6 +92,7 @@ impl<'r> ConnectorInference<'r> {
             parsed_primitives: OnceCell::new(),
             vocabulary: SectionVocabulary::from_json(&inputs.section_vocabulary)?,
             cavity_probe: &inputs.cavity_probe,
+            axle_probe: inputs.axle_probe.as_deref(),
             verified_patches: inputs
                 .shadow_patch_manifest
                 .as_ref()
@@ -132,6 +134,11 @@ impl<'r> ConnectorInference<'r> {
             .as_ref()
             .map_err(Clone::clone)?;
         let library = files.library;
+        let mut inferred =
+            InferredFeatures::new(library, self.vocabulary.clone(), self.cavity_probe)?;
+        if let Some(axle) = self.axle_probe {
+            inferred = inferred.with_axle_section(axle);
+        }
         Ok(PartInference {
             extractor: ConnectorExtractor::new(
                 ShadowSnaps::new(library, &files.shadow).patched(ShadowPatches {
@@ -140,7 +147,7 @@ impl<'r> ConnectorInference<'r> {
                     copies: &self.copies,
                 }),
                 PrimitiveConnectors::new(library, primitives.clone()),
-                InferredFeatures::new(library, self.vocabulary.clone(), self.cavity_probe)?,
+                inferred,
             ),
         })
     }

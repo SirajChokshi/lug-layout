@@ -603,6 +603,7 @@
     "compile request.library.files[]: object",
     "compile request.library.key: string",
     "compile request.library: object",
+    "compile request.request.connectors.axleProbe: string",
     "compile request.request.connectors.cavityProbe: string",
     "compile request.request.connectors.infer: array",
     "compile request.request.connectors.infer[]: string",
@@ -1464,6 +1465,7 @@
     "trackGeometry pier-courses request.library.key: string",
     "trackGeometry pier-courses request.library: object",
     "trackGeometry pier-courses request.request.op: string",
+    "trackGeometry pier-courses request.request.query.connectors.axleProbe: string",
     "trackGeometry pier-courses request.request.query.connectors.cavityProbe: string",
     "trackGeometry pier-courses request.request.query.connectors.infer: array",
     "trackGeometry pier-courses request.request.query.connectors.infer[]: string",
@@ -1791,5 +1793,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 36
+  "protocol": 37
 }

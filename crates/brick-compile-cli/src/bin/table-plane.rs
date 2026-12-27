@@ -177,7 +177,8 @@ fn run(args: &Args) -> Result<Value, String> {
             &library,
             read_section_vocabulary(&args.vocabulary)?,
             probe_part,
-        )?,
+        )?
+        .with_axle_config(&inferred)?,
     );
 
     let mut shipped: BTreeMap<String, String> = BTreeMap::new();
