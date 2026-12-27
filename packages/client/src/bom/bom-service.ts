@@ -104,10 +104,27 @@ export interface UnloadedLine {
   readonly quantity: number;
 }
 
+export type LeftOutPiece = Omit<LeftOutLine, "quantity">;
+
 export interface LeftOutLine {
   readonly layout: string;
   readonly name: string;
   readonly reason: string;
+  readonly quantity: number;
+}
+
+export function leftOutKey({ layout, name, reason }: LeftOutPiece): string {
+  return JSON.stringify([layout, name, reason]);
+}
+
+export function groupedLeftOut(pieces: Iterable<LeftOutPiece>): ReadonlyArray<LeftOutLine> {
+  const lines = new Map<string, LeftOutLine>();
+  for (const { layout, name, reason } of pieces) {
+    const key = leftOutKey({ layout, name, reason });
+    const known = lines.get(key);
+    lines.set(key, { layout, name, reason, quantity: (known?.quantity ?? 0) + 1 });
+  }
+  return [...lines.values()];
 }
 
 export interface BroughtModel {
@@ -155,14 +172,12 @@ function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<Unc
   }));
 }
 
-const LEFT_OUT_QUANTITY = 1;
-
 function leftOutItems(leftOut: ReadonlyArray<LeftOutLine>): ReadonlyArray<UncountedItem> {
   return leftOut.map((line) => ({
     source: line.layout,
     item: line.name,
     ldrawColor: null,
-    quantity: LEFT_OUT_QUANTITY,
+    quantity: line.quantity,
     why: "leftOut" as const,
     reason: `left out of its layout, so its parts aren't counted: ${line.reason}`,
   }));

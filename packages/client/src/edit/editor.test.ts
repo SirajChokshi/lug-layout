@@ -13053,7 +13053,7 @@ const UNBUILT_YARD_EMPTY = "it has only comments, no parts";
 const UNBUILT_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
 
 function unbuiltYardPiece(name: string, reason: string) {
-  return { layout: "my-unbuilt-yard.mpd", name, reason };
+  return { layout: "my-unbuilt-yard.mpd", name, reason, quantity: 1 };
 }
 
 function unbuiltYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
@@ -52804,6 +52804,43 @@ async function blueBrickMap(name: string): Promise<ModelFileInput> {
   return { name, bytes: new Uint8Array(await readFile(new URL(name, BLUEBRICK_FIXTURES))) };
 }
 
+interface OwnBlueBrickBrick {
+  readonly part: string;
+  readonly x: string;
+  readonly y: string;
+  readonly size: number;
+  readonly orientation?: string;
+}
+
+async function ownBlueBrickMap(
+  name: string,
+  bricks: ReadonlyArray<OwnBlueBrickBrick>,
+): Promise<ModelFileInput> {
+  const source = new TextDecoder().decode((await blueBrickMap("club-square.bbm")).bytes);
+  const layer = source.slice(source.indexOf("<Layer "), source.indexOf("</Layer>") + 8);
+  const drawn = bricks
+    .map(
+      ({ part, x, y, size, orientation = "0" }, index) =>
+        `<Brick id="${index + 10}"><DisplayArea><X>${x}</X><Y>${y}</Y><Width>${size}</Width><Height>${size}</Height></DisplayArea><MyGroup /><PartNumber>${part}</PartNumber><Orientation>${orientation}</Orientation><ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>0</Altitude><Connexions count="0" /></Brick>`,
+    )
+    .join("");
+  const own = layer.replace(/<Bricks>[\s\S]*<\/Bricks>/u, () => `<Bricks>${drawn}</Bricks>`);
+  return {
+    name,
+    bytes: new TextEncoder().encode(
+      `${source.slice(0, source.indexOf("<Layers>") + 8)}${own}</Layers></Map>`,
+    ),
+  };
+}
+
+function ownYardLeftOut(name: string, reason: string, quantity = 1) {
+  return { layout: "my-yard.bbm", name, reason, quantity };
+}
+
+function byPieceName(a: { readonly name: string }, b: { readonly name: string }) {
+  return a.name.localeCompare(b.name);
+}
+
 const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
 async function openedBlueBrickSquare() {
   return openedBlueBrickMap(await blueBrickMap("club-square.bbm"));
@@ -53011,6 +53048,123 @@ describe("BlueBrick maps", () => {
     await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
     expect(notices.notices().map((notice) => notice.text)).toContain(
       '"club-square.bbm" opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).',
+    );
+  }, 240_000);
+
+  it("keeps every piece a builder's own map leaves out, grouped in the parts list, where the map draws it, through saving, reopening and undo", async () => {
+    const storage = new IDBFactory();
+    const locks = new SharedWorldLocks();
+    const saving = await startServedEditor(storage, locks);
+    const map = await ownBlueBrickMap("my-yard.bbm", [
+      { part: "3811.2", x: "0", y: "0", size: 32 },
+      { part: "3811.2", x: "32", y: "0", size: 32, orientation: "45" },
+      { part: "3811.14", x: "0", y: "32", size: 32 },
+      { part: "2865.4", x: "0", y: "12", size: 8 },
+      { part: "2865.4", x: "16", y: "12", size: 8 },
+      { part: "my-missing-shed.4", x: "40", y: "40", size: 4 },
+      { part: "my-missing-shed.4", x: "48", y: "40", size: 4 },
+      { part: " ", x: "56", y: "48", size: 4 },
+    ]);
+    const opened = await saving.editor.openBlueBrickFile(map);
+    const worldId = saving.editor.snapshot().world?.id ?? "";
+    const repository = saving.container.get(WORLD_REPOSITORY);
+    await vi.waitFor(
+      async () => {
+        const read = await repository.read(worldId);
+        expect(read.ok ? read.value.manifest.leftOut?.length : null).toBe(7);
+        expect(saving.editor.snapshot().world?.save).toBe("saved");
+      },
+      { timeout: 60_000 },
+    );
+    const stored = await repository.read(worldId);
+    if (!stored.ok) throw new Error(issueText(stored.issues));
+    const bom = await saving.container
+      .get(BOM_SERVICE)
+      .billOfMaterials(saving.editor, { kind: "world" });
+    const reopened = await startServedEditor(storage, locks);
+    const reopenedBom = await reopened.container
+      .get(BOM_SERVICE)
+      .billOfMaterials(reopened.editor, { kind: "world" });
+    const expected = [
+      ownYardLeftOut("2865.4", "colour not offered (Red)", 2),
+      ownYardLeftOut("3811.14", "colour not offered (Yellow)"),
+      ownYardLeftOut("3811.2", "not at a quarter turn"),
+      ownYardLeftOut("my-missing-shed.4", "not in the LDraw library", 2),
+      ownYardLeftOut("unnamed piece", "not a part"),
+    ];
+
+    expect(opened).toBe(true);
+    expect(bom.leftOut.toSorted(byPieceName)).toEqual(expected);
+    expect(reopenedBom.leftOut.toSorted(byPieceName)).toEqual(expected);
+    expect(
+      bom.notCounted
+        .filter(({ why }) => why === "leftOut")
+        .map(({ item, quantity }) => [item, quantity])
+        .toSorted(),
+    ).toEqual(expected.map(({ name, quantity }) => [name, quantity]).toSorted());
+    expect(
+      (stored.value.manifest.leftOut ?? [])
+        .filter(({ name }) => name === "my-missing-shed.4" || name === "unnamed piece")
+        .map(({ name, x, z }) => [name, x, z]),
+    ).toEqual([
+      ["my-missing-shed.4", 840, 840],
+      ["my-missing-shed.4", 1000, 840],
+      ["unnamed piece", 1160, 1000],
+    ]);
+
+    saving.editor.undo(0);
+    await vi.waitFor(async () => {
+      const after = await saving.container
+        .get(BOM_SERVICE)
+        .billOfMaterials(saving.editor, { kind: "world" });
+      expect(after.leftOut).toEqual([]);
+    });
+  }, 240_000);
+
+  it("refuses a builder's map that can't be laid and keeps the open world and its undo history", async () => {
+    const { editor } = await startImportingEditor();
+    const base = { part: "3811.2", x: "0", y: "0", size: 32 };
+    expect(await editor.openBlueBrickFile(await ownBlueBrickMap("my-open-yard.bbm", [base]))).toBe(
+      true,
+    );
+    const before = editor.snapshot();
+    const beyond = `1${"0".repeat(400)}`;
+    const attempts = [
+      await ownBlueBrickMap("my-far-yard.bbm", [base, { ...base, x: beyond }]),
+      await ownBlueBrickMap("my-far-shed.bbm", [
+        base,
+        { ...base, part: "my-missing-shed.4", x: beyond },
+      ]),
+      await ownBlueBrickMap("my-spun-yard.bbm", [base, { ...base, orientation: beyond }]),
+      await ownBlueBrickMap("my-unlayable-yard.bbm", [
+        { ...base, part: "3811.14" },
+        { ...base, part: "my-missing-shed.4" },
+      ]),
+      await ownBlueBrickMap("my-distant-yard.bbm", [{ ...base, x: "110000000" }]),
+    ];
+    const results = [];
+    for (const attempt of attempts) {
+      const opened = await editor.openBlueBrickFile(attempt);
+      const now = editor.snapshot();
+      results.push({
+        file: attempt.name,
+        opened,
+        status: now.modelImport?.status,
+        world: now.world?.id,
+        worlds: now.worlds.length,
+        undo: now.history.undoDepth,
+      });
+    }
+    expect(before.history.undoDepth).toBeGreaterThan(0);
+    expect(results).toEqual(
+      attempts.map(({ name }) => ({
+        file: name,
+        opened: false,
+        status: "refused",
+        world: before.world?.id,
+        worlds: before.worlds.length,
+        undo: before.history.undoDepth,
+      })),
     );
   }, 240_000);
 
