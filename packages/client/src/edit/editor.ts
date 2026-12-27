@@ -18787,7 +18787,26 @@ export class Editor implements IEditor, IEditedWorld {
             break;
           }
           if (ref.kind === "refused") continue;
-          const seat = this.checkedPin(ref.refId, placement, edit);
+          const { owed } = this.layoutLink;
+          let seat: PlacementPose | null;
+          try {
+            seat = this.checkedPin(ref.refId, placement, edit);
+          } catch (error) {
+            if (pairs.length > 1 && this.askedAnew(error, owed)) {
+              this.askTogether(pairs.length, (index) => {
+                const remaining = pairs[index];
+                if (!remaining) return;
+                for (const next of remaining.choices) {
+                  const candidate = this.holePins.placement(next);
+                  const ready = this.holePins.ref(candidate);
+                  if (ready.kind === "pending") return;
+                  if (ready.kind === "refused") continue;
+                  if (this.checkedPin(ready.refId, candidate, edit) !== null) return;
+                }
+              });
+            }
+            throw error;
+          }
           if (seat !== null) {
             chosen = { title: choice.pin.title, seat };
             break;
@@ -26737,7 +26756,8 @@ export class Editor implements IEditor, IEditedWorld {
         });
         const picked = pressed?.picked ?? this.unlessLayoutWaitsFor(() => this.pickAt(ndcX, ndcY));
         return picked !== null &&
-          (this.grabsMovable(picked) || (picked.kind === "train" && this.trainChosenAlone(picked.train)))
+          (this.grabsMovable(picked) ||
+            (picked.kind === "train" && this.trainChosenAlone(picked.train)))
           ? "move"
           : "box";
       }
