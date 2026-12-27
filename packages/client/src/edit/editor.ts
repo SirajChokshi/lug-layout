@@ -6239,6 +6239,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly unseatableMates = new MateReport();
   private readonly connectorSites = new ConnectorSites();
   private readonly unseatablePlaced: KernelConnectorModel[] = [];
+  private readonly unseatableModels: ModelConnectors[] = [];
   private readonly unseatableHeld: KernelConnectorModel = {
     owner: 0,
     pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
@@ -15501,6 +15502,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.unseatableCount === 0) return null;
     this.search.evaluate(connected.model, pose, this.unseatableMates);
     if (this.unseatableMates.jointCount > 0) return null;
+    for (let k = 0; k < this.unseatableCount; k++) {
+      const placed = this.unseatablePlaced[k];
+      const model = this.unseatableModels[k];
+      if (placed && model) placed.connectors = sites.model(model, this.shapes);
+    }
     const held = this.unseatableHeld;
     held.pose = pose;
     held.shift = placeable.frameShift;
@@ -15535,8 +15541,8 @@ export class Editor implements IEditor, IEditedWorld {
     staged.owner = owner;
     staged.pose = model.handle;
     staged.shift = model.placeable.frameShift;
-    staged.connectors = this.connectorSites.model(theirs.model, this.shapes);
     staged.sites = sites;
+    this.unseatableModels[this.unseatableCount] = theirs.model;
     this.unseatableCount++;
   };
 
@@ -31567,7 +31573,7 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.unseatableHeld;
     held.pose = this.unseatableWarmPose;
     held.shift = placeable.frameShift;
-    held.connectors = this.connectorSites.model(model, this.shapes);
+    held.connectors = this.connectorSites.oneOfEachShape(model, this.shapes);
     held.sites = this.connectorSites.tilted(this.connectorSitesOf(placeable));
     this.layoutLink.unseatableWarm(held);
     this.reserveUnseatableCopies();
