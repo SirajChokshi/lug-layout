@@ -1,9 +1,9 @@
 import { inject, injectable } from "inversify";
-import type { EditorMode } from "../edit/editor.ts";
+import type { EditorMode, EditorSnapshot } from "../edit/editor.ts";
 import { TOOL_TIP_STORE } from "../tokens.ts";
 import type { ShellMode } from "./shell-mode.ts";
 
-export type ToolTipId = EditorMode | "play";
+export type ToolTipId = EditorMode | "table-type" | "aisle" | "play";
 
 export const TOOL_TIP_TEXTS: Readonly<Record<ToolTipId, string>> = {
   select: "Click a piece, or drag to box several.",
@@ -11,6 +11,8 @@ export const TOOL_TIP_TEXTS: Readonly<Record<ToolTipId, string>> = {
   track: "Drag to lay a run of track.",
   measure: "Drag to measure between two points.",
   table: "Drag to draw a table.",
+  "table-type": "Click to set a table down.",
+  aisle: "Drag to draw an aisle.",
   zone: "Drag a zone, or click its corners.",
   text: "Click to add a label.",
   ruler: "Drag to lay a ruler.",
@@ -58,8 +60,12 @@ export class LocalStorageToolTipStore implements IToolTipStore {
   }
 }
 
-export function toolTipId(mode: EditorMode, shellMode: ShellMode): ToolTipId {
-  return shellMode === "play" ? "play" : mode;
+export type TippedTool = Pick<EditorSnapshot, "mode" | "armedTable" | "drawingAisles">;
+
+export function toolTipId(tool: TippedTool, shellMode: ShellMode): ToolTipId {
+  if (shellMode === "play") return "play";
+  if (tool.drawingAisles) return "aisle";
+  return tool.armedTable === null ? tool.mode : "table-type";
 }
 
 export interface IToolTips {

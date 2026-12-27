@@ -2101,7 +2101,7 @@ export function runEditorAction(
       editor.setMeasuring(editor.snapshot().mode !== "measure");
       return;
     case "draw-tables":
-      editor.setTableTool(editor.snapshot().mode !== "table");
+      editor.setTableTool(editor.snapshot().mode !== "table" || editor.snapshot().drawingAisles);
       return;
     case "zone-tool":
       editor.setNoteTool(editor.snapshot().mode === "zone" ? null : "zone");
