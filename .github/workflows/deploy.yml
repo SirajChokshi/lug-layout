@@ -1,21 +1,60 @@
 name: Deploy
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
     branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: deploy-production
   cancel-in-progress: false
 
+env:
+  PRODUCTION_URL: https://brickrailroad.chokshi.org/
+
 jobs:
+  target:
+    name: Choose main's newest green commit, unless it's live already
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    outputs:
+      commit: ${{ steps.target.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Choose the commit
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/verify/src/deploy-target.ts
+      - name: Cancel this run, which has nothing to deploy
+        if: steps.target.outputs.commit == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/cancel"
+          sleep 300
+          echo "::error::This run has nothing to deploy and couldn't be cancelled."
+          exit 1
+
   status:
     name: Check the public bundle
-    if: github.ref == 'refs/heads/main'
+    needs: target
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
@@ -23,6 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -47,7 +87,7 @@ jobs:
 
   publish:
     name: Publish part bundle
-    needs: status
+    needs: [target, status]
     if: needs.status.outputs.served != 'true'
     runs-on: ubuntu-latest
     environment: production
@@ -57,6 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -118,7 +159,7 @@ jobs:
 
   library-bake-status:
     name: Check the public library bake records
-    if: github.ref == 'refs/heads/main'
+    needs: target
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
@@ -126,6 +167,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -147,7 +189,7 @@ jobs:
 
   library-bake-publish:
     name: Publish library bake records and prune old ones
-    needs: library-bake-status
+    needs: [target, library-bake-status]
     if: ${{ needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -155,6 +197,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -234,7 +277,7 @@ jobs:
 
   library-connectors-status:
     name: Check the public library connector records
-    if: github.ref == 'refs/heads/main'
+    needs: target
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
@@ -242,6 +285,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -263,7 +307,7 @@ jobs:
 
   library-connectors-publish:
     name: Publish library connector records and prune old ones
-    needs: library-connectors-status
+    needs: [target, library-connectors-status]
     if: ${{ needs.library-connectors-status.outputs.served != 'true' || needs.library-connectors-status.outputs.current != 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -271,6 +315,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -352,6 +397,7 @@ jobs:
     name: Build the app pinned to this commit's bundle, gate it, deploy it to Production and check Production
     needs:
       [
+        target,
         status,
         publish,
         library-bake-status,
@@ -361,18 +407,16 @@ jobs:
       ]
     if: ${{ !cancelled() && needs.status.result == 'success' && needs.library-bake-status.result == 'success' && needs.library-connectors-status.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-bake-publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-connectors-publish.result) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 60
     environment: production
-    permissions:
-      contents: read
-      checks: read
     outputs:
       pointed: ${{ steps.point.outputs.pointed }}
     env:
-      PRODUCTION_URL: https://brickrailroad.chokshi.org/
+      COMMIT: ${{ needs.target.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -390,7 +434,9 @@ jobs:
       - uses: ./.github/actions/web-checks-cache
       - name: Build the app, pinned to this commit's bundle
         working-directory: apps/web
-        run: sh production-build.sh
+        run: |
+          sh production-build.sh
+          echo "$COMMIT" > dist/commit.txt
       - name: Verify every served file of the bundle the build pins against its content address
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
@@ -400,63 +446,25 @@ jobs:
         env:
           E2E_APP_DIR: ${{ github.workspace }}/apps/web/dist
         run: pnpm --filter @brr/e2e exec playwright test tests/bundle-models.spec.ts tests/starter-worlds.spec.ts
-      - name: Wait until this commit's check is green or main has moved on
-        id: green
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          stop() {
-            echo "::notice::Not deployed: $1"
-            echo "green=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          for attempt in $(seq 1 360); do
-            tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1) || tip=""
-            if [ -n "$tip" ] && [ "$tip" != "$GITHUB_SHA" ]; then
-              stop "main has moved on to $tip, whose own run deploys it."
-            fi
-            check=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?check_name=check&per_page=100" \
-              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last | .conclusion // "unfinished"') || check=unread
-            case "$check" in
-              success)
-                echo "green=true" >> "$GITHUB_OUTPUT"
-                exit 0
-                ;;
-              unfinished | unread) sleep 30 ;;
-              *) stop "check ended $check on $GITHUB_SHA." ;;
-            esac
-          done
-          stop "check hasn't finished on $GITHUB_SHA in three hours. Run workflow on main deploys its tip once it is green."
-      - name: Upload the build output while this commit is main's tip
-        id: deploy
-        if: steps.green.outputs.green == 'true'
+      - name: Upload the build output
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          tip=$(git ls-remote --exit-code origin refs/heads/main)
-          tip=${tip%%[[:space:]]*}
-          if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "::notice::Not deployed: main has moved on to $tip, so deploying $GITHUB_SHA would roll Production back. Run workflow on main deploys its tip."
-            echo "deployed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           pnpm --filter @brr/web exec wrangler deploy
-          echo "deployed=true" >> "$GITHUB_OUTPUT"
-          echo "Deployed $GITHUB_SHA to $PRODUCTION_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed $COMMIT to $PRODUCTION_URL" >> "$GITHUB_STEP_SUMMARY"
       - name: Wait until Production serves this build
-        if: steps.deploy.outputs.deployed == 'true'
         run: |
           entry=$(grep -o 'assets/index-[^"]*\.js' apps/web/dist/index.html)
           for attempt in $(seq 1 30); do
-            if curl -fsS "$PRODUCTION_URL" | grep -qF "$entry"; then exit 0; fi
+            served=$(curl -fsS "${PRODUCTION_URL}commit.txt?attempt=$attempt") || served=""
+            if [ "$served" = "$COMMIT" ] && curl -fsS "$PRODUCTION_URL" | grep -qF "$entry"; then exit 0; fi
             sleep 10
           done
           echo "::error::$PRODUCTION_URL still doesn't serve this build after 5 minutes."
           exit 1
       - name: Move current/app.json to the bundle Production now pins, keeping the one it replaces as previous
         id: point
-        if: steps.deploy.outputs.deployed == 'true'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -465,12 +473,10 @@ jobs:
           node tools/asset-pipeline/src/pointer/cli.ts point
           echo "pointed=true" >> "$GITHUB_OUTPUT"
       - name: Check that the app Production serves pins the bundle current/app.json names, and that it's served
-        if: steps.deploy.outputs.deployed == 'true'
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
         run: node tools/asset-pipeline/src/pointer/cli.ts verify-live
       - name: Hold every model and open every starter on Production itself
-        if: steps.deploy.outputs.deployed == 'true'
         env:
           E2E_APP_URL: ${{ env.PRODUCTION_URL }}
         run: pnpm --filter @brr/e2e exec playwright test tests/bundle-models.spec.ts tests/starter-worlds.spec.ts
@@ -485,13 +491,14 @@ jobs:
 
   prune:
     name: Prune bundles no live app pins
-    needs: [status, app]
+    needs: [target, status, app]
     if: ${{ !cancelled() && needs.app.outputs.pointed == 'true' && (needs.status.outputs.pointer_current != 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -519,13 +526,14 @@ jobs:
 
   library-status:
     name: Check the public LDraw library
-    if: github.ref == 'refs/heads/main'
+    needs: target
     runs-on: ubuntu-latest
     outputs:
       needed: ${{ steps.needed.outputs.needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -567,13 +575,14 @@ jobs:
 
   library-publish:
     name: Publish the LDraw library and prune old commits
-    needs: [library-status, prune]
+    needs: [target, library-status, prune]
     if: ${{ !cancelled() && needs.library-status.result == 'success' && needs.library-status.outputs.needed == 'true' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.target.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1

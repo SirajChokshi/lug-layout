@@ -814,14 +814,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --branch main --status completed --limit 50 \
-            --json databaseId,conclusion,createdAt,headSha,url \
+            --json databaseId,conclusion,createdAt,url \
             --jq '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0] // empty')
           if [ -z "$run" ]; then
             echo "::notice::main has no finished Deploy run."
             exit 0
           fi
           url=$(jq -r .url <<<"$run")
-          summary="main's last Deploy run, $url ($(jq -r .createdAt <<<"$run")), for $(jq -r .headSha <<<"$run")"
+          summary="main's last Deploy run, $url ($(jq -r .createdAt <<<"$run"))"
           if [ "$(jq -r .conclusion <<<"$run")" = success ]; then
             echo "$summary, succeeded." >> "$GITHUB_STEP_SUMMARY"
             exit 0
