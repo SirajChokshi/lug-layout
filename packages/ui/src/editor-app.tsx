@@ -49,6 +49,7 @@ import {
   type ShellCommandId,
   type ShellMode,
   type ShowcaseCommandId,
+  boxInContext,
 } from "@brr/client";
 import {
   useCallback,
@@ -843,6 +844,13 @@ function EditorShell({
                 plans={plans}
                 thumbnails={palette.thumbnails}
                 defaultOpen={mode === "plan"}
+                onShow={(scope, key, setsAsParts) => {
+                  const box = editor.selectShoppingLine(scope, key, setsAsParts);
+                  if (box) {
+                    camera.focus(boxInContext(box));
+                    if (narrow) setDrawer(null);
+                  }
+                }}
               />
             ) : (
               <DeferredPanelsFallback
