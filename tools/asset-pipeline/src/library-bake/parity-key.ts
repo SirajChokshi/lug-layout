@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const WASM_PARITY_KEY_MODULE = "tools/asset-pipeline/src/library-bake/parity-key.ts";
 
 export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
+  ".github/actions/engine-wasm",
   ".github/actions/pnpm-install",
   ".github/workflows/ci.yml",
   "Cargo.lock",
@@ -171,10 +172,7 @@ function cargoSections(text: string): ReadonlyArray<CargoSection> {
   });
 }
 
-export function compileParityInputFiles(
-  repoRoot: string,
-  buildOnly = false,
-): ReadonlyArray<string> {
+export function compileParityInputFiles(repoRoot: string): ReadonlyArray<string> {
   const tracked = new Set(
     execFileSync("git", ["ls-files", "-z"], {
       cwd: repoRoot,
@@ -328,28 +326,6 @@ export function compileParityInputFiles(
     add("crates");
   }
 
-  if (buildOnly) {
-    for (const input of [
-      WORKFLOW,
-      "Cargo.lock",
-      "Cargo.toml",
-      "package.json",
-      "pnpm-lock.yaml",
-      "pnpm-workspace.yaml",
-      "rust-toolchain.toml",
-      "rust-toolchain",
-      ".cargo",
-      ".npmrc",
-      ".node-version",
-      ".nvmrc",
-      ENGINE,
-      "tools/cargo-reproducible.sh",
-      WASM_PARITY_KEY_MODULE,
-      ".github/actions/pnpm-install",
-    ])
-      add(input);
-    return [...files].toSorted();
-  }
   for (const file of beforeCrates) files.add(file);
 
   const packages = new Map<string, { dir: string; exports: unknown }>();
@@ -433,13 +409,7 @@ export function compileParityKey(repoRoot: string): string {
   return hashFiles(repoRoot, compileParityInputFiles(repoRoot), compileWorkflow);
 }
 
-export function compileParityBuildKey(repoRoot: string): string {
-  return hashFiles(repoRoot, compileParityInputFiles(repoRoot, true), compileWorkflow);
-}
-
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
-  const key =
-    process.argv[2] === "--build" ? compileParityBuildKey(repoRoot) : compileParityKey(repoRoot);
-  process.stdout.write(`${key}\n`);
+  process.stdout.write(`${compileParityKey(repoRoot)}\n`);
 }

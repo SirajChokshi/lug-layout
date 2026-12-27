@@ -8,6 +8,8 @@ import {
 import { CHUNK_LDU } from "@brr/math";
 import { afterEach, expect, it } from "vitest";
 import {
+  VIEW_AT_X,
+  VIEW_AT_Z,
   VIEW_EYE_X,
   VIEW_EYE_Z,
   VIEW_FLOATS,
@@ -96,7 +98,7 @@ function orbitRing({ centreX, centreZ, radius }: Orbit): Float64Array {
   return ring;
 }
 
-function orbitFrames(orbit: Orbit): () => void {
+function orbitFrames(orbit: Orbit, pan = false): () => void {
   const backend = new ThreeSceneBackend();
   backend.resize(CANVAS_WIDTH_PX, CANVAS_HEIGHT_PX);
   backend["renderer"] = stubRenderer();
@@ -109,6 +111,10 @@ function orbitFrames(orbit: Orbit): () => void {
     step = step + 1 === ORBIT_STEPS ? 0 : step + 1;
     view[VIEW_EYE_X] = ring[step * 2] ?? 0;
     view[VIEW_EYE_Z] = ring[step * 2 + 1] ?? 0;
+    if (pan) {
+      view[VIEW_AT_X] = ring[step * 2] ?? 0;
+      view[VIEW_AT_Z] = (ring[step * 2 + 1] ?? 0) - 1;
+    }
     backend.setView(view);
     backend.renderFrame(stats);
   };
@@ -177,10 +183,10 @@ it(
 );
 
 it(
-  "orbits the 3D view with shadows off, its eye outside the render origin's chunk, building only the 16 B of each frame's one clock read stamping the eye's move (performance.now()'s double return, boxed with inlining off), in every window until the reading is confirmed",
+  "pans the 3D view with shadows off, its target outside the render origin's chunk, building only the 16 B of each frame's one clock read stamping the camera's move (performance.now()'s double return, boxed with inlining off), in every window until the reading is confirmed",
   () => {
     useBoxingClock();
-    const windows = windowsUntilConfirmed(orbitFrames(OUTSIDE_THE_ORIGIN_CHUNK));
+    const windows = windowsUntilConfirmed(orbitFrames(OUTSIDE_THE_ORIGIN_CHUNK, true));
 
     expect(everyWindowAndConfirmation(windows)).toEqual(
       everyWindowReading(windows.length, ONE_CLOCK_READ_A_FRAME),

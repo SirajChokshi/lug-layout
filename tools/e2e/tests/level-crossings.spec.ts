@@ -99,7 +99,7 @@ test("a user's own file of 9V straights placed across a road plate is a crossing
   expect(ramps.length).toBeGreaterThan(0);
   for (const ramp of ramps) expect(ramp.studMates).toBeGreaterThan(0);
   await expect.poll(() => editor.rampPreviewParts()).toBe(ramps.length);
-  const summary = page.getByRole("region", { name: "Roads" }).locator(".crossing-summary");
+  const summary = page.locator(".layout-checks").locator(".crossing-summary");
   await expect(summary).toContainText("Flush with the rail top");
   await expect(summary).toContainText(`${ramps.length} still to build`);
 });

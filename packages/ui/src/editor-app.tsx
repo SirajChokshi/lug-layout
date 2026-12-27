@@ -27,6 +27,7 @@ import {
   type ILayerService,
   type InputShell,
   type INotices,
+  type IConfirmations,
   type IOutcomes,
   type ILayoutSize,
   type IOwnedParts,
@@ -49,6 +50,7 @@ import {
   type ShellCommandId,
   type ShellMode,
   type ShowcaseCommandId,
+  boxInContext,
 } from "@brr/client";
 import {
   useCallback,
@@ -61,6 +63,7 @@ import {
   type ReactNode,
 } from "react";
 import { CommandPalette } from "./command-palette.tsx";
+import { ConfirmationsContext, ConfirmHost, useConfirming } from "./confirm-dialog.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
@@ -88,6 +91,7 @@ import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { ShowcaseBar, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
+import { SignalMarks } from "./signal-marks.tsx";
 import { StationMarks, SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
 import { TrainTags } from "./train-tags.tsx";
@@ -114,7 +118,7 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
-import { EditMenu, FileMenu, HelpMenu } from "./command-menus.tsx";
+import { EditMenu, FileMenu, HelpMenu, ViewMenu } from "./command-menus.tsx";
 import { useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
@@ -163,6 +167,7 @@ interface EditorAppProps {
   readonly input: IInputController;
   readonly notices: INotices;
   readonly outcomes: IOutcomes;
+  readonly confirmations: IConfirmations;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
   readonly showcase: IShowcase;
@@ -474,9 +479,11 @@ export function EditorApp(props: EditorAppProps) {
     [printRequests, requestPrint],
   );
   return (
-    <PrintRequestContext.Provider value={printRequest}>
-      <EditorShell {...props} />
-    </PrintRequestContext.Provider>
+    <ConfirmationsContext.Provider value={props.confirmations}>
+      <PrintRequestContext.Provider value={printRequest}>
+        <EditorShell {...props} />
+      </PrintRequestContext.Provider>
+    </ConfirmationsContext.Provider>
   );
 }
 
@@ -507,6 +514,7 @@ function EditorShell({
   input,
   notices,
   outcomes,
+  confirmations,
   runningGear,
   starters,
   showcase,
@@ -543,10 +551,11 @@ function EditorShell({
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
+    if (confirmations.pending() !== null) return;
     if (overlay !== null) setOverlay(null);
     else if (filesDialogOpen) closeFilesDialog();
     else starters.dismiss();
-  }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
+  }, [overlay, filesDialogOpen, closeFilesDialog, starters, confirmations]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, mode, editor, camera, play);
@@ -579,6 +588,7 @@ function EditorShell({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (confirmations.pending() !== null) return;
       if (isFileCommand(id)) {
         setOverlay(null);
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
@@ -617,6 +627,7 @@ function EditorShell({
       mode,
       narrow,
       outcomes,
+      confirmations,
       panels,
       play,
       showcase,
@@ -627,7 +638,8 @@ function EditorShell({
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
     [input],
   );
-  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen;
+  const confirming = useConfirming();
+  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen || confirming;
   const shell = useMemo<InputShell>(
     () => ({
       runShellCommand,
@@ -720,6 +732,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <StationMarks play={play} />
+      <SignalMarks play={play} />
       <HotbarDock
         editor={editor}
         snapshot={snapshot}
@@ -756,6 +769,7 @@ function EditorShell({
           {!narrow && (
             <>
               <EditMenu editor={editor} play={playSnapshot} input={input} />
+              <ViewMenu editor={editor} play={playSnapshot} input={input} />
               <HelpMenu editor={editor} play={playSnapshot} input={input} />
             </>
           )}
@@ -844,7 +858,7 @@ function EditorShell({
               />
             )}
           </ChromeSnapshot>
-          <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
+          <RoadsPanel editor={editor} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
           {deferred.status === "loaded" ? (
@@ -943,6 +957,13 @@ function EditorShell({
                 plans={plans}
                 thumbnails={palette.thumbnails}
                 defaultOpen={mode === "plan"}
+                onShow={(scope, key, setsAsParts) => {
+                  const box = editor.selectShoppingLine(scope, key, setsAsParts);
+                  if (box) {
+                    camera.focus(boxInContext(box));
+                    if (narrow) setDrawer(null);
+                  }
+                }}
               />
             ) : (
               <DeferredPanelsFallback
@@ -1022,6 +1043,7 @@ function EditorShell({
           )}
         </LiveSnapshot>
       )}
+      <ConfirmHost />
     </div>
   );
 }

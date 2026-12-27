@@ -11,7 +11,7 @@ export type Decoded<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly issues: ReadonlyArray<Issue> };
 
-const MOST_ISSUES_LISTED = 100;
+const MOST_ISSUES_LISTED = 10;
 
 export function issueText(issues: ReadonlyArray<Issue>): string {
   const listed = issues

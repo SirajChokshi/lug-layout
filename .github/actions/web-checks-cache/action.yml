@@ -1,6 +1,10 @@
 name: Web checks cache
 description: Restores or saves Turbo's TypeScript, lint and web build results. Only main saves them.
 inputs:
+  commit:
+    description: Commit whose build results are cached
+    required: false
+    default: ""
   mode:
     description: restore or save
     required: false
@@ -12,7 +16,7 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: .cache/web-checks
-        key: web-checks-v1-${{ runner.os }}-${{ github.sha }}
+        key: web-checks-v1-${{ runner.os }}-${{ inputs.commit || github.sha }}
         restore-keys: web-checks-v1-${{ runner.os }}-
     - if: ${{ inputs.mode == 'restore' }}
       shell: bash
@@ -22,7 +26,7 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: .cache/web-checks
-        key: web-checks-v1-${{ runner.os }}-${{ github.sha }}
+        key: web-checks-v1-${{ runner.os }}-${{ inputs.commit || github.sha }}
         lookup-only: true
     - if: ${{ inputs.mode == 'save' && github.ref == 'refs/heads/main' && steps.existing.outputs.cache-hit != 'true' }}
       shell: bash
@@ -31,4 +35,4 @@ runs:
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: .cache/web-checks
-        key: web-checks-v1-${{ runner.os }}-${{ github.sha }}
+        key: web-checks-v1-${{ runner.os }}-${{ inputs.commit || github.sha }}
