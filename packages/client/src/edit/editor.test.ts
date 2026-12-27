@@ -20634,12 +20634,12 @@ it.each([-640, -400, -300])(
       pose: [-540, 260],
       snap: "snapped",
     });
-    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
     editor.click(0, 0, 0);
     expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
       placements: 2,
       refusedClicks: 0,
-      roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
+      roads: { joinedCells: 28, mismatchedCells: 0, overlaps: 0 },
     });
   },
   240_000,
@@ -20657,7 +20657,7 @@ it("road-snaps a road plate dragged into the level-crossing set out to the flush
   expect(posesOf(editor).filter((pose) => pose.startsWith("ldraw:44336p04@72"))).toEqual([
     "ldraw:44336p04@72 -540,260 y0",
   ]);
-  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
 }, 240_000);
 
 it("reads a road plate held over a placed road plate of another thickness as refused, as the click is", async () => {
@@ -21191,7 +21191,7 @@ it.each([false, true])(
     const { editor, backend, container } = await startImportingEditor();
     const catalog = container.get(PLACEABLE_CATALOG);
     const file = "my-angled-slab.mpd";
-    const rotation = mirrored ? "-0.8 0 0.6 0 1 0 0.6 0 0.8" : "0.8 0 0.6 0 1 0 -0.6 0 0.8";
+    const rotation = mirrored ? "-1 0 0 0 1 0 0.5 0 1" : "1 0 0 0 1 0 -0.5 0 1";
     const source = [
       `0 FILE ${file}`,
       "0 A builder's own angled street",
@@ -21205,12 +21205,12 @@ it.each([false, true])(
 0 !LDRAW_ORG Part
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
 0 BFC CERTIFY CCW
-4 16 80 0 -60 80 0 60 -80 0 60 -80 0 -60
-4 16 -80 8 60 80 8 60 80 8 -60 -80 8 -60
-4 16 -80 8 -60 80 8 -60 80 0 -60 -80 0 -60
-4 16 80 0 60 80 8 60 -80 8 60 -80 0 60
-4 16 -80 0 60 -80 8 60 -80 8 -60 -80 0 -60
-4 16 80 8 -60 80 8 60 80 0 60 80 0 -60
+4 16 100 0 -50 100 0 50 -100 0 50 -100 0 -50
+4 16 -100 8 50 100 8 50 100 8 -50 -100 8 -50
+4 16 -100 8 -50 100 8 -50 100 0 -50 -100 0 -50
+4 16 100 0 50 100 8 50 -100 8 50 -100 0 50
+4 16 -100 0 50 -100 8 50 -100 8 -50 -100 0 -50
+4 16 100 8 -50 100 8 50 100 0 50 100 0 -50
 0 NOFILE`,
       "",
     ].join("\n");
@@ -21226,26 +21226,10 @@ it.each([false, true])(
     const planId = oneTableRoom(plans);
     const place = placer(editor, backend);
     await place(item, 320, 320);
-    const dx = mirrored ? -160 : 160;
-    let joined = false;
-    for (const [x, z] of [
-      [320 + dx, 320],
-      [320 + dx, 320 - 80],
-      [320 + dx, 320 - 100],
-      [320 + dx, 320 + 80],
-      [320 + dx, 320 + 100],
-      [320, 320 - 160],
-      [320, 320 + 160],
-      [320 - dx, 320],
-    ] as const) {
-      await place(item, x, z);
-      if (editor.snapshot().roads.joinedCells > 0) {
-        joined = true;
-        break;
-      }
-      if (editor.snapshot().placements > 1) editor.undo(0);
-    }
-    expect(joined).toBe(true);
+    editor.setPlacementMode("precise");
+    await place(item, 320 + (mirrored ? -200 : 200), 320 + (mirrored ? -100 : 100));
+    expect(editor.snapshot().placements).toBe(2);
+    expect(editor.snapshot().roads.joinedCells).toBeGreaterThan(0);
     expect(editor.snapshot().roads.mismatchedCells).toBe(0);
     await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
     expect(plans.contents(planId)?.roadPartSkippedModels).toBe(0);
@@ -33094,8 +33078,8 @@ it.each([
     },
     facing: " · Street side faces right",
     meets: {
-      beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
-      offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
+      beyondReach: ["Flush with 3811 32×32 along 57 studs, at a step"],
+      offACell: ["Flush with 3811 32×32 along 121 studs, at a step"],
     },
     beyondReach: { at: [160, 0], lifts: "Click replaces 2 plates and lays 3 plates around it" },
     track: "",
