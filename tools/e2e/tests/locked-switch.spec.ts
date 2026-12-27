@@ -60,7 +60,7 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   await throwInBuild();
   await editor.escape();
   await expect(outcome).toHaveText(
-    "my-container-and-tank-wagons stands on this track · move it off to unlock this track",
+    "my-container-and-tank-wagons stands on this track (0.1 studs back from the layout's starting point) · move it off to unlock this track",
   );
   expect(await switchRef()).toBe(before);
 

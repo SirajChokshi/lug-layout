@@ -575,8 +575,11 @@ function carriedIn(
   return { ...plan, outlines };
 }
 
-function carriedAcross(move: string): string {
-  return across("Track carried by my-run.ldr at stud 0, 0", move);
+function carriedAcross(move: string, left = 75.5, back = 46): string {
+  return across(
+    `Track carried by my-run.ldr (on A, ${left} studs from the left and ${back} studs from the back)`,
+    move,
+  );
 }
 
 function onTheSeam(track: ReadonlyArray<string>): Pose16 {
@@ -690,7 +693,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       );
     expect([besideFrom(SEAM_STUDS - 24n), besideFrom(SEAM_STUDS - 28n)]).toEqual([
       [carriedAcross(EIGHT_EITHER_WAY)],
-      [carriedAcross('Move 24 studs toward "A" or 28 toward "B".')],
+      [carriedAcross('Move 24 studs toward "A" or 28 toward "B".', 71.5)],
     ]);
   });
 
@@ -747,7 +750,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       outlineRows(besideTheJoiner),
     ]).toEqual([
       [
-        `seam: my-run.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "A" or 1 stud toward "B". ${ONE_TOP}`,
+        `seam: my-run.ldr (on A, 83.5 studs from the left and 46 studs from the back) stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "A" or 1 stud toward "B". ${ONE_TOP}`,
       ],
       [],
     ]);
@@ -757,7 +760,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     expect([userRunFrom(EDGE_STUDS - 32n), userRunFrom(EDGE_STUDS - 31n)]).toEqual([
       [],
       [
-        "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+        "trackOffTable: Track carried by my-9v-run.ldr (on Table, 168.5 studs from the left and 46 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
       ],
     ]);
   });
@@ -779,7 +782,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       (beyond?.maxX ?? 0) > EDGE_TABLE.maxX + 1000,
     ]).toEqual([true, true, true]);
     expect(outlineRows(plan)).toEqual([
-      "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 400 mm past the edge of every table. It is entirely off the tables.",
+      "trackOffTable: Track carried by my-9v-run.ldr (outside Table, 29.5 studs past the right edge and 46 studs from the back) overhangs the tables: part of its outline is more than 400 mm past the edge of every table. It is entirely off the tables.",
     ]);
   });
 
@@ -794,7 +797,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       footing: brick,
     });
     expect(outlineRows(plan)).toEqual([
-      "trackOffTable: Track carried by my-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+      "trackOffTable: Track carried by my-run.ldr (on Table, 49.5 studs from the left and 0 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
     ]);
   });
 
@@ -808,6 +811,6 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     });
     const [straight] = plan.outlines;
     expect([(straight?.maxX ?? 0) > 1000, (straight?.maxZ ?? 0) > 1000]).toEqual([true, true]);
-    expect(outlineRows(plan)).toEqual([carriedAcross(NO_END_FACES_ACROSS)]);
+    expect(outlineRows(plan)).toEqual([carriedAcross(NO_END_FACES_ACROSS, 36.1, 36.8)]);
   });
 });

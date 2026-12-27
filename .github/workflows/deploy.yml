@@ -552,7 +552,7 @@ jobs:
       checks: read
       actions: read
     outputs:
-      pointed: ${{ steps.point.outputs.pointed }}
+      pointed: ${{ steps.verify-live.outputs.pointed }}
     env:
       PRODUCTION_URL: https://brickrailroad.chokshi.org/
     steps:
@@ -650,11 +650,13 @@ jobs:
         if: steps.deploy.outputs.deployed == 'true'
         run: |
           entry=$(grep -o 'assets/index-[^"]*\.js' apps/web/dist/index.html)
-          for attempt in $(seq 1 30); do
-            if curl -fsS "$PRODUCTION_URL" | grep -qF "$entry"; then exit 0; fi
-            sleep 10
+          in_a_row=0
+          for attempt in $(seq 1 100); do
+            if curl -fsS "$PRODUCTION_URL" | grep -qF "$entry"; then in_a_row=$((in_a_row + 1)); else in_a_row=0; fi
+            if [[ $in_a_row == 10 ]]; then exit 0; fi
+            sleep 3
           done
-          echo "::error::$PRODUCTION_URL still doesn't serve this build after 5 minutes."
+          echo "::error::$PRODUCTION_URL still doesn't serve this build on every request after 5 minutes."
           exit 1
       - name: Check this commit against Production
         if: steps.deploy.outputs.deployed == 'true'
@@ -666,20 +668,20 @@ jobs:
           LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
         run: python3 .github/deploy-order.py live
       - name: Move current/app.json to the bundle Production now pins, keeping the one it replaces as previous
-        id: point
         if: steps.deploy.outputs.deployed == 'true'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
-        run: |
-          node tools/asset-pipeline/src/pointer/cli.ts point
-          echo "pointed=true" >> "$GITHUB_OUTPUT"
+        run: node tools/asset-pipeline/src/pointer/cli.ts point
       - name: Check that the app Production serves pins the bundle current/app.json names, and that it's served
+        id: verify-live
         if: steps.deploy.outputs.deployed == 'true'
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
-        run: node tools/asset-pipeline/src/pointer/cli.ts verify-live
+        run: |
+          node tools/asset-pipeline/src/pointer/cli.ts verify-live --wait
+          echo "pointed=true" >> "$GITHUB_OUTPUT"
       - name: Hold every model and open every starter on Production itself
         if: steps.deploy.outputs.deployed == 'true'
         env:

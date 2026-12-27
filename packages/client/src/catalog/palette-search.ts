@@ -51,7 +51,6 @@ import { paletteResults, withoutExcludedParts } from "./palette-results.ts";
 export type { RankedItem as PaletteRow } from "./catalog-results.ts";
 
 export interface PaletteTrackCategories {
-  readonly brushes: ReadonlyArray<TrackBrushChoice>;
   readonly chosen: TrackBrushChoice | null;
 }
 
@@ -224,12 +223,18 @@ function rankedItems(
 
 function trackCategories(
   category: PaletteCategory,
-  { trackBrushes, trackCategory }: PaletteCatalogSnapshot,
+  { trackBrushes, trackCategory, allowThirdParty }: PaletteCatalogSnapshot,
 ): PaletteTrackCategories | null {
   if (category !== "track" || trackBrushes.length === 0) return null;
+  const available = trackBrushes.filter(
+    (brush) => allowThirdParty || brush.thirdPartyVendor === null,
+  );
   return {
-    brushes: trackBrushes,
-    chosen: trackBrushes.find((brush) => brush.brush === trackCategory) ?? null,
+    chosen:
+      available.find((brush) => brush.brush === trackCategory) ??
+      available.find((brush) => brush.active) ??
+      available[0] ??
+      null,
   };
 }
 

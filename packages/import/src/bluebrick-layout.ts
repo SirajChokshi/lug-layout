@@ -1,5 +1,5 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
-import { pose16, type Pose16, type Rot90 } from "@brr/math";
+import { STUD_LDU, pose16, type Pose16, type Rot90 } from "@brr/math";
 import type {
   BlueBrickBrickRef,
   BlueBrickMap,
