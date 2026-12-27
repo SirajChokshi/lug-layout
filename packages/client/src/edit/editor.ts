@@ -19019,10 +19019,22 @@ export class Editor implements IEditor, IEditedWorld {
     this.pinClickIntent = intent;
     const replay = (): void => {
       if (this.pinDrop === replay) this.pinDrop = null;
+      const held = this.gesture;
+      const shown = this.shownEdits;
+      const world = this.world;
       try {
         this.withActionInput(input, () => this.clickWith(hit, pick, eventTimeMs));
       } catch (error) {
-        if (this.pinDrop === null && this.gesture?.kind === "paste") this.pinDrop = replay;
+        if (this.world === world) {
+          this.keepGestureForRetry(error, held, shown);
+          if (this.pinDrop === null && this.gesture?.kind === "paste") this.pinDrop = replay;
+        }
+        if (isLayoutPending(error) && this.pinDrop === replay && this.world === world) {
+          this.queuePreviewRefresh(() => {
+            if (this.pinDrop === replay && this.world === world) replay();
+          });
+          return;
+        }
         throw error;
       }
       if (this.afterQueuedClick.length > 0) this.settleQueuedClick();
