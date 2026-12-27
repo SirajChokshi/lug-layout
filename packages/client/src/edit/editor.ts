@@ -1709,6 +1709,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   aimKeyboard(step: KeyboardStep): void;
   commitKeyboard(eventTimeMs: number): void;
   releaseKeyboard(): void;
+  pointerCell(): LatticeCell | null;
   selectNext(step: 1 | -1): void;
   holdPointer(pressed: boolean): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -5113,6 +5114,7 @@ class ActionInput {
   copied: Copied | null = null;
   layer = BASE_LAYER_ID;
   handClaim = 0;
+  cursorMoves = 0;
   drag: "start" | "move" | "end" | null = null;
 
   copy(input: ActionInput): void {
@@ -5146,6 +5148,7 @@ class ActionInput {
     this.copied = input.copied;
     this.layer = input.layer;
     this.handClaim = input.handClaim;
+    this.cursorMoves = input.cursorMoves;
     this.drag = input.drag;
     this.ray.set(input.ray);
     this.view.copy(input.view);
@@ -5201,6 +5204,11 @@ function copyActionField<K extends (typeof ACTION_CURSOR_FIELDS)[number]>(
   field: K,
 ): void {
   to[field] = from[field];
+}
+
+function copyActionCursor(to: ActionInput, from: ActionInput): void {
+  for (const field of ACTION_CURSOR_FIELDS) copyActionField(to, from, field);
+  for (const field of ACTION_CURSOR_ARRAYS) to[field].set(from[field]);
 }
 
 @injectable()
@@ -11582,14 +11590,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   chooseItem(id: string | null): void {
     this.forgetPick();
+    const fromKeyboard = this.pickedFromKeyboard();
     this.settleEdit(() => {
       if (id === null) this.dropDownloadClick();
-      this.chooseItemNow(id);
+      this.chooseItemKept(id, fromKeyboard);
     });
   }
 
   private chooseItemNow(id: string | null): void {
-    const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
+    const fromKeyboard = this.pickedFromKeyboard();
     if (this.waitsBehindClick(() => this.chooseItemKept(id, fromKeyboard))) return;
     this.handOwner = Math.max(this.handOwner, this.pressedClaim());
     this.keepsPickedFrame = this.placementMode() === "precise";
@@ -11599,13 +11608,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (id !== null) {
       this.update({
         holdSerial: this.state.holdSerial + 1,
-        holdFromKeyboard: this.heldFromKeyboard ?? this.keyboardPicks(),
+        holdFromKeyboard: this.pickedFromKeyboard(),
       });
     }
   }
 
   followKeyboardPicks(keyboardPicks: () => boolean): void {
     this.keyboardPicks = keyboardPicks;
+  }
+
+  private pickedFromKeyboard(): boolean {
+    return this.heldFromKeyboard ?? this.keyboardPicks();
   }
 
   private keyboardPicks: () => boolean = () => false;
@@ -11897,7 +11910,7 @@ export class Editor implements IEditor, IEditedWorld {
               if (pending === id && !this.fillHoldsCopy(id)) this.continueHold(id);
               holding = false;
             }
-            if (queued !== null) this.failLater(() => this.replayWaiting(queued));
+            if (queued !== null) this.failLater(() => this.replayPressed(queued));
             this.settleQueuedClick();
           });
         },
@@ -11948,7 +11961,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (seen) this.handSeen = this.handNow();
     if (cursor === null || this.state.keyboardCursor !== null) return;
     if (this.state.mode !== "place" || this.state.activeItem === null) return;
-    this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
+    this.aimKeyboardCell(cursor);
   }
 
   private moveClickTo(queued: QueuedClick, item: string): void {
@@ -13222,6 +13235,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.copied = this.copied;
     input.layer = this.placingLayer();
     input.handClaim = this.pressedClaim();
+    input.cursorMoves = this.replayingInput?.cursorMoves ?? this.cursorMoves;
     return input;
   }
 
@@ -13326,11 +13340,14 @@ export class Editor implements IEditor, IEditedWorld {
       const result = this.saveActionInput();
       const merged = this.saveActionInput(result);
       if (cursorMoved) {
-        for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
-        for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
+        copyActionCursor(merged, live);
       }
-      if (result.keyboardCursor === installed.keyboardCursor)
+      if (
+        result.keyboardCursor === installed.keyboardCursor ||
+        live.cursorMoves !== input.cursorMoves
+      ) {
         merged.keyboardCursor = live.keyboardCursor;
+      }
       if (
         result.placementMode === installed.placementMode &&
         result.placementModeOverride === installed.placementModeOverride
@@ -13412,8 +13429,12 @@ export class Editor implements IEditor, IEditedWorld {
         later.placementModeOverride = after.placementModeOverride;
       }
       if (before.copied !== after.copied) later.copied = after.copied;
-      if (before.keyboardCursor !== after.keyboardCursor) {
+      if (
+        before.keyboardCursor !== after.keyboardCursor &&
+        later.cursorMoves === input.cursorMoves
+      ) {
         later.keyboardCursor = after.keyboardCursor;
+        copyActionCursor(later, after);
       }
     }
   }
@@ -16191,10 +16212,21 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly hoverViewNow = (): HoverView | null => this.hoverView();
 
+  private cursorMoves = 0;
+
+  private noteCursorMove(): void {
+    if (this.replayingInput === null) this.cursorMoves += 1;
+  }
+
   aimKeyboard(step: KeyboardStep): void {
+    this.noteCursorMove();
+    this.aimKeyboardCell(step.cell);
+  }
+
+  private aimKeyboardCell(cell: LatticeCell): void {
     this.keptAim = false;
-    this.hovering = this.cellHit(step.cell.x, step.cell.z);
-    this.update({ keyboardCursor: step.cell });
+    this.hovering = this.cellHit(cell.x, cell.z);
+    this.update({ keyboardCursor: cell });
     if (this.holdsActionPreview()) {
       this.deferredHover = true;
       this.showGuides();
@@ -16206,7 +16238,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   commitKeyboard(eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const cell = this.state.keyboardCursor;
       if (cell === null) return;
       this.clickWith(
@@ -16217,7 +16249,16 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  pointerCell(): LatticeCell | null {
+    return this.hovering ? { x: this.hoverX, z: this.hoverZ } : null;
+  }
+
   releaseKeyboard(): void {
+    this.noteCursorMove();
+    this.hideCursor();
+  }
+
+  private hideCursor(): void {
     if (this.state.keyboardCursor === null) return;
     this.update({ keyboardCursor: null });
     this.pointerLeave();
@@ -16462,6 +16503,11 @@ export class Editor implements IEditor, IEditedWorld {
     };
     if (queued.input) this.actionInputs.set(run, queued.input);
     this.settleEdit(run);
+  }
+
+  private replayPressed(queued: QueuedClick): void {
+    if (queued.input) this.withActionInput(queued.input, () => this.replayWaiting(queued));
+    else this.replayWaiting(queued);
   }
 
   private replayWaiting(queued: QueuedClick): void {
@@ -25010,7 +25056,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.releaseDeferredGroup();
       this.update({ selectionRefusal: null });
     }
-    this.releaseKeyboard();
+    this.hideCursor();
   }
 
   private settledGroup(held: HeldGroup, aimed: GroupPlacement | null): GroupPlacement | null {

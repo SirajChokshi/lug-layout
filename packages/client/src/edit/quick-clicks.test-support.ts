@@ -9,14 +9,17 @@ import {
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
 import type { IPaletteDrag } from "../catalog/palette-drag.ts";
+import type { IInputController } from "../input/input-controller.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import {
+  INPUT_CONTROLLER,
   LAYER_SERVICE,
   LAYOUT_DRIVE,
   LAYOUT_WORKER,
   PALETTE_DRAG,
   PLAN_SERVICE,
+  SIM_WORKER_FACTORY,
 } from "../tokens.ts";
 import { importUsersBricks, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -46,10 +49,14 @@ interface DragIn {
 }
 
 export type Step =
-  | { readonly kind: "click" | "point"; readonly x: number; readonly z: number }
+  | {
+      readonly kind: "click" | "point" | "keyboard cursor";
+      readonly x: number;
+      readonly z: number;
+    }
   | { readonly kind: "view"; readonly x: number; readonly z: number; readonly zoom: number }
   | { readonly kind: "turn"; readonly direction: 1 | -1 }
-  | { readonly kind: "pick"; readonly part: number }
+  | { readonly kind: "pick" | "keyboard pick"; readonly part: number }
   | DragIn
   | Drag
   | {
@@ -69,7 +76,8 @@ export type Step =
         | "place more"
         | "group"
         | "fill tables"
-        | "grid";
+        | "grid"
+        | "enter";
     };
 
 export interface Parts {
@@ -99,6 +107,7 @@ export class Builder {
   private started: Editor | null = null;
   private planService: IPlanService | null = null;
   private paletteDrag: IPaletteDrag | null = null;
+  private inputController: IInputController | null = null;
   private layerService: ILayerService | null = null;
 
   static async start(parts: Parts): Promise<Builder> {
@@ -112,6 +121,11 @@ export class Builder {
   get editor(): Editor {
     if (this.started === null) throw new Error("the editor hasn't started");
     return this.started;
+  }
+
+  private get input(): IInputController {
+    if (this.inputController === null) throw new Error("the editor hasn't started");
+    return this.inputController;
   }
 
   private get palette(): IPaletteDrag {
@@ -151,11 +165,13 @@ export class Builder {
       if (this.parts.stored) bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
       bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
       bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+      bound.rebind(SIM_WORKER_FACTORY).toConstantValue(() => new MessageChannel().port1);
     });
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     this.started = editor;
     this.planService = container.get(PLAN_SERVICE);
     this.paletteDrag = container.get(PALETTE_DRAG);
+    this.inputController = container.get(INPUT_CONTROLLER);
     this.layerService = container.get(LAYER_SERVICE);
     if (this.parts.table) this.plan.drawTable(this.parts.table);
     const { view } = this;
@@ -396,7 +412,7 @@ export class Builder {
   press(x: number, z: number) {
     const { editor } = this;
     const from = this.ndcOf(x, z);
-    editor.pointerMove(...from);
+    this.input.hover(...from);
     const press = editor.deferPointerGesture(...from);
     const tool = press === null && editor.dragStart(...from);
     const select = press === null && !tool ? editor.selectDragStart(...from, false) : null;
@@ -432,7 +448,7 @@ export class Builder {
       case "point":
       case "click": {
         const [ndcX, ndcY] = this.ndcOf(step.x, step.z);
-        editor.pointerMove(ndcX, ndcY);
+        this.input.hover(ndcX, ndcY);
         if (step.kind === "point") return;
         const press = editor.deferPointerGesture(ndcX, ndcY);
         if (press !== null) press.end(ndcX, ndcY, 0, false, false);
@@ -448,6 +464,21 @@ export class Builder {
         return;
       case "pick":
         editor.chooseItem(this.items[step.part] ?? null);
+        return;
+      case "keyboard pick":
+        this.input.noteKeyboardActivation();
+        editor.chooseItem(this.items[step.part] ?? null);
+        return;
+      case "keyboard cursor":
+        editor.aimKeyboard({
+          kind: "keyboard-step",
+          cell: { x: step.x, z: step.z },
+          dx: 0,
+          dz: 0,
+        });
+        return;
+      case "enter":
+        this.input.run("cursor-commit", 0);
         return;
       case "drag in":
         this.dragIn(step.part, step.x, step.z);
@@ -561,8 +592,8 @@ export class Builder {
 
   async outcome(stepsBefore: number) {
     const { editor } = this;
-    const { mode, placementMode } = editor.snapshot();
-    const now = { layout: this.layout(), held: this.held(), mode, placementMode };
+    const { mode, placementMode, keyboardCursor } = editor.snapshot();
+    const now = { layout: this.layout(), held: this.held(), mode, placementMode, keyboardCursor };
     editor.chooseItem(null);
     await this.settled();
     const undone: string[] = [];

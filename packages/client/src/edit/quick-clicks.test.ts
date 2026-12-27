@@ -31,6 +31,7 @@ const DELETE: Step = { kind: "delete" };
 const FILL: Step = { kind: "fill tables" };
 const GRID: Step = { kind: "grid" };
 const PLAN_VIEW: Step = { kind: "plan view" };
+const ENTER: Step = { kind: "enter" };
 
 const builders: Builder[] = [];
 
@@ -55,6 +56,14 @@ function dragAcross(x: number, toX: number, turned = false): Step {
 
 function pick(part: number): Step {
   return { kind: "pick", part };
+}
+
+function pickWithKeys(part: number): Step {
+  return { kind: "keyboard pick", part };
+}
+
+function cursorTo(x: number, z = 0): Step {
+  return { kind: "keyboard cursor", x, z };
 }
 
 const PUT_DOWN: ReadonlyArray<Step> = [pick(0), { kind: "point", x: 320, z: 320 }, ESCAPE];
@@ -243,6 +252,25 @@ const CASES: ReadonlyArray<Case> = [
       "part 0 at 400,320 up 0 turned 0",
       "part 0 at 480,320 up 0 turned 0",
       "placed at 0,0 up 0 turned 0",
+    ],
+  },
+  {
+    name: "a brick placed with Enter right after a click and picking it with the keyboard",
+    parts: PLAIN,
+    held: [pick(0)],
+    quick: [clickAt(320), pickWithKeys(1), ENTER],
+    layout: ["part 0 at 320,0 up 0 turned 0", "part 1 at 320,0 up 3 turned 0"],
+  },
+  {
+    name: "my suitcase placed with Enter right after picking it with the keyboard, and again further on",
+    parts: OWN,
+    held: [pickWithKeys(1)],
+    quick: [cursorTo(320), ENTER, pickWithKeys(0), ENTER, cursorTo(640), ENTER],
+    loading: true,
+    layout: [
+      "part 0 at 0,160 up 0 turned 0",
+      "part 0 at 640,0 up 0 turned 0",
+      "part 1 at 320,0 up 0 turned 0",
     ],
   },
   {
@@ -920,6 +948,21 @@ const SELECTING: ReadonlyArray<Step["kind"]> = [
 ];
 const DRAGGING: ReadonlyArray<Step["kind"]> = [...ACTS, "drag", "drag"];
 const DRAGGING_IN: ReadonlyArray<Step["kind"]> = [...ACTS, "drag in", "drag in", "drag in"];
+const KEYS_WHILE_LOADING: ReadonlyArray<Step["kind"]> = [
+  "keyboard cursor",
+  "keyboard cursor",
+  "keyboard cursor",
+  "enter",
+  "enter",
+  "enter",
+  "keyboard pick",
+  "keyboard pick",
+  "turn",
+  "mode",
+  "click",
+  "point",
+];
+const KEYS: ReadonlyArray<Step["kind"]> = [...KEYS_WHILE_LOADING, "escape", "undo", "redo"];
 const WHILE_LOADING: ReadonlyArray<Step["kind"]> = [
   "click",
   "click",
@@ -941,6 +984,7 @@ function walked({ parts, xs, zs, acts = ACTS }: Walk, seed: number) {
     switch (kind) {
       case "click":
       case "point":
+      case "keyboard cursor":
         return { kind, x: oneOf(xs, 0), z: oneOf(zs, 0) };
       case "view":
         return {
@@ -952,6 +996,7 @@ function walked({ parts, xs, zs, acts = ACTS }: Walk, seed: number) {
       case "turn":
         return { kind, direction: random() < 0.75 ? 1 : -1 };
       case "pick":
+      case "keyboard pick":
         return { kind, part: Math.floor(random() * partCount) };
       case "drag in":
         return {
@@ -1002,6 +1047,23 @@ const WALKS: ReadonlyArray<Walk> = [
     zs: [0, 320],
     acts: SELECTING,
     seeds: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
+    of: "plain bricks placed with the keyboard",
+    parts: PLAIN,
+    xs: [0, 40, 320, 640],
+    zs: [0, 320],
+    acts: KEYS,
+    seeds: [2, 3, 4, 7, 16, 19],
+  },
+  {
+    of: "my own parts placed with the keyboard while they load",
+    parts: OWN,
+    xs: [0, 60, 320],
+    zs: [0, 200],
+    acts: KEYS_WHILE_LOADING,
+    loading: true,
+    seeds: [2, 3, 4, 7, 10, 13],
   },
   {
     of: "my own parts while they load",

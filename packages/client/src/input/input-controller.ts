@@ -18,6 +18,7 @@ import {
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
+  movesKeyboardCursor,
   pickPlacement,
   reportBlockedCommand,
   runEditorAction,
@@ -505,6 +506,10 @@ export class InputController implements IInputController {
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "save") this.shell?.commitFocusedField?.();
+    if (movesKeyboardCursor(match.id)) {
+      this.runMatchNow(match, eventTimeMs);
+      return;
+    }
     this.editor.inOrder(
       () => this.runMatchNow(match, eventTimeMs),
       WORLD_SWITCH_COMMANDS.has(match.id),

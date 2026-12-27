@@ -277,6 +277,11 @@ const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
 );
+
+export function movesKeyboardCursor(id: CommandId): boolean {
+  return CURSOR_MOVE_BY_ID.has(id);
+}
+
 const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
   ...CURSOR_MOVES.map(({ id }) => id),
   "rotate",
@@ -1849,8 +1854,7 @@ function onStud(ldu: number): number {
 }
 
 function cursorStart(editor: IEditor, camera: IEditorCamera): LatticeCell {
-  const { hover } = editor.snapshot();
-  const from = hover ?? camera.target();
+  const from = editor.pointerCell() ?? camera.target();
   return { x: onStud(from.x), z: onStud(from.z) };
 }
 
