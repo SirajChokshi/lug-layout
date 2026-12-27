@@ -86,3 +86,34 @@ pub fn enclose(points: impl Iterator<Item = Vec3>) -> Bounds {
 pub fn world_bounds(matrix: &Affine, local: Bounds) -> Bounds {
     enclose(corners(matrix, local))
 }
+
+pub fn overlapping_graph(
+    bounds: &[Bounds],
+    mut connected: impl FnMut(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..bounds.len()).collect();
+    order.sort_unstable_by(|&a, &b| bounds[a][0][0].total_cmp(&bounds[b][0][0]).then(a.cmp(&b)));
+    let mut neighbours = vec![Vec::new(); bounds.len()];
+    let mut link = |a: usize, b: usize| {
+        let (own, other) = (&bounds[a], &bounds[b]);
+        let separated =
+            (0..3).any(|axis| own[1][axis] < other[0][axis] || other[1][axis] < own[0][axis]);
+        let (i, j) = (a.min(b), a.max(b));
+        if !separated && connected(i, j) {
+            neighbours[i].push(j);
+            neighbours[j].push(i);
+        }
+    };
+    for (at, &a) in order.iter().enumerate() {
+        for &b in order[at + 1..]
+            .iter()
+            .take_while(|&&b| bounds[b][0][0] <= bounds[a][1][0])
+        {
+            link(a, b);
+        }
+    }
+    for adjacent in &mut neighbours {
+        adjacent.sort_unstable();
+    }
+    neighbours
+}

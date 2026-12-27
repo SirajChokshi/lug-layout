@@ -128,7 +128,7 @@ import {
   type FileColorCodes,
   type FileColored,
 } from "../scene/file-colors.ts";
-import { withStuds } from "../scene/stud-stream.ts";
+import { recoloredStuds, withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import type { RoadSurfaces } from "../layout/kernel-roads.ts";
@@ -1286,18 +1286,33 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (produced.length === 0) {
         throw new Error(`${part.id} has no produced colour in the bundle`);
       }
-      return produced.map(({ ldraw: code }) =>
-        partPlaceable(
-          this.roads,
-          part,
-          palette.indexOf(part.id),
-          code,
-          colorDisplayName(colorOf(index.colors, code).name),
-          palette.parts,
-          colors,
-          index.tablePlane.depthBelowTopLdu,
-        ),
-      );
+      const partIndex = palette.indexOf(part.id);
+      let first: Placeable | null = null;
+      return produced.map(({ ldraw: code }) => {
+        const colorName = colorDisplayName(colorOf(index.colors, code).name);
+        if (first === null) {
+          first = partPlaceable(
+            this.roads,
+            part,
+            partIndex,
+            code,
+            colorName,
+            palette.parts,
+            colors,
+            index.tablePlane.depthBelowTopLdu,
+          );
+          return first;
+        }
+        const colorIndex = colors.indexOfCode(code);
+        return {
+          ...first,
+          id: `${part.id}@${code}`,
+          label: `${first.groupLabel}, ${colorName}`,
+          worldColor: code,
+          parts: { ...first.parts, colorIndex: Uint16Array.of(colorIndex) },
+          studs: recoloredStuds(first.studs, palette.parts[partIndex], colorIndex),
+        };
+      });
     });
     const slots: CatalogSlot[] = placeables.flatMap((placeable) => {
       if (!placeable) return [];

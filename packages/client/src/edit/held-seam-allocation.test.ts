@@ -6,6 +6,7 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   InThreadModelImporter,
@@ -99,16 +100,16 @@ it("reads the pins that meet and the track ends that join or miss across a held 
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).toBe("loaded"), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().engine.layout.state).toBe("loaded"),
+  );
   const usersFile = async (file: string, text?: string): Promise<string> => {
     const bytes =
       text === undefined
         ? new Uint8Array(await readFile(new URL(file, TEST_DATA)))
         : new TextEncoder().encode(text);
     expect(await editor.importModelFile({ name: file, bytes })).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const item = editor.snapshot().modelImport?.item;
     if (!item) throw new Error(`${file} didn't import`);
     return item;

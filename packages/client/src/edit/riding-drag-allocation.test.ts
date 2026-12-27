@@ -11,6 +11,7 @@ import {
 } from "./aimed-editor.test-support.ts";
 import { Editor } from "./editor.ts";
 import { pieceTranslated, translated } from "./group-transform.ts";
+import { ANY_SELECTION } from "./selection-filter.ts";
 import { trackToolId } from "./track-edit-session.ts";
 
 const STUD_LDU = 20;
@@ -115,6 +116,7 @@ async function myWagonsOnALaidRun() {
   const wagons = await importMyWagons(editor);
   await placeAt(editor, backend, wagons, track.middleX, track.z);
   editor.chooseItem(null);
+  editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "track" });
   editor.selectAll();
   return { editor, backend, track };
 }
