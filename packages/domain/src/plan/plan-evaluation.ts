@@ -3,7 +3,7 @@ import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
 import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import { type LduRect, type PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
-import { RUN_ALONE } from "./run-scopes.ts";
+import { RUN_ALONE, type MovingRun } from "./run-scopes.ts";
 import {
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
@@ -69,6 +69,7 @@ import {
   tallySeamMeetings,
   type SeamTally,
 } from "./seam-meetings.ts";
+import { NOTHING_BESIDE } from "./seam-move-text.ts";
 import { LAYOUT_RULES, SANDBOX_REGION, WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { NO_LOOP } from "./isolated-loops.ts";
 import { MARK_CONTINUES, MARK_DEAD_END, NO_MARK } from "./marked-ends.ts";
@@ -88,7 +89,7 @@ import {
 } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
-type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
+type RunOf = (row: number) => MovingRun | null;
 type ScopeOf = (row: number) => number;
 
 export interface PlanContents {
@@ -145,8 +146,14 @@ function unmeasuredRow(rows: PlanRows, row: number): number {
   return flagged || rows.unsupported[row] === SUPPORT_UNMEASURED ? 1 : 0;
 }
 
-function sameOutlines(a: ReadonlyArray<TrackOutline>, b: ReadonlyArray<TrackOutline>): boolean {
-  return a.length === b.length && a.every((outline, i) => outline === b[i]);
+const NO_RUN_MODELS: ReadonlyMap<number, number> = new Map();
+
+function sameTrackAlone(a: MovingRun, b: MovingRun): boolean {
+  return (
+    a.models.length + b.models.length === 0 &&
+    a.outlines.length === b.outlines.length &&
+    a.outlines.every((outline, i) => outline === b.outlines[i])
+  );
 }
 
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
@@ -464,7 +471,7 @@ function boxRect(box: Float64Array, offset: number): LduRect {
 function placementOf(
   rows: PlanRows,
   row: number,
-  run: ReadonlyArray<TrackOutline> | null,
+  run: MovingRun | null,
   runScope: number,
   connections: ConnectionCheck | null,
   describe: ElementsDescriber | null,
@@ -492,6 +499,8 @@ function placementOf(
         : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
+    source: rows.source[row] ?? NO_ROW,
+    beside: rows.beside[row] ?? NOTHING_BESIDE,
     realElements: describe === null ? null : describe(ref),
     box: boxRect(rows.box, row * BOX_STRIDE),
   };
@@ -574,9 +583,10 @@ export class PlanEvaluation {
   private trackRunScopes = new Uint8Array(0);
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
-  private runOutlines: Map<number, ReadonlyArray<TrackOutline>> | null = null;
-  private readonly runsByFirst = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
-  private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
+  private runModels: ReadonlyMap<number, number> = NO_RUN_MODELS;
+  private runBodies: Map<number, MovingRun> | null = null;
+  private readonly runsByFirst = new WeakMap<TrackOutline, MovingRun>();
+  private readonly soleRuns = new WeakMap<TrackOutline, MovingRun>();
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
   private sandbox: ReadonlyArray<PlanIssue> = NO_ISSUES;
@@ -800,8 +810,8 @@ export class PlanEvaluation {
     const source = rows.source[row] ?? 0;
     if (source >= this.trackRunCount) return this.soleRun(outline);
     const run = this.trackRuns[source] ?? source;
-    const known = (this.runOutlines ??= new Map());
-    if (!known.has(run)) this.fillRunOutlines(known);
+    const known = (this.runBodies ??= new Map());
+    if (!known.has(run)) this.fillRunBodies(known);
     return known.get(run) ?? this.soleRun(outline);
   };
 
@@ -810,35 +820,41 @@ export class PlanEvaluation {
     return source < this.trackRunCount ? (this.trackRunScopes[source] ?? RUN_ALONE) : RUN_ALONE;
   };
 
-  private soleRun(outline: TrackOutline): ReadonlyArray<TrackOutline> {
+  private soleRun(outline: TrackOutline): MovingRun {
     const known = this.soleRuns.get(outline);
     if (known) return known;
-    const run = [outline];
+    const run = { outlines: [outline], models: [] };
     this.soleRuns.set(outline, run);
     return run;
   }
 
-  private fillRunOutlines(known: Map<number, ReadonlyArray<TrackOutline>>): void {
+  private runOfRow(row: number): number {
+    const source = this.rows.source[row] ?? 0;
+    if (this.rows.segment[row] !== TRACK_SEGMENT) return this.runModels.get(source) ?? NO_RUN;
+    return source < this.trackRunCount ? (this.trackRuns[source] ?? source) : NO_RUN;
+  }
+
+  private fillRunBodies(known: Map<number, MovingRun>): void {
     const rows = this.rows;
-    const fresh = new Map<number, TrackOutline[]>();
+    const fresh = new Map<number, { outlines: TrackOutline[]; models: PlanPlacement[] }>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-      const outline = rows.outline[row] ?? null;
-      const source = rows.source[row] ?? 0;
-      if (rows.segment[row] !== TRACK_SEGMENT || outline === null) continue;
-      if (source >= this.trackRunCount) continue;
-      const run = this.trackRuns[source] ?? source;
-      if (known.has(run)) continue;
-      const members = fresh.get(run) ?? [];
-      members.push(outline);
+      const run = this.runOfRow(row);
+      if (run === NO_RUN || known.has(run)) continue;
+      const members = fresh.get(run) ?? { outlines: [], models: [] };
       fresh.set(run, members);
+      const outline = rows.outline[row] ?? null;
+      if (outline !== null) members.outlines.push(outline);
+      if (rows.segment[row] === TRACK_SEGMENT) continue;
+      members.outlines.push(...(rows.carried[row]?.outlines ?? []));
+      members.models.push(placementOf(rows, row, null, RUN_ALONE, null, null));
     }
     for (const [run, members] of fresh) {
-      const first = members[0];
+      const first = members.outlines[0];
       if (first === undefined) continue;
       const before = this.runsByFirst.get(first);
-      const outlines = before && sameOutlines(before, members) ? before : members;
-      known.set(run, outlines);
-      this.runsByFirst.set(first, outlines);
+      const body = before && sameTrackAlone(before, members) ? before : members;
+      known.set(run, body);
+      this.runsByFirst.set(first, body);
     }
   }
 
@@ -918,9 +934,10 @@ export class PlanEvaluation {
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
     else if (delta.cleared) this.replaceTrackIssues(NO_TRACK_ISSUES);
-    if (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0) this.runOutlines = null;
+    if (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0) this.runBodies = null;
     if (delta.trackRunsWritten) this.replaceTrackRuns(delta, delta.trackRuns, delta.trackRunCount);
     else if (delta.cleared) this.replaceTrackRuns(delta, NO_RUNS, 0);
+    else if (this.runModels.size > 0) this.refreshRunsOfModels(delta);
     this.version++;
   }
 
@@ -928,9 +945,7 @@ export class PlanEvaluation {
     const before = this.trackRuns;
     const beforeCount = this.trackRunCount;
     const size = Math.max(beforeCount, nextCount);
-    if (this.changedRuns.length < size) this.changedRuns = new Uint8Array(size * 2);
-    const changed = this.changedRuns;
-    changed.fill(0, 0, size);
+    const changed = this.noRunsChanged(size);
     for (let piece = 0; piece < size; piece++) {
       const was = piece < beforeCount ? (before[piece] ?? NO_RUN) : NO_RUN;
       const now = piece < nextCount ? (next[piece] ?? NO_RUN) : NO_RUN;
@@ -938,6 +953,7 @@ export class PlanEvaluation {
       if (now !== NO_RUN) changed[now] = 1;
       if (was !== NO_RUN) changed[was] = 1;
     }
+    if (this.runModels.size + delta.trackRunModels.size > 0) this.replaceRunModels(delta, changed);
     for (let e = 0; e < delta.writeCount; e++) {
       const source = delta.writeSource[e] ?? 0;
       if (delta.writeSegment[e] === TRACK_SEGMENT && source < nextCount) {
@@ -959,8 +975,46 @@ export class PlanEvaluation {
       }
     }
     this.trackRunCount = nextCount;
-    const known = this.runOutlines;
+    this.staleRuns(changed, size);
+  }
+
+  private replaceRunModels(delta: PlanDelta, changed: Uint8Array): void {
+    const models = new Map(delta.trackRunModels);
+    for (const [model, run] of this.runModels) if (models.get(model) !== run) changed[run] = 1;
+    for (const [model, run] of models) if (this.runModels.get(model) !== run) changed[run] = 1;
+    this.runModels = models;
+    this.markRunsOfModels(delta, changed);
+  }
+
+  private noRunsChanged(size: number): Uint8Array {
+    if (this.changedRuns.length < size) this.changedRuns = new Uint8Array(size * 2);
+    return this.changedRuns.fill(0, 0, size);
+  }
+
+  private markRunsOfModels(delta: PlanDelta, changed: Uint8Array): boolean {
+    let any = false;
+    const mark = (segment: number | undefined, source: number | undefined): void => {
+      const run = segment === TRACK_SEGMENT ? undefined : this.runModels.get(source ?? NO_ROW);
+      if (run === undefined) return;
+      changed[run] = 1;
+      any = true;
+    };
+    for (let k = 0; k < delta.removalCount; k++) {
+      mark(delta.removalSegment[k], delta.removalSource[k]);
+    }
+    for (let e = 0; e < delta.writeCount; e++) mark(delta.writeSegment[e], delta.writeSource[e]);
+    return any;
+  }
+
+  private refreshRunsOfModels(delta: PlanDelta): void {
+    const changed = this.noRunsChanged(this.trackRunCount);
+    if (this.markRunsOfModels(delta, changed)) this.staleRuns(changed, this.trackRunCount);
+  }
+
+  private staleRuns(changed: Uint8Array, size: number): void {
+    const known = this.runBodies;
     if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);
+    const nextCount = this.trackRunCount;
     const rows = this.rows;
     for (let r = 0; r < this.regions.length; r++) {
       const state = this.state(r);
@@ -1427,6 +1481,7 @@ export class PlanEvaluation {
     rows.outline[row] = delta.outline[entry] ?? null;
     rows.carried[row] = delta.carried[entry] ?? null;
     rows.meetings[row] = delta.meetings[entry] ?? NO_MEETINGS;
+    rows.beside[row] = delta.beside[entry] ?? NOTHING_BESIDE;
     copyFacts(delta.facts, entry * FACT_STRIDE, rows.facts, row * FACT_STRIDE);
   }
 

@@ -7,6 +7,7 @@ import {
   BOX_STRIDE,
   FACT_STRIDE,
   NO_MEETINGS,
+  NOTHING_BESIDE,
   LayerTable,
   NO_STUD,
   cellChunkKey,
@@ -90,6 +91,7 @@ export interface PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
   meetings: Float64Array;
+  beside: Float64Array;
   rayHit(ray: Float64Array, holds?: LevelHold | null): number;
   onLevel(holds: LevelHold): boolean;
   supports(floorLdu: number): boolean;
@@ -779,6 +781,7 @@ class PlacedEntry implements PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts = new Int32Array(FACT_STRIDE);
   meetings = NO_MEETINGS;
+  beside: Float64Array = NOTHING_BESIDE;
   awayParts: Uint8Array | null = null;
   awayStuds: Uint8Array | null = null;
   readonly box: WorldBox;

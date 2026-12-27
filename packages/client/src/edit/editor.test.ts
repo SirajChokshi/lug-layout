@@ -28860,6 +28860,123 @@ it("joins a user's pinless module onto the pins of a user's pinned module that a
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
+const SEAM_ASIDES = new Set(["bomMapping", "realElementsUnverifiable", "trackOpenEnd"]);
+
+async function twoTables(depthMm: number, seamMm: number) {
+  const started = await startConnectingEditor();
+  const plans = started.container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 2 * seamMm + 1600,
+    roomDepthMm: depthMm,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x, width] of [
+    ["A", 0, seamMm],
+    ["B", seamMm, seamMm + 1600],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width, depth: depthMm }, heightMm: 750 });
+  }
+  const seamAdvice = async () => {
+    await queueSettled(started.editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => !SEAM_ASIDES.has(issue.rule))
+      .map((issue) => `${issue.rule}: ${/Move .*?\.(?= If)/u.exec(issue.message)?.[0]}`);
+  };
+  return { ...started, seamAdvice };
+}
+
+it("offers a baseplate across a table seam only moves its neighbours leave room for, or says they go along, as a neighbour is laid on each side of it and taken away again, and not for the one along the seam", async () => {
+  const { editor, backend, seamAdvice } = await twoTables(512, 264);
+  const place = placer(editor, backend);
+
+  await place(BASEPLATE_32, 960, 320);
+  await place(BASEPLATE_32, 1280, 960);
+  const alone = await seamAdvice();
+  await place(BASEPLATE_32, 320, 320);
+  const onA = await seamAdvice();
+  await place(BASEPLATE_32, 1600, 320);
+  const onBoth = await seamAdvice();
+  editor.undo(0);
+  const backToA = await seamAdvice();
+  editor.undo(0);
+  const aloneAgain = await seamAdvice();
+
+  const free = ['seam: Move it 1 stud toward "B" or 31 studs toward "A".'];
+  const awayFromA = ['seam: Move it 1 stud toward "B".'];
+  expect({ alone, onA, onBoth, backToA, aloneAgain }).toEqual({
+    alone: free,
+    onA: awayFromA,
+    onBoth: ['seam: Move it 1 stud toward "B", along with what\'s beside it there.'],
+    backToA: awayFromA,
+    aloneAgain: free,
+  });
+}, 120_000);
+
+it("never sends a laid run off a table seam to where a user's own track module joined to it would hang off the tables, alone, with a second and a third module butted together at its other end, or selected together with another run", async () => {
+  const { editor, backend, seamAdvice } = await twoTables(800, 1600);
+  const place = placer(editor, backend);
+  const module = await importUserFile(
+    editor,
+    "my-track-module.ldr",
+    moduleFile("my-track-module.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  const layRun = async (z: number) => {
+    await chosen(editor, TRACK_ITEM_ID);
+    dragTrack(editor, backend, [640, z], [640 + 12 * 320, z]);
+    editor.chooseItem(null);
+  };
+  await place(module, 320, 800);
+  await layRun(800);
+  const joined = await seamAdvice();
+  selectAt(editor, backend, 320, 1100);
+  editor.deleteSelection(0);
+  const alone = await seamAdvice();
+  editor.undo(0);
+  const joinedAgain = await seamAdvice();
+  await place(module, 640 + 12 * 320 + 320, 800);
+  editor.chooseItem(null);
+  const atBothEnds = await seamAdvice();
+  await place(module, 640 + 12 * 320 + 960, 800);
+  editor.chooseItem(null);
+  const butted = await seamAdvice();
+  await layRun(1600);
+  const besideAnother = await seamAdvice();
+  editor.selectAll();
+  const picked = editor.snapshot().selection?.tally;
+  const selected = await seamAdvice();
+
+  const awayFromTheEdge = 'trackSeam: Move the whole run 8 studs toward "B".';
+  const eitherWay = 'trackSeam: Move the whole run 8 studs toward "A" or 8 toward "B".';
+  const together = 'trackSeam: Move the selected track 8 studs toward "B".';
+  expect({
+    joined,
+    alone,
+    joinedAgain,
+    atBothEnds,
+    butted,
+    besideAnother,
+    picked,
+    selected,
+  }).toEqual({
+    joined: [awayFromTheEdge],
+    alone: [eitherWay],
+    joinedAgain: [awayFromTheEdge],
+    atBothEnds: [awayFromTheEdge],
+    butted: [awayFromTheEdge],
+    besideAnother: [awayFromTheEdge, eitherWay],
+    picked: expect.objectContaining({ models: 3, pieces: 24 }),
+    selected: [together, together],
+  });
+}, 120_000);
+
 it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);

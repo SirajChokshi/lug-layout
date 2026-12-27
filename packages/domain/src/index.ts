@@ -388,7 +388,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
-export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
+export { RUN_ALONE, RUN_SELECTED, type MovingRun } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {
   PlanEvaluation,
@@ -421,6 +421,7 @@ export {
   sameMeetings,
   type SeamTally,
 } from "./plan/seam-meetings.ts";
+export { NOTHING_BESIDE, flushSide } from "./plan/seam-move-text.ts";
 export {
   FACT_CONNECTIONS,
   FACT_NEVER_PRODUCED,
