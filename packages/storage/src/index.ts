@@ -27,6 +27,7 @@ export type { IWorldDeletions } from "./world-deletions.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
 export type { IWorldSaves, WorldNotice } from "./world-saves.ts";
 export { openDatabase } from "./indexed-db.ts";
+export { StoredDataSourceGone } from "./stored-data.ts";
 export type {
   BringProgress,
   BroughtLayouts,
