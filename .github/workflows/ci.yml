@@ -423,14 +423,40 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
+        id: seats-records
         name: Restore the pinned records the seats and pins phases read, which the run computes and checks against the pin itself on a miss
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') && steps.seats-records.outputs.cache-hit != 'true' }}
+        id: seats-records-artifact
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.seats-records.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/library-connector-records
+      - if: ${{ steps.seats-records-artifact.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          mkdir -p tools/asset-pipeline/dist
+          zstd -dc "$RUNNER_TEMP/library-connector-records/library-connectors.tar.zst" | tar -C tools/asset-pipeline/dist -xf -
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: connector-results
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-connectors-results
+          key: library-connectors-results-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: library-connectors-results-${{ matrix.part }}-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: connector-check
         name: Check this part's phases of library-connectors --check, which the parts together run once each
         run: pnpm --filter @brr/asset-pipeline library-connectors --check --only ${{ matrix.phases }}
+      - if: ${{ steps.connector-check.outputs.connector-cache-updated == 'true' && env.SAVE_CACHES == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-connectors-results
+          key: library-connectors-results-${{ matrix.part }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') }}
         id: records-cache
         uses: actions/cache/restore@v4
@@ -719,8 +745,19 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: track-results
+        name: Restore verified track geometry results from main
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/track-geometry-parity
+          key: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-${{ steps.wasm-parity.outputs.key }}
+          restore-keys: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
+        env:
+          TRACK_GEOMETRY_PARITY_CACHE: ../../.cache/track-geometry-parity/results.json.gz
+          TRACK_GEOMETRY_PARITY_REUSE: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && 'true' || 'false' }}
         run: pnpm --filter @brr/e2e track-geometry-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
@@ -736,6 +773,12 @@ jobs:
         with:
           path: .cache/wasm-parity-pass
           key: ${{ steps.wasm-parity.outputs.key }}
+      - if: ${{ github.ref == 'refs/heads/main' && steps.inputs.outputs.changed == 'true' && steps.track-results.outputs.cache-hit != 'true' }}
+        name: Save main's verified track geometry results
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/track-geometry-parity
+          key: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-${{ steps.wasm-parity.outputs.key }}
 
   production:
     name: Production serves main's app and the bundle it pins (not a merge gate)
