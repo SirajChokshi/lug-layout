@@ -8827,6 +8827,7 @@ export class Editor implements IEditor, IEditedWorld {
         : source;
     const wanted = seatSignatures(pieces);
     this.syncedSeatPieces = source;
+    this.seatsAwaitingGraph = drawing?.graphSettling ?? false;
     let changed = false;
     for (const [signature, box] of this.bridgedPieces) {
       if (wanted.has(signature)) continue;
@@ -14117,8 +14118,18 @@ export class Editor implements IEditor, IEditedWorld {
     this.assistBetweenFrames();
   };
 
+  private seatsAwaitingGraph = false;
+
   private readonly settleTrackGraph = (): void => {
-    if (this.trackWorld.settleGraph()) this.settleOr("track graph", this.trackGraphSettledNow);
+    if (
+      this.trackWorld.settleGraph() ||
+      (this.seatsAwaitingGraph &&
+        this.trackWorld.drawing()?.graphSettling === false &&
+        !this.deferredWork.has("track graph") &&
+        !this.deferredWork.has("layout checks"))
+    ) {
+      this.settleOr("track graph", this.trackGraphSettledNow);
+    }
     this.finishTrackJoinSound();
   };
 
@@ -30112,6 +30123,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.keepModelTablesOfWorld(consists);
     this.bridgedPieces.clear();
     this.syncedSeatPieces = null;
+    this.seatsAwaitingGraph = false;
     this.forgetLayout();
     this.update({
       placements: world.size,
