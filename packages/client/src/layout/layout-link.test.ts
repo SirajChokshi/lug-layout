@@ -38,11 +38,17 @@ const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const RESTART_TRIES = 100;
 const CHAINED_QUESTIONS = 700;
+const QUESTIONS_AT_ONCE = 5000;
 const JOBS_IN_TURN = 20;
 const TURNS_EACH = 6;
+const HOVERED_SPOT = 7;
 const SPOTS_HOVERED = 200;
 const HOVER_SWEEPS = 20;
 const NO_DRIVE = { until: () => undefined };
+const passMessages = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+const until = async (done: () => boolean): Promise<void> => {
+  while (!done()) await passMessages();
+};
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
     op: LayoutAskOp;
@@ -209,6 +215,45 @@ it("asks each question once when every one needs all the answers before it, howe
   expect({ known, asked }).toEqual({ known: CHAINED_QUESTIONS, asked: CHAINED_QUESTIONS });
 });
 
+it("asks each question once and keeps its answer, however many are open at once and however often they are asked before the answers land", async () => {
+  let asked = 0;
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () =>
+        longAnswerWorker(messageChannelPorts({ count: 0 }), (questions) => {
+          asked += questions;
+        }),
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const laid = container.get(LAID_TRACK);
+  const unanswered = (): number => {
+    let pending = 0;
+    for (let k = 0; k < QUESTIONS_AT_ONCE; k++) {
+      try {
+        laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        pending++;
+      }
+    }
+    return pending;
+  };
+  const open = [unanswered(), unanswered()];
+  await container.get(LAYOUT_LINK).idle();
+
+  expect({ open, left: unanswered(), asked }).toEqual({
+    open: [QUESTIONS_AT_ONCE, QUESTIONS_AT_ONCE],
+    left: 0,
+    asked: QUESTIONS_AT_ONCE,
+  });
+});
+
 it.each([
   { what: "long", answerWords: LONG_ANSWER_WORDS, questionsPerJob: 100 },
   { what: "short", answerWords: 1, questionsPerJob: 1000 },
@@ -370,6 +415,26 @@ async function linkHovering(
   return { container, link, reply, pointAt, hover };
 }
 
+it("keeps the second half of a hover's answer though thousands of questions were asked since the first", async () => {
+  const flights: number[] = [];
+  const { container, link, reply, pointAt, hover } = await linkHovering(
+    () => [0, 0, HOVER_FOLLOW.later],
+    (flight) => flights.push(flight),
+  );
+  const laid = container.get(LAID_TRACK);
+  const shared = hover(HOVERED_SPOT);
+  await until(() => flights.length === 1);
+  await passMessages();
+  for (let k = 0; k < QUESTIONS_AT_ONCE; k++) {
+    expect(() => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k)).toThrow("hasn't answered yet");
+  }
+  reply(flights[0] ?? -1, [1, 0, HOVER_FOLLOW.now, LAYOUT_ASK.accepts, shared, 0, 1, 42]);
+  await passMessages();
+
+  pointAt(HOVERED_SPOT);
+  expect(link.ask(LAYOUT_ASK.accepts).next()).toBe(42);
+});
+
 it("takes no more room for answers that every hover over the same spots sends again", async () => {
   const answer = Array.from({ length: LONG_ANSWER_WORDS }, () => 1);
   const { link, hover } = await linkHovering((args) => [
@@ -392,6 +457,62 @@ it("takes no more room for answers that every hover over the same spots sends ag
   }
 
   expect(link["answers"].words.length).toBe(room);
+});
+
+it("asks a question again when the layout worker is replaced before it answers", async () => {
+  const failures: Array<(reason: string) => void> = [];
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => {
+        const replacement = failures.length > 0;
+        const port = longAnswerWorker(
+          messageChannelPorts({ count: 0 }),
+          () => undefined,
+          replacement,
+        );
+        return {
+          postMessage: (message, transfer) => port.postMessage(message, transfer),
+          addEventListener: (type, listener) => port.addEventListener(type, listener),
+          onFailure: (listener) => {
+            failures.push(listener);
+          },
+        };
+      },
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const laid = container.get(LAID_TRACK);
+  const link = container.get(LAYOUT_LINK);
+  const answered = (question: number): boolean => {
+    try {
+      laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, question);
+      return true;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      return false;
+    }
+  };
+  const before = answered(1);
+  link.flush();
+  failures[0]?.("the layout worker stopped answering");
+  const during = answered(2);
+  let known = [false, false];
+  for (let k = 0; k < RESTART_TRIES && known.includes(false); k++) {
+    await link.idle();
+    known = [answered(1), answered(2)];
+  }
+
+  expect({ before, during, known, state: link.status.state }).toEqual({
+    before: false,
+    during: false,
+    known: [true, true],
+    state: "loaded",
+  });
 });
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
