@@ -22,7 +22,8 @@ export class SeamClearRuns {
   private engineOf: LayoutTrackEngine | null = null;
   private readonly bound = new WeakMap<KitOutlines, number>();
   private readonly kits = new WeakMap<KitOutlines, number>();
-  private readonly indexOf = new WeakMap<KitOutlines, StagedMoves>();
+  private widened = new WeakMap<KitOutlines, number>();
+  private readonly staged = new WeakMap<KitOutlines, TrackMove[]>();
   private run = new Int32Array(64);
   private lastStart: Pose16 | null = null;
   private lastGoal: Pose16 | null = null;
@@ -76,7 +77,7 @@ export class SeamClearRuns {
       this.engine().trackSeamKitNew(kit, frames);
       this.bound.set(outlines, kit);
       this.kits.set(outlines, kit);
-      this.indexOf.delete(outlines);
+      this.staged.delete(outlines);
     });
   }
 
@@ -90,15 +91,10 @@ export class SeamClearRuns {
     if (this.seams.length === 0 || moves.length === 0) return moves.length;
     this.sync();
     const engine = this.engine();
-    let staged = this.indexOf.get(outlines);
+    let staged = this.staged.get(outlines);
     if (staged === undefined) {
-      const index = new Map<TrackMove, number>();
-      const kitMoves = outlines.frames.map((frame) => frame.move);
-      kitMoves.forEach((move, k) => {
-        if (!index.has(move)) index.set(move, k);
-      });
-      staged = { index, moves: kitMoves };
-      this.indexOf.set(outlines, staged);
+      staged = outlines.frames.map((frame) => frame.move);
+      this.staged.set(outlines, staged);
     }
     let run = this.run;
     if (run.length < moves.length) {
@@ -109,24 +105,24 @@ export class SeamClearRuns {
     for (let k = 0; k < moves.length; k++) {
       const move = moves[k];
       if (move === undefined) continue;
-      let at = staged.moves.indexOf(move);
+      let at = stagedAt(staged, move);
       if (at < 0) {
-        at = staged.moves.length;
-        staged.index.set(move, at);
-        staged.moves.push(move);
+        at = staged.push(move) - 1;
         extra = true;
       }
       run[k] = at;
     }
-    let kit = this.kits.get(outlines);
+    const wider = staged.length > outlines.frames.length;
+    const kits = wider ? this.widened : this.kits;
+    let kit = kits.get(outlines);
     if (kit === undefined || extra) {
-      const all = staged.moves.map((move) => seamFrame(move, outlineOf(move)));
+      const all = staged.map((move) => seamFrame(move, outlineOf(move)));
       if (kit === undefined) {
         kit = engine.trackKitNew({ ...outlines, basisX: NO_BASIS, basisZ: NO_BASIS });
-        this.kits.set(outlines, kit);
+        kits.set(outlines, kit);
       }
       engine.trackSeamKitNew(kit, all);
-      this.bound.set(outlines, staged.moves.length > outlines.frames.length ? -1 : kit);
+      if (!wider) this.bound.set(outlines, kit);
     }
     if (this.lastStart !== start) {
       const position = this.lastPose.position as Float64Array;
@@ -154,6 +150,7 @@ export class SeamClearRuns {
     if (engine !== this.engineOf) {
       this.engineOf = engine;
       this.sent = null;
+      this.widened = new WeakMap();
     }
     if (this.sent === this.seams) return;
     engine.trackSeamsSet(this.seams);
@@ -163,9 +160,14 @@ export class SeamClearRuns {
 
 const NO_BASIS = new Float64Array(8);
 
-interface StagedMoves {
-  readonly index: Map<TrackMove, number>;
-  readonly moves: TrackMove[];
+function stagedAt(staged: ReadonlyArray<TrackMove>, move: TrackMove): number {
+  const same = staged.indexOf(move);
+  if (same >= 0) return same;
+  for (let k = 0; k < staged.length; k++) {
+    const known = staged[k];
+    if (known?.piece === move.piece && known.from === move.from && known.to === move.to) return k;
+  }
+  return -1;
 }
 
 function sameSeams(a: ReadonlyArray<KernelTableSeam>, b: ReadonlyArray<KernelTableSeam>): boolean {
