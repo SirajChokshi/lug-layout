@@ -2,7 +2,7 @@ import { CHUNK_LDU } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { PERSPECTIVE_VIEW, type ChunkInstances } from "../scene-backend.ts";
-import { countedBackend, type GpuFrame } from "./counting-gpu.test-support.ts";
+import { countedBackend, LARGEST_TEXTURE_PX, type GpuFrame } from "./counting-gpu.test-support.ts";
 import { frameStats } from "./drawn-frame.test-support.ts";
 import { part } from "./part-asset.test-support.ts";
 import type { ThreeSceneBackend } from "./three-scene-backend.ts";
@@ -126,4 +126,32 @@ it("builds only the shadow map's own draws the first time shadows are turned on 
 
   expect(shadowMapDraws).toBeGreaterThan(0);
   expect(first.bindGroups).toBeLessThanOrEqual(shadowMapDraws);
+});
+
+it("saves a double-size picture as large as the graphics card's textures allow, never larger, and at double size when it fits", async () => {
+  class Picture {
+    constructor(
+      readonly width: number,
+      readonly height: number,
+    ) {}
+    getContext = () => ({ drawImage: () => undefined });
+  }
+  const saved = async (pixelRatio: number) => {
+    const { backend, largestTexturePx } = await countedBackend(LOOK, pixelRatio);
+    vi.stubGlobal("OffscreenCanvas", Picture);
+    buildTown(backend);
+    showTown(backend, 0);
+    const { canvas, pixelsPerCssPx } = backend.capturePicture(2);
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      pixelsPerCssPx,
+      texturesFit: largestTexturePx() <= LARGEST_TEXTURE_PX,
+    };
+  };
+
+  expect([await saved(2), await saved(8)]).toEqual([
+    { width: 2_560, height: 1_920, pixelsPerCssPx: 4, texturesFit: true },
+    { width: 8_192, height: 6_144, pixelsPerCssPx: 12.8, texturesFit: true },
+  ]);
 });

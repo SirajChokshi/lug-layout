@@ -30,6 +30,7 @@ import {
   RGBAFormat,
   Scene,
   SRGBColorSpace,
+  Vector2,
   Vector3,
   WebGPURenderer,
   type AnimationClip,
@@ -761,6 +762,11 @@ function gpuTextureLimit(renderer: WebGPURenderer): number {
   const gl = webGl2Context(renderer.backend);
   const limit: unknown = gl?.getParameter(gl.MAX_TEXTURE_SIZE);
   return typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
+}
+
+function largestPixelRatio(renderer: WebGPURenderer): number {
+  const { x: width, y: height } = renderer.getSize(new Vector2());
+  return gpuTextureLimit(renderer) / Math.max(width, height);
 }
 
 function nodeFrameOf(renderer: WebGPURenderer): NodeFrame {
@@ -4453,18 +4459,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.throwIfFailed();
     const shown = this.overlaysShown;
     const ratio = renderer.getPixelRatio();
+    const pictureRatio = Math.max(ratio, Math.min(ratio * scale, largestPixelRatio(renderer)));
     try {
       this.showOverlays(false);
-      if (scale !== 1) this.setBufferRatio(renderer, ratio * scale);
+      if (pictureRatio !== ratio) this.setBufferRatio(renderer, pictureRatio);
       this.draw(renderer);
       const source = renderer.domElement;
       const canvas = new OffscreenCanvas(source.width, source.height);
       const context = canvas.getContext("2d");
       if (!context) throw new Error("this browser has no 2D canvas to copy the picture onto");
       context.drawImage(source, 0, 0);
-      return { canvas, pixelsPerCssPx: ratio * scale };
+      return { canvas, pixelsPerCssPx: pictureRatio };
     } finally {
-      if (scale !== 1) this.setBufferRatio(renderer, ratio);
+      if (pictureRatio !== ratio) this.setBufferRatio(renderer, ratio);
       this.showOverlays(shown);
       this.draw(renderer);
     }
