@@ -312,6 +312,51 @@ it.each([
   },
 );
 
+it("gives back the room its answers took when another world opens, and answers there", async () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => longAnswerWorker(messageChannelPorts({ count: 0 })),
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const laid = container.get(LAID_TRACK);
+  const link = container.get(LAYOUT_LINK);
+  const room = (): number => link["answers"].words.length;
+  const unanswered = (): number => {
+    let pending = 0;
+    for (let k = 0; k < CHAINED_QUESTIONS; k++) {
+      try {
+        laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        pending++;
+      }
+    }
+    return pending;
+  };
+  const atFirst = room();
+  unanswered();
+  await link.idle();
+  const left = [unanswered()];
+  const grown = room() > atFirst;
+  link.resetJournal();
+  const givenBack = room() === atFirst;
+  left.push(unanswered());
+  await link.idle();
+  left.push(unanswered());
+
+  expect({ grown, givenBack, left }).toEqual({
+    grown: true,
+    givenBack: true,
+    left: [0, CHAINED_QUESTIONS, 0],
+  });
+});
+
 it("keeps the second half of a hover's answer though thousands of questions were asked since the first", async () => {
   const [main, worker] = messageChannelPorts({ count: 0 });
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(

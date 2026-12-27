@@ -331,7 +331,7 @@ const ANSWER_WORDS = 1 << 19;
 const AIM_ANSWER_WORDS = 1 << 12;
 const RECORD_WORDS = 8;
 const WORDS_PER_SLOT = 64;
-const MOST_WORDS_FOR_REPEATS = 1 << 25;
+const MOST_WORDS_FOR_REPEATS = 1 << 23;
 const REPEATS_IN_ROOM = 8;
 const DROPPED_QUESTIONS = 1 << 14;
 const EPOCH_TAG = -3;
@@ -356,9 +356,10 @@ const HASH_HALF = 15;
 const FRACTION_SCALE = 65_536;
 
 class AnswerStore {
-  words: Float64Array;
-  private owners: Array<AnswerSlot | null>;
-  private starts: Int32Array;
+  words = new Float64Array(0);
+  private room = 0;
+  private owners: Array<AnswerSlot | null> = [];
+  private starts = new Int32Array(0);
   private oldest = 0;
   private records = 0;
   private top = 0;
@@ -370,13 +371,11 @@ class AnswerStore {
   private free: AnswerSlot | null = null;
 
   constructor(
-    private room: number,
+    private readonly leastRoom: number,
     private readonly spent: (slot: AnswerSlot) => boolean,
   ) {
-    this.words = new Float64Array(room);
-    this.starts = new Int32Array(room / RECORD_WORDS);
-    this.owners = Array.from({ length: room / RECORD_WORDS }, () => null);
-    this.addSlots();
+    this.setRoom(leastRoom);
+    this.addSlots(leastRoom / WORDS_PER_SLOT);
   }
 
   find(
@@ -416,6 +415,15 @@ class AnswerStore {
 
   forgetUnanswered(): void {
     for (const slot of this.slots) if (slot.kept && !slot.answered) this.unlist(slot);
+  }
+
+  shrink(): void {
+    if (this.room === this.leastRoom) return;
+    for (const slot of this.slots) if (slot.kept) this.unlist(slot);
+    this.setRoom(this.leastRoom);
+    this.slots = [];
+    this.free = null;
+    this.addSlots(this.leastRoom / WORDS_PER_SLOT);
   }
 
   restart(): void {
@@ -463,11 +471,8 @@ class AnswerStore {
     this.unlist(slot);
   }
 
-  private addSlots(): void {
-    const added = Array.from(
-      { length: this.room / WORDS_PER_SLOT - this.slots.length },
-      () => new AnswerSlot(this),
-    );
+  private addSlots(count: number): void {
+    const added = Array.from({ length: count }, () => new AnswerSlot(this));
     this.slots = [...this.slots, ...added];
     this.heads = Array.from({ length: this.slots.length }, () => null);
     for (const slot of this.slots) if (slot.kept) this.list(slot);
@@ -521,15 +526,10 @@ class AnswerStore {
 
   private grow(needed: number): void {
     const { words, owners, starts, oldest, records, room } = this;
-    while (needed * 2 > this.room) this.room *= 2;
-    this.words = new Float64Array(this.room);
-    this.starts = new Int32Array(this.room / RECORD_WORDS);
-    this.owners = Array.from({ length: this.room / RECORD_WORDS }, () => null);
-    this.oldest = 0;
-    this.records = 0;
+    let grown = room;
+    while (needed * 2 > grown) grown *= 2;
+    this.setRoom(grown);
     this.top = room;
-    this.moved = 0;
-    this.repeated = 0;
     for (let k = 0; k < records; k++) {
       const index = (oldest + k) % starts.length;
       const slot = owners[index];
@@ -542,7 +542,18 @@ class AnswerStore {
       else slot.answerAt = to;
       this.record(slot, held);
     }
-    this.addSlots();
+    if (this.free === null || this.records * 2 > this.slots.length) {
+      this.addSlots(this.slots.length);
+    }
+  }
+
+  private setRoom(room: number): void {
+    this.room = room;
+    this.words = new Float64Array(room);
+    this.starts = new Int32Array(room / RECORD_WORDS);
+    this.owners = Array.from({ length: room / RECORD_WORDS }, () => null);
+    this.oldest = 0;
+    this.restart();
   }
 }
 
@@ -1378,6 +1389,7 @@ export class LayoutLink {
   }
 
   resetJournal(): void {
+    this.answers.shrink();
     this.laidJournaled = false;
     const kept = this.journal.filter((request) => request.kind === "facts");
     this.journal.length = 0;
