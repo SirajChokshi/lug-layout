@@ -1763,7 +1763,7 @@ export class LayoutLink {
     poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
-    frontDepth: number,
+    frontDepth: Float64Array,
     reach: number,
     tableYPlates: number,
     skippedShapes: ArrayLike<number> | null,
@@ -1772,8 +1772,8 @@ export class LayoutLink {
     const words = this.request();
     words.push(this.modelId(held));
     words.push(rot);
-    for (let k = 0; k < 6; k++) words.push(ray[k] ?? 0);
-    words.push(frontDepth);
+    words.copy(ray, 0, 6);
+    words.copy(frontDepth, 0, 1);
     words.push(reach);
     words.push(tableYPlates);
     if (skippedShapes === null) {
