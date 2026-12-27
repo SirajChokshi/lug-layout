@@ -55,13 +55,15 @@ impl HeldPart {
     }
 }
 
+pub(crate) type Group = FxHashMap<PlacementId, (PartKey, LatticePose)>;
+
 #[derive(Default)]
 pub struct World {
     parts: FxHashMap<PartKey, Box<[Face]>>,
     shapes: ShapeSet,
     placed: PlacedConnectors,
     placements: FxHashMap<PlacementId, PartKey>,
-    grouped: FxHashMap<PlacementId, (PartKey, LatticePose)>,
+    grouped: Group,
 }
 
 impl World {
@@ -134,6 +136,10 @@ impl World {
 
     pub fn connectors(&self) -> &PlacedConnectors {
         &self.placed
+    }
+
+    pub(crate) fn group(&self) -> &Group {
+        &self.grouped
     }
 
     pub fn propose(

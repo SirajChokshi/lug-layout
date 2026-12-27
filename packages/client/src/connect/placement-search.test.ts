@@ -26,12 +26,14 @@ import {
   GENDER_FEMALE,
   GENDER_MALE,
   type HeldCells,
+  LAID_TRACK_OWNER,
   placementChoice,
   type LatticePose,
   LAYOUT_IMPORTS,
   LayoutKernel,
   MateReport,
   ModelConnectors,
+  type NetworkMember,
   NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
@@ -63,6 +65,7 @@ import {
   REGION_MIN_Z,
   type TrackEnd,
   withInstanceRotations,
+  WORLD_NETWORK_FRAME,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
@@ -70,6 +73,7 @@ import {
   PLATE_LDU,
   isRot90,
   pose16,
+  POSE16_IDENTITY,
   rot90Cos,
   rot90Sin,
   SIXTEENTHS_PER_LDU,
@@ -895,6 +899,34 @@ describe("KernelSearchWorld", () => {
     };
     const joinsLifted = () => f.search.withdrawn(new Set([LAID]), joins);
     expect([joinsLifted(), joinsLifted(), joins(), joinsLifted()]).toEqual([0, 0, 1, 0]);
+  });
+
+  it("snaps a held track piece to laid track from the moment it is laid until it is gone, with nothing placed in between", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    f.search.remove(LAID);
+    const { pose } = straightEnd(TRACK_STUDS, 0);
+    const laid: NetworkMember = {
+      owner: LAID_TRACK_OWNER,
+      piece: 0,
+      instance: 0,
+      frame: WORLD_NETWORK_FRAME,
+      yPlates: 0,
+      ownerFrame: POSE16_IDENTITY,
+      placement: POSE16_IDENTITY,
+      ends: [{ pose, risePlates: 0 }],
+    };
+    const oneStudShort = window((TRACK_STUDS - 1) * STUD_LDU, 0, 2, 0, 0);
+    const snapped = [[], [laid], []].map((members) => {
+      f.search.network.syncLaid(members);
+      const { x, votes } = choose(f, next, oneStudShort);
+      return { studs: x / STUD_LDU, votes };
+    });
+    expect(snapped).toEqual([
+      { studs: TRACK_STUDS - 1, votes: 0 },
+      { studs: TRACK_STUDS, votes: 1 },
+      { studs: TRACK_STUDS - 1, votes: 0 },
+    ]);
   });
 
   it("takes a removed model's track end out with it when its connections were just weighed as if moved", () => {

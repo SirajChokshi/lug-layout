@@ -121,7 +121,6 @@ pub enum Support {
     Hangs,
     Rests,
     RestsPressingUp,
-    RestsOnAddedPins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +209,17 @@ impl Joints {
 
 fn shape_length(shapes: &[SnapShape], shape: u32) -> f64 {
     shapes.get(shape as usize).map_or(0.0, SnapShape::length) * SIXTEENTHS
+}
+
+fn engages_over(fact: &ConnectorFact, height: f64, shapes: &[SnapShape]) -> bool {
+    let shape = u32::from(fact.shape);
+    let upright = match fact.facing {
+        Facing::Toward(axis) => usize::from(axis.code() >> 1) == UP,
+        Facing::LowestDown | Facing::Free => true,
+    };
+    upright
+        && (shape_length(shapes, shape) >= height
+            || shapes.get(shape as usize).is_some_and(SnapShape::sphere))
 }
 
 fn sphere_mate(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> bool {
@@ -553,15 +563,47 @@ impl Checker {
         )? {
             return Ok(true);
         }
-        Ok(query
+        let mut named = query
             .plugin_mates
             .iter()
-            .chain(self.slanted.iter().map(|(mate, _)| mate))
-            .any(|mate| {
-                mate.held_instance == instance
-                    && mate.owner == hit.owner as u32
-                    && mate.instance == hit.instance as u32
-            }))
+            .chain(self.slanted.iter().map(|(mate, _)| mate));
+        if named.any(|mate| {
+            mate.held_instance == instance
+                && mate.owner == hit.owner as u32
+                && mate.instance == hit.instance as u32
+        }) {
+            return Ok(true);
+        }
+        self.hit_lies_along_a_joint(worlds, query)
+    }
+
+    fn hit_lies_along_a_joint(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        query: &CheckQuery<'_>,
+    ) -> Result<bool, CheckError> {
+        let hit = self.hit;
+        let bottom = f64::from(hit.bottom_sixteenths.max(hit.candidate_bottom_sixteenths));
+        let top = f64::from(hit.top_sixteenths.min(hit.candidate_top_sixteenths));
+        let part = query.solver_part;
+        let reaches = |fact: &ConnectorFact| engages_over(fact, top - bottom, worlds.shapes);
+        let facts = worlds.solver.facts(part).unwrap_or_default();
+        if !facts.iter().any(reaches) {
+            return Ok(false);
+        }
+        self.gather(worlds.solver, query, Mates::All)?;
+        let facts = worlds.solver.facts(part).unwrap_or_default();
+        for mate in self.mates.iter().filter(|mate| mate.partner == hit.owner) {
+            let fact = fact_of(facts, part, mate.connector)?;
+            let along = mate.spanned.is_some_and(|spanned| {
+                let engaged = engagement(&fact, &spanned, worlds.shapes);
+                engaged.along == UP && engaged.from <= bottom && top <= engaged.to
+            });
+            if along {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn gather(
@@ -714,11 +756,7 @@ impl Checker {
             self.joints.fresh();
         }
         let support = if !carried {
-            if self.bridged(worlds, query)? > 0 {
-                Support::RestsOnAddedPins
-            } else {
-                Support::Hangs
-            }
+            Support::Hangs
         } else if presses_up {
             Support::RestsPressingUp
         } else {
