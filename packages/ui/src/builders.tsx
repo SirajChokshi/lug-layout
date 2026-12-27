@@ -10,6 +10,7 @@ import {
   type SelectionLabels,
 } from "@brr/client";
 import { downloadBlob } from "./download.ts";
+import { BuilderHandoff } from "./builder-handoff.tsx";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { InspectorSection } from "./inspector-section.tsx";
@@ -576,6 +577,9 @@ export function BuildersPanel({ roster, colours, editor, bom, readOnly }: Builde
             ))}
           </ul>
           {builders.length > 0 && <ColourToggle colours={colours} />}
+          {builders.length > 0 && (
+            <BuilderHandoff editor={editor} builders={builders} readOnly={readOnly} />
+          )}
           <form className="builder-add" aria-label="Add a builder" onSubmit={onAdd}>
             <input
               type="text"
