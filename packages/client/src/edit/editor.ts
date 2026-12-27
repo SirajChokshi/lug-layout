@@ -6656,6 +6656,7 @@ export class Editor implements IEditor, IEditedWorld {
   private clearanceGeneration = 0;
   private clearanceDirty = true;
   private clearanceAwaitingEnvelope = false;
+  private clearanceAwaitedGraph = false;
   private readonly publishedClearance = new PublishedClearance();
   private readonly blockScratch = new BlockList();
   private gapState: EnvelopeState | null = null;
@@ -9454,6 +9455,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.loadTrackSupport();
     }
     this.clearanceDirty = true;
+    this.awaitGraphForClearance();
     this.settleOr("layout checks", this.checkLayoutNow);
     if (this.deferredWork.has("layout checks"))
       this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
@@ -9572,7 +9574,17 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private clearanceFrame(startMs: number): void {
-    if (this.trackGraphSettling()) return;
+    if (this.trackGraphSettling()) {
+      if (this.clearanceDirty) {
+        this.clearanceDirty = false;
+        this.publishTrainClearance();
+      }
+      return;
+    }
+    if (this.clearanceAwaitedGraph) {
+      this.clearanceAwaitedGraph = false;
+      this.clearanceDirty = true;
+    }
     const revision = this.clearance.revision();
     const names = this.clearance.namesRevision();
     if (revision !== this.verdictRevision) {
@@ -10021,7 +10033,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private publishTrainClearance(): void {
-    const state = this.clearance.peek();
+    const settling = this.trackGraphSettling();
+    if (settling) this.clearanceAwaitedGraph = true;
+    const state = settling || this.clearanceAwaitedGraph ? null : this.clearance.peek();
     this.hideStaleEnvelope(state);
     const scratch = this.blockScratch;
     for (let k = 0; k < scratch.count; k++) {
@@ -15277,9 +15291,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly settleTrackGraph = (): void => {
     if (this.trackWorld.settleGraph()) this.settleOr("track graph", this.trackGraphSettledNow);
-    if (this.factsAfterGraph && !this.trackGraphSettling()) {
-      this.factsAfterGraph = false;
-      this.queueFactFlush();
+    if (!this.trackGraphSettling()) {
+      if (this.facts.isDeferred) this.queueFactFlush();
+      if (this.clearanceAwaitedGraph) this.clearanceDirty = true;
     }
     this.finishTrackJoinSound();
     this.tellClosedLoop();
@@ -21109,15 +21123,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.facts.owes || this.deferredWork.has("facts")) throw LAYOUT_PENDING;
   }
 
-  private factsAfterGraph = false;
-
   private trackGraphSettling(): boolean {
     return this.trackWorld.drawing()?.graphSettling ?? false;
   }
 
   private readonly flushFactsNow = (): void => {
     if (this.trackGraphSettling()) {
-      this.factsAfterGraph = true;
+      this.facts.defer();
       return;
     }
     const updated = this.facts.flush(this.factUpdates);
@@ -21744,7 +21756,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (trackRows) appendTrackChange(delta, this.trackWorld, edit.track);
       else if (carriedTrackChanged) this.trackWorld.writeIssues(delta);
       if (!worldChanged) {
-        if (this.trackGraphSettling()) this.factsAfterGraph = true;
+        if (this.trackGraphSettling()) this.facts.defer();
         else writeModelUpdates(delta, this.factUpdates, this.facts.flush(this.factUpdates));
       }
       this.plans.apply(delta);
@@ -24693,6 +24705,21 @@ export class Editor implements IEditor, IEditedWorld {
         }
       }
     });
+  }
+
+  settlePlanChecks(): void {
+    if (this.layoutModule.status.state !== "loaded") return;
+    if (this.trackGraphSettling()) {
+      this.unlessLayoutWaits(this.settleTrackGraph);
+      if (this.trackGraphSettling()) throw LAYOUT_PENDING;
+    }
+    const checks = this.deferredWork.get("layout checks");
+    if (checks !== undefined) {
+      this.settleOr("layout checks", checks);
+      if (this.deferredWork.has("layout checks")) throw LAYOUT_PENDING;
+    }
+    this.settleFacts();
+    if (this.clearanceDirty || this.clearanceAwaitedGraph) this.clearanceFrame(performance.now());
   }
 
   planSheetShapes(): PlanSheetShapes {
@@ -32096,6 +32123,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.railYard.setTrack(rails.track, rails.carriers, rails.layers);
     this.railsRevision++;
     this.refreshTrains();
+    this.awaitGraphForClearance();
+  }
+
+  private awaitGraphForClearance(): void {
+    if (!this.clearanceAwaitedGraph && this.trackGraphSettling()) this.publishTrainClearance();
   }
 
   loadReport(): WorldLoadReport {

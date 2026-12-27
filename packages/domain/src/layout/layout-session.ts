@@ -1069,14 +1069,22 @@ export class LayoutSession {
         this.reply({ kind: "clearance", job: owed.job, verdict: CANCELLED_VERDICT });
         continue;
       }
+      const { batch } = owed;
+      if (batch !== null && !batch.running) {
+        if (!this.nextClearance(owed.envelope, batch, deadlineMs)) continue;
+        this.clearancesOwed.shift();
+        this.reply(clearanceReply(owed.job, CLEAR_VERDICT, batch));
+        continue;
+      }
       const verdict = kernel.envelopeCheckResume(owed.envelope, owed.units);
       if (verdict === null) continue;
-      if (owed.batch !== null) {
-        owed.batch.verdicts.push(verdict);
-        if (!this.nextClearance(owed.envelope, owed.batch)) continue;
+      if (batch !== null) {
+        batch.running = false;
+        batch.verdicts.push(verdict);
+        continue;
       }
       this.clearancesOwed.shift();
-      this.reply(clearanceReply(owed.job, verdict, owed.batch));
+      this.reply({ kind: "clearance", job: owed.job, verdict });
     }
     const waiting = this.clearancesOwed[0];
     if (waiting?.batch && waiting.batch.verdicts.length > waiting.batch.sent) {
@@ -3083,9 +3091,14 @@ export class LayoutSession {
   private readonly guideways = new Map<number, number>();
   private readonly envelopes = new Map<number, number | null>();
 
-  private nextClearance(envelope: number, batch: ClearanceBatch): boolean {
+  private nextClearance(
+    envelope: number,
+    batch: ClearanceBatch,
+    deadlineMs = Number.POSITIVE_INFINITY,
+  ): boolean {
     const { call, counts, verdicts } = batch;
     while (verdicts.length < counts.length) {
+      if (this.now() >= deadlineMs) return false;
       const count = counts[verdicts.length] ?? 0;
       const end = batch.at + count * ENVELOPE_BOX_FLOATS;
       const boxes = call.boxes.subarray(batch.at, end);
@@ -3097,7 +3110,10 @@ export class LayoutSession {
         call.budget,
         call.units,
       );
-      if (verdict === null) return false;
+      if (verdict === null) {
+        batch.running = true;
+        return false;
+      }
       verdicts.push(verdict);
     }
     return true;
@@ -3141,23 +3157,30 @@ export class LayoutSession {
         const envelope = this.envelopes.get(call.handle) ?? null;
         this.cancelOwedClearance(call.handle);
         if (call.counts !== undefined) {
-          const batch: ClearanceBatch = { call, counts: call.counts, at: 0, sent: 0, verdicts: [] };
+          const batch: ClearanceBatch = {
+            call,
+            counts: call.counts,
+            at: 0,
+            sent: 0,
+            running: false,
+            verdicts: [],
+          };
           if (envelope === null) {
             for (let k = 0; k < call.counts.length; k++) batch.verdicts.push(CLEAR_VERDICT);
+          } else if (this.background) {
+            this.clearancesOwed.push({
+              handle: call.handle,
+              envelope,
+              job: call.job,
+              units: call.units,
+              batch,
+            });
+            return;
           } else {
             while (!this.nextClearance(envelope, batch)) {
-              if (this.background) {
-                this.clearancesOwed.push({
-                  handle: call.handle,
-                  envelope,
-                  job: call.job,
-                  units: call.units,
-                  batch,
-                });
-                return;
-              }
               let verdict = kernel.envelopeCheckResume(envelope, call.units);
               while (verdict === null) verdict = kernel.envelopeCheckResume(envelope, call.units);
+              batch.running = false;
               batch.verdicts.push(verdict);
             }
           }
@@ -3835,6 +3858,7 @@ interface ClearanceBatch {
   readonly counts: Int32Array;
   at: number;
   sent: number;
+  running: boolean;
   readonly verdicts: KernelClearance[];
 }
 

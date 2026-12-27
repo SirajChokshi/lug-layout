@@ -190,6 +190,7 @@ export class PlanFacts {
   private readonly attempted = new Int32Array(FACT_STRIDE);
   private readonly owed = new Map<PlacedModel, OwedFacts>();
   private holdOwed = false;
+  private deferred = false;
   private readonly uncheckedNeighbours = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
   private readonly lastStood = new WeakMap<PlacedModel, boolean>();
@@ -414,7 +415,16 @@ export class PlanFacts {
     }
   }
 
+  defer(): void {
+    this.deferred = true;
+  }
+
+  get isDeferred(): boolean {
+    return this.deferred;
+  }
+
   flush(out: PlacedModel[]): number {
+    this.deferred = false;
     out.length = 0;
     this.keepStanding();
     this.trackBridges.forget();
@@ -482,6 +492,7 @@ export class PlanFacts {
 
   get owes(): boolean {
     return (
+      this.deferred ||
       this.holdOwed ||
       this.owed.size > 0 ||
       this.uncheckedNeighbours.size > 0 ||
