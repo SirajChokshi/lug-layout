@@ -11,17 +11,54 @@ on:
         description: Held-out generator seed to reproduce a run; leave blank for a fresh one
         required: false
         default: ""
+      follow_up:
+        description: Test the latest main commit after deferred pushes
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
-  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
+  group: ci-${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.follow_up))) && format('main-{0}', github.run_id) || ((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name)) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.follow_up))) && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-'))) }}
 
 env:
   SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
   BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-') }}
 
 jobs:
+  main-turn:
+    name: Choose main CI run
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.follow_up)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-main-admission
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/main-ci.py
+          sparse-checkout-cone-mode: false
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/main-ci.py admit
+      - name: Run full CI for this main commit
+        if: ${{ steps.decide.outputs.run == 'true' }}
+        run: echo "Running full CI for $GITHUB_SHA."
+      - name: Defer this main commit to the next CI run
+        if: ${{ steps.decide.outputs.run == 'false' }}
+        run: echo "Another main CI run is active. The latest main commit will be tested after it finishes."
+
   bundle:
+    needs: main-turn
+    if: ${{ !cancelled() && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -87,6 +124,8 @@ jobs:
         uses: ./.github/actions/part-bundle-build
 
   library-prebuild:
+    needs: main-turn
+    if: ${{ !cancelled() && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -208,7 +247,8 @@ jobs:
         run: pnpm --filter @brr/client bench:plan-sync probe
 
   rust-cache:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: main-turn
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -405,6 +445,8 @@ jobs:
           retention-days: 90
 
   library-connectors:
+    needs: main-turn
+    if: ${{ !cancelled() && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -511,6 +553,8 @@ jobs:
         run: pnpm glyph-parity
 
   library-bake:
+    needs: main-turn
+    if: ${{ !cancelled() && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -623,8 +667,8 @@ jobs:
           key: ${{ steps.wasm-parity.outputs.key }}
 
   compile-parity:
-    needs: library-prebuild
-    if: ${{ !cancelled() }}
+    needs: [main-turn, library-prebuild]
+    if: ${{ !cancelled() && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -700,8 +744,8 @@ jobs:
           key: ${{ steps.wasm-parity.outputs.key }}
 
   track-geometry-parity:
-    needs: library-prebuild
-    if: ${{ !cancelled() }}
+    needs: [main-turn, library-prebuild]
+    if: ${{ !cancelled() && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -801,7 +845,8 @@ jobs:
 
   production:
     name: Production serves main's app and the bundle it pins (not a merge gate)
-    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
+    needs: main-turn
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main') && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -849,8 +894,9 @@ jobs:
 
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'false') }}
     needs:
+      - main-turn
       - bundle
       - library-prebuild
       - verify
@@ -877,7 +923,7 @@ jobs:
           TRACK_GEOMETRY_PARITY: ${{ needs.track-geometry-parity.result }}
         run: |
           echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, compile parity: $COMPILE_PARITY, track geometry parity: $TRACK_GEOMETRY_PARITY"
-          case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE $COMPILE_PARITY $TRACK_GEOMETRY_PARITY " in
+          case " $MAIN_TURN $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE $COMPILE_PARITY $TRACK_GEOMETRY_PARITY " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
       - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
