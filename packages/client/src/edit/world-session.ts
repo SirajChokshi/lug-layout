@@ -5126,19 +5126,23 @@ export class WorldSession implements IWorldSession {
       name = renames.dropped.get(followed)?.name ?? name;
       followed = followedPlanId(followed, renames);
     });
+    const openPlanId = (): string => {
+      if (followed === null) throw planClosed(planId, name);
+      return followed;
+    };
     let exported: ExportedWorld | null = null;
     try {
       await this.fileAction(
         "saving the plan",
         async () => {
-          if (followed === null) throw planClosed(planId, name);
-          const packed = await this.packPlan(followed);
+          const packed = await this.packPlan(openPlanId);
+          const savedId = openPlanId();
           exported = packed.exported;
           this.update({
             fileError: null,
             fileNote: trainsLeftNote(packed.trainsLeft, PLAN_LEAVES),
           });
-          this.reportPlanSaved(followed, packed);
+          this.reportPlanSaved(savedId, packed);
         },
         true,
       );
@@ -5199,25 +5203,37 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  private async planOutputs(planId: string): Promise<PlanOutputs> {
+  private async planOutputs(openPlanId: () => string): Promise<PlanOutputs> {
     const edited = this.editedWorld();
-    const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
+    const partsList = await this.boms.billOfMaterials(edited, {
+      kind: "plan",
+      planId: openPlanId(),
+    });
     const { files } = partsList;
     return {
-      [PLAN_SHEET_FILE]: await this.planService.settle(() =>
-        this.sheets.printable(edited, planId, partsList),
-      ),
+      [PLAN_SHEET_FILE]: await this.planService.settle(() => {
+        const planId = openPlanId();
+        const scope = { kind: "plan", planId } as const;
+        return this.sheets.printable(edited, planId, { ...partsList, scope });
+      }),
       [PARTS_CSV_FILE]: files.plainCsv,
       [BRICKLINK_XML_FILE]: files.brickLinkXml,
       [REBRICKABLE_CSV_FILE]: files.rebrickableCsv,
     };
   }
 
-  private async packPlan(planId: string): Promise<PackedPlan> {
-    const read = this.editedWorld().planContents(planId);
+  private async packPlan(openPlanId: () => string): Promise<PackedPlan> {
+    await this.sheetSetsLoaded();
+    const { read, sheets } = await this.planService.settle(() => {
+      const planId = openPlanId();
+      return {
+        read: this.editedWorld().planContents(planId),
+        sheets: this.sheetSets.records(planId),
+      };
+    });
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
-      Promise.all([this.loadCredits(), this.planOutputs(planId)]),
+      Promise.all([this.loadCredits(), this.planOutputs(openPlanId)]),
     );
     const { region, placements, track, placed, imported, trainImports } = read.value;
     const { trainsLeft, missing, labelsLeft } = read.value;
@@ -5226,8 +5242,6 @@ export class WorldSession implements IWorldSession {
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = planShards(placements, track);
     const event = this.events.event();
-    await this.sheetSetsLoaded();
-    const sheets = this.sheetSets.records(planId);
     const manifest = planManifest(
       {
         bundleVersion: this.bundleVersion,
