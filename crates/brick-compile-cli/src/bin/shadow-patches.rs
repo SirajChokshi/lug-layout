@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use brick_compile::moves::moved_target;
 use brick_compile_cli::{
     library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
     LazyLibrary,
@@ -19,9 +20,9 @@ use brick_extract::seats::{seat_boxes, seat_surface};
 use brick_extract::spheres::{shell_at, shells, Shell};
 use brick_extract::technic::is_circular_primitive;
 use brick_extract::{
-    faces_path, parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal,
-    InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
-    ShadowPatches, ShadowSnaps,
+    faces_path, parse_metas, published_faces, ConnectorExtractor, DrawnReceptor, Extraction,
+    GeometryCopy, IncludeRefusal, InferredFeatures, Meta, Openness, PrimitiveConnectors,
+    PrimitiveTable, PublishedFace, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::ldraw::{parse, Line};
@@ -45,6 +46,7 @@ const OPEN_SLOTS: &str = "openSlots";
 const CORNER_POCKETS: &str = "cornerPockets";
 const AXLE_BANDS: &str = "axleBands";
 const SAME_SEATS: &str = "sameSeats";
+const PRINT_MARK: char = 'p';
 const REFUSALS: &str = "refusals";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
@@ -1810,6 +1812,30 @@ fn measure_same_seats(
     }))
 }
 
+fn is_declared(source: Source) -> bool {
+    matches!(source, Source::Shadow | Source::Patch)
+}
+
+fn lacks_a_declared_seat(print: &Extraction, plain: &Extraction) -> bool {
+    let held = published_faces(print);
+    published_faces(plain)
+        .iter()
+        .map(|published| &published.face)
+        .filter(|seat| is_declared(seat.source))
+        .any(|seat| {
+            !held
+                .iter()
+                .any(|PublishedFace { face, .. }| at_the_same_place(face, seat))
+        })
+}
+
+fn plain_part<'a>(name: &'a str, parts: &HashSet<&str>) -> Option<&'a str> {
+    let stem = name.strip_suffix(PART_EXTENSION)?;
+    stem.match_indices(PRINT_MARK)
+        .map(|(at, _)| &stem[..at])
+        .find(|plain| parts.contains(format!("{plain}{PART_EXTENSION}").as_str()))
+}
+
 struct ExtractionInputs<'a> {
     table: &'a PrimitiveTable,
     vocabulary: &'a SectionVocabulary,
@@ -1874,19 +1900,41 @@ fn survey_shard(
     (shard, shards): (usize, usize),
 ) -> Result<Vec<(usize, Value)>, String> {
     let [ldraw, shadow, patches] = roots.map(|root| LazyLibrary::new(root.to_path_buf()));
-    let mut extractor = ConnectorExtractor::new(
+    let reader = || {
         ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
             files: &patches,
             verified,
             copies: &[],
-        }),
+        })
+    };
+    let mut snaps = reader();
+    let mut extractor = ConnectorExtractor::new(
+        reader(),
         PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
         InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?,
     );
+    let names: HashSet<&str> = parts.iter().map(String::as_str).collect();
     let mut found = Vec::new();
     for (index, name) in parts.iter().enumerate().skip(shard).step_by(shards) {
         let path = format!("{PART_FOLDER}/{name}");
+        let plain = plain_part(name, &names).filter(|_| moved_target(&ldraw, name).is_none());
         let extraction = extractor.extract(&path);
+        if let Some(plain) = plain {
+            let from = patch_path(plain);
+            if lacks_a_declared_seat(&extraction, &extractor.extract(&from)) {
+                let [own, seats] = [&path, &from].map(|part| snaps.snaps(part).connectors);
+                if let Ok(measured) = measure_same_seats(&ldraw, &path, &from, &own, &seats) {
+                    found.push((
+                        index,
+                        json!({
+                            "part": name.trim_end_matches(PART_EXTENSION),
+                            "from": plain,
+                            "sameSeats": measured,
+                        }),
+                    ));
+                }
+            }
+        }
         let receptors = extractor.missing_drawn_receptors(&path, &extraction);
         if receptors.is_empty() {
             continue;
@@ -2494,7 +2542,7 @@ fn run() -> Result<bool, String> {
             patches_root.as_path(),
         ];
         let count = survey(roots, &verified, inputs, out)?;
-        println!("shadow-patches: {count} parts have a drawn stud receptor that no tier holds; listed in {out}");
+        println!("shadow-patches: {count} findings listed in {out}: a drawn stud receptor that no tier holds, or a print that lacks a seat of the plain part it is drawn like");
         return Ok(true);
     }
     let mut drawn: Option<Extractor> = match (&inputs, shadow.as_ref()) {

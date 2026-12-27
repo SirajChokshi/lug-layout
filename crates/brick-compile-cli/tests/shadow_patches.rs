@@ -408,6 +408,22 @@ fn a_part_that_fills_a_hole_or_already_has_them_all_takes_none_from_another_file
     }
 }
 
+#[test]
+fn the_survey_lists_every_print_without_the_holes_of_the_plain_part_until_it_is_patched() {
+    let scenario = Scenario::linking("print-survey", |name| ["s", "3048a.dat"].contains(&name));
+    scenario
+        .part("hollow", HOLLOW, FEMALE_UNDERSIDE)
+        .part("hollowp01", &format!("{HOLLOW}{PICTURE}"), "")
+        .part("hollowp02", &format!("{HOLLOW}{PLUG}"), "")
+        .part("hollowp03", HOLLOW, FEMALE_UNDERSIDE)
+        .manifest(json!([]), json!([]));
+    assert_eq!(surveyed(&scenario), ["hollowp01"]);
+
+    scenario.manifest(json!([same_seats_entry("hollowp01")]), json!([]));
+    succeeds(&scenario.run());
+    assert!(surveyed(&scenario).is_empty());
+}
+
 const SOCKET_OFF_CENTRE: &str =
     "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.2]";
 const SOCKET_CENTRED: &str =
