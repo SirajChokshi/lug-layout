@@ -96,33 +96,47 @@ it("still knows the shapes a track change added when the worker is lost before t
   });
 });
 
-it("sends a track change made inside a held list before the check that needs it", async () => {
-  const { link } = await deferredLink();
-  const askFirst = blocksAskedOf(link);
-  await answered(link, () => askFirst(0));
-  const engine = link.trackEngine();
-  const restsOn = (tops: number) =>
-    link.engineAnswer(`rest ${tops}`, (ticket) => ({
-      op: "studdedRest",
-      ticket,
-      tops,
-      outline: STUD_CELL,
-      cells: Uint32Array.of(0, 0),
-    }));
-  const studded = engine.clearanceNew();
-  let bare = -1;
-  link.askEach(1, () => {
-    bare = engine.clearanceNew();
-    engine.trackClearanceAppend(bare, STUD_CELL);
-    expect(() => restsOn(bare)).toThrow("hasn't answered yet");
-  });
+it.each([
+  { when: "inside a held list", workers: 1 },
+  { when: "while the layout worker is replaced", workers: 2 },
+])(
+  "keeps a track change made $when between the check before it and the check after it",
+  async ({ workers }) => {
+    const failures: Array<(reason: string) => void> = [];
+    const { link } = await deferredLink(failures);
+    const askFirst = blocksAskedOf(link);
+    await answered(link, () => askFirst(0));
+    const engine = link.trackEngine();
+    const rest = { bare: -1, rests: (_covered: number): boolean => false };
+    const change = (): void => {
+      const bare = engine.clearanceNew();
+      rest.rests = (covered) => {
+        const answer = link.engineAnswer(`rest ${bare} ${covered}`, (ticket) => ({
+          op: "studdedRest",
+          ticket,
+          tops: bare,
+          outline: STUD_CELL,
+          cells: Uint32Array.of(0, 0),
+        }));
+        return answer.kind === "studdedRest" && answer.rests;
+      };
+      expect(() => rest.rests(0)).toThrow("hasn't answered yet");
+      engine.trackClearanceAppend(bare, STUD_CELL);
+      expect(() => rest.rests(1)).toThrow("hasn't answered yet");
+    };
+    if (workers === 1) link.askEach(1, change);
+    else {
+      failures[0]?.("the layout worker stopped answering");
+      change();
+    }
 
-  expect({
-    studded: await answered(link, () => restsOn(studded)),
-    bare: await answered(link, () => restsOn(bare)),
-    restarts: link.restarts,
-  }).toMatchObject({ studded: { rests: true }, bare: { rests: false }, restarts: 1 });
-});
+    expect({
+      before: await answered(link, () => rest.rests(0)),
+      after: await answered(link, () => rest.rests(1)),
+      workers: failures.length,
+    }).toEqual({ before: true, after: false, workers });
+  },
+);
 
 it("asks hundreds of different track checks, each more than once and in another order, in one message and gives each its own answer", async () => {
   const { link, posted } = await deferredLink();
