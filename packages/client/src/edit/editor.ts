@@ -17567,18 +17567,11 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private clickAt(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    const gesture = this.gesture;
-    const shown = this.shownEdits;
-    try {
-      this.clickWith(
-        () => this.groundHit(ndcX, ndcY),
-        () => this.pickAt(ndcX, ndcY, true),
-        eventTimeMs,
-      );
-    } catch (error) {
-      this.keepGestureForRetry(error, gesture, shown);
-      throw error;
-    }
+    this.clickWith(
+      () => this.groundHit(ndcX, ndcY),
+      () => this.pickAt(ndcX, ndcY, true),
+      eventTimeMs,
+    );
   }
 
   private keepGestureForRetry(
@@ -17646,6 +17639,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private clickWith(
+    hit: () => boolean,
+    pick: () => SelectionMember | null,
+    eventTimeMs: number,
+  ): void {
+    const gesture = this.gesture;
+    const shown = this.shownEdits;
+    try {
+      this.clickHere(hit, pick, eventTimeMs);
+    } catch (error) {
+      this.keepGestureForRetry(error, gesture, shown);
+      throw error;
+    }
+  }
+
+  private clickHere(
     hit: () => boolean,
     pick: () => SelectionMember | null,
     eventTimeMs: number,

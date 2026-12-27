@@ -15,6 +15,7 @@ import {
   commandSpec,
   drivesHeldPart,
   holdsPart,
+  holdsPaste,
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
@@ -147,6 +148,11 @@ const LEFT_BUTTON = 0;
 const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
 
+const WAITS_BEHIND_QUEUED_EDITS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "undo",
+  "redo",
+  "paste",
+]);
 const WORLD_SWITCH_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "new-world",
   "open-world",
@@ -201,6 +207,7 @@ export class InputController implements IInputController {
   private drag: Drag | null = null;
   private altDown = false;
   private keyboardPick = false;
+  private keyboardPaste = false;
   private holdSerial = -1;
   private lastNdcX = 0;
   private lastNdcY = 0;
@@ -222,7 +229,10 @@ export class InputController implements IInputController {
   ) {
     this.holdSerial = editor.snapshot().holdSerial;
     editor.followKeyboardPicks(() => this.keyboardPick);
-    editor.subscribe(() => this.heldChanged());
+    editor.subscribe(() => {
+      this.heldChanged();
+      this.pasteHeld();
+    });
     const view: TwoFingerCamera = {
       twoFingerMove: (move) => this.moveFingers(move),
       orbitRequest: (request) => this.camera.orbitRequest(request),
@@ -345,6 +355,14 @@ export class InputController implements IInputController {
     this.keyboardPick = false;
   }
 
+  private pasteHeld(): void {
+    if (!this.keyboardPaste) return;
+    const snapshot = this.editor.snapshot();
+    if (!holdsPaste(snapshot)) return;
+    this.keyboardPaste = false;
+    if (snapshot.hover === null) showKeyboardCursor(this.editor, this.camera);
+  }
+
   private heldChanged(): void {
     const snapshot = this.editor.snapshot();
     if (snapshot.holdSerial === this.holdSerial) return;
@@ -411,23 +429,26 @@ export class InputController implements IInputController {
       this.play.snapshot(),
       this.viewing(),
     );
-    const deferHistory =
+    const waitsItsTurn =
       blocked?.status === "no-change" &&
-      (match.id === "undo" || match.id === "redo") &&
+      WAITS_BEHIND_QUEUED_EDITS.has(match.id) &&
       this.editor.queuedEditsWaiting?.() === true;
-    const block = deferHistory ? null : blocked;
+    const block = waitsItsTurn ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
     if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
+      if (match.id === "paste") this.keyboardPaste = true;
       this.runMatch(match, press.timeStampMs);
     }
     if (
       drivesHeldPart(match.id) &&
       focus.kind === "control" &&
       !focus.inDialog &&
-      (holdsPart(this.editor.snapshot()) || this.editor.snapshot().mode === "track")
+      (holdsPart(this.editor.snapshot()) ||
+        holdsPaste(this.editor.snapshot()) ||
+        this.editor.snapshot().mode === "track")
     ) {
       return "editor-layout";
     }
