@@ -24,6 +24,7 @@ import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
 import { Menu } from "./menu.tsx";
 import { LAYOUT_ID } from "./skip-links.tsx";
+import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
@@ -62,11 +63,15 @@ function services() {
   };
 }
 
-function shellFor(onShellCommand: (id: ShellCommandId) => void, dev = false): InputShell {
+function shellFor(
+  onShellCommand: (id: ShellCommandId) => void,
+  dev = false,
+  overlay = false,
+): InputShell {
   return {
     runShellCommand: onShellCommand,
     savePicture: () => {},
-    overlayOpen: () => false,
+    overlayOpen: () => overlay,
     devCommands: () => dev,
     closeOverlay: () => {},
     focusLayout: () => {},
@@ -219,6 +224,19 @@ describe("editor keys and focused controls", () => {
 
     expect(refusalsFrom(made.outcomes, document.body, "l")).toBe(answers);
     expect(refusalsFrom(made.outcomes, document.body, "m")).toBe(answers);
+  });
+
+  it("leaves the keys that scroll to the open shortcuts sheet, and still keeps Ctrl+A from selecting the page behind it", () => {
+    const made = services();
+    render(createElement(Layout, { made }, createElement(ShortcutSheet, { onClose: () => {} })));
+    made.input.setShell(shellFor(() => {}, false, true));
+    const close = byRole("button", "Close Esc");
+    const scrolling = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"];
+
+    expect({
+      keptFromSheet: scrolling.filter((key) => taken(close, key)),
+      selectAll: press(close, "a", { ctrlKey: true }),
+    }).toEqual({ keptFromSheet: [], selectAll: true });
   });
 
   it("lets a control reached from the keyboard keep the keys it acts on, and gives the layout every other key", () => {
