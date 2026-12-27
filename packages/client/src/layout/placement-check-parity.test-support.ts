@@ -30,6 +30,7 @@ import {
   PLACEMENT_SEARCH,
   TRACK_WORLD,
 } from "../tokens.ts";
+import { flushBeside, type Neighbour } from "./flush-oracle.test-support.ts";
 import { installTestLayoutKernel } from "./layout-module.test-support.ts";
 
 export const TABLE_Y_PLATES = 0;
@@ -55,6 +56,7 @@ export interface CheckAnswers {
   readonly searches: ReadonlyArray<unknown>;
   readonly overlaps: ReadonlyArray<unknown>;
   readonly probed: ReadonlyArray<unknown>;
+  readonly flush: ReadonlyArray<boolean>;
 }
 
 interface Piece {
@@ -487,6 +489,16 @@ export async function placedScene(
   return { search, ids, pieces };
 }
 
+export function neighboursOf(
+  scene: Scene,
+  placed: PlacedScene,
+  absent: ReadonlyArray<number | null>,
+): Neighbour[] {
+  return scene.placed.flatMap(({ piece, pose }, k) =>
+    absent.includes(placed.ids[k] ?? 0) ? [] : [{ body: pieceOf(placed.pieces, piece).body, pose }],
+  );
+}
+
 export function bodyNamed(scene: PlacedScene, name: string): PlacementBody {
   return pieceOf(scene.pieces, name).body;
 }
@@ -504,6 +516,13 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
     if (probe) probed.push(probe(search, site));
   }
   const searches: unknown[] = [];
+  const flush: boolean[] = [];
+  const settledFlush = (held: string, found: PlacementChoice, moving: number | null) =>
+    flushBeside(
+      pieceOf(pieces, held).body,
+      { x: found.x, z: found.z, yPlates: found.yPlates, rot: found.rot },
+      neighboursOf(scene, placed, [moving]),
+    );
   for (const [held, pose] of scene.fixedSearches) {
     const window = {
       ...pose,
@@ -516,6 +535,7 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
     const found = placementChoice();
     search.search(pieceOf(pieces, held).body, window, TABLE_Y_PLATES, null, found);
     searches.push([held, window, null, answer(found)]);
+    flush.push(settledFlush(held, found, null));
   }
   for (const held of scene.held) {
     const { body } = pieceOf(pieces, held);
@@ -538,10 +558,11 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
       if (moving === null) run();
       else search.withdrawn(new Set([moving]), run);
       searches.push([held, window, moving, answer(found)]);
+      flush.push(settledFlush(held, found, moving));
     }
   }
   const overlaps = ids.map((id) => [id, search.overlapOf(id)]);
-  return { checks, searches, overlaps, probed };
+  return { checks, searches, overlaps, probed, flush };
 }
 
 export async function checkAnswers(probe: SiteProbe | null = null): Promise<CheckAnswers[]> {
