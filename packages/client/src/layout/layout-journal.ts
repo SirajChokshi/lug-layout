@@ -15,6 +15,11 @@ import {
 type Call<C extends { readonly op: string }, Op extends C["op"]> = Extract<C, { readonly op: Op }>;
 type Kept<Kind extends LayoutRequest["kind"]> = Extract<LayoutRequest, { readonly kind: Kind }>;
 
+interface RunningCheck {
+  readonly call: Call<EnvelopeCall, "check">;
+  readonly body: ModelDefinition | BodyDefinition | undefined;
+}
+
 const ASK_HEAD = 4;
 const EDIT_HEAD = 3;
 const EDIT_WORDS = 1024;
@@ -62,7 +67,7 @@ export class LayoutJournal {
 
   private readonly guideways = new Map<number, Call<EnvelopeCall, "guideway">>();
   private readonly envelopes = new Map<number, Call<EnvelopeCall, "envelope">>();
-  private readonly checks = new Map<number, Call<EnvelopeCall, "check">>();
+  private readonly checks = new Map<number, RunningCheck>();
   private readonly outlines = new Map<number, Call<EnvelopeCall, "outline">>();
 
   note(request: LayoutRequest): void {
@@ -108,7 +113,8 @@ export class LayoutJournal {
 
   *requests(): Generator<LayoutRequest> {
     yield* this.facts;
-    if (this.defined.size > 0) yield this.definitions();
+    const definitions = this.definitions();
+    if (definitions) yield definitions;
     if (this.pins) yield this.pins;
     if (this.laid) yield this.laid;
     yield* this.roadRequests();
@@ -140,10 +146,13 @@ export class LayoutJournal {
     }
   }
 
-  private definitions(): Kept<"facts"> {
+  private definitions(): Kept<"facts"> | null {
+    const needed = new Set(this.defined.values());
+    for (const { body } of this.checks.values()) if (body) needed.add(body);
+    if (needed.size === 0) return null;
     const models: ModelDefinition[] = [];
     const bodies: BodyDefinition[] = [];
-    for (const definition of new Set(this.defined.values())) {
+    for (const definition of needed) {
       if ("body" in definition) bodies.push(definition);
       else models.push(definition);
     }
@@ -403,7 +412,7 @@ export class LayoutJournal {
         this.envelopes.set(call.handle, call);
         return;
       case "check":
-        this.checks.set(call.job, call);
+        this.checks.set(call.job, { call, body: this.defined.get(call.body) });
         return;
       case "outline":
         this.outlines.set(call.job, call);
@@ -413,8 +422,11 @@ export class LayoutJournal {
         return;
       case "dropEnvelope":
         this.envelopes.delete(call.handle);
-        for (const jobs of [this.checks, this.outlines]) {
-          for (const [job, owed] of jobs) if (owed.handle === call.handle) jobs.delete(job);
+        for (const [job, owed] of this.checks) {
+          if (owed.call.handle === call.handle) this.checks.delete(job);
+        }
+        for (const [job, owed] of this.outlines) {
+          if (owed.handle === call.handle) this.outlines.delete(job);
         }
         return;
       default: {
@@ -427,7 +439,7 @@ export class LayoutJournal {
   private *envelopeRequests(): Generator<LayoutRequest> {
     for (const call of this.guideways.values()) yield { kind: "envelopes", call };
     for (const call of this.envelopes.values()) yield { kind: "envelopes", call };
-    for (const call of this.checks.values()) yield { kind: "envelopes", call };
+    for (const { call } of this.checks.values()) yield { kind: "envelopes", call };
     for (const call of this.outlines.values()) yield { kind: "envelopes", call };
   }
 }

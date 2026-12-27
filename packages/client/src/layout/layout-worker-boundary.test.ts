@@ -559,6 +559,49 @@ it("cancels a clearance check still owed when another check arrives on the same 
   expect(verdicts[1]).not.toBe("cancelled");
 }, 120_000);
 
+it("finishes a clearance check on a new layout worker, though its model was let go of before the old one failed", async () => {
+  const { container, wires, current, check } = await envelopeEditor();
+  const link = container.get(LAYOUT_LINK);
+  const owed = check.call;
+  if (owed.op !== "check") throw new Error("the envelope fixture has no check");
+  current.pauseBackground = true;
+  const [guideway, envelope] = await envelopeRequests();
+  for (const request of [guideway, envelope, check]) if (request) link.envelopes(request.call);
+  const letGo = current.sent.flatMap((request) =>
+    request.kind === "facts"
+      ? request.facts.bodies.flatMap(({ body, model }) => (body === owed.body ? [body, model] : []))
+      : [],
+  );
+  link["journal"].note({
+    kind: "facts",
+    facts: {
+      firstShape: 0,
+      shapes: {
+        caps: [],
+        slides: [],
+        sectionCounts: [],
+        codes: [],
+        sizes: [],
+        lengths: [],
+        groups: [],
+      },
+      models: [],
+      bodies: [],
+      forgotten: letGo,
+      primitives: null,
+      solids: [],
+    },
+  });
+  current.fail("the layout worker stopped answering");
+  await settle(wires);
+
+  expect({
+    letGo: letGo.length,
+    workers: wires.length,
+    judged: wires[1]?.received.flatMap((reply) => (reply.kind === "clearance" ? [reply.job] : [])),
+  }).toEqual({ letGo: 2, workers: 2, judged: [owed.job] });
+}, 120_000);
+
 it("moves hover traffic across the worker boundary as transferred buffers", async () => {
   const wires: Wire[] = [];
   const { editor, backend, container } = await holdingYard(wires);
