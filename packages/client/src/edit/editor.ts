@@ -3593,6 +3593,7 @@ const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates
 const PASTE_REFUSED = "Can't paste here.";
 const TRAINS_NOT_COPIED = "a train is copied only with all the track it stands on";
 const KIT_REFUSED = "Can't place the kit here.";
+const NOT_HELD_AFTER_ALL = "it isn't held, because you picked something else up while it opened";
 const HOLDS_NOTHING = "holds no parts or track";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_WORLD_CHANGED = "another world was opened, so the kit wasn't saved";
@@ -11669,27 +11670,48 @@ export class Editor implements IEditor, IEditedWorld {
     return { mode, activeItem, gesturing: this.gesture !== null };
   }
 
-  private countBuilderClaim(): void {
+  private countBuilderClaim(owner = ++this.handClaims): void {
     const hand = this.handNow();
     if (sameHand(hand, this.handSeen)) return;
     this.handSeen = hand;
-    this.handClaims += 1;
-    this.handOwner = this.handClaims;
+    this.handOwner = Math.max(this.handOwner, owner);
   }
 
-  private claimHand(): number {
-    this.countBuilderClaim();
-    this.handClaims += 1;
-    return this.handClaims;
+  claimHand(): number {
+    const pressedBefore = ++this.handClaims;
+    const claim = ++this.handClaims;
+    this.settleEdit(() => this.countPressesBefore(pressedBefore));
+    return claim;
+  }
+
+  private countPressesBefore(owner: number): void {
+    if (this.clickQueued() && this.afterQueuedClick.length > 0) {
+      this.afterQueuedClick.push(() => this.countPressesBefore(owner));
+      return;
+    }
+    this.countBuilderClaim(owner);
   }
 
   private handOver(claim: number, id: string | null, fromKeyboard: boolean): void {
     this.countBuilderClaim();
     if (this.handOwner > claim) return;
-    if (id === null) this.chooseItem(null);
-    else this.chooseItemFrom(id, fromKeyboard);
+    this.takeHand(claim, () => {
+      if (id === null) this.chooseItem(null);
+      else this.chooseItemFrom(id, fromKeyboard);
+    });
+  }
+
+  private takeHand(claim: number, take: () => void): void {
+    take();
     this.handSeen = this.handNow();
-    this.handOwner = claim;
+    this.handOwner = Math.max(this.handOwner, claim);
+  }
+
+  private takeHandUnlessFull(claim: number, take: () => void): boolean {
+    this.countBuilderClaim();
+    if (this.handOwner > claim && !sameHand(this.handNow(), EMPTY_HAND)) return false;
+    this.takeHand(claim, take);
+    return true;
   }
 
   private holdItem(id: string | null, automaticVariant = false): void {
@@ -23965,15 +23987,20 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  async holdKit(name: string, { shards, builders }: CarriedShards): Promise<ReadonlyArray<Issue>> {
+  async holdKit(
+    name: string,
+    { shards, builders }: CarriedShards,
+    claim: number,
+  ): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards, []);
     const stored = await this.storedMembers(shards, true);
-    return stored.ok ? this.heldWhenAnswered(name, stored.value, builders) : stored.issues;
+    return stored.ok ? this.heldWhenAnswered(name, stored.value, builders, claim) : stored.issues;
   }
 
   async holdMemberFile(
     name: string,
     { shards, builders, innerGroups, trains }: CarriedMemberFile,
+    claim: number,
   ): Promise<HeldMemberFile> {
     await this.carriedStudsChecked(shards, trains);
     await this.ensureStoredPlaceables({ shards, consists: [] });
@@ -23991,6 +24018,7 @@ export class Editor implements IEditor, IEditedWorld {
           name,
           innerGroups === undefined ? stored.value : { ...stored.value, innerGroups },
           builders,
+          claim,
           holdsNothingText([unloaded, unloadedTrack]),
         )
       : stored.issues;
@@ -24034,11 +24062,12 @@ export class Editor implements IEditor, IEditedWorld {
     name: string,
     stored: Omit<Copied, "pivot" | "trains" | "groups">,
     builders: ReadonlyArray<ContributorRecordV2>,
+    claim: number,
     holdsNothing = HOLDS_NOTHING,
   ): Promise<ReadonlyArray<Issue>> {
     let issues: ReadonlyArray<Issue> = [];
     const dropped = await this.whenLayoutAnswers(() => {
-      issues = this.holdStored(name, stored, builders, holdsNothing);
+      issues = this.holdStored(name, stored, builders, claim, holdsNothing);
     });
     return dropped === null ? issues : [{ path: name, message: dropped }];
   }
@@ -24047,6 +24076,7 @@ export class Editor implements IEditor, IEditedWorld {
     name: string,
     stored: Omit<Copied, "pivot" | "trains" | "groups">,
     builders: ReadonlyArray<ContributorRecordV2>,
+    claim: number,
     holdsNothing = HOLDS_NOTHING,
   ): ReadonlyArray<Issue> {
     const { models, pieces } = stored;
@@ -24054,7 +24084,11 @@ export class Editor implements IEditor, IEditedWorld {
       return [{ path: name, message: holdsNothing }];
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.holdStored(name, stored, builders, holdsNothing));
+      this.afterQueuedClick.push(() => {
+        for (const { path, message } of this.holdStored(name, stored, builders, claim)) {
+          this.update({ catalogError: `${path}: ${message}` });
+        }
+      });
       return [];
     }
     const targets = {
@@ -24062,9 +24096,11 @@ export class Editor implements IEditor, IEditedWorld {
       piecePoses: pieces.map(({ pose }) => pose),
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
-    this.holdItem(null);
-    this.holdCopied({ ...stored, pivot, trains: NO_COPIED_TRAINS, groups: null, builders }, name);
-    return [];
+    const held = this.takeHandUnlessFull(claim, () => {
+      this.holdItem(null);
+      this.holdCopied({ ...stored, pivot, trains: NO_COPIED_TRAINS, groups: null, builders }, name);
+    });
+    return held ? [] : [{ path: name, message: NOT_HELD_AFTER_ALL }];
   }
 
   private holdCopied(copied: Copied, kitName: string | null): void {

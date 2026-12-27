@@ -386,6 +386,10 @@ class BaseplateWorld implements IEditedWorld {
     return { ok: true, value: { ...kit, laysThirdParty: false } };
   }
 
+  claimHand(): number {
+    return 1;
+  }
+
   async holdKit(name: string, { shards }: CarriedShards): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
