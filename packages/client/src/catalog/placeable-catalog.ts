@@ -402,6 +402,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
   detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
+  dispose(): void;
   addImported(
     file: LibraryImport,
     onProgress?: ImportProgressWatcher,
@@ -427,6 +428,8 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   standingModel(placeable: Placeable): PlayModel | null;
+  savedTrainModel(placeable: Placeable): PlayModel | null;
+  savedTrainIssue(placeable: Placeable): string | null;
   vehicleIssue(placeable: Placeable): string | null;
   placeableSize(placeable: Placeable): ItemSize;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
@@ -934,6 +937,8 @@ const NO_REAL_SET_INPUTS: RealSetLoad = { kind: "loaded", inputs: null };
 type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors" | "shape"> & {
   readonly fileInstanceCount: number;
   readonly vehicleIssue?: string | null;
+  readonly savedVehicles?: ReadonlyArray<PartVehicle>;
+  readonly savedVehicleIssue?: string | null;
 };
 
 type PlacedSource = Pick<
@@ -1219,6 +1224,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private trainRefIds: ReadonlyArray<number> = [];
   private placeablesByRefId: Array<Placeable | null> = [];
   private readonly loads = new Map<number, Promise<Placeable>>();
+  private disposed = false;
   private readonly undrawnMerges = new Map<number, Promise<void>>();
   private readonly undrawnReady = new Map<number, UndrawnSet>();
   private readonly failedUndrawn = new Map<number, [ModelRecord, string, UndrawnParts]>();
@@ -1238,6 +1244,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private learnedPierCourses: LearnedPierCourses = NO_LEARNED_PIERS;
   private readonly playModels = new Map<string, PlayModel>();
   private readonly standingModels = new Map<string, PlayModel>();
+  private readonly savedTrainModels = new Map<
+    string,
+    { readonly model: PlayModel; readonly issue: string | null }
+  >();
   private readonly vehicleIssues = new Map<string, string>();
   private readonly sizes = new WeakMap<Placeable, ItemSize>();
   private readonly bakes = new Map<string, BakedStructure>();
@@ -1570,6 +1580,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     void idleTime()
       .then(async () => {
         for (const entry of undrawn) {
+          if (this.disposed) return;
           const refId = this.itemRefId(`${entry.origin}:${entry.name}`);
           if (refId === null || this.undrawnMerges.has(refId)) continue;
           const record = await this.loader
@@ -1595,7 +1606,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): Promise<void> {
     const known = this.undrawnMerges.get(refId);
     if (known) return known;
+    if (this.disposed) return Promise.resolve();
     const merging = this.importUndrawnParts(record, source, undrawn).then(async (set) => {
+      if (this.disposed) return;
       this.undrawnReady.set(refId, set);
       const previous = this.unswapped.get(refId) ?? this.placeablesByRefId[refId];
       if (!previous) return;
@@ -1603,7 +1616,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.assembly(previous);
       const next = await this.settledLayout(() => this.undrawnSetPlaceable(set));
       const swap = () =>
-        Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
+        this.disposed
+          ? Promise.resolve([])
+          : Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
       try {
         await swap().catch(() => idleTime().then(swap));
         this.placeablesByRefId[refId] = next;
@@ -1620,6 +1635,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.failedUndrawn.delete(refId);
     merging.catch((error: unknown) => {
       this.undrawnMerges.delete(refId);
+      if (this.disposed) return;
       this.failedUndrawn.set(refId, [record, source, undrawn]);
       if (this.retriedUndrawn.has(refId)) {
         this.reportUndrawnFailure(record, error);
@@ -1991,6 +2007,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     });
   }
 
+  dispose(): void {
+    this.disposed = true;
+  }
+
   cancelImports(): void {
     this.nextPrepared = null;
     this.importer.cancelImports();
@@ -2178,7 +2198,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(
       file,
       placedModel(first),
-      { ...first, vehicleIssue: first.bake.vehicleIssue },
+      {
+        ...first,
+        vehicleIssue: first.bake.vehicleIssue,
+        ...(first.bake.savedVehicles === undefined
+          ? {}
+          : {
+              savedVehicles: first.bake.savedVehicles,
+              savedVehicleIssue: first.bake.savedVehicleIssue ?? null,
+            }),
+      },
       await adoption.until(sets),
       adoption,
     );
@@ -2260,6 +2289,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...result,
       fileInstanceCount: result.report.instanceCount,
       vehicleIssue: bake.vehicleIssue,
+      ...(bake.savedVehicles === undefined
+        ? {}
+        : {
+            savedVehicles: bake.savedVehicles,
+            savedVehicleIssue: bake.savedVehicleIssue ?? null,
+          }),
     };
     const added = await this.addPlaceable(file, model, parts, sets, adoption);
     this.noteVehicleIssue(added.placeable, bake);
@@ -2350,6 +2385,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
     else if (parts.vehicleIssue != null || model.vehicleIssue !== undefined)
       this.standingModels.set(placeable.id, rolling);
+    if (parts.savedVehicles !== undefined) {
+      this.savedTrainModels.set(placeable.id, {
+        model: playModel(
+          identity,
+          { ...model, vehicles: parts.savedVehicles },
+          set,
+          palette,
+          this.colors(),
+          this.studBoxes,
+        ),
+        issue: parts.savedVehicleIssue ?? null,
+      });
+    }
     this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);
     this.importPartsById.set(placeable.id, null);
@@ -2651,6 +2699,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.standingModels.get(placeable.id) ?? null;
   }
 
+  savedTrainModel(placeable: Placeable): PlayModel | null {
+    return this.savedTrainModels.get(placeable.id)?.model ?? this.playModel(placeable);
+  }
+
+  savedTrainIssue(placeable: Placeable): string | null {
+    const saved = this.savedTrainModels.get(placeable.id);
+    return saved === undefined ? this.vehicleIssue(placeable) : saved.issue;
+  }
+
   placeableSize(placeable: Placeable): ItemSize {
     const known = this.sizes.get(placeable);
     if (known !== undefined) return known;
@@ -2932,6 +2989,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         ? null
         : await undrawnCacheKey(compiler, this.bundleVersion, this.lod, text);
     const cached = key === null ? null : await cachedUndrawnParts(this.assets, key);
+    if (this.disposed) throw new ImportCancelled();
     const parts =
       cached !== null && undrawnIds(undrawn, cached) !== null
         ? cached
@@ -2941,6 +2999,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       throw new Error(`${entry.name}'s parts left out of its bundle can't be drawn`);
     }
     if (key !== null && parts !== cached) keepUndrawnParts(this.assets, key, parts);
+    if (this.disposed) throw new ImportCancelled();
     const compiled = parts.compiled.filter((part) => ids.includes(part.partId));
     const set = await this.loader.loadPartSet(this.lod, ids, compiled);
     for (const { partId, source: from } of compiled) this.compiledSources.set(partId, from);
@@ -3038,6 +3097,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
     else if (bake.vehicleIssue != null || model.vehicleIssue !== undefined)
       this.standingModels.set(placeable.id, rolling);
+    if (bake.savedVehicles !== undefined) {
+      this.savedTrainModels.set(placeable.id, {
+        model: playModel(
+          identity,
+          { ...model, vehicles: bake.savedVehicles },
+          set,
+          palette,
+          this.colors(),
+          this.studBoxes,
+        ),
+        issue: bake.savedVehicleIssue ?? null,
+      });
+    }
     this.noteVehicleIssue(placeable, bake);
     this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);

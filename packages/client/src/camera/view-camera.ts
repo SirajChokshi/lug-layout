@@ -13,6 +13,9 @@ import {
 } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { BOX_FLOATS, boxFloats, fitBoxes, unionBox } from "./projected-fit.ts";
+import { STUD_LDU } from "@brr/math";
+import { STAGE_BORDER_LDU } from "../ground/table-ground.ts";
+import { PANEL_GAP_PX, type SafeInsets, type ScreenRect } from "./safe-insets.ts";
 
 export type ViewMode = "orbit" | "plan";
 
@@ -41,6 +44,7 @@ const SCROLL_PAN_MAX_SHARE = 0.25;
 const FULL_TURN = Math.PI * 2;
 const GROUND_Y_LDU = 0;
 const MIN_SAFE_SHARE = 0.25;
+const CHASE_CENTRING_STEPS = 24;
 const CORNER_SIDES = [-1, -1, 1, -1, 1, 1, -1, 1] as const;
 const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
@@ -71,6 +75,10 @@ const SLIDE_FLOATS = 3;
 const GROUND_POINT: Readonly<Float64Array> = new Float64Array([0, GROUND_Y_LDU, 0]);
 
 export type CameraTarget = Pick<ISceneBackend, "setView">;
+
+function intersects(a: ScreenRect, b: ScreenRect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -148,6 +156,9 @@ export class ViewCamera {
   private tweening = false;
   private motionReduced = false;
   private framing: Float64Array | null = null;
+  private framingAll = false;
+  private fittingBetweenOverlays = false;
+  private readFitAllOverlays: (() => ReadonlyArray<ScreenRect>) | null = null;
   private tweenStartMs = Number.NaN;
   private landingYaw = Number.NaN;
   private lastStepMs = Number.NaN;
@@ -210,15 +221,30 @@ export class ViewCamera {
     this.safeTopPx = Math.max(topPx, 0);
     this.safeRightPx = Math.max(rightPx, 0);
     this.safeBottomPx = Math.max(bottomPx, 0);
-    if (this.tweening && this.framing) this.aimAt(this.framing, this.to);
+    if (this.tweening && this.framing) {
+      if (this.framingAll) this.aimAtFitAll(this.framing, this.to);
+      else this.aimAt(this.framing, this.to);
+    }
+  }
+
+  setFitAllOverlays(read: (() => ReadonlyArray<ScreenRect>) | null): void {
+    this.readFitAllOverlays = read;
   }
 
   private get safeWidthShare(): number {
-    return clamp(1 - (this.safeLeftPx + this.safeRightPx) / this.widthPx, MIN_SAFE_SHARE, 1);
+    return clamp(
+      1 - (this.safeLeftPx + this.safeRightPx) / this.widthPx,
+      this.fittingBetweenOverlays ? 0 : MIN_SAFE_SHARE,
+      1,
+    );
   }
 
   private get safeHeightShare(): number {
-    return clamp(1 - (this.safeTopPx + this.safeBottomPx) / this.heightPx, MIN_SAFE_SHARE, 1);
+    return clamp(
+      1 - (this.safeTopPx + this.safeBottomPx) / this.heightPx,
+      this.fittingBetweenOverlays ? 0 : MIN_SAFE_SHARE,
+      1,
+    );
   }
 
   private get aspect(): number {
@@ -676,6 +702,102 @@ export class ViewCamera {
     this.offsetToSafeCentre(this.pose);
   }
 
+  placeChasedTrain(view: SavedViewV1, corners: Float64Array, length: number): void {
+    this.place(view);
+    const pose = this.pose;
+    const left = -1 + (2 * this.safeLeftPx) / this.widthPx;
+    const right = 1 - (2 * this.safeRightPx) / this.widthPx;
+    const bottom = -1 + (2 * this.safeBottomPx) / this.heightPx;
+    const top = 1 - (2 * this.safeTopPx) / this.heightPx;
+    if (length === 0 || left >= right || bottom >= top) {
+      this.offsetToSafeCentre(pose);
+      return;
+    }
+    const tanX = this.tanHalfFov * this.aspect;
+    const tanY = this.tanHalfFov;
+    const centreX = (left + right) / 2;
+    const centreY = (bottom + top) / 2;
+    const reachX = (right - left) / 2 / FRAME_MARGIN;
+    const reachY = (top - bottom) / 2 / FRAME_MARGIN;
+    const leftSlope = (centreX - reachX) * tanX;
+    const rightSlope = (centreX + reachX) * tanX;
+    const bottomSlope = (centreY - reachY) * tanY;
+    const topSlope = (centreY + reachY) * tanY;
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const cosYaw = Math.cos(pose.yaw);
+    const sinYaw = Math.sin(pose.yaw);
+    const forwardX = -cosPitch * cosYaw;
+    const forwardY = -sinPitch;
+    const forwardZ = -cosPitch * sinYaw;
+    const upX = -sinPitch * cosYaw;
+    const upY = cosPitch;
+    const upZ = -sinPitch * sinYaw;
+
+    let rightmost = Number.NEGATIVE_INFINITY;
+    let leftmost = Number.POSITIVE_INFINITY;
+    let topmost = Number.NEGATIVE_INFINITY;
+    let bottommost = Number.POSITIVE_INFINITY;
+    let nearest = Number.POSITIVE_INFINITY;
+    let farthest = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < length; i += 3) {
+      const x = corners[i] ?? 0;
+      const y = corners[i + 1] ?? 0;
+      const z = corners[i + 2] ?? 0;
+      const across = sinYaw * x - cosYaw * z;
+      const along = upX * x + upY * y + upZ * z;
+      const ahead = forwardX * x + forwardY * y + forwardZ * z;
+      rightmost = Math.max(rightmost, across - rightSlope * ahead);
+      leftmost = Math.min(leftmost, across - leftSlope * ahead);
+      topmost = Math.max(topmost, along - topSlope * ahead);
+      bottommost = Math.min(bottommost, along - bottomSlope * ahead);
+      nearest = Math.min(nearest, ahead);
+      farthest = Math.max(farthest, ahead);
+    }
+    const centreAhead = (nearest + farthest) / 2;
+    const fittedAhead = Math.min(
+      (leftmost - rightmost) / (rightSlope - leftSlope),
+      (bottommost - topmost) / (topSlope - bottomSlope),
+      nearest - MIN_DISTANCE_LDU,
+      centreAhead - pose.distance,
+    );
+    pose.distance = clamp(centreAhead - fittedAhead, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    const eyeAhead = centreAhead - pose.distance;
+    let acrossLow = rightmost + rightSlope * eyeAhead;
+    let acrossHigh = leftmost + leftSlope * eyeAhead;
+    let alongLow = topmost + topSlope * eyeAhead;
+    let alongHigh = bottommost + bottomSlope * eyeAhead;
+    for (let step = 0; step < CHASE_CENTRING_STEPS; step++) {
+      const acrossMiddle = (acrossLow + acrossHigh) / 2;
+      const alongMiddle = (alongLow + alongHigh) / 2;
+      let acrossMin = Number.POSITIVE_INFINITY;
+      let acrossMax = Number.NEGATIVE_INFINITY;
+      let alongMin = Number.POSITIVE_INFINITY;
+      let alongMax = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < length; i += 3) {
+        const x = corners[i] ?? 0;
+        const y = corners[i + 1] ?? 0;
+        const z = corners[i + 2] ?? 0;
+        const depth = forwardX * x + forwardY * y + forwardZ * z - eyeAhead;
+        const across = (sinYaw * x - cosYaw * z - acrossMiddle) / depth;
+        const along = (upX * x + upY * y + upZ * z - alongMiddle) / depth;
+        acrossMin = Math.min(acrossMin, across);
+        acrossMax = Math.max(acrossMax, across);
+        alongMin = Math.min(alongMin, along);
+        alongMax = Math.max(alongMax, along);
+      }
+      if (acrossMin + acrossMax > 2 * centreX * tanX) acrossLow = acrossMiddle;
+      else acrossHigh = acrossMiddle;
+      if (alongMin + alongMax > 2 * centreY * tanY) alongLow = alongMiddle;
+      else alongHigh = alongMiddle;
+    }
+    const eyeAcross = (acrossLow + acrossHigh) / 2;
+    const eyeAlong = (alongLow + alongHigh) / 2;
+    pose.targetX = sinYaw * eyeAcross + upX * eyeAlong + forwardX * centreAhead;
+    pose.targetY = upY * eyeAlong + forwardY * centreAhead;
+    pose.targetZ = -cosYaw * eyeAcross + upZ * eyeAlong + forwardZ * centreAhead;
+  }
+
   ndcOf(x: number, y: number, z: number, out: Float64Array): boolean {
     const { pose } = this;
     const cosPitch = Math.cos(pose.pitch);
@@ -761,9 +883,10 @@ export class ViewCamera {
     const orbit = this.mode === "plan" ? this.orbitAngles : this.to;
     if (orbit.pitch < READABLE_PITCH) orbit.pitch = INITIAL_PITCH;
     if (this.mode === "plan") this.orbitAngles.targetY = 0;
-    this.aimAt(boxes, this.to);
+    this.aimAtFitAll(boxes, this.to);
     this.startTween();
     this.framing = boxes;
+    this.framingAll = true;
   }
 
   fitAllAtOnce(boxes: Float64Array): void {
@@ -833,6 +956,142 @@ export class ViewCamera {
     else this.fitProjected(boxes, out);
   }
 
+  private screenBounds(boxes: Float64Array, pose: Pose): ScreenRect {
+    const plan = this.mode === "plan";
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const cosYaw = Math.cos(pose.yaw);
+    const sinYaw = Math.sin(pose.yaw);
+    let left = Number.POSITIVE_INFINITY;
+    let top = Number.POSITIVE_INFINITY;
+    let right = Number.NEGATIVE_INFINITY;
+    let bottom = Number.NEGATIVE_INFINITY;
+    for (let box = 0; box < boxes.length; box += BOX_FLOATS) {
+      for (let corner = 0; corner < 8; corner++) {
+        const dx = (boxes[box + (corner & 1 ? 3 : 0)] ?? 0) - pose.targetX;
+        const dy = (boxes[box + (corner & 2 ? 4 : 1)] ?? 0) - pose.targetY;
+        const dz = (boxes[box + (corner & 4 ? 5 : 2)] ?? 0) - pose.targetZ;
+        const across = dx * sinYaw - dz * cosYaw;
+        const along = -dx * sinPitch * cosYaw + dy * cosPitch - dz * sinPitch * sinYaw;
+        const depth = plan
+          ? pose.distance
+          : pose.distance - dx * cosPitch * cosYaw - dy * sinPitch - dz * cosPitch * sinYaw;
+        const halfHeight = depth * this.tanHalfFov;
+        const x = (this.widthPx / 2) * (1 + across / (halfHeight * this.aspect));
+        const y = (this.heightPx / 2) * (1 - along / halfHeight);
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
+    }
+    return { left, top, right, bottom };
+  }
+
+  private aimAtFitAll(boxes: Float64Array, out: Pose): void {
+    this.aimAt(boxes, out);
+    if (this.readFitAllOverlays === null) return;
+    const overlays = this.readFitAllOverlays().filter(
+      (overlay) => overlay.right > overlay.left && overlay.bottom > overlay.top,
+    );
+    const union = unionBox(boxes);
+    const tableY = Math.min(0, union.minY);
+    const withTable = new Float64Array(boxes.length + BOX_FLOATS);
+    withTable.set(boxes);
+    withTable.set(
+      [
+        Math.floor(union.minX / STUD_LDU) * STUD_LDU - STAGE_BORDER_LDU,
+        tableY,
+        Math.floor(union.minZ / STUD_LDU) * STUD_LDU - STAGE_BORDER_LDU,
+        Math.ceil(union.maxX / STUD_LDU) * STUD_LDU + STAGE_BORDER_LDU,
+        tableY,
+        Math.ceil(union.maxZ / STUD_LDU) * STUD_LDU + STAGE_BORDER_LDU,
+      ],
+      boxes.length,
+    );
+    const original: SafeInsets = {
+      left: this.safeLeftPx,
+      top: this.safeTopPx,
+      right: this.safeRightPx,
+      bottom: this.safeBottomPx,
+    };
+    const outside = (pose: Pose): boolean => {
+      const bounds = this.screenBounds(withTable, pose);
+      return (
+        bounds.left < original.left - 0.5 ||
+        bounds.top < original.top - 0.5 ||
+        bounds.right > this.widthPx - original.right + 0.5 ||
+        bounds.bottom > this.heightPx - original.bottom + 0.5
+      );
+    };
+    const blocking = (pose: Pose): ScreenRect | undefined => {
+      const bounds = this.screenBounds(withTable, pose);
+      return overlays.find((overlay) => intersects(bounds, overlay));
+    };
+    if (!outside(out) && !blocking(out)) return;
+
+    const withWholeTable = new Pose();
+    withWholeTable.copy(out);
+    this.aimAt(withTable, withWholeTable);
+    const first = blocking(withWholeTable);
+    if (!first) {
+      out.copy(withWholeTable);
+      return;
+    }
+
+    const found: Pose[] = [];
+    const visited = new Set<string>();
+    const search = (insets: SafeInsets, overlay: ScreenRect): void => {
+      const cuts: ReadonlyArray<SafeInsets> = [
+        { ...insets, top: Math.max(insets.top, overlay.bottom + PANEL_GAP_PX) },
+        {
+          ...insets,
+          right: Math.max(insets.right, this.widthPx - overlay.left + PANEL_GAP_PX),
+        },
+        {
+          ...insets,
+          bottom: Math.max(insets.bottom, this.heightPx - overlay.top + PANEL_GAP_PX),
+        },
+        { ...insets, left: Math.max(insets.left, overlay.right + PANEL_GAP_PX) },
+      ];
+      for (const cut of cuts) {
+        const width = this.widthPx - cut.left - cut.right;
+        const height = this.heightPx - cut.top - cut.bottom;
+        if (width <= 0 || height <= 0) continue;
+        const key = `${cut.left},${cut.top},${cut.right},${cut.bottom}`;
+        if (visited.has(key)) continue;
+        visited.add(key);
+        this.safeLeftPx = cut.left;
+        this.safeTopPx = cut.top;
+        this.safeRightPx = cut.right;
+        this.safeBottomPx = cut.bottom;
+        const candidate = new Pose();
+        candidate.copy(out);
+        this.aimAt(withTable, candidate);
+        const next = blocking(candidate);
+        if (next) search(cut, next);
+        else if (!outside(candidate)) found.push(candidate);
+      }
+    };
+    try {
+      this.fittingBetweenOverlays = true;
+      search(original, first);
+    } finally {
+      this.fittingBetweenOverlays = false;
+      this.safeLeftPx = original.left;
+      this.safeTopPx = original.top;
+      this.safeRightPx = original.right;
+      this.safeBottomPx = original.bottom;
+    }
+    const best = found.reduce<Pose | null>(
+      (chosen, candidate) =>
+        chosen === null || candidate.distance < chosen.distance ? candidate : chosen,
+      null,
+    );
+    if (best) out.copy(best);
+    else if (outside(out)) out.copy(withWholeTable);
+  }
+
   private framePlan(box: WorldBox, out: Pose): void {
     const width = box.maxX - box.minX;
     const depth = box.maxZ - box.minZ;
@@ -885,6 +1144,7 @@ export class ViewCamera {
   private beginTween(): void {
     this.landingYaw = Number.NaN;
     this.framing = null;
+    this.framingAll = false;
     this.glideLog = 0;
     this.from.copy(this.pose);
     this.to.yaw = this.from.yaw + shortestTurn(this.from.yaw, this.to.yaw);

@@ -36,12 +36,14 @@ export interface CoupledVehicle {
   readonly refId: number;
   readonly colorId: number;
   readonly reversed: boolean;
+  readonly strictConnections?: true;
 }
 
 export interface ConsistPose {
   readonly refId: number;
   readonly colorId: number;
   readonly leadReversed: boolean;
+  readonly strictConnections?: true;
   readonly name?: string;
   readonly anchor: ConsistAnchor;
   readonly coupled: ReadonlyArray<CoupledVehicle>;
@@ -49,7 +51,12 @@ export interface ConsistPose {
 
 export function consistMembers(pose: ConsistPose): ReadonlyArray<CoupledVehicle> {
   return [
-    { refId: pose.refId, colorId: pose.colorId, reversed: pose.leadReversed },
+    {
+      refId: pose.refId,
+      colorId: pose.colorId,
+      reversed: pose.leadReversed,
+      ...(pose.strictConnections ? { strictConnections: true as const } : {}),
+    },
     ...pose.coupled,
   ];
 }
@@ -65,6 +72,7 @@ export function consistOf(
     refId: lead.refId,
     colorId: lead.colorId,
     leadReversed: lead.reversed,
+    ...(lead.strictConnections ? { strictConnections: true as const } : {}),
     ...(name === undefined ? {} : { name }),
     anchor,
     coupled,
@@ -84,6 +92,7 @@ export function onlyRenamed(from: ConsistPose, to: ConsistPose): boolean {
     from.refId === to.refId &&
     from.colorId === to.colorId &&
     from.leadReversed === to.leadReversed &&
+    from.strictConnections === to.strictConnections &&
     from.anchor === to.anchor &&
     from.coupled === to.coupled
   );

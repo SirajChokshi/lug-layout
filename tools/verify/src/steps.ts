@@ -176,7 +176,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
       "pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline",
     when: code,
   },
-  { id: "lint", lane: "lint", command: "pnpm lint", when: verify, beside: true },
+  { id: "lint", lane: "lint", command: "pnpm turbo run '//#lint'", when: verify, beside: true },
   {
     id: "lint-engine",
     lane: "lint",
@@ -187,18 +187,24 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   {
     id: "lint-boundaries",
     lane: "lint",
-    command: "pnpm lint:boundaries",
+    command: "pnpm turbo run '//#lint:boundaries'",
     when: verify,
     beside: true,
   },
   {
     id: "strip-only",
     lane: "lint",
-    command: "pnpm check:strip-only",
+    command: "pnpm turbo run '//#check:strip-only'",
     when: verify,
     beside: true,
   },
-  { id: "format", lane: "lint", command: "pnpm format:check", when: verify, beside: true },
+  {
+    id: "format",
+    lane: "lint",
+    command: "pnpm turbo run '//#format:check'",
+    when: verify,
+    beside: true,
+  },
   {
     id: "wire-protocol",
     lane: "lint",
