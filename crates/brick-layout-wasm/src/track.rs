@@ -23,6 +23,7 @@ use lug_engine::track::{
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
+use crate::run_moves::run_moves;
 use crate::state::{OverAim, State};
 use crate::STATE;
 
@@ -737,6 +738,7 @@ const PLAN_ONE_TABLE: usize = 3;
 const PLAN_PLACE: usize = 4;
 const PLAN_TABLES: usize = 5;
 const PLAN_MARKS: usize = 6;
+const PLAN_RUN_MOVES: usize = 11;
 
 struct PlanInput {
     asks: usize,
@@ -889,6 +891,19 @@ fn plan_tables(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u
         &subjects,
         carrying,
     ))
+}
+
+fn plan_run_moves(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let [region] = input.regions.as_slice() else {
+        return None;
+    };
+    run_moves(
+        region,
+        &input.outlines,
+        &input.pieces,
+        words.get(input.words_read..)?,
+        floats.get(input.floats_read..)?,
+    )
 }
 
 fn plan_marks(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
@@ -1171,6 +1186,7 @@ impl State {
             PLAN_PLACE => laid_place(&input.regions, &input.outlines, &input.pieces),
             PLAN_TABLES => plan_tables(&input, words, floats),
             PLAN_MARKS => plan_marks(&input, words, floats),
+            PLAN_RUN_MOVES => plan_run_moves(&input, words, floats),
             _ => None,
         };
         let Some(found) = found else {

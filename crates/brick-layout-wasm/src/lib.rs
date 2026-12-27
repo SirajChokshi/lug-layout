@@ -23,6 +23,8 @@ mod rest;
 mod roads;
 #[cfg(feature = "rolling")]
 mod routes;
+#[cfg(feature = "track")]
+mod run_moves;
 mod seam;
 mod slanted;
 mod solver;

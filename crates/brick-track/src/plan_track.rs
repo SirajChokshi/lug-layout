@@ -2269,6 +2269,178 @@ pub fn laid_seams(
     Some(out)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum MoveFinding {
+    Unread = 0,
+    Fits = 1,
+    CrossesSeam = 2,
+    OffTables = 3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Standing {
+    pub crosses_seam: bool,
+    pub off_tables: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RunMoves<'a> {
+    pub along: Axis,
+    pub nearest_only: bool,
+    pub moves: &'a [f64],
+}
+
+fn moved_back(region: &PlanRegion, along: Axis, by: f64) -> PlanRegion {
+    PlanRegion {
+        room: region.room,
+        walls: Vec::new(),
+        tables: region
+            .tables
+            .iter()
+            .map(|table| match along {
+                Axis::X => Rect {
+                    min_z: table.min_z - by,
+                    max_z: table.max_z - by,
+                    ..*table
+                },
+                Axis::Z => Rect {
+                    min_x: table.min_x - by,
+                    max_x: table.max_x - by,
+                    ..*table
+                },
+            })
+            .collect(),
+        obstacles: Vec::new(),
+        seams: region
+            .seams
+            .iter()
+            .filter(|seam| seam.along == along)
+            .map(|seam| Edge {
+                line: seam.line - by,
+                ..*seam
+            })
+            .collect(),
+        overhang_ldu: region.overhang_ldu,
+        reach: None,
+    }
+}
+
+struct RunPiece<'a> {
+    outline: &'a Outline,
+    piece: &'a LaidPiece,
+    hull: Hull,
+}
+
+impl RunPiece<'_> {
+    fn crosses_seam(&self, prepared: &Prepared, locals: &mut Locals) -> bool {
+        let Self {
+            outline,
+            piece,
+            hull,
+        } = self;
+        fast_seams(prepared, outline, piece, hull).unwrap_or_else(|| {
+            let lattice = &prepared.exact().lattice;
+            let posed = locals.posed(piece.outline, outline, &piece.pose, lattice);
+            prepared.region.seams.iter().any(|seam| posed.crosses(seam))
+        })
+    }
+
+    fn off_tables(&self, prepared: &Prepared, locals: &mut Locals) -> bool {
+        let Self {
+            outline,
+            piece,
+            hull,
+        } = self;
+        prepared.measurable
+            && piece.bounds.finite()
+            && prepared.region.room.overlaps(&piece.bounds)
+            && !prepared.on_tables.holds(hull)
+            && locals
+                .posed(
+                    piece.outline,
+                    outline,
+                    &piece.pose,
+                    &prepared.exact().lattice,
+                )
+                .off_tables(prepared)
+    }
+}
+
+pub fn laid_run_moves(
+    region: &PlanRegion,
+    outlines: &[Outline],
+    pieces: &[LaidPiece],
+    asked: RunMoves,
+    mut footing: impl FnMut(&PlanRegion) -> Standing,
+) -> Option<Vec<MoveFinding>> {
+    let mut locals = Locals::new(outlines.len());
+    let mut run = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let outline = outlines.get(piece.outline)?;
+        if !outline.coherent() || outline.points.is_empty() {
+            continue;
+        }
+        let local = locals.bound(piece.outline, outline, piece.pose.heading);
+        run.push(RunPiece {
+            outline,
+            piece,
+            hull: hull(outline, &local, &piece.pose),
+        });
+    }
+    let here = Prepared::new(region, pieces);
+    let mut off_here: Vec<Option<bool>> = vec![None; run.len()];
+    let mut across_order: Vec<usize> = (0..run.len()).collect();
+    let mut off_order = across_order.clone();
+    let mut settled = [false; 2];
+    let mut hung_off = [false; 2];
+    let mut judge = |by: f64, side: usize| {
+        let moved = moved_back(region, asked.along, by);
+        let standing = footing(&moved);
+        let prepared = Prepared::new(&moved, pieces);
+        let mut leaves = |locals: &mut Locals| {
+            standing.off_tables
+                || blocked(&mut off_order, |k| {
+                    run[k].off_tables(&prepared, locals)
+                        && !*off_here[k].get_or_insert_with(|| run[k].off_tables(&here, locals))
+                })
+        };
+        if hung_off[side] && leaves(&mut locals) {
+            return MoveFinding::OffTables;
+        }
+        let across = standing.crosses_seam
+            || blocked(&mut across_order, |k| {
+                run[k].crosses_seam(&prepared, &mut locals)
+            });
+        if across {
+            return MoveFinding::CrossesSeam;
+        }
+        if !hung_off[side] && leaves(&mut locals) {
+            hung_off[side] = true;
+            return MoveFinding::OffTables;
+        }
+        MoveFinding::Fits
+    };
+    let found = asked.moves.iter().map(|&by| {
+        let side = usize::from(by > 0.0);
+        if by == 0.0 || by.is_nan() || (asked.nearest_only && settled[side]) {
+            return MoveFinding::Unread;
+        }
+        let finding = judge(by, side);
+        settled[side] |= finding == MoveFinding::Fits;
+        finding
+    });
+    Some(found.collect())
+}
+
+pub fn blocked(order: &mut [usize], mut blocks: impl FnMut(usize) -> bool) -> bool {
+    let Some(at) = order.iter().position(|&k| blocks(k)) else {
+        return false;
+    };
+    order[..=at].rotate_right(1);
+    true
+}
+
 fn ends_turn(ends: &[Pose16]) -> bool {
     let [from, to] = ends else {
         return false;
@@ -2554,6 +2726,183 @@ mod tests {
         assert_eq!(findings(at(60, 20, 0)), OFF_TABLES);
         assert_eq!(findings(at(60, 125, 0)), OVER_OBSTACLE | MEETS_TABLE);
         assert_eq!(findings(at(60, 0, 0)), OFF_TABLES | CROSSES_PLAN_EDGE);
+    }
+
+    fn placed_piece(outlines: &[Outline], outline: usize, pose: Pose16) -> LaidPiece {
+        let turned = local_bounds(&outlines[outline], pose.heading);
+        let around = hull(&outlines[outline], &turned, &pose);
+        LaidPiece {
+            outline,
+            pose,
+            bounds: rect(
+                around.x.lo().floor() - 1.0,
+                around.z.lo().floor() - 1.0,
+                around.x.hi().ceil() + 1.0,
+                around.z.hi().ceil() + 1.0,
+            ),
+        }
+    }
+
+    #[test]
+    fn a_run_is_offered_the_nearest_move_each_way_that_clears_the_seam_and_stays_on_the_tables() {
+        let outlines = [straight(320, 60, 0)];
+        let run: Vec<LaidPiece> = [62, 78, 94]
+            .map(|x| placed_piece(&outlines, 0, Pose16::new([x, 0, 0, 0, 100, 0, 0, 0], 0)))
+            .into();
+        let region = two_tables(0.0);
+        let moves = [0.0, 120.0, -200.0, 440.0, -520.0, -700.0, -840.0];
+        let judged = |nearest_only: bool, [crosses_seam, off_tables]: [bool; 2]| {
+            let standing = Standing {
+                crosses_seam,
+                off_tables,
+            };
+            let asked = RunMoves {
+                along: Axis::Z,
+                nearest_only,
+                moves: &moves,
+            };
+            laid_run_moves(&region, &outlines, &run, asked, |_| standing)
+        };
+        use MoveFinding::{CrossesSeam, Fits, OffTables, Unread};
+        assert_eq!(
+            judged(false, [false, false]),
+            Some(vec![
+                Unread, Fits, Fits, Fits, OffTables, OffTables, OffTables
+            ])
+        );
+        assert_eq!(
+            judged(true, [false, false]),
+            Some(vec![Unread, Fits, Fits, Unread, Unread, Unread, Unread])
+        );
+        assert_eq!(
+            judged(false, [false, true]),
+            Some(vec![
+                Unread, OffTables, OffTables, OffTables, OffTables, OffTables, OffTables
+            ])
+        );
+        assert_eq!(
+            judged(false, [true, false]),
+            Some(vec![
+                Unread,
+                CrossesSeam,
+                CrossesSeam,
+                CrossesSeam,
+                CrossesSeam,
+                CrossesSeam,
+                CrossesSeam
+            ])
+        );
+    }
+
+    #[test]
+    fn a_run_fits_where_its_pieces_do_one_by_one_and_says_when_a_clear_move_leaves_the_tables() {
+        let mut random = Random(0x5eed_0b0e);
+        let mut seen = [0; 4];
+        for _ in 0..200 {
+            let outlines: Vec<Outline> = (0..3)
+                .map(|kind| match kind {
+                    0 => straight(320, 60, 4),
+                    kind => any_outline(&mut random, UNIT, kind),
+                })
+                .collect();
+            let widths = [0, 1, 2].map(|_| random.between(20, 90) * 20);
+            let mut tables = Vec::new();
+            let mut seams = Vec::new();
+            let mut left = 1000;
+            for width in widths {
+                tables.push(rect(
+                    left as f64,
+                    1000.0,
+                    (left + width) as f64,
+                    (1400 + random.between(0, 60) * 20) as f64,
+                ));
+                left += width;
+                seams.push(Edge {
+                    along: Axis::Z,
+                    line: left as f64,
+                    from: 1000.0,
+                    to: 1400.0,
+                });
+            }
+            seams.pop();
+            let region = PlanRegion {
+                room: rect(-1.0e300, -1.0e300, 1.0e300, 1.0e300),
+                walls: Vec::new(),
+                tables,
+                obstacles: Vec::new(),
+                seams,
+                overhang_ldu: random.between(0, 2) as f64 * 12.5,
+                reach: None,
+            };
+            let first = random.between(50, left / 20 - 10);
+            let quarter = 4 * random.between(0, 3);
+            let pieces: Vec<LaidPiece> = (0..random.between(1, 4))
+                .map(|k| {
+                    let outline =
+                        usize::from(random.between(0, 3) == 0) * random.between(1, 2) as usize;
+                    let x = first + k * 16;
+                    let slant = i64::from(random.between(0, 5) == 0);
+                    let z = random.between(52, 70);
+                    let heading = if outline == 0 {
+                        quarter
+                    } else {
+                        random.between(0, 15)
+                    };
+                    placed_piece(
+                        &outlines,
+                        outline,
+                        Pose16::new([x, slant, 0, 0, z, 0, 0, 0], heading),
+                    )
+                })
+                .collect();
+            let moves: Vec<f64> = (0..24)
+                .map(|_| (random.between(-60, 60) * 20) as f64)
+                .collect();
+            let along = [Axis::X, Axis::Z][random.between(0, 1) as usize];
+            let asked = RunMoves {
+                along,
+                nearest_only: false,
+                moves: &moves,
+            };
+            let standing = Standing {
+                crosses_seam: false,
+                off_tables: false,
+            };
+            let found = laid_run_moves(&region, &outlines, &pieces, asked, |_| standing).unwrap();
+            let off = |region: &PlanRegion| -> Vec<bool> {
+                laid_findings(std::slice::from_ref(region), &outlines, &pieces)
+                    .unwrap()
+                    .iter()
+                    .map(|flags| flags & (OVERHANGS_TABLES | OFF_TABLES) != 0)
+                    .collect()
+            };
+            let off_here = off(&region);
+            let mut clear_but_off = [false; 2];
+            let mut says_off = [false; 2];
+            for (&by, &finding) in moves.iter().zip(&found) {
+                let moved = moved_back(&region, along, by);
+                let across = laid_seams(std::slice::from_ref(&moved), &outlines, &pieces)
+                    .unwrap()
+                    .iter()
+                    .any(|flags| flags & SEAM_CROSSED != 0);
+                let leaves = off(&moved)
+                    .iter()
+                    .zip(&off_here)
+                    .any(|(now, was)| *now && !was);
+                let side = usize::from(by > 0.0);
+                clear_but_off[side] |= by != 0.0 && leaves && !across;
+                says_off[side] |= finding == MoveFinding::OffTables;
+                match finding {
+                    MoveFinding::Unread => assert_eq!(by, 0.0),
+                    MoveFinding::Fits => assert!(!across && !leaves),
+                    MoveFinding::CrossesSeam => assert!(across),
+                    MoveFinding::OffTables => assert!(leaves),
+                }
+                seen[finding as usize] += 1;
+            }
+            assert_eq!(says_off, clear_but_off);
+        }
+        assert!(seen.iter().all(|&count| count > 20), "{seen:?}");
     }
 
     #[test]

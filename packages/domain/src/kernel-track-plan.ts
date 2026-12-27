@@ -16,6 +16,7 @@ import {
   PLAN_ASK_PLACE,
   PLAN_ASK_REACH,
   PLAN_ASK_CURVE_SEAM,
+  PLAN_ASK_RUN_MOVES,
   PLAN_TRACK_CROSSES_PLAN_EDGE,
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
@@ -49,19 +50,7 @@ const region = {
 const EMPTY = new Float64Array(0);
 const NO_TABLES = { surfaceEdges: EMPTY, reachLdu: 0 };
 const regions: KernelPlanRegion[] = [region];
-interface TrackPlanEngine {
-  readonly trackPlanWords: Uint32Array;
-  readonly trackPlanFloats: Float64Array;
-  readonly trackPlanPieceWord: number;
-  readonly trackPlanPieceFloat: number;
-  trackPlanOpen(
-    outlines: ReadonlyArray<KernelPlanOutline | undefined>,
-    outlineCount: number,
-    pieceCount: number,
-    regions: ReadonlyArray<KernelPlanRegion>,
-    ask: number,
-  ): void;
-  trackPlanRun(): Int32Array;
+interface TrackPlanEngine extends RequiredTrackPlan {
   curveOutlineCrossesSeam(): boolean;
 }
 
@@ -70,6 +59,8 @@ class RemoteTrackPlan implements TrackPlanEngine {
   trackPlanFloats: Float64Array = new Float64Array(64);
   trackPlanPieceWord = 0;
   trackPlanPieceFloat = 0;
+  trackPlanTailWord = 0;
+  trackPlanTailFloat = 0;
   private readonly staging: TrackPlanStaging;
 
   constructor(private readonly remote: CoverageRemote) {
@@ -79,6 +70,8 @@ class RemoteTrackPlan implements TrackPlanEngine {
       cursor: new Int32Array(4),
       pieceWord: 0,
       pieceFloat: 0,
+      tailWord: 0,
+      tailFloat: 0,
       wordCount: 0,
       floatCount: 0,
       reserve: (words, floats) => {
@@ -99,10 +92,23 @@ class RemoteTrackPlan implements TrackPlanEngine {
     pieceCount: number,
     givenRegions: ReadonlyArray<KernelPlanRegion>,
     ask: number,
+    extraWords = 0,
+    extraFloats = 0,
   ): void {
-    packTrackPlan(this.staging, givenOutlines, outlineCount, pieceCount, givenRegions, ask);
+    packTrackPlan(
+      this.staging,
+      givenOutlines,
+      outlineCount,
+      pieceCount,
+      givenRegions,
+      ask,
+      extraWords,
+      extraFloats,
+    );
     this.trackPlanPieceWord = this.staging.pieceWord;
     this.trackPlanPieceFloat = this.staging.pieceFloat;
+    this.trackPlanTailWord = this.staging.tailWord;
+    this.trackPlanTailFloat = this.staging.tailFloat;
   }
 
   trackPlanRun(): Int32Array {
@@ -223,7 +229,66 @@ export function outlineSeamFindings(
 }
 
 const rowOutlines: KernelPlanOutline[] = [];
+const rowOutlineAt = new Map<TrackOutline["edges"], number>();
 const NO_SEAM_FINDINGS = new Int32Array(0);
+
+function samePoses(a: ReadonlyArray<Pose16>, b: ReadonlyArray<Pose16>): boolean {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((pose, k) => {
+        const other = b[k];
+        return (
+          other !== undefined &&
+          pose.heading === other.heading &&
+          pose.position.every((coefficient, power) => coefficient === other.position[power])
+        );
+      }))
+  );
+}
+
+function rowOutlineIndex(outline: TrackOutline): number {
+  const known = rowOutlineAt.get(outline.edges);
+  const shared = known === undefined ? undefined : rowOutlines[known];
+  if (known !== undefined && shared !== undefined && samePoses(shared.ends, outline.ends)) {
+    return known;
+  }
+  const index = rowOutlines.push(outline.kernelOutline()) - 1;
+  rowOutlineAt.set(outline.edges, index);
+  return index;
+}
+
+function openRun(
+  kernel: TrackPlanEngine,
+  row: ReadonlyArray<TrackOutline>,
+  asked: ReadonlyArray<KernelPlanRegion>,
+  ask: number,
+  extraWords = 0,
+  extraFloats = 0,
+): void {
+  rowOutlines.length = 0;
+  rowOutlineAt.clear();
+  const indexes = row.map(rowOutlineIndex);
+  kernel.trackPlanOpen(
+    rowOutlines,
+    rowOutlines.length,
+    row.length,
+    asked,
+    ask,
+    extraWords,
+    extraFloats,
+  );
+  row.forEach((outline, i) => {
+    const wordAt = kernel.trackPlanPieceWord + i * PLAN_PIECE_WORDS;
+    outline.writeKernelPiece(
+      kernel.trackPlanWords,
+      wordAt,
+      kernel.trackPlanFloats,
+      kernel.trackPlanPieceFloat + i * PLAN_PIECE_FLOATS,
+    );
+    kernel.trackPlanWords[wordAt] = indexes[i] ?? 0;
+  });
+}
 
 function runOutlines(
   kernel: TrackPlanEngine,
@@ -231,22 +296,7 @@ function runOutlines(
   asked: ReadonlyArray<KernelPlanRegion>,
   ask: number,
 ): Int32Array {
-  rowOutlines.length = row.length;
-  for (let i = 0; i < row.length; i++) {
-    const outline = row[i];
-    if (outline !== undefined) rowOutlines[i] = outline.kernelOutline();
-  }
-  kernel.trackPlanOpen(rowOutlines, row.length, row.length, asked, ask);
-  for (let i = 0; i < row.length; i++) {
-    const wordAt = kernel.trackPlanPieceWord + i * PLAN_PIECE_WORDS;
-    row[i]?.writeKernelPiece(
-      kernel.trackPlanWords,
-      wordAt,
-      kernel.trackPlanFloats,
-      kernel.trackPlanPieceFloat + i * PLAN_PIECE_FLOATS,
-    );
-    kernel.trackPlanWords[wordAt] = i;
-  }
+  openRun(kernel, row, asked, ask);
   return kernel.trackPlanRun();
 }
 
@@ -358,7 +408,47 @@ export function outlinesSeamFindings(
   return runOutlines(trackPlanEngine(coverage), row, asked, PLAN_ASK_SEAMS);
 }
 
-const curveOutlines: KernelPlanOutline[] = [];
+export interface Footprints {
+  readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly footings: ReadonlyArray<Float64Array>;
+}
+
+export function bodyMoveFindings(
+  body: Footprints,
+  coverage: PlanCoverage,
+  { edges, slackLdu }: TableSeams,
+  axis: number,
+  moves: ReadonlyArray<number>,
+  nearestOnly: boolean,
+): Int32Array {
+  if (moves.length === 0) return NO_SEAM_FINDINGS;
+  const { footings } = body;
+  const footingFloats = footings.reduce((floats, footing) => floats + footing.length, 0);
+  const kernel = trackPlanEngine(coverage);
+  openRun(
+    kernel,
+    body.outlines,
+    regionOf(coverage, edges, null),
+    PLAN_ASK_RUN_MOVES,
+    2 + footings.length,
+    1 + footingFloats + moves.length,
+  );
+  const words = kernel.trackPlanWords;
+  const floats = kernel.trackPlanFloats;
+  let wordAt = kernel.trackPlanTailWord;
+  let floatAt = kernel.trackPlanTailFloat;
+  words[wordAt++] = axis;
+  words[wordAt++] = nearestOnly ? 1 : 0;
+  floats[floatAt++] = slackLdu;
+  for (const footing of footings) {
+    words[wordAt++] = footing.length / 4;
+    floats.set(footing, floatAt);
+    floatAt += footing.length;
+  }
+  floats.set(moves, floatAt);
+  return kernel.trackPlanRun().slice(0, moves.length);
+}
+
 const oneSeam = new Float64Array(5);
 
 export function curveOutlineCrossesSeam(
@@ -368,32 +458,8 @@ export function curveOutlineCrossesSeam(
   row: ReadonlyArray<TrackOutline>,
 ): boolean {
   for (let k = 0; k < 5; k++) oneSeam[k] = seams[seam + k] ?? Number.NaN;
-  curveOutlines.length = row.length;
-  for (let i = 0; i < row.length; i++) {
-    const outline = row[i];
-    if (outline === undefined) continue;
-    curveOutlines[i] = outline.kernelOutline();
-  }
   const kernel = trackPlanEngine(coverage);
-  kernel.trackPlanOpen(
-    curveOutlines,
-    row.length,
-    row.length,
-    regionOf(coverage, oneSeam, null),
-    PLAN_ASK_SEAMS,
-  );
-  for (let i = 0; i < row.length; i++) {
-    const outline = row[i];
-    if (outline === undefined) continue;
-    const wordAt = kernel.trackPlanPieceWord + i * PLAN_PIECE_WORDS;
-    outline.writeKernelPiece(
-      kernel.trackPlanWords,
-      wordAt,
-      kernel.trackPlanFloats,
-      kernel.trackPlanPieceFloat + i * PLAN_PIECE_FLOATS,
-    );
-    kernel.trackPlanWords[wordAt] = i;
-  }
+  openRun(kernel, row, regionOf(coverage, oneSeam, null), PLAN_ASK_SEAMS);
   return kernel.curveOutlineCrossesSeam();
 }
 
