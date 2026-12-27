@@ -446,8 +446,11 @@ export class PaletteSearch implements IPaletteSearch {
 
   private sourceChanged(): void {
     if (this.changing) return;
-    if (this.currentQuery().text === this.query.text) this.update();
-    else this.updateAfter(() => this.searchSources());
+    const current = this.currentQuery();
+    if (current.text === this.query.text) {
+      this.query = current;
+      this.update();
+    } else this.updateAfter(() => this.searchSources());
   }
 
   private searchLibraries(query: LibraryQuery): void {

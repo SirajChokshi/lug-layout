@@ -106,6 +106,20 @@ export function understoodQuery(
   query: LibraryQuery,
   sources: ReadonlyArray<WordSource>,
 ): LibraryQuery {
+  const understood = correctedQuery(query, sources);
+  const words = [
+    ...new Set(
+      [understood.terms, ...understood.compounds].flatMap((terms) =>
+        terms.flatMap((term) => (term.kind === "word" && !term.negated ? [term.word] : [])),
+      ),
+    ),
+  ];
+  if (words.length === 0 || words.length > MOST_WORDS * 2) return understood;
+  const whole = heldWords(words, true, sources);
+  return understood.withKnownWords(new Set(words.filter((word) => whole.rowsWith(word) > 0)));
+}
+
+function correctedQuery(query: LibraryQuery, sources: ReadonlyArray<WordSource>): LibraryQuery {
   const { words } = query;
   if (words.length === 0 || words.length > MOST_WORDS) return query;
   const readings = [words, ...query.joinedWords];
