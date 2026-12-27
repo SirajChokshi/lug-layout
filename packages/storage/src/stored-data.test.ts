@@ -1,13 +1,23 @@
+import { CLUB_LIBRARY_VERSION } from "@brr/schema/club-library";
 import { DEFAULT_WORLD_DOCUMENT, type WorldHeader } from "@brr/schema/world";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
-import type { StoredDataSource, StoredPage } from "./stored-data.ts";
-import { INDEXED_DB, PERSISTENT_STORAGE, STORED_DATA, WORLD_REPOSITORY } from "./tokens.ts";
+import { StoredDataSourceGone, type StoredDataSource, type StoredPage } from "./stored-data.ts";
+import {
+  CLUB_LIBRARY_REPOSITORY,
+  INDEXED_DB,
+  PERSISTENT_STORAGE,
+  STORED_DATA,
+  WORLD_REPOSITORY,
+} from "./tokens.ts";
 import {
   contentSha256,
+  IMPORT_DATABASE,
   versionsDatabaseName,
+  WORLD_INDEX_DATABASE,
+  worldDatabaseName,
   type IWorldRepository,
   type StoredImport,
 } from "./world-repository.ts";
@@ -31,14 +41,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function address() {
+function address(factory = new IDBFactory()) {
   const container = new Container();
   container.load(storageModule);
-  container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(INDEXED_DB).toConstantValue(factory);
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   const settings: Record<string, string> = Object.create(fakeStorage);
   return {
     worlds: container.get(WORLD_REPOSITORY),
+    club: container.get(CLUB_LIBRARY_REPOSITORY),
     stored: container.get(STORED_DATA),
     settings,
     here<T>(use: () => Promise<T>): Promise<T> {
@@ -186,4 +197,98 @@ it("brings a layout's saved versions, and every layout even when some versions c
   expect(await move(old, fresh, failing)).toEqual({ brought: 0, alreadyHere: 2 });
   expect(await fresh.worlds.readVersion(id, 1)).toEqual(await old.worlds.readVersion(id, 1));
   expect((await fresh.worlds.versions(id)).map(({ name }) => name)).toEqual(["Before the show"]);
+});
+
+function unreadable(factory: IDBFactory, names: ReadonlyArray<string>): { mend(): void } {
+  const open = factory.open.bind(factory);
+  const refusing = vi.spyOn(factory, "open").mockImplementation((name, version) => {
+    if (names.includes(name)) throw new DOMException("The disk can't be read.", "UnknownError");
+    return open(name, version);
+  });
+  return { mend: () => refusing.mockRestore() };
+}
+
+it("brings every layout it can read when a layout, the model files and the world list can't be opened, says what's missing, and brings the rest the next time", async () => {
+  const disk = new IDBFactory();
+  const old = address(disk);
+  const fresh = address();
+  const broken = await newLayout(old.worlds, "Broken");
+  await newLayout(old.worlds, "Club show");
+  await newLayout(old.worlds, "Other show");
+  const model = await largeModel(1);
+  await old.worlds.putImportedFiles([model]);
+  await newLayout(fresh.worlds, "Made here");
+  const damage = unreadable(disk, [
+    worldDatabaseName(broken),
+    IMPORT_DATABASE,
+    WORLD_INDEX_DATABASE,
+  ]);
+
+  await expect(move(old, fresh)).rejects.toThrow(
+    "1 of 3 layouts didn't move, and neither did some model files, kits or club files (The disk can't be read.).",
+  );
+  expect(await layoutNames(fresh.worlds)).toEqual(["Club show", "Made here", "Other show"]);
+
+  damage.mend();
+  expect(await move(old, fresh)).toEqual({ brought: 1, alreadyHere: 2 });
+  expect(await layoutNames(fresh.worlds)).toEqual([
+    "Broken",
+    "Club show",
+    "Made here",
+    "Other show",
+  ]);
+  expect((await fresh.worlds.importedFile(model.sha256))?.bytes).toEqual(model.bytes);
+});
+
+it("counts a layout that can't be opened, so the page still offers to move them", async () => {
+  const disk = new IDBFactory();
+  const old = address(disk);
+  const broken = await newLayout(old.worlds, "Broken");
+  unreadable(disk, [worldDatabaseName(broken)]);
+
+  expect(await old.stored.layouts()).toBe(1);
+});
+
+it("stops at the first unanswered question once the old address is gone", async () => {
+  const old = address();
+  const fresh = address();
+  await newLayout(old.worlds, "Club show");
+  await newLayout(old.worlds, "Other show");
+  const page = vi.fn<StoredDataSource["page"]>(() =>
+    Promise.reject(new StoredDataSourceGone("Keep its tab open.")),
+  );
+
+  await expect(
+    move(old, fresh, {
+      databases: () => old.stored.databases(),
+      page,
+      settings: () => old.stored.settings(),
+    }),
+  ).rejects.toThrow("Keep its tab open.");
+  expect(page).toHaveBeenCalledTimes(1);
+});
+
+it("brings the club library a few files at a time", async () => {
+  const old = address();
+  const fresh = address();
+  const files = await Promise.all([1, 2, 3].map(largeModel));
+  await old.club.write(
+    { version: CLUB_LIBRARY_VERSION, folder: "Club", entries: [] },
+    new Map(files.map(({ sha256, bytes }) => [sha256, bytes])),
+  );
+  const sizes: number[] = [];
+
+  await move(old, fresh, {
+    databases: () => old.stored.databases(),
+    page: async (database, after) => {
+      const page = await old.stored.page(database, after);
+      sizes.push(page.records.length);
+      return page;
+    },
+    settings: () => old.stored.settings(),
+  });
+
+  expect(sizes).toEqual([2, 2]);
+  expect(await fresh.club.read()).toEqual(await old.club.read());
+  for (const { sha256, bytes } of files) expect(await fresh.club.bytes(sha256)).toEqual(bytes);
 });
