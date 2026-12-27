@@ -206,6 +206,13 @@ export class WorldPictures implements IWorldPictures {
   private async draw(id: string, pending: PendingPicture): Promise<string | null> {
     const snapshot = pending.snapshot;
     if (pending.cancelled || snapshot === null) return null;
+    const drawn = storedPicture(await this.repository.picture(id).catch(() => null));
+    if (pending.cancelled) return null;
+    if (drawn !== null && shows(drawn, pending.source)) {
+      this.keptFrom.set(id, drawn);
+      for (const listener of this.listeners) listener(id);
+      return drawn.url;
+    }
     try {
       const scene = groupGhost(snapshot, ORIGIN);
       if (scene.count === 0) return null;

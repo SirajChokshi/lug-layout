@@ -723,3 +723,117 @@ it("never draws a world's picture in a tab that only follows the tab editing it"
   expect(await following.editor.worldPicture(garden.id)).toBe(kept);
   expect(editing.renderer.counts.size).toBe(1);
 }, 120_000);
+
+async function gardenKnownToBoth(origin: IDBFactory) {
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const garden = await edited(first, "Garden", 1);
+  const one = first.renderer.counts.get((await first.editor.worldPicture(garden.id)) ?? "") ?? 0;
+  expect(one).toBeGreaterThan(0);
+  const second = await tab(origin);
+  return { first, second, garden, one };
+}
+
+async function listed(on: Tab, world: WorldIndexEntry): Promise<void> {
+  await expectWhenNotified(on.editor, () =>
+    expect(on.editor.snapshot().worlds.find(({ id }) => id === world.id)?.savedAt).toBe(
+      world.savedAt,
+    ),
+  );
+}
+
+function partsShown(on: Tab, url: string | null): number {
+  return on.renderer.counts.get(url ?? "") ?? 0;
+}
+
+function openWorldsList(on: Tab, id: string) {
+  let picture: string | null = null;
+  const ask = (): void => {
+    void on.editor.worldPicture(id).then((url) => {
+      picture = url;
+    });
+  };
+  const close = on.editor.watchWorldPictures((drawn) => {
+    if (drawn === id) ask();
+  });
+  ask();
+  return { shown: () => picture, close };
+}
+
+it("draws a world's last edits in the tab that takes over editing before their picture was drawn, for the Worlds list opened then and again later", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  expect(second.editor.snapshot().readOnly).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+
+  expect(await second.container.get(WORLD_SESSION).takeEditing()).toBe(true);
+  expect(second.renderer.counts.size).toBe(0);
+  for (const opened of ["first", "again"]) {
+    const list = openWorldsList(second, garden.id);
+    await vi.waitFor(
+      () =>
+        expect({ opened, parts: partsShown(second, list.shown()) }).toEqual({
+          opened,
+          parts: 2 * one,
+        }),
+      { timeout: 30_000 },
+    );
+    list.close();
+  }
+  expect(second.renderer.counts.size).toBe(1);
+  expect(partsShown(second, await keptPicture(second, latest))).toBe(2 * one);
+}, 120_000);
+
+it("doesn't draw a world again in the tab that takes over editing when the other tab has drawn it meanwhile", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+  const drawing = Promise.withResolvers<void>();
+  const render = first.renderer.renderThumbnail.bind(first.renderer);
+  vi.spyOn(first.renderer, "renderThumbnail").mockImplementation(async (thumbnail) => {
+    await drawing.promise;
+    return render(thumbnail);
+  });
+  first.page.show("hidden");
+
+  expect(await second.container.get(WORLD_SESSION).takeEditing()).toBe(true);
+  await listed(second, latest);
+  drawing.resolve();
+  const drawn = await keptPicture(first, latest);
+  expect(first.renderer.counts.get(drawn)).toBe(2 * one);
+  second.page.show("hidden");
+  expect(await second.editor.worldPicture(garden.id)).toBe(drawn);
+  expect(second.renderer.counts.size).toBe(0);
+}, 120_000);
+
+it("draws a world's last edits when it is opened from a list that is older than its last save", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.newWorld("Elsewhere")).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+  first.container.get(WORLD_SESSION).dispose();
+
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await listed(second, latest);
+  const drawn = await second.editor.worldPicture(garden.id);
+  expect(partsShown(second, drawn)).toBe(2 * one);
+}, 120_000);
+
+it("draws a world's last edits in a tab without Web Locks that comes back to another tab's save", async () => {
+  vi.stubGlobal("navigator", {});
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+
+  await second.container.get(WORLD_SESSION).keepStoredWorld();
+  const known = second.editor.snapshot().worlds.find(({ id }) => id === garden.id);
+  expect(known?.savedAt).toBe(latest.savedAt);
+  const drawn = await second.editor.worldPicture(garden.id);
+  expect(partsShown(second, drawn)).toBe(2 * one);
+}, 120_000);
