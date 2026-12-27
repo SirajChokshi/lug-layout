@@ -751,6 +751,7 @@ export interface IWorldSession extends IWorldFiles {
     files: ReadonlyMap<string, Uint8Array>,
     name: string,
   ): Promise<FileActionOutcome>;
+  prepareWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<void>;
 }
 
 export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
@@ -5020,6 +5021,11 @@ export class WorldSession implements IWorldSession {
       REPLACES_UNTOUCHED_FIRST_WORLD,
       STARTER_ACTION,
     );
+  }
+
+  async prepareWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<void> {
+    const read = await this.repository.readWorldFiles(files);
+    if (read.ok) this.edited?.prefetchImportedModels(read.value.imports);
   }
 
   async retryWorldImport(): Promise<boolean> {

@@ -51,7 +51,7 @@ export interface IStarterWorlds {
   subscribe(listener: () => void): () => void;
   show(): void;
   dismiss(): void;
-  prepare(): void;
+  prepare(id: string): void;
   open(id: string): Promise<boolean>;
   discardUnsavedAndOpen(): Promise<boolean>;
 }
@@ -83,6 +83,7 @@ function sameView(a: WelcomeView, b: WelcomeView): boolean {
 @injectable()
 export class StarterWorlds implements IStarterWorlds {
   private readonly listeners = new Set<() => void>();
+  private readonly prepared = new Set<string>();
   private state = UNREAD;
   private offer: Offer = "none";
   private ready = false;
@@ -94,7 +95,10 @@ export class StarterWorlds implements IStarterWorlds {
     @inject(EDITOR)
     private readonly editor: Pick<IEditor, "snapshot" | "subscribe" | "warmModelImports">,
     @inject(WORLD_SESSION)
-    private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
+    private readonly session: Pick<
+      IWorldSession,
+      "importWorldFiles" | "prepareWorldFiles" | "discardUnsavedEdits"
+    >,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAllAtOnce">,
@@ -126,15 +130,20 @@ export class StarterWorlds implements IStarterWorlds {
     this.publish({ ...this.cancelDownload(), error: null, blockedByUnsaved: null });
   }
 
-  prepare(): void {
+  prepare(id: string): void {
     this.editor.warmModelImports("packed");
+    if (this.prepared.has(id)) return;
+    this.prepared.add(id);
+    this.filesOf(id)
+      .then((files) => this.session.prepareWorldFiles(files))
+      .catch(() => this.prepared.delete(id));
   }
 
   async open(id: string): Promise<boolean> {
     const starter = this.state.starters.find((s) => s.id === id);
     if (this.state.opening !== null || starter === undefined) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
-    this.prepare();
+    this.editor.warmModelImports("packed");
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {

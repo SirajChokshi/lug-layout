@@ -738,6 +738,62 @@ it("asks for the model compiler when a starter is picked, before the starter's f
   expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: [["packed"]] });
 }, 120_000);
 
+it("downloads a starter's model records and the official sets' names once while its card is pointed at, without opening it", async () => {
+  const files = await shippedStarterFiles();
+  const { container, editor, starters } = await startEditor(files);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const importer = container.get(MODEL_IMPORTER);
+  const warmCompiler = vi.spyOn(importer, "warmCompiler");
+  const prefetchRecords = vi.spyOn(importer, "prefetchRecords");
+  const loadOmrSets = vi.spyOn(container.get(PART_BUNDLE_LOADER), "loadOmrSets");
+  const read = vi.spyOn(container.get(STARTER_FILES), "read");
+  const world = editor.snapshot().world?.id;
+
+  starters.prepare(TRAIN_LOOP);
+  await vi.waitFor(() => expect(prefetchRecords).toHaveBeenCalled());
+  const readOnce = read.mock.calls.length;
+  starters.prepare(TRAIN_LOOP);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const carried = starterContents(files, TRAIN_LOOP).imports.map(({ name }) => name);
+  expect(carried.length).toBeGreaterThan(0);
+  expect({
+    compiler: warmCompiler.mock.calls,
+    records: prefetchRecords.mock.calls.map(([models]) =>
+      models.map(({ name }) => name).toSorted(),
+    ),
+    sets: loadOmrSets.mock.calls,
+    readAgain: read.mock.calls.length - readOnce,
+    opening: starters.view().opening,
+    world: editor.snapshot().world?.id,
+  }).toEqual({
+    compiler: [["packed"]],
+    records: [carried.toSorted()],
+    sets: [["standard"]],
+    readAgain: 0,
+    opening: null,
+    world,
+  });
+}, 120_000);
+
+it("downloads a starter's model records the next time its card is pointed at after its files couldn't be read, and says nothing about the failed try", async () => {
+  const { container, starters } = await startEditor(await shippedStarterFiles());
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const prefetchRecords = vi.spyOn(container.get(MODEL_IMPORTER), "prefetchRecords");
+  const files = container.get(STARTER_FILES);
+  const failed = vi.spyOn(files, "read").mockRejectedValue(new TypeError("Failed to fetch"));
+
+  starters.prepare(TRAIN_LOOP);
+  await Promise.allSettled(failed.mock.results.map(({ value }) => value));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const afterFailure = { asked: prefetchRecords.mock.calls.length, error: starters.view().error };
+  failed.mockRestore();
+  starters.prepare(TRAIN_LOOP);
+  await vi.waitFor(() => expect(prefetchRecords).toHaveBeenCalledOnce());
+
+  expect(afterFailure).toEqual({ asked: 0, error: null });
+}, 120_000);
+
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));

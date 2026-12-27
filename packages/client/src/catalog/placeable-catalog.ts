@@ -2019,7 +2019,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   prefetchImports(files: ReadonlyArray<ImportedFile>): void {
     const waiting = files.filter(({ sha256 }) => this.itemRefId(importRef(sha256)) === null);
+    if (waiting.length === 0) return;
     this.importer.prefetchRecords(waiting, this.lod).catch(() => undefined);
+    this.loader.loadOmrSets(OMR_SETS_LOD).catch(() => undefined);
   }
 
   prepareImport(file: ImportedFile): void {

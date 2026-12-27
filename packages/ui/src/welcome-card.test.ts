@@ -87,13 +87,13 @@ afterEach(cleanup);
 it.each([
   ["pointed at", (starter: HTMLElement) => userEvent.hover(starter)],
   ["reached by keyboard", () => userEvent.tab()],
-])("prepares starters once one is %s, not when the card shows", async (_, reach) => {
+])("prepares a starter once it is %s, not when the card shows", async (_, reach) => {
   const starters = shownStarters();
   expect(starters.prepare).not.toHaveBeenCalled();
 
   await reach(screen.getByRole("button", { name: /Harbour/u }));
 
-  expect(starters.prepare).toHaveBeenCalled();
+  expect(starters.prepare).toHaveBeenCalledWith("harbour");
   expect(starters.open).not.toHaveBeenCalled();
 });
 
