@@ -41,6 +41,10 @@ function rect(minX: number, minZ: number, maxX: number, maxZ: number): LduRect {
   return { minX, minZ, maxX, maxZ };
 }
 
+function nudgedRect({ minX, minZ, maxX, maxZ }: LduRect): LduRect {
+  return rect(minX + 0.25, minZ - 0.5, maxX + 0.25, maxZ - 0.5);
+}
+
 function meets(outline: TrackOutline, r: LduRect): boolean {
   const coverage = attachCoverage(
     { surfaceEdges: Float64Array.of(r.minX, r.minZ, r.maxX, r.maxZ), reachLdu: 0 },
@@ -93,6 +97,24 @@ describe("a 10 LDU square outline at heading 0", () => {
 describe("the same square turned an eighth of a turn, a diamond on its corner", () => {
   it.each(diamondCases)("%s: %s", (_name, r, expected) => {
     expect(meets(diamond, r)).toBe(expected);
+  });
+});
+
+describe("the same square in a run a quarter of an LDU off the stud grid", () => {
+  const nudged = new TrackOutline(SQUARE, pose16(ORIGIN, 0), NO_ENDS, { xLdu: 0.25, zLdu: -0.5 });
+  it.each(squareCases)("%s, nudged as much: %s", (_name, r, expected) => {
+    expect(meets(nudged, nudgedRect(r))).toBe(expected);
+  });
+
+  it("has no joint to line up with a seam by whole studs", () => {
+    const end = pose16(ORIGIN, 0);
+    const acrossX = (xLdu: number) =>
+      new TrackOutline(SQUARE, end, [end], { xLdu, zLdu: 0.25 }).squareEnds(ALONG_Z);
+
+    expect([acrossX(0), acrossX(0.25)]).toEqual([
+      { count: 1, across: [0] },
+      { count: 1, across: [] },
+    ]);
   });
 });
 

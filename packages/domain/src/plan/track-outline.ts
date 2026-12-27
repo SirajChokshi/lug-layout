@@ -6,6 +6,7 @@ import {
   composePose16,
   normalizeHeading16,
   zeta16,
+  zeta16ToStuds,
   type Pose16,
   type Zeta16,
 } from "@brr/math";
@@ -21,6 +22,8 @@ const COS_QUARTER = Math.SQRT1_2;
 const COS_THREE_EIGHTHS = Math.sqrt(2 - Math.SQRT2) / 2;
 const SAFE_COEFFICIENT = 2 ** 50;
 const HALF_ORDER = ZETA16_COEFFICIENT_COUNT;
+
+const ON_STUD_GRID = { xLdu: 0, zLdu: 0 };
 
 const AT_X = 0;
 const AT_Z = 1;
@@ -212,6 +215,7 @@ export class TrackOutline {
     readonly edges: OutlineEdges,
     readonly pose: Pose16,
     readonly ends: ReadonlyArray<Pose16>,
+    private readonly offset = ON_STUD_GRID,
   ) {
     const heading = normalizeHeading16(pose.heading);
     this.xPower = heading % HALF_ORDER;
@@ -240,10 +244,10 @@ export class TrackOutline {
       maxX = Math.max(maxX, x);
       maxZ = Math.max(maxZ, z);
     }
-    this.minX = Math.floor(minX) - 1;
-    this.minZ = Math.floor(minZ) - 1;
-    this.maxX = Math.ceil(maxX) + 1;
-    this.maxZ = Math.ceil(maxZ) + 1;
+    this.minX = Math.floor(minX + offset.xLdu) - 1;
+    this.minZ = Math.floor(minZ + offset.zLdu) - 1;
+    this.maxX = Math.ceil(maxX + offset.xLdu) + 1;
+    this.maxZ = Math.ceil(maxZ + offset.zLdu) + 1;
   }
 
   kernelOutline(): KernelPlanOutline {
@@ -270,6 +274,8 @@ export class TrackOutline {
     floats[floatAt + 1] = this.minZ;
     floats[floatAt + 2] = this.maxX;
     floats[floatAt + 3] = this.maxZ;
+    floats[floatAt + 4] = this.offset.xLdu;
+    floats[floatAt + 5] = this.offset.zLdu;
   }
 
   private placedEnds(): PlacedEnds {
@@ -281,22 +287,23 @@ export class TrackOutline {
     const alongX = seamAxis === ALONG_X;
     const across = alongX ? AT_Z : AT_X;
     const ends = this.placedEnds();
+    const onStudGrid = (alongX ? this.offset.zLdu : this.offset.xLdu) === 0;
     let count = 0;
     const coordinates: number[] = [];
     for (let e = 0; e < ends.heading.length; e++) {
       if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
       count++;
       const at = 2 * e + across;
-      if (ends.exact[at] === 1) coordinates.push(ends.coordinates[at] ?? Number.NaN);
+      if (onStudGrid && ends.exact[at] === 1) coordinates.push(ends.coordinates[at] ?? Number.NaN);
     }
     return { count, across: coordinates };
   }
 
   private approximateLdu(i: number): void {
     if (!this.floats) {
-      const exact = this.exactVertex(i);
-      approximated[AT_X] = zeta16RealPart(exact) / UNIT;
-      approximated[AT_Z] = zeta16ImaginaryPart(exact) / UNIT;
+      const exact = zeta16ToStuds(this.exactVertex(i));
+      approximated[AT_X] = exact.x / UNIT;
+      approximated[AT_Z] = exact.z / UNIT;
       return;
     }
     const origin = this.origin;
@@ -327,23 +334,4 @@ export class TrackOutline {
     values[this.zPower] = (values[this.zPower] ?? 0n) + BigInt(this.zSign * (this.edges.z[i] ?? 0));
     return zeta16(values);
   }
-}
-function zeta16RealPart(value: Zeta16): number {
-  const [c0, c1, c2, c3, , c5, c6, c7] = value;
-  return (
-    Number(c0) +
-    Number(c1 - c7) * COS_EIGHTH +
-    Number(c2 - c6) * COS_QUARTER +
-    Number(c3 - c5) * COS_THREE_EIGHTHS
-  );
-}
-
-function zeta16ImaginaryPart(value: Zeta16): number {
-  const [, c1, c2, c3, c4, c5, c6, c7] = value;
-  return (
-    Number(c4) +
-    Number(c1 + c7) * COS_THREE_EIGHTHS +
-    Number(c2 + c6) * COS_QUARTER +
-    Number(c3 + c5) * COS_EIGHTH
-  );
 }

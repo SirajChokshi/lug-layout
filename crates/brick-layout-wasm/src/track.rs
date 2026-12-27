@@ -804,6 +804,7 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
             outline: words.word()?,
             pose: words.pose()?,
             bounds: floats.rect()?,
+            offset_ldu: [floats.float()?, floats.float()?],
         })
     })?;
     let regions = repeated(region_count, || plan_region(&mut words, &mut floats))?;

@@ -11912,16 +11912,25 @@ async function myOffGridSiding() {
 
 type SidingEditor = Awaited<ReturnType<typeof myOffGridSiding>>;
 
-async function crossedAtOrigin({ editor, backend, catalog, siding }: SidingEditor): Promise<void> {
+async function crossedAtOrigin({ editor, backend, catalog, siding }: SidingEditor) {
   await placer(editor, backend)(siding, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
-  heldTrackStroke(
+  const stroke = heldTrackStroke(
     editor,
     backend,
     catalog,
     polyline(ACROSS_MY_SIDING_STUDS).map(([x, z]) => [x * STUD, z * STUD] as const),
   );
   editor.chooseItem(null);
+  return stroke;
+}
+
+async function piecesOffTheTables(plans: IPlanService, planId: string) {
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return plans
+    .issues(planId)
+    .filter(({ rule }) => rule === "trackOffTable")
+    .map(({ message }) => message.split(" overhangs")[0]);
 }
 
 async function mySidingCrossed(): Promise<SidingEditor> {
@@ -12193,6 +12202,61 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     ]);
     expect(editor.snapshot().track?.joins).toBe(9);
   }, 240_000);
+
+  it("is judged on the tables where it really lies, while it's held and once it's pasted", async () => {
+    const { editor, backend, container } = await mySidingCrossed();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 5120, minZ: -1280, maxX: 7680, maxZ: 1280 });
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.copySelection();
+    const pastedAt = async (x: number, z: number) => {
+      editor.pasteClipboard();
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const { detail } = toolHints(editor.snapshot());
+      editor.click(0, 0, 0);
+      const offTable = await piecesOffTheTables(plans, planId);
+      editor.undo(0);
+      return { detail, offTable };
+    };
+
+    expect(await pastedAt(6400, 0)).toEqual({ detail: null, offTable: [] });
+    expect(await pastedAt(6400, 640)).toEqual({
+      detail: "would overhang the tables",
+      offTable: [
+        "Track carried by my-off-grid-siding.ldr at stud 313, 52",
+        "Train Track 9V Crossing #7",
+      ],
+    });
+  }, 240_000);
+
+  it.each([
+    [
+      "a table it all fits on",
+      1300,
+      { detail: "takes 31 × 89 studs and fits on the 130 × 130-stud table", offTable: [] },
+    ],
+    [
+      "a table its last curve leaves",
+      1000,
+      {
+        detail:
+          "1 piece would overhang the tables; takes 31 × 89 studs and fits on the 100 × 100-stud table if you move it in",
+        offTable: ["Train Track 9V Curved #6"],
+      },
+    ],
+  ])(
+    "is judged on %s where it really lies, while it's drawn and once it's laid",
+    async (_, half, expected) => {
+      const mine = await myOffGridSiding();
+      const plans = mine.container.get(PLAN_SERVICE);
+      const { planId } = plans.drawTable({ minX: -half, minZ: -half, maxX: half, maxZ: half });
+      const { detail } = await crossedAtOrigin(mine);
+
+      expect({ detail, offTable: await piecesOffTheTables(plans, planId) }).toEqual(expected);
+    },
+    240_000,
+  );
 
   it("lets the siding be moved away on its own and put back where it joins the track", async () => {
     const { editor, backend } = await mySidingCrossed();

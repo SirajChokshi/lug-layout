@@ -2175,12 +2175,14 @@ export class CarriedRails {
 export interface PlanPieceSource {
   catalogIndex(index: number): number;
   pose(index: number): Pose16;
+  offset(index: number): RunOffset;
 }
 const ALL_LAYERS_SHOWN: Pick<LayerTable, "isHidden"> = { isHidden: () => false };
 
 interface PlanBatch extends PlanPieceSource {
   readonly catalogs: number[];
   readonly poses: Pose16[];
+  readonly offsets: RunOffset[];
 }
 
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
@@ -2440,11 +2442,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly planBatch: PlanBatch = {
     catalogs: [],
     poses: [],
+    offsets: [],
     catalogIndex(index: number) {
       return this.catalogs[index] ?? 0;
     },
     pose(index: number) {
       return this.poses[index] ?? POSE16_IDENTITY;
+    },
+    offset(index: number) {
+      return this.offsets[index] ?? WORLD_TRACK_FRAME;
     },
   };
   private readonly planSizes = new Float64Array(PLAN_ROOM_FLOATS);
@@ -4966,7 +4972,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
               NO_OWNERS,
               frame,
             ),
-            onOneTable: this.onOneTable(catalogIndex, placement),
+            onOneTable: this.onOneTable(catalogIndex, placement, frame),
             standing: false,
           },
         ];
@@ -7301,14 +7307,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.tableRegions.length > 0;
   }
 
-  private batchPiece(index: number, catalogIndex: number, pose: Pose16): void {
+  private batchPiece(
+    index: number,
+    catalogIndex: number,
+    pose: Pose16,
+    offset: RunOffset = WORLD_TRACK_FRAME,
+  ): void {
     this.planBatch.catalogs[index] = catalogIndex;
     this.planBatch.poses[index] = pose;
+    this.planBatch.offsets[index] = offset;
   }
 
-  private onOneTable(catalogIndex: number, pose: Pose16): boolean {
+  private onOneTable(catalogIndex: number, pose: Pose16, offset?: RunOffset): boolean {
     if (!this.tablesActive) return true;
-    this.batchPiece(0, catalogIndex, pose);
+    this.batchPiece(0, catalogIndex, pose, offset);
     return (this.planRun(1, this.planBatch, this.tableRegions, PLAN_ASK_ONE_TABLE)[0] ?? 0) === 1;
   }
 
@@ -7316,7 +7328,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!this.tablesActive || lay.length === 0) return 0;
     for (let i = 0; i < lay.length; i++) {
       const laid = lay[i];
-      if (laid) this.batchPiece(i, laid.piece, laid.pose);
+      if (laid) this.batchPiece(i, laid.piece, laid.pose, laid.frame);
     }
     const found = this.planRun(lay.length, this.planBatch, this.tableRegions, PLAN_ASK_FINDINGS);
     let overhangs = 0;
@@ -7333,6 +7345,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private tableFitAlong(
     { moves: laying }: PreviewRun,
     placed: ReadonlyArray<PlacedPiece>,
+    frame: TrackFrame,
   ): TrackRoom {
     const count = laying.length;
     if (this.fitVerdicts.length < count) {
@@ -7344,7 +7357,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const move = laying[i];
       const piece = placed[i];
       if (!move || !piece) continue;
-      this.batchPiece(batched++, this.movePart(move).catalogIndex, piece.placement);
+      this.batchPiece(batched++, this.movePart(move).catalogIndex, piece.placement, frame);
     }
     if (batched === 0) return NO_ROOM;
     const found = this.roomRun(batched, this.planBatch, this.tableRegions, false);
@@ -7466,7 +7479,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const frame = this.drag?.route().frame ?? WORLD_TRACK_FRAME;
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
-    const room = this.tableFitAlong(route, placed);
+    const room = this.tableFitAlong(route, placed, frame);
     const fit = this.fitVerdicts;
     let overhangs = 0;
     let seams = 0;
@@ -10296,7 +10309,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private planOutline(piece: number): TrackOutline {
-    return this.outlineAt(this.layout.piece(piece), this.placements.at(piece).pose);
+    const { layout } = this;
+    const { pose } = this.placements.at(piece);
+    return this.outlineAt(layout.piece(piece), pose, layout.frame(piece));
   }
 
   runPieceSource(catalogIndex: number): RunPieceSource | null {
@@ -10407,18 +10422,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
       const box = this.planBoxOffsets(catalogIndex);
       const o = normalizeHeading16(pose.heading) * PLAN_BOX_FLOATS;
+      const { xLdu, zLdu } = pieces.offset(i);
       const x =
         (studs[0] ?? 0) * STUD_LDU +
+        xLdu +
         (box[o + PLAN_BOX_X_ALONG] ?? 0) -
         (box[o + PLAN_BOX_X_ACROSS] ?? 0);
       const z =
         (studs[1] ?? 0) * STUD_LDU +
+        zLdu +
         (box[o + PLAN_BOX_Z_ALONG] ?? 0) +
         (box[o + PLAN_BOX_Z_ACROSS] ?? 0);
       floats[floatAt] = x + (box[o + PLAN_BOX_MIN_X] ?? 0);
       floats[floatAt + 1] = z + (box[o + PLAN_BOX_MIN_Z] ?? 0);
       floats[floatAt + 2] = x + (box[o + PLAN_BOX_MAX_X] ?? 0);
       floats[floatAt + 3] = z + (box[o + PLAN_BOX_MAX_Z] ?? 0);
+      floats[floatAt + 4] = xLdu;
+      floats[floatAt + 5] = zLdu;
       floatAt += PLAN_PIECE_FLOATS;
     }
   }
@@ -10467,7 +10487,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return offsets;
   }
 
-  outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {
+  outlineAt(catalogIndex: number, pose: Pose16, offset?: RunOffset): TrackOutline {
     const edges = this.planEdges.get(catalogIndex);
     const connectors = this.pieces[catalogIndex]?.connectors;
     if (!edges || !connectors) {
@@ -10477,6 +10497,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       edges,
       pose,
       connectors.map((connector) => connector.pose),
+      offset,
     );
   }
 

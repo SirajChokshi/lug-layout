@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::plan_track::{
     laid_piece_findings, Axis, Edge, LaidPiece, Outline, PlanRegion, Rect, CROSSES_SEAM,
+    ON_STUD_GRID,
 };
 
 const BOUNDS_MARGIN_LDU: f64 = 1.0;
@@ -114,6 +115,7 @@ pub fn frame_clear(frame: &SeamFrame, travel: &Pose16, seams: &[SeamLine]) -> bo
     let piece = LaidPiece {
         outline: 0,
         pose,
+        offset_ldu: ON_STUD_GRID,
         bounds: bounds_of(&frame.outline, &pose),
     };
     laid_piece_findings(&region_of(seams), &frame.outline, &piece) & CROSSES_SEAM == 0

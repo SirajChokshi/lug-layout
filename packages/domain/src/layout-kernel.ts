@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 88;
+export const LAYOUT_PROTOCOL = 137;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -860,7 +860,7 @@ const PLAN_HEADER_WORDS = 4;
 const PLAN_OUTLINE_HEADER_WORDS = 3;
 const PLAN_EDGE_WORDS = 3;
 const PLAN_POINT_FLOATS = 2;
-const PLAN_RECT_FLOATS = 4;
+export const PLAN_RECT_FLOATS = 4;
 const PLAN_REGION_HEADER_WORDS = 6;
 const PLAN_REGION_LIMITS = 2;
 const PLAN_LINE_FLOATS = 4;
@@ -1030,7 +1030,7 @@ export const PLAN_TRACK_MEETS_OR_OFF =
 export const PLAN_SEAM_CROSSED = 1;
 export const PLAN_SEAM_JOINED = 2;
 export const PLAN_PIECE_WORDS = 1 + NETWORK_POSE_WORDS;
-export const PLAN_PIECE_FLOATS = 4;
+export const PLAN_PIECE_FLOATS = PLAN_RECT_FLOATS + 2;
 interface KernelPlanRect {
   readonly minX: number;
   readonly minZ: number;

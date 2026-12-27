@@ -481,7 +481,7 @@ pub fn laid_room(
     let mut segments = Vec::new();
     for piece in pieces {
         let outline = outlines.get(piece.outline)?;
-        frame.segments(outline, &piece.pose, &mut segments);
+        frame.segments(outline, piece, &mut segments);
     }
     let tables = tables_of(&frame, regions);
     let branching = u32::from(pieces.iter().any(|piece| {
@@ -570,7 +570,7 @@ pub fn on_one_table(
         .map(|piece| {
             let outline = outlines.get(piece.outline)?;
             let mut segments = Vec::new();
-            frame.segments(outline, &piece.pose, &mut segments);
+            frame.segments(outline, piece, &mut segments);
             let held = tables.iter().any(|table| {
                 segments.iter().all(|segment| {
                     segment_inside(std::slice::from_ref(table), segment, &zero(), &zero())
@@ -584,7 +584,7 @@ pub fn on_one_table(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan_track::OutlineEdge;
+    use crate::plan_track::{OutlineEdge, ON_STUD_GRID};
     use brick_math::zeta16::Pose16;
 
     const UNIT: i64 = 1 << 10;
@@ -627,25 +627,24 @@ mod tests {
 
     fn piece(outline: &Outline, x: i64, z: i64) -> LaidPiece {
         let pose = Pose16::new([x, 0, 0, 0, z, 0, 0, 0], 0);
-        let mut segments = Vec::new();
-        ExactFrame::of(&[], std::slice::from_ref(outline), &[]).segments(
-            outline,
-            &pose,
-            &mut segments,
-        );
-        LaidPiece {
+        let unbounded = LaidPiece {
             outline: 0,
             pose,
-            bounds: {
-                let frame = ExactFrame::of(&[], std::slice::from_ref(outline), &[]);
-                let bound = bounds_of(&segments).expect("an outline has edges");
-                rect(
-                    frame.ldu(&bound.min_x),
-                    frame.ldu(&bound.min_z),
-                    frame.ldu(&bound.max_x),
-                    frame.ldu(&bound.max_z),
-                )
-            },
+            offset_ldu: ON_STUD_GRID,
+            bounds: rect(0.0, 0.0, 0.0, 0.0),
+        };
+        let frame = ExactFrame::of(&[], std::slice::from_ref(outline), &[]);
+        let mut segments = Vec::new();
+        frame.segments(outline, &unbounded, &mut segments);
+        let bound = bounds_of(&segments).expect("an outline has edges");
+        LaidPiece {
+            bounds: rect(
+                frame.ldu(&bound.min_x),
+                frame.ldu(&bound.min_z),
+                frame.ldu(&bound.max_x),
+                frame.ldu(&bound.max_z),
+            ),
+            ..unbounded
         }
     }
 

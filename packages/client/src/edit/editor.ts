@@ -721,6 +721,7 @@ import {
   unionBox,
   type LatticePoint,
   type PiecePose,
+  type RunOffset,
 } from "./group-transform.ts";
 import { ghostMember, groupGhost, type GhostMember } from "./group-ghost.ts";
 import {
@@ -2554,16 +2555,20 @@ interface PieceMember {
 
 class MovedPlanPieces implements PlanPieceSource {
   pieces: ReadonlyArray<PieceMember> = [];
-  poses: ReadonlyArray<Pose16> = [];
+  poses: ReadonlyArray<PiecePose> = [];
 
   catalogIndex(index: number): number {
     return this.pieces[index]?.piece ?? 0;
   }
 
-  pose(index: number): Pose16 {
+  pose(index: number): PiecePose {
     const pose = this.poses[index] ?? this.pieces[index]?.pose;
     if (pose === undefined) throw new RangeError(`moved track piece ${index} has no pose`);
     return pose;
+  }
+
+  offset(index: number): RunOffset {
+    return this.pose(index).runFrame ?? WORLD_TRACK_FRAME;
   }
 }
 
