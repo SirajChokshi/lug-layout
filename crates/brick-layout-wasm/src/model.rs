@@ -14,11 +14,11 @@ pub const MODEL_UNKNOWN: i32 = -187;
 pub const MODEL_UNKNOWN_SHAPE: i32 = -188;
 pub const MODEL_BAD_OP: i32 = -189;
 
-const OP_PART: u32 = 0;
-const OP_PRIMITIVES: u32 = 1;
+pub(crate) const OP_PART: u32 = 0;
+pub(crate) const OP_PRIMITIVES: u32 = 1;
 const OP_KEEP_CONNECTORS: u32 = 2;
 const OP_VOLUMES: u32 = 3;
-const OP_STUDS: u32 = 4;
+pub(crate) const OP_STUDS: u32 = 4;
 const OP_BOXES: u32 = 5;
 const OP_MATE: u32 = 12;
 const OP_OUT_LEN: u32 = 15;
@@ -29,8 +29,8 @@ const OP_TRACK_CATALOG: u32 = 9;
 #[cfg(feature = "track")]
 const OP_TRACK: u32 = 10;
 
-const HAS_CONNECTORS: u32 = 1;
-const HAS_STUDS: u32 = 2;
+pub(crate) const HAS_CONNECTORS: u32 = 1;
+pub(crate) const HAS_STUDS: u32 = 2;
 const CONNECTOR_WORDS: usize = 7;
 const FREE_FLOATS: usize = 6;
 const KEPT_CONNECTOR_WORDS: usize = 8;
@@ -295,7 +295,7 @@ fn write_volumes(out: &mut Vec<u32>, volumes: &ModelVolumes) {
     out.extend(volumes.grid.iter().map(|&g| g as u32));
 }
 
-fn write_studs(out: &mut Vec<u32>, studs: &ModelStuds) {
+pub(crate) fn write_studs(out: &mut Vec<u32>, studs: &ModelStuds) {
     out.extend_from_slice(&[studs.studs.len() as u32, studs.line_connector.len() as u32]);
     for s in &studs.studs {
         out.push(s.instance as u32);

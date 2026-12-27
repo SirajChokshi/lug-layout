@@ -13,11 +13,16 @@ mod faces;
 mod lattice;
 mod mate;
 mod model;
+#[cfg(test)]
+mod model_cases;
 mod model_connectors;
 #[cfg(feature = "track")]
 mod model_track;
 #[cfg(feature = "track")]
 mod network;
+#[cfg(test)]
+#[path = "../../brick-layout/tests/random/mod.rs"]
+mod random;
 mod rest;
 #[cfg(feature = "roads")]
 mod roads;
