@@ -10,7 +10,7 @@ import type { LatticeCell } from "../input/keyboard-aim.ts";
 import { inPlay, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
-import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
+import type { ShellMode } from "./shell-mode.ts";
 import { REASON, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import {
   reportRefused,
@@ -1381,7 +1381,7 @@ function playCommandBlocker(
   const max = play.maxSpeedLduPerS;
   switch (id) {
     case "play":
-      return play.status === "loading" ? refused(REASON.editorLoading) : null;
+      return null;
     case "throttle-up":
       if (!running) return refused(REASON.notPlaying);
       if (derailed) return refused(REASON.derailed);
@@ -1650,10 +1650,7 @@ export function commandBlocker(
   if (isShowcaseCommand(id)) return showcaseCommandBlocker(id, snapshot, showcase);
   if (isImportCommand(id)) return importBlocker(snapshot);
   if (isWorldCommand(id)) return worldBlocker(id, snapshot, play);
-  if (isShellCommand(id)) {
-    const mode = shellModeCommand(id);
-    return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);
-  }
+  if (isShellCommand(id)) return null;
   if (snapshot.status !== "ready") return notReady(snapshot);
   if (isPlayCommand(id)) return playCommandBlocker(id, play);
   if (play !== undefined && inPlay(play.status) && !runsDuringPlay(id))

@@ -138,3 +138,41 @@ it("keeps Stop and the throttle focusable at their limits, speaks the throttle i
     },
   });
 });
+
+it("can be left while the trains are being set on the rails, and once they can't run offers Play again beside the way back", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const real = container.get(TRAIN_PLAY);
+  const pressed: string[] = [];
+  const press = (shown: Partial<PlaySnapshot>) => {
+    const snapshot = { ...real.snapshot(), ...shown };
+    const play: ITrainPlay = Object.create(real);
+    play.snapshot = () => snapshot;
+    play.start = async () => {
+      pressed.push("started");
+    };
+    render(
+      createElement(PlayPanel, {
+        editor: container.get(EDITOR),
+        play,
+        runningGear: container.get(RUNNING_GEAR),
+        returnTo: "build",
+        onLeave: () => pressed.push("left"),
+      }),
+    );
+    for (const button of screen.getAllByRole("button")) button.click();
+    cleanup();
+    return pressed.splice(0);
+  };
+
+  expect({
+    loading: press({ status: "loading" }),
+    failed: press({ status: "error", error: "the train engine stopped working" }),
+  }).toEqual({ loading: ["left"], failed: ["started", "left"] });
+});

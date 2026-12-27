@@ -3742,13 +3742,8 @@ footer a {
   font-weight: var(--weight-strong);
 }
 
-.play-primary:not(:disabled):hover {
+.play-primary:hover {
   background: var(--accent-hover);
-}
-
-.play-primary:disabled {
-  opacity: 0.55;
-  color: var(--text-on-accent);
 }
 
 .play-speedometer {

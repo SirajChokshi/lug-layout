@@ -108,7 +108,16 @@ export class SimWorkerHost {
     const sim = this.loaded().session.simulation;
     this.runStartMs = this.clock.now();
     this.runStartTick = sim.tick;
-    this.stopPump = this.clock.repeat(PUMP_INTERVAL_MS, () => this.pump());
+    this.stopPump = this.clock.repeat(PUMP_INTERVAL_MS, () => this.pumpOrStop());
+  }
+
+  private pumpOrStop(): void {
+    try {
+      this.pump();
+    } catch (error) {
+      this.setRunning(false);
+      this.endpoint.post({ kind: "failed", message: String(error) });
+    }
   }
 
   private pump(): void {

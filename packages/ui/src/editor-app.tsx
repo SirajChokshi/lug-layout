@@ -711,7 +711,7 @@ function EditorShell({
               <HelpMenu editor={editor} play={playSnapshot} input={input} />
             </>
           )}
-          <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
+          <ShellModeSwitch mode={mode} onChoose={chooseMode} />
           <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} narrow={narrow} />
         </div>
         <div className="toolstrip" onFocus={revealFocused}>

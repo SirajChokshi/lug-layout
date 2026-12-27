@@ -107,7 +107,7 @@ function connect(): ISimClient {
 
 it("shows only the new trains' frames when Play starts again before the first start has loaded", async () => {
   const sim = connect();
-  const abandoned = sim.load(lineWithTrains(1));
+  const abandoned = sim.load(lineWithTrains(1)).catch(() => undefined);
   const { layout } = await sim.load(lineWithTrains(2));
   await abandoned;
 
@@ -125,23 +125,32 @@ it("shows only the new trains' frames when Play starts again before the first st
 const LOAD = {} as SimLoad;
 const LOADED = { layout: "loaded" };
 const UNLOADED = /the train engine didn't download. Check your connection, then start Play again/u;
+const STOPPED = /the train engine stopped working. Start Play again/u;
 const ENGINE = { module: async () => null, digest: async () => null } satisfies IEngineModules;
 
 class FakeWorker extends EventTarget {
   readonly requests: number[] = [];
+  terminated = false;
+
+  terminate(): void {
+    this.terminated = true;
+  }
 
   postMessage(message: { readonly id: number }): void {
     this.requests.push(message.id);
   }
 
   answer(): void {
-    const data = {
-      protocol: SIM_PROTOCOL.name,
-      version: SIM_PROTOCOL.version,
-      id: 1_000,
-      replyTo: this.requests.at(-1) ?? 0,
-      body: { kind: "loaded", loaded: LOADED },
-    };
+    this.send(this.requests.at(-1) ?? 0, { kind: "loaded", loaded: LOADED });
+  }
+
+  fail(message: string): void {
+    this.send(0, { kind: "failed", message });
+  }
+
+  private send(replyTo: number, body: unknown): void {
+    const { name: protocol, version } = SIM_PROTOCOL;
+    const data = { protocol, version, id: 1_000, replyTo, body };
     this.dispatchEvent(new MessageEvent("message", { data }));
   }
 }
@@ -153,7 +162,15 @@ function proxyOfFakes(engine: IEngineModules = ENGINE) {
     workers.push(worker);
     return worker as unknown as SimWorkerPort;
   }, engine);
-  return { proxy, workers };
+  const stopped: Error[] = [];
+  proxy.onStopped((error) => stopped.push(error));
+  const loaded = async (worker: number) => {
+    const load = proxy.load(LOAD);
+    await vi.waitFor(() => expect(workers[worker]?.requests).toHaveLength(1));
+    workers[worker]?.answer();
+    return load;
+  };
+  return { proxy, workers, stopped, loaded };
 }
 
 it("a load whose worker script fails is refused instead of hanging, and the next load starts a new worker", async () => {
@@ -169,18 +186,50 @@ it("a load whose worker script fails is refused instead of hanging, and the next
   await expect(next).resolves.toBe(LOADED);
 });
 
-it("an error from a worker that has answered keeps that worker", async () => {
-  const { proxy, workers } = proxyOfFakes();
-  const first = proxy.load(LOAD);
-  await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
-  workers[0]?.answer();
-  await first;
+it("an error from a worker that has answered ends its run, refuses the command it was answering and those after it, and the next load starts a new worker", async () => {
+  const { proxy, workers, stopped, loaded } = proxyOfFakes();
+  await loaded(0);
+  const answering = proxy.command({ kind: "rerail", train: 0 });
   workers[0]?.dispatchEvent(new Event("error"));
-  const second = proxy.load(LOAD);
+  await expect(answering).rejects.toThrow(STOPPED);
+  await expect(proxy.command({ kind: "rerail", train: 0 })).rejects.toThrow(STOPPED);
+  await expect(loaded(1)).resolves.toBe(LOADED);
+  expect(stopped).toEqual([expect.objectContaining({ message: expect.stringMatching(STOPPED) })]);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([true, false]);
+});
+
+it("a run the worker reports as failed is told once, with the engine's own words as its cause, and the worker stays for the next load", async () => {
+  const { proxy, workers, stopped, loaded } = proxyOfFakes();
+  await loaded(0);
+  workers[0]?.fail("RuntimeError: unreachable");
+  expect(stopped.map(({ message, cause }) => [STOPPED.test(message), cause])).toEqual([
+    [true, "RuntimeError: unreachable"],
+  ]);
+
+  const next = proxy.load(LOAD);
   await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(2));
   workers[0]?.answer();
-  await second;
+  await expect(next).resolves.toBe(LOADED);
   expect(workers).toHaveLength(1);
+});
+
+it("a load the worker never answers gives way to the next one, on a new worker", async () => {
+  const { proxy, workers, loaded } = proxyOfFakes();
+  const unanswered = proxy.load(LOAD);
+  await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+  const next = loaded(1);
+  await expect(unanswered).rejects.toThrow(STOPPED);
+  await expect(next).resolves.toBe(LOADED);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([true, false]);
+});
+
+it("abandoning a worker that has gone silent ends its run and the next load starts a new one", async () => {
+  const { proxy, workers, stopped, loaded } = proxyOfFakes();
+  await loaded(0);
+  proxy.abandon();
+  expect(stopped).toHaveLength(1);
+  await expect(loaded(1)).resolves.toBe(LOADED);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([true, false]);
 });
 
 it("an engine module that can't be fetched says what to do, not its address", async () => {

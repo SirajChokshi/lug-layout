@@ -14,6 +14,7 @@ import type { ISimClient } from "./sim-client.ts";
 export class InThreadSim implements ISimClient {
   private current: LoadedSession | null = null;
   private frame: SimFrameMessage | null = null;
+  private stopped: ((error: Error) => void) | null = null;
 
   async load(load: SimLoad): Promise<SimLoaded> {
     const layout = load.layout;
@@ -42,6 +43,18 @@ export class InThreadSim implements ISimClient {
 
   frameLayout(): SimFrameLayout {
     return this.session().layout;
+  }
+
+  onStopped(listener: (error: Error) => void): void {
+    this.stopped = listener;
+  }
+
+  abandon(): void {
+    this.stop("the train engine was abandoned");
+  }
+
+  stop(message: string): void {
+    this.stopped?.(new Error(message));
   }
 
   advance(ticks: number): void {

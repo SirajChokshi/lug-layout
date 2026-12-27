@@ -55995,6 +55995,115 @@ it("stands each switch lever at its own rail top: a switch dropped into the rais
   });
 }, 300_000);
 
+async function locomotiveOnAnOval(sim: InThreadSim) {
+  const started = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  const { editor, backend, catalog, container } = started;
+  drawOval(editor, backend, TRACK_ITEM_ID, 800);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  return { ...started, play: container.get(TRAIN_PLAY) };
+}
+
+it("ends Play with the reason when the train engine fails or sends nothing for 10 seconds of drawn frames, standing the train back where it was placed, and starts again from there, but runs on after the computer slept", async () => {
+  const sim = new InThreadSim();
+  const { backend, play } = await locomotiveOnAnOval(sim);
+  const standing = () => [...backend.vehicles.values()].map(String).toSorted();
+  const placed = standing();
+  const frame = everyAnimationFrame();
+  let now = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const pass = (frames: number, eachMs: number) => {
+    for (let k = 0; k < frames; k++) {
+      now += eachMs;
+      frame();
+    }
+    return play.snapshot().status;
+  };
+  const ended = () => {
+    const { status, error, trains } = play.snapshot();
+    return { status, error, trains, standing: standing() };
+  };
+
+  await play.start();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(60);
+  const running = pass(1, 16);
+  sim.stop("the train engine stopped working. Start Play again.");
+  const failed = ended();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  await play.start();
+  const restarted = pass(1, 16);
+  const slept = pass(20, 3_600_000);
+  sim.advance(1);
+  const almost = pass(100, 100);
+  const quiet = pass(1, 100);
+  const silent = ended();
+  play.stop();
+
+  expect({ running, failed, restarted, slept, almost, quiet, silent }).toEqual({
+    running: "running",
+    failed: {
+      status: "error",
+      error: "the train engine stopped working. Start Play again",
+      trains: [],
+      standing: placed,
+    },
+    restarted: "running",
+    slept: "running",
+    almost: "running",
+    quiet: "error",
+    silent: {
+      status: "error",
+      error: "the train engine was abandoned",
+      trains: [],
+      standing: placed,
+    },
+  });
+  expect(play.snapshot().status).toBe("idle");
+}, 120_000);
+
+it("can be left while Play is still getting ready, starts no train behind the switch once the download arrives, and starts afresh the next time", async () => {
+  const sim = new InThreadSim();
+  const { editor, container, play } = await locomotiveOnAnOval(sim);
+  const load = vi.spyOn(sim, "load");
+  const gear = container.get(RUNNING_GEAR);
+  const setModels = gear.setModels.bind(gear);
+  const download = Promise.withResolvers<undefined>();
+  const held = vi.spyOn(gear, "setModels").mockImplementation(async (models) => {
+    await download.promise;
+    await setModels(models);
+  });
+
+  const entered = play.start();
+  await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+  const starting = play.snapshot();
+  const blocks = (["play", "build-mode", "plan-mode"] as const).map((id) =>
+    commandBlocker(id, editor.snapshot(), starting),
+  );
+  play.stop();
+  const left = play.snapshot().status;
+  download.resolve(undefined);
+  await entered;
+  const afterwards = { status: play.snapshot().status, loads: load.mock.calls.length };
+  await play.start();
+  const again = { status: play.snapshot().status, loads: load.mock.calls.length };
+  play.stop();
+
+  expect({ starting: starting.status, blocks, left, afterwards, again }).toEqual({
+    starting: "loading",
+    blocks: [null, null, null],
+    left: "idle",
+    afterwards: { status: "idle", loads: 0 },
+    again: { status: "running", loads: 1 },
+  });
+}, 120_000);
+
 it("sets a train on raised track and on a ramp where it fits, drawn on their rails", async () => {
   const sim = new InThreadSim();
   const { editor, backend, catalog } = await rampedLoop(sim);

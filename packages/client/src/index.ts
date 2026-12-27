@@ -575,7 +575,6 @@ export {
   enterShellMode,
   leavePlayForTool,
   shellModeForTool,
-  shellModeOffered,
   shownShellMode,
   type ShellMode,
 } from "./commands/shell-mode.ts";
