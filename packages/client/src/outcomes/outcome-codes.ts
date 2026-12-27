@@ -130,6 +130,7 @@ export const REASON = {
   libraryUnserved: "lug:library-unserved",
   libraryBusy: "lug:library-busy",
   planClosed: "lug:plan-closed",
+  noPlan: "lug:no-plan",
   unsavedEdits: "lug:unsaved-edits",
   importsNotStored: "lug:imports-not-stored",
   belowTable: "lug:below-table",

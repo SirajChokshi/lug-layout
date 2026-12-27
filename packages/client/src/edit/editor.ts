@@ -1431,6 +1431,7 @@ export interface EditorSnapshot
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
+  readonly activePlan: string | null;
   readonly tablePress: TablePress | null;
   readonly drawingAisles: boolean;
   readonly pressedTable: number | null;
@@ -4615,6 +4616,7 @@ export class Editor implements IEditor, IEditedWorld {
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
+    activePlan: null,
     tablePress: null,
     drawingAisles: false,
     pressedTable: null,
@@ -5643,6 +5645,7 @@ export class Editor implements IEditor, IEditedWorld {
         void Promise.resolve().then(() => this.trackSolidsArrived());
     });
     plans.subscribe(() => this.plansChanged());
+    this.update({ activePlan: plans.activePlanId() });
     runJudge.subscribe(this, Editor.runsJudged);
     plans.onEdit((change) => this.planEdited(change));
     annotations.onEdit((change) => this.notesEdited(change));
@@ -17348,6 +17351,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private plansChanged(): void {
+    this.update({ activePlan: this.plans.activePlanId() });
     if (this.state.mode === "table" && this.tables?.planChanged()) this.showGuides();
     if (!this.mappingRequested && this.plans.plans().length > 0) void this.mapParts();
     this.reportPlans();
