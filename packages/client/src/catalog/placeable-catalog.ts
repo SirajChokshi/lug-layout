@@ -402,6 +402,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
   detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
+  dispose(): void;
   addImported(
     file: LibraryImport,
     onProgress?: ImportProgressWatcher,
@@ -1223,6 +1224,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private trainRefIds: ReadonlyArray<number> = [];
   private placeablesByRefId: Array<Placeable | null> = [];
   private readonly loads = new Map<number, Promise<Placeable>>();
+  private disposed = false;
   private readonly undrawnMerges = new Map<number, Promise<void>>();
   private readonly undrawnReady = new Map<number, UndrawnSet>();
   private readonly failedUndrawn = new Map<number, [ModelRecord, string, UndrawnParts]>();
@@ -1578,6 +1580,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     void idleTime()
       .then(async () => {
         for (const entry of undrawn) {
+          if (this.disposed) return;
           const refId = this.itemRefId(`${entry.origin}:${entry.name}`);
           if (refId === null || this.undrawnMerges.has(refId)) continue;
           const record = await this.loader
@@ -1603,7 +1606,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): Promise<void> {
     const known = this.undrawnMerges.get(refId);
     if (known) return known;
+    if (this.disposed) return Promise.resolve();
     const merging = this.importUndrawnParts(record, source, undrawn).then(async (set) => {
+      if (this.disposed) return;
       this.undrawnReady.set(refId, set);
       const previous = this.unswapped.get(refId) ?? this.placeablesByRefId[refId];
       if (!previous) return;
@@ -1611,7 +1616,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.assembly(previous);
       const next = await this.settledLayout(() => this.undrawnSetPlaceable(set));
       const swap = () =>
-        Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
+        this.disposed
+          ? Promise.resolve([])
+          : Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
       try {
         await swap().catch(() => idleTime().then(swap));
         this.placeablesByRefId[refId] = next;
@@ -1628,6 +1635,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.failedUndrawn.delete(refId);
     merging.catch((error: unknown) => {
       this.undrawnMerges.delete(refId);
+      if (this.disposed) return;
       this.failedUndrawn.set(refId, [record, source, undrawn]);
       if (this.retriedUndrawn.has(refId)) {
         this.reportUndrawnFailure(record, error);
@@ -1997,6 +2005,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importer.warmCompiler(reach).catch(() => {
       this.warmed.delete(reach);
     });
+  }
+
+  dispose(): void {
+    this.disposed = true;
   }
 
   cancelImports(): void {
@@ -2977,6 +2989,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         ? null
         : await undrawnCacheKey(compiler, this.bundleVersion, this.lod, text);
     const cached = key === null ? null : await cachedUndrawnParts(this.assets, key);
+    if (this.disposed) throw new ImportCancelled();
     const parts =
       cached !== null && undrawnIds(undrawn, cached) !== null
         ? cached
@@ -2986,6 +2999,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       throw new Error(`${entry.name}'s parts left out of its bundle can't be drawn`);
     }
     if (key !== null && parts !== cached) keepUndrawnParts(this.assets, key, parts);
+    if (this.disposed) throw new ImportCancelled();
     const compiled = parts.compiled.filter((part) => ids.includes(part.partId));
     const set = await this.loader.loadPartSet(this.lod, ids, compiled);
     for (const { partId, source: from } of compiled) this.compiledSources.set(partId, from);

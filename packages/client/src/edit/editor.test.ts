@@ -11639,6 +11639,65 @@ it("keeps a kiosk's compiled custom parts under the compiler and the bundle that
   });
 }, 240_000);
 
+it("stops compiling a closed editor's custom parts while a newly opened editor still adds them", async () => {
+  const reached = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const assets: IAssetCache = {
+    get: async (key) => {
+      if (key.startsWith("undrawn-parts/")) {
+        reached.resolve();
+        await gate.promise;
+      }
+      return undefined;
+    },
+    put: () => Promise.resolve(),
+    clear: () => Promise.resolve(),
+  };
+  const imports: string[] = [];
+  const closed = await startEditor([], undefined, [], (bound) => {
+    const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(ASSET_CACHE).toConstantValue(assets);
+    const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+    const importText = importer.importText.bind(importer);
+    importer.importText = (...args: Parameters<InThreadModelImporter["importText"]>) => {
+      imports.push(args[0]);
+      return importText(...args);
+    };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+  });
+  const item = `generated:${SYNTHETIC_KIOSK}`;
+  const swaps: string[] = [];
+  closed.catalog.onSwap((_previous, next) => {
+    swaps.push(next.id);
+    return Promise.resolve();
+  });
+  const before = await loadCatalogItem(closed.catalog, item);
+  await reached.promise;
+  disposeStarted(closed.editor);
+  gate.resolve();
+  const after = await closed.catalog.merged(before);
+
+  const opened = await startEditor([], undefined, [], (bound) => {
+    const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    importsInThread(bound);
+  });
+  const complete = await opened.catalog.merged(await loadCatalogItem(opened.catalog, item));
+
+  expect({
+    imports,
+    swaps,
+    closedParts: after.parts.count,
+    openedParts: complete.parts.count,
+  }).toEqual({
+    imports: [],
+    swaps: [],
+    closedParts: 2,
+    openedParts: 3,
+  });
+}, 120_000);
+
 it("rests a kiosk on its custom chimney before the chimney merges, and the kiosk doesn't jump when it does", async () => {
   const k = await gatedKiosk({ record: restingOnChimney });
   const base = (): ReadonlyArray<number> =>

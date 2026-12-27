@@ -7046,6 +7046,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dispose(): void {
+    this.catalog.dispose();
     this.session.dispose();
     this.link.close?.();
   }
