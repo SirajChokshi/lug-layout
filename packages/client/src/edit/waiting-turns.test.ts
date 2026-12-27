@@ -142,3 +142,61 @@ it("lays two of my roads the same way when I turn and place both before the layo
   ]);
   expect(await lay(true)).toEqual(waited);
 }, 120_000);
+
+async function delayedTrackStroke() {
+  const s = await start();
+  const track = "track:ldraw:74746";
+  await chosen(s.editor, track);
+  s.aim(-960, 0);
+  await s.settled();
+  s.hold();
+  s.aim(-960, 0);
+  const press = s.editor.deferPointerGesture(0, 0);
+  if (press === null) s.editor.dragStart(0, 0);
+  s.aim(320, 0);
+  if (press === null) {
+    s.editor.dragMove(0, 0);
+    s.editor.dragEnd(0, 0, 0);
+  } else {
+    press.move(0, 0, true, false);
+    press.end(0, 0, 0, true, false);
+  }
+  expect(s.editor.dump().laidTrack).toHaveLength(0);
+  expect(s.editor.layoutWaiting()).toBe(true);
+  return { ...s, track };
+}
+
+it("keeps my track stroke and puts down the track tool when I put it down before the layout worker answers", async () => {
+  const s = await delayedTrackStroke();
+  expect(() => s.editor.putDownTrack()).not.toThrow();
+  s.release();
+  await s.settled();
+
+  expect({
+    track: s.editor.dump().laidTrack.map((piece) => piece.position[0]),
+    mode: s.editor.snapshot().mode,
+    active: s.editor.snapshot().activeItem,
+  }).toEqual({
+    track: ["-48", "-32", "-16", "0"],
+    mode: "select",
+    active: null,
+  });
+}, 60_000);
+
+it("holds the track tool I pick again after putting it down while my track stroke waits for the layout worker", async () => {
+  const s = await delayedTrackStroke();
+  s.editor.putDownTrack();
+  s.editor.chooseItem(s.track);
+  s.release();
+  await s.settled();
+
+  expect({
+    track: s.editor.dump().laidTrack.map((piece) => piece.position[0]),
+    mode: s.editor.snapshot().mode,
+    active: s.editor.snapshot().activeItem,
+  }).toEqual({
+    track: ["-48", "-32", "-16", "0"],
+    mode: "track",
+    active: s.track,
+  });
+}, 60_000);
