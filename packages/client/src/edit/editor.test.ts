@@ -33725,6 +33725,62 @@ it("runs my clicks when the turned copy that the first one waits for can't be ma
   }).toEqual({ waited: true, placedAtOnce: 1, placed: 2, refusedClicks: 1 });
 }, 120_000);
 
+const MY_OFF_CENTRE_AXLE = "1 0 0 0 4 1 0 0 0 1 0 0 0 1 3705.dat\n";
+const AXLE_COPY_FOR_THE_HOLE = "0,-32,64";
+const AXLE_COPY_FOR_THE_TABLE = "0,-32,0";
+
+it("puts my off-centre axle in my Technic post's hole when I click before its copy for the hole is ready and its copy for the table is ready first", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  await settledPlacer(editor, backend)(post, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+  const session = container.get(WORLD_SESSION);
+  const addFrameVariant = session.addFrameVariant.bind(session);
+  const copies = new Map<string, PromiseWithResolvers<void>>();
+  vi.spyOn(session, "addFrameVariant").mockImplementation(async (source, offset, ...rest) => {
+    const ready = Promise.withResolvers<void>();
+    copies.set(Array.from(offset).join(), ready);
+    const copy = await addFrameVariant(source, offset, ...rest);
+    await ready.promise;
+    return copy;
+  });
+  const axle = await importUserFile(editor, "my-axle.ldr", encoder.encode(MY_OFF_CENTRE_AXLE));
+  await chosen(editor, axle);
+  backend.aim(hole.maxX, (hole.minZ + hole.maxZ) / 2);
+  editor.pointerMove(0, 0);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(copies.size).toBe(2), { timeout: 30_000 });
+  backend.aim(hole.maxX, (hole.minZ + hole.maxZ) / 2);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  copies.get(AXLE_COPY_FOR_THE_TABLE)?.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(axle), { timeout: 30_000 });
+  const placedBeforeTheHolesCopy = editor.snapshot().placements;
+  copies.get(AXLE_COPY_FOR_THE_HOLE)?.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
+    timeout: 30_000,
+  });
+
+  expect({
+    waited,
+    placedBeforeTheHolesCopy,
+    placed: posesOf(editor)
+      .filter((pose) => !pose.startsWith(post))
+      .map((pose) => pose.replace(/^\S+ /u, "")),
+    refusedClicks: editor.refusedClicks,
+  }).toEqual({
+    waited: true,
+    placedBeforeTheHolesCopy: 1,
+    placed: ["-40,0 y2"],
+    refusedClicks: 0,
+  });
+}, 120_000);
+
 it("holds my arm at the turn I gave it with R after I clicked it onto my torso's angled shoulder and moved away, before its copy for the shoulder was ready", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
