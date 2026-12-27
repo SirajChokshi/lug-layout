@@ -755,6 +755,7 @@ function TableTypeRow({
   placed,
   armed,
   report,
+  readOnly,
 }: {
   readonly editor: IEditor;
   readonly plans: IPlanService;
@@ -762,6 +763,7 @@ function TableTypeRow({
   readonly placed: number | null;
   readonly armed: boolean;
   readonly report: ReportIssues;
+  readonly readOnly: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const form = useRef<HTMLDivElement>(null);
@@ -846,6 +848,11 @@ function TableTypeRow({
           {editing ? "Done" : "Edit…"}
         </button>
       </div>
+      {readOnly && !editing && (
+        <p className="plan-meta">
+          {type.widthMm} × {type.depthMm} mm · {type.heightMm} mm high
+        </p>
+      )}
       {editing && (
         <div ref={form} className="table-type-edit">
           <div className="plan-grid">
@@ -951,11 +958,13 @@ function TableLibrary({
   plans,
   planId,
   armedType,
+  readOnly,
 }: {
   readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly planId: string | null;
   readonly armedType: number | null;
+  readonly readOnly: boolean;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   const report: ReportIssues = (issues) =>
@@ -974,6 +983,7 @@ function TableLibrary({
           placed={counts ? (counts.get(type.id) ?? 0) : null}
           armed={armedType === type.id}
           report={report}
+          readOnly={readOnly}
         />
       ))}
       <NewTableType
@@ -2165,7 +2175,13 @@ function ActivePlan({
         )}
       </p>
       <PlanEdits readOnly={readOnly}>
-        <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
+        <TableLibrary
+          editor={editor}
+          plans={plans}
+          planId={plan.id}
+          armedType={armedType}
+          readOnly={readOnly}
+        />
         <TablesEditor
           editor={editor}
           drawing={drawing}
@@ -2333,7 +2349,13 @@ export function PlanPanel({
               label="Draw a table (B)"
               title={STAGE_NOTE}
             />
-            <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
+            <TableLibrary
+              editor={editor}
+              plans={plans}
+              planId={null}
+              armedType={armedType}
+              readOnly={readOnly}
+            />
           </PlanEdits>
         </>
       )}
