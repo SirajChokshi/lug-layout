@@ -3474,6 +3474,7 @@ export class LayoutTrackEngine {
     this.link.flush();
   }
 
+  private readonly unasked = new Set<number>();
   private scene = 0;
   private lastScene = 0;
   private lastRevision = 0;
@@ -3517,6 +3518,7 @@ export class LayoutTrackEngine {
 
   private sentClearanceAppend(id: number, outline: Float64Array): void {
     this.sendEdit();
+    if (this.unasked.has(id)) return;
     const outlines = this.clearances.get(id);
     if (!outlines) {
       this.forgetClearanceVersions();
@@ -3555,6 +3557,7 @@ export class LayoutTrackEngine {
 
   private sentClearanceTruncate(id: number, count: number, removed: number): void {
     this.sendEdit();
+    if (this.unasked.has(id)) return;
     const trail = this.clearanceTrail;
     const first = trail.length - removed;
     let restored = removed > 0 && first >= 0;
@@ -3581,10 +3584,16 @@ export class LayoutTrackEngine {
 
   currentRevision(): number {
     this.sync();
+    this.unasked.clear();
     return this.revision;
   }
 
   private begin(op: number): LayoutWords {
+    this.unasked.clear();
+    return this.beginNamed(op);
+  }
+
+  private beginNamed(op: number): LayoutWords {
     this.sync();
     const words = this.link.request();
     words.push(op);
@@ -3693,15 +3702,17 @@ export class LayoutTrackEngine {
     const id = this.nextId++;
     this.clearances.set(id, []);
     this.mutate(TRACK_ENGINE.clearanceNew).push(id);
-    this.sent();
+    this.unasked.add(id);
+    this.sendEdit();
     return id;
   }
 
   clearanceDrop(id: number): void {
     if (!this.clearances.delete(id)) return;
+    this.unasked.delete(id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
-    this.sent();
+    this.sendEdit();
   }
 
   clearanceTruncate(id: number, count: number): number {
@@ -4100,6 +4111,7 @@ export class LayoutTrackEngine {
       scratch.floatCount = floatCount;
     }
     this.sync();
+    this.unasked.clear();
     if (op === DRAG_FOLLOW || op === DRAG_STUDLESS) {
       const parked = this.reuseParked(call);
       if (parked !== 0) return parked;
@@ -4258,7 +4270,7 @@ export class LayoutTrackEngine {
   }
 
   private fetchBlockers(): void {
-    const out = this.begin(TRACK_ENGINE.dragBlockers);
+    const out = this.beginNamed(TRACK_ENGINE.dragBlockers);
     const known = this.blockerAnswered;
     const count = this.blockerCount;
     const from = this.blockerStarts[known] ?? 0;
@@ -4381,6 +4393,8 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
+    this.unasked.delete(clearance);
+    this.unasked.delete(joinedIn);
     if (this.blockerBatching) {
       return this.batchedBlocker(
         clearance,
@@ -4392,7 +4406,7 @@ export class LayoutTrackEngine {
         floatCount,
       );
     }
-    const out = this.begin(TRACK_ENGINE.dragBlocker);
+    const out = this.beginNamed(TRACK_ENGINE.dragBlocker);
     out.push(clearance);
     out.push(joinedIn);
     out.push(heading);
