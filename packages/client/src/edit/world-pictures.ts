@@ -152,12 +152,9 @@ export class WorldPictures implements IWorldPictures {
   carry(id: string, from: number, to: number): void {
     const known = this.keptFrom.get(id);
     if (known?.savedAt === from) this.keptFrom.set(id, { ...known, savedAt: to });
-    const pending = this.pending.get(id);
-    if (pending?.source.savedAt === from) {
-      pending.source = { ...pending.source, savedAt: to };
-      return;
-    }
+    if (this.carryPending(id, from, to)) return;
     this.queue = this.queue.then(async () => {
+      this.carryPending(id, from, to);
       const kept = storedPicture(await this.repository.picture(id).catch(() => null));
       if (kept?.savedAt === from) {
         const carried = { ...kept, savedAt: to };
@@ -165,6 +162,13 @@ export class WorldPictures implements IWorldPictures {
         this.keptFrom.set(id, carried);
       }
     });
+  }
+
+  private carryPending(id: string, from: number, to: number): boolean {
+    const pending = this.pending.get(id);
+    if (pending?.source.savedAt !== from) return false;
+    pending.source = { ...pending.source, savedAt: to };
+    return true;
   }
 
   forget(id: string): void {
