@@ -203,7 +203,6 @@ export {
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
-  studPointText,
   roomOriginCentredOn,
   tableName,
   tableNeeds,

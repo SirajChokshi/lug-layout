@@ -159,7 +159,7 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   const shedRow = await shown(editor, SHED_AT);
   await page.screenshot({ path: test.info().outputPath("own-model-off-the-table.png") });
   await editor.goTo(BEHIND_THE_VIEW);
-  await editor.showPlanIssue("trackOpenEnd", new RegExp(`#${RUN_STRAIGHTS}$`, "u"));
+  await editor.showPlanIssue("trackOpenEnd", new RegExp(`Open end of .*#${RUN_STRAIGHTS} `, "u"));
   const openEndRow = await shown(editor, LAST_PIECE_CENTRE);
   await page.screenshot({ path: test.info().outputPath("open-end.png") });
 
@@ -271,13 +271,15 @@ test("a world file in which a user's own shed stands on laid track lists it unde
     {
       rule: "unsupported",
       severity: "error",
-      message: expect.stringMatching(/^my-shed\.ldr at stud \d+, \d+ isn't held: /u),
+      message: expect.stringMatching(
+        /^my-shed\.ldr \(on Table 1, [\d.]+ studs? from the left and [\d.]+ studs? from the back\) isn't held: /u,
+      ),
     },
     {
       rule: "overlap",
       severity: "error",
       message: expect.stringMatching(
-        /^my-shed\.ldr at stud \d+, \d+ overlaps Train Track 9V Straight #\d\.$/u,
+        /^my-shed\.ldr \(on Table 1, [\d.]+ studs? from the left and [\d.]+ studs? from the back\) overlaps Train Track 9V Straight #\d\.$/u,
       ),
     },
   ]);
@@ -364,8 +366,8 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   expect(empty.filter((line) => line.rows > 0)).toEqual([]);
   expect({
     line: lines.find((line) => line.rule === "trackOpenEnd"),
-    plasticRunEnds: openEndRows.filter((row) => row.includes(`on ${PLASTIC_RUN}`)).length,
-    laidRunEnds: openEndRows.filter((row) => row.includes("on Train Track 9V Straight")).length,
+    plasticRunEnds: openEndRows.filter((row) => row.includes(`of ${PLASTIC_RUN}`)).length,
+    laidRunEnds: openEndRows.filter((row) => row.includes("of Train Track 9V Straight")).length,
     realElements: lines.filter((line) => line.rule.startsWith("realElements")),
   }).toEqual({
     line: { rule: "trackOpenEnd", tally: "4 errors", words: "Open track ends", rows: 4 },
@@ -411,8 +413,8 @@ test("a rule that holds both warnings and errors says which row is which in word
   const errors = openEnds.locator('li[data-severity="error"]');
   const rows = { warnings: await warnings.count(), errors: await errors.count() };
   const said = {
-    warnings: await warnings.getByRole("button", { name: /^Warning Dead-end siding at /u }).count(),
-    errors: await errors.getByRole("button", { name: /^Error Open end at /u }).count(),
+    warnings: await warnings.getByRole("button", { name: /^Warning Dead-end siding of /u }).count(),
+    errors: await errors.getByRole("button", { name: /^Error Open end of /u }).count(),
   };
 
   expect(rows.warnings * rows.errors).toBeGreaterThan(0);

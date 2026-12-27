@@ -243,7 +243,14 @@ function copyOf(
   z: number,
   given: string | null = null,
 ): PlacedCopy {
-  return { item, name: given, key: { chunkKey: 0, slot }, x, z };
+  return {
+    item,
+    name: given,
+    key: { chunkKey: 0, slot },
+    x,
+    z,
+    location: `on Table 1, ${x / STUD_LDU} studs from the left and ${z / STUD_LDU + 32} studs from the back`,
+  };
 }
 
 describe("palette search", () => {
@@ -358,9 +365,9 @@ describe("palette search", () => {
 
     expect(names.filter((found) => found.includes("3811"))).toEqual([
       "ldraw:3811@2",
-      "3811 Baseplate 32 x 32, Green at stud 0, -16",
+      "3811 Baseplate 32 x 32, Green (on Table 1, 0 studs from the left and 16 studs from the back)",
       "ldraw:3811@10",
-      "3811 Baseplate 32 x 32, Bright_Green at stud 32, 0",
+      "3811 Baseplate 32 x 32, Bright_Green (on Table 1, 32 studs from the left and 32 studs from the back)",
     ]);
     expect(names.filter((found) => found.includes("3867"))).toEqual([]);
   });
@@ -430,13 +437,13 @@ describe("palette search", () => {
     }).toEqual({
       picked: [
         "import:tree (part)",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green (on Table 1, 0 studs from the left and 32 studs from the back) (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green (on Table 1, 8 studs from the left and 32 studs from the back) (part)",
       ],
       inTheLibrary: [
         "part:3470 (part)",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green (on Table 1, 0 studs from the left and 32 studs from the back) (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green (on Table 1, 8 studs from the left and 32 studs from the back) (part)",
       ],
     });
   });
@@ -480,9 +487,9 @@ describe("palette search", () => {
       byTitle: found("3811 green").map(name),
       excluded: found("main -street").map(name),
     }).toEqual({
-      byName: "Main Street at stud 0, 0",
-      typing: ["Main Street at stud 0, 0"],
-      byTitle: ["Main Street at stud 0, 0"],
+      byName: "Main Street (on Table 1, 0 studs from the left and 32 studs from the back)",
+      typing: ["Main Street (on Table 1, 0 studs from the left and 32 studs from the back)"],
+      byTitle: ["Main Street (on Table 1, 0 studs from the left and 32 studs from the back)"],
       excluded: [],
     });
   });

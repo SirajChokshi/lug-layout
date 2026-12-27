@@ -339,8 +339,16 @@ const SHAPES_WAIT: Partial<PlacementHover> = {
   turnSettled: false,
 };
 const WAITING_LINE = "Waiting for part shapes to check Baseplate 32 x 32 against Market Street…";
-const QUEUED_LINE = "Queued at -16, 16";
-const QUEUED = { queuedPlacement: { item: "ldraw:3811@2", x: -320, z: 320, rot: 0 } };
+const QUEUED_LINE = "Queued on Table 1, 4 studs from the left edge and 16 studs from the back edge";
+const QUEUED = {
+  queuedPlacement: {
+    item: "ldraw:3811@2",
+    x: -320,
+    z: 320,
+    rot: 0,
+    location: "on Table 1, 4 studs from the left edge and 16 studs from the back edge",
+  },
+};
 
 function waitingAt(cellX: number, rot: number): Partial<PlacementHover> {
   return { ...SHAPES_WAIT, pose: { x: cellX * 20, z: 0, yPlates: 0, rot } };

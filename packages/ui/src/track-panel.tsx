@@ -13,6 +13,7 @@ import {
   studsText,
   noFitText,
   type IEditor,
+  type IPlanService,
   type IPaletteSearch,
   type LoopClosureView,
   type TrackBlock,
@@ -53,8 +54,8 @@ function angleText(gap: TrackGapView): string {
   return `${Math.abs(gap.headingErrorDegrees)}° out of line (${steps} curve ${steps === 1 ? "step" : "steps"})`;
 }
 
-function gapText(gap: TrackGapView): string {
-  const where = `at stud ${studs.format(gap.xStuds)}, ${studs.format(gap.zStuds)}`;
+function gapText(gap: TrackGapView, plans: IPlanService): string {
+  const where = plans.location(gap.a.xLdu, gap.a.zLdu);
   return `Two open ends ${offsetText(gap)}, ${angleText(gap)}, ${where}. They don't join exactly.`;
 }
 
@@ -227,7 +228,13 @@ function commitText(track: TrackView): string {
   }
 }
 
-export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
+export function TrackPanel({
+  snapshot,
+  plans,
+}: {
+  readonly snapshot: ShellSnapshot;
+  readonly plans: IPlanService;
+}) {
   const { track } = snapshot;
   if (!track || (snapshot.mode !== "track" && track.pieces === 0)) return null;
   const rows: Array<readonly [string, string]> = [
@@ -318,7 +325,7 @@ export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
               key={`${gap.a.xLdu},${gap.a.zLdu},${gap.b.xLdu},${gap.b.zLdu}`}
               className="mismatch"
             >
-              {gapText(gap)}
+              {gapText(gap, plans)}
             </li>
           ))}
         </ul>

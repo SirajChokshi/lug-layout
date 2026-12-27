@@ -1,7 +1,7 @@
 import type { Change, Outcome, Subject } from "@brr/schema/outcome";
 import { CHANGE, SUBJECT } from "./outcome-codes.ts";
 import { builderName } from "./builder-name.ts";
-import { reasonText } from "./reason-text.ts";
+import { reasonText, type LocationFormatter } from "./reason-text.ts";
 
 export interface OutcomeAction {
   readonly name: string;
@@ -156,9 +156,23 @@ export function actionLabel(action: OutcomeAction, outcome: Outcome): string {
   return joined(name, objectText(action, outcome.changes));
 }
 
-export function outcomeText(action: OutcomeAction, outcome: Outcome): OutcomeText {
-  const context = action.held === undefined ? {} : { held: builderName(action.held) };
-  const reasons = outcome.reasons.map((reason) => reasonText(reason, context));
+export function outcomeText(
+  action: OutcomeAction,
+  outcome: Outcome,
+  location?: LocationFormatter,
+): OutcomeText {
+  const context = {
+    ...(action.held === undefined ? {} : { held: builderName(action.held) }),
+    ...(location === undefined ? {} : { location }),
+  };
+  const reasons = outcome.reasons.map((reason) =>
+    reasonText(
+      reason,
+      location !== undefined && outcome.status === "refused"
+        ? { ...context, showPlace: true }
+        : context,
+    ),
+  );
   const detail = reasons.length === 0 ? null : reasons.join("; ");
   switch (outcome.status) {
     case "applied":

@@ -150,11 +150,11 @@ test("a user's own track container is judged by its exact track outlines: a run 
   expect(poses.map(({ x, z }) => `${x}, ${z}`).toSorted()).toEqual(
     ["0, 0", `0, ${-ROW_LDU}`, `${SEAM_LDU / 2}, ${ROW_LDU}`].toSorted(),
   );
-  const across = `trackSeam: Track carried by my-9V-run.ldr at stud ${SEAM_LDU / 2 / STUD_LDU}, ${ROW_LDU / STUD_LDU} stands across the seam ${ACROSS_THE_SEAM} ${toward("8 studs", "8")}`;
+  const across = `trackSeam: Track carried by my-9V-run.ldr (on Table 1, 55.6 studs from the left and 48 studs from the back) stands across the seam ${ACROSS_THE_SEAM} ${toward("8 studs", "8")}`;
   const oneStudOver = toward("1 stud", "15 studs");
   expect(outlineRows(oneStudEast)).toEqual([
-    `trackSeam: Track carried by my-9V-run.ldr at stud 1, 0 stands across the seam ${ACROSS_THE_SEAM} ${oneStudOver}`,
-    `trackSeam: Track carried by my-plastic-run.ldr at stud 1, ${-ROW_LDU / STUD_LDU} stands across the seam ${ACROSS_THE_SEAM} ${oneStudOver}`,
+    `trackSeam: Track carried by my-9V-run.ldr (on Table 1, 48.6 studs from the left and 28 studs from the back) stands across the seam ${ACROSS_THE_SEAM} ${oneStudOver}`,
+    `trackSeam: Track carried by my-plastic-run.ldr (on Table 1, 48.6 studs from the left and 8 studs from the back) stands across the seam ${ACROSS_THE_SEAM} ${oneStudOver}`,
   ]);
   expect(outlineRows(endsOnTheSeam)).toEqual([]);
   expect(outlineRows(spanning)).toEqual([across]);
@@ -198,10 +198,10 @@ test("a wall standing in the cell a user's run's end joiner reaches into keeps i
   expect((await editor.poses()).map(({ x, z }) => [x, z])).toEqual([[0, 0]]);
   expect(outlineRows(oneWallRows)).toEqual([]);
   expect(outlineRows(oneStudEast)).toEqual([
-    `trackSeam: Track carried by my-run-and-wall.ldr at stud 2, 0 stands across the seam ${ACROSS_THE_SEAM} ${toward("1 stud", "15 studs")}`,
+    `trackSeam: Track carried by my-run-and-wall.ldr (on Table 1, 48.6 studs from the left and 28 studs from the back) stands across the seam ${ACROSS_THE_SEAM} ${toward("1 stud", "15 studs")}`,
   ]);
   expect(outlineRows(twoWallRows)).toEqual([
-    `seam: my-run-and-walls.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "Table 1" or 33 studs toward "Table 2". ${ONE_TOP}`,
+    `seam: my-run-and-walls.ldr (on Table 1, 47 studs from the left and 28 studs from the back) stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "Table 1" or 33 studs toward "Table 2". ${ONE_TOP}`,
   ]);
 });
 
@@ -226,6 +226,6 @@ test("a user's Studio module whose baseplate ends exactly on the seam stands on 
 
   expect(outlineRows(onTheSeam)).toEqual([]);
   expect(outlineRows(straddling).filter((row) => row.startsWith("seam: "))).toEqual([
-    `seam: my-signal-box-module.io at stud ${SEAM_LDU / 2 / STUD_LDU}, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 8 studs toward "Table 1" or 24 toward "Table 2". ${ONE_TOP}`,
+    `seam: my-signal-box-module.io (on Table 1, 55.6 studs from the left and 16 studs from the back) stands across the seam ${ACROSS_THE_SEAM} Move it 8 studs toward "Table 1" or 24 toward "Table 2". ${ONE_TOP}`,
   ]);
 });

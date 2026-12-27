@@ -93,14 +93,28 @@ describe("track ends marked as continuing to the next module or as dead ends by 
       "dead-end",
     );
     expect(state(evaluated(marked, LAID))).toEqual({
-      issues: [["error", "Open end at stud 95, 20 on Train Track 9V Straight #3"]],
+      issues: [
+        [
+          "error",
+          "Open end of Train Track 9V Straight #3 on Table 1, 95 studs from the left and 20 studs from the back",
+        ],
+      ],
       count: 1,
       marked: { continues: 1, deadEnds: 1 },
     });
     expect(state(evaluated(plan(), LAID)).issues).toEqual([
-      ["error", "Open end at stud 64, 48 on Train Track 9V Straight #1"],
-      ["warning", "Dead-end siding at stud 32, 75.2 on Train Track 9V Straight #2"],
-      ["error", "Open end at stud 95, 20 on Train Track 9V Straight #3"],
+      [
+        "error",
+        "Open end of Train Track 9V Straight #1 on Table 1, 64 studs from the left and 48 studs from the back",
+      ],
+      [
+        "warning",
+        "Dead-end siding of Train Track 9V Straight #2 on Table 1, 32 studs from the left and 75.2 studs from the back",
+      ],
+      [
+        "error",
+        "Open end of Train Track 9V Straight #3 on Table 1, 95 studs from the left and 20 studs from the back",
+      ],
     ]);
   });
 
@@ -114,7 +128,12 @@ describe("track ends marked as continuing to the next module or as dead ends by 
     expect([before, { ...state(evaluation), version: evaluation.issueVersion(0) }]).toEqual([
       { issues: [], count: 0, marked: { continues: 1, deadEnds: 0 }, version: before.version },
       {
-        issues: [["error", "Open end at stud 65, 48 on Train Track 9V Straight #1"]],
+        issues: [
+          [
+            "error",
+            "Open end of Train Track 9V Straight #1 on Table 1, 65 studs from the left and 48 studs from the back",
+          ],
+        ],
         count: 1,
         marked: { continues: 0, deadEnds: 0 },
         version: before.version + 1,
@@ -149,4 +168,21 @@ describe("the end point a track issue row carries", () => {
     const evaluation = evaluated(plan(), LAID.slice(0, 2));
     expect(evaluation.issues(0).map((issue) => issue.end)).toEqual([MODULE_END, SIDING_END]);
   });
+});
+
+it("describes a track end outside every plan by the nearest table", () => {
+  const delta = new PlanDelta();
+  const rows = delta.writeTrackIssues();
+  const issue = rows.add(TRACK_OPEN_END, "", "");
+  rows.x[issue] = 300000;
+  rows.z[issue] = 400;
+  const owner = rows.addOwner(issue, LABEL_NUMBERED, "Train Track 9V Straight", 0);
+  rows.setOwnerBox(owner, Float64Array.of(299800, 0, 380, 300000, 10, 420), 0);
+  rows.ownerLabelA[owner] = 1;
+  const evaluation = new PlanEvaluation(ON_KERNEL);
+  evaluation.addRegion(plan());
+  evaluation.apply(delta);
+  expect(evaluation.sandboxIssues().map(({ message }) => message)).toEqual([
+    "Open end of Train Track 9V Straight #1 outside Table 1, 14875 studs past the right edge and 20 studs from the back",
+  ]);
 });

@@ -519,7 +519,7 @@ export function EditorHud({
       </section>
       {snapshot.modelImport?.report && <ImportPipelineRows report={snapshot.modelImport.report} />}
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
-      <TrackPanel snapshot={snapshot} />
+      <TrackPanel snapshot={snapshot} plans={plans} />
       <RoadJoins editor={editor} snapshot={snapshot} />
     </details>
   );
