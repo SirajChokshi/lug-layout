@@ -1773,6 +1773,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.liveRoot,
     () => this.ghost?.visible === true && this.ghostBodyShown,
   );
+  private studBatches: StudBatches | undefined;
   private aspect = 1;
   private viewHeightPx = 1;
   private ghost: Group | undefined;
@@ -2394,12 +2395,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     const drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
     if (webGl2Context(renderer.backend)) {
-      new StudBatches(
+      this.studBatches = new StudBatches(
         this.scene,
         this.perspective,
         (material) =>
           this.materials.batchedStuds(material) ?? this.shellMaterials.batchedStuds(material),
-      ).attach(drawingPipeline);
+        this.drawnParts,
+      );
+      this.studBatches.attach(drawingPipeline);
     }
     renderer.drawingPipeline = drawingPipeline;
     this.renderer = renderer;
@@ -4517,6 +4520,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private clearChunks(): void {
+    this.studBatches?.clear();
     for (const [key, record] of this.chunks) {
       this.releaseHolds(record);
       this.removeChunk(key);

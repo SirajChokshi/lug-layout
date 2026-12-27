@@ -9,6 +9,7 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import { ChunkGroup } from "./chunk-culling.ts";
+import { DrawnParts } from "./drawn-parts.ts";
 import { packEdgeId } from "./edge-ids.ts";
 import { StudBatches } from "./stud-batches.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
@@ -66,8 +67,11 @@ it("draws visible stud rows together and follows changes to their data and posit
   });
 
   const pipeline = new StandardDrawingPipeline();
-  new StudBatches(scene, camera, (source) =>
-    source === material ? combinedMaterial : undefined,
+  new StudBatches(
+    scene,
+    camera,
+    (source) => (source === material ? combinedMaterial : undefined),
+    new DrawnParts(camera, scene, () => false),
   ).attach(pipeline);
 
   const draw = (visible: ReadonlyArray<StudMesh>): StudMesh[] => {

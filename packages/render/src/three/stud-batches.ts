@@ -9,6 +9,7 @@ import {
   type StandardDrawingPipeline,
 } from "three/webgpu";
 import { ChunkGroup } from "./chunk-culling.ts";
+import { LIVE, LIVE_AND_CLEAR, type DrawnParts } from "./drawn-parts.ts";
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { STUD_EDGE_ID } from "./plastic-materials.ts";
 import { StudMesh, studGeometry } from "./stud-mesh.ts";
@@ -275,7 +276,13 @@ export class StudBatches {
     private readonly scene: Scene,
     private readonly camera: Camera,
     private readonly materialFor: (material: Material) => Material | undefined,
+    private readonly parts: DrawnParts,
   ) {}
+
+  clear(): void {
+    for (let i = 0; i < this.batches.length; i++) this.batches[i]?.dispose();
+    this.batches.length = 0;
+  }
 
   attach(pipeline: StandardDrawingPipeline): void {
     const original = pipeline.finishRenderList.bind(pipeline);
@@ -285,7 +292,9 @@ export class StudBatches {
         isRenderList(renderList) &&
         renderList.scene === this.scene &&
         renderList.camera === this.camera &&
-        this.scene.overrideMaterial === null
+        this.scene.overrideMaterial === null &&
+        this.parts.drawn !== LIVE &&
+        this.parts.drawn !== LIVE_AND_CLEAR
       ) {
         this.combine(renderList.opaque);
       }
