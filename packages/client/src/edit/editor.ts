@@ -28377,7 +28377,7 @@ export class Editor implements IEditor, IEditedWorld {
       world: this.world,
       refs: this.catalog.refs(),
       track: this.trackRecords(),
-      consists: [...this.consistRecords(), ...this.unresolvedConsists],
+      consists: this.storedConsists(),
       notes: this.annotations.records(),
       groups: this.groupTable,
       unresolved: this.unresolved,
@@ -28392,6 +28392,21 @@ export class Editor implements IEditor, IEditedWorld {
     const laid = this.trackWorld.records();
     if (this.unresolvedTrack.length === 0) return laid;
     return [...laid, ...laidOrder(this.unresolvedTrack, laid.length)];
+  }
+
+  private storedConsists(): ReadonlyArray<ConsistRecordV1> {
+    const records = [...this.consistRecords()];
+    if (this.unresolvedConsists.length === 0) return records;
+    const places = this.consists.consists().map(({ pose }) => this.storedTrainOrder.get(pose));
+    for (const record of this.unresolvedConsists) {
+      const place = this.storedTrainOrder.get(record) ?? Infinity;
+      const earlier = places.findLastIndex((other) => other !== undefined && other <= place);
+      const later = places.findIndex((other) => other !== undefined && other > place);
+      const at = Math.max(earlier + 1, Math.min(place, later < 0 ? records.length : later));
+      records.splice(at, 0, record);
+      places.splice(at, 0, place);
+    }
+    return records;
   }
 
   private consistRecords(): ReadonlyArray<ConsistRecordV1> {
