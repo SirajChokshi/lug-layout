@@ -1662,7 +1662,23 @@ export class PlanService implements IPlanService {
 
   addNextTable(planId: string, typeId?: number): string | null {
     const plan = this.regionOf(planId);
-    if (!plan) return null;
+    if (!plan || !this.nextTable(plan, typeId)) return null;
+    const number = lowestFreeTableNumber(plan.footprint.tables);
+    this.editRegion(
+      planId,
+      (region) => {
+        const next = this.nextTable(region, typeId);
+        return next ? withDrawnTable(region, next.rect, next.type, this.grow).region : region;
+      },
+      true,
+    );
+    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? tableIdOf(planId, number);
+  }
+
+  private nextTable(
+    plan: PlanRegion,
+    typeId: number | undefined,
+  ): { readonly rect: LduRect; readonly type: TableType | undefined } | null {
     const last = plan.footprint.tables.at(-1);
     const usual = last
       ? this.types.find((t) => t.id === last.typeId)
@@ -1670,10 +1686,7 @@ export class PlanService implements IPlanService {
     const type = typeId === undefined ? usual : this.types.find((t) => t.id === typeId);
     const sizeMm = type && { width: type.widthMm, depth: type.depthMm };
     const rect = nextTableRect(plan, sizeMm, type === usual);
-    if (!rect) return null;
-    const number = lowestFreeTableNumber(plan.footprint.tables);
-    this.editRegion(planId, (region) => withDrawnTable(region, rect, type, this.grow).region, true);
-    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? tableIdOf(planId, number);
+    return rect && { rect, type };
   }
 
   private regionOf(planId: string): PlanRegion | undefined {

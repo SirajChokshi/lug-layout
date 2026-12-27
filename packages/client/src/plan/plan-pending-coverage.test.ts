@@ -134,3 +134,43 @@ it("gives a plan's first table its id while the table waits for the layout worke
   expect(added).not.toBeNull();
   expect({ whileHeld, released: tableIds() }).toEqual({ whileHeld: [], released: [added] });
 });
+
+it("stands tables added one after another side by side, not on one spot, while the first still waits for the layout worker", async () => {
+  const { plans, worker, release } = await plansOnHeldWorker();
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 10_000,
+    roomDepthMm: 8000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  await release();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 4,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const tables = () => plans.plans()[0]?.footprint.tables;
+  worker.holding = true;
+  plans.addNextTable(planId, trestle.value);
+  plans.addNextTable(planId, trestle.value);
+  plans.addNextTable(planId);
+  const whileHeld = tables()?.length;
+  await release();
+
+  expect({
+    whileHeld,
+    released: tables()?.map(({ rect, typeId }) => ({ ...rect, typeId })),
+  }).toEqual({
+    whileHeld: 0,
+    released: [
+      { x: 0, z: 0, width: 1829, depth: 762, typeId: trestle.value },
+      { x: 1829, z: 0, width: 1829, depth: 762, typeId: trestle.value },
+      { x: 3658, z: 0, width: 1829, depth: 762, typeId: trestle.value },
+    ],
+  });
+});
