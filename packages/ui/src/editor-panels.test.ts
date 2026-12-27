@@ -121,7 +121,10 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
 }
 
 function disabledStates(names: ReadonlyArray<RegExp>): ReadonlyArray<boolean> {
-  return names.map((name) => screen.getByRole("button", { name }).hasAttribute("disabled"));
+  return names.map((name) => {
+    const button = screen.getByRole("button", { name });
+    return button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true";
+  });
 }
 
 it("disables the toolbar's editing buttons while a train runs, as the keys are", () => {
@@ -143,6 +146,46 @@ it("disables the toolbar's editing buttons while a train runs, as the keys are",
   rerender(toolbar("running"));
   expect(disabledStates(EDITING_BUTTONS)).toEqual(EDITING_BUTTONS.map(() => true));
   expect(disabledStates(PLAY_SAFE_BUTTONS)).toEqual(PLAY_SAFE_BUTTONS.map(() => false));
+});
+
+function pressEach(names: ReadonlyArray<RegExp>): ReadonlyArray<string> {
+  return names.map((name) => {
+    const button = screen.getByRole("button", { name });
+    fireEvent.click(button);
+    if (button.hasAttribute("disabled")) return "can't be focused";
+    return button.getAttribute("aria-disabled") === "true" ? "off" : "on";
+  });
+}
+
+it("turns Delete, Undo and Redo off once they have nothing to do but leaves them focusable, so the one just pressed keeps the keyboard's place and does nothing pressed again", () => {
+  const { editor, play } = services();
+  const busy = editableSnapshot(editor);
+  const actions = [
+    vi.spyOn(editor, "deleteSelection").mockReturnValue(),
+    vi.spyOn(editor, "undo").mockReturnValue(),
+    vi.spyOn(editor, "redo").mockReturnValue(),
+  ];
+  const toolbar = (snapshot: EditorSnapshot) =>
+    createElement(PlacementToolbar, {
+      editor,
+      snapshot,
+      play,
+      editing: true,
+      onEditorAction: () => {},
+      onShellCommand: () => {},
+    });
+  const { rerender } = render(toolbar(busy));
+  const names = [/^Delete/u, /^Undo/u, /^Redo/u];
+  const withWork = pressEach(names);
+  const history = { ...busy.history, undo: null, redo: null, undoDepth: 0, redoDepth: 0 };
+  rerender(toolbar({ ...busy, mode: "select", selection: null, history }));
+  const withNone = pressEach(names);
+
+  expect({ withWork, withNone, ran: actions.map(({ mock }) => mock.calls.length) }).toEqual({
+    withWork: ["on", "on", "on"],
+    withNone: ["off", "off", "off"],
+    ran: [1, 1, 1],
+  });
 });
 
 it("runs the client's draw-track command from the toolbar's draw button", () => {
