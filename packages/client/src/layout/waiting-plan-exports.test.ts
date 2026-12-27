@@ -133,6 +133,7 @@ async function plannedWorld() {
   };
   return {
     editor,
+    place,
     sheets,
     planId,
     wire,
@@ -218,6 +219,22 @@ it.each([
       ),
       status: "stopped",
     });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "saves a plan of stacked models once the layout worker answers the support check",
+  async () => {
+    const { editor, place, planId, wire, held, release, planFileOf } = await plannedWorld();
+    await place(0);
+    expect(Array.from(editor.dump().placements.yPlates).filter((y) => y > 0)).toHaveLength(1);
+    wire.holdMain = true;
+    const exporting = editor.exportPlan(planId);
+    const waiting = await held(exporting);
+    release();
+    expect(waiting).toBe(true);
+    expect((await planFileOf(exporting)).showsModel).toBe(true);
   },
   TIMEOUT_MS,
 );
