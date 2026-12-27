@@ -13681,7 +13681,8 @@ export class Editor implements IEditor, IEditedWorld {
   private queueContinuation(run: () => void): void {
     const input = this.failedInput;
     if (input && !this.actionInputs.has(run)) this.actionInputs.set(run, input);
-    const at = this.activeEdit !== null ? this.queuedEdits.indexOf(this.activeEdit) : -1;
+    const current = this.replayedEdit ?? this.activeEdit;
+    const at = current !== null ? this.queuedEdits.indexOf(current) : -1;
     if (at < 0) this.queuedEdits.push(run);
     else {
       let next = at + 1;
@@ -16549,7 +16550,20 @@ export class Editor implements IEditor, IEditedWorld {
     while (!this.clickQueued()) {
       const next = this.afterQueuedClick.shift();
       if (next === undefined) return;
+      const before = this.afterQueuedClick.length > 0 ? this.queuedEdits.slice() : null;
       next();
+      if (before === null || this.afterQueuedClick.length === 0 || this.clickQueued()) continue;
+      let last = -1;
+      for (let i = 0; i < this.queuedEdits.length; i++) {
+        const edit = this.queuedEdits[i];
+        if (edit !== undefined && !before.includes(edit) && !this.kitReads.has(edit)) last = i;
+      }
+      if (last >= 0) {
+        this.queuedEdits.splice(last + 1, 0, () => this.settleQueuedClick());
+        this.noteLayoutWaiting();
+        this.resumeQueuedEdits();
+        return;
+      }
     }
   }
 
@@ -17311,11 +17325,8 @@ export class Editor implements IEditor, IEditedWorld {
     const retry = (): void => this.replayClick(pick);
     const input = pick.input ?? this.saveActionInput();
     this.actionInputs.set(retry, input);
-    if (
-      this.editing > 0 &&
-      this.activeEdit !== null &&
-      this.queuedEdits.includes(this.activeEdit)
-    ) {
+    const current = this.replayedEdit ?? this.activeEdit;
+    if (this.editing > 0 && current !== null && this.queuedEdits.includes(current)) {
       this.queueContinuation(retry);
     } else {
       this.queuedEdits.push(retry);
