@@ -366,6 +366,23 @@ fn spread(scene: &Scene<'_>, state: &mut Certified, from: usize) -> Vec<usize> {
     group
 }
 
+struct Vote {
+    shift: Zeta16,
+    seated: bool,
+    spots: u32,
+    anchors: u32,
+    exact: bool,
+}
+
+impl Vote {
+    fn weight(&self) -> (bool, u32) {
+        (
+            self.seated,
+            if self.exact { self.anchors } else { self.spots },
+        )
+    }
+}
+
 fn settle(
     scene: &Scene<'_>,
     state: &mut Certified,
@@ -374,7 +391,7 @@ fn settle(
     group: &[usize],
     before: (Vec<bool>, Vec<bool>),
 ) {
-    let mut votes: Vec<(Zeta16, u32, bool)> = Vec::new();
+    let mut votes: Vec<Vote> = Vec::new();
     let mut heard: Vec<(Zeta16, Zeta16)> = Vec::new();
     for &i in group {
         let (Some((anchor, seated)), Some(placed)) = (anchors[i], state.placements[i]) else {
@@ -387,37 +404,45 @@ fn settle(
         let mut spot = anchor.position;
         spot[0] = 0;
         spot[QUARTER_AXIS] = 0;
-        if !seated && heard.contains(&(shift, spot)) {
-            continue;
-        }
+        let new_spot = u32::from(seated || !heard.contains(&(shift, spot)));
         heard.push((shift, spot));
-        match votes.iter_mut().find(|v| v.0 == shift) {
+        match votes.iter_mut().find(|vote| vote.shift == shift) {
             Some(vote) => {
-                vote.1 += 1;
-                vote.2 |= seated;
+                vote.seated |= seated;
+                vote.spots += new_spot;
+                vote.anchors += 1;
             }
-            None => votes.push((shift, 1, seated)),
+            None => votes.push(Vote {
+                shift,
+                seated,
+                spots: new_spot,
+                anchors: 1,
+                exact: false,
+            }),
         }
     }
-    let printed_at = |vote: &(Zeta16, u32, bool)| {
-        group.iter().all(|&i| {
+    let whole_run = state.over_limit == before.1;
+    for vote in &mut votes {
+        let printed = |&i: &usize| {
             state.placements[i]
-                .is_none_or(|placed| scene.printed_at(i, &add(&placed.position, &vote.0)))
-        })
-    };
-    let weight = |vote: &(Zeta16, u32, bool)| (vote.2, vote.1);
-    votes.sort_by_key(|vote| Reverse(weight(vote)));
-    let tied = votes.get(1).is_some_and(|v| weight(v) == weight(&votes[0]));
-    let settled = votes.first().is_some_and(|v| v.2 && printed_at(v));
+                .is_none_or(|placed| scene.printed_at(i, &add(&placed.position, &vote.shift)))
+        };
+        vote.exact = whole_run && group.iter().all(printed);
+    }
+    votes.sort_by_key(|vote| Reverse(vote.weight()));
+    let tied = votes
+        .get(1)
+        .is_some_and(|vote| vote.weight() == votes[0].weight());
+    let settled = votes.first().is_some_and(|vote| vote.seated && vote.exact);
     let rivals: Vec<Zeta16> = votes
         .iter()
         .skip(1)
-        .filter(|vote| vote.2 || (!settled && printed_at(vote)))
-        .map(|vote| subtract(&vote.0, &votes[0].0))
+        .filter(|vote| vote.seated || (!settled && vote.exact))
+        .map(|vote| subtract(&vote.shift, &votes[0].shift))
         .collect();
-    let winner = votes
-        .first()
-        .filter(|vote| vote.2 || (vote.1 >= AGREEING_OFF_LATTICE && !tied && rivals.is_empty()));
+    let winner = votes.first().filter(|vote| {
+        vote.seated || (vote.weight().1 >= AGREEING_OFF_LATTICE && !tied && rivals.is_empty())
+    });
     let Some(winner) = winner else {
         state.ambiguous = before.0;
         state.over_limit = before.1;
@@ -430,7 +455,7 @@ fn settle(
     for &i in group {
         let moved = match state.placements[i] {
             Some(placed) if !tied => Some(Pose16::new(
-                add(&placed.position, &winner.0),
+                add(&placed.position, &winner.shift),
                 placed.heading,
             )),
             _ => None,
@@ -884,6 +909,7 @@ mod tests {
     const STRAIGHT: usize = 0;
     const LEFT: usize = 1;
     const RIGHT: usize = 2;
+    const LEFT_LAID_BACKWARDS: usize = 3;
 
     fn curve(side: i64) -> CatalogPiece {
         let mut end = ZERO;
@@ -901,8 +927,14 @@ mod tests {
         )
     }
 
+    fn laid_backwards(piece: CatalogPiece) -> CatalogPiece {
+        let ends = piece.connectors.into_iter().rev().collect();
+        let PlaneStuds { x, z } = piece.offset;
+        CatalogPiece::new(ends, x * STUD, z * STUD, piece.half_steps)
+    }
+
     fn laid_from(heading: i64, pieces: &[usize], decimals: i32) -> (ModelTrackEnds, Vec<Pose16>) {
-        let catalog = [straight(), curve(1), curve(-1)];
+        let catalog = [straight(), curve(1), curve(-1), laid_backwards(curve(1))];
         let mut end = Pose16::new(ZERO, heading);
         let mut poses = Vec::new();
         let mut instances = Vec::new();
@@ -937,6 +969,13 @@ mod tests {
     fn a_run_on_the_studs_keeps_its_track_when_a_curve_also_fits_a_chance_place() {
         let (ends, poses) = laid_from(0, &[LEFT, LEFT, RIGHT, STRAIGHT, RIGHT], 4);
         assert_eq!(ends.uncertified, vec![]);
+        let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
+        assert_eq!(found, poses);
+    }
+
+    #[test]
+    fn a_double_bend_from_a_stud_is_placed_though_its_curves_share_their_origin() {
+        let (ends, poses) = laid_from(0, &[LEFT_LAID_BACKWARDS, LEFT, STRAIGHT], 6);
         let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
         assert_eq!(found, poses);
     }

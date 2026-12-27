@@ -19,6 +19,7 @@ const RADIUS: i64 = 40;
 const NEAR: f64 = 4.0;
 const NUDGE_LDU: f64 = 0.0008;
 const SLACK: f64 = 1e-3;
+const SEARCH_BOX: i64 = 64;
 
 fn plane(x: i64, z: i64) -> Zeta16 {
     [x, 0, 0, 0, z, 0, 0, 0]
@@ -292,6 +293,13 @@ fn scene(random: &mut Random, catalog: &[CatalogPiece]) -> Scene {
     scene
 }
 
+fn in_search_box(pose: &Pose16) -> bool {
+    let at = to_studs(&pose.position);
+    let whole = plane(-at.x.round() as i64, -at.z.round() as i64);
+    let offset = add(&pose.position, &whole);
+    offset.iter().all(|c| c.abs() <= SEARCH_BOX)
+}
+
 fn on_studs(pose: &Pose16) -> bool {
     let [_, a, b, c, _, d, e, f] = pose.position;
     pose.heading % 4 == 0 && [a, b, c, d, e, f] == [0; 6]
@@ -310,15 +318,18 @@ struct Counts {
     nudged: usize,
     crowded: usize,
     unseated: usize,
+    printed_in_full: usize,
+    lost_in_full: usize,
 }
 
 impl Counts {
     fn assert_every_branch(&self) {
-        println!("{self:?}");
         assert!(self.certified > 10_000 && self.by_neighbours > 10_000);
         assert!(self.loops > 200 && self.open > 8_000 && self.runs > 1_000);
         assert!(self.alone > 1_000 && self.near > 15 && self.askew > 500);
         assert!(self.crowded > 3_000 && self.unseated > 800 && self.nudged > 100);
+        assert!(self.printed_in_full > 500);
+        assert!(self.lost_in_full * 30 < self.printed_in_full);
     }
 }
 
@@ -367,6 +378,13 @@ fn check(
         });
         let known: Vec<_> = chain.iter().filter(|&&k| placed[k].is_some()).collect();
         let seated = chain.iter().any(|&k| on_studs(&scene.laid[k].pose));
+        let in_full = group.decimals.is_none_or(|places| places >= 6);
+        let boxed = |k: &&usize| in_search_box(&scene.laid[**k].pose);
+        let off_studs = group.ground == Ground::Studs && in_full && !seated && !crowded;
+        if off_studs && chain.iter().filter(boxed).count() >= 2 {
+            counts.printed_in_full += 1;
+            counts.lost_in_full += usize::from(known.is_empty());
+        }
         match group.ground {
             Ground::Askew(_) => {
                 counts.askew += 1;
