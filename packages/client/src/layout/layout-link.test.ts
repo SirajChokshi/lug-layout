@@ -1,5 +1,7 @@
 import {
+  HOVER_FOLLOW,
   LAID_TRACK_OWNER,
+  LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
   type KernelZetaPose,
@@ -38,6 +40,10 @@ const RESTART_TRIES = 100;
 const CHAINED_QUESTIONS = 700;
 const MORE_ROAD_VIEWS_THAN_KEPT = 12;
 const NO_TRACK_PIECES = { frames: [], maxStepLdu: 1, minLengthLdu: 1, basisX: [], basisZ: [] };
+const JOBS_IN_TURN = 20;
+const TURNS_EACH = 6;
+const SPOTS_HOVERED = 200;
+const HOVER_SWEEPS = 20;
 const NO_DRIVE = { until: () => undefined };
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
@@ -65,25 +71,27 @@ function asksIn(words: Float64Array, count: number) {
 
 function longAnswerWorker(
   [main, worker]: readonly [RpcPort, RpcPort] = loopbackPorts(),
-  asked: (questions: number) => void = () => undefined,
+  asked: (questions: number, asks: ReturnType<typeof asksIn>) => void = () => undefined,
+  answers = true,
+  answerWords = LONG_ANSWER_WORDS,
 ): RpcPort {
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
     worker,
     LAYOUT_RPC_PROTOCOL,
   );
-  const answer = new Float64Array(LONG_ANSWER_WORDS).fill(1);
+  const answer = new Float64Array(answerWords).fill(1);
   host.listen((request) => {
     if (request.kind === "start") {
       host.post({ kind: "ready", protocol: LAYOUT_PROTOCOL, plugins: [], kinds: {}, lattices: {} });
-    } else if (request.kind === "batch") {
+    } else if (request.kind === "batch" && answers) {
       const asks = asksIn(request.words, request.count);
-      asked(asks.length);
+      asked(asks.length, asks);
       for (const ask of asks) {
         host.post({
           kind: "answer",
           ...ask,
           answer,
-          answerCount: LONG_ANSWER_WORDS,
+          answerCount: answerWords,
           firstShape: 0,
           shapes: null,
           error: null,
@@ -201,6 +209,191 @@ it("asks each question once when every one needs all the answers before it, howe
   }
 
   expect({ known, asked }).toEqual({ known: CHAINED_QUESTIONS, asked: CHAINED_QUESTIONS });
+});
+
+it.each([
+  { what: "long", answerWords: LONG_ANSWER_WORDS, questionsPerJob: 100 },
+  { what: "short", answerWords: 1, questionsPerJob: 1000 },
+])(
+  "settles work that takes turns though its $what answers together need more room than it starts with, asking no question more than three times",
+  async ({ answerWords, questionsPerJob }) => {
+    const timesAsked = new Map<string, number>();
+    const container = new Container();
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "unused",
+        engine: await layoutEngine(),
+        startLayoutWorker: () =>
+          longAnswerWorker(
+            messageChannelPorts({ count: 0 }),
+            (_, asks) => {
+              for (const { args } of asks) {
+                const question = args.join();
+                timesAsked.set(question, (timesAsked.get(question) ?? 0) + 1);
+              }
+            },
+            true,
+            answerWords,
+          ),
+        layoutDrive: NO_DRIVE,
+      }),
+    );
+    await container.get(LAYOUT_MODULE).install();
+    const laid = container.get(LAID_TRACK);
+    const link = container.get(LAYOUT_LINK);
+    const missingIn = (job: number): number => {
+      let missing = 0;
+      for (let k = 0; k < questionsPerJob; k++) {
+        try {
+          laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, job * questionsPerJob + k);
+        } catch (error) {
+          if (!isLayoutPending(error)) throw error;
+          missing++;
+        }
+      }
+      return missing;
+    };
+    let missing = 0;
+    for (let turn = 0; turn < TURNS_EACH; turn++) {
+      missing = 0;
+      for (let job = 0; job < JOBS_IN_TURN; job++) {
+        missing += missingIn(job);
+        await link.idle();
+      }
+    }
+
+    expect(missing).toBe(0);
+    expect(timesAsked.size).toBe(JOBS_IN_TURN * questionsPerJob);
+    expect(Math.max(...timesAsked.values())).toBeLessThanOrEqual(3);
+  },
+);
+
+it("gives back the room its answers took when another world opens, and answers there", async () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => longAnswerWorker(messageChannelPorts({ count: 0 })),
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const laid = container.get(LAID_TRACK);
+  const link = container.get(LAYOUT_LINK);
+  const room = (): number => link["answers"].words.length;
+  const unanswered = (): number => {
+    let pending = 0;
+    for (let k = 0; k < CHAINED_QUESTIONS; k++) {
+      try {
+        laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        pending++;
+      }
+    }
+    return pending;
+  };
+  const atFirst = room();
+  unanswered();
+  await link.idle();
+  const left = [unanswered()];
+  const grown = room() > atFirst;
+  link.resetJournal();
+  const givenBack = room() === atFirst;
+  left.push(unanswered());
+  await link.idle();
+  left.push(unanswered());
+
+  expect({ grown, givenBack, left }).toEqual({
+    grown: true,
+    givenBack: true,
+    left: [0, CHAINED_QUESTIONS, 0],
+  });
+});
+
+async function linkHovering(
+  answersTo: (args: Float64Array) => ReadonlyArray<number>,
+  hovered: (flight: number) => void = () => undefined,
+) {
+  const [main, worker] = messageChannelPorts({ count: 0 });
+  const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+    worker,
+    LAYOUT_RPC_PROTOCOL,
+  );
+  const reply = (flight: number, words: ReadonlyArray<number>): void =>
+    host.post({
+      kind: "hovered",
+      generation: flight,
+      words: Float64Array.from(words),
+      count: words.length,
+      firstShape: 0,
+      shapes: null,
+      error: null,
+    });
+  host.listen((request) => {
+    if (request.kind === "start") {
+      host.post({ kind: "ready", protocol: LAYOUT_PROTOCOL, plugins: [], kinds: {}, lattices: {} });
+    } else if (request.kind === "batch") {
+      for (const ask of asksIn(request.words, request.count)) {
+        if (ask.op !== LAYOUT_ASK.hover) continue;
+        reply(ask.generation, answersTo(ask.args));
+        hovered(ask.generation);
+      }
+    }
+  });
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => main,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const pointAt = (spot: number): number => {
+    const words = link.request();
+    words.push(spot);
+    return words.count;
+  };
+  const hover = (spot: number): number => {
+    const words = pointAt(spot);
+    expect(() => link.hover({ model: -1, volumes: -1, baseTop: 0, flags: 0, turnWalk: 0 })).toThrow(
+      "hasn't answered yet",
+    );
+    link.flush();
+    return words;
+  };
+  return { container, link, reply, pointAt, hover };
+}
+
+it("takes no more room for answers that every hover over the same spots sends again", async () => {
+  const answer = Array.from({ length: LONG_ANSWER_WORDS }, () => 1);
+  const { link, hover } = await linkHovering((args) => [
+    1,
+    0,
+    HOVER_FOLLOW.none,
+    LAYOUT_ASK.accepts,
+    0,
+    3,
+    ...args.subarray(0, 3),
+    LONG_ANSWER_WORDS,
+    ...answer,
+  ]);
+  const room = link["answers"].words.length;
+  for (let sweep = 0; sweep < HOVER_SWEEPS; sweep++) {
+    for (let spot = 0; spot < SPOTS_HOVERED; spot++) {
+      hover(spot);
+      await link.idle();
+    }
+  }
+
+  expect(link["answers"].words.length).toBe(room);
 });
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
