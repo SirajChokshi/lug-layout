@@ -51208,12 +51208,14 @@ async function yardWorldToLeave(shared: IWorldLocks | null = null) {
           issues: [{ path: "manifest.json", message: "the stored world is damaged" }],
         };
       });
+      const unreadable = vi.spyOn(repository, "readReadablePart").mockResolvedValue(null);
       try {
         const opened = await editor.openWorld(away);
         await settled();
         return opened;
       } finally {
         damaged.mockRestore();
+        unreadable.mockRestore();
       }
     },
     reopen: async () => {
