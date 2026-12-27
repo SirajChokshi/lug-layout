@@ -20357,6 +20357,34 @@ it("does what each track key says once, whether the layout worker answers at onc
   ]);
 }, 120_000);
 
+it("shows an oval just laid as laid for as long as the pointer rests inside it, whether the layout worker answers at once or later, and holds the next one only off it", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    const answered = async () => {
+      await workerAnswers(started);
+      const { title, detail } = toolHints(editor.snapshot());
+      return { title, detail, ghost: backend.ghostInstances > 0 };
+    };
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    heldDetail(editor, backend, [0, 0]);
+    await answered();
+    editor.click(0, 0, 0);
+    const laid = await answered();
+    heldDetail(editor, backend, OPEN_GROUND);
+    return { laid, offIt: await answered() };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    laid: {
+      title: expect.stringMatching(/^Laid Oval · /u),
+      detail: "move off it to lay another",
+      ghost: false,
+    },
+    offIt: { title: expect.stringMatching(/^Holding Oval · /u), detail: null, ghost: true },
+  });
+}, 120_000);
+
 it("turns a pasted table and its track once for each press of R, though the layout worker answers later, and places them turned on the next click", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend, placeAt } = started;
