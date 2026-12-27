@@ -30381,6 +30381,53 @@ it.each(["paste", "move"] as const)(
   120_000,
 );
 
+it.each(["my own deck", "a baseplate"])(
+  "keeps a Ctrl- or Cmd-drag of %s to that one model when another model's stud check finishes, so my brick on it stays behind or stops the drop as it did before",
+  async (base) => {
+    const started = await pierEditorHoldingStuds(new IDBFactory());
+    const { editor, backend, studs } = started;
+    studs.release();
+    const deck = await importUserFile(
+      editor,
+      "my-deck.ldr",
+      usersBricks("my-deck.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3035.dat"]),
+    );
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    studs.holdAgain();
+    const place = placer(editor, backend);
+    await place(base === "a baseplate" ? BASEPLATE : deck, 0, OWN_BASEPLATE_Z);
+    await place(brick, 40, OWN_BASEPLATE_Z);
+    await place(await importWalledModule(editor), 0, 0);
+    const built = layoutState(editor).poses;
+    const bareEnd = -60;
+    selectAt(editor, backend, bareEnd, OWN_BASEPLATE_Z);
+
+    const drag = editor.selectDragStart(0, 0, true);
+    const whileChecking = await groupJudgedAt(started, PUT_DOWN_AT);
+    await studsChecked(editor, studs);
+    const checked = await groupJudgedAt(started, PUT_DOWN_AT);
+    editor.selectDragEnd(0, 0, 0);
+    const moved = layoutState(editor).poses.filter((pose) => !built.includes(pose));
+
+    expect({ drag, placed: built.length }).toEqual({ drag: "move", placed: 3 });
+    expect({
+      models: whileChecking?.models,
+      refused: whileChecking?.refusal?.includes("rests on it") ?? false,
+    }).toEqual({ models: 1, refused: base === "my own deck" });
+    expect(checked).toEqual(whileChecking);
+    expect(moved).toEqual(
+      base === "a baseplate"
+        ? [`${BASEPLATE} ${PUT_DOWN_AT[0] - bareEnd} ${OWN_BASEPLATE_Z} 0 0`]
+        : [],
+    );
+  },
+  120_000,
+);
+
 it("keeps a click queued while the held item's tables load through another import's studs landing, then places it", async () => {
   const gate = heldPartConnectivity(UNBUYABLE_PART_OF_SET);
   const { editor, backend, importer } = await checkingImport(gate, PLACEABLE_SET, [PLACEABLE_SET]);
