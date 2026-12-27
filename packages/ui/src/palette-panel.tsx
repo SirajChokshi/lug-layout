@@ -91,10 +91,9 @@ const PALETTE_FIELDS = [
   "thirdPartyRefusal",
   "loadingLibrary",
   "lastImport",
-  "opening",
 ] as const satisfies ReadonlyArray<keyof EditorSnapshot>;
 
-type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number]>;
+type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number] | "opening">;
 
 interface PaletteProps {
   readonly editor: IEditor;
@@ -115,7 +114,8 @@ interface PalettePanelProps {
 function samePaletteInputs(before: PalettePanelProps, after: PalettePanelProps): boolean {
   return (Object.keys(after) as Array<keyof PalettePanelProps>).every((key) =>
     key === "snapshot"
-      ? PALETTE_FIELDS.every((field) => before.snapshot[field] === after.snapshot[field])
+      ? (before.snapshot.opening === null) === (after.snapshot.opening === null) &&
+        PALETTE_FIELDS.every((field) => before.snapshot[field] === after.snapshot[field])
       : before[key] === after[key],
   );
 }
