@@ -16,6 +16,7 @@ import {
   rotateZeta16,
   subtractZeta16,
   zeta16ToStuds,
+  type PlaneStuds,
   type Pose16,
 } from "@brr/math";
 import type { TrackRefusal } from "./track-drag.ts";
@@ -137,6 +138,7 @@ function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap |
 }
 
 export interface TrackExtendView {
+  readonly at: PlaneStuds;
   readonly choices: ReadonlyArray<TrackChoiceView>;
   readonly index: number;
   readonly continuing: boolean;
@@ -465,9 +467,11 @@ export class TrackExtension {
 
   private buildView(): TrackExtendView | null {
     const focus = this.focus;
-    if (!focus) return null;
+    const end = focus ? this.site.endPoses()[focus.from] : undefined;
+    if (!focus || !end) return null;
     const turns = focus.options.choices.filter(isTurnChoice);
     return {
+      at: zeta16ToStuds(end.position),
       choices: focus.options.choices.map((choice) => this.choiceView(choice)),
       index: focus.index,
       continuing: this.anchorEnd !== null && this.anchorEnd === focus.from,

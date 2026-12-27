@@ -28,6 +28,7 @@ import {
   STUD_LDU,
   ZETA16_ORDER,
   zeta16ToStuds,
+  type PlaneStuds,
   type Pose16,
 } from "@brr/math";
 import {
@@ -73,7 +74,7 @@ import type { IRailYard } from "../trains/rail-yard.ts";
 import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import { trackPieceSize } from "./track-piece-size.ts";
+import { DEGREES_PER_SIXTEENTH, trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, PieceCount, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
@@ -155,6 +156,8 @@ export interface TrackPieceView {
   readonly misses: number;
   readonly connector: number;
   readonly connectors: number;
+  readonly degrees: number | null;
+  readonly attachesAt: PlaneStuds | null;
   readonly mirror: string | null;
   readonly blocked: TrackBlock | null;
   readonly offJointStuds: number | null;
@@ -2779,6 +2782,8 @@ export class TrackEditSession implements ITrackEditSession {
     const { source } = held;
     const mirror = this.mirroredSource(track, source);
     const count = Math.max(held.arrangement.ends.length, 1);
+    const end = held.snap?.end ?? null;
+    const joined = end === null ? undefined : track.endPoses()[end];
     const view: TrackPieceView = {
       item:
         source.kind === "piece"
@@ -2799,6 +2804,8 @@ export class TrackEditSession implements ITrackEditSession {
       misses: held.snap?.misses.length ?? 0,
       connector: held.snap?.connector ?? normalized(held.connector, count),
       connectors: count,
+      degrees: held.snap && held.snap.placement.heading * DEGREES_PER_SIXTEENTH,
+      attachesAt: joined ? zeta16ToStuds(joined.position) : null,
       mirror:
         mirror === null
           ? null
