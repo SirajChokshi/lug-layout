@@ -4621,6 +4621,20 @@ function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>)
   return [key, ...placements.toSorted()].join(";");
 }
 
+class MovingTrainHandles extends Set<ConsistHandle> {
+  trains: ReadonlyArray<RidingTrain> | null = null;
+
+  override has(handle: ConsistHandle): boolean {
+    const trains = this.trains;
+    if (trains !== null) {
+      for (let t = 0; t < trains.length; t++) {
+        if (trains[t]?.handle === handle) return true;
+      }
+    }
+    return false;
+  }
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -5419,6 +5433,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly posedModel = new PosedPlaceable();
   private readonly clash = clashOut();
   private readonly copiedTrainClash = clashOut();
+  private readonly checkedTrains = new Set<ConsistHandle>();
+  private readonly movingTrainHandles = new MovingTrainHandles();
   private readonly modelClash = clashOut();
   private partClash: PartClash | null = null;
   private solidsAwaited = false;
@@ -12563,7 +12579,11 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private clearedRailAim(aim: RailAim, label: string): RailAim {
+  private clearedRailAim(
+    aim: RailAim,
+    label: string,
+    replaced: ConsistHandle | null = null,
+  ): RailAim {
     if (aim.kind !== "seat" && aim.kind !== "couple") return aim;
     const track = this.trackWorld.drawing();
     const meetsTrack =
@@ -12579,22 +12599,52 @@ export class Editor implements IEditor, IEditedWorld {
       return { kind: "refused", reason, seat: aim.seat };
     }
     const model = this.modelMeetingSeat(aim.seat);
-    if (!model) return aim;
+    let blocker: string | null = model?.placeable.label ?? null;
+    if (this.clash.kind !== "clash") {
+      const except = this.checkedTrains;
+      except.clear();
+      if (replaced !== null) except.add(replaced);
+      if (aim.kind === "couple") except.add(aim.holder);
+      const train = this.railYard.remainderClash(
+        aim.seat,
+        this.partClashes(),
+        this.modelClash,
+        except,
+      );
+      except.clear();
+      if (train !== null && CLASH_RANK[this.modelClash.kind] > CLASH_RANK[this.clash.kind]) {
+        this.clash.kind = this.modelClash.kind;
+        this.clash.part = this.modelClash.part;
+        blocker = train;
+      }
+      if (CLASH_RANK[this.clash.kind] !== CLASH_RANK.clash) {
+        const joined = this.railYard.memberRemainderClash(
+          aim.seat,
+          this.partClashes(),
+          this.modelClash,
+        );
+        if (joined !== null && CLASH_RANK[this.modelClash.kind] > CLASH_RANK[this.clash.kind]) {
+          this.clash.kind = this.modelClash.kind;
+          this.clash.part = this.modelClash.part;
+          blocker = aim.kind === "couple" ? this.trainLabelOf(aim.holder.pose) : joined;
+        }
+      }
+    }
+    if (blocker === null) return aim;
     const { kind, part } = this.clash;
-    const modelLabel = model.placeable.label;
     const { seat } = aim;
     switch (kind) {
       case "clear":
         return aim;
       case "clash": {
-        const reason = `${label} would run into ${modelLabel}`;
+        const reason = `${label} would run into ${blocker}`;
         return { kind: "refused", reason, seat };
       }
       case "waiting":
         this.solidsAwaited = true;
-        return { kind: "waiting", reason: shapesWaitText(label, modelLabel), seat };
+        return { kind: "waiting", reason: shapesWaitText(label, blocker), seat };
       case "missing": {
-        const reason = `${label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`;
+        const reason = `${label} can't be checked against ${blocker}: ${this.partTitle(part)}'s shape didn't load.`;
         return { kind: "refused", reason, seat };
       }
       default: {
@@ -12618,7 +12668,21 @@ export class Editor implements IEditor, IEditedWorld {
     seat: RailSeat,
     exempt: ReadonlySet<PlacedModel> = NO_MODELS,
   ): PlacedModel | null {
-    const { bounds } = seat.solids;
+    this.clash.kind = "clear";
+    this.clash.part = NO_CLASH_PART;
+    const named = this.modelMeetingParts(seat.solids, exempt, null, false);
+    if (CLASH_RANK[this.clash.kind] === CLASH_RANK.clash || seat.remainderSolids.count === 0)
+      return named;
+    return this.modelMeetingParts(seat.remainderSolids, exempt, named, true);
+  }
+
+  private modelMeetingParts(
+    parts: RailSeat["solids"],
+    exempt: ReadonlySet<PlacedModel>,
+    previous: PlacedModel | null,
+    onGround: boolean,
+  ): PlacedModel | null {
+    const { bounds } = parts;
     const reach = this.catalog.partSolids().studReach();
     const area = this.trainReach;
     area.minX = (bounds[0] ?? 0) - reach;
@@ -12631,17 +12695,18 @@ export class Editor implements IEditor, IEditedWorld {
     const count = this.placed.over(area, models);
     const clash = this.clash;
     const found = this.modelClash;
-    clash.kind = "clear";
-    clash.part = NO_CLASH_PART;
-    let named: PlacedModel | null = null;
+    let named = previous;
     const solids = this.catalog.partSolids();
     for (let m = 0; m < count; m++) {
       const model = models[m];
       if (!model || exempt.has(model)) continue;
       const { x, z, yPlates, rot } = model.handle;
       this.posedModel.place(model.placeable, x, z, yPlates * PLATE_LDU, rot, solids);
-      const skip = this.trackWorld.carriedParts(model.placeable);
-      this.partClashes().first(seat.solids, NO_SKIP, this.posedModel, skip, found);
+      const carried = this.trackWorld.carriedParts(model.placeable);
+      const skip = onGround
+        ? this.railYard.remainderModelSkip(this.posedModel, carried, parts)
+        : carried;
+      this.partClashes().first(parts, NO_SKIP, this.posedModel, skip, found);
       if (CLASH_RANK[found.kind] <= CLASH_RANK[clash.kind]) continue;
       clash.kind = found.kind;
       clash.part = found.part;
@@ -19547,7 +19612,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (typeof seat === "string") return seat;
     const bare = this.bareJoint(seat, pose);
     if (bare !== null) return bare;
-    const aim = this.clearedRailAim({ kind: "seat", seat }, label);
+    const aim = this.clearedRailAim({ kind: "seat", seat }, label, replaced);
     return aim.kind === "refused" || aim.kind === "waiting" ? aim.reason : null;
   }
 
@@ -20384,6 +20449,7 @@ export class Editor implements IEditor, IEditedWorld {
     const aim = this.clearedRailAim(
       this.railYard.aimStanding(held.train, this.ray, held.reversed, this.levelHold()),
       label,
+      held.train,
     );
     this.gesture = { ...held, aim };
     const seat = railSeatOf(aim);
@@ -22058,33 +22124,36 @@ export class Editor implements IEditor, IEditedWorld {
     if (meetsTrack) {
       return this.seatRefusal(refId, seat, `${train.label} would run into raised track there.`);
     }
-    if (newTrain) {
-      const standing = this.railYard.standingClash(
-        seat.solids,
-        NO_SKIP,
-        this.partClashes(),
-        this.copiedTrainClash,
-      );
-      if (standing !== null) {
-        const { kind, part } = this.copiedTrainClash;
-        switch (kind) {
-          case "clear":
-            break;
-          case "clash":
-            return this.seatRefusal(refId, seat, `${train.label} would run into ${standing}.`);
-          case "waiting":
-            this.solidsAwaited = true;
-            return this.seatRefusal(refId, seat, shapesWaitText(train.label, standing));
-          case "missing":
-            return this.seatRefusal(
-              refId,
-              seat,
-              `${train.label} can't be checked against ${standing}: ${this.partTitle(part)}'s shape didn't load.`,
-            );
-          default: {
-            const unhandled: never = kind;
-            throw new Error(`unhandled ${String(unhandled)}`);
-          }
+    const except = this.movingTrainHandles;
+    except.trains = newTrain ? null : edit.trains;
+    const blocker = this.railYard.remainderClash(
+      seat,
+      this.partClashes(),
+      this.copiedTrainClash,
+      except,
+      newTrain,
+      newTrain ? NO_MODELS : edit.exempt,
+    );
+    except.trains = null;
+    if (blocker !== null) {
+      const { kind, part } = this.copiedTrainClash;
+      switch (kind) {
+        case "clear":
+          break;
+        case "clash":
+          return this.seatRefusal(refId, seat, `${train.label} would run into ${blocker}.`);
+        case "waiting":
+          this.solidsAwaited = true;
+          return this.seatRefusal(refId, seat, shapesWaitText(train.label, blocker));
+        case "missing":
+          return this.seatRefusal(
+            refId,
+            seat,
+            `${train.label} can't be checked against ${blocker}: ${this.partTitle(part)}'s shape didn't load.`,
+          );
+        default: {
+          const unhandled: never = kind;
+          throw new Error(`unhandled ${String(unhandled)}`);
         }
       }
     }

@@ -50,6 +50,7 @@ import {
   StandingRemainderBody,
   rigidBodies,
   standingGhost,
+  writeFlatFrame,
   type StandingConsist,
 } from "./consist-bodies.ts";
 import {
@@ -100,6 +101,7 @@ export interface RailSeat {
   readonly boxes: Float64Array;
   readonly tops: Float64Array;
   readonly solids: PosedParts;
+  readonly remainderSolids: PosedParts;
 }
 
 export type RailAim =
@@ -128,6 +130,7 @@ const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const RIGID_BODIES = 3;
 const RIGID_POSE_FLOATS = 3;
 const SOLID_ROTATION_COLUMNS = 3;
+const SOLID_ROW_Y = 4;
 const SOLID_ROW_Z = 8;
 const SOLID_TRANSLATION_X = 3;
 const SOLID_TRANSLATION_Y = 7;
@@ -246,6 +249,20 @@ export interface IRailYard {
     out: ClashOut,
     except?: ReadonlySet<ConsistHandle>,
   ): string | null;
+  remainderClash(
+    seat: RailSeat,
+    clash: PartClash,
+    out: ClashOut,
+    except: ReadonlySet<ConsistHandle>,
+    checkVehicles?: boolean,
+    movingModels?: ReadonlySet<PlacedModel>,
+  ): string | null;
+  memberRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null;
+  remainderModelSkip(
+    model: PosedParts,
+    skip: ReadonlySet<number>,
+    loose: PosedParts,
+  ): ReadonlySet<number>;
   movedSeat(seat: RailSeat, move: SeatMove): RailSeat;
   keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
@@ -276,6 +293,7 @@ interface Prepared {
   readonly boxes: Float64Array;
   readonly tops: Float64Array;
   readonly solids: VehicleSolids;
+  readonly remainderSolids: VehicleSolids;
   readonly remainders: ReadonlyArray<StandingRemainder>;
 }
 
@@ -391,6 +409,94 @@ function stretchesClash(a: Float64Array, b: Float64Array, rails: RailTrack): boo
     }
   }
   return false;
+}
+
+function setPartRange(
+  out: Writable<PosedParts>,
+  parts: PosedParts,
+  from: number,
+  to: number,
+): void {
+  const count = to - from;
+  const index =
+    out.partIndex instanceof Uint16Array && out.partIndex.length >= count
+      ? out.partIndex
+      : new Uint16Array(count);
+  emptyBounds(out.bounds);
+  for (let i = 0; i < count; i++) {
+    index[i] = parts.partIndex[from + i] ?? 0;
+    growBounds(out.bounds, parts.boxes, (from + i) * SOLID_BOX_FLOATS);
+  }
+  out.count = count;
+  out.partIndex = index;
+  out.matrices = parts.matrices.subarray(from * SOLID_MATRIX_FLOATS, to * SOLID_MATRIX_FLOATS);
+  out.boxes = parts.boxes.subarray(from * SOLID_BOX_FLOATS, to * SOLID_BOX_FLOATS);
+}
+
+function memberPartEnd(seat: RailSeat, from: number, member: number, remainder: boolean): number {
+  if (remainder) {
+    let end = 0;
+    for (let r = 0; r < seat.remainders.length; r++) {
+      const rest = seat.remainders[r];
+      if (!rest) continue;
+      if ((seat.vehicleMembers[rest.vehicle] ?? 0) > member) break;
+      end += rest.body.instances.length;
+    }
+    return end;
+  }
+  let end = from;
+  while (
+    end < seat.solids.count &&
+    (seat.vehicleMembers[seat.solidVehicles[end] ?? 0] ?? 0) <= member
+  ) {
+    end++;
+  }
+  return end;
+}
+
+class SupportSkip extends Set<number> {
+  private model: PosedParts | null = null;
+  private existing: ReadonlySet<number> = NO_SKIP;
+  private bottom = 0;
+
+  constructor(private readonly catalog: IPlaceableCatalog) {
+    super();
+  }
+
+  of(model: PosedParts, existing: ReadonlySet<number>, loose: PosedParts): ReadonlySet<number> {
+    this.model = model;
+    this.existing = existing;
+    this.bottom = loose.bounds[1] ?? 0;
+    return this;
+  }
+
+  override has(index: number): boolean {
+    if (this.existing.has(index)) return true;
+    const model = this.model;
+    if (model === null) return false;
+    const part = this.catalog.parts()[model.partIndex[index] ?? 0];
+    if (!part) return false;
+    const row = index * SOLID_MATRIX_FLOATS + SOLID_ROW_Y;
+    const m = model.matrices;
+    let top = m[row + 3] ?? 0;
+    for (let k = 0; k < 3; k++) {
+      const coefficient = m[row + k] ?? 0;
+      top += Math.max(
+        coefficient * (part.boundsMin[k] ?? 0),
+        coefficient * (part.boundsMax[k] ?? 0),
+      );
+    }
+    return top <= this.bottom;
+  }
+}
+
+function copyParts(parts: PosedParts): PosedParts {
+  return {
+    ...parts,
+    matrices: parts.matrices.slice(),
+    boxes: parts.boxes.slice(),
+    bounds: parts.bounds.slice(),
+  };
 }
 
 function errorText(error: unknown): string {
@@ -533,6 +639,37 @@ function vehicleSolids(
   return solids;
 }
 
+function remainderSolids(
+  remainders: ReadonlyArray<StandingRemainder>,
+  models: ReadonlyArray<PlayModel>,
+): VehicleSolids {
+  let count = 0;
+  for (const remainder of remainders) count += remainder.body.instances.length;
+  const solids: VehicleSolids = {
+    local: new Float64Array(count * SOLID_MATRIX_FLOATS),
+    parts: new Uint16Array(count),
+    vehicleAt: new Int32Array(count),
+    rigid: new Uint8Array(count),
+    lift: new Float64Array(count),
+  };
+  let e = 0;
+  for (const remainder of remainders) {
+    const partIndex = models[remainder.vehicle]?.model.partIndex;
+    const { instances, transforms } = remainder.body;
+    for (let k = 0; k < instances.length; k++, e++) {
+      solids.local.set(
+        transforms.subarray(k * SOLID_MATRIX_FLOATS, (k + 1) * SOLID_MATRIX_FLOATS),
+        e * SOLID_MATRIX_FLOATS,
+      );
+      solids.parts[e] = partIndex?.[instances[k] ?? 0] ?? 0;
+      solids.vehicleAt[e] = remainder.vehicle * VEHICLE_POSE_FLOATS;
+      solids.rigid[e] = BODY;
+      solids.lift[e] = -remainder.lowestY;
+    }
+  }
+  return solids;
+}
+
 @injectable()
 export class RailYard implements IRailYard {
   private track: RailTrack | null = null;
@@ -543,10 +680,8 @@ export class RailYard implements IRailYard {
   private readonly levelSpot = new Float64Array(RAIL_SPOT_FLOATS);
   private readonly levelLift = new Float64Array(1);
   private movedPoses = new Float64Array(0);
-  private movedMatrices = new Float64Array(0);
-  private movedBoxes = new Float64Array(0);
-  private readonly movedBounds = new Float64Array(SOLID_BOX_FLOATS);
   private movedSolids: Writable<PosedParts> | null = null;
+  private movedRemainderSolids: Writable<PosedParts> | null = null;
   private movedSeatOut: Writable<RailSeat> | null = null;
   private movedSeatOf: RailSeat | null = null;
   private readonly lengths = new Float64Array(1);
@@ -574,6 +709,7 @@ export class RailYard implements IRailYard {
     @inject(RUNNING_GEAR) private readonly runningGear: IRunningGear,
     @inject(LAYER_SERVICE) layers: Pick<ILayerService, "table" | "subscribe">,
   ) {
+    this.supportSkip = new SupportSkip(catalog);
     runningGear.subscribe(() => {
       this.restandAll();
       this.gearChanged?.();
@@ -1426,15 +1562,132 @@ export class RailYard implements IRailYard {
       const parked = this.parked[p];
       const seat = parked?.seat;
       if (!parked || !seat || except.has(parked.handle)) continue;
-      clash.first(seat.solids, NO_SKIP, parts, skip, this.trainClash);
-      const { kind } = this.trainClash;
-      if (CLASH_RANK[kind] <= CLASH_RANK[out.kind]) continue;
-      out.kind = kind;
-      out.part = this.trainClash.part;
-      label = trainLabel(parked.members);
-      if (kind === "clash") return label;
+      const vehicles = this.recordClash(clash, seat.solids, parts, skip, out);
+      const remainders = this.recordClash(
+        clash,
+        seat.remainderSolids,
+        parts,
+        this.supportSkip.of(parts, skip, seat.remainderSolids),
+        out,
+      );
+      if (vehicles || remainders) label = trainLabel(parked.members);
+      if (CLASH_RANK[out.kind] === CLASH_RANK.clash) return label;
     }
     return label;
+  }
+
+  remainderClash(
+    seat: RailSeat,
+    clash: PartClash,
+    out: ClashOut,
+    except: ReadonlySet<ConsistHandle>,
+    checkVehicles = false,
+    movingModels?: ReadonlySet<PlacedModel>,
+  ): string | null {
+    out.kind = "clear";
+    out.part = NO_CLASH_PART;
+    let label: string | null = null;
+    for (let p = 0; p < this.parked.length; p++) {
+      const parked = this.parked[p];
+      const standing = parked?.seat;
+      if (!parked || !standing || except.has(parked.handle)) continue;
+      if (parked.carriedBy !== null && movingModels?.has(parked.carriedBy)) continue;
+      let changed =
+        checkVehicles && this.recordClash(clash, seat.solids, standing.solids, NO_SKIP, out);
+      changed =
+        this.recordClash(clash, seat.remainderSolids, standing.solids, NO_SKIP, out) || changed;
+      changed =
+        this.recordClash(clash, seat.remainderSolids, standing.remainderSolids, NO_SKIP, out) ||
+        changed;
+      changed =
+        this.recordClash(clash, seat.solids, standing.remainderSolids, NO_SKIP, out) || changed;
+      if (changed) label = trainLabel(parked.members);
+      if (CLASH_RANK[out.kind] === CLASH_RANK.clash) return label;
+    }
+    return label;
+  }
+
+  private readonly memberViews: ReadonlyArray<Writable<PosedParts>> = Array.from(
+    { length: 4 },
+    () => ({
+      count: 0,
+      partIndex: new Uint16Array(0),
+      matrices: new Float64Array(0),
+      boxes: new Float64Array(0),
+      bounds: new Float64Array(SOLID_BOX_FLOATS),
+    }),
+  );
+
+  memberRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null {
+    out.kind = "clear";
+    out.part = NO_CLASH_PART;
+    const members = seat.vehicleMembers;
+    const last = members[members.length - 1] ?? 0;
+    if (seat.remainderSolids.count === 0 || last === 0) return null;
+    const views = this.memberViews;
+    const firstVehicles = views[0];
+    const secondVehicles = views[1];
+    const firstRemainders = views[2];
+    const secondRemainders = views[3];
+    if (!firstVehicles || !secondVehicles || !firstRemainders || !secondRemainders) return null;
+    let label: string | null = null;
+    for (let first = 0; first <= last; first++) {
+      const firstVehicleStart = first === 0 ? 0 : memberPartEnd(seat, 0, first - 1, false);
+      const firstVehicleEnd = memberPartEnd(seat, firstVehicleStart, first, false);
+      const firstRestStart = first === 0 ? 0 : memberPartEnd(seat, 0, first - 1, true);
+      const firstRestEnd = memberPartEnd(seat, firstRestStart, first, true);
+      let secondVehicleStart = firstVehicleEnd;
+      let secondRestStart = firstRestEnd;
+      for (let second = first + 1; second <= last; second++) {
+        const secondVehicleEnd = memberPartEnd(seat, secondVehicleStart, second, false);
+        const secondRestEnd = memberPartEnd(seat, secondRestStart, second, true);
+        if (firstRestEnd > firstRestStart || secondRestEnd > secondRestStart) {
+          setPartRange(firstVehicles, seat.solids, firstVehicleStart, firstVehicleEnd);
+          setPartRange(secondVehicles, seat.solids, secondVehicleStart, secondVehicleEnd);
+          setPartRange(firstRemainders, seat.remainderSolids, firstRestStart, firstRestEnd);
+          setPartRange(secondRemainders, seat.remainderSolids, secondRestStart, secondRestEnd);
+          let changed = this.recordClash(clash, firstRemainders, secondVehicles, NO_SKIP, out);
+          changed =
+            this.recordClash(clash, firstRemainders, secondRemainders, NO_SKIP, out) || changed;
+          changed =
+            this.recordClash(clash, secondRemainders, firstVehicles, NO_SKIP, out) || changed;
+          if (changed) {
+            const vehicle = members.indexOf(second);
+            label = seat.consist.vehicleModels[vehicle]?.label ?? label;
+          }
+          if (CLASH_RANK[out.kind] === CLASH_RANK.clash) return label;
+        }
+        secondVehicleStart = secondVehicleEnd;
+        secondRestStart = secondRestEnd;
+      }
+    }
+    return label;
+  }
+
+  private readonly supportSkip: SupportSkip;
+
+  remainderModelSkip(
+    model: PosedParts,
+    skip: ReadonlySet<number>,
+    loose: PosedParts,
+  ): ReadonlySet<number> {
+    return this.supportSkip.of(model, skip, loose);
+  }
+
+  private recordClash(
+    clash: PartClash,
+    a: PosedParts,
+    b: PosedParts,
+    skip: ReadonlySet<number>,
+    out: ClashOut,
+  ): boolean {
+    if (out.kind === "clash" || a.count === 0 || b.count === 0) return false;
+    clash.first(a, NO_SKIP, b, skip, this.trainClash);
+    const { kind, part } = this.trainClash;
+    if (CLASH_RANK[kind] <= CLASH_RANK[out.kind]) return false;
+    out.kind = kind;
+    out.part = part;
+    return true;
   }
 
   movedSeat(seat: RailSeat, move: SeatMove): RailSeat {
@@ -1457,17 +1710,43 @@ export class RailYard implements IRailYard {
       }
       raiseVehicle(poses, at, move.liftLdu);
     }
-    const { count, partIndex } = seat.solids;
-    if (this.movedMatrices.length < seat.solids.matrices.length) {
-      this.movedMatrices = new Float64Array(seat.solids.matrices.length);
+    const moved = this.moveParts(seat.solids, move, this.movedSolids);
+    this.movedSolids = moved;
+    let movedRemainders = seat.remainderSolids;
+    if (movedRemainders.count > 0) {
+      this.movedRemainderSolids = this.moveParts(movedRemainders, move, this.movedRemainderSolids);
+      movedRemainders = this.movedRemainderSolids;
     }
-    if (this.movedBoxes.length < count * SOLID_BOX_FLOATS) {
-      this.movedBoxes = new Float64Array(count * SOLID_BOX_FLOATS);
+    const out = (this.movedSeatOut ??= { ...seat });
+    if (this.movedSeatOf !== seat) {
+      Object.assign(out, seat);
+      this.movedSeatOf = seat;
     }
-    const matrices = this.movedMatrices;
-    matrices.set(seat.solids.matrices);
-    const boxes = this.movedBoxes;
-    const bounds = this.movedBounds;
+    out.poses = poses;
+    out.solids = moved;
+    out.remainderSolids = movedRemainders;
+    out.groundY = seat.groundY + move.liftLdu;
+    return out;
+  }
+
+  private moveParts(
+    parts: PosedParts,
+    move: SeatMove,
+    previous: Writable<PosedParts> | null,
+  ): Writable<PosedParts> {
+    const cos = Math.cos(move.turn);
+    const sin = Math.sin(move.turn);
+    const { count, partIndex } = parts;
+    const matrices =
+      previous !== null && previous.matrices.length >= parts.matrices.length
+        ? previous.matrices
+        : new Float64Array(parts.matrices.length);
+    const boxes =
+      previous !== null && previous.boxes.length >= count * SOLID_BOX_FLOATS
+        ? previous.boxes
+        : new Float64Array(count * SOLID_BOX_FLOATS);
+    matrices.set(parts.matrices);
+    const bounds = previous?.bounds ?? new Float64Array(SOLID_BOX_FLOATS);
     emptyBounds(bounds);
     const solids = this.catalog.partSolids();
     for (let e = 0; e < count; e++) {
@@ -1486,20 +1765,12 @@ export class RailYard implements IRailYard {
       posedBoxBounds(matrices, m, solids.box(partIndex[e] ?? 0), 0, boxes, e * SOLID_BOX_FLOATS);
       growBounds(bounds, boxes, e * SOLID_BOX_FLOATS);
     }
-    const moved = (this.movedSolids ??= { count, partIndex, matrices, boxes, bounds });
+    const moved = previous ?? { count, partIndex, matrices, boxes, bounds };
     moved.count = count;
     moved.partIndex = partIndex;
     moved.matrices = matrices;
     moved.boxes = boxes;
-    const out = (this.movedSeatOut ??= { ...seat });
-    if (this.movedSeatOf !== seat) {
-      Object.assign(out, seat);
-      this.movedSeatOf = seat;
-    }
-    out.poses = poses;
-    out.solids = moved;
-    out.groundY = seat.groundY + move.liftLdu;
-    return out;
+    return moved;
   }
 
   keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat {
@@ -1507,12 +1778,8 @@ export class RailYard implements IRailYard {
     return {
       ...from,
       poses: from.poses.slice(),
-      solids: {
-        ...from.solids,
-        matrices: from.solids.matrices.slice(),
-        boxes: from.solids.boxes.slice(),
-        bounds: from.solids.bounds.slice(),
-      },
+      solids: copyParts(from.solids),
+      remainderSolids: copyParts(from.remainderSolids),
     };
   }
 
@@ -1753,6 +2020,7 @@ export class RailYard implements IRailYard {
               boxes: joinedBoxes(boxes),
               tops: Float64Array.from(tops),
               solids: vehicleSolids(vehicles, vehicleModels, rails.railTopY),
+              remainderSolids: remainderSolids(remainders, vehicleModels),
               remainders,
             };
     } catch (error) {
@@ -1849,10 +2117,15 @@ export class RailYard implements IRailYard {
       boxes,
       tops,
       solids,
+      remainderSolids: this.seatSolids(prepared.remainderSolids, poses, groundY),
     };
   }
 
-  private seatSolids(vehicle: VehicleSolids, poses: Float64Array): PosedParts {
+  private seatSolids(
+    vehicle: VehicleSolids,
+    poses: Float64Array,
+    groundY: number | null = null,
+  ): PosedParts {
     const count = vehicle.parts.length;
     const matrices = new Float64Array(count * SOLID_MATRIX_FLOATS);
     const boxes = new Float64Array(count * SOLID_BOX_FLOATS);
@@ -1861,15 +2134,19 @@ export class RailYard implements IRailYard {
     const solids = this.catalog.partSolids();
     const frame = this.vehicleFrame;
     for (let e = 0; e < count; e++) {
-      writeRigidFrame(
-        poses,
-        vehicle.vehicleAt[e] ?? 0,
-        vehicle.rigid[e] ?? 0,
-        vehicle.lift,
-        e,
-        frame,
-        0,
-      );
+      if (groundY === null) {
+        writeRigidFrame(
+          poses,
+          vehicle.vehicleAt[e] ?? 0,
+          vehicle.rigid[e] ?? 0,
+          vehicle.lift,
+          e,
+          frame,
+          0,
+        );
+      } else {
+        writeFlatFrame(poses, vehicle.vehicleAt[e] ?? 0, groundY + (vehicle.lift[e] ?? 0), frame);
+      }
       const m = e * SOLID_MATRIX_FLOATS;
       const b = e * SOLID_BOX_FLOATS;
       composeAffine(frame, 0, vehicle.local, m, matrices, m);
