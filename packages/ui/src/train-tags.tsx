@@ -10,6 +10,7 @@ import {
   type PlayTrainView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { useAccessibilityDisplay } from "./accessibility-display.ts";
 import { passNavigationToCanvas } from "./canvas-navigation.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -91,6 +92,7 @@ function Tag({
   const name = shortName(train);
   const speed = speedText(train);
   const label = driven ? `Driving · ${name} · ${speed}` : `${name} · ${speed}`;
+  useAccessibilityDisplay();
   useLayoutEffect(() => {
     const text = textRef.current;
     const hit = hitRef.current;

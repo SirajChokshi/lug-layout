@@ -116,6 +116,7 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useReducedMotion } from "./use-reduced-motion.ts";
+import { AccessibilityDialog } from "./accessibility-dialog.tsx";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import {
   useEditorSnapshot,
@@ -849,7 +850,7 @@ function EditorShell({
             <Icon name="track" size={20} />
             <span className={narrow ? "visually-hidden" : undefined}>Brick Railroad</span>
           </h1>
-          <FileMenu editor={editor} play={playSnapshot} input={input} />
+          <FileMenu editor={editor} play={playSnapshot} input={input} narrow={narrow} />
           {!narrow && (
             <>
               <EditMenu editor={editor} play={playSnapshot} input={input} />
@@ -1123,6 +1124,7 @@ function EditorShell({
         />
       )}
       {overlay === "show-shortcuts" && <ShortcutSheet dev={devReadouts} onClose={closeOverlay} />}
+      {overlay === "show-accessibility" && <AccessibilityDialog onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <LiveSnapshot editor={editor}>
           {(live) => (

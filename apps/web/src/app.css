@@ -4272,10 +4272,15 @@ footer a {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .switch-lever-pulse {
+  :root:not([data-motion="standard"]) .switch-lever-pulse {
     animation: none;
     opacity: 1;
   }
+}
+
+:root[data-motion="reduced"] .switch-lever-pulse {
+  animation: none;
+  opacity: 1;
 }
 
 @keyframes switch-lever-pulse {

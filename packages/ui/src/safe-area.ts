@@ -1,5 +1,6 @@
 import { SCALE_BAR_MAX_PX, safeInsets, type IEditorCamera, type ScreenRect } from "@brr/client";
 import { useEffect } from "react";
+import { subscribeAccessibilityDisplay } from "./accessibility-display.ts";
 
 const FRAME_PANELS = [
   ".chrome",
@@ -33,6 +34,12 @@ export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): vo
   useEffect(() => {
     if (!root) return;
     const measure = (): void => {
+      const chrome = root.querySelector<HTMLElement>(":scope > .chrome");
+      if (chrome && document.documentElement.dataset["textSize"] === "large") {
+        root.style.setProperty("--chrome-top", `${chrome.offsetHeight}px`);
+      } else {
+        root.style.removeProperty("--chrome-top");
+      }
       placeAboveHotbar(root);
       const panels = [...root.querySelectorAll(framingPanels(root))].map((element) =>
         element.getBoundingClientRect(),
@@ -83,12 +90,14 @@ export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): vo
         ];
       }),
     );
+    const unsubscribe = subscribeAccessibilityDisplay(measure);
     measure();
     return () => {
       camera.setFitAllOverlays(null);
       observer.disconnect();
       changes.disconnect();
       window.removeEventListener("resize", measure);
+      unsubscribe();
     };
   }, [camera, root]);
 }

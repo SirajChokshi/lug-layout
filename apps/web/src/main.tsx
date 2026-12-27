@@ -35,7 +35,14 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
 } from "@brr/client";
-import { AboutPage, ArrivalsPage, CreditsPage, EditorApp, MovedPage } from "@brr/ui";
+import {
+  AboutPage,
+  ArrivalsPage,
+  CreditsPage,
+  EditorApp,
+  MovedPage,
+  startAccessibilityDisplay,
+} from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -47,6 +54,8 @@ import { readEditorParams } from "./editor-params.ts";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Missing #root element");
+
+startAccessibilityDisplay();
 
 const container = new Container();
 const bundleBaseUrl = new URL(import.meta.env.VITE_BUNDLE_BASE_URL ?? "bundle/", document.baseURI)

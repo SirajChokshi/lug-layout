@@ -130,6 +130,7 @@ export type FileCommandId = ImportCommandId | WorldCommandId;
 
 export type ShellCommandId =
   | "show-shortcuts"
+  | "show-accessibility"
   | "open-palette"
   | "show-layers"
   | "print-sheets"
@@ -1040,6 +1041,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "help keys hotkeys cheat sheet",
   },
   {
+    id: "show-accessibility",
+    title: "Accessibility",
+    group: "Help",
+    keys: [],
+    keywords:
+      "accessibility text size larger font contrast motion reduce animation vision display settings",
+  },
+  {
     id: "show-layers",
     title: "Layers",
     group: "View",
@@ -1152,6 +1161,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "play-mode":
       return "play";
     case "show-shortcuts":
+    case "show-accessibility":
     case "open-palette":
     case "show-layers":
     case "import-model":
@@ -1167,6 +1177,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
 
 const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
+  "show-accessibility",
   "open-palette",
   "show-layers",
   "import-model",
