@@ -2,6 +2,7 @@ import { ldrawColorText } from "@brr/catalog";
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
 import { sizeText } from "../edit/size-labels.ts";
+import { MODEL_KINDS } from "./library-shelves.ts";
 import {
   asNamed,
   continuesNumber,
@@ -227,10 +228,20 @@ function startScore(token: string, word: string): number {
   return continuesNumber(token, word) ? LONGER_NUMBER : PREFIX;
 }
 
-function wordScore(token: string, word: string, exact: number, fuzzy = true): number {
+type FuzzyMatch = boolean | ((prefix: string) => boolean);
+
+function wordScore(token: string, word: string, exact: number, fuzzy: FuzzyMatch = true): number {
   if (word === token) return exact;
   if (word.startsWith(token)) return startScore(token, word);
-  if (!fuzzy || HAS_DIGIT.test(token)) return 0;
+  if (HAS_DIGIT.test(token)) return 0;
+  if (typeof fuzzy === "function") {
+    if (token.length >= MIN_SUBSEQUENCE && word.endsWith(token)) {
+      const prefix = word.slice(0, -token.length);
+      if (prefix.length >= MIN_SUBSEQUENCE && fuzzy(prefix)) return SUBSTRING;
+    }
+    return 0;
+  }
+  if (!fuzzy) return 0;
   if (token.length >= MIN_SUBSTRING && word.includes(token)) return SUBSTRING;
   if (token.length >= MIN_SUBSEQUENCE && isSubsequence(token, word)) return SUBSEQUENCE;
   return 0;
@@ -248,61 +259,70 @@ function exactOrPrefixScore(token: string, words: ReadonlyArray<string>): number
 const PARENTHESIZED = /\([^)]*\)/gu;
 const FILE_EXTENSION = /\.(?:ldr|dat|mpd|io)$/iu;
 const NAME_QUALIFIER = /\s(?:with|without|for|of|on|in|from)\s.*$/iu;
+const GENERIC_ENDINGS = new Set(["set", "starter", "kit", "pack", "bundle"]);
 
 function headWord(entry: PaletteEntry): string | undefined {
   if (entry.category !== "sets") return undefined;
   const title = entry.items[0]?.title ?? entry.title;
   const name =
     title.replace(PARENTHESIZED, " ").replace(FILE_EXTENSION, "").split(NAME_QUALIFIER)[0] ?? "";
-  const last = searchWords(name).findLast((word) => /^\p{L}+$/u.test(word));
+  const last = searchWords(name).findLast(
+    (word) => /^\p{L}+$/u.test(word) && !GENERIC_ENDINGS.has(stem(word)),
+  );
   return last === undefined ? undefined : stem(last);
 }
 
-function namesAnotherShelf(
+function namesAnotherKind(
   indexed: IndexedEntry,
   token: string,
-  shelfNames: ReadonlySet<string>,
+  queryWords: ReadonlyArray<string>,
 ): boolean {
   const head = indexed.headWord;
-  return head !== undefined && head !== stem(token) && shelfNames.has(head);
+  return (
+    MODEL_KINDS.has(token) &&
+    head !== undefined &&
+    MODEL_KINDS.has(head) &&
+    head !== token &&
+    !queryWords.includes(head)
+  );
 }
 
-function namedAsShelf(
+function namedAsKind(
   indexed: IndexedEntry,
   token: string,
-  shelfNames: ReadonlySet<string>,
+  queryWords: ReadonlyArray<string>,
 ): boolean {
   return (
-    indexed.headWord !== undefined &&
-    indexed.headWord === stem(token) &&
-    shelfNames.has(stem(token))
+    MODEL_KINDS.has(token) &&
+    indexed.headWord === token &&
+    queryWords.every((word) => word === token || indexed.titleWords.includes(word))
   );
 }
 
 function shelfScore(
   indexed: IndexedEntry,
   token: string,
-  shelfNames: ReadonlySet<string>,
-  fuzzy: boolean,
+  queryWords: ReadonlyArray<string>,
+  fuzzy: FuzzyMatch,
 ): number {
-  if (namedAsShelf(indexed, token, shelfNames)) return SHELF_WORD + NAMED_ON_SHELF;
+  if (namedAsKind(indexed, token, queryWords)) return SHELF_WORD + NAMED_ON_SHELF;
   const shelf = bestScore(token, indexed.shelfWords, SHELF_WORD, fuzzy);
   if (shelf !== SHELF_WORD) return shelf;
-  if (namesAnotherShelf(indexed, token, shelfNames)) return EXACT_WORD;
+  if (namesAnotherKind(indexed, token, queryWords)) return EXACT_WORD;
   return indexed.titleWords.includes(token) ? shelf + NAMED_ON_SHELF : shelf;
 }
 
 function filedUnder(
   indexed: IndexedEntry,
   term: QueryTerm,
-  shelfNames: ReadonlySet<string>,
+  queryWords: ReadonlyArray<string>,
 ): boolean {
   switch (term.kind) {
     case "word":
       return (
-        namedAsShelf(indexed, term.word, shelfNames) ||
+        namedAsKind(indexed, term.word, queryWords) ||
         (indexed.shelfWords.includes(term.word) &&
-          !namesAnotherShelf(indexed, term.word, shelfNames))
+          !namesAnotherKind(indexed, term.word, queryWords))
       );
     case "phrase":
       return indexed.shelf.some(
@@ -338,7 +358,7 @@ function bestScore(
   token: string,
   words: ReadonlyArray<string>,
   exact: number,
-  fuzzy = true,
+  fuzzy: FuzzyMatch = true,
 ): number {
   let best = 0;
   for (const word of words) best = Math.max(best, wordScore(token, word, exact, fuzzy));
@@ -397,9 +417,9 @@ function termQuality(
   indexed: IndexedEntry,
   term: QueryTerm,
   matched: TokenMatch,
-  shelfNames: ReadonlySet<string>,
+  queryWords: ReadonlyArray<string>,
 ): MatchQuality {
-  if (filedUnder(indexed, term, shelfNames)) return "filed";
+  if (filedUnder(indexed, term, queryWords)) return "filed";
   const quality = scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX);
   return matched.colors !== null || namedByTitle(indexed, term, quality)
     ? asNamed(quality)
@@ -408,7 +428,6 @@ function termQuality(
 
 export class PaletteIndex {
   private readonly indexed: ReadonlyArray<IndexedEntry>;
-  private readonly shelfNames: ReadonlySet<string>;
   private readonly entryOfItem = new Map<string, IndexedEntry>();
   private readonly ranks: ReadonlyMap<number, number>;
   private readonly colorVocabulary: ReadonlyArray<string>;
@@ -481,9 +500,6 @@ export class PaletteIndex {
         shelfWords: withSpellingsAndStems(shelf),
       };
     });
-    this.shelfNames = new Set(
-      this.indexed.flatMap((indexed) => indexed.shelf.map((word) => stem(word))),
-    );
     this.colorVocabulary = [
       ...new Set(this.indexed.flatMap((indexed) => indexed.colorWords.flat())),
     ].filter((word) => !HAS_DIGIT.test(word));
@@ -500,7 +516,7 @@ export class PaletteIndex {
     return found;
   }
 
-  private colorScore(token: string, words: ReadonlyArray<string>, fuzzy: boolean): number {
+  private colorScore(token: string, words: ReadonlyArray<string>, fuzzy: FuzzyMatch): number {
     return this.isColorWordOrPrefix(token)
       ? exactOrPrefixScore(token, words)
       : bestScore(token, words, EXACT_WORD, fuzzy);
@@ -625,9 +641,10 @@ export class PaletteIndex {
   }
 
   private bestMatch(indexed: IndexedEntry, query: LibraryQuery): PaletteHit | null {
-    let best = this.match(indexed, query.terms, query.knownWords);
+    const queryWords = query.positiveWords;
+    let best = this.match(indexed, query.terms, query.knownWords, queryWords);
     for (const terms of query.compounds) {
-      const hit = this.match(indexed, terms, query.knownWords);
+      const hit = this.match(indexed, terms, query.knownWords, queryWords);
       if (hit && (!best || qualityRank(hit.quality) > qualityRank(best.quality))) best = hit;
     }
     return best;
@@ -637,6 +654,7 @@ export class PaletteIndex {
     indexed: IndexedEntry,
     terms: ReadonlyArray<QueryTerm>,
     knownWords: ReadonlySet<string> = new Set(),
+    queryWords: ReadonlyArray<string> = [],
   ): PaletteHit | null {
     const { entry } = indexed;
     let score = 0;
@@ -644,7 +662,7 @@ export class PaletteIndex {
     let kept = entry.items.map((_, i) => i);
     const colorTokens: string[] = [];
     for (const term of terms) {
-      const matched = this.matchTerm(indexed, term, knownWords);
+      const matched = this.matchTerm(indexed, term, knownWords, queryWords);
       if (term.negated) {
         if (matched && !matched.colors) return null;
         const colors = matched?.colors;
@@ -652,7 +670,7 @@ export class PaletteIndex {
       } else {
         if (!matched) return null;
         score += matched.score;
-        quality = weaker(quality, termQuality(indexed, term, matched, this.shelfNames));
+        quality = weaker(quality, termQuality(indexed, term, matched, queryWords));
         const colors = matched.colors;
         if (colors) {
           kept = kept.filter((i) => colors.has(i));
@@ -676,12 +694,16 @@ export class PaletteIndex {
     };
   }
 
+  private isCompoundPrefix = (prefix: string): boolean => this.vocabulary().has(prefix);
+
   private matchTerm(
     indexed: IndexedEntry,
     term: QueryTerm,
     knownWords: ReadonlySet<string>,
+    queryWords: ReadonlyArray<string> = [],
   ): TokenMatch | null {
-    const fuzzy = term.kind !== "word" || !knownWords.has(term.word);
+    const fuzzy: FuzzyMatch =
+      term.kind === "word" && knownWords.has(term.word) ? this.isCompoundPrefix : true;
     switch (term.kind) {
       case "number": {
         const score = term.negated
@@ -710,7 +732,7 @@ export class PaletteIndex {
               indexed,
               Math.max(
                 bestScore(term.word, indexed.numbers, EXACT_NUMBER, fuzzy),
-                shelfScore(indexed, term.word, this.shelfNames, fuzzy),
+                shelfScore(indexed, term.word, queryWords, fuzzy),
                 bestScore(term.word, indexed.words, EXACT_WORD, fuzzy) +
                   (indexed.leadWord === term.word ? LEAD_WORD_BONUS : 0),
                 kindWordScore(term.word, indexed.kindWords),

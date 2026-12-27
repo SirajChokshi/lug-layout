@@ -116,7 +116,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   }
 
   private understood(typed: LibraryQuery): LibraryQuery {
-    return namesCommand(typed.text) ? typed : understoodQuery(typed, wordSources(this.indexes()));
+    return understoodQuery(typed, wordSources(this.indexes()), !namesCommand(typed.text));
   }
 
   private closest(

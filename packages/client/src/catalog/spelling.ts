@@ -79,6 +79,10 @@ export class Vocabulary {
     return new Vocabulary(uses);
   }
 
+  has(word: string): boolean {
+    return this.uses.has(word);
+  }
+
   near(typed: string): ReadonlyArray<NearWord> {
     const known = this.nearby.get(typed);
     if (known !== undefined) return known;

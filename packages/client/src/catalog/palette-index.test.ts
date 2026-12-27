@@ -219,13 +219,17 @@ it("finds a word with letters left out but ranks exact words first", () => {
 it("leaves out words that only contain a known search word, and keeps approximate matches for a misspelt word", () => {
   const street = shelved("import:street", "My market street", null);
   const tree = shelved("import:tree", "My oak tree", null);
-  const filed = new PaletteIndex([...catalog, street, tree]);
+  const house = shelved("import:house", "My house", null);
+  const firehouse = shelved("import:firehouse", "My firehouse", null);
+  const fire = shelved("import:fire", "My fire truck", null);
+  const filed = new PaletteIndex([...catalog, street, tree, house, firehouse, fire]);
   const found = (query: string) =>
     filed
       .search(understoodQuery(LibraryQuery.parse(query), [filed]), "all")
       .map((hit) => hit.entry.key);
 
   expect(found("tree")).toEqual(["import:tree"]);
+  expect(found("house")).toEqual(["import:house", "import:firehouse"]);
   expect(found("crosroads")).toEqual(["ldraw:2358p02"]);
   expect(found("gren 3811")).toEqual(["ldraw:3811"]);
   expect(found("gren")).toContain("ldraw:4186");
@@ -324,7 +328,7 @@ it("finds a model by the shelf it is filed on and by its set's theme, and puts s
   expect(found("trains")).toEqual(found("train"));
   expect(found("modular")).toEqual(["omr:10264-1 filed", "import:0123 named"]);
   expect(found('"modular buildings"')).toEqual(["omr:10264-1 filed", "import:0123 named"]);
-  expect(found("station")).toEqual(["omr:2150-1 filed", "omr:7936-1 filed", "omr:4555-1 named"]);
+  expect(found("station")).toEqual(["omr:2150-1 filed", "omr:4555-1 filed", "omr:7936-1 filed"]);
   expect(found("city")).toEqual(["omr:7936-1 named"]);
   expect(found("your")).toEqual(["import:0123 filed", "import:4567 filed"]);
   expect(found("station -train")).toEqual([]);
@@ -347,6 +351,30 @@ it("ranks a model by what its own name calls it, whichever shelf it is filed on"
   expect(found("train")[0]).toBe("import:engine");
   expect(found("train")).toContain("import:wagon");
   expect(found("locomotive")).toEqual(["import:engine"]);
+});
+
+it("keeps models ahead when a search names their kind or a broader shelf", () => {
+  const trains = { id: "trains", label: "Trains" };
+  const stations = { id: "stations", label: "Stations" };
+  const city = { id: "theme:City", label: "City" };
+  const filed = new PaletteIndex([
+    shelved("import:cargo", "Cargo station", trains),
+    shelved("import:crossing", "10128-1 Train level crossing", stations),
+    shelved("import:station", "2150-1 Train station", stations),
+    shelved("import:freight", "Freight train set", trains),
+    shelved("import:chief", "Santa Fe Super Chief", trains),
+    shelved("import:police", "Police station", city),
+    shelved("import:other", "Other", { id: "other", label: "Other sets" }),
+  ]);
+  const found = (query: string) =>
+    filed.search(LibraryQuery.parse(query), "all").map((hit) => hit.entry.key);
+
+  expect(found("train station")).toEqual(["import:station", "import:cargo", "import:crossing"]);
+  expect(found("train").slice(0, 2)).toEqual(["import:freight", "import:chief"]);
+  expect(filed.search(LibraryQuery.parse("city"), "all")[0]).toMatchObject({
+    entry: { key: "import:police" },
+    quality: "filed",
+  });
 });
 
 it("finds a baseplate typed as two words as exactly as the one word", () => {

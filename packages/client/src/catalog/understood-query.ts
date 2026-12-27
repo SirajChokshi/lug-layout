@@ -105,8 +105,9 @@ export function respelling(
 export function understoodQuery(
   query: LibraryQuery,
   sources: ReadonlyArray<WordSource>,
+  correct = true,
 ): LibraryQuery {
-  const understood = correctedQuery(query, sources);
+  const understood = correct ? correctedQuery(query, sources) : query;
   const words = [
     ...new Set(
       [understood.terms, ...understood.compounds].flatMap((terms) =>
