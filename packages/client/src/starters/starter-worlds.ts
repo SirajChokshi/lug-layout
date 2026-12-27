@@ -52,11 +52,14 @@ export interface IStarterWorlds {
   show(): void;
   dismiss(): void;
   prepare(id: string): void;
+  cancelPrepare(): void;
   open(id: string): Promise<boolean>;
   discardUnsavedAndOpen(): Promise<boolean>;
 }
 
 type Offer = "none" | "emptyWorld" | "asked";
+
+const DWELL_MS = 120;
 
 const UNREAD: WelcomeView = {
   open: false,
@@ -90,6 +93,8 @@ export class StarterWorlds implements IStarterWorlds {
   private seenWorld = false;
   private worldId: string | null = null;
   private download: Promise<unknown> | null = null;
+  private pointed: string | null = null;
+  private dwell: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     @inject(EDITOR)
@@ -126,22 +131,30 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   dismiss(): void {
+    this.cancelPrepare();
     this.offer = "none";
     this.publish({ ...this.cancelDownload(), error: null, blockedByUnsaved: null });
   }
 
   prepare(id: string): void {
     this.editor.warmModelImports("packed");
-    if (this.prepared.has(id)) return;
-    this.prepared.add(id);
-    this.filesOf(id)
-      .then((files) => this.session.prepareWorldFiles(files))
-      .catch(() => this.prepared.delete(id));
+    this.cancelPrepare();
+    if (this.state.opening !== null || this.prepared.has(id)) return;
+    this.pointed = id;
+    this.dwell = setTimeout(() => {
+      this.prefetch(id).catch(() => undefined);
+    }, DWELL_MS);
+  }
+
+  cancelPrepare(): void {
+    clearTimeout(this.dwell);
+    this.pointed = null;
   }
 
   async open(id: string): Promise<boolean> {
     const starter = this.state.starters.find((s) => s.id === id);
     if (this.state.opening !== null || starter === undefined) return false;
+    this.cancelPrepare();
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
     this.editor.warmModelImports("packed");
     let outcome: FileActionOutcome = "failed";
@@ -178,6 +191,13 @@ export class StarterWorlds implements IStarterWorlds {
       return false;
     }
     return this.open(blocked.starter);
+  }
+
+  private async prefetch(id: string): Promise<void> {
+    const files = await this.filesOf(id);
+    if (this.pointed !== id || this.prepared.has(id)) return;
+    this.prepared.add(id);
+    await this.session.prepareWorldFiles(files);
   }
 
   private cancelDownload(): Pick<WelcomeView, "opening"> {

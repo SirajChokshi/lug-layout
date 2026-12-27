@@ -88,6 +88,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
+import type { IStarterWorlds } from "./starter-worlds.ts";
 import {
   declareStarterImports,
   declareStarterOutsideParts,
@@ -126,6 +127,8 @@ const DRAG_STEPS = 8;
 const SYNTHETIC_BRICK = "brick-2x4";
 const LOOP = "loop-and-brick";
 const TRAIN_LOOP = "train-loop";
+const STATION_STREET = "station-street";
+const REST_MS = 200;
 const FRAME_MS = 16;
 const FIT_ALL_SETTLE_MS = 10_000;
 const TRAIN_LOOP_FAR_STRAIGHT = { x: 0, z: -800 };
@@ -738,37 +741,68 @@ it("asks for the model compiler when a starter is picked, before the starter's f
   expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: [["packed"]] });
 }, 120_000);
 
-it("downloads a starter's model records and the official sets' names once while its card is pointed at, without opening it", async () => {
+async function pointedAtStarters() {
   const files = await shippedStarterFiles();
   const { container, editor, starters } = await startEditor(files);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   const importer = container.get(MODEL_IMPORTER);
-  const warmCompiler = vi.spyOn(importer, "warmCompiler");
   const prefetchRecords = vi.spyOn(importer, "prefetchRecords");
-  const loadOmrSets = vi.spyOn(container.get(PART_BUNDLE_LOADER), "loadOmrSets");
+  const prepareWorldFiles = vi.spyOn(container.get(WORLD_SESSION), "prepareWorldFiles");
   const read = vi.spyOn(container.get(STARTER_FILES), "read");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  return {
+    container,
+    editor,
+    starters,
+    importer,
+    prepareWorldFiles,
+    read,
+    holdFirstRead: () => {
+      const arrives = Promise.withResolvers<Uint8Array>();
+      read.mockReturnValueOnce(arrives.promise);
+      return () => {
+        const held = files.get(read.mock.calls[0]?.[0] ?? "");
+        if (held === undefined) throw new Error("no starter file was asked for");
+        arrives.resolve(held);
+      };
+    },
+    carried: (starter: string) =>
+      starterContents(files, starter)
+        .imports.map(({ name }) => name)
+        .toSorted(),
+    downloaded: () =>
+      prefetchRecords.mock.calls.map(([models]) => models.map(({ name }) => name).toSorted()),
+  };
+}
+
+it("downloads a starter's model records and the official sets' names once while its card is pointed at, without opening it", async () => {
+  const { container, editor, starters, importer, read, carried, downloaded } =
+    await pointedAtStarters();
+  const warmCompiler = vi.spyOn(importer, "warmCompiler");
+  const loadOmrSets = vi.spyOn(container.get(PART_BUNDLE_LOADER), "loadOmrSets");
   const world = editor.snapshot().world?.id;
 
   starters.prepare(TRAIN_LOOP);
-  await vi.waitFor(() => expect(prefetchRecords).toHaveBeenCalled());
+  await vi.waitFor(() => expect(downloaded()).toHaveLength(1));
   const readOnce = read.mock.calls.length;
+  starters.cancelPrepare();
   starters.prepare(TRAIN_LOOP);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await vi.advanceTimersByTimeAsync(REST_MS);
 
-  const carried = starterContents(files, TRAIN_LOOP).imports.map(({ name }) => name);
-  expect(carried.length).toBeGreaterThan(0);
+  expect(carried(TRAIN_LOOP).length).toBeGreaterThan(0);
   expect({
     compiler: warmCompiler.mock.calls,
-    records: prefetchRecords.mock.calls.map(([models]) =>
-      models.map(({ name }) => name).toSorted(),
-    ),
+    records: downloaded(),
     sets: loadOmrSets.mock.calls,
     readAgain: read.mock.calls.length - readOnce,
     opening: starters.view().opening,
     world: editor.snapshot().world?.id,
   }).toEqual({
     compiler: [["packed"]],
-    records: [carried.toSorted()],
+    records: [carried(TRAIN_LOOP)],
     sets: [["standard"]],
     readAgain: 0,
     opening: null,
@@ -776,22 +810,84 @@ it("downloads a starter's model records and the official sets' names once while 
   });
 }, 120_000);
 
+it("downloads nothing of a starter whose card the pointer only passes over", async () => {
+  const { starters, read, carried, downloaded } = await pointedAtStarters();
+
+  starters.prepare(STATION_STREET);
+  starters.cancelPrepare();
+  await vi.advanceTimersByTimeAsync(REST_MS);
+  const afterLeaving = read.mock.calls.length;
+  starters.prepare(STATION_STREET);
+  starters.prepare(TRAIN_LOOP);
+  await vi.waitFor(() => expect(downloaded()).toHaveLength(1));
+
+  expect(afterLeaving).toBe(0);
+  expect(read.mock.calls.filter(([path]) => path.startsWith(STATION_STREET))).toEqual([]);
+  expect(downloaded()).toEqual([carried(TRAIN_LOOP)]);
+}, 120_000);
+
+it.each([
+  ["the pointer moves on", (starters: IStarterWorlds) => starters.cancelPrepare()],
+  ["the card is closed", (starters: IStarterWorlds) => starters.dismiss()],
+])("doesn't download a starter's model records when %s before its files arrive", async (_, leave) => {
+  const { starters, prepareWorldFiles, holdFirstRead } = await pointedAtStarters();
+  const arrive = holdFirstRead();
+
+  starters.prepare(STATION_STREET);
+  await vi.advanceTimersByTimeAsync(REST_MS);
+  leave(starters);
+  arrive();
+  await vi.advanceTimersByTimeAsync(REST_MS);
+
+  expect(prepareWorldFiles).not.toHaveBeenCalled();
+}, 120_000);
+
+it("doesn't download a starter's model records when another starter is opened before its files arrive", async () => {
+  await declareStarterOutsideParts(TRAIN_LOOP);
+  const { starters, prepareWorldFiles, holdFirstRead, carried, downloaded } =
+    await pointedAtStarters();
+  const arrive = holdFirstRead();
+
+  starters.prepare(STATION_STREET);
+  await vi.advanceTimersByTimeAsync(REST_MS);
+  const opening = starters.open(TRAIN_LOOP);
+  arrive();
+  vi.useRealTimers();
+
+  expect(await opening).toBe(true);
+  expect(prepareWorldFiles).not.toHaveBeenCalled();
+  expect(downloaded()).toEqual([carried(TRAIN_LOOP)]);
+}, 120_000);
+
+it("downloads nothing of a starter that is pointed at while another one opens", async () => {
+  await declareStarterOutsideParts(TRAIN_LOOP);
+  const { starters, read, holdFirstRead, carried, downloaded } = await pointedAtStarters();
+  const arrive = holdFirstRead();
+
+  const opening = starters.open(TRAIN_LOOP);
+  starters.prepare(STATION_STREET);
+  await vi.advanceTimersByTimeAsync(REST_MS);
+  arrive();
+  vi.useRealTimers();
+
+  expect(await opening).toBe(true);
+  expect(read.mock.calls.filter(([path]) => path.startsWith(STATION_STREET))).toEqual([]);
+  expect(downloaded()).toEqual([carried(TRAIN_LOOP)]);
+}, 120_000);
+
 it("downloads a starter's model records the next time its card is pointed at after its files couldn't be read, and says nothing about the failed try", async () => {
-  const { container, starters } = await startEditor(await shippedStarterFiles());
-  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
-  const prefetchRecords = vi.spyOn(container.get(MODEL_IMPORTER), "prefetchRecords");
-  const files = container.get(STARTER_FILES);
-  const failed = vi.spyOn(files, "read").mockRejectedValue(new TypeError("Failed to fetch"));
+  const { starters, read, carried, downloaded } = await pointedAtStarters();
+  read.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
   starters.prepare(TRAIN_LOOP);
-  await Promise.allSettled(failed.mock.results.map(({ value }) => value));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const afterFailure = { asked: prefetchRecords.mock.calls.length, error: starters.view().error };
-  failed.mockRestore();
+  await vi.advanceTimersByTimeAsync(REST_MS);
+  const afterFailure = { downloaded: downloaded(), error: starters.view().error };
+  starters.cancelPrepare();
   starters.prepare(TRAIN_LOOP);
-  await vi.waitFor(() => expect(prefetchRecords).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(downloaded()).toHaveLength(1));
 
-  expect(afterFailure).toEqual({ asked: 0, error: null });
+  expect(afterFailure).toEqual({ downloaded: [], error: null });
+  expect(downloaded()).toEqual([carried(TRAIN_LOOP)]);
 }, 120_000);
 
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {

@@ -48,7 +48,9 @@ function StarterButton({
         disabled={view.opening !== null}
         aria-busy={opening}
         onPointerEnter={() => starters.prepare(starter.id)}
+        onPointerLeave={() => starters.cancelPrepare()}
         onFocus={() => starters.prepare(starter.id)}
+        onBlur={() => starters.cancelPrepare()}
         onClick={onOpen}
       >
         {starter.picture !== null && (

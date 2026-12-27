@@ -59,6 +59,7 @@ function shownStarters(shown: Partial<EditorSnapshot> = {}): IStarterWorlds {
     show: vi.fn<IStarterWorlds["show"]>(),
     dismiss: vi.fn<IStarterWorlds["dismiss"]>(),
     prepare: vi.fn<IStarterWorlds["prepare"]>(),
+    cancelPrepare: vi.fn<IStarterWorlds["cancelPrepare"]>(),
     open: vi.fn<IStarterWorlds["open"]>(),
     discardUnsavedAndOpen: vi.fn<IStarterWorlds["discardUnsavedAndOpen"]>(),
   };
@@ -85,17 +86,28 @@ function shownStarters(shown: Partial<EditorSnapshot> = {}): IStarterWorlds {
 afterEach(cleanup);
 
 it.each([
-  ["pointed at", (starter: HTMLElement) => userEvent.hover(starter)],
-  ["reached by keyboard", () => userEvent.tab()],
-])("prepares a starter once it is %s, not when the card shows", async (_, reach) => {
-  const starters = shownStarters();
-  expect(starters.prepare).not.toHaveBeenCalled();
+  [
+    "pointed at",
+    (starter: HTMLElement) => userEvent.hover(starter),
+    (starter: HTMLElement) => userEvent.unhover(starter),
+  ],
+  ["reached by keyboard", () => userEvent.tab(), () => userEvent.tab()],
+])(
+  "prepares a starter while it is %s, not when the card shows or after leaving it",
+  async (_, reach, leave) => {
+    const starters = shownStarters();
+    const harbour = screen.getByRole("button", { name: /Harbour/u });
+    expect(starters.prepare).not.toHaveBeenCalled();
 
-  await reach(screen.getByRole("button", { name: /Harbour/u }));
+    await reach(harbour);
+    expect(starters.prepare).toHaveBeenCalledWith("harbour");
+    expect(starters.cancelPrepare).not.toHaveBeenCalled();
+    await leave(harbour);
 
-  expect(starters.prepare).toHaveBeenCalledWith("harbour");
-  expect(starters.open).not.toHaveBeenCalled();
-});
+    expect(starters.cancelPrepare).toHaveBeenCalledOnce();
+    expect(starters.open).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   ["opens a starter over", "Replace", 1],
