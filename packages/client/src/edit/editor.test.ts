@@ -21838,11 +21838,15 @@ it("says the part library is busy when it answers too many requests, names the p
       : pinnedMirror(url);
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
 
   await (
     await editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)])
   ).reported;
+  const busyRetry = notices.notices().find((notice) => notice.action?.label === "Try again");
   const whileBusy = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  await editor.importWorld(new Uint8Array(), "empty.brr.zip");
+  const unrelated = notices.notices().find((notice) => notice.text.includes("empty.brr.zip"));
   busy = false;
   const retried = await editor.retryImport();
   await retried.reported;
@@ -21855,6 +21859,9 @@ it("says the part library is busy when it answers too many requests, names the p
     },
     retry: ["my-signal-box.ldr"],
   });
+  expect(busyRetry?.action?.label).toBe("Try again");
+  expect(unrelated).toBeDefined();
+  expect(unrelated?.action).toBeUndefined();
   expect({
     offered: retried.offered,
     said: saidLast(outcomes),
@@ -21878,6 +21885,7 @@ it("cancels an import the part library never answers, with the rest of the files
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
 
   const importing = editor.importModelFiles([
     pickedFile("my-signal-box.ldr", SIGNAL_BOX),
@@ -21888,14 +21896,21 @@ it("cancels an import the part library never answers, with the rest of the files
   await (
     await importing
   ).reported;
+  const retry = notices.notices().find((notice) => notice.action?.label === "Try again")?.action;
   const afterCancel = {
     said: saidLast(outcomes),
     modelImport: editor.snapshot().modelImport,
     retry: editor.snapshot().importRetry,
+    action: retry?.label,
   };
+  await editor.importWorld(new Uint8Array(), "empty.brr.zip");
+  const unrelated = notices.notices().find((notice) => notice.text.includes("empty.brr.zip"));
+  const retryAfterUnrelated = editor.snapshot().importRetry;
   reachable = true;
-  const retried = await editor.retryImport();
-  await retried.reported;
+  const retryImport = vi.spyOn(editor, "retryImport");
+  retry?.run(0);
+  const retried = await retryImport.mock.results[0]?.value;
+  await retried?.reported;
 
   expect({ cancelled, afterCancel }).toEqual({
     cancelled: true,
@@ -21908,9 +21923,13 @@ it("cancels an import the part library never answers, with the rest of the files
       },
       modelImport: null,
       retry: ["my-signal-box.ldr", "my-wall.ldr"],
+      action: "Try again",
     },
   });
-  expect({ offered: retried.offered, said: saidLast(outcomes)?.headline }).toEqual({
+  expect(unrelated).toBeDefined();
+  expect(unrelated?.action).toBeUndefined();
+  expect(retryAfterUnrelated).toEqual(["my-signal-box.ldr", "my-wall.ldr"]);
+  expect({ offered: retried?.offered, said: saidLast(outcomes)?.headline }).toEqual({
     offered: 2,
     said: "Imported 2 models",
   });
@@ -45735,9 +45754,18 @@ describe("worlds the round-2 critic hand-edited", () => {
       reloaded: {
         ...afterDeleting,
         listed: [
-          ["placement 0", "99999 in Red at stud -30, 5"],
-          ["placement 1", "3811 in colour 9999 at stud 0, 0"],
-          ["placement 2", "3811zz in Green at stud 0, 32"],
+          [
+            "placement 0",
+            "99999 in Red (on Table 1, 34 studs from the left and 69 studs from the back)",
+          ],
+          [
+            "placement 1",
+            "3811 in colour 9999 (on Table 1, 64 studs from the left and 64 studs from the back)",
+          ],
+          [
+            "placement 2",
+            "3811zz in Green (on Table 1, 64 studs from the left and 96 studs from the back)",
+          ],
         ],
       },
     });
