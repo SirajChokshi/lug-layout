@@ -2942,6 +2942,20 @@ export class LayoutLink {
     }
   }
 
+  includingLaid(during: () => void): void {
+    const mark = this.laidIds.top;
+    if (mark === 0) {
+      during();
+      return;
+    }
+    this.laidIds.top = 0;
+    try {
+      during();
+    } finally {
+      this.laidIds.top = mark;
+    }
+  }
+
   private readonly addLaid = (piece: number): void => {
     if (!this.laidIds.includes(piece)) this.laidIds.push(piece);
   };

@@ -27032,55 +27032,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
-    const link = this.layoutLink;
-    const pose = placed.modelPoses[0];
-    const member = edit.models[0];
-    if (
-      !link.deferred ||
-      link.held ||
-      edit.action !== "move" ||
-      edit.models.length !== 1 ||
-      placed.modelPoses.length !== 1 ||
-      !pose ||
-      !member ||
-      !isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)
-    ) {
-      return this.groupRefusalNow(edit, placed);
-    }
-    try {
-      return this.groupRefusalNow(edit, placed);
-    } catch (error) {
-      if (
-        this.prefetchingMove &&
-        isLayoutPending(error) &&
-        member.model &&
-        this.connectorTables.loaded(member.placeable)
-      ) {
-        const standing = member.model.handle;
-        if (!samePose(pose, standing)) {
-          try {
-            const { model } = this.connectedOf(member.placeable);
-            this.search.withdrawn(this.heldSearchIds(edit.exempt), () => {
-              try {
-                this.search.evaluate(model, standing, this.memberMates);
-              } catch {}
-              this.search.evaluate(model, pose, this.memberMates);
-            });
-          } catch {}
-        }
-      }
-      throw error;
-    } finally {
-      if (this.prefetchingMove) {
-        this.prefetchingMove = false;
-        link.release(true);
-      }
-    }
-  }
-
-  private prefetchingMove = false;
-
-  private groupRefusalNow(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
     this.heldShapesWait = false;
     this.syncLaidTrack();
     this.refusalEdit = edit;
@@ -27272,7 +27223,6 @@ export class Editor implements IEditor, IEditedWorld {
       return this.modelRefusal(edit, placed.modelPoses, this.refusalHeld);
     }
     link.hold();
-    let deferred = false;
     try {
       return this.modelRefusal(edit, placed.modelPoses, this.refusalHeld);
     } catch (error) {
@@ -27286,17 +27236,43 @@ export class Editor implements IEditor, IEditedWorld {
         try {
           this.roadOverlap(member.placeable, edit.placedRoads, pose);
         } catch {}
+        if (member.model && this.connectorTables.loaded(member.placeable)) {
+          try {
+            if (!samePose(pose, member.model.handle)) {
+              this.jointPrefetchEdit = edit;
+              this.jointPrefetchPose = pose;
+              link.includingLaid(this.prefetchJoints);
+            }
+          } catch {
+          } finally {
+            this.jointPrefetchEdit = null;
+            this.jointPrefetchPose = null;
+          }
+        }
         this.heldShapesWait = shapesWaited;
         this.trackShapes.kind = kind;
         this.trackShapes.part = part;
-        deferred = true;
-        this.prefetchingMove = true;
       }
       throw error;
     } finally {
-      if (!deferred) link.release(true);
+      link.release(true);
     }
   }
+
+  private jointPrefetchEdit: GroupEdit | null = null;
+  private jointPrefetchPose: PlacementPose | null = null;
+
+  private readonly prefetchJoints = (): void => {
+    const edit = this.jointPrefetchEdit;
+    const pose = this.jointPrefetchPose;
+    const member = edit?.models[0];
+    if (!edit || !pose || !member?.model) return;
+    const { model } = this.connectedOf(member.placeable);
+    try {
+      this.search.evaluate(model, member.model.handle, this.memberMates);
+    } catch {}
+    this.search.evaluate(model, pose, this.memberMates);
+  };
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
     return this.searchIdsInto(models, new Set<number>());
