@@ -171,6 +171,11 @@ async function builder(outsidePart?: string) {
 }
 
 const PUMP = "my-fuel-pump.ldr";
+const PUMPS: Ground = [100, 200];
+const LOWER_PUMP: Ground = [86, 210];
+const RIDES = "which comes along with the selection";
+const CTRL_DRAG = "Ctrl- or Cmd-drag to move only what's selected";
+const NEXT_TRAIN: Ground = [1440, 0];
 const BRIDGE = "my-bridge.ldr";
 const BRIDGE_LINES = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat"];
 const PLATE_CORNER: Ground = [-200, -200];
@@ -352,12 +357,128 @@ it(
     const both = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
 
     expect(one).toMatchObject({ models: 1, riders: 2 });
-    expect(one).toHaveProperty("refusal", expect.stringContaining(`Select ${WAGONS_FILE} too`));
+    expect(one).toHaveProperty(
+      "refusal",
+      `${WAGONS_FILE} stands on this track piece, ${RIDES}, so moving it would leave the train off the rails. Select ${WAGONS_FILE} too to move them together, ${CTRL_DRAG}, or move it along the rails first.`,
+    );
     expect(both).toMatchObject({ models: 2, riders: laid.length, trains: 1, refusal: null });
     expect(track()).not.toEqual(laid);
     expect(editor.snapshot().trains).toMatchObject([{ onRails: true }]);
     editor.undo(0);
     expect(track()).toEqual(laid);
+  },
+  TIMEOUT_MS,
+);
+
+async function trainAcrossTwoBaseplates() {
+  const scene = await builder(WAGONS_ROOF);
+  const wagons = await scene.imported(WAGONS_FILE, await readFile(WAGONS));
+  await scene.place(BASEPLATE, [0, 0]);
+  await scene.place(BASEPLATE, [PLATE_SPAN, 0]);
+  scene.lay([-960, 0], [320, 0]);
+  const locked = scene.layers.create("Next door", "parts");
+  if (!locked.ok) throw new Error("the layer wasn't created");
+  scene.layers.setActiveLayer(locked.value);
+  scene.lay([320, 0], [1600, 0]);
+  scene.layers.setActiveLayer(BASE_LAYER_ID);
+  await scene.place(wagons, [PLATE_SPAN / 2, 0]);
+  return { ...scene, wagons, nextDoor: locked.value };
+}
+
+it(
+  "gets a baseplate out from under a train that also stands on the next one's track, by each way the refusal names: with the train and the track under it, or alone on a Ctrl- or Cmd-drag",
+  async () => {
+    const { editor, select, toggle, drag, standing, track } = await trainAcrossTwoBaseplates();
+    const built = { standing: standing(), track: track() };
+    const trains = () => editor.snapshot().trains.map(({ onRails }) => onRails);
+    select(PLATE_CORNER);
+    const alone = drag(PLATE_CORNER, CLEAR_OF_IT, true).gesture;
+    const left = { standing: standing(), track: track(), trains: trains() };
+    editor.undo(0);
+    toggle([PLATE_SPAN / 2, 0]);
+    const together = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
+    const took = { standing: standing(), track: track(), trains: trains() };
+    editor.undo(0);
+
+    const plateMoved = ["ldraw:3811@2 0,800 y0", "ldraw:3811@2 640,0 y0"];
+    expect(alone).toMatchObject({ models: 1, trains: 0, refusal: null });
+    expect(left).toEqual({ standing: plateMoved, track: built.track, trains: [true] });
+    expect(together).toMatchObject({ models: 1, riders: 5, trains: 1, refusal: null });
+    expect(took).toMatchObject({ standing: plateMoved, trains: [true] });
+    expect(built.track).toHaveLength(8);
+    expect(built.track.filter((piece) => !took.track.includes(piece))).toHaveLength(5);
+    expect({ standing: standing(), track: track() }).toEqual(built);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "names only the ways out that work when a train keeps a baseplate from moving: not the train with track on a locked layer under it, and not a Ctrl- or Cmd-drag that would leave a pump in the air",
+  async () => {
+    const { editor, imported, place, select, toggle, drag, layers, nextDoor, refusal } =
+      await trainAcrossTwoBaseplates();
+    const pump = await imported(PUMP, await readFile(FUEL_PUMP));
+    await place(pump, PUMPS);
+    await place(pump, PUMPS);
+    const refused = () => {
+      const { gesture } = drag(PLATE_CORNER, CLEAR_OF_IT);
+      return gesture?.kind === "move" ? gesture.refusal : null;
+    };
+    select(PLATE_CORNER);
+    editor.rotate(0, 1);
+    const turned = refusal();
+    toggle(LOWER_PUMP);
+    const holdingPump = refused();
+    layers.setLocked(nextDoor, true);
+    const lockedToo = refused();
+    select(PLATE_CORNER);
+    const locked = refused();
+
+    const stands = `${WAGONS_FILE} stands on this track piece, ${RIDES}`;
+    const moving = `${stands}, so moving it would leave the train off the rails.`;
+    expect(turned).toBe(
+      `Can't turn to 90°. ${stands}, so turning it would leave the train off the rails. Select ${WAGONS_FILE} too to turn them together, or move it along the rails first.`,
+    );
+    expect(holdingPump).toBe(
+      `${moving} Select ${WAGONS_FILE} too to move them together, or move it along the rails first.`,
+    );
+    expect(lockedToo).toBe(`${moving} Move ${WAGONS_FILE} along the rails first.`);
+    expect(locked).toBe(`${moving} ${CTRL_DRAG}, or move ${WAGONS_FILE} along the rails first.`);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "names every train that has to come along with a baseplate, and none while track under one of them is locked",
+  async () => {
+    const { editor, wagons, place, lay, select, toggle, drag, layers } =
+      await trainAcrossTwoBaseplates();
+    const farther = layers.create("Farther along", "parts");
+    if (!farther.ok) throw new Error("the layer wasn't created");
+    layers.setActiveLayer(farther.value);
+    lay([1600, 0], [2240, 0]);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    await place(wagons, NEXT_TRAIN);
+    select(PLATE_CORNER);
+    const both = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
+    layers.setLocked(farther.value, true);
+    const neither = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
+    layers.setLocked(farther.value, false);
+    toggle([PLATE_SPAN / 2, 0]);
+    toggle(NEXT_TRAIN);
+    const together = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
+
+    const stays = `${WAGONS_FILE} stands on this track piece, ${RIDES}, so moving it would leave the train off the rails.`;
+    expect(both).toHaveProperty(
+      "refusal",
+      `${stays} Select 2 × ${WAGONS_FILE} too to move them together, ${CTRL_DRAG}, or move ${WAGONS_FILE} along the rails first.`,
+    );
+    expect(neither).toHaveProperty(
+      "refusal",
+      `${stays} ${CTRL_DRAG}, or move ${WAGONS_FILE} along the rails first.`,
+    );
+    expect(together).toMatchObject({ models: 1, trains: 2, refusal: null });
+    expect(editor.snapshot().trains.map(({ onRails }) => onRails)).toEqual([true, true]);
   },
   TIMEOUT_MS,
 );

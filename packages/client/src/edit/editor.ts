@@ -574,6 +574,7 @@ import {
 import {
   END_PICK_FLOOR_LDU,
   NO_SEAT_PIECES,
+  andList,
   thirdPartyRefusal,
   type LatticeStudSet,
   type RaisedPiece,
@@ -2661,6 +2662,11 @@ type GroupLift =
   | { readonly kind: "withheld"; readonly reason: Reason }
   | { readonly kind: "none" };
 
+interface TrackAlong {
+  readonly too: ReadonlyArray<ConsistHandle> | null;
+  readonly leavable: boolean;
+}
+
 const NO_GROUP_LIFT: GroupLift = { kind: "none" };
 
 const GROUP_EDITS: ReadonlySet<EditKind> = new Set<EditKind>([
@@ -2733,6 +2739,7 @@ type TrainCarrier = Pick<CopiedTrain, "seat" | "piece" | "carrier">;
 interface RidingTrains {
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
+  readonly stuck?: ConsistHandle;
 }
 
 interface GroupEdit extends ModelCheck {
@@ -2740,6 +2747,7 @@ interface GroupEdit extends ModelCheck {
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
+  readonly stuck?: ConsistHandle | undefined;
   readonly riders?: CarriedAlong;
   readonly landing: HeldLanding | null;
   readonly copiedTrains: ReadonlyArray<CopiedTrain>;
@@ -2795,6 +2803,7 @@ interface TrackSkip {
 
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
 const NO_RIDING_TRAINS: ReadonlySet<ConsistHandle> = new Set();
+const MOST_TRAINS_NAMED = 4;
 const NOTHING_RIDES: RidingTrains = { trains: [], block: null };
 const HALF_TURN_RADIANS = Math.PI;
 
@@ -4338,6 +4347,26 @@ function writePieceSeatMove(from: Pose16, to: Pose16, out: Writable<SeatMove>): 
   out.toX = after.x * STUD_LDU;
   out.toZ = after.z * STUD_LDU;
   out.liftLdu = 0;
+}
+
+function trainAdvice(
+  label: string,
+  action: GroupAction,
+  too: ReadonlyArray<string>,
+  leavable: boolean,
+): string {
+  const named = [...new Set(too)].map((name) => {
+    const alike = too.filter((other) => other === name).length;
+    return alike === 1 ? name : `${alike} × ${name}`;
+  });
+  const ways = [
+    ...(named.length > 0
+      ? [`Select ${andList(named)} too to ${ACTION_NAMES[action]} them together`]
+      : []),
+    ...(leavable ? ["Ctrl- or Cmd-drag to move only what's selected"] : []),
+  ];
+  if (ways.length === 0) return `Move ${label} along the rails first.`;
+  return `${ways.join(", ")}, or move ${too.length === 1 ? "it" : label} along the rails first.`;
 }
 
 function movingPieceMember(pieces: ReadonlyArray<PieceMember>, placement: number): number | null {
@@ -27990,15 +28019,29 @@ export class Editor implements IEditor, IEditedWorld {
   private carriedWith(
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<number>,
+    trains: ReadonlyArray<ConsistHandle>,
   ): GroupRiders {
     if (models.length + pieces.length === 0) return NO_RIDERS;
     this.settleFacts();
     const hanging: PlacedModel[] = [];
+    const under: number[] = [];
     for (;;) {
-      const carried = this.carriedAlong.with([...models, ...hanging], pieces);
-      const riders = { ...carried, models: [...hanging, ...carried.models] };
-      const laid = this.laidSupportsOf([...pieces, ...carried.pieces]);
-      const stranding = this.strandedBy([...models, ...riders.models], NO_SWAPPING, laid);
+      const carried = this.carriedAlong.with([...models, ...hanging], [...pieces, ...under]);
+      const riders = {
+        pieces: [...under, ...carried.pieces],
+        models: [...hanging, ...carried.models],
+      };
+      const moving = {
+        pieces: [...pieces, ...riders.pieces],
+        models: [...models, ...riders.models],
+      };
+      const rest = trains.flatMap((train) => this.restOfTrackUnder(train, riders, moving) ?? []);
+      if (rest.length > 0) {
+        under.push(...new Set(rest));
+        continue;
+      }
+      const laid = this.laidSupportsOf(moving.pieces);
+      const stranding = this.strandedBy(moving.models, NO_SWAPPING, laid);
       if (stranding.kind === "none") return { ...riders, strandsNone: true };
       const next = this.searchModels.get(stranding.rider.searchId);
       if (!next || this.layers.isLocked(next.handle.layer)) {
@@ -28008,20 +28051,71 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private restOfTrackUnder(
+    train: ConsistHandle,
+    riders: CarriedAlong,
+    moving: CarriedAlong,
+  ): ReadonlyArray<number> | null {
+    const track = this.trackWorld.drawing();
+    const seat = this.railYard.seatOf(train);
+    if (!track || !seat) return null;
+    const laid = track.pieceCount;
+    const under = [...seat.pieces];
+    const among = ({ models, pieces }: CarriedAlong, placement: number) =>
+      pieces.includes(placement) || this.carrierMember(models, laid, placement) !== null;
+    if (!under.some((placement) => among(riders, placement))) return null;
+    const rest = under.filter((placement) => !among(moving, placement));
+    const fixed = (placement: number) =>
+      placement >= laid || this.layers.isLocked(track.pieceLayer(placement));
+    return rest.some(fixed) ? null : rest;
+  }
+
+  private trainsNeededToo(
+    chosen: ReadonlyArray<SelectionMember>,
+    action: GroupAction,
+    first: ConsistHandle,
+  ): ReadonlyArray<ConsistHandle> | null {
+    const too: SelectionMember[] = [];
+    const trains: ConsistHandle[] = [];
+    let next: ConsistHandle | undefined = first;
+    while (next && trains.length < MOST_TRAINS_NAMED && !trains.includes(next)) {
+      const member: SelectionMember = { kind: "train", train: next };
+      if (!this.selectable(member) || this.selectionRefusal(member) !== null) return null;
+      too.push(member);
+      trains.push(next);
+      const edit = this.groupEdit([...chosen, ...too], action, false, false);
+      if (!edit.block) return trains;
+      next = edit.stuck;
+    }
+    return null;
+  }
+
   private groupEdit(
     chosen: ReadonlyArray<SelectionMember>,
     action: GroupAction,
     alone = false,
+    advises = true,
   ): GroupEdit {
     const picked = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
     const laid = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
-    const riders = alone || action === "delete" ? NO_RIDERS : this.carriedWith(picked, laid);
+    const trains = chosen.flatMap((member) => (member.kind === "train" ? [member.train] : []));
+    const riders =
+      alone || action === "delete" ? NO_RIDERS : this.carriedWith(picked, laid, trains);
     const models = [...picked, ...riders.models];
     const indices = [...laid, ...riders.pieces];
-    const trains = chosen.flatMap((member) => (member.kind === "train" ? [member.train] : []));
     const exempt = new Set(models);
     const pieces = this.pieceMembers(indices);
-    const riding = this.ridingTrains(trains, models, pieces, action);
+    let riding = this.ridingTrains(trains, models, pieces, action);
+    if (
+      advises &&
+      riding.stuck &&
+      models.length + indices.length > picked.length + laid.length &&
+      !this.ridingTrains([], picked, this.pieceMembers(laid), action).block
+    ) {
+      const too = this.trainsNeededToo(chosen, action, riding.stuck);
+      const leavable = action === "move" && !this.groupEdit(chosen, action, true).block;
+      riding = this.ridingTrains(trains, models, pieces, action, { too, leavable });
+    }
     return {
       action,
       models: this.modelMembers(models, action === "carry"),
@@ -28032,6 +28126,7 @@ export class Editor implements IEditor, IEditedWorld {
         (riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
         riding.block ??
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
+      stuck: riding.stuck,
       trackSkip: this.trackSkip(pieces, exempt),
       riders,
       landing: null,
@@ -28060,6 +28155,7 @@ export class Editor implements IEditor, IEditedWorld {
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<PieceMember>,
     action: GroupAction,
+    along: TrackAlong | null = null,
   ): RidingTrains {
     const trains = this.railYard.trains();
     if (trains.length === 0) return NOTHING_RIDES;
@@ -28108,23 +28204,28 @@ export class Editor implements IEditor, IEditedWorld {
         const reason = `${label} stands on track that isn't selected, so ${verb} it with the selection would leave it off the rails. Select the track it stands on too, or move the train along the rails.`;
         return { trains: riding, block: this.seatRefusal(handle.pose.refId, seat, reason) };
       }
-      const takeAlong =
-        action === "carry"
-          ? `Move ${label} along the rails first.`
-          : `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
+      const which = along ? "which comes along with the selection, " : "";
+      const chosenToo = along ? (along.too ?? []) : action === "carry" ? [] : [handle];
+      const takeAlong = trainAdvice(
+        label,
+        action,
+        chosenToo.map(({ pose }) => this.trainLabelOf(pose)),
+        along?.leavable ?? false,
+      );
       const carrierIndex =
         firstMoving === null ? null : this.carrierMember(models, laid, firstMoving);
       const carrier = carrierIndex === null ? undefined : models[carrierIndex];
       if (carrier) {
-        const reason = `${carrier.placeable.label}: ${label} stands on its track, so ${verb} it would leave the train off the rails. ${takeAlong}`;
-        return { trains: riding, block: refusedAt(carrier.placeable.id, carrier.handle, reason) };
+        const reason = `${carrier.placeable.label}: ${label} stands on its track, ${which}so ${verb} it would leave the train off the rails. ${takeAlong}`;
+        const block = refusedAt(carrier.placeable.id, carrier.handle, reason);
+        return { trains: riding, block, stuck: handle };
       }
-      const reason = `${label} stands on this track piece, so ${verb} it would leave the train off the rails. ${takeAlong}`;
+      const reason = `${label} stands on this track piece, ${which}so ${verb} it would leave the train off the rails. ${takeAlong}`;
       const block =
         firstMoving !== null && firstMoving < laid
           ? this.laidPieceRefusal(firstMoving, reason)
           : this.seatRefusal(handle.pose.refId, seat, reason);
-      return { trains: riding, block };
+      return { trains: riding, block, stuck: handle };
     }
     return { trains: riding, block: null };
   }

@@ -1742,7 +1742,7 @@ interface UnallowedPiece {
   readonly vendor: string;
 }
 
-function andList(items: ReadonlyArray<string>): string {
+export function andList(items: ReadonlyArray<string>): string {
   const last = items.at(-1) ?? "";
   return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
 }
