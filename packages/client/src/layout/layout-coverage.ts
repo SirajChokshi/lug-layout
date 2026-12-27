@@ -1,7 +1,6 @@
 import {
   NETWORK_POSE_WORDS,
   PLAN_ASK_BOUNDS_SEAM,
-  PLAN_ASK_RECTS_SEAM,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
   type CoverAnswer,
@@ -693,7 +692,7 @@ export class LayoutCoverage implements CoverageRemote {
     const pieces = source[words + 1] ?? 0;
     const regions = source[words + 2] ?? 0;
     const ask = source[words + 3] ?? 0;
-    if (ask === PLAN_ASK_RECTS_SEAM || ask === PLAN_ASK_BOUNDS_SEAM) return 0;
+    if (ask === PLAN_ASK_BOUNDS_SEAM) return 0;
     const capacity = size + Math.ceil(size / SHARED_SEGMENT) + 16;
     if (this.packed.length < capacity) {
       this.packed = new Float64Array(Math.max(capacity, this.packed.length * 2));

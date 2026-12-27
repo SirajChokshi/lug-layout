@@ -21,7 +21,6 @@ import {
   TRACK_DRAG_RAMP_DRAG,
   bindShapeMates,
   useSeamEngine,
-  PLAN_ASK_RECTS_SEAM,
   PLAN_ASK_BOUNDS_SEAM,
   type WorkerEditCheck,
   PLAN_ASK_TABLES,
@@ -2350,22 +2349,6 @@ export class LayoutLink {
 
   private seamFloats = new Float64Array(64);
 
-  private readonly remoteRectsCrossSeam = (
-    seam: Float64Array,
-    seamAt: number,
-    rects: Float64Array,
-    count: number,
-    slackLdu: number,
-  ): boolean => {
-    const length = 6 + count * 4;
-    if (this.seamFloats.length < length) this.seamFloats = new Float64Array(length * 2);
-    const floats = this.seamFloats;
-    for (let k = 0; k < 5; k++) floats[k] = seam[seamAt + k] ?? Number.NaN;
-    floats[5] = slackLdu;
-    for (let k = 0; k < count * 4; k++) floats[6 + k] = rects[k] ?? Number.NaN;
-    return this.askSeam(PLAN_ASK_RECTS_SEAM, count, length);
-  };
-
   private readonly remoteBoundsMeetSeam = (
     seams: Float64Array,
     bounds: Float64Array,
@@ -2394,7 +2377,7 @@ export class LayoutLink {
   private readonly seamWords = new Uint32Array(5);
 
   private useWorkerSeams(): void {
-    useSeamEngine(this.remoteRectsCrossSeam, this.remoteBoundsMeetSeam);
+    useSeamEngine(this.remoteBoundsMeetSeam);
   }
 
   private readonly runFrameWaits = new Map<
