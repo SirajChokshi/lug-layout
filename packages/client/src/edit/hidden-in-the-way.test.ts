@@ -27,6 +27,8 @@ const BASEPLATE_LDU = 640;
 const KIOSK_X = -160;
 const KIOSK_Z = -160;
 const KIOSK_PLATES = 4;
+const PAST_THE_EDGE_X = -300;
+const BESIDE_THE_EDGE_X = -360;
 const DRAGGED_ONTO_X = 500;
 const TRACK_TOOL = trackToolId("ldraw:74746");
 const STRAIGHT_NAME = "Train Track 9V Straight";
@@ -41,6 +43,7 @@ const ACROSS_TRACK_X = 100;
 const CLEAR_OF_TRACK_Z = -400;
 const FAR_AWAY = 2000;
 const SHOW_IT = "click its eye in Layers to show it";
+const LEAVE_IT = "Ctrl- or Cmd-drag to leave what's on it";
 const TIMEOUT_MS = 120_000;
 const SETTLE_FRAMES = 40;
 const FRAME_MS = 16;
@@ -114,14 +117,14 @@ function said(editor: Editor): unknown {
   return editor["outcomes"].latest()?.text;
 }
 
-async function kioskOnHiddenAda() {
+async function kioskOnHiddenAda(kioskX = KIOSK_X) {
   const { editor, backend } = await startFramedEditor();
   const layers = editor["layers"];
   const kiosk = await importUsersBricks(editor, KIOSK_FILE, KIOSK_BRICKS);
   const ada = layers.create("Ada", "parts");
   if (!ada.ok) throw new Error("layer Ada wasn't made");
   await placeAt(editor, backend, BASEPLATE, 0, 0);
-  await placeAt(editor, backend, kiosk, KIOSK_X, KIOSK_Z);
+  await placeAt(editor, backend, kiosk, kioskX, KIOSK_Z);
   editor.chooseItem(null);
   expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
   expect(layers.setVisible(ada.value, false)).toEqual([]);
@@ -215,6 +218,32 @@ it(
     editor.moveSelectionBy(-STUD_LDU, 0, 0);
     const nudged = await shown(() => said(editor), wanted.nudged);
     expect({ dragging, dropped, nudged }).toEqual(wanted);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "tells a builder whose kiosk on a nudged baseplate runs into a kiosk on hidden layer Ada both how to show it and how to move the baseplate alone",
+  async () => {
+    const { editor, backend, kiosk } = await kioskOnHiddenAda(PAST_THE_EDGE_X);
+    editor.setPlacementMode("precise");
+    await placeAt(editor, backend, BASEPLATE, -BASEPLATE_LDU, FAR_AWAY);
+    await placeAt(editor, backend, kiosk, BESIDE_THE_EDGE_X, FAR_AWAY + KIOSK_Z);
+    editor.chooseItem(null);
+    await settled();
+    const built = standing(editor);
+    backend.aim(-BASEPLATE_LDU, FAR_AWAY);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    await settled();
+    editor.moveSelectionBy(0, -FAR_AWAY, 0);
+    const wanted = {
+      tone: "refused",
+      headline: "Can't move",
+      detail: `${KIOSK_NAME}: overlaps ${KIOSK_NAME} at stud ${PAST_THE_EDGE_X / STUD_LDU}, ${KIOSK_Z / STUD_LDU} on hidden layer "Ada" · ${SHOW_IT} or ${LEAVE_IT}`,
+    };
+    const nudged = await shown(() => said(editor), wanted);
+    expect({ nudged, standing: standing(editor) }).toEqual({ nudged: wanted, standing: built });
   },
   TIMEOUT_MS,
 );

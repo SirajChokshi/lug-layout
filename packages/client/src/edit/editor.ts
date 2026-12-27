@@ -18412,9 +18412,10 @@ export class Editor implements IEditor, IEditedWorld {
     refusal: RefusedClick,
   ): RefusedClick {
     if (refusal.cause === null || !this.fitsAlone(edit, targets)) return refusal;
-    const { remedies = [] } = refusal.cause;
+    const remedied = this.withRemedy(refusal.cause);
+    const { remedies = [] } = remedied;
     const cause = {
-      ...refusal.cause,
+      ...remedied,
       remedies: [...remedies, { code: REMEDY.moveAlone, subjects: [] }],
     };
     return { ...refusal, cause, reason: reasonText(cause) };
