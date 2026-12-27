@@ -185,7 +185,7 @@ def main():
     head = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     require(head == candidate, f"Checked out {head}, expected {candidate}")
 
-    if mode == "start" and os.environ.get("GITHUB_EVENT_NAME") == "workflow_run":
+    if mode == "start" and (os.environ.get("GITHUB_EVENT_NAME") == "workflow_run" or os.environ.get("AUTOMATIC_DEPLOY") == "true"):
         conclusion = check_conclusion(candidate)
         if conclusion != "success":
             print(f"::notice::Not deployed: check ended {conclusion} on {candidate}.")
