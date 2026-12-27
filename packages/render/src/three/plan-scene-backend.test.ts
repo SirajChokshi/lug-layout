@@ -505,6 +505,32 @@ describe("the plan scene", () => {
     });
   });
 
+  it("dots a see-through stud at its colour's own alpha", () => {
+    const backend = backendWithPalette();
+    const { detailed, ldrawColors } = palette();
+    backend.setPalette({
+      detailed,
+      ldrawColors,
+      colors: plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf),
+        Uint8Array.of(255, CLEAR_ALPHA),
+      ),
+    });
+    const chunk = chunkWithStuds(0, [...UPRIGHT, ...UPRIGHT]);
+    backend.setChunk(0, {
+      ...chunk,
+      studs: { ...chunk.studs, colorIndex: Uint16Array.of(0, 1) },
+    });
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const dots = meshesOf(backend).find((mesh) => mesh.geometry.hasAttribute("dotColor"));
+    const [, , , opaque, , , , clear] = dots?.geometry.getAttribute("dotColor").array ?? [];
+
+    expect([opaque, clear].map((alpha) => Math.round((alpha ?? 0) * 255))).toEqual([
+      255,
+      CLEAR_ALPHA,
+    ]);
+  });
+
   it("keeps edge markers of distant chunks in their own draws and rebuilds only the chunk whose markers changed", () => {
     const backend = backendWithPalette();
     const near = { box: markerBox(0), kind: "joined" } as const;

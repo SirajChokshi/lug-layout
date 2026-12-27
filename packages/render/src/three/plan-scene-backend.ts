@@ -113,12 +113,14 @@ import {
   PLAN_MARKER_RENDER_ORDER,
   PLAN_TRACK_LINE_RENDER_ORDER,
 } from "./render-orders.ts";
+import { OPAQUE_ALPHA } from "./plastic-materials.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
   readonly ldrawColor: LdrawColorOf;
   paletteColor(index: number): LdrawColor;
   linearColors(): Float32Array;
+  colorAlphas(): Uint8Array;
   studBases(): StudBasisTable;
   partMesh(part: number): PlanPartMesh | null;
   levelBandChanged(band: LevelBand): void;
@@ -321,9 +323,12 @@ function dotMaterial(dimmed = false): MeshBasicNodeMaterial {
   const fromCentre = length(varying(offset));
   const edge = fwidth(fromCentre);
   const ring = smoothstep(float(DOT_RING_INNER).sub(edge), float(DOT_RING_INNER), fromCentre);
-  const shade = varying(attribute("dotColor", "vec4").rgb);
+  const dot = varying(attribute("dotColor", "vec4"));
+  const shade = dot.rgb;
   material.colorNode = mix(shade, shade.mul(DOT_RING_SHADE), ring);
-  const shown = float(1).sub(smoothstep(float(1).sub(edge), float(1), fromCentre));
+  const shown = float(1)
+    .sub(smoothstep(float(1).sub(edge), float(1), fromCentre))
+    .mul(dot.a);
   material.opacityNode = dimmed ? shown.mul(DIMMED_LEVEL_OPACITY) : shown;
   return material;
 }
@@ -1761,6 +1766,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       return dimsOf.get(page) ?? null;
     };
     const colors = this.source.linearColors();
+    const alphas = this.source.colorAlphas();
     for (const page of batch.parts.values()) {
       const dims = dimsFor(page);
       let count = 0;
@@ -1791,13 +1797,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         centre[o + 1] = y;
         centre[o + 2] = z;
         centre[o + 3] = radius;
-        this.dotColor.fromArray(colors, (packed >>> STUD_COLOR_INDEX_SHIFT) * COLOR_CHANNELS);
+        const colorIndex = packed >>> STUD_COLOR_INDEX_SHIFT;
+        this.dotColor.fromArray(colors, colorIndex * COLOR_CHANNELS);
         const tint = this.tintOf(page.owners[page.partCount + n] ?? 0);
         if (tint !== null) tintColor(this.dotColor, tint);
         color[o] = this.dotColor.r;
         color[o + 1] = this.dotColor.g;
         color[o + 2] = this.dotColor.b;
-        color[o + 3] = 1;
+        color[o + 3] = (alphas[colorIndex] ?? OPAQUE_ALPHA) / OPAQUE_ALPHA;
         bounds.add(x - radius, y, z - radius);
         bounds.add(x + radius, y, z + radius);
         at++;
