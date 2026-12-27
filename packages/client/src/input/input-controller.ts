@@ -292,7 +292,12 @@ export class InputController implements IInputController {
 
   followingOtherTab(): boolean {
     const snapshot = this.editor.snapshot();
-    return snapshot.readOnly && snapshot.opening === null && !snapshot.savedElsewhere;
+    return (
+      snapshot.readOnly &&
+      snapshot.opening === null &&
+      !snapshot.savedElsewhere &&
+      !snapshot.world?.partUnread
+    );
   }
 
   takeEditing(): Promise<boolean> {

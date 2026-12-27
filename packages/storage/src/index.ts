@@ -51,6 +51,7 @@ export {
   type StoredImport,
   type StoredName,
   type StoredNames,
+  type PartlyReadWorld,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
