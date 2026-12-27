@@ -24832,8 +24832,18 @@ export class Editor implements IEditor, IEditedWorld {
     const turned =
       sameWay === null ? standing !== null && this.railYard.runsAgainstLine(standing) : !sameWay;
     this.update({ selectionRefusal: null });
-    this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
+    this.showHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
   }
+
+  private showHeldTrain(held: HeldTrain): void {
+    this.gesture = held;
+    this.settleOr("held train", this.showHeldTrainNow);
+  }
+
+  private readonly showHeldTrainNow = (): void => {
+    const held = this.gesture;
+    if (held?.kind === "train") this.aimHeldTrain(held);
+  };
 
   private aimHeldTrain(held: HeldTrain): RailAim {
     if (
@@ -24845,12 +24855,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.ray.set(this.keptAimRay);
     else this.castPointerRay(held.ndcX, held.ndcY, this.ray);
     const label = this.trainLabelOf(held.train.pose);
-    const aim = this.clearedRailAim(
-      this.railYard.aimStanding(held.train, this.ray, held.reversed, this.levelHold()),
-      label,
+    const unchecked = this.railYard.aimStanding(
+      held.train,
+      this.ray,
+      held.reversed,
+      this.levelHold(),
     );
-    this.gesture = { ...held, aim };
-    const seat = railSeatOf(aim);
+    const seat = railSeatOf(unchecked);
     if (seat) {
       const ghost = this.railYard.ghost(seat);
       this.backend.setGhost(ghost.instances);
@@ -24858,6 +24869,8 @@ export class Editor implements IEditor, IEditedWorld {
     } else {
       this.backend.setGhost(null);
     }
+    const aim = this.clearedRailAim(unchecked, label);
+    this.gesture = { ...held, aim };
     this.update({
       gesture: {
         kind: "train",
@@ -24947,7 +24960,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ gesture: { kind: "box", rule: this.boxRule, ...tallyOf(inside) } });
       return;
     }
-    if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
+    if (gesture.kind === "train") this.showHeldTrain({ ...gesture, ndcX, ndcY });
     if (gesture.kind !== "move") return;
     this.deferredWork.delete(SELECT_DRAG_MOVE);
     const shown = this.shownEdits;
