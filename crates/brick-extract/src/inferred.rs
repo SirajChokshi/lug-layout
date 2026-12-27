@@ -1,3 +1,4 @@
+use std::cell::LazyCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::SQRT_2;
@@ -1098,7 +1099,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 let at = probe.entrance[probe.axis];
                 let slab = solid.slab(probe.axis, probe.inward, at, range, ends, outward_wall);
                 let accepted = matches!(
-                    self.probe(solid, &slab, probe, exact_center),
+                    self.probe(solid, || &slab, probe, exact_center),
                     Probed::Blind { .. } | Probed::Through
                 );
                 let clearance = solid.nearest(probe, range, plan_reach(radius));
@@ -1585,10 +1586,10 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         })
     }
 
-    fn probe(
+    fn probe<'s>(
         &self,
         solid: &Solid,
-        walls: &Slab,
+        walls: impl Fn() -> &'s Slab,
         probe: &Probe,
         exact_center: &Direction,
     ) -> Probed {
@@ -1610,7 +1611,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             return Probed::Rejected;
         }
         if nearest > probe.radius + IDENTIFY_LDU {
-            return if solid.blocked_on_axes(walls, center, exact_center, outward_wall) {
+            return if solid.blocked_on_axes(walls(), center, exact_center, outward_wall) {
                 Probed::Loose(nearest - probe.radius)
             } else {
                 Probed::Rejected
@@ -1618,7 +1619,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let range = (IDENTIFY_LDU, reach - IDENTIFY_LDU);
         if solid.bore_continues_outward(probe)
-            || !solid.enclosed(walls, center, exact_center, outward_wall)
+            || !solid.enclosed(walls(), center, exact_center, outward_wall)
         {
             return Probed::Rejected;
         }
@@ -1738,7 +1739,8 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     ) -> HashSet<(usize, i8, i64, i64, i64)> {
         let mut through: Vec<(Probe, Option<ExactPoint>)> = Vec::new();
         let mut blind: Vec<(Probe, f64, f64, Option<ExactPoint>)> = Vec::new();
-        let mut slabs: HashMap<(usize, i8, i64, Option<String>), Slab> = HashMap::new();
+        let mut level: Option<(usize, i8, i64)> = None;
+        let mut slabs_at_level: HashMap<Option<String>, LazyCell<Slab, _>> = HashMap::new();
         let exact_reach = sixteenths(self.probe.reach).map(|_| Exact::from_f64(self.probe.reach));
         let range = (IDENTIFY_LDU, self.probe.reach - IDENTIFY_LDU);
         let Candidates {
@@ -1755,22 +1757,30 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         {
             let at = probe.entrance[probe.axis];
             let ends = reach_ends(probe, exact_at, &exact_reach);
-            let slab = slabs
-                .entry((
-                    probe.axis,
-                    probe.inward as i8,
-                    key(at),
-                    exact_at.as_ref().map(Exact::canonical),
-                ))
+            let probed_level = Some((probe.axis, probe.inward as i8, key(at)));
+            if level != probed_level {
+                level = probed_level;
+                slabs_at_level.clear();
+            }
+            let slab = slabs_at_level
+                .entry(exact_at.as_ref().map(Exact::canonical))
                 .or_insert_with(|| {
-                    let slab = solid.slab(probe.axis, probe.inward, at, range, ends, outward_wall);
-                    report_unanchored(&slab, inference);
+                    let anchored = ends.is_some();
+                    let slab = LazyCell::new(move || {
+                        solid.slab(probe.axis, probe.inward, at, range, ends, outward_wall)
+                    });
+                    if !anchored {
+                        report_unanchored(&slab, inference);
+                    }
                     slab
                 });
-            match self.probe(solid, slab, probe, exact_center) {
+            match self.probe(solid, || &**slab, probe, exact_center) {
                 Probed::Rejected => {
                     for (lost, (lost_center, _)) in merged_into {
-                        if !matches!(self.probe(solid, slab, lost, lost_center), Probed::Rejected) {
+                        if !matches!(
+                            self.probe(solid, || &**slab, lost, lost_center),
+                            Probed::Rejected
+                        ) {
                             inference.issues.push(Issue::Uninferred {
                                 origin: lost.entrance,
                                 reason: Uninferred::MergedIntoRejectedProbe {
