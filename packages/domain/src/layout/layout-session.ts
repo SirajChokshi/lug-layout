@@ -1199,6 +1199,11 @@ export class LayoutSession {
       this.items.set(body, item);
       this.models.set(model, built.model);
     }
+    for (const id of facts.forgotten) {
+      this.bodies.delete(id);
+      this.items.delete(id);
+      this.models.delete(id);
+    }
   }
 
   private defineShapes(first: number, shapes: ShapeDefinitions): void {
