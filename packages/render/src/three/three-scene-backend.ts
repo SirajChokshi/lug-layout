@@ -195,6 +195,8 @@ import {
   enclose,
 } from "./plan-selection.ts";
 import {
+  CONTRAST_COLORS,
+  type Contrast,
   CUE_FITS_SRGB,
   CUE_REFUSED_SRGB,
   CUE_SELECTION_HALO_SRGB,
@@ -389,6 +391,24 @@ const GHOST_VERDICT_INKS: Readonly<Record<GhostTone, Color>> = {
   mates: new Color(CUE_FITS_SRGB),
   warns: new Color(CUE_WARNS_SRGB),
   refused: new Color(CUE_REFUSED_SRGB),
+};
+const HIGH_CONTRAST = CONTRAST_COLORS.high;
+const CONTRAST_GHOST_TINTS: Readonly<Record<Contrast, Readonly<Record<GhostTone, MaterialTint>>>> =
+  {
+    standard: GHOST_TINTS,
+    high: {
+      ...GHOST_TINTS,
+      refused: { color: UNTINTED.color, emissive: HIGH_CONTRAST.refused },
+    },
+  };
+const CONTRAST_GHOST_INKS: Readonly<Record<Contrast, Readonly<Record<GhostTone, Color>>>> = {
+  standard: GHOST_VERDICT_INKS,
+  high: {
+    fits: new Color(HIGH_CONTRAST.fits),
+    mates: new Color(HIGH_CONTRAST.fits),
+    warns: new Color(HIGH_CONTRAST.warns),
+    refused: new Color(HIGH_CONTRAST.refused),
+  },
 };
 const GHOST_FOOTPRINT_STROKE: StrokeStyle = {
   haloSrgb: CUE_SELECTION_HALO_SRGB,
@@ -1844,6 +1864,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   );
   private readonly ghostFootprint = this.ghostStrokes.box();
   private ghostTone: GhostTone | null = null;
+  private contrast: Contrast = "standard";
+  private contrastObserver: MutationObserver | undefined;
   private ghostMarks = new Uint8Array(0);
   private spareGhostMarks = new Uint8Array(0);
   private pipeline: LookPipeline | undefined;
@@ -2613,6 +2635,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       );
     }
     this.stageOverlays();
+    this.watchContrast(config.canvas.ownerDocument);
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
       requestedApi: config.api,
@@ -2623,6 +2646,40 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       shadows: this.shadowsOn,
       ...(webGpuFailure === null ? {} : { webGpuFailure }),
     };
+  }
+
+  private watchContrast(doc: Document): void {
+    this.contrastObserver?.disconnect();
+    this.contrastObserver = undefined;
+    const view = doc.defaultView;
+    if (!view) return;
+    const root = doc.documentElement;
+    const update = (): void => {
+      this.setContrast(root.getAttribute("data-contrast") === "high" ? "high" : "standard");
+    };
+    update();
+    this.contrastObserver = new view.MutationObserver(update);
+    this.contrastObserver.observe(root, { attributes: true, attributeFilter: ["data-contrast"] });
+  }
+
+  private setContrast(contrast: Contrast): void {
+    if (contrast === this.contrast) return;
+    this.contrast = contrast;
+    const colors = CONTRAST_COLORS[contrast];
+    const inks = CONTRAST_GHOST_INKS[contrast];
+    this.hoverStrokes.setCoreColor(new Color(colors.hover));
+    this.selectionStrokes.setCoreColor(new Color(colors.accent));
+    this.blockerStrokes.setCoreColor(inks.refused);
+    this.planSelection.setCoreColor(colors.accent);
+    this.planBlockers.setCoreColor(colors.refused);
+    this.trackEndArrows.setJoinableColor(colors.accent);
+    this.ghostStreetMaterial.color.setHex(colors.accent);
+    this.ghostHit.material.color.setHex(colors.refused);
+    const tone = this.ghostTone;
+    this.ghostStrokes.setCoreColor(tone ? inks[tone] : inks.fits);
+    if (tone) this.ghostMaterials.tint = CONTRAST_GHOST_TINTS[contrast][tone];
+    this.plan.setContrastColors(colors);
+    this.liveChanged = true;
   }
 
   private light(renderer: WebGPURenderer, look: LookSettings, software: boolean): void {
@@ -4229,7 +4286,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.liveChanged = true;
     const tone = verdict?.tone ?? null;
-    const tint = tone ? GHOST_TINTS[tone] : UNTINTED;
+    const tint = tone ? CONTRAST_GHOST_TINTS[this.contrast][tone] : UNTINTED;
     const precise = verdict?.precise ?? false;
     const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
     const hit = verdict?.hit ?? null;
@@ -4254,7 +4311,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
     this.ghostHatch.value = tone === "refused" ? HATCHED : SOLID;
     this.ghostTone = tone;
-    if (tone) this.ghostStrokes.setCoreColor(GHOST_VERDICT_INKS[tone]);
+    if (tone) this.ghostStrokes.setCoreColor(CONTRAST_GHOST_INKS[this.contrast][tone]);
     this.showGhostFootprint();
     const stageAmber = tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
     if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;

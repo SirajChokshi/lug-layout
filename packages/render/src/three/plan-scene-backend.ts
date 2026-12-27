@@ -1,6 +1,6 @@
 import { INHERIT_COLOR, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
-import { CUE_FITS_SRGB } from "../design-tokens.ts";
+import { CUE_FITS_SRGB, type ContrastColors } from "../design-tokens.ts";
 import { setQuarterTurns } from "./quarter-turn.ts";
 import {
   AlwaysDepth,
@@ -859,6 +859,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     group.updateMatrixWorld(true);
     group.visible = true;
     this.source.changed();
+  }
+
+  setContrastColors(colors: ContrastColors): void {
+    this.held.setContrastColors(colors);
+    const outline = this.fitHeld.children[0];
+    if (outline instanceof LineSegments && outline.material instanceof LineBasicNodeMaterial) {
+      outline.material.color.setHex(colors.fits);
+    }
   }
 
   setHeldTone(tone: GhostTone | null): void {

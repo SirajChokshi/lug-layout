@@ -28,3 +28,30 @@ export const PLAN_GROUND_SRGB = 0xe6e9ee;
 export const VERSION_ADDED_SRGB = 0x00a8cc;
 export const VERSION_REMOVED_SRGB = 0xd93025;
 export const VERSION_MOVED_SRGB = 0xe37400;
+
+export type Contrast = "standard" | "high";
+
+export interface ContrastColors {
+  readonly accent: number;
+  readonly hover: number;
+  readonly fits: number;
+  readonly refused: number;
+  readonly warns: number;
+}
+
+export const CONTRAST_COLORS: Readonly<Record<Contrast, ContrastColors>> = {
+  standard: {
+    accent: ACCENT_SRGB,
+    hover: CUE_HOVER_SRGB,
+    fits: CUE_FITS_SRGB,
+    refused: CUE_REFUSED_SRGB,
+    warns: CUE_WARNS_SRGB,
+  },
+  high: {
+    accent: 0x003a99,
+    hover: 0x003a99,
+    fits: 0x0b5d1e,
+    refused: 0x9b0000,
+    warns: 0x6b3e00,
+  },
+};
