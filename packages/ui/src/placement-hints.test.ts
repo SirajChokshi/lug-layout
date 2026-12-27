@@ -160,6 +160,7 @@ function hintScene(
         welcomeOpen: false,
         camera,
         onTryAgain: () => editor.retryStart(),
+        onToggleSeated: () => editor.toggleSeated(),
       }),
       createElement(PlacementChip, { snapshot }),
     );

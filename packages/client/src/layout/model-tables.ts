@@ -1,5 +1,7 @@
 import {
+  MODEL_ARTICULATION,
   ModelJobs,
+  readArticulation,
   stageModelVolumes,
   stageStudSolids,
   readModelJobs,
@@ -8,6 +10,7 @@ import {
   type ConnectorTable,
   type ModelJob,
   type ModelJobResult,
+  type KernelArticulation,
   type KernelModelTable,
   type LayoutKernel,
   type PartInstances,
@@ -29,6 +32,10 @@ export interface IModelTables {
     parts: ReadonlyArray<ConnectorTable | null>,
     catalog: ConnectorRecordSource,
   ): Promise<KernelModelTable>;
+  articulation(
+    placeable: ConnectedPlaceable,
+    parts: ReadonlyArray<ConnectorTable | null>,
+  ): Promise<KernelArticulation | undefined>;
   addJobProvider(provider: TableJobProvider): void;
   tables(
     parts: ReadonlyArray<ConnectorTable | null>,
@@ -96,6 +103,19 @@ export class ModelTables implements IModelTables {
     };
     this.prebuilt.keep(placeable.id, prebuilt);
     return table;
+  }
+
+  async articulation(
+    placeable: ConnectedPlaceable,
+    tables: ReadonlyArray<ConnectorTable | null>,
+  ): Promise<KernelArticulation | undefined> {
+    if (placeable.partTransforms.count <= 1) return undefined;
+    const jobs = new ModelJobs();
+    jobs.modelStage(0, 0);
+    jobs.modelCall(MODEL_ARTICULATION);
+    const { built } = await this.tables(tables, placeable.partTransforms, jobs.jobs);
+    const found = built[0];
+    return found && found.status === 0 ? readArticulation(found.out) : undefined;
   }
 
   async table(

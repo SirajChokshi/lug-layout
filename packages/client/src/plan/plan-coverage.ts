@@ -117,7 +117,10 @@ function notMeasuredYet(contents: PlanContents): Gap {
 function noTrainMeasured(contents: PlanContents): Gap {
   return contents.clearanceMeasured
     ? NO_GAP
-    : { count: raisedTrackScope(contents).count, why: "until a train is measured" };
+    : {
+        count: raisedTrackScope(contents).count,
+        why: "until the catalog's trains and the space under raised track are measured",
+      };
 }
 
 function reachGap(contents: PlanContents): Gap {

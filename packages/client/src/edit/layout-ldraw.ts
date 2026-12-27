@@ -1,4 +1,5 @@
-import type { LayerTable } from "@brr/domain";
+import { articulatedMatrix, type KernelArticulation, type LayerTable } from "@brr/domain";
+import type { Placeable } from "./placeable.ts";
 import type {
   LayoutColourInput,
   LayoutFieldPose,
@@ -172,34 +173,20 @@ export async function layoutLdrawInput(
       if (file.kind === "original") {
         models.set(file.key, { kind: "original", key: file.key, name: file.name, text: file.text });
       } else {
-        const { parts: placed, partTransforms } = placeable;
-        const drawn = [];
-        const inline = new Set<string>();
-        for (let i = 0; i < partTransforms.count; i++) {
-          const partId = parts[partTransforms.partIndex[i] ?? 0]?.id;
-          if (partId === undefined) throw new Error(`${placeable.label} draws an unknown part`);
-          const reference = libraryPath(partId);
-          if (catalog.isCustom(partId)) inline.add(reference);
-          drawn.push({
-            color: colors.codeAt(placed.colorIndex[i] ?? 0),
-            reference,
-            matrix: Array.from(
-              partTransforms.matrices.subarray(
-                i * INSTANCE_MATRIX_FLOATS,
-                (i + 1) * INSTANCE_MATRIX_FLOATS,
-              ),
-            ),
-          });
-        }
-        models.set(file.key, {
-          kind: "drawn",
-          key: file.key,
-          name: file.name,
-          notes: file.notes,
-          parts: drawn,
-          source: file.source,
-          inline: [...inline],
-        });
+        models.set(
+          file.key,
+          drawnModel(
+            placeable,
+            file.key,
+            file.name,
+            file.notes,
+            file.source,
+            catalog,
+            libraryPath,
+            parts,
+            colors,
+          ),
+        );
       }
     }
     const shift: readonly [number, number, number] =
@@ -246,6 +233,94 @@ export async function layoutLdrawInput(
     ],
     models: [...models.values()],
     colours: definedColours([...groups.values()].flat(), [...models.values()], colors),
+  };
+}
+
+function drawnModel(
+  placeable: Placeable,
+  key: string,
+  name: string,
+  notes: ReadonlyArray<string>,
+  source: string | null,
+  catalog: LdrawCatalog,
+  libraryPath: (partId: string) => string,
+  parts: ReadonlyArray<PartAsset>,
+  colors: ColorTable,
+  articulation?: KernelArticulation,
+): LayoutModelInput {
+  const { parts: placed, partTransforms } = placeable;
+  const drawn = [];
+  const inline = new Set<string>();
+  for (let i = 0; i < partTransforms.count; i++) {
+    const partId = parts[partTransforms.partIndex[i] ?? 0]?.id;
+    if (partId === undefined) throw new Error(`${placeable.label} draws an unknown part`);
+    const reference = libraryPath(partId);
+    if (catalog.isCustom(partId)) inline.add(reference);
+    drawn.push({
+      color: colors.codeAt(placed.colorIndex[i] ?? 0),
+      reference,
+      matrix:
+        articulatedMatrix(articulation, i) ??
+        Array.from(
+          partTransforms.matrices.subarray(
+            i * INSTANCE_MATRIX_FLOATS,
+            (i + 1) * INSTANCE_MATRIX_FLOATS,
+          ),
+        ),
+    });
+  }
+  return { kind: "drawn", key, name, notes, parts: drawn, source, inline: [...inline] };
+}
+
+export async function seatedModelInput(
+  placeable: Placeable,
+  refId: number,
+  articulation: KernelArticulation,
+  catalog: LdrawCatalog,
+  parts: ReadonlyArray<PartAsset>,
+  colors: ColorTable,
+): Promise<LayoutFileInput> {
+  const file = await catalog.modelFile(refId);
+  if (file.kind === "part") throw new Error(`${placeable.label} is a single part`);
+  const source = file.kind === "original" ? file.text : file.source;
+  const notes = file.kind === "drawn" ? [...file.notes] : [`Taken from ${file.name}.`];
+  if (source !== null) {
+    for (const line of source.split(/\r?\n/u)) {
+      if (/^0\s+(Author:|!LICENSE\b)/u.test(line.trim())) notes.push(line.trim().slice(2));
+    }
+  }
+  const name = `${placeable.label.replace(/\.(ldr|mpd|dat|io)$/iu, "")} (seated).ldr`;
+  const model = drawnModel(
+    placeable,
+    "seated",
+    "brr-seated.ldr",
+    [...new Set(notes)],
+    source,
+    catalog,
+    catalog.partPath,
+    parts,
+    colors,
+    articulation,
+  );
+  return {
+    name,
+    title: name.replace(/\.ldr$/u, ""),
+    notes: [],
+    groups: [
+      {
+        name: "brr-seated-layer.ldr",
+        notes: [],
+        placements: [
+          {
+            color: INHERITED_COLOR,
+            target: { kind: "model", key: model.key },
+            pose: { kind: "lattice", x: 0, z: 0, yPlates: 0, turn: 0, shift: [0, 0, 0] },
+          },
+        ],
+      },
+    ],
+    models: [model],
+    colours: definedColours([], [model], colors),
   };
 }
 
@@ -298,4 +373,43 @@ function definedColours(
       },
     ];
   });
+}
+
+const STANDING_MODEL = "0 !BRR STANDING ";
+
+export function standingModelOf(text: string): string | null {
+  const lines = text.split(/\r?\n/u);
+  const seated = lines.indexOf("0 FILE brr-seated.ldr");
+  if (seated < 0) return null;
+  if (
+    seated > 0 &&
+    !lines
+      .slice(0, seated)
+      .filter((line) => line.startsWith("0 FILE "))
+      .every((line) => line.startsWith("0 FILE brr-frame-"))
+  ) {
+    return null;
+  }
+  for (const line of lines.slice(seated + 1)) {
+    if (line.startsWith("0 FILE ")) break;
+    if (line.startsWith(STANDING_MODEL)) return line.slice(STANDING_MODEL.length) || null;
+  }
+  return null;
+}
+
+export function seatedModelText(exported: string, standing: string): string {
+  const sections: string[][] = [];
+  for (const line of exported.split(/\r?\n/u)) {
+    if (line.startsWith("0 FILE ")) sections.push([line]);
+    else sections.at(-1)?.push(line);
+  }
+  const seated = sections.findIndex((section) => section[0] === "0 FILE brr-seated.ldr");
+  if (seated < 0) throw new Error("The seated model could not be written");
+  const lines = sections.slice(seated).flat();
+  const next = lines.findIndex((line, index) => index > 0 && line.startsWith("0 FILE "));
+  const kept = lines.filter(
+    (line, index) => line !== "0 !BRR FRAME ORIGIN" || (next >= 0 && index > next),
+  );
+  kept.splice(1, 0, `${STANDING_MODEL}${standing}`);
+  return kept.join("\n");
 }

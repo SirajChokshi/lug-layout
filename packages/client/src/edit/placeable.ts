@@ -48,6 +48,7 @@ export interface PlaceableCells {
   readonly columnTop: Int16Array;
   readonly footing: InstanceFooting;
   readonly parts: PlaceablePartCells;
+  readonly partsUpSixteenths?: number;
   readonly footprintCells: number;
   readonly flatCells: number;
   readonly heightPlates: number;
@@ -239,12 +240,6 @@ function wholeCells(ldu: number, what: string): number {
   return cells;
 }
 
-function bakedPartCells(parts: ModelPartCells | null, label: string): PlaceablePartCells {
-  if (!parts)
-    throw new Error(`model ${label} has no part cells from the bake, so it cannot be placed`);
-  return parts;
-}
-
 function slabPartCells(cells: number, bottomLdu: number, topLdu: number): PlaceablePartCells {
   const start = Int32Array.from({ length: cells + 1 }, (_, c) => c);
   const cellBox = new Int16Array(cells * PART_CELL_PLAN_INTS);
@@ -277,6 +272,9 @@ function modelCells(cells: ModelCells, shift: Vec3, label: string): PlaceableCel
     columnTop[i] = Math.max(0, top);
     heightPlates = Math.max(heightPlates, columnTop[i] ?? 0);
   }
+  const parts = cells.partCells;
+  if (!parts)
+    throw new Error(`model ${label} has no part cells from the bake, so it cannot be placed`);
   return {
     cellX0: wholeCells(cells.originX + shift[0], `${label} cell origin x`),
     cellZ0: wholeCells(cells.originZ + shift[2], `${label} cell origin z`),
@@ -286,7 +284,8 @@ function modelCells(cells: ModelCells, shift: Vec3, label: string): PlaceableCel
     columnBottom,
     columnTop,
     footing: cells.footing,
-    parts: bakedPartCells(cells.partCells, label),
+    parts,
+    partsUpSixteenths: Math.round((cells.restY + shift[1]) * SIXTEENTHS_PER_LDU),
     footprintCells: cells.footprint.length,
     flatCells: cells.flat.length,
     heightPlates,
