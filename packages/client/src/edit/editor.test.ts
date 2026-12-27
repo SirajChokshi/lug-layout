@@ -47908,6 +47908,85 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   expect(listedNow()).toEqual([]);
 }, 180_000);
 
+it("warns on the ghost while a custom gantry is held or dragged into a train's path, clears the warning away from the track, and agrees with the check after placing", async () => {
+  const { editor, backend, catalog, frame } = await clearanceEditor(
+    await engineModuleBytes("layout"),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  const item = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await clearanceSettled(editor, frame);
+  const before = editor.snapshot().placements;
+  const shown = () => {
+    const feedback = placementFeedback(editor.snapshot());
+    return {
+      ghost: ghostVerdict(editor.snapshot())?.tone ?? null,
+      warnings: (feedback?.lines ?? []).map(lineText).filter((text) => text.includes("block")),
+    };
+  };
+  const settle = async () => {
+    await settledHover(editor, frame);
+    for (let i = 0; i < 20; i++) await frame();
+  };
+  const hover = async (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    await settle();
+    return shown();
+  };
+
+  await chosen(editor, item);
+  const clear = await hover(8, 24);
+  const blocking = await hover(8, -9);
+  backend.aim(8 * STUD, 24 * STUD);
+  editor.pointerMove(0, 0);
+  const movedAway = shown();
+  const clearAgain = await hover(8, 24);
+  const blockingAgain = await hover(8, -9);
+  expect(editor.snapshot().placements).toBe(before);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+
+  expect(clear.warnings).toEqual([]);
+  expect(blocking.ghost).toBe("warns");
+  expect(blocking.warnings).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(movedAway.warnings).toEqual([]);
+  expect(clearAgain.warnings).toEqual([]);
+  expect(blockingAgain).toEqual(blocking);
+  expect(editor.snapshot().placements).toBe(before + 1);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([
+    { model: "my-gantry.ldr", train: expect.stringContaining(TALLEST_TRAIN), proved: true },
+  ]);
+
+  selectAt(editor, backend, 8 * STUD, -9 * STUD);
+  backend.aim(8 * STUD, -9 * STUD);
+  editor.selectDragStart(0, 0, false);
+  const drag = async (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    for (let i = 0; i < 20; i++) await frame();
+    return shown();
+  };
+  const draggedClear = await drag(8, 24);
+  const draggedBack = await drag(16, -9);
+  const draggedClearAgain = await drag(8, 24);
+  editor.selectDragEnd(0, 0, 0);
+  await clearanceSettled(editor, frame);
+
+  expect(draggedClear.warnings).toEqual([]);
+  expect(draggedBack.ghost).toBe("warns");
+  expect(draggedBack.warnings).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(draggedClearAgain.warnings).toEqual([]);
+  expect(editor.snapshot().gesture).toBeNull();
+  expect(editor.snapshot().trainClearance.blocked).toEqual([]);
+}, 180_000);
+
 const OTHER_TRACK_Z = 32 * STUD;
 
 it("names the train whose track reaches a custom gantry, not a train of the same cars standing on track of its own", async () => {
