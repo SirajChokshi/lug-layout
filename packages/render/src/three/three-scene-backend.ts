@@ -4393,17 +4393,23 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     boxes: ReadonlyArray<WorldBox>,
     make: () => Group | LineSegments,
   ): Anchored[] {
+    const retain = group === this.hoverGroup;
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
       if (!extra) continue;
+      if (retain) {
+        extra.object.visible = false;
+        continue;
+      }
       group.remove(extra.object);
       extra.object.dispose();
       disposeDescendants(extra.object);
     }
-    return boxes.map((box, i) => {
+    const fitted: Anchored[] = boxes.map((box, i) => {
       const reused = shown[i]?.object;
       const lines = reused ?? make();
       if (!reused) group.add(lines);
+      if (retain) lines.visible = true;
       lines.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
       lines.position.y = (box.minY + box.maxY) / 2;
       const anchored = {
@@ -4414,6 +4420,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(anchored);
       return anchored;
     });
+    if (retain) {
+      for (let i = boxes.length; i < shown.length; i++) {
+        const extra = shown[i];
+        if (extra) fitted.push(extra);
+      }
+    }
+    return fitted;
   }
 
   private positionAnchored(anchored: Anchored): void {

@@ -1926,7 +1926,13 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
     .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
     .flatMap((child) => (child === liveRoot ? liveRoot.children : [child]))
     .map((container) =>
-      container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
+      container.children.map(
+        (child) =>
+          labels.get(child) ??
+          (container === backend["hoverGroup"] && !child.visible
+            ? `hidden at x ${child.position.x}`
+            : `at x ${child.position.x}`),
+      ),
     );
 }
 
@@ -2027,7 +2033,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 210", "at x 10"],
       ["at x 710"],
       ["at x 410", "at x 510"],
-      ["at x 710"],
+      ["at x 710", "hidden at x 810"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -2039,7 +2045,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 210", "at x 10"],
       ["at x 710"],
       ["at x 410", "at x 510"],
-      ["at x 710"],
+      ["at x 710", "hidden at x 810"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
