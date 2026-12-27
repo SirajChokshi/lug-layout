@@ -21807,7 +21807,17 @@ it("road-snaps a road plate dragged into the level-crossing set out to the flush
   expect(await workerAnswers({ editor, frame })).toBe(true);
   editor.chooseItem(null);
   expect(selectAt(editor, backend, -1600, 300)?.item).toBe("ldraw:44336p04@72");
-  const dragged = dragGroup(editor, backend, [-1600, 300], [-400, 300]);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
+  backend.aim(-1600, 300);
+  editor.selectDragStart(0, 0, false);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
+  backend.aim(-400, 300);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
+  const dragged = { gesture: editor.snapshot().gesture };
+  editor.selectDragEnd(0, 0, 0);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
   expect(dragged.gesture).toMatchObject({ kind: "move", refusal: null });
   expect(posesOf(editor).filter((pose) => pose.startsWith("ldraw:44336p04@72"))).toEqual([
     "ldraw:44336p04@72 -540,260 y0",
@@ -22047,6 +22057,10 @@ it("selects a switch's run on a double-click in select mode without throwing it 
 
 function turnOutcome(editor: IEditor, direction: 1 | -1) {
   editor.rotate(0, direction);
+  return readTurnOutcome(editor);
+}
+
+function readTurnOutcome(editor: IEditor) {
   const { selection, selectionRefusal } = editor.snapshot();
   const lastRefusal = editor.lastRefusal;
   return {
@@ -22097,7 +22111,7 @@ it("turns a module together with the set lifted onto it, turns the set itself, a
 }, 120_000);
 
 it("turns a placed road plate into a mismatch with its neighbour without refusing it, and the readout and the plan's road join rule report the mismatch", async () => {
-  const { editor, backend, container } = await startEditor([]);
+  const { editor, backend, container, frame } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
   const planId = oneTableRoom(plans);
   const straight = "ldraw:44336p04@72";
@@ -22107,6 +22121,7 @@ it("turns a placed road plate into a mismatch with its neighbour without refusin
   backend.aim(320, 960);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
   const joinedFirst = {
     mismatchedCells: editor.snapshot().roads.mismatchedCells,
@@ -22114,7 +22129,9 @@ it("turns a placed road plate into a mismatch with its neighbour without refusin
   };
 
   expect(selectAt(editor, backend, 320, 960)?.item).toBe(straight);
-  const turned = turnOutcome(editor, 1);
+  editor.rotate(0, 1);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
+  const turned = readTurnOutcome(editor);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
   const roadJoin = plans.issues(planId).filter((issue) => issue.rule === "roadJoin");
 
@@ -42600,7 +42617,7 @@ it.each([
 ])(
   "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
   async ({ stand, reason }) => {
-    const { editor, backend } = await startImportingEditor();
+    const { editor, backend, frame } = await startImportingEditor();
     const place = placer(editor, backend);
     for (const x of [0, 640, 1280, 1920]) await place(BASEPLATE, x, 0);
     await stand({ editor, backend, place });
@@ -42612,6 +42629,7 @@ it.each([
     await chosen(editor, road);
     editor.rotate(0);
     dragFill(editor, backend, [0, 0], [1920, 0]);
+    expect(await workerAnswers({ editor, frame })).toBe(true);
     const last = editor.snapshot().lastFill;
 
     expect({ placed: last?.placed, refused: last?.refused, reason: last?.reason }).toEqual({
@@ -42899,7 +42917,7 @@ it.each([
 );
 
 it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier tile sits (+10240, −12160) away", async () => {
-  const { editor, backend } = await startImportingEditor();
+  const { editor, backend, frame } = await startImportingEditor();
   const place = placer(editor, backend);
   for (const x of [0, 640]) await place(BASEPLATE, x, 640);
   await place(BASEPLATE, 10240, -11520);
@@ -42916,6 +42934,7 @@ it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier ti
   );
   await chosen(editor, road);
   editor.rotate(0);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
   for (let z = -11520; z <= 640; z += 640) {
     for (let x = 640; x <= 10880; x += 640) {
       if ((x === 640 && z === 640) || (x === 10240 && z === -11520)) continue;
