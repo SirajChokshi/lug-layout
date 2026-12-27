@@ -1,11 +1,23 @@
+import { STUD_LDU } from "@brr/math";
 import type { Container } from "inversify";
+import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   layoutKernelOf,
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER, TRACK_WORLD } from "../tokens.ts";
+import { LAYOUT_FOCUS } from "../input/key-focus.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
+import {
+  EDITOR_CAMERA,
+  INPUT_CONTROLLER,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
+  OUTCOMES,
+  SIM_WORKER_FACTORY,
+  TRACK_WORLD,
+} from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -439,6 +451,179 @@ it.each([
 
     expect(atOnce).toMatchObject(ends);
     expect(await afterTrain(false, act)).toEqual(atOnce);
+  },
+  TIMEOUT_MS,
+);
+
+async function customTrainsAfterSetup() {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend, container } = started;
+  container.rebind(SIM_WORKER_FACTORY).toConstantValue(() => new MessageChannel().port1);
+  const bytes = new Uint8Array(
+    await readFile(new URL("../../../import/test-data/my-flatbed-wagon.ldr", import.meta.url)),
+  );
+  expect(await editor.importModelFile({ name: "my-flatbed-wagon.ldr", bytes })).toBe(true);
+  await answered(editor);
+  const wagon = editor.snapshot().modelImport?.item;
+  if (!wagon) throw new Error("custom wagon was not imported");
+  await layStraights(started);
+  await layStraights(started, SECOND_LINE_LDU);
+  await placeAt(editor, backend, wagon, -300, 0);
+  await answered(editor);
+  await placeAt(editor, backend, wagon, -300, SECOND_LINE_LDU);
+  await answered(editor);
+  await layStraights(started, 4000);
+  await chosen(editor, null);
+  await answered(editor);
+  backend.aim(-300, 0);
+  editor.click(0, 0, 0);
+  await answered(editor);
+  const input = container.get(INPUT_CONTROLLER);
+  const outcomes = container.get(OUTCOMES);
+  const press = (key: string, ctrlKey = false, shiftKey = false) => {
+    input.keyDown({
+      key,
+      ctrlKey,
+      metaKey: false,
+      shiftKey,
+      altKey: false,
+      repeat: false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
+    });
+    input.keyUp({
+      key,
+      ctrlKey,
+      metaKey: false,
+      shiftKey,
+      altKey: false,
+      repeat: false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
+    });
+  };
+  return { ...started, press, outcomes };
+}
+
+it(
+  "deletes only the selected train when Delete follows an undo before the worker answers",
+  async () => {
+    const started = await customTrainsAfterSetup();
+    const { editor, press, outcomes } = started;
+    const selected = editor.snapshot().selection;
+    expect(selected?.members.map((member) => member.kind)).toEqual(["train"]);
+    const before = editor.dump();
+    press("z", true);
+    expect(editor.snapshot().selection).toBeNull();
+    expect(editor.layoutWaiting()).toBe(true);
+    press("Delete");
+    expect(editor.snapshot().trains).toHaveLength(2);
+    await answered(editor);
+    const after = editor.dump();
+    expect(editor.snapshot().trains).toHaveLength(1);
+    expect(after.placements.refId).toEqual(before.placements.refId);
+    expect([...new Set(after.laidTrack.map(({ position }) => Number(position[4])))]).toEqual([
+      0,
+      SECOND_LINE_LDU / STUD_LDU,
+    ]);
+    expect(editor.snapshot().selection).toBeNull();
+
+    editor.selectAll();
+    await answered(editor);
+    const remaining = editor
+      .snapshot()
+      .selection?.members.filter((member) => member.kind === "train");
+    expect(remaining).toHaveLength(1);
+    expect(remaining?.[0]?.box.minZ).toBeGreaterThan(SECOND_LINE_LDU / 2);
+    await layStraights(started, 4000);
+    await chosen(editor, null);
+    editor.selectPlacements([]);
+    await answered(editor);
+
+    press("z", true);
+    expect(editor.snapshot().selection).toBeNull();
+    press("Delete");
+    await answered(editor);
+    expect(editor.snapshot().trains).toHaveLength(1);
+    const latest = outcomes.latest();
+    expect(latest && spokenText(latest.text)).toContain("nothing is selected");
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  { key: "r", ctrl: false, shift: false },
+  { key: "r", ctrl: false, shift: true },
+  { key: "d", ctrl: true, shift: false },
+  { key: "f", ctrl: false, shift: false },
+  { key: "c", ctrl: true, shift: false },
+  { key: "ArrowRight", ctrl: false, shift: false },
+  { key: "g", ctrl: true, shift: false },
+  { key: "g", ctrl: true, shift: true },
+])(
+  "applies $key (Ctrl $ctrl, Shift $shift) to a selected train whose view waits for the worker",
+  async ({ key, ctrl, shift }) => {
+    const run = async (wait: boolean) => {
+      const started = await customTrainsAfterSetup();
+      const { editor, container, press, outcomes } = started;
+      const camera = container.get(EDITOR_CAMERA);
+      const focused = vi.spyOn(camera, "focus");
+      press("z", true);
+      const pending = editor.layoutWaiting() && editor.snapshot().selection === null;
+      if (wait) await answered(editor);
+      press(key, ctrl, shift);
+      await answered(editor);
+      const snapshot = editor.snapshot();
+      const latest = outcomes.latest();
+      return {
+        pending,
+        placements: started.editor.dump().placements.refId.length,
+        consists: editor.snapshot().trains.map(({ onRails }) => onRails),
+        selected: snapshot.selection?.members.map((member) => ({
+          kind: member.kind,
+          box: member.box,
+        })),
+        mode: snapshot.mode,
+        active: snapshot.activeItem,
+        clipboard: snapshot.clipboard,
+        camera: focused.mock.calls.map(([box]) => box),
+        outcome: latest ? spokenText(latest.text) : null,
+        refusal: snapshot.selectionRefusal,
+      };
+    };
+    const pending = await run(false);
+    expect(pending.pending).toBe(true);
+    expect(pending.outcome ?? "").not.toContain("nothing is selected");
+    expect({
+      focused: key === "f" ? pending.camera.length : 0,
+      placing: key === "d" ? pending.mode === "place" : false,
+    }).toEqual({ focused: key === "f" ? 1 : 0, placing: key === "d" });
+    expect(await run(true)).toEqual(pending);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "deletes the train that was selected when Delete was pressed, even if the selection changes while waiting",
+  async () => {
+    const { editor, backend, press } = await customTrainsAfterSetup();
+    press("z", true);
+    expect(editor.snapshot().selection).toBeNull();
+    expect(editor.layoutWaiting()).toBe(true);
+    press("Delete");
+    backend.aim(-300, SECOND_LINE_LDU);
+    editor.click(0, 0, 0);
+    await answered(editor);
+    expect(editor.snapshot().trains).toHaveLength(1);
+    editor.selectAll();
+    await answered(editor);
+    const remaining = editor
+      .snapshot()
+      .selection?.members.filter((member) => member.kind === "train");
+    expect(remaining).toHaveLength(1);
+    expect(remaining?.[0]?.box.minZ).toBeGreaterThan(SECOND_LINE_LDU / 2);
   },
   TIMEOUT_MS,
 );

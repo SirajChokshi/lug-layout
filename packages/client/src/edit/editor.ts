@@ -1539,6 +1539,7 @@ export interface EditorSnapshot
   readonly ghostRot: number;
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
+  readonly pendingTrains?: ReadonlyArray<number>;
   readonly selectionRefusal: string | null;
   readonly takingOut: string | null;
   readonly insideView: "off" | "loading" | "on";
@@ -3725,6 +3726,7 @@ const NO_SELECTION_NOTES = {
   selectionLeaves: NO_LEFT_JOINS,
 } as const;
 const NO_NOTES_CHANGED = {} as const;
+const NO_PENDING_TRAINS: ReadonlyArray<number> = [];
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";
 const SEATS_PENDING =
@@ -25245,7 +25247,16 @@ export class Editor implements IEditor, IEditedWorld {
       }) ?? [],
     );
     this.judgeSelectionAsOneBody();
-    this.update({ selection, ...notes });
+    const pendingTrains =
+      selection === null && this.railsOwed()
+        ? members.flatMap((member) =>
+            (member.kind === "train" || member.kind === "vehicle") && member.train.live
+              ? [this.trainSlot(member.train)]
+              : [],
+          )
+        : NO_PENDING_TRAINS;
+    if (pendingTrains.length > 0) this.trainBoxOwed = true;
+    this.update({ selection, pendingTrains, ...notes });
   }
 
   private selectionMidEdit(): boolean {
@@ -25524,6 +25535,13 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       const vehicle = this.selection.vehicle;
+      if (
+        this.selection.members.some(
+          (member) => member.kind === "train" || member.kind === "vehicle",
+        ) &&
+        this.railsOwed()
+      )
+        throw LAYOUT_PENDING;
       if (vehicle) {
         if (!this.state.readOnly) this.turnVehicle(vehicle.train, vehicle.member, eventTimeMs);
         return;
@@ -26246,6 +26264,15 @@ export class Editor implements IEditor, IEditedWorld {
   placeMoreLikeSelection(eventTimeMs: number): void {
     this.settleEdit(() => {
       const { readOnly } = this.state;
+      if (
+        !readOnly &&
+        this.railsOwed() &&
+        this.selection.members.length > 0 &&
+        this.selection.members.every(
+          (member) => member.kind === "train" || member.kind === "vehicle",
+        )
+      )
+        throw LAYOUT_PENDING;
       const selection =
         this.replayingInput !== null ? this.selection.view(this.views) : this.state.selection;
       if (!selection || readOnly) return;
