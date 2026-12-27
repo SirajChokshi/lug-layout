@@ -5,7 +5,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER, TRACK_WORLD } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -13,6 +13,8 @@ import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
+const SECOND_LINE_LDU = 2000;
+const FAR_FROM_ROADS_LDU = 6000;
 const disposals: Array<() => void> = [];
 
 afterEach(() => {
@@ -51,17 +53,21 @@ async function answeredBetweenFrames(
   expect(editor.layoutWaiting()).toBe(false);
 }
 
-async function layStraights({ editor, backend }: Started): Promise<void> {
+async function aimStraights({ editor, backend }: Started, z: number): Promise<void> {
   await chosen(editor, STRAIGHTS);
-  backend.aim(-960, 0);
+  backend.aim(-960, z);
   editor.pointerMove(0, 0);
   await answered(editor);
   editor.dragStart(0, 0);
-  backend.aim(320, 0);
+  backend.aim(320, z);
   editor.dragMove(0, 0);
   await answered(editor);
-  editor.dragEnd(0, 0, 0);
-  await answered(editor);
+}
+
+async function layStraights(started: Started, z = 0): Promise<void> {
+  await aimStraights(started, z);
+  started.editor.dragEnd(0, 0, 0);
+  await answered(started.editor);
 }
 
 it(
@@ -91,6 +97,65 @@ it(
       crossed: 1,
       undone: 0,
       redone: 1,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "keeps every crossing and its ramps as they are when track is laid or deleted far from the roads or that is undone, and works out only the crossing whose track or road plate changed",
+  async () => {
+    const started = await editorAnsweredByMessage();
+    const { editor, backend, container } = started;
+    const road = await importUsersBricks(editor, "my-road.ldr", [
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+    ]);
+    for (const z of [0, SECOND_LINE_LDU]) await layStraights(started, z);
+    editor.setPlacementMode("precise");
+    for (const z of [0, SECOND_LINE_LDU]) {
+      await placeAt(editor, backend, road, -480, z);
+      await answered(editor);
+    }
+    const world = container.get(TRACK_WORLD);
+    const workedOutBy = async (act: () => void) => {
+      const before = world.crossings();
+      const candidates = new Set(before.map(({ crossing }) => crossing.candidates));
+      const ramps = new Set(before.map((crossing) => crossing.ramps));
+      act();
+      await answered(editor);
+      const after = world.crossings();
+      return {
+        tracks: after.map(({ crossing }) => crossing.tracks.length),
+        crossings: after.filter(({ crossing }) => !candidates.has(crossing.candidates)).length,
+        ramps: after.filter((crossing) => !ramps.has(crossing.ramps)).length,
+      };
+    };
+    const select = async (x: number, z: number) => {
+      await chosen(editor, null);
+      backend.aim(x, z);
+      editor.click(0, 0, 0);
+      await answered(editor);
+    };
+    await aimStraights(started, FAR_FROM_ROADS_LDU);
+    const laidFar = await workedOutBy(() => editor.dragEnd(0, 0, 0));
+    await select(-320, FAR_FROM_ROADS_LDU);
+    const deletedFar = await workedOutBy(() => editor.deleteSelection(0));
+    const undoneFar = await workedOutBy(() => editor.undo(0));
+    await select(-320, 0);
+    const deletedOnRoad = await workedOutBy(() => editor.deleteSelection(0));
+    const undoneOnRoad = await workedOutBy(() => editor.undo(0));
+    await select(-480, SECOND_LINE_LDU + 200);
+    const roadMoved = await workedOutBy(() => editor.moveSelectionBy(0, 640, 0));
+
+    const kept = { tracks: [3, 3], crossings: 0, ramps: 0 };
+    const one = { tracks: [3, 3], crossings: 1, ramps: 1 };
+    expect({ laidFar, deletedFar, undoneFar, deletedOnRoad, undoneOnRoad, roadMoved }).toEqual({
+      laidFar: kept,
+      deletedFar: kept,
+      undoneFar: kept,
+      deletedOnRoad: { tracks: [1, 1, 3], crossings: 2, ramps: 2 },
+      undoneOnRoad: one,
+      roadMoved: one,
     });
   },
   TIMEOUT_MS,
