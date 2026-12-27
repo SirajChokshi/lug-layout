@@ -5,7 +5,7 @@ use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldcad_path::{
-    donor_key, FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
+    FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
 };
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
@@ -834,7 +834,7 @@ fn piece_lines(piece: &PathPiece) -> Vec<Line> {
 fn section_extent(
     sections: &[Section],
     index: &HashMap<String, usize>,
-    donors: &HashMap<String, (f64, f64)>,
+    donors: &FlexibleDonors,
     at: usize,
     depth: usize,
 ) -> Option<(f64, f64)> {
@@ -856,7 +856,7 @@ fn section_extent(
                     Some(&child) if depth < MAX_SUBMODEL_DEPTH => {
                         section_extent(sections, index, donors, child, depth + 1)
                     }
-                    _ => donors.get(&donor_key(reference)).copied(),
+                    _ => donors.extent(reference),
                 };
                 let Some((from, to)) = child else {
                     continue;
@@ -919,12 +919,6 @@ fn path_part_text(section: &Section, lines: &[Line]) -> String {
 }
 
 fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDonors) {
-    if sections
-        .iter()
-        .all(|section| section.ldcad_path.is_none() && section.path.is_none())
-    {
-        return;
-    }
     let index: HashMap<String, usize> = names
         .iter()
         .enumerate()
@@ -941,13 +935,12 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
                     }))
         })
         .collect();
-    let donor_extents = donors.extents();
     let extents: Vec<Option<(f64, f64)>> = (0..sections.len())
-        .map(|at| section_extent(sections, &index, &donor_extents, at, 0))
+        .map(|at| section_extent(sections, &index, donors, at, 0))
         .collect();
     let embedded = |reference: &str| {
         let &at = index.get(&ldraw::normalize_reference(reference))?;
-        extents[at].or_else(|| donor_extents.get(&donor_key(reference)).copied())
+        extents[at].or_else(|| donors.extent(reference))
     };
     let fallback_section = |reference: &str| {
         index
