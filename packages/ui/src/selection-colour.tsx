@@ -80,11 +80,7 @@ export function SelectionColour({
               const color = Number(event.currentTarget.value);
               if (event.currentTarget.value === "" || color === colours.current) return;
               setPending(color);
-              void editor
-                .recolourSelection(color, event.timeStamp)
-                .then(() => editor.selectionColours())
-                .then((next) => setColours(next))
-                .finally(() => setPending(null));
+              void editor.recolourSelection(color, event.timeStamp).finally(() => setPending(null));
             }}
           >
             {shown === null && (

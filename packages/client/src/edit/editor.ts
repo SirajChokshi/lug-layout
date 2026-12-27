@@ -7553,8 +7553,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.libraryColours ??= Promise.all([
       this.loader.loadLibraryParts(EDITOR_LOD),
       this.loader.loadIndex(EDITOR_LOD),
+      this.loader.loadCrosswalk(EDITOR_LOD),
     ]).then(
-      ([file, index]) => (file === null ? new Map() : libraryColourParts(file, index.colors)),
+      ([file, index, crosswalk]) =>
+        file === null ? new Map() : libraryColourParts(file, index.colors, crosswalk),
       (error: unknown) => {
         this.libraryColours = null;
         throw error;

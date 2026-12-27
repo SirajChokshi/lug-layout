@@ -13,6 +13,10 @@ const MIDDLE: LatticePoint = { x: 0, z: 0 };
 const RIGHT: LatticePoint = { x: 160, z: 0 };
 const MODEL: LatticePoint = { x: 0, z: 160 };
 
+function written(poses: ReadonlyArray<object>): string[] {
+  return poses.map((pose) => JSON.stringify(pose)).toSorted();
+}
+
 test("selected single parts and a baseplate change to produced colours in place, with undo, redo, parts list and reloading", async ({
   page,
 }) => {
@@ -110,7 +114,5 @@ test("selected single parts and a baseplate change to produced colours in place,
 
   await editor.saved();
   await editor.reload();
-  const written = (poses: ReadonlyArray<object>): string[] =>
-    poses.map((pose) => JSON.stringify(pose)).toSorted();
   await expect.poll(async () => written(await editor.poses())).toEqual(written(final));
 });

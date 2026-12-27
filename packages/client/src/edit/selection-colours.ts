@@ -1,7 +1,9 @@
+import type { CatalogCrosswalk } from "@brr/catalog";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
+import { importListing } from "../catalog/catalog-listing.ts";
 import type { LibraryPartsFile } from "@brr/schema/bundle";
 import { importedSha256, pieceOfRef } from "@brr/schema/world";
-import { libraryPartFile } from "../catalog/library-part-placer.ts";
+import { colorDisplayName } from "../catalog/palette-index.ts";
 import type {
   CatalogColorView,
   CatalogItemView,
@@ -30,10 +32,42 @@ export interface LibraryColourPart {
 
 const LDRAW = "ldraw:";
 
-export function colourablePart(
-  catalog: Pick<IPlaceableCatalog, "itemView">,
-  placeable: Placeable,
-): ColourablePart | null {
+type PartCatalog = Pick<IPlaceableCatalog, "itemView" | "importedFile" | "parts" | "colors">;
+
+const singleFiles = new WeakMap<Placeable, ColourablePart | null>();
+
+function singleFilePart(catalog: PartCatalog, placeable: Placeable): ColourablePart | null {
+  const known = singleFiles.get(placeable);
+  if (known !== undefined) return known;
+  let found: ColourablePart | null = null;
+  const source = placeable.parts.count === 1 ? catalog.importedFile(placeable) : null;
+  const part = catalog.parts()[placeable.parts.partIndex[0] ?? -1];
+  const index = placeable.parts.colorIndex[0];
+  if (
+    source !== null &&
+    part !== undefined &&
+    index !== undefined &&
+    !/\.io$/iu.test(source.name)
+  ) {
+    const code = catalog.colors().codeAt(index);
+    const name = catalog.colors().nameOfCode(code);
+    const listing = importListing({
+      text: ldrawFileText(source.bytes),
+      partIds: [part.id],
+      instanceCount: 1,
+      ldrawColor: [code],
+      titleOf: () => part.title,
+      colorOf: () => (name === null ? undefined : { code, name, rgb: "" }),
+    });
+    if (listing.kind === "part" && part.id.startsWith(LDRAW)) {
+      found = { kind: "library", partId: part.id, color: code };
+    }
+  }
+  singleFiles.set(placeable, found);
+  return found;
+}
+
+export function colourablePart(catalog: PartCatalog, placeable: Placeable): ColourablePart | null {
   if (placeable.kind === "baseplate" || placeable.kind === "road-plate") {
     return { kind: "catalog", partId: placeable.group, color: placeable.worldColor };
   }
@@ -46,6 +80,9 @@ export function colourablePart(
   }
   const view = catalog.itemView(placeable.id);
   const listing = view?.listing;
+  if (view !== undefined && listing === undefined && view.officialSet !== true) {
+    return singleFilePart(catalog, placeable);
+  }
   if (listing?.kind !== "part" && listing?.kind !== "variant") return null;
   if (!listing.item.startsWith(LDRAW) || !view?.color) return null;
   const at = listing.item.lastIndexOf("@");
@@ -57,6 +94,7 @@ export function colourablePart(
 export function libraryColourParts(
   file: LibraryPartsFile,
   colors: ReadonlyArray<CatalogColorView>,
+  crosswalk: CatalogCrosswalk,
 ): ReadonlyMap<string, LibraryColourPart> {
   const byCode = new Map(
     colors.map((color) => [color.code, { code: color.code, name: color.name, rgb: color.rgb }]),
@@ -74,6 +112,19 @@ export function libraryColourParts(
     if (id !== undefined) {
       parts.set(`${LDRAW}${id}`, { title: (file.parts.title[i] ?? "").trim(), colors: produced });
     }
+  }
+  const byRebrickable = new Map<string, LibraryColourPart>();
+  for (let i = 0; i < file.parts.id.length; i++) {
+    const rebrickable = file.parts.rebrickable[i];
+    const entry = parts.get(`${LDRAW}${file.parts.id[i] ?? ""}`);
+    if (rebrickable !== undefined && entry !== undefined && !byRebrickable.has(rebrickable)) {
+      byRebrickable.set(rebrickable, entry);
+    }
+  }
+  for (const [id, ids] of crosswalk.parts) {
+    if (parts.has(id) || ids.rebrickable === null) continue;
+    const entry = byRebrickable.get(ids.rebrickable);
+    if (entry !== undefined) parts.set(id, entry);
   }
   return parts;
 }
@@ -95,7 +146,6 @@ export function recolouredPartFile(
   title: string,
   color: CatalogColorView,
 ): ModelFileInput | null {
-  const named = libraryPartFile({ id: part.partId.slice(LDRAW.length), title }, color);
   const lines = ldrawFileText(source.bytes).split(/(?<=\n)/u);
   const placements: Array<{ readonly index: number; readonly tokens: string[] }> = [];
   for (let i = 0; i < lines.length; i++) {
@@ -116,5 +166,8 @@ export function recolouredPartFile(
   if (target === undefined) return null;
   const line = lines[target.index] ?? "";
   lines[target.index] = line.replace(/^(\s*1\s+)\S+/u, `$1${color.code}`);
-  return { name: named.name, bytes: new TextEncoder().encode(lines.join("")) };
+  return {
+    name: `${part.partId.slice(LDRAW.length)} ${title} in ${colorDisplayName(color.name)}.ldr`,
+    bytes: new TextEncoder().encode(lines.join("")),
+  };
 }
