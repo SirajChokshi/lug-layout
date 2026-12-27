@@ -5524,6 +5524,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
   private heldTurnsMade = 0;
+  private settledRoadTurn: { readonly item: string; readonly rot: number } | null = null;
   private hoverX = 0;
   private hoverZ = 0;
   private railRefusal: string | null = null;
@@ -13464,7 +13465,10 @@ export class Editor implements IEditor, IEditedWorld {
         merged.selectionPivot = live.selectionPivot;
       }
       if (result.copied === installed.copied) merged.copied = live.copied;
-      if (previous === null) this.forwardActionChanges(input, installed, result, turned);
+      if (previous === null) {
+        this.forwardActionChanges(input, installed, result, turned);
+        this.settledRoadTurn = null;
+      }
       this.writeActionCursor(merged);
       this.writeActionTools(merged);
       if (
@@ -13546,6 +13550,7 @@ export class Editor implements IEditor, IEditedWorld {
     after: ActionInput,
     turned: boolean,
   ): void {
+    const roadSettled = this.settledRoadTurn;
     if (
       this.queuedEdits.length === 0 &&
       this.afterQueuedClick.length === 0 &&
@@ -13561,16 +13566,18 @@ export class Editor implements IEditor, IEditedWorld {
         before.mode !== after.mode ||
         before.activeItem !== after.activeItem ||
         before.pendingItem !== after.pendingItem);
-    const turn =
-      turned ||
-      (!swapped &&
-        (before.ghostRot !== after.ghostRot ||
-          before.placeRot !== after.placeRot ||
-          before.pendingTurns !== after.pendingTurns ||
-          before.pendingTurnsAtX !== after.pendingTurnsAtX ||
-          before.pendingTurnsAtZ !== after.pendingTurnsAtZ ||
-          before.snapTurnTaken !== after.snapTurnTaken ||
-          before.keptRoadSnap !== after.keptRoadSnap));
+    const from = before.active?.id ?? before.pendingItem;
+    const to = after.active?.id ?? after.pendingItem;
+    const changedModel =
+      tool &&
+      (from === null || to === null
+        ? from !== to || before.mode !== after.mode
+        : !this.sameModel(from, to) || before.mode !== after.mode);
+    const turn = turned || roadSettled !== null || changedModel;
+    const settled =
+      roadSettled !== null && !turned && roadSettled.item === to ? roadSettled.rot : null;
+    const ghostRot = settled ?? after.ghostRot;
+    const placeRot = settled ?? after.placeRot;
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
@@ -13597,9 +13604,15 @@ export class Editor implements IEditor, IEditedWorld {
         later.activeItem = after.activeItem;
         later.pendingItem = after.pendingItem;
       }
-      if (turn) {
-        later.ghostRot = after.ghostRot;
-        later.placeRot = after.placeRot;
+      if (turn && later.madeAt >= input.madeAt) {
+        const receiver = later.active?.id ?? later.pendingItem;
+        const convert =
+          to !== null &&
+          receiver !== null &&
+          receiver !== to &&
+          this.tipOf(to) === this.tipOf(receiver);
+        later.ghostRot = convert ? this.turnOnCopy(ghostRot, to, receiver) : ghostRot;
+        later.placeRot = convert ? this.turnOnCopy(placeRot, to, receiver) : placeRot;
         later.pendingTurns = after.pendingTurns;
         later.pendingTurnsAtX = after.pendingTurnsAtX;
         later.pendingTurnsAtZ = after.pendingTurnsAtZ;
@@ -16036,6 +16049,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (turns !== HELD_TURN) {
       this.setHeldTurn(snaps.rot[s] ?? 0);
       this.pendingTurns = HELD_TURN;
+      if (this.replayingInput !== null)
+        this.settledRoadTurn = { item: placeable.id, rot: this.ghostRot };
     }
     const view: RoadSnapView = {
       state: "snapped",
