@@ -2,7 +2,7 @@ pub const NAMED_PARTNERS: usize = 8;
 pub const UNNAMED_PARTNER: i32 = -1;
 
 pub trait Surroundings {
-    fn beside_at(&self, cell_x: i32, cell_z: i32, from_x: i32, from_z: i32) -> Option<(i32, f64)>;
+    fn beside_at(&self, x: f64, z: f64, from_x: f64, from_z: f64) -> Option<(i32, f64)>;
     fn tallest_top(&self, placement: i32) -> f64;
 }
 

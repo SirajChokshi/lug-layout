@@ -8,7 +8,8 @@ use crate::grid::{CellGrid, Cursor};
 use crate::meeting::{RoadMeeting, Surroundings};
 use crate::placed::RoadPlacement;
 use crate::surface::{
-    across_x, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ, SIDE_LINE_OFFSET, STUD,
+    across_x, PoseError, RoadSurface, Stamp, HALF_STUD, NO_STUD, SIDE_DX, SIDE_DZ,
+    SIDE_LINE_OFFSET, STUD,
 };
 use crate::walkway::{Stretch, Walkways};
 
@@ -150,6 +151,22 @@ impl PlacedStamp {
 
     fn top(&self, cell: usize) -> i64 {
         self.stamp().top[cell] + self.y_sixteenths
+    }
+
+    fn built_beside(
+        &self,
+        surroundings: &dyn Surroundings,
+        [x, z]: [i32; 2],
+        [own_x, own_z]: [i32; 2],
+    ) -> Option<(i32, f64)> {
+        let centre =
+            |cell: i32, phase: i32| (i64::from(cell) * STUD + i64::from(phase) + HALF_STUD) as f64;
+        surroundings.beside_at(
+            centre(x, self.phase_x),
+            centre(z, self.phase_z),
+            centre(own_x, self.phase_x),
+            centre(own_z, self.phase_z),
+        )
     }
 
     fn carries_road(&self, x: i32, z: i32, top: i64) -> bool {
@@ -524,8 +541,8 @@ impl RoadNetwork {
             return;
         }
         self.grid.flag_owners_in(
-            min_cell_x.wrapping_sub(1),
-            min_cell_z.wrapping_sub(1),
+            min_cell_x.wrapping_sub(2),
+            min_cell_z.wrapping_sub(2),
             max_cell_x.wrapping_add(1),
             max_cell_z.wrapping_add(1),
             &mut self.slots.stale,
@@ -1003,7 +1020,9 @@ impl RoadNetwork {
             let Some(surroundings) = surroundings else {
                 continue;
             };
-            let Some((outside, beside_top)) = surroundings.beside_at(x, z, own_x, own_z) else {
+            let Some((outside, beside_top)) =
+                pose.built_beside(surroundings, [x, z], [own_x, own_z])
+            else {
                 continue;
             };
             let row = into.row_of(outside);
@@ -1044,8 +1063,10 @@ impl RoadNetwork {
         {
             return true;
         }
-        surroundings
-            .is_some_and(|surroundings| surroundings.beside_at(x, z, own_x, own_z).is_some())
+        surroundings.is_some_and(|surroundings| {
+            pose.built_beside(surroundings, [x, z], [own_x, own_z])
+                .is_some()
+        })
     }
 
     pub fn clean_fit(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
