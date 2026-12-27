@@ -66,6 +66,7 @@ function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
 
 export class LibraryQuery {
   readonly constraints: ReadonlyArray<QueryTerm>;
+  readonly positiveWords: ReadonlyArray<string>;
   readonly remoteText: string;
 
   readonly terms: ReadonlyArray<QueryTerm>;
@@ -73,11 +74,17 @@ export class LibraryQuery {
 
   private constructor(
     readonly text: string,
-    typed: ReadonlyArray<QueryTerm>,
+    private readonly typed: ReadonlyArray<QueryTerm>,
+    readonly knownWords: ReadonlySet<string> = new Set(),
+    readonly catalogHasWord: ((word: string) => boolean) | null = null,
   ) {
     this.terms = typed.map(stemmed);
     this.compounds = compoundsOf(typed).map((terms) => terms.map(stemmed));
     this.constraints = this.terms.filter(isConstraint);
+    this.positiveWords = this.terms
+      .filter((term) => !term.negated)
+      .flatMap(termWords)
+      .map(stem);
     this.remoteText = typed
       .filter((term) => !term.negated)
       .flatMap(termWords)
@@ -87,6 +94,13 @@ export class LibraryQuery {
   static parse(text: string): LibraryQuery {
     const trimmed = text.trim();
     return new LibraryQuery(trimmed, parsedTerms(trimmed));
+  }
+
+  withKnownWords(
+    words: ReadonlySet<string>,
+    catalogHasWord: (word: string) => boolean,
+  ): LibraryQuery {
+    return new LibraryQuery(this.text, this.typed, words, catalogHasWord);
   }
 
   get isEmpty(): boolean {

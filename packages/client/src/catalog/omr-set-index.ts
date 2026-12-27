@@ -273,6 +273,10 @@ export class OmrSetIndex {
     return this.sets.length;
   }
 
+  hasWord(word: string): boolean {
+    return this.words.has(word);
+  }
+
   themes(within: ReadonlyArray<string>): ReadonlyArray<OmrThemeChoice> {
     const key = JSON.stringify(within);
     const known = this.themeChoices.get(key);
