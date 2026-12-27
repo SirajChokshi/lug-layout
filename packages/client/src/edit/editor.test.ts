@@ -47672,6 +47672,116 @@ it("uncouples the user's wagons from behind the user's flatbed with their joint 
   expectStoodStill(uncoupled.moves(THE_FRONT), 1);
 }, 120_000);
 
+const CABOOSE_LDU = 380;
+const INTO_THE_CURVES_LDU = 1400;
+const AHEAD_OF_THE_FRONT_CAR_LDU = 150;
+
+async function threeCaboosesInCurves(sim: InThreadSim) {
+  const started = await startEditor([CABOOSE.slice(4)], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  const { editor, backend, container, catalog } = started;
+  await loadCatalogItem(catalog, CABOOSE);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [32 * STUD, 0]);
+  for (let curve = 0; curve < 8; curve++) editor.extendTrack("left", 0);
+  editor.dropTrackEnd();
+  for (const car of [0, 1, 2]) {
+    await placer(editor, backend)(CABOOSE, 5 * STUD - car * (CABOOSE_LDU - STUD), 0);
+  }
+  editor.chooseItem(null);
+  const yard = container.get(RAIL_YARD);
+  const walker = railWalker(container);
+  const onTheRails = (behindTheFrontLdu: number) => {
+    const [train] = yard.trains();
+    const head = train ? yard.seatOf(train.handle)?.head : undefined;
+    if (!head) throw new Error("the train isn't standing");
+    const { network, spot } = walker;
+    const far = behindTheFrontLdu + INTO_THE_CURVES_LDU;
+    network.advance(head.edge, head.offsetLdu, INTO_THE_CURVES_LDU, spot);
+    const point = pointBehind(walker, spot[SPOT_EDGE] ?? NO_EDGE, spot[SPOT_OFFSET] ?? 0, far);
+    if (!point) throw new Error("the rails end behind the train");
+    return point;
+  };
+  const middle = 1.5 * CABOOSE_LDU;
+  const from = onTheRails(middle);
+  const to = onTheRails(middle - INTO_THE_CURVES_LDU);
+  dragTrain(editor, backend, { x: from.xLdu, z: from.zLdu }, { x: to.xLdu, z: to.zLdu }, "drop");
+  const onCar = (car: GroundSpot, act: () => void) => () => {
+    selectAt(editor, backend, car.xLdu, car.zLdu);
+    editor.click(0, 0, 0);
+    act();
+    return editor.snapshot().selectionRefusal;
+  };
+  const frontCar = onTheRails(CABOOSE_LDU / 2);
+  const middleCar = onTheRails(middle);
+  const joints = [CABOOSE_LDU, 2 * CABOOSE_LDU].map(onTheRails);
+  expect({
+    coupled: trainLabels(editor),
+    onCurves: joints.map(({ zLdu }) => zLdu < -STUD),
+  }).toEqual({ coupled: [`${CABOOSE_NAME} + 2`], onCurves: [true, true] });
+  return {
+    ...started,
+    middleCar,
+    aheadOfTheFront: onTheRails(-AHEAD_OF_THE_FRONT_CAR_LDU),
+    uncoupleTheFront: onCar(frontCar, () => uncoupleBehindSelected(editor)),
+    uncoupleTheMiddle: onCar(middleCar, () => uncoupleBehindSelected(editor)),
+    turnTheMiddle: onCar(middleCar, () => editor.rotate(0)),
+  };
+}
+
+it("takes a train standing in curves apart car by car, turns the middle car where it stands, and couples another caboose in front of the front one, but never where the middle one stands", async () => {
+  const scene = await threeCaboosesInCurves(new InThreadSim());
+  const { editor, backend } = scene;
+  const refusals = [scene.uncoupleTheFront(), scene.uncoupleTheMiddle(), scene.turnTheMiddle()];
+  const { undo } = editor.snapshot().history;
+  const apart = trainLabels(editor);
+  const held = (spot: GroundSpot) => {
+    backend.aim(spot.xLdu, spot.zLdu);
+    editor.pointerMove(0, 0);
+    const hover = editor.snapshot().hover;
+    return { couples: hover?.couples?.end ?? null, refusal: hover?.refusal ?? null };
+  };
+  editor.chooseItem(CABOOSE);
+
+  expect({ refusals, undo, apart }).toEqual({
+    refusals: [null, null, null],
+    undo: "rotate",
+    apart: [CABOOSE_NAME, CABOOSE_NAME, CABOOSE_NAME],
+  });
+  expect(held(scene.aheadOfTheFront)).toEqual({ couples: "front", refusal: null });
+  expect(held(scene.middleCar)).toEqual({
+    couples: null,
+    refusal: `${CABOOSE_NAME} + 1 would reach track that ${CABOOSE_NAME} already stands on.`,
+  });
+}, 120_000);
+
+it("starts Play with cabooses uncoupled where they stand in curves, and drives the front one away from the others", async () => {
+  const sim = new InThreadSim();
+  const scene = await threeCaboosesInCurves(sim);
+  const { editor, container, frame } = scene;
+  scene.uncoupleTheFront();
+  scene.uncoupleTheMiddle();
+  await clearanceSettled(editor, frame);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const { status, error, trains } = play.snapshot();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(RUN_TICKS);
+  play.chooseDriven(0);
+  const moved = play.snapshot().trains.map(({ xLdu, zLdu }, train) => {
+    const from = trains[train];
+    return xLdu !== from?.xLdu || zLdu !== from.zLdu;
+  });
+
+  expect({ status, error, trains: trains.length }).toEqual({
+    status: "running",
+    error: null,
+    trains: 3,
+  });
+  expect(moved).toEqual([true, false, false]);
+}, 120_000);
+
 it("names the user's caboose when it's taken out from between the user's flatbed and the user's wagons, in what it says and in the Undo title", async () => {
   const { editor, backend, container } = await myRunWithAWideCurveUnder(
     await myCabooseThenFlatbedAhead(),

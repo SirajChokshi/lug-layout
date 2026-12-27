@@ -236,7 +236,10 @@ export class Simulation {
     }
     this.pull();
     this.vehicleCount += count;
-    this.keeper?.place(train, this, this.switchStates);
+    this.keeper?.place(train, this, this.switchStates, {
+      aheadLdu: Math.min(...axles),
+      behindLdu: length - Math.max(...axles),
+    });
     this.trainCount++;
     return train;
   }

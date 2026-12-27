@@ -260,6 +260,38 @@ describe("a train meeting its own cars", () => {
   });
 });
 
+describe("two trains set down coupler to coupler", () => {
+  const FRONT_HEAD_EDGE = 2 * 6;
+  const setDown = (sharedLdu: number) => {
+    const behindLdu = (FRONT_HEAD_EDGE / 2) * STRAIGHT_LDU - CAR.lengthLdu + sharedLdu;
+    const edge = 2 * Math.floor(behindLdu / STRAIGHT_LDU);
+    return session(straights(ORIGIN, 12), [
+      { cars: 1, edge: FRONT_HEAD_EDGE, offsetLdu: 0 },
+      { cars: 1, edge, offsetLdu: behindLdu % STRAIGHT_LDU },
+    ]);
+  };
+
+  it("starts them while only their overhangs share rail, and lets each drive off the other", () => {
+    const pair = setDown(5);
+    const sim = pair.simulation;
+    const [front, rear] = [alongStraights(sim, 0), alongStraights(sim, 1)];
+    pair.apply({ kind: "drive", train: 1, signedSpeedLduPerS: 100 });
+    advance(sim, 1);
+    expect(alongStraights(sim, 1)).toBe(rear);
+    pair.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 100 });
+    advance(sim, 3);
+    expect(alongStraights(sim, 0)).toBeGreaterThan(front);
+    expect(alongStraights(sim, 1)).toBeGreaterThan(rear);
+    expect(alongStraights(sim, 0) - alongStraights(sim, 1)).toBeGreaterThanOrEqual(CAR.lengthLdu);
+  });
+
+  it("refuses them when the wheels of one stand among the wheels of the other", () => {
+    const overhangs = CAR.frontBogieLdu + CAR.lengthLdu - CAR.rearBogieLdu;
+    expect(() => setDown(overhangs - 1)).not.toThrow();
+    expect(() => setDown(overhangs + 1)).toThrow("overlaps track held by train 0");
+  });
+});
+
 describe("a piece with points at every end", () => {
   const LENGTH = 640;
   const SPACING = 320;
