@@ -415,9 +415,24 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
+        id: seats-records
         name: Restore the pinned records the seats phase reads, which it computes and checks against the pin itself on a miss
+        uses: actions/cache/restore@v4
+        with:
+          path: tools/asset-pipeline/dist/library-connectors
+          key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') && steps.seats-records.outputs.cache-hit != 'true' }}
+        id: seats-records-artifact
         continue-on-error: true
-        uses: ./.github/actions/library-connector-records
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.seats-records.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/library-connector-records
+      - if: ${{ steps.seats-records-artifact.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          mkdir -p tools/asset-pipeline/dist
+          zstd -dc "$RUNNER_TEMP/library-connector-records/library-connectors.tar.zst" | tar -C tools/asset-pipeline/dist -xf -
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: connector-results
         uses: actions/cache/restore@v4
