@@ -42600,7 +42600,7 @@ it.each([
 ])(
   "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
   async ({ stand, reason }) => {
-    const { editor, backend } = await startImportingEditor();
+    const { editor, backend, frame } = await startImportingEditor();
     const place = placer(editor, backend);
     for (const x of [0, 640, 1280, 1920]) await place(BASEPLATE, x, 0);
     await stand({ editor, backend, place });
@@ -42612,6 +42612,7 @@ it.each([
     await chosen(editor, road);
     editor.rotate(0);
     dragFill(editor, backend, [0, 0], [1920, 0]);
+    await workerAnswers({ editor, frame });
     const last = editor.snapshot().lastFill;
 
     expect({ placed: last?.placed, refused: last?.refused, reason: last?.reason }).toEqual({
@@ -42899,7 +42900,7 @@ it.each([
 );
 
 it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier tile sits (+10240, −12160) away", async () => {
-  const { editor, backend } = await startImportingEditor();
+  const { editor, backend, frame } = await startImportingEditor();
   const place = placer(editor, backend);
   for (const x of [0, 640]) await place(BASEPLATE, x, 640);
   await place(BASEPLATE, 10240, -11520);
@@ -42916,6 +42917,7 @@ it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier ti
   );
   await chosen(editor, road);
   editor.rotate(0);
+  await workerAnswers({ editor, frame });
   for (let z = -11520; z <= 640; z += 640) {
     for (let x = 640; x <= 10880; x += 640) {
       if ((x === 640 && z === 640) || (x === 10240 && z === -11520)) continue;
