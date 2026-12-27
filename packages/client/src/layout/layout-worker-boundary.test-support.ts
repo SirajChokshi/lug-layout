@@ -175,6 +175,30 @@ function wire(): Wire {
   return state;
 }
 
+function revived(_key: string, value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  const tagged = value as Readonly<Record<string, number[] | undefined>>;
+  const f64 = tagged["__f64"];
+  const u32 = tagged["__u32"];
+  const i32 = tagged["__i32"];
+  const f32 = tagged["__f32"];
+  if (f64) return Float64Array.from(f64);
+  if (u32) return Uint32Array.from(u32);
+  if (i32) return Int32Array.from(i32);
+  if (f32) return Float32Array.from(f32);
+  return value;
+}
+
+export type EnvelopeRequest = Extract<LayoutRequest, { kind: "envelopes" }>;
+
+export async function envelopeRequests(): Promise<EnvelopeRequest[]> {
+  const text = await readFile(
+    new URL("./envelope-requests.test-support.json", import.meta.url),
+    "utf8",
+  );
+  return JSON.parse(text, revived) as EnvelopeRequest[];
+}
+
 export async function settle(wires: Wire[]): Promise<void> {
   for (let k = 0; k < 4; k++) {
     for (const one of wires) one.pump();

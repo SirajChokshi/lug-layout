@@ -12,9 +12,11 @@ import { trackToolId } from "../edit/track-edit-session.ts";
 import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
 import {
   editorOn,
+  envelopeRequests,
   holdingYard,
   hoversIn,
   settle,
+  type EnvelopeRequest,
   type Wire,
 } from "./layout-worker-boundary.test-support.ts";
 
@@ -466,30 +468,6 @@ it("undoes a click that was still waiting on the worker, and keeps the placement
     queuedAfter: null,
   });
 }, 120_000);
-
-function revived(_key: string, value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  const tagged = value as Readonly<Record<string, number[] | undefined>>;
-  const f64 = tagged["__f64"];
-  const u32 = tagged["__u32"];
-  const i32 = tagged["__i32"];
-  const f32 = tagged["__f32"];
-  if (f64) return Float64Array.from(f64);
-  if (u32) return Uint32Array.from(u32);
-  if (i32) return Int32Array.from(i32);
-  if (f32) return Float32Array.from(f32);
-  return value;
-}
-
-type EnvelopeRequest = Extract<LayoutRequest, { kind: "envelopes" }>;
-
-async function envelopeRequests(): Promise<EnvelopeRequest[]> {
-  const text = await readFile(
-    new URL("./envelope-requests.test-support.json", import.meta.url),
-    "utf8",
-  );
-  return JSON.parse(text, revived) as EnvelopeRequest[];
-}
 
 async function heldBody(
   { editor, backend }: Awaited<ReturnType<typeof editorOn>>,

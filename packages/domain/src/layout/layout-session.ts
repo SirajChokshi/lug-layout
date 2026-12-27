@@ -999,6 +999,7 @@ export class LayoutSession {
     readonly envelope: number;
     readonly job: number;
     readonly units: number;
+    readonly body: WorldBody;
   }> = [];
   private readonly outlinesOwed: Array<{
     readonly handle: number;
@@ -3011,6 +3012,7 @@ export class LayoutSession {
               envelope,
               job: call.job,
               units: call.units,
+              body: this.body(call.body),
             });
             return;
           }
