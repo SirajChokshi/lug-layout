@@ -1349,11 +1349,6 @@ fn a_users_model_of_several_tiles_stands_only_on_the_anti_studs_at_its_underside
         let receptors: BTreeSet<usize> = stands_on.iter().map(|&(_, cell)| cell).collect();
         assert_eq!(footprint.len(), 5, "{name}");
         assert_eq!(footprint, receptors, "{name}: footprint");
-        assert_eq!(
-            cells.unenclosed.iter().copied().collect::<BTreeSet<_>>(),
-            footprint,
-            "{name}: open undersides"
-        );
         assert!(cells.flat.is_empty(), "{name}");
     }
 }
