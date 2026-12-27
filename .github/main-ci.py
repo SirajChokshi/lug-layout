@@ -57,9 +57,12 @@ def active_runs():
     listed = list(api(f"{RUNS}?branch=main&per_page=100")["workflow_runs"])
     for status in ACTIVE:
         listed += pages(f"{RUNS}?branch=main&status={status}", "workflow_runs")
-    ids = dict.fromkeys(run["id"] for run in listed if active(run))
-    runs = [api(f"actions/runs/{run_id}") for run_id in ids]
-    return [run for run in runs if active(run)]
+    runs = {run["id"]: run for run in listed if active(run)}
+    return sorted(runs.values(), key=lambda run: (run.get("status") == "pending", run["id"]))
+
+
+def still_active(run):
+    return active(api(f"actions/runs/{run['id']}"))
 
 
 def coordinated_commit(commit):
@@ -117,11 +120,14 @@ def decided_state(run):
             return found
         if read + 1 < SETTLE_READS:
             time.sleep(SETTLE_SECONDS)
-    return "full" if active(api(f"actions/runs/{run['id']}")) else found
+    return "full"
 
 
 def running_full(current):
-    return next((run for run in active_runs() if run["id"] != current and decided_state(run) == "full"), None)
+    return next(
+        (run for run in active_runs() if run["id"] != current and decided_state(run) == "full" and still_active(run)),
+        None,
+    )
 
 
 def admit():
@@ -149,7 +155,7 @@ def follow():
     for run in active_runs():
         if os.environ.get("GITHUB_JOB") == "main-continue" and str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
             continue
-        if state(run) in {"full", "undecided"}:
+        if state(run) in {"full", "undecided"} and still_active(run):
             print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
             return
     query = urllib.parse.urlencode({"branch": "main", "head_sha": tip})

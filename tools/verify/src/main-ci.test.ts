@@ -29,7 +29,7 @@ interface Run {
   readonly event: "push" | "workflow_dispatch";
   readonly head_branch: "main";
   readonly head_sha: string;
-  readonly status: "queued" | "in_progress" | "completed";
+  readonly status: "pending" | "queued" | "in_progress" | "completed";
   readonly jobs: readonly (readonly Job[])[];
   readonly hiddenFromStatusLists?: boolean;
   readonly hiddenFromFirstScan?: boolean;
@@ -40,6 +40,7 @@ interface World {
   readonly tip: string;
   readonly runs: readonly Run[];
   readonly failures?: number;
+  readonly reads?: Readonly<Record<string, number>>;
   readonly dispatched?: readonly unknown[];
 }
 
@@ -190,9 +191,20 @@ describe("main CI admission", () => {
   });
 
   it("waits for the decision of an admission that GitHub shows without its steps", () => {
-    expect(admission([older({ jobs: [[unrecorded], [decided(RUN_STEP)]] }), newer])).toBe(
-      "run=false",
+    expect(admission([older({ jobs: [[unrecorded], [decided(DEFER_STEP)]] }), newer])).toBe(
+      "run=true",
     );
+  });
+
+  it("finds the admitted run during a burst of pushes without reading each waiting run", () => {
+    const waiting = [3, 4, 5].map((id) => run(id, [[undecided("pending")]], { status: "pending" }));
+    const world = schedule("admit", { tip: newer.head_sha, runs: [older(), newer, ...waiting] });
+    expect(readFileSync(join(root, "output"), "utf8").trim()).toBe("run=false");
+    expect(waiting.map(({ id }) => world.reads?.[String(id)])).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("defers to an admission whose decision never shows", () => {
