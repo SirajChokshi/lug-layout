@@ -383,6 +383,7 @@ import type {
   PlaceableConnectorTables,
 } from "../connect/connector-tables.ts";
 import {
+  type CatalogColorView,
   type CatalogItemView,
   type CheckedStuds,
   type IPlaceableCatalog,
@@ -602,6 +603,16 @@ import {
 
 import { ConnectorSites } from "./connector-sites.ts";
 import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
+import {
+  catalogPartColours,
+  colourablePart,
+  libraryColourParts,
+  recolouredPartFile,
+  withMovedPartColours,
+  type ColourablePart,
+  type LibraryColourPart,
+  type SelectionColours,
+} from "./selection-colours.ts";
 import {
   PlacementQuery,
   type Connected,
@@ -1695,6 +1706,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   replacePlacedCopies(item: string, eventTimeMs: number): void;
   dismissModuleUpdate(): void;
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
+  selectionColours(): Promise<SelectionColours | null>;
+  recolourSelection(color: number, eventTimeMs: number): Promise<void>;
   removeUnloaded(id: string): void;
   dump(): EditorDump;
 }
@@ -6609,6 +6622,229 @@ export class Editor implements IEditor, IEditedWorld {
     const current = this.state.modelImport;
     if (current?.item !== item) return;
     this.update({ modelImport: { ...current, replaced } });
+  }
+
+  private libraryColours: Promise<ReadonlyMap<string, LibraryColourPart>> | null = null;
+  private recolouring = false;
+
+  private colourSelection(): {
+    readonly parts: ReadonlyArray<{ readonly model: PlacedModel; readonly part: ColourablePart }>;
+    readonly unchanged: number;
+  } {
+    const members = this.grouping.withGroups(this.selection.members);
+    const parts = new Map<PlacedModel, ColourablePart>();
+    let unchanged = 0;
+    for (const member of members) {
+      const part =
+        member.kind === "model" && member.model.handle.live
+          ? colourablePart(this.catalog, member.model.placeable)
+          : null;
+      if (member.kind === "model" && part !== null) parts.set(member.model, part);
+      else unchanged++;
+    }
+    return {
+      parts: [...parts].map(([model, part]) => ({ model, part })),
+      unchanged,
+    };
+  }
+
+  private loadLibraryColours(): Promise<ReadonlyMap<string, LibraryColourPart>> {
+    this.libraryColours ??= Promise.all([
+      this.loader.loadLibraryParts(EDITOR_LOD),
+      this.loader.loadIndex(EDITOR_LOD),
+      this.loader.loadCrosswalk(EDITOR_LOD),
+    ]).then(
+      ([file, index, crosswalk]) =>
+        file === null ? new Map() : libraryColourParts(file, index.colors, crosswalk),
+      (error: unknown) => {
+        this.libraryColours = null;
+        throw error;
+      },
+    );
+    return this.libraryColours;
+  }
+
+  private async coloursOfParts(parts: ReadonlyArray<ColourablePart>): Promise<{
+    readonly library: ReadonlyMap<string, LibraryColourPart>;
+    readonly colours: (part: ColourablePart) => ReadonlyArray<CatalogColorView>;
+  }> {
+    const library = parts.some((part) => part.kind === "library")
+      ? await this.loadLibraryColours()
+      : new Map<string, LibraryColourPart>();
+    const resolved = withMovedPartColours(library, parts, this.catalog.parts());
+    return {
+      library: resolved,
+      colours: (part) => {
+        switch (part.kind) {
+          case "catalog":
+            return catalogPartColours(this.state.catalog, part.partId);
+          case "library":
+            return resolved.get(part.partId)?.colors ?? [];
+          default: {
+            const unhandled: never = part.kind;
+            throw new Error(`unhandled ${String(unhandled)}`);
+          }
+        }
+      },
+    };
+  }
+
+  async selectionColours(): Promise<SelectionColours | null> {
+    const { parts, unchanged } = this.colourSelection();
+    const [first] = parts;
+    if (first === undefined) return null;
+    const { colours } = await this.coloursOfParts(parts.map(({ part }) => part));
+    const seen = new Set<string>();
+    let common = colours(first.part);
+    for (const { part } of parts) {
+      const key = `${part.kind} ${part.partId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const available = new Set(colours(part).map((color) => color.code));
+      common = common.filter((color) => available.has(color.code));
+    }
+    return {
+      current: parts.every(({ part }) => part.color === first.part.color) ? first.part.color : null,
+      colors: common,
+      locked: parts.some(
+        ({ model }) => this.lockedSelectionRefusal({ kind: "model", model }) !== null,
+      ),
+      unchanged,
+    };
+  }
+
+  async recolourSelection(color: number, eventTimeMs: number): Promise<void> {
+    if (this.recolouring || this.state.readOnly || this.gesture || this.state.mode !== "select") {
+      return;
+    }
+    const { parts } = this.colourSelection();
+    if (parts.length === 0) return;
+    const { world } = this;
+    const refuse = (reason: string): void => {
+      if (this.world === world) this.update({ selectionRefusal: reason });
+    };
+    this.recolouring = true;
+    this.update({ selectionRefusal: null });
+    try {
+      const { library, colours } = await this.coloursOfParts(parts.map(({ part }) => part));
+      const targets = new Map<string, { readonly refId: number; readonly placeable: Placeable }>();
+      const changes: Array<{ readonly placement: PlacementRef; readonly from: string }> = [];
+      for (const { model, part } of parts) {
+        const chosen = colours(part).find((candidate) => candidate.code === color);
+        if (chosen === undefined) {
+          refuse(`${model.placeable.label} isn't made in ${this.catalog.colorName(color)}.`);
+          return;
+        }
+        const locked = this.uneditable(model);
+        if (locked !== null) {
+          refuse(locked);
+          return;
+        }
+        if (part.color === color) continue;
+        changes.push({ placement: model.placement, from: model.placeable.id });
+        if (targets.has(model.placeable.id)) continue;
+        let fresh: Placeable;
+        if (part.kind === "catalog") {
+          const refId = this.catalog.resolveRef(part.partId, color)?.refId ?? null;
+          if (refId === null) {
+            refuse(`${model.placeable.label} isn't available in ${colorDisplayName(chosen.name)}.`);
+            return;
+          }
+          fresh = await this.catalog.load(refId);
+        } else {
+          const source = this.catalog.importedFile(model.placeable);
+          const file =
+            source === null
+              ? null
+              : recolouredPartFile(
+                  source,
+                  part,
+                  library.get(part.partId)?.title ?? part.partId,
+                  chosen,
+                );
+          if (file === null) {
+            refuse(`The colour of ${model.placeable.label} can't be changed here.`);
+            return;
+          }
+          const added = await this.session.addModelFile(file, "quiet", undefined, () =>
+            this.world === world ? null : ANOTHER_WORLD_OPENED,
+          );
+          if (added.kind === "refused") {
+            refuse(added.reason);
+            return;
+          }
+          await this.studsLanding.get(added.item);
+          const refId = this.catalog.itemRefId(added.item);
+          if (refId === null) {
+            refuse(`${file.name} isn't in the catalog.`);
+            return;
+          }
+          fresh = await this.catalog.load(refId);
+        }
+        if (this.world !== world) return;
+        fresh = await this.catalog.merged(fresh);
+        await this.connectorTables.load(fresh);
+        const refId = this.catalog.itemRefId(fresh.id);
+        const result = colourablePart(this.catalog, fresh);
+        if (
+          refId === null ||
+          result === null ||
+          result.partId !== part.partId ||
+          result.color !== color
+        ) {
+          refuse(
+            `${model.placeable.label} couldn't be changed to ${colorDisplayName(chosen.name)}.`,
+          );
+          return;
+        }
+        targets.set(model.placeable.id, { refId, placeable: fresh });
+      }
+      if (changes.length === 0 || this.world !== world) return;
+      if (this.state.readOnly || this.gesture) {
+        refuse("The colour wasn't changed. Finish the current action and try again.");
+        return;
+      }
+      const placed = new Map(this.placed.models().map((model) => [model.placement, model]));
+      const requests: PlacementRequest[] = [];
+      for (const change of changes) {
+        const model = placed.get(change.placement);
+        const target = targets.get(change.from);
+        if (
+          model === undefined ||
+          !model.handle.live ||
+          model.placeable.id !== change.from ||
+          target === undefined
+        ) {
+          refuse("The selected parts changed while the colour was loading. Try again.");
+          return;
+        }
+        const locked = this.uneditable(model);
+        if (locked !== null) {
+          refuse(locked);
+          return;
+        }
+        const sameFrame = model.placeable.frameShift.every(
+          (value, axis) => value === target.placeable.frameShift[axis],
+        );
+        const to = sameFrame
+          ? { ...poseOf(model), refId: target.refId, colorId: target.placeable.worldColor }
+          : replacementPose(model, target.placeable, target.refId);
+        if (to === null) {
+          refuse(`${model.placeable.label} can't change colour where it is.`);
+          return;
+        }
+        requests.push({ placement: model.placement, to });
+      }
+      const before = this.selection.members;
+      const pivot = this.selection.rememberedPivot;
+      const edit = this.history.commit("replace", requests);
+      const update = this.show(edit, eventTimeMs);
+      this.select(keptSelection(before, update), pivot);
+    } catch (error) {
+      refuse(`The colour wasn't changed: ${errorText(error)}`);
+    } finally {
+      this.recolouring = false;
+    }
   }
 
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
@@ -22081,6 +22317,26 @@ export class Editor implements IEditor, IEditedWorld {
     this.replay(this.history.redo(), eventTimeMs, "redo");
   }
 
+  private onlyRecoloured(edit: AppliedEdit): boolean {
+    return (
+      edit.changes.length > 0 &&
+      edit.changes.every(({ from, to }) => {
+        if (from === null || to === null) return false;
+        const a = this.catalog.placeables()[from.refId];
+        const b = this.catalog.placeables()[to.refId];
+        if (!a || !b) return false;
+        const before = colourablePart(this.catalog, a);
+        const after = colourablePart(this.catalog, b);
+        return (
+          before !== null &&
+          after !== null &&
+          before.partId === after.partId &&
+          before.color !== after.color
+        );
+      })
+    );
+  }
+
   private historyStepBlocked(
     action: OutcomeAction,
     next: EditSummary | null,
@@ -22110,7 +22366,12 @@ export class Editor implements IEditor, IEditedWorld {
     const { added } = update;
     if (heldTable) this.holdTableTypeAgain(heldTable);
     if (this.tracks.holding()) this.showHeldPiece();
-    if (this.active || !GROUP_EDITS.has(edit.kind)) return;
+    if (this.active) return;
+    if (edit.kind === "replace" && before.length > 0 && this.onlyRecoloured(edit)) {
+      this.select(keptSelection(before, update), pivot);
+      return;
+    }
+    if (!GROUP_EDITS.has(edit.kind)) return;
     if (edit.kind === "move-to-layer" && before.length > 0) {
       this.select(keptSelection(before, update), pivot);
       return;
