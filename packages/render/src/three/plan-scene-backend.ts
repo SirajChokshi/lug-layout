@@ -35,7 +35,6 @@ import {
   select,
   sin,
   smoothstep,
-  texture,
   uniform,
   varying,
   vec3,
@@ -85,6 +84,7 @@ import {
   type AtlasSlot,
   GlyphAtlas,
   reliefDepth,
+  glyphSample,
   rimmedGlyphColor,
   type LdrawColorOf,
 } from "./glyph-atlas.ts";
@@ -257,7 +257,7 @@ function atlasGlyphMaterial(
     alphaTest: ALPHA_FLOOR / 2,
   });
   const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
-  const sampled = texture(page.texture, texel);
+  const sampled = glyphSample(page, texel, varying(rect));
   material.colorNode = rimmedGlyphColor(
     page,
     texel,

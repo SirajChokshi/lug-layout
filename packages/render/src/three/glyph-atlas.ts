@@ -16,6 +16,9 @@ import {
 import {
   cameraFar,
   cameraNear,
+  clamp,
+  dFdx,
+  dFdy,
   dot,
   float,
   fwidth,
@@ -69,6 +72,17 @@ const GLYPH_EDGE_LEAST_TEXELS = 1;
 const LEAST_TEXELS_PER_PX = 1e-3;
 const LIGHT_FILL_FROM = 0.25;
 const LIGHT_FILL_FULL = 0.45;
+
+export function glyphSample(
+  page: AtlasPage,
+  texel: Node<"vec2">,
+  rect: Node<"vec4">,
+): Node<"vec4"> {
+  const at = texel.mul(page.size);
+  const inset = min(max(fwidth(at), vec2(1, 1)).div(2), rect.zw.div(2));
+  const held = clamp(at, rect.xy.add(inset), rect.xy.add(rect.zw).sub(inset)).div(page.size);
+  return texture(page.texture, held).grad(dFdx(texel), dFdy(texel));
+}
 
 export function rimmedGlyphColor(
   page: AtlasPage,
