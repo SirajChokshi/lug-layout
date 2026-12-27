@@ -350,9 +350,23 @@ function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
 const UNSEATABLE_SHAPE_AT = 7;
 const UNSEATABLE_SECTIONS_AT = 10;
 
+interface WarmShape {
+  readonly bits: Uint32Array;
+  readonly from: number;
+  readonly length: number;
+}
+
+type WarmShapes = Map<number, WarmShape[]>;
+
+function sameWarmShape(a: WarmShape, bits: Uint32Array, from: number, length: number): boolean {
+  if (a.length !== length) return false;
+  for (let k = 0; k < length; k++) if (a.bits[a.from + k] !== bits[from + k]) return false;
+  return true;
+}
+
 function warmConnectors(
   encoded: KernelEncodedConnectors,
-  seen: Set<string>,
+  seen: WarmShapes,
 ): KernelEncodedConnectors {
   const floats = encoded.floats;
   const bits = new Uint32Array(floats.buffer, floats.byteOffset, floats.length * 2);
@@ -360,22 +374,48 @@ function warmConnectors(
   const lengths: number[] = [];
   let length = 0;
   let at = 0;
+  let previousFrom = -1;
+  let previousLength = -1;
   for (let k = 0; k < encoded.count; k++) {
     const sections = floats[at + UNSEATABLE_SECTIONS_AT];
     if (sections === undefined || !Number.isSafeInteger(sections) || sections < 0)
       return { count: encoded.count, floats: floats.slice() };
     const size = UNSEATABLE_CONNECTOR_FLOATS + sections * UNSEATABLE_SECTION_FLOATS;
     if (at + size > floats.length) return { count: encoded.count, floats: floats.slice() };
-    let key = "";
-    for (let w = (at + UNSEATABLE_SHAPE_AT) * 2; w < (at + size) * 2; w++) {
-      const word = bits[w] ?? 0;
-      key += String.fromCharCode(word & 0xffff, word >>> 16);
+    const from = (at + UNSEATABLE_SHAPE_AT) * 2;
+    const words = (size - UNSEATABLE_SHAPE_AT) * 2;
+    let repeated = previousLength === words;
+    if (repeated) {
+      for (let w = 0; w < words; w++) {
+        if (bits[previousFrom + w] !== bits[from + w]) {
+          repeated = false;
+          break;
+        }
+      }
     }
-    if (!seen.has(key)) {
-      seen.add(key);
-      starts.push(at);
-      lengths.push(size);
-      length += size;
+    if (!repeated) {
+      let hash = 2166136261;
+      for (let w = from; w < from + words; w++) hash = Math.imul(hash ^ (bits[w] ?? 0), 16777619);
+      const bucket = seen.get(hash);
+      let known = false;
+      if (bucket !== undefined) {
+        for (const shape of bucket) {
+          if (sameWarmShape(shape, bits, from, words)) {
+            known = true;
+            break;
+          }
+        }
+      }
+      if (!known) {
+        const shape = { bits, from, length: words };
+        if (bucket === undefined) seen.set(hash, [shape]);
+        else bucket.push(shape);
+        starts.push(at);
+        lengths.push(size);
+        length += size;
+      }
+      previousFrom = from;
+      previousLength = words;
     }
     at += size;
   }
@@ -2271,7 +2311,7 @@ export class LayoutLink {
   }
 
   unseatableWarm(held: KernelConnectorModel): void {
-    const seen = new Set<string>();
+    const seen: WarmShapes = new Map();
     this.editorEdit({
       op: "unseatableWarm",
       held: {
