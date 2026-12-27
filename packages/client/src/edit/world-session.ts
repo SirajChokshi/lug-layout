@@ -4983,7 +4983,14 @@ export class WorldSession implements IWorldSession {
   }
 
   private async packPlan(openPlanId: () => string): Promise<PackedPlan> {
-    const read = await this.planService.settle(() => this.editedWorld().planContents(openPlanId()));
+    await this.sheetSetsLoaded();
+    const { read, sheets } = await this.planService.settle(() => {
+      const planId = openPlanId();
+      return {
+        read: this.editedWorld().planContents(planId),
+        sheets: this.sheetSets.records(planId),
+      };
+    });
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
       Promise.all([this.loadCredits(), this.planOutputs(openPlanId)]),
@@ -4995,8 +5002,6 @@ export class WorldSession implements IWorldSession {
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = planShards(placements, track);
     const event = this.events.event();
-    await this.sheetSetsLoaded();
-    const sheets = this.sheetSets.records(openPlanId());
     const manifest = planManifest(
       {
         bundleVersion: this.bundleVersion,

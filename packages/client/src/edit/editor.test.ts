@@ -59224,6 +59224,16 @@ it("saves an opened plan of a user's own beam standing on their own hut at the f
   }).toEqual({ opened: true, heights: [0, 6], saved: true, error: null });
 }, 120_000);
 
+function whilePartsAreCounted(container: Container, act: () => void): void {
+  const boms = container.get(BOM_SERVICE);
+  const count = boms.billOfMaterials.bind(boms);
+  vi.spyOn(boms, "billOfMaterials").mockImplementationOnce(async (source, scope) => {
+    const list = await count(source, scope);
+    act();
+    return list;
+  });
+}
+
 const PLAN_SAVE_WAITS: ReadonlyArray<
   readonly [waiting: string, meanwhile: (container: Container, act: () => void) => void]
 > = [
@@ -59238,18 +59248,7 @@ const PLAN_SAVE_WAITS: ReadonlyArray<
       });
     },
   ],
-  [
-    "its parts are counted",
-    (container, act) => {
-      const boms = container.get(BOM_SERVICE);
-      const count = boms.billOfMaterials.bind(boms);
-      vi.spyOn(boms, "billOfMaterials").mockImplementationOnce(async (source, scope) => {
-        const list = await count(source, scope);
-        act();
-        return list;
-      });
-    },
-  ],
+  ["its parts are counted", whilePartsAreCounted],
 ];
 
 async function planSavedWhileDeleting(
@@ -59315,6 +59314,49 @@ it.each(PLAN_SAVE_WAITS)(
   },
   240_000,
 );
+
+async function secondTablesSheetSaved(removed: "first" | "second") {
+  const { editor, container, planId } = await userWorldWithAPlan(new IDBFactory());
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 1920, minZ: -640, maxX: 3200, maxZ: 640 });
+  const [first, second] =
+    plans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.map(({ id }) => id) ?? [];
+  if (first === undefined || second === undefined) throw new Error("the plan has two tables");
+  const sheetSets = container.get(SHEET_SETS);
+  const { id } = sheetSets.add(planId);
+  const area = { kind: "table", tableId: second } as const;
+  sheetSets.update(planId, id, { name: "Second table", area });
+  if (removed === "first") {
+    whilePartsAreCounted(container, () => plans.removeTable(planId, first));
+  } else {
+    plans.removeTable(planId, second);
+    whilePartsAreCounted(container, () => editor.undo(0));
+  }
+
+  const saved = await editor.exportPlan(planId);
+
+  if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+  const archive = await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes);
+  if (!archive.ok) return archive.issues;
+  const { plan, sheets } = archive.value.manifest;
+  return {
+    tablesInFile: plan.footprint.tables.length,
+    sheetOf: sheets?.find(({ name }) => name === "Second table")?.area,
+  };
+}
+
+it("keeps a print sheet on its own table in the saved plan file when another table is removed while its parts are counted, and saves a file that opens when undo brings the sheet's table back meanwhile", async () => {
+  expect({
+    otherRemoved: await secondTablesSheetSaved("first"),
+    ownBroughtBack: await secondTablesSheetSaved("second"),
+  }).toEqual({
+    otherRemoved: { tablesInFile: 2, sheetOf: { kind: "table", table: 2 } },
+    ownBroughtBack: { tablesInFile: 1, sheetOf: { kind: "tables" } },
+  });
+}, 240_000);
 
 it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, whether the platform is selected too or the track alone", async () => {
   const { editor, backend, frame, container } = await startEditor(
