@@ -37301,18 +37301,19 @@ it.each(["lands", "fails"] as const)(
   120_000,
 );
 
-async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws") {
+async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws", train = false) {
   const holder: { held: HeldConnectors | null; imports: HeldConnectors | null } = {
     held: null,
     imports: null,
   };
+  const models = train ? [TALLEST_TRAIN] : [];
   const { editor, backend, frame, container } = await startEditor(
-    [],
+    models,
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
       const open = new ModelSubsetLoader(bound.get(PART_BUNDLE_LOADER), []);
-      holder.held = new HeldConnectors(bound.get(PART_BUNDLE_LOADER), []);
+      holder.held = new HeldConnectors(bound.get(PART_BUNDLE_LOADER), models);
       holder.imports = new HeldConnectors(open, []);
       bound.rebind(PART_BUNDLE_LOADER).toConstantValue(holder.held);
       bound
@@ -37359,6 +37360,17 @@ async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws") {
   );
   await placer(editor, backend)(module, 0, 0);
   editor.chooseItem(null);
+  if (train) {
+    const place = settledPlacer(editor, backend);
+    for (const x of [-32, 0, 32]) await place(BASEPLATE, x * STUD, 64 * STUD);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-40 * STUD, 64 * STUD], [40 * STUD, 64 * STUD]);
+    editor.chooseItem(null);
+    await loadCatalogItem(container.get(PLACEABLE_CATALOG), CABOOSE);
+    await place(CABOOSE, -8 * STUD, 64 * STUD);
+    editor.chooseItem(null);
+    await clearanceSettled(editor, frame);
+  }
   if (outcome !== "lands") imports.unlist("ldraw:3701");
   const parts = await container.get(MODEL_IMPORTER).layoutParts("my-layout.ldr", layout);
   const modulePart = parts.find((part) => part.name === "set-module.ldr");
@@ -37411,6 +37423,32 @@ async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws") {
     adopting,
   };
 }
+
+it("holds a pasted group beside a train while a member's connectors are still being read", async () => {
+  const { editor, backend, frame, held, tables, grip, adopting } = await pasteWithUnreadGrip(
+    "lands",
+    true,
+  );
+  expect(tables.loaded(grip)).toBeNull();
+  for (let i = 0; i < 5; i++) {
+    backend.aim(i * STUD, 64 * STUD);
+    editor.pointerMove(0, 0);
+    await frame();
+  }
+  expect(editor.snapshot().gesture?.kind).toBe("paste");
+  held.release();
+  await adopting;
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(tables.loaded(grip)).not.toBeNull();
+    },
+    { timeout: 30_000 },
+  );
+  await settledHover(editor, frame);
+  expect(editor.snapshot().gesture?.kind).toBe("paste");
+  expect(editor.snapshot().trainClearance.state).toBe("ready");
+}, 120_000);
 
 it.each(["lands", "fails"] as const)(
   "a group whose member's connectors are unread at drag start keeps finding pins (%s), and the drop adds the pins only when those reads load",
@@ -60162,8 +60200,11 @@ function gantry(name: string): Uint8Array {
   );
 }
 
-async function clearanceEditor(kernel: LayoutKernel | null = null) {
-  const started = await startEditor([TALLEST_TRAIN], new BundleDirectoryFetcher(), [], (bound) => {
+async function clearanceTable(
+  kernel: LayoutKernel | null = null,
+  sets: ReadonlyArray<string> = [TALLEST_TRAIN],
+) {
+  return await startEditor(sets, new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
@@ -60174,6 +60215,10 @@ async function clearanceEditor(kernel: LayoutKernel | null = null) {
       bound.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
     }
   });
+}
+
+async function clearanceEditor(kernel: LayoutKernel | null = null) {
+  const started = await clearanceTable(kernel);
   const place = settledPlacer(started.editor, started.backend);
   for (const x of [-32, 0, 32]) {
     for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
@@ -60187,6 +60232,21 @@ async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Pr
     async () => {
       await frame();
       expect(editor.snapshot().trainClearance).toMatchObject({ state: "ready", checking: false });
+    },
+    { timeout: 60_000, interval: 0 },
+  );
+}
+
+async function heldTrainChecked(
+  editor: IEditor,
+  frame: () => Promise<void>,
+  models: number,
+): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(editor["heldTrain"]).toMatchObject({ count: models, done: true });
     },
     { timeout: 60_000, interval: 0 },
   );
@@ -60258,6 +60318,125 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   expect(checkingWhileRenamed).not.toContain(true);
   expect(whileChecking).toEqual([["warning", "Checking the trains against the models…"]]);
   expect(listedNow()).toEqual([]);
+}, 180_000);
+
+const ARCH = "ldraw:6108";
+const ARCH_BRICKS_HIGH = 3;
+
+function archOverTrack(name: string, pillarBricks: number): Uint8Array {
+  const pillar = (z: number) =>
+    Array.from(
+      { length: pillarBricks },
+      (_, k) => `1 4 0 ${-BRICK_LDU * (k + 1)} ${z} 1 0 0 0 1 0 0 0 1 3005.dat`,
+    );
+  const archY = -BRICK_LDU * (pillarBricks + ARCH_BRICKS_HIGH);
+  return userRoadFile(name, [
+    ...pillar(-110),
+    ...pillar(110),
+    `1 4 0 ${archY} 0 0 0 -1 0 1 0 1 0 0 6108.dat`,
+  ]);
+}
+
+it("lists a user's own arch as in the way of the train only where the train meets the arch itself, not where it passes through the opening under it", async () => {
+  declareOutsideParts("my-low-arch.ldr", [ARCH]);
+  declareOutsideParts("my-arch.ldr", [ARCH]);
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = settledPlacer(editor, backend);
+  await place(CABOOSE, 0, 0);
+  editor.chooseItem(null);
+  const low = await importUserFile(editor, "my-low-arch.ldr", archOverTrack("my-low-arch.ldr", 9));
+  await place(low, -28 * STUD, 0);
+  const high = await importUserFile(editor, "my-arch.ldr", archOverTrack("my-arch.ldr", 12));
+  await clearanceSettled(editor, frame);
+  const heldWarnings = async (item: string) => {
+    await chosen(editor, item);
+    backend.aim(28 * STUD, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    await heldTrainChecked(editor, frame, 1);
+    const lines = placementFeedback(editor.snapshot())?.lines ?? [];
+    editor.chooseItem(null);
+    return lines.map(lineText).filter((text) => text.includes("block"));
+  };
+  expect(await heldWarnings(low)).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(await heldWarnings(high)).toEqual([]);
+  await place(high, 28 * STUD, 0);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+
+  expect(editor.snapshot().placements).toBe(11);
+  expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([
+    { model: "my-low-arch.ldr", train: CABOOSE_NAME, proved: true },
+  ]);
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.message]),
+  ).toEqual([
+    [
+      "error",
+      expect.stringMatching(
+        /^my-low-arch\.ldr .*is in the way of 10014-1 Caboose: the train sweeps into it as it runs past on a straight\.$/u,
+      ),
+    ],
+  ]);
+
+  selectAt(editor, backend, -28 * STUD, 0);
+  backend.aim(28 * STUD, 0);
+  editor.toggleSelected(0, 0);
+  editor.selectDragStart(0, 0, false);
+  const draggedWarnings = async (z: number) => {
+    backend.aim(28 * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    await heldTrainChecked(editor, frame, 2);
+    const lines = placementFeedback(editor.snapshot())?.lines ?? [];
+    return lines.map(lineText).filter((text) => text.includes("block"));
+  };
+  expect(await draggedWarnings(24)).toEqual([]);
+  expect(await draggedWarnings(1)).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  editor.selectDragEnd(0, 0, 0);
+}, 180_000);
+
+const CROSSING = "omr:10128-1";
+const CROSSING_TRACK_X = 2 * STUD;
+const CROSSING_TRACK_END_Z = 24 * STUD;
+
+it("lets a train over a level crossing whose deck lies between its wheels, and lists the crossing once a train too tall for its footbridge stands on the line", async () => {
+  const sets = ["10014-1", "10128-1", "10133-1"];
+  const { editor, backend, catalog, frame } = await clearanceTable(null, sets);
+  for (const set of sets) await loadCatalogItem(catalog, `omr:${set}`);
+  const place = settledPlacer(editor, backend);
+  await place(CROSSING, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  for (const side of [-1, 1]) {
+    const end = side * CROSSING_TRACK_END_Z;
+    dragTrack(editor, backend, [CROSSING_TRACK_X, end], [CROSSING_TRACK_X, 3 * end]);
+  }
+  await place(LOCOMOTIVE, CROSSING_TRACK_X, 2 * CROSSING_TRACK_END_Z);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+  expect(trainsOf(editor)).toEqual([[LOCOMOTIVE, true]]);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([]);
+
+  await place(CABOOSE, CROSSING_TRACK_X, -2 * CROSSING_TRACK_END_Z);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+  expect(trainsOf(editor)).toEqual([
+    [LOCOMOTIVE, true],
+    [CABOOSE, true],
+  ]);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([
+    { model: "10128-1 Train Level Crossing (2003)", train: CABOOSE_NAME, proved: true },
+  ]);
 }, 180_000);
 
 it("warns on the ghost while a custom gantry is held or dragged into a train's path, clears the warning away from the track, and agrees with the check after placing", async () => {

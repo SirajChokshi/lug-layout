@@ -153,6 +153,9 @@ import {
   type ConnectorTable,
   type EditKind,
   type EditSummary,
+  ENVELOPE_POSE_INTS,
+  type EnvelopeParts,
+  NO_ENVELOPE_BODY,
   type EventChange,
   FrozenVolumes,
   GENDER_MALE,
@@ -5285,12 +5288,77 @@ class PublishedClearance {
   readonly blocks = new BlockList();
 }
 
+class ObstacleParts {
+  private boxes = new Float64Array(SOLID_BOX_FLOATS);
+  private instances = new Int32Array(1);
+  private counts = new Int32Array(1);
+  private bodies = new Int32Array(1);
+  private poses = new Int32Array(ENVELOPE_POSE_INTS);
+  private parts = 0;
+  private models = 0;
+
+  reset(): void {
+    this.parts = 0;
+    this.models = 0;
+  }
+
+  add(
+    posed: PosedPlaceable,
+    carried: ReadonlySet<number>,
+    riding: ReadonlySet<number> | undefined,
+    body: number,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+  ): void {
+    const needed = this.parts + posed.count;
+    if (this.instances.length < needed) {
+      const boxes = new Float64Array(needed * 2 * SOLID_BOX_FLOATS);
+      boxes.set(this.boxes.subarray(0, this.parts * SOLID_BOX_FLOATS));
+      this.boxes = boxes;
+      this.instances = grownInt32(this.instances, needed * 2);
+    }
+    const model = this.models++;
+    if (this.counts.length <= model) {
+      this.counts = grownInt32(this.counts, this.counts.length * 2);
+      this.bodies = grownInt32(this.bodies, this.counts.length);
+      this.poses = grownInt32(this.poses, this.counts.length * ENVELOPE_POSE_INTS);
+    }
+    const first = this.parts;
+    for (let i = 0; i < posed.count; i++) {
+      if (carried.has(i) || riding?.has(i)) continue;
+      const from = i * SOLID_BOX_FLOATS;
+      const to = this.parts * SOLID_BOX_FLOATS;
+      for (let k = 0; k < SOLID_BOX_FLOATS; k++) this.boxes[to + k] = posed.boxes[from + k] ?? 0;
+      this.instances[this.parts++] = i;
+    }
+    this.counts[model] = this.parts - first;
+    this.bodies[model] = body;
+    const pose = model * ENVELOPE_POSE_INTS;
+    this.poses[pose] = x;
+    this.poses[pose + 1] = z;
+    this.poses[pose + 2] = yPlates;
+    this.poses[pose + 3] = rot;
+  }
+
+  take(studReachLdu: number): EnvelopeParts {
+    return {
+      boxes: this.boxes.slice(0, this.parts * SOLID_BOX_FLOATS),
+      instances: this.instances.slice(0, this.parts),
+      counts: this.counts.slice(0, this.models),
+      bodies: this.bodies.slice(0, this.models),
+      poses: this.poses.slice(0, this.models * ENVELOPE_POSE_INTS),
+      studReachLdu,
+    };
+  }
+}
+
 class HeldTrainWarning {
   count = 0;
   readonly placeables: Array<Placeable | null> = [];
   readonly models: Array<PlacedModel | null> = [];
   poses = new Float64Array(4);
-  boxes = new Float64Array(SOLID_BOX_FLOATS);
   revision = -1;
   names = -1;
   running = false;
@@ -6911,8 +6979,7 @@ export class Editor implements IEditor, IEditedWorld {
   private clearanceModel: PlacedModel | null = null;
   private clearanceBatch: Array<{ readonly model: PlacedModel; readonly pose: ClearancePose }> = [];
   private readonly clearanceJobPose = new ClearancePose();
-  private clearanceScratch = new Float64Array(SOLID_BOX_FLOATS);
-  private obstacleBoxes = this.clearanceScratch;
+  private readonly obstacles = new ObstacleParts();
   private clearanceGeneration = 0;
   private clearanceDirty = true;
   private clearanceAwaitingEnvelope = false;
@@ -9859,35 +9926,27 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleOr("checked track view", this.publishCheckedTrack);
   };
 
-  private writeObstacleBoxes(
+  private obstacleParts(
     placeable: Placeable,
     x: number,
     z: number,
     yPlates: number,
     rot: number,
-    model: PlacedModel | null = this.clearanceModel,
-  ): number {
+    model: PlacedModel | null,
+  ): void {
     const posed = this.clearancePose;
     posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
-    const carried = this.trackWorld.carriedParts(placeable);
-    const riding = model ? this.railYard.ridingInstances().get(model) : undefined;
-    if (carried.size === 0) {
-      this.obstacleBoxes = posed.boxes;
-      return posed.count;
-    }
-    const needed = (posed.count - carried.size) * SOLID_BOX_FLOATS;
-    if (this.clearanceScratch.length < needed) this.clearanceScratch = new Float64Array(needed * 2);
-    const out = this.clearanceScratch;
-    this.obstacleBoxes = out;
-    const from = posed.boxes;
-    let at = 0;
-    for (let i = 0; i < posed.count; i++) {
-      if (carried.has(i) || riding?.has(i)) continue;
-      const box = i * SOLID_BOX_FLOATS;
-      for (let k = 0; k < SOLID_BOX_FLOATS; k++) out[at + k] = from[box + k] ?? 0;
-      at += SOLID_BOX_FLOATS;
-    }
-    return at / SOLID_BOX_FLOATS;
+    const body = this.connected.get(placeable.id);
+    this.obstacles.add(
+      posed,
+      this.trackWorld.carriedParts(placeable),
+      model ? this.railYard.ridingInstances().get(model) : undefined,
+      body ? this.layoutLink.bodyId(body) : NO_ENVELOPE_BODY,
+      x,
+      z,
+      yPlates,
+      rot,
+    );
   }
 
   private trainClearanceGap(state: EnvelopeState): string | null {
@@ -9990,14 +10049,11 @@ export class Editor implements IEditor, IEditedWorld {
         this.clearanceModel = model;
         const pose = this.clearanceJobPose;
         pose.takeFrom(model.handle);
-        const count = this.writeObstacleBoxes(
-          model.placeable,
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
+        this.obstacles.reset();
+        this.obstacleParts(model.placeable, pose.x, pose.z, pose.yPlates, pose.rot, model);
+        verdict = this.clearance.startCheck(
+          this.obstacles.take(this.catalog.partSolids().studReach()),
         );
-        verdict = this.clearance.startCheck(this.obstacleBoxes, count);
       } else {
         verdict = this.clearance.continueCheck();
       }
@@ -10013,31 +10069,13 @@ export class Editor implements IEditor, IEditedWorld {
   private startClearanceBatch(): ReadonlyArray<TrainClearance> | null {
     const end = Math.min(this.clearanceQueued, this.clearanceNext + CLEARANCE_CHECKS_TOGETHER);
     const batch: Array<{ readonly model: PlacedModel; readonly pose: ClearancePose }> = [];
-    const counts = new Int32Array(end - this.clearanceNext);
-    let boxes = new Float64Array(this.clearanceScratch.length);
-    let at = 0;
+    this.obstacles.reset();
     for (; this.clearanceNext < end; this.clearanceNext++) {
       const model = this.clearanceQueue[this.clearanceNext];
       if (!model) continue;
       const pose = new ClearancePose();
       pose.takeFrom(model.handle);
-      const count = this.writeObstacleBoxes(
-        model.placeable,
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-        model,
-      );
-      const floats = count * SOLID_BOX_FLOATS;
-      if (at + floats > boxes.length) {
-        const grown = new Float64Array((at + floats) * 2);
-        grown.set(boxes.subarray(0, at));
-        boxes = grown;
-      }
-      boxes.set(this.obstacleBoxes.subarray(0, floats), at);
-      at += floats;
-      counts[batch.length] = count;
+      this.obstacleParts(model.placeable, pose.x, pose.z, pose.yPlates, pose.rot, model);
       batch.push({ model, pose });
     }
     this.clearanceBatch = batch;
@@ -10045,7 +10083,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (first === undefined) return [];
     this.clearanceModel = first.model;
     this.clearanceJobPose.takeFrom(first.model.handle);
-    return this.clearance.startChecks(boxes.slice(0, at), counts.slice(0, batch.length));
+    return this.clearance.startChecks(this.obstacles.take(this.catalog.partSolids().studReach()));
   }
 
   private recordVerdicts(verdicts: ReadonlyArray<TrainClearance>): void {
@@ -10078,7 +10116,8 @@ export class Editor implements IEditor, IEditedWorld {
           (gesture.kind === "move" || gesture.kind === "paste") &&
           this.state.mode === "select" &&
           gesture.placement !== null &&
-          gesture.placement.refusal === null
+          gesture.placement.refusal === null &&
+          !gesture.placement.waits
         ) {
           const poses = gesture.placement.modelPoses;
           for (let member = 0; member < gesture.models.length; member++) {
@@ -10201,17 +10240,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (held.running) {
       verdict = this.clearance.continueCheck();
     } else {
-      let total = 0;
-      for (let i = 0; i < held.count; i++) total += held.placeables[i]?.partTransforms.count ?? 0;
-      if (held.boxes.length < total * SOLID_BOX_FLOATS) {
-        held.boxes = new Float64Array(total * SOLID_BOX_FLOATS * 2);
-      }
-      let at = 0;
+      this.obstacles.reset();
       for (let i = 0; i < held.count; i++) {
         const placeable = held.placeables[i];
         if (!placeable) continue;
         const p = i * 4;
-        const count = this.writeObstacleBoxes(
+        this.obstacleParts(
           placeable,
           held.poses[p] ?? 0,
           held.poses[p + 1] ?? 0,
@@ -10219,12 +10253,11 @@ export class Editor implements IEditor, IEditedWorld {
           held.poses[p + 3] ?? 0,
           held.models[i] ?? null,
         );
-        for (let k = 0; k < count * SOLID_BOX_FLOATS; k++) {
-          held.boxes[at++] = this.obstacleBoxes[k] ?? 0;
-        }
       }
       held.stale = false;
-      verdict = this.clearance.startCheck(held.boxes, at / SOLID_BOX_FLOATS);
+      verdict = this.clearance.startCheck(
+        this.obstacles.take(this.catalog.partSolids().studReach()),
+      );
       held.running = verdict === null;
     }
     if (verdict === null) {

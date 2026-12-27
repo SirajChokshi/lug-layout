@@ -256,13 +256,13 @@ fn moving_parts(
                 Contact::Apart => continue,
                 Contact::Overlap | Contact::Unsure | Contact::Harmless { .. } => {}
             }
-            for pa in a.rigid.boxes() {
+            for pa in a.rigid.parts() {
                 if moving_contact(a, pa, first_rail, b, b.rigid.outline(), second_rail)
                     == Contact::Apart
                 {
                     continue;
                 }
-                for pb in b.rigid.boxes() {
+                for pb in b.rigid.parts() {
                     match moving_contact(a, pa, first_rail, b, pb, second_rail) {
                         Contact::Apart => {}
                         Contact::Overlap => return Contact::Overlap,

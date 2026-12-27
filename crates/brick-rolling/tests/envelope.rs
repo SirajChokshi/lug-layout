@@ -396,6 +396,44 @@ fn a_check_advanced_a_unit_at_a_time_reaches_the_verdict_of_one_run_to_the_end()
 }
 
 #[test]
+fn a_deck_between_the_wheels_is_clear_and_one_under_a_wheel_or_up_at_the_axle_is_not() {
+    let part = |x: f64, y: [f64; 2], z: [f64; 2]| LocalBox {
+        min: [-x, y[0], z[0]],
+        max: [x, y[1], z[1]],
+    };
+    let wheels = part(20.0, [-8.0, 40.0], [-52.0, 52.0]);
+    let apart = vec![
+        part(20.0, [-8.0, 40.0], [-52.0, -42.0]),
+        part(4.0, [12.0, 20.0], [-42.0, 42.0]),
+        part(20.0, [-8.0, 40.0], [42.0, 52.0]),
+    ];
+    let wagon = |body: Rigid| {
+        Section::new(
+            Guide::Axle { x: 10.0, z: 0.0 },
+            Guide::Axle { x: -10.0, z: 0.0 },
+            Vec::new(),
+            body,
+        )
+        .unwrap()
+    };
+    let solid = wagon(Rigid::new(vec![wheels]).unwrap());
+    let open = wagon(
+        Rigid::new(vec![wheels])
+            .unwrap()
+            .with_columns(vec![apart])
+            .unwrap(),
+    );
+    let window = straight();
+    let deck = |half: f64, top: f64| plan_box(-40.0, 40.0, -half, half, -16.0, top);
+
+    assert!(conflicts(check(&window, &solid, deck(40.0, 0.0))));
+    assert_eq!(check(&window, &open, deck(40.0, 0.0)), Outcome::Clear);
+    assert_eq!(check(&window, &open, deck(42.0, 12.0)), Outcome::Clear);
+    assert!(conflicts(check(&window, &open, deck(43.0, 0.0))));
+    assert!(conflicts(check(&window, &open, deck(40.0, 13.0))));
+}
+
+#[test]
 fn an_envelope_with_no_trains_is_empty_and_clear() {
     let track = oval();
     let mut envelope = Envelope::new(&track, Vec::new());

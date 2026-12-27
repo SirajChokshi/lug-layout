@@ -31,6 +31,8 @@ import {
   stagedBodyWords,
   stagedRestWords,
   stagedVolumeWords,
+  type EnvelopeParts,
+  type KernelClearance,
   type KernelSeam,
   type TableCover,
   type KernelShapes,
@@ -1730,6 +1732,28 @@ export class KernelSearchWorld {
       out[j + 1] = owner;
     }
     return count;
+  }
+
+  envelopeCheckStart(
+    envelope: number,
+    parts: EnvelopeParts,
+    bodies: ReadonlyArray<WorldBody | null>,
+    model: number,
+    first: number,
+    budget: number,
+    units: number,
+  ): KernelClearance | null {
+    const keys = bodies.map((body) => (body ? this.bodyKey(body) : 0));
+    return this.kernel.envelopeCheckStart(
+      envelope,
+      parts,
+      this.bodies,
+      keys,
+      model,
+      first,
+      budget,
+      units,
+    );
   }
 
   private restOf(placed: Placed, moving: number): number {
