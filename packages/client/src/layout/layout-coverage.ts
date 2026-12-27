@@ -511,7 +511,7 @@ export class LayoutCoverage implements CoverageRemote {
     this.nextEntry = data.nextEntry;
     this.entryHash = data.entryHash;
     this.entryState = data.entryState;
-    this.entryAwaited = new Uint8Array(Math.max(INITIAL_SLOTS, data.entries));
+    this.entryAwaited = new Uint8Array(data.entries);
     this.entryStatus = data.entryStatus;
     this.entryInput = data.entryInput;
     this.entryInputLength = data.entryInputLength;
