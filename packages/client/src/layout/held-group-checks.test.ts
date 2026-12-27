@@ -141,7 +141,7 @@ it("checks a pasted group of custom sheds, baseplates, roads and track in a few 
 }, 240_000);
 
 it.each([true, false])(
-  "says it is checking while a pasted group waits for the layout worker, and a click then places nothing that overlaps (with track: %s)",
+  "gives a pasted group no verdict before it is aimed and says it is checking while it waits for the layout worker, and a click then places nothing that overlaps (with track: %s)",
   async (withTrack) => {
     const wires: Wire[] = [];
     const { editor, aim, frames, wire, tone, world } = await townWithCustomSheds(wires);
@@ -152,9 +152,11 @@ it.each([true, false])(
       await frames();
     }
     const before = world();
-    aim(FREE_DZ);
-    await frames();
+    editor.pointerLeave();
     editor.pasteClipboard();
+    await frames();
+    const unaimed = tone();
+    aim(FREE_DZ);
     await frames();
     const free = tone();
 
@@ -187,7 +189,8 @@ it.each([true, false])(
     editor.click(0, 0, 0);
     await frames();
 
-    expect({ free, checking, refused, afterRefusal, tapped, placed: world() }).toEqual({
+    expect({ unaimed, free, checking, refused, afterRefusal, tapped, placed: world() }).toEqual({
+      unaimed: null,
       free: "fits",
       checking: "waiting",
       refused: "refused",
