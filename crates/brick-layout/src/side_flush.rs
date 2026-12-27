@@ -79,11 +79,20 @@ struct Face {
     run: u32,
 }
 
+impl Face {
+    fn ends_at_corner_of(&self, outline: [i32; 4], end: i32) -> bool {
+        let side = SIDES[self.side];
+        let along = side.along();
+        side.outward(outline) == self.plane && (end == outline[along] || end == outline[along + 2])
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlushPose {
     pub dx: i32,
     pub dz: i32,
     corners: u32,
+    corner_to_corner: bool,
     reach: i64,
     contact: i64,
 }
@@ -91,7 +100,7 @@ pub struct FlushPose {
 impl FlushPose {
     fn order(&self) -> (bool, i64, u32, i64, i32, i32) {
         (
-            self.corners == 0,
+            self.corners == 0 && !self.corner_to_corner,
             self.reach,
             u32::MAX - self.corners,
             -self.contact,
@@ -99,6 +108,17 @@ impl FlushPose {
             self.dz,
         )
     }
+}
+
+const NO_OUTLINE: [i32; 4] = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+
+fn widened(outline: [i32; 4], plan: [i32; 4]) -> [i32; 4] {
+    [
+        outline[0].min(plan[0]),
+        outline[1].min(plan[1]),
+        outline[2].max(plan[2]),
+        outline[3].max(plan[3]),
+    ]
 }
 
 fn overlaps(a0: i32, a1: i32, b0: i32, b1: i32) -> bool {
@@ -109,6 +129,7 @@ fn overlaps(a0: i32, a1: i32, b0: i32, b1: i32) -> bool {
 pub struct SideFlush {
     held: Vec<((i32, i32), Footing)>,
     placed: Vec<((i32, i32, i32), Footing)>,
+    placed_outlines: FxHashMap<i32, [i32; 4]>,
     covers: Vec<(i32, i32)>,
     held_faces: Vec<Face>,
     placed_faces: Vec<Face>,
@@ -139,6 +160,10 @@ impl SideFlush {
         }
         self.find_faces();
         self.index_planes();
+        let held_outline = self
+            .held
+            .iter()
+            .fold(NO_OUTLINE, |outline, (_, f)| widened(outline, f.plan));
         for dx in -reach..=reach {
             for dz in -reach..=reach {
                 let (x, z) = (dx * STUD_LDU, dz * STUD_LDU);
@@ -146,13 +171,14 @@ impl SideFlush {
                 if distance as f64 > radius_squared {
                     continue;
                 }
-                let (corners, contact) =
-                    self.contact_at(dx * STUD_SIXTEENTHS, dz * STUD_SIXTEENTHS);
-                if contact > 0 {
+                let (corners, corner_to_corner, contact) =
+                    self.contact_at(held_outline, dx * STUD_SIXTEENTHS, dz * STUD_SIXTEENTHS);
+                if contact > 0 || corner_to_corner {
                     self.ranked.push(FlushPose {
                         dx: x,
                         dz: z,
                         corners,
+                        corner_to_corner,
                         reach: distance,
                         contact,
                     });
@@ -186,6 +212,7 @@ impl SideFlush {
 
     fn gather_placed(&mut self, index: &VolumeIndex, exemptions: &Exemptions, margin: i32) {
         self.placed.clear();
+        self.placed_outlines.clear();
         self.placed_boxes.clear();
         let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         let mut held_bottom = i32::MAX;
@@ -215,6 +242,8 @@ impl SideFlush {
                 continue;
             }
             self.placed.push(((owner, x, z), footing(b)));
+            let outline = self.placed_outlines.entry(owner).or_insert(NO_OUTLINE);
+            *outline = widened(*outline, b.plan);
         }
         self.placed.sort_unstable_by_key(|(key, _)| *key);
     }
@@ -282,8 +311,9 @@ impl SideFlush {
         }
     }
 
-    fn contact_at(&mut self, dx: i32, dz: i32) -> (u32, i64) {
+    fn contact_at(&mut self, held_outline: [i32; 4], dx: i32, dz: i32) -> (u32, bool, i64) {
         self.corner_runs.clear();
+        let mut corner_to_corner = false;
         let mut contact = 0;
         for held in &self.held_faces {
             let side = SIDES[held.side];
@@ -294,7 +324,18 @@ impl SideFlush {
             };
             for placed in &self.placed_faces[from as usize..to as usize] {
                 let seam = (held.to + along).min(placed.to) - (held.from + along).max(placed.from);
-                if seam <= 0 || !overlaps(held.bottom, held.top, placed.bottom, placed.top) {
+                if seam < 0 || !overlaps(held.bottom, held.top, placed.bottom, placed.top) {
+                    continue;
+                }
+                if seam == 0 {
+                    let (held_end, placed_end) = if held.to + along == placed.from {
+                        (held.to, placed.from)
+                    } else {
+                        (held.from, placed.to)
+                    };
+                    corner_to_corner |= held.ends_at_corner_of(held_outline, held_end)
+                        && placed
+                            .ends_at_corner_of(self.placed_outlines[&placed.owner], placed_end);
                     continue;
                 }
                 contact += i64::from(seam);
@@ -306,7 +347,7 @@ impl SideFlush {
                 }
             }
         }
-        (self.corner_runs.len() as u32, contact)
+        (self.corner_runs.len() as u32, corner_to_corner, contact)
     }
 }
 
@@ -522,6 +563,20 @@ mod tests {
             (140, 120),
         );
         assert_eq!(poses.first(), Some(&(120, 120)));
+    }
+
+    #[test]
+    fn a_slab_brought_near_a_placed_ones_corner_meets_it_corner_to_corner() {
+        for cursor in [(120, 80), (140, 100), (100, 100), (120, 120), (80, 80)] {
+            let poses = ranked(slab(&rect(8, 8), None), slab(&rect(6, 4), None), cursor);
+            assert_eq!(poses.first(), Some(&(120, 80)), "from {cursor:?}");
+        }
+    }
+
+    #[test]
+    fn a_slab_as_near_to_lying_beside_as_to_meeting_a_corner_lies_beside() {
+        let poses = ranked(slab(&rect(2, 2), None), slab(&rect(2, 2), None), (40, 20));
+        assert_eq!(poses[..2], [(40, 0), (40, 40)]);
     }
 
     #[test]

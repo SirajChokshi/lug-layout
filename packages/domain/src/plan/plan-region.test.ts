@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { locationText } from "./location-text.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import {
   mmRectFromWorld,
@@ -82,3 +83,22 @@ it.each<[string, LduRect, LduRect]>([
     expect(mmRectInWorld(grown, mmRectFromWorld(grown, rect))).toEqual(rect);
   },
 );
+
+it("describes a location by the plan room that contains it, or by the nearest plan room when none does", () => {
+  const first: PlanRegion = {
+    ...region,
+    id: "first",
+    name: "West",
+    originChunkX: 0,
+    originChunkZ: 0,
+    footprint: { ...region.footprint, tables: [] },
+  };
+  const second: PlanRegion = { ...first, id: "second", name: "East", originChunkX: 20 };
+  const east = roomRect(second);
+  expect(locationText(east.minX + 40, east.minZ + 60, [first, second])).toBe(
+    'in plan "East", 2 studs from the left and 3 studs from the back',
+  );
+  expect(locationText(east.minX - 20, east.minZ + 60, [first, second])).toBe(
+    'outside plan "East", 1 stud past the left edge and 3 studs from the back',
+  );
+});

@@ -647,7 +647,10 @@ const FRACTION_YARD = new URL(
   import.meta.url,
 );
 const FRACTION_YARD_PIECES = 5;
-const FRACTION_YARD_OFFSETS = ["shed.ldr by 0.5 LDU in x", "sign.ldr by 0.4375 LDU in z"];
+const FRACTION_YARD_OFFSETS = [
+  "shed.ldr by 0.025 studs across",
+  "sign.ldr by 0.0219 studs front to back",
+];
 
 test("a user's layout pieces authored between whole LDU are all placed and stay placed after the world reopens", async ({
   page,

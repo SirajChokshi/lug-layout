@@ -333,21 +333,25 @@ impl Tile {
         };
         for sz in span.z0..=span.z1 {
             let cz = sample_centre(sz);
-            let first = sample_centre(span.x0);
-            let mut weights = edges.each_ref().map(|edge| edge.at(first, cz));
-            for sx in span.x0..=span.x1 {
-                if weights.iter().all(|&weight| weight >= 0) {
-                    top.offer(
-                        Tile::index(&rect, sx, sz),
-                        plane.scaled_height(sample_centre(sx), cz),
-                        plane.normal[Y],
-                        triangle.color,
-                        face,
-                    );
+            let (mut low, mut high) = (span.x0, span.x1);
+            for (edge, step) in edges.iter().zip(steps) {
+                let weight = edge.at(sample_centre(span.x0), cz);
+                if step > 0 {
+                    low = low.max(span.x0 - weight.div_euclid(step));
+                } else if step < 0 {
+                    high = high.min(span.x0 + weight.div_euclid(-step));
+                } else if weight < 0 {
+                    high = low - 1;
                 }
-                for (weight, step) in weights.iter_mut().zip(steps) {
-                    *weight += step;
-                }
+            }
+            for sx in low..=high {
+                top.offer(
+                    Tile::index(&rect, sx, sz),
+                    plane.scaled_height(sample_centre(sx), cz),
+                    plane.normal[Y],
+                    triangle.color,
+                    face,
+                );
             }
         }
     }
@@ -527,21 +531,15 @@ fn cropped(
 ) -> Result<Glyph, GlyphError> {
     let width = crop.x1 - crop.x0 + 1;
     let depth = crop.z1 - crop.z0 + 1;
-    let mut coverage = Vec::with_capacity((width * depth) as usize);
-    let mut colors = Vec::with_capacity((width * depth) as usize);
-    for z in crop.z0..=crop.z1 {
-        for x in crop.x0..=crop.x1 {
-            let at = (x + pixels.width * z) as usize;
-            coverage.push(pixels.coverage[at]);
-            colors.push(pixels.color[at]);
-        }
-    }
+    let (coverage, colors): (Vec<_>, Vec<_>) = (crop.z0..=crop.z1)
+        .flat_map(|z| (crop.x0..=crop.x1).map(move |x| (x + pixels.width * z) as usize))
+        .map(|at| (pixels.coverage[at], pixels.color[at]))
+        .unzip();
     let palette: Vec<u32> = coverage
         .iter()
         .zip(&colors)
-        .filter(|(&count, _)| count > 0)
-        .map(|(_, &color)| color)
-        .collect::<BTreeSet<u32>>()
+        .filter_map(|(&count, &color)| (count > 0).then_some(color))
+        .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     if palette.len() > MAX_COLORS {

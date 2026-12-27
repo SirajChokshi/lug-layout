@@ -23,14 +23,20 @@ export class SentOutlines {
 
   write(words: LayoutWords, clearance: number, points: Float64Array): void {
     const hash = this.hashOf(points);
-    const alike = this.byContent.get(hash) ?? [];
-    let outline = alike.find((known) => sameOutline(known.points, points));
+    const alike = this.byContent.get(hash);
+    let outline: SharedOutline | undefined;
+    if (alike) {
+      for (let k = 0; k < alike.length && !outline; k++) {
+        const known = alike[k];
+        if (known && sameOutline(known.points, points)) outline = known;
+      }
+    }
     if (outline) {
       this.writeKnown(words, outline);
     } else {
       outline = { number: ++this.lastNumber, points: points.slice(), uses: 0 };
-      alike.push(outline);
-      this.byContent.set(hash, alike);
+      if (alike) alike.push(outline);
+      else this.byContent.set(hash, [outline]);
       this.writeNew(words, outline);
     }
     this.lists.add(clearance, outline);

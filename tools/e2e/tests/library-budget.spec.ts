@@ -99,10 +99,14 @@ test("once a parts budget is loaded, library parts, track and an imported custom
   await writeFile(straightBudget, "Part,Color,Quantity\n74746,72,2\n");
   await page.locator('.own-vs-buy input[type="file"]').setInputFiles(straightBudget);
   const straight = palette.locator(`[data-library-budget="${NINE_VOLT_STRAIGHT}"]`);
+  const straightPiece = palette.locator(`.palette-pieces [data-item="${NINE_VOLT_STRAIGHT}"]`);
+  await straightPiece.scrollIntoViewIfNeeded();
   await expect(straight).toHaveText("2 left");
   await editor.chooseTrackSystem(DARK_GREY_NINE_VOLT);
+  await straightPiece.scrollIntoViewIfNeeded();
   await expect(straight).toHaveText("1 to buy");
   await editor.chooseTrackSystem(NINE_VOLT_TRACK);
+  await straightPiece.scrollIntoViewIfNeeded();
   await expect(straight).toHaveText("2 left");
 
   await editor.searchPalette("brick 2 x 4");

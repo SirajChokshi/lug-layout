@@ -39,13 +39,10 @@ import {
   type PaletteSection,
   type PaletteShelf,
   type PaletteTab,
-  type PaletteTrackCategories,
   type SkippedCatalogModel,
-  type TrackBrushChoice,
 } from "@brr/client";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
-import { FirstChord } from "./keys.tsx";
 import {
   BudgetBadge,
   RowBudgetBadge,
@@ -66,7 +63,6 @@ import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
-import { radioTabIndex, stepRadio } from "./radio-keys.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 import { useImportedRow } from "./use-imported-row.ts";
@@ -83,12 +79,8 @@ const PALETTE_FIELDS = [
   "activeItem",
   "mode",
   "status",
-  "trackTools",
   "readOnly",
   "pendingItem",
-  "allowThirdParty",
-  "thirdPartyVendors",
-  "thirdPartyRefusal",
   "loadingLibrary",
   "lastImport",
   "opening",
@@ -110,6 +102,7 @@ interface PalettePanelProps {
   readonly editor: IEditor;
   readonly snapshot: PaletteSnapshot;
   readonly palette: IPalette;
+  readonly onOpenTrack: () => void;
 }
 
 function samePaletteInputs(before: PalettePanelProps, after: PalettePanelProps): boolean {
@@ -419,52 +412,6 @@ function partsCount(count: number): string {
   return `${count} ${count === 1 ? "part" : "parts"}`;
 }
 
-function categoryMeta(choice: TrackBrushChoice): string {
-  if (choice.pieces === 0) return "not in the catalog yet";
-  return `${choice.pieces} ${choice.pieces === 1 ? "piece" : "pieces"}`;
-}
-
-function TrackCategories({
-  track,
-  editor,
-  snapshot,
-}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly track: PaletteTrackCategories }) {
-  return (
-    <div
-      className="palette-track-systems"
-      role="radiogroup"
-      aria-label="Track system"
-      onKeyDown={stepRadio}
-    >
-      {track.brushes.map((choice, index) => (
-        <button
-          key={choice.brush}
-          type="button"
-          role="radio"
-          className="palette-track-system"
-          data-track-category={choice.brush}
-          aria-checked={track.chosen?.brush === choice.brush}
-          tabIndex={radioTabIndex(
-            track.chosen?.brush === choice.brush,
-            track.chosen === null,
-            index,
-          )}
-          title={`${choice.label}: ${categoryMeta(choice)}`}
-          onClick={() => editor.chooseTrackBrush(choice.brush)}
-          disabled={snapshot.status !== "ready"}
-        >
-          <span
-            className="palette-track-swatch"
-            aria-hidden="true"
-            style={{ background: choice.color?.rgb ?? "transparent" }}
-          />
-          {choice.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function TrackSection({
   section,
   editor,
@@ -475,50 +422,17 @@ function TrackSection({
   const items = rows.flatMap((row) => row.items);
   const blueprints = items.filter((item) => item.group === TRACK_BLUEPRINT_GROUP);
   const pieces = items.filter((item) => item.group === TRACK_PIECE_GROUP);
-  const tools = items.filter(
-    (item) => item.group !== TRACK_PIECE_GROUP && item.group !== TRACK_BLUEPRINT_GROUP,
-  );
-  if (track !== null && chosen === null) {
-    return (
-      <Section id="track" title="Track" count={`${track.brushes.length} systems`}>
-        <p className="palette-hint" data-track-category-prompt="">
-          Pick a track system to see its blueprints and pieces
-        </p>
-        <TrackCategories key="systems" track={track} editor={editor} snapshot={snapshot} />
-      </Section>
-    );
-  }
   return (
-    <Section id="track" title="Track" count={`${pieces.length} pieces`}>
-      {track && <TrackCategories key="systems" track={track} editor={editor} snapshot={snapshot} />}
-      {(chosen === null || chosen.thirdPartyVendor !== null) && (
-        <ThirdPartyToggle editor={editor} snapshot={snapshot} />
-      )}
+    <Section
+      id="track"
+      title={chosen === null ? "Track" : `Track · ${chosen.label}`}
+      count={`${pieces.length} pieces`}
+    >
       {chosen !== null && pieces.length === 0 && (
         <p className="palette-hint" data-track-category-empty={chosen.brush}>
-          {chosen.pieces === 0
-            ? `No ${chosen.label} pieces are in the catalog yet`
-            : `Turn on third-party track to place ${chosen.label} pieces`}
+          {`No ${chosen.label} pieces are in the catalog yet`}
         </p>
       )}
-      {tools.map((tool) => {
-        const drawing = snapshot.activeItem === tool.id;
-        const state = snapshot.trackTools.find((candidate) => candidate.item === tool.id);
-        return (
-          <button
-            key={tool.id}
-            type="button"
-            className="palette-primary"
-            data-item={tool.id}
-            aria-pressed={drawing}
-            disabled={snapshot.readOnly}
-            title={tool.label}
-            onClick={() => choosePaletteItem(editor, tool)}
-          >
-            {tool.shortLabel} {state?.active === true && <FirstChord id="draw-track" />}
-          </button>
-        );
-      })}
       {blueprints.length > 0 && (
         <section className="palette-track-group" aria-label="Track blueprints">
           <h3 className="palette-shelf-title">
@@ -584,38 +498,16 @@ function TrackSection({
   );
 }
 
-function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "snapshot">) {
-  if (snapshot.thirdPartyVendors.length === 0) return null;
-  const vendors = snapshot.thirdPartyVendors.join(", ");
-  return (
-    <div className="palette-third-party">
-      <label className="palette-toggle" title="Not LEGO parts">
-        <input
-          type="checkbox"
-          data-third-party-toggle=""
-          checked={snapshot.allowThirdParty}
-          disabled={snapshot.readOnly}
-          onChange={(event) => editor.setAllowThirdParty(event.currentTarget.checked)}
-        />
-        Third-party track ({vendors})
-      </label>
-      {snapshot.thirdPartyRefusal !== null && (
-        <p className="palette-note" role="status" data-third-party-refusal="">
-          {snapshot.thirdPartyRefusal}
-        </p>
-      )}
-    </div>
-  );
-}
-
 function HiddenThirdParty({
   matches,
   query,
-  editor,
-  snapshot,
-}: Pick<PaletteProps, "editor" | "snapshot"> & {
+  onOpenTrack,
+  readOnly,
+}: {
   readonly matches: HiddenThirdPartyMatches;
   readonly query: string;
+  readonly onOpenTrack: () => void;
+  readonly readOnly: boolean;
 }) {
   const pieces = `${matches.count} third-party ${matches.count === 1 ? "piece" : "pieces"}`;
   return (
@@ -623,7 +515,9 @@ function HiddenThirdParty({
       <p className="palette-note">
         {`${pieces} from ${matches.vendors.join(", ")} ${matches.count === 1 ? "matches" : "match"} “${query.trim()}”, hidden while this world leaves third-party track off`}
       </p>
-      <ThirdPartyToggle editor={editor} snapshot={snapshot} />
+      <button type="button" disabled={readOnly} onClick={onOpenTrack}>
+        Open Track settings
+      </button>
     </div>
   );
 }
@@ -1101,6 +995,7 @@ export const PalettePanel = memo(function PalettePanel({
   editor,
   snapshot,
   palette,
+  onOpenTrack,
 }: PalettePanelProps) {
   const { search, memory, thumbnails, libraryPlacer } = palette;
   const placedModels = usePlacedModels(editor);
@@ -1538,8 +1433,8 @@ export const PalettePanel = memo(function PalettePanel({
                   <HiddenThirdParty
                     matches={hiddenThirdParty}
                     query={query}
-                    editor={editor}
-                    snapshot={snapshot}
+                    onOpenTrack={onOpenTrack}
+                    readOnly={snapshot.readOnly}
                   />
                 )}
                 {closest.length > 0 && (

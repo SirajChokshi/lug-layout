@@ -641,6 +641,21 @@ function EditorShell({
     [editor, camera, narrow],
   );
   const revealCanvas = useCallback(() => setDrawer((open) => (open === "side" ? null : open)), []);
+  const [trackSettingsShown, setTrackSettingsShown] = useState(false);
+  const openTrack = useCallback(() => {
+    setTrackSettingsShown(true);
+    panels.setOpen("side", true);
+    if (narrow) setDrawer("side");
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const section = document.querySelector<HTMLDetailsElement>("details.track-tool-section");
+        if (section) {
+          section.open = true;
+          section.scrollIntoView({ block: "nearest" });
+        }
+      }),
+    );
+  }, [panels, narrow]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
   const [objectsOpen, setObjectsOpen] = useState(false);
@@ -918,7 +933,12 @@ function EditorShell({
           catalog={snapshot.catalog}
           trackTools={snapshot.trackTools}
         >
-          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+          <PalettePanel
+            editor={editor}
+            snapshot={snapshot}
+            palette={palette}
+            onOpenTrack={openTrack}
+          />
         </LibraryBudgetProvider>
         <ClubLibrary
           editor={editor}
@@ -968,7 +988,12 @@ function EditorShell({
             readOnly={snapshot.readOnly}
           />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
-          <TrackToolSection editor={editor} snapshot={snapshot} />
+          <TrackToolSection
+            editor={editor}
+            snapshot={snapshot}
+            search={palette.search}
+            revealed={trackSettingsShown}
+          />
           <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           <ChromeSnapshot editor={editor}>
             {(live) => (

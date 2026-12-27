@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { POSE16_IDENTITY, STUD_LDU } from "@brr/math";
+import { POSE16_IDENTITY } from "@brr/math";
 import { expect, test } from "@playwright/test";
 import {
   laidFrom,
@@ -103,10 +103,6 @@ async function placedInPlan(
   return placed(editor, name, text);
 }
 
-function modelLabel(name: string): string {
-  return `${name} at stud ${PLACED_AT.x / STUD_LDU}, ${PLACED_AT.z / STUD_LDU}`;
-}
-
 test("a user's own loop of 9V curves and 6-wide plastic straights, joined exactly, is one mixed-power warning naming the model, shown in the plan and in its parts list", async ({
   page,
 }) => {
@@ -130,7 +126,7 @@ test("a user's own loop of 9V curves and 6-wide plastic straights, joined exactl
   expect(warning?.severity).toBe("warning");
   expect(warning?.message).toMatch(
     new RegExp(
-      `^Powered and unpowered rails in one loop through ${modelLabel(name)}, stud -?[\\d.]+, -?[\\d.]+$`,
+      `^Powered and unpowered rails in one loop through ${name}, on Table 1, [\\d.]+ studs? from the left and [\\d.]+ studs? from the back$`,
       "u",
     ),
   );
@@ -191,7 +187,7 @@ test("a custom straight in a user's file whose rails are drawn in contact colour
   expect(ruled(metalRows, "trackOpenEnd")).toEqual([]);
   expect(ruled(metalRows, RULE).map(({ message }) => message)).toEqual([
     expect.stringMatching(
-      new RegExp(`^Powered and unpowered rails in one loop through ${modelLabel(metal)}, `, "u"),
+      new RegExp(`^Powered and unpowered rails in one loop through ${metal}, on Table 1, `, "u"),
     ),
   ]);
   expect(ruled(plainRows, "trackOpenEnd")).toEqual([]);

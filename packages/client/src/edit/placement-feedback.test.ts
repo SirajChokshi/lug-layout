@@ -93,7 +93,13 @@ const HOLED = model("custom-modular-holes", 320);
 const BASEPLATE = model("Baseplate 32 x 32", 0);
 const WAITING = { settled: false, turnSettled: false, accepted: false, hit: null };
 const SHAPES_WAIT = "Waiting for part shapes to check Baseplate 32 x 32 against Market Street…";
-const QUEUED = { queuedPlacement: { x: -320, z: 320 } };
+const QUEUED = {
+  queuedPlacement: {
+    x: -320,
+    z: 320,
+    location: "on Table 1, 4 studs from the left edge and 16 studs from the back edge",
+  },
+};
 const LOADING_BASEPLATE = {
   pendingItem: "ldraw:3811@2",
   catalog: [{ id: "ldraw:3811@2", label: "Baseplate_32_x_32, Green" }],
@@ -482,7 +488,10 @@ it.each([
     placement: WAITING,
     view: { ...QUEUED, hover: { refusal: null, waiting: SHAPES_WAIT, placement: null } },
     tone: "waiting",
-    lines: ["Queued at -16, 16", SHAPES_WAIT],
+    lines: [
+      "Queued on Table 1, 4 studs from the left edge and 16 studs from the back edge",
+      SHAPES_WAIT,
+    ],
   },
   {
     name: "a click still queued after the pointer moved on to a pose that mates",
@@ -491,7 +500,7 @@ it.each([
     tone: "mates",
     lines: [
       "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
-      "Queued at -16, 16",
+      "Queued on Table 1, 4 studs from the left edge and 16 studs from the back edge",
     ],
   },
   {
@@ -506,7 +515,10 @@ it.each([
     placement: {},
     view: { ...QUEUED, ...LOADING_BASEPLATE, hover: { refusal: null, placement: null } },
     tone: "waiting",
-    lines: ["Queued at -16, 16", "Loading Baseplate 32 x 32, Green…"],
+    lines: [
+      "Queued on Table 1, 4 studs from the left edge and 16 studs from the back edge",
+      "Loading Baseplate 32 x 32, Green…",
+    ],
   },
   {
     name: "a library pick still loading, named by what was picked",

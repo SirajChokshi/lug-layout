@@ -210,8 +210,6 @@ test("picking the track tool or a track piece again puts it down, and picking a 
     await expect(target).toHaveAttribute("aria-pressed", pressedAfter);
   };
 
-  const tool = page.locator(`.palette [data-section="track"] [data-item="${TRACK_ITEM}"]`);
-  await pickTwice(tool, ["track", "select"], "false");
   await pickTwice(
     page.locator(".palette .palette-pieces [data-item]").first(),
     ["track", "select"],
@@ -226,11 +224,10 @@ test("picking the track tool or a track piece again puts it down, and picking a 
   await pickTwice(page.locator('[data-action="draw-track"]'), ["track", "select"], "false");
 
   await search.fill("9v straights");
-  await pickTwice(
-    page.locator(`.palette-results [data-group="${TRACK_ITEM}"] .palette-result-main`),
-    ["track", "select"],
-    "false",
-  );
+  await expect(
+    page.locator('.palette-results [data-group="track-piece:ldraw:74746"]'),
+  ).toBeVisible();
+  await expect(page.locator(`.palette-results [data-group="${TRACK_ITEM}"]`)).toHaveCount(0);
   await search.fill("3811 green");
   await pickTwice(
     page.locator('.palette-results [data-group="ldraw:3811"] .palette-result-main'),

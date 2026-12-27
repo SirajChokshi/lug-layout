@@ -31,6 +31,7 @@ function placements(boxes: ReadonlyArray<LduRect>): PlanPlacementsView {
     refOf: () => "model",
     nameOf: () => "model",
     labelOf: () => "model",
+    plainLabelOf: () => "model",
     keyOf: () => {
       throw new Error("fitting a table reads no key");
     },
