@@ -20,6 +20,7 @@ import {
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
+  PLAN_RECT_FLOATS,
   PLAN_TRACK_CROSSES_SEAM,
   PLAN_TRACK_MEETS_OR_OFF,
   PLAN_TRACK_OFF_TABLES,
@@ -270,23 +271,62 @@ function coverageMovedBack(coverage: PlanCoverage, x: number, z: number): PlanCo
   return moved;
 }
 
+const OFF_EVERY_TABLE = PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES;
+const nearTableEdges: TrackOutline[] = [];
+
+function findingsByBounds(
+  outline: TrackOutline,
+  { surfaceEdges, reachLdu }: PlanCoverage,
+  x: number,
+  z: number,
+): number {
+  const minX = outline.minX + x;
+  const maxX = outline.maxX + x;
+  const minZ = outline.minZ + z;
+  const maxZ = outline.maxZ + z;
+  let found = OFF_EVERY_TABLE;
+  for (let k = 0; k < surfaceEdges.length; k += PLAN_RECT_FLOATS) {
+    const left = surfaceEdges[k] ?? Number.NaN;
+    const back = surfaceEdges[k + 1] ?? Number.NaN;
+    const right = surfaceEdges[k + 2] ?? Number.NaN;
+    const front = surfaceEdges[k + 3] ?? Number.NaN;
+    if (minX >= left && maxX <= right && minZ >= back && maxZ <= front) return PLAN_MEETS_TABLE;
+    const pastX = minX > right + reachLdu || maxX < left - reachLdu;
+    const pastZ = minZ > front + reachLdu || maxZ < back - reachLdu;
+    if (!pastX && !pastZ) found = 0;
+  }
+  return found;
+}
+
 function carriedTrackOffTables(
   trackAtOrigin: ReadonlyArray<TrackOutline>,
   coverage: PlanCoverage,
   x: number,
   z: number,
 ): number {
-  if (trackAtOrigin.length === 0) return 0;
-  const asked = regionOf(coverageMovedBack(coverage, x, z), EMPTY, null);
-  const found = runOutlines(trackPlanEngine(coverage), trackAtOrigin, asked, PLAN_ASK_FINDINGS);
   let seen = 0;
-  for (let k = 0; k < trackAtOrigin.length; k++) seen |= found[k] ?? 0;
-  if ((seen & (PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES)) === 0) return 0;
+  nearTableEdges.length = 0;
+  for (let k = 0; k < trackAtOrigin.length; k++) {
+    const outline = trackAtOrigin[k];
+    if (outline === undefined) continue;
+    const found = findingsByBounds(outline, coverage, x, z);
+    if (found === 0) nearTableEdges.push(outline);
+    seen |= found;
+  }
+  const settled = (seen & PLAN_TRACK_OVERHANGS) !== 0 && (seen & PLAN_MEETS_TABLE) !== 0;
+  if (!settled && nearTableEdges.length > 0) {
+    const asked = regionOf(coverageMovedBack(coverage, x, z), EMPTY, null);
+    const found = runOutlines(trackPlanEngine(coverage), nearTableEdges, asked, PLAN_ASK_FINDINGS);
+    if (found.length < nearTableEdges.length) return 0;
+    for (let k = 0; k < nearTableEdges.length; k++) seen |= found[k] ?? 0;
+  }
+  if ((seen & OFF_EVERY_TABLE) === 0) return 0;
   return (seen & PLAN_MEETS_TABLE) === 0 ? PLAN_TRACK_OFF_TABLES : PLAN_TRACK_OVERHANGS;
 }
 
 export interface HeldTrackFacts {
   offTables: boolean;
+  overhangShownMm: number;
   trackOverhang: boolean;
   seam: boolean;
 }
@@ -300,7 +340,7 @@ export function recordHeldTrack(
   measured: boolean,
   out: HeldTrackFacts,
 ): void {
-  if (measured) {
+  if (measured && !out.offTables && out.overhangShownMm === 0) {
     const found = carriedTrackOffTables(trackAtOrigin, coverage, x, z);
     if (found === PLAN_TRACK_OFF_TABLES && !hasBody) out.offTables = true;
     else if (found !== 0) out.trackOverhang = true;

@@ -1,4 +1,9 @@
-import { placementIssues, type PlanIssue, type PlanRegionContext } from "@brr/domain";
+import {
+  coverageKernelOf,
+  placementIssues,
+  type PlanIssue,
+  type PlanRegionContext,
+} from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
 import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
@@ -155,3 +160,41 @@ it.each([
   },
   120_000,
 );
+
+it("asks the layout engine about a held module's own track only where it crosses a table's edge, not at every stud over a table or beside it, and still says it stands off the tables", async () => {
+  const name = "my-track-module.ldr";
+  const { check, placeable, plans } = await heldFile(name, userTrackModule(name, "0 // no base"));
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 0, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  const regions = plans.tableRegions();
+  const remote = regions[0] && coverageKernelOf(regions[0].coverage).remote;
+  if (remote === undefined) throw new Error("the plan asks no layout worker");
+  const ask = remote.trackPlan.bind(remote);
+  let asked = 0;
+  vi.spyOn(remote, "trackPlan").mockImplementation((words, ...rest) => {
+    if (words[0] !== 0) asked += 1;
+    return ask(words, ...rest);
+  });
+  const heldFrom = (fromStuds: number, toStuds: number) => {
+    asked = 0;
+    const kinds = new Set<string>();
+    for (let stud = fromStuds; stud <= toStuds; stud++) {
+      for (const { kind } of check.hintsFor(placeable, stud * STUD_LDU, 0, 0, 0, regions)) {
+        kinds.add(kind);
+      }
+    }
+    return { asked, kinds: [...kinds] };
+  };
+
+  expect({
+    overTheTable: heldFrom(-40, -1 - HALF_MODULE_STUDS),
+    besideIt: heldFrom(HALF_MODULE_STUDS + 1, 24),
+  }).toEqual({
+    overTheTable: { asked: 0, kinds: [] },
+    besideIt: { asked: 0, kinds: ["offTables"] },
+  });
+  expect(heldFrom(1 - HALF_MODULE_STUDS, 0)).toEqual({
+    asked: HALF_MODULE_STUDS,
+    kinds: ["trackOverhang"],
+  });
+}, 120_000);

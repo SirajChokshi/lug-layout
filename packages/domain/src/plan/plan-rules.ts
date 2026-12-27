@@ -1016,7 +1016,6 @@ function outOfReachText(region: PlanRegion, inTheWay: ReadonlyArray<StandingObst
 export interface HeldPlanFacts extends HeldTrackFacts {
   planEdge: boolean;
   obstacle: boolean;
-  overhangShownMm: number;
   reach: boolean;
 }
 
