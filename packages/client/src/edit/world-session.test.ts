@@ -132,6 +132,7 @@ import type {
   WorldSessionView,
 } from "./world-session.ts";
 import { unusedVersionName } from "./world-session.ts";
+import { memberEntries, type MemberPreviewSource } from "./member-preview.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -414,6 +415,23 @@ class BaseplateWorld implements IEditedWorld {
 
   async holdMemberFile(name: string, carried: CarriedShards): Promise<HeldMemberFile> {
     return { issues: await this.holdKit(name, carried), unloaded: null, unloadedTrack: null };
+  }
+
+  async previewMemberFile(
+    source: MemberPreviewSource,
+  ): ReturnType<IEditedWorld["previewMemberFile"]> {
+    return {
+      contributions: memberEntries(source.shards).map(({ id, kind, record }) => ({
+        id,
+        kind,
+        name: record.ref,
+        builder: record.owner ?? null,
+        group: null,
+        location: "",
+        unavailable: null,
+      })),
+      check: async () => ({ items: new Map(), refusal: null, builders: [] }),
+    };
   }
 
   trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {

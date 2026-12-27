@@ -832,7 +832,18 @@ import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanTrackHeights, PlanLevelView } from "./plan-track-heights.ts";
 import type { IBuilderColours } from "../contributors/builder-colours.ts";
-import type { IContributorRoster } from "../contributors/contributor-roster.ts";
+import {
+  planBuilderAdoption,
+  type IContributorRoster,
+} from "../contributors/contributor-roster.ts";
+import {
+  memberEntries,
+  memberOwners,
+  type MemberCheck,
+  type MemberReview,
+  type MemberContribution,
+  type MemberPreviewSource,
+} from "./member-preview.ts";
 import { BuilderPaint } from "../contributors/builder-paint.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
@@ -1204,6 +1215,7 @@ export interface RefusedClick {
   readonly reason: string;
   readonly cause: Reason | null;
   readonly overlapped?: PlacedModelView;
+  readonly unsupported?: true;
 }
 
 export interface TableFillPlate {
@@ -3741,6 +3753,26 @@ function subjectOf(model: PlacedModel, staged: StagedPieces): string {
 
 function latticePoseOf({ x, z, yPlates, rot }: PlacementPose): LatticePose {
   return { x, z, yPlates, rot };
+}
+
+function namedRefusal(refusal: RefusedClick, models: ReadonlyArray<ModelMember>): string {
+  const lead = refusal.cause?.subjects[0];
+  const split = refusal.reason.indexOf(": ");
+  if (!lead || lead.kind !== SUBJECT.member || split < 0) return refusal.reason;
+  const model = models.find(
+    ({ placeable, pose }) =>
+      placeable.label === lead.id && pose.x === refusal.x && pose.z === refusal.z,
+  );
+  const name = model?.pose.name;
+  return name === undefined ? refusal.reason : `${name}${refusal.reason.slice(split)}`;
+}
+
+function coordinateText(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+function savedLocation(x: number, z: number, yPlates: number): string {
+  return `X ${coordinateText(x)}, Z ${coordinateText(z)}${yPlates === 0 ? "" : `, height ${yPlates} plates`}`;
 }
 
 function poseOf(model: PlacedModel): TaggedPose {
@@ -26436,7 +26468,9 @@ export class Editor implements IEditor, IEditedWorld {
   async holdMemberFile(
     name: string,
     { shards, builders, innerGroups, trains }: CarriedMemberFile,
+    placement: "hold" | "saved" = "hold",
   ): Promise<HeldMemberFile> {
+    const loaded = this.worldsLoaded;
     await this.carriedStudsChecked(shards, trains);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
@@ -26448,15 +26482,320 @@ export class Editor implements IEditor, IEditedWorld {
     const unloadedTrack = unloadedItems(
       unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref))),
     );
-    const issues = stored.ok
-      ? await this.heldWhenAnswered(
-          name,
-          innerGroups === undefined ? stored.value : { ...stored.value, innerGroups },
-          builders,
-          holdsNothingText([unloaded, unloadedTrack]),
-        )
-      : stored.issues;
+    let issues: ReadonlyArray<Issue> = [];
+    if (!stored.ok) issues = stored.issues;
+    else {
+      const value = stored.value;
+      let holding = false;
+      await this.whenLayoutAnswers(() => {
+        if (loaded !== this.worldsLoaded) {
+          if (holding) this.endGesture();
+          issues = [{ path: name, message: "can't be added because another world is now open" }];
+          return;
+        }
+        if (placement === "saved" && !holding && this.clickQueued()) {
+          issues = [
+            { path: name, message: "can't be placed until the previous placement finishes" },
+          ];
+          return;
+        }
+        if (!holding) {
+          issues = this.holdStored(
+            name,
+            innerGroups === undefined ? value : { ...value, innerGroups },
+            builders,
+            holdsNothingText([unloaded, unloadedTrack]),
+          );
+          holding = issues.length === 0;
+        }
+        if (holding && placement === "saved") {
+          const gesture = this.gesture;
+          const shown = this.shownEdits;
+          try {
+            issues = this.placeHeldAtSavedPositions(name);
+          } catch (error) {
+            this.keepGestureForRetry(error, gesture, shown);
+            throw error;
+          }
+        }
+      });
+    }
     return { issues, unloaded, unloadedTrack };
+  }
+
+  private placeHeldAtSavedPositions(name: string): ReadonlyArray<Issue> {
+    const held = this.gesture;
+    if (held?.kind !== "paste" || held.kitName !== name || this.state.readOnly) {
+      return [{ path: name, message: "can't be placed now" }];
+    }
+    const placement = this.placeGroup(
+      held,
+      {
+        modelPoses: held.models.map(({ pose }) => pose),
+        piecePoses: held.pieces.map(({ pose }) => pose),
+      },
+      false,
+    );
+    const pins = this.dropPins(held, placement);
+    this.endGesture();
+    if (placement.refusal) return [{ path: name, message: placement.refusal.reason }];
+    if (placement.waits || pins.waiting) {
+      return [{ path: name, message: "is still loading its parts. Try again in a moment" }];
+    }
+    this.commitGroup(
+      "place",
+      held,
+      placement,
+      performance.now(),
+      KIT_REFUSED,
+      null,
+      name,
+      droppedLeftOut(held, placement),
+      held.frameModel,
+    );
+    return [];
+  }
+
+  async previewMemberFile(source: MemberPreviewSource): Promise<{
+    readonly contributions: ReadonlyArray<MemberContribution>;
+    check(selected: ReadonlyArray<string>): Promise<MemberCheck>;
+  }> {
+    const loaded = this.worldsLoaded;
+    await this.carriedStudsChecked(source.shards, []);
+    await this.loadStoredPlaceables({ shards: source.shards, consists: [] });
+    let result: {
+      readonly contributions: ReadonlyArray<MemberContribution>;
+      check(selected: ReadonlyArray<string>): Promise<MemberCheck>;
+    } | null = null;
+    await this.whenLayoutAnswers(() => {
+      result = this.memberPreviewNow(source, loaded);
+    });
+    if (result === null) throw new Error("the member's file couldn't be checked. Try again");
+    return result;
+  }
+
+  private memberPreviewNow(
+    source: MemberPreviewSource,
+    loaded: number,
+  ): {
+    readonly contributions: ReadonlyArray<MemberContribution>;
+    check(selected: ReadonlyArray<string>): Promise<MemberCheck>;
+  } {
+    const { shards, groups, builders } = source;
+    const owner = memberOwners(groups);
+    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    const drawing = this.trackWorld.drawing();
+    const models = new Map<string, ModelMember>();
+    const pieces = new Map<string, PieceMember>();
+    const contributions: MemberContribution[] = [];
+
+    for (const entry of memberEntries(shards)) {
+      const { id, record } = entry;
+      let name: string;
+      let location: string;
+      let unavailable: string | null = null;
+      if (entry.kind === "model") {
+        const model = entry.record;
+        const sha256 = importedSha256(model.ref);
+        const target = this.catalog.resolveRef(model.ref, model.color);
+        const placeable = target ? this.catalog.placeables()[target.refId] : undefined;
+        const refused = sha256 === null ? undefined : source.refusedFiles.get(sha256);
+        const file = sha256 === null ? undefined : source.files.get(sha256);
+        name = model.name ?? placeable?.label ?? file ?? this.unloadedPartName(model.ref);
+        location = savedLocation(model.x / STUD_LDU, model.z / STUD_LDU, model.yPlates);
+        if (refused !== undefined) unavailable = refused;
+        else if (!target || !placeable) {
+          unavailable = `${this.unloadedWhat(model)} can't be loaded by this app`;
+        } else {
+          const builder = owner(model);
+          const pose: TaggedPose = {
+            refId: target.refId,
+            colorId: target.colorId,
+            x: model.x,
+            z: model.z,
+            yPlates: model.yPlates,
+            rot: model.rot,
+            layer: model.layer ?? BASE_LAYER_ID,
+            group: model.group ?? null,
+            ...(builder === null ? {} : { owner: builder }),
+            ...(model.name === undefined ? {} : { name: model.name }),
+            ...(model.offGrid === undefined ? {} : { offGrid: model.offGrid }),
+          };
+          models.set(id, { model: null, placeable, pose, component: WHOLE_GROUP_COMPONENT });
+        }
+      } else {
+        const track = entry.record;
+        const laid = drawing?.laidPieces([{ ...track, index: 0 }]);
+        const piece = laid?.ok ? laid.value[0] : undefined;
+        name =
+          piece && drawing ? drawing.pieceByIndex(piece.piece).piece.title : partNumber(track.ref);
+        const at = zeta16ToStuds(decodeTrackPosition(track.position));
+        location = savedLocation(at.x, at.z, track.yPlates);
+        if (!laid || !laid.ok || !piece) {
+          unavailable =
+            laid && !laid.ok && drawing?.laysPiece(track.ref)
+              ? issueText(laid.issues)
+              : "This app can't load this track piece";
+        } else {
+          const thirdParty = this.state.allowThirdParty
+            ? []
+            : (drawing?.thirdPartyIssues([track]) ?? []);
+          if (thirdParty.length > 0) unavailable = issueText(thirdParty);
+          else {
+            const builder = owner(track);
+            pieces.set(id, {
+              index: null,
+              piece: piece.piece,
+              pose: piece.pose,
+              yPlates: piece.yPlates,
+              rise: piece.rise,
+              layer: piece.layer,
+              group: piece.group,
+              color: piece.color,
+              ...(builder === null ? {} : { owner: builder }),
+            });
+          }
+        }
+      }
+      contributions.push({
+        id,
+        kind: entry.kind,
+        name,
+        builder: owner(record),
+        group: record.group === undefined ? null : (groupNames.get(record.group) ?? null),
+        location,
+        unavailable,
+      });
+    }
+
+    const modelIds = [...models.keys()];
+    const pieceIds = [...pieces.keys()];
+    const allModels = [...models.values()];
+    const allPieces = [...pieces.values()];
+    const trackRecords = new Map(
+      memberEntries(shards).flatMap((entry) =>
+        entry.kind === "track" ? [[entry.id, entry.record] as const] : [],
+      ),
+    );
+    let individual: Map<string, string> | null = null;
+    let checkedRevision = -1;
+
+    const checkNow = (selected: ReadonlyArray<string>): MemberCheck => {
+      const chosen = new Set(selected);
+      const chosenModels = allModels.filter((_, index) => chosen.has(modelIds[index] ?? ""));
+      const chosenPieces = allPieces.filter((_, index) => chosen.has(pieceIds[index] ?? ""));
+      const base = this.pasteEdit(chosenModels, chosenPieces);
+      const targets = {
+        modelPoses: chosenModels.map(({ pose }) => pose),
+        piecePoses: chosenPieces.map(({ pose }) => pose),
+      };
+      const revision = this.history.revision;
+      if (individual === null || checkedRevision !== revision) {
+        const found = new Map<string, string>();
+        this.syncLaidTrack();
+        const placedModels = new Set(
+          this.placed.models().map((model) => placementKey(poseOf(model))),
+        );
+        const placedTrack = new Set(this.trackWorld.records().map(laidPieceKey));
+        for (const [id, model] of models) {
+          const edit = { ...base, models: [model], pieces: [] };
+          const refusal = this.groupRefusal(edit, { modelPoses: [model.pose], piecePoses: [] });
+          if (placedModels.has(placementKey(model.pose))) {
+            found.set(id, "Already in this world at the same saved position");
+          } else if (refusal && !refusal.unsupported) {
+            found.set(id, namedRefusal(refusal, [model]));
+          }
+        }
+        for (const [id, piece] of pieces) {
+          const edit = { ...base, models: [], pieces: [piece] };
+          const refusal = this.groupRefusal(edit, { modelPoses: [], piecePoses: [piece.pose] });
+          const track = trackRecords.get(id);
+          if (
+            track &&
+            placedTrack.has(laidPieceKey({ ...track, ref: this.currentPieceRef(track.ref) }))
+          ) {
+            found.set(id, "Already in this world at the same saved position");
+          } else if (refusal) {
+            found.set(id, refusal.reason);
+          }
+        }
+        individual = found;
+        checkedRevision = revision;
+      }
+      const items = new Map([...individual].filter(([id]) => chosen.has(id)));
+      const groupRefusal =
+        chosenModels.length + chosenPieces.length === 0 ? null : this.groupRefusal(base, targets);
+      const refusal =
+        loaded !== this.worldsLoaded
+          ? "Another world is now open. Close this preview and add the file again."
+          : groupRefusal === null
+            ? null
+            : namedRefusal(groupRefusal, chosenModels);
+
+      const used = new Set([
+        ...chosenModels.map(({ pose }) => pose.owner),
+        ...chosenPieces.map((piece) => piece.owner),
+      ]);
+      const arriving = builders.filter(({ id }) => used.has(id));
+      const here = this.roster.contributors();
+      const adoption = planBuilderAdoption(here, arriving);
+      const added = new Set(adoption.added.map(({ id }) => id));
+      const builderViews = arriving.map((builder) => {
+        const id = adoption.ids.get(builder.id);
+        const result = added.has(id ?? -1)
+          ? adoption.added.find((candidate) => candidate.id === id)
+          : here.find((candidate) => candidate.id === id);
+        const existing = id !== undefined && !added.has(id);
+        const repeated = arriving.filter(({ name }) => name === builder.name).length > 1;
+        let conflict: string | null = null;
+        if (existing && result && result.color !== builder.color) {
+          conflict = `${builder.name} uses a different colour here. The existing builder and colour will be kept.`;
+        } else if (!existing && result && result.color !== builder.color) {
+          conflict = `${builder.name}'s colour is already used here. ${builder.name} will get a free colour.`;
+        }
+        if (repeated) {
+          conflict = `${conflict ? `${conflict} ` : ""}The file contains more than one builder named ${builder.name}. Each remains a separate builder.`;
+        }
+        return {
+          id: builder.id,
+          name: builder.name,
+          color: result?.color ?? builder.color,
+          status: existing ? "Already in this world" : "New builder",
+          conflict,
+        };
+      });
+      const owners = new Set(contributions.map((item) => item.builder));
+      const otherBuilders = builders
+        .filter(({ id }) => owners.has(id) && !used.has(id))
+        .map((builder) => ({
+          id: builder.id,
+          name: builder.name,
+          color: builder.color,
+          status: "No contributions selected",
+          conflict: null,
+        }));
+      return {
+        items,
+        refusal,
+        builders: [...builderViews, ...otherBuilders].toSorted(
+          (a, b) =>
+            builders.findIndex(({ id }) => id === a.id) -
+            builders.findIndex(({ id }) => id === b.id),
+        ),
+      };
+    };
+    return {
+      contributions,
+      check: async (selected) => {
+        let checked: MemberCheck | null = null;
+        await this.whenLayoutAnswers(() => {
+          checked = checkNow(selected);
+        });
+        if (checked === null)
+          throw new Error("the selected contributions couldn't be checked. Try again");
+        return checked;
+      },
+    };
   }
 
   private withoutUnlaidTrack(shards: ReadonlyArray<WorldShardV2>): {
@@ -30247,9 +30586,15 @@ export class Editor implements IEditor, IEditedWorld {
       const cause = hitReason(null, basePose.yPlates);
       const standing = unsupportedCountText(members, components, base.label);
       if (cause.code === CORE_REASON.noSupport && standing !== null) {
-        return this.refusedFor(base.id, basePose, { ...cause, detail: standing });
+        return {
+          ...this.refusedFor(base.id, basePose, { ...cause, detail: standing }),
+          unsupported: true,
+        };
       }
-      return this.refusedFor(base.id, basePose, cause, NO_ROAD_CELLS, base.label);
+      return {
+        ...this.refusedFor(base.id, basePose, cause, NO_ROAD_CELLS, base.label),
+        unsupported: true,
+      };
     }
     return null;
   }
@@ -33220,6 +33565,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   addToWorld(file: ModelFileInput): Promise<boolean> {
     return this.session.addToWorld(file);
+  }
+
+  reviewMemberWorld(
+    file: ModelFileInput,
+    review: (review: MemberReview) => Promise<void>,
+  ): Promise<boolean> {
+    return this.session.reviewMemberWorld(file, review);
   }
 
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {

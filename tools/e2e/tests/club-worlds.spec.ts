@@ -242,6 +242,10 @@ test("a show assembler adds Alice's, Bob's and Carol's worlds to the show at cho
     const before = await editor.poses();
     await expect(page.locator(ADD_INPUT)).toHaveCount(1);
     await page.locator(ADD_INPUT).setInputFiles(world);
+    const preview = page.locator(".member-preview-dialog");
+    await expect(preview).toBeVisible();
+    await preview.getByRole("button", { name: "Choose position" }).click();
+    await expect(preview).toHaveCount(0);
     await expect(page.locator(".tool-hud")).toContainText("Pasting");
     await page.mouse.move(point.sx, point.sy - 2);
     await page.mouse.move(point.sx, point.sy);
