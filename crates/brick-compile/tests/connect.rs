@@ -2464,6 +2464,94 @@ fn stud_cylinders_sunk_into_the_body_are_studs_where_they_stand_a_stud_high_out_
     }
 }
 
+fn tray_with_two_studs(wall_top: i32, right_wall: i32, stud: impl Fn(f64) -> String) -> String {
+    let (middle, half) = (f64::from(wall_top) / 2.0, f64::from(-wall_top) / 2.0);
+    let (across, half_across) = (
+        f64::from(right_wall - 20) / 2.0,
+        f64::from(right_wall + 20) / 2.0,
+    );
+    let floor = "0 Custom Tray\n0 BFC CERTIFY CCW\n1 16 0 4 0 24 0 0 0 4 0 0 0 14 box.dat\n";
+    let walls = format!(
+        "1 16 -22 {middle} 0 2 0 0 0 {half} 0 0 0 10 box.dat\n\
+         1 16 {} {middle} 0 2 0 0 0 {half} 0 0 0 10 box.dat\n\
+         1 16 {across} {middle} 12 {half_across} 0 0 0 {half} 0 0 0 2 box.dat\n\
+         1 16 {across} {middle} -12 {half_across} 0 0 0 {half} 0 0 0 2 box.dat\n",
+        right_wall + 2
+    );
+    HOLE_X
+        .iter()
+        .fold(floor.to_string() + &walls, |part, &x| part + &stud(x))
+}
+
+fn round_post(x: f64, radius: f64, height: f64) -> String {
+    format!(
+        "1 16 {x} -{height} 0 {radius} 0 0 0 {height} 0 0 0 {radius} 4-4cyli.dat\n\
+         1 16 {x} -{height} 0 {radius} 0 0 0 1 0 0 0 {radius} 4-4disc.dat\n"
+    )
+}
+
+fn round_stud(x: f64) -> String {
+    round_post(x, 6.0, 4.0)
+}
+
+#[test]
+fn studs_inside_a_wall_take_a_plate_where_it_fits_between_them_and_the_wall() {
+    let studs = HOLE_X.map(|x| round_face(Gender::Male, [x, 0.0, 0.0], 1, 6.0, 4.0));
+    let meshed_stud = |x: f64| faceted_stud(x, 0.0, 32);
+    for wall_top in [-2, -24] {
+        for (drawing, stud) in [
+            ("meshed", &meshed_stud as &dyn Fn(f64) -> String),
+            ("round", &round_stud),
+        ] {
+            assert_eq!(
+                inferred_faces(tray_with_two_studs(wall_top, 20, stud)),
+                studs,
+                "{drawing} studs, wall up to {wall_top}"
+            );
+            assert_eq!(
+                inferred_faces(tray_with_two_studs(wall_top, 18, stud)),
+                studs[..1],
+                "{drawing} studs, wall up to {wall_top}, 8 LDU from the right stud"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_solid_post_of_a_studs_own_size_inside_a_wall_is_a_stud() {
+    let tube = |x: f64| {
+        format!(
+            "1 16 {x} -4 0 6 0 0 0 4 0 0 0 6 4-4cyli.dat\n\
+             1 16 {x} -4 0 2 0 0 0 1 0 0 0 2 4-4ring2.dat\n\
+             0 BFC INVERTNEXT\n1 16 {x} -4 0 4 0 0 0 4 0 0 0 4 4-4cyli.dat\n"
+        )
+    };
+    let peg = |x: f64| round_post(x, 4.0, 4.0);
+    let post = |x: f64| round_post(x, 6.0, 6.0);
+    for (drawing, post) in [
+        ("tube", &tube as &dyn Fn(f64) -> String),
+        ("thin peg", &peg),
+        ("tall post", &post),
+    ] {
+        assert_eq!(
+            inferred_faces(tray_with_two_studs(-24, 20, post)),
+            [],
+            "{drawing}"
+        );
+    }
+}
+
+#[test]
+fn a_stud_inside_a_wall_takes_a_plate_only_where_nothing_hangs_lower_than_the_plate() {
+    let studs = HOLE_X.map(|x| round_face(Gender::Male, [x, 0.0, 0.0], 1, 6.0, 4.0));
+    let under_a_lid = |height: i32| {
+        let lid = format!("1 16 10 {} 0 10 0 0 0 2 0 0 0 10 box.dat\n", -height - 2);
+        inferred_faces(tray_with_two_studs(-24, 20, round_stud) + &lid)
+    };
+    assert_eq!(under_a_lid(8), studs);
+    assert_eq!(under_a_lid(7), studs[..1]);
+}
+
 fn eared_annulus(inner: &[[f64; 2]], outer: &[[f64; 2]], y: f64) -> String {
     inner
         .windows(3)

@@ -39,7 +39,7 @@ use brick_connect::{
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
 };
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 
 const MAX_DEPTH: usize = 64;
 const KEY_STEPS: f64 = 1.0 / IDENTIFY_LDU;
@@ -1536,6 +1536,30 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .collect()
     }
 
+    fn takes_a_plate(&self, solid: &Solid, stud: &Run, root: f64, outward: f64) -> bool {
+        let length = stud.to - stud.from;
+        let size = self
+            .vocabulary
+            .size(Gender::Male, SectionShape::Round, stud.radius)
+            .zip(self.vocabulary.length(SectionShape::Round, length));
+        if size != Some((self.probe.radius, self.probe.reach)) {
+            return false;
+        }
+        let probe = Probe {
+            axis: stud.axis,
+            inward: outward,
+            entrance: point_on(stud.axis, stud.center, root),
+            radius: stud.radius,
+        };
+        let beside = (IDENTIFY_LDU, length - IDENTIFY_LDU);
+        let above = (length + IDENTIFY_LDU, f64::from(PLATE_LDU) - IDENTIFY_LDU);
+        let (core, skin) = (stud.radius - IDENTIFY_LDU, stud.radius + IDENTIFY_LDU);
+        let clearance = HALF_GRID_LDU - IDENTIFY_LDU;
+        !solid.comes_within(&probe, beside, skin, core)
+            && !solid.section_reaches(&probe, beside, clearance, skin)
+            && !solid.comes_within(&probe, above, HALF_GRID_LDU, clearance)
+    }
+
     fn male(
         &self,
         solid: &Solid,
@@ -1561,7 +1585,9 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     RoundSurface::is_wall,
                 )
             });
-        if solid.enclosed(flank, run.center, &run.exact_center, RoundSurface::is_wall) {
+        if solid.enclosed(flank, run.center, &run.exact_center, RoundSurface::is_wall)
+            && !self.takes_a_plate(solid, run, root, outward)
+        {
             return None;
         }
         let frame = ldraw_frame(
