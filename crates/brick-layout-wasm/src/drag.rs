@@ -555,6 +555,8 @@ impl State {
         ramps.kit = begin.kit;
         ramps.frame_pieces = frame_pieces;
         ramps.frame_enters_low = frame_enters_low;
+        ramps.bands.clear();
+        ramps.drag = None;
         0
     }
 
@@ -1043,6 +1045,28 @@ mod tests {
         assert_eq!(world.state.out[2] as i32, NONE);
         world.state.closure_drop(handle);
         assert_eq!(world.state.clearance_count(clearance), 2);
+    }
+
+    #[test]
+    fn a_new_ramp_kit_forgets_what_the_one_before_said_about_a_reused_clearance() {
+        let mut world = world();
+        let clearance = world.clearance;
+        obstacles(&mut world, clearance, &[[1.2 * LENGTH, 1.4 * LENGTH]]);
+        let mut piece = vec![0.0, 0.0, 0.0, 2.0, 1.0];
+        piece.extend([0.0; 2 * RAMP_END_FLOATS + 2]);
+        let kit = [OP_RAMP_KIT, 1, 1, 0, 1];
+        assert_eq!(request(&mut world, &kit, &piece), 0);
+        let of_nothing = [OP_RAMP_BAND, 0, 2, 0, 0, 0];
+        assert_eq!(request(&mut world, &of_nothing, &[0.0]), 0);
+        assert_eq!(request(&mut world, &kit, &piece), 0);
+        let of_a_pier = [OP_RAMP_BAND, 8, 8, 1, 5, 0, 0];
+        assert_eq!(request(&mut world, &of_a_pier, &[0.0]), 0);
+        let climbing = [OP_RAMP_DRAG, 1, 8, 14, 3];
+        assert_eq!(request(&mut world, &climbing, &[]), 0);
+        let handle = request(&mut world, &[OP_FOLLOW, 0, 1, 65], &follow_floats()) as u32;
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_DONE);
+        assert_eq!(world.state.out[0], 4);
+        assert_eq!(world.state.out[2] as i32, NONE);
     }
 
     #[test]
