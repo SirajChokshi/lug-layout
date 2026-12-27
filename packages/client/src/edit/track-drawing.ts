@@ -5051,24 +5051,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const found: UnsupportedPiece[] = [];
     const level = new Uint8Array(count);
     const ramps: number[] = [];
-    for (let p = 0; p < count; p++) {
+    const engine = this.engine();
+    engine.askEach(count, (p) => {
       const entry = this.placements.at(p);
-      if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) continue;
+      if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) return;
       const band = builtBand(bands, entry.yPlates);
       if (band.pending) {
         level[p] = LEVEL_UNMEASURED;
         unmeasured.push(p);
-        continue;
+        return;
       }
       if (entry.rise !== 0) {
         ramps.push(p);
-        continue;
+        return;
       }
       const verdict = this.levelVerdicts.of(entry, support, band);
       if (verdict.held) level[p] = LEVEL_HELD;
       else found.push({ piece: p, block: verdict.block, tilted: false });
-    }
-    for (const p of ramps) {
+    });
+    engine.askEach(ramps.length, (index) => {
+      const p = ramps[index] ?? 0;
       const rests = this.rampRests(
         p,
         support,
@@ -5078,7 +5080,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       );
       if (rests === null) unmeasured.push(p);
       else if (!rests) found.push({ piece: p, block: null, tilted: true });
-    }
+    });
     return { unsupported: found, unmeasured };
   }
 
