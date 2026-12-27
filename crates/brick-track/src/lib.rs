@@ -61,7 +61,7 @@ pub use descent::{
     DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,
 };
 pub use insertion::{
-    ArrangedPiece, Arrangement, InsertionEnd, InsertionPlacement, Insertions, RailFit,
+    ArrangedPiece, Arrangement, InsertionEnd, InsertionPlacement, Insertions, ModelEnd, RailFit,
     StraightThrough, TrackInsertion,
 };
 pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};

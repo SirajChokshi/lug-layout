@@ -3194,7 +3194,7 @@ export class LayoutTrackEngine {
   private readonly insertionBlueprint = {
     pieces: [] as Arg<"trackInsertions", 0>["pieces"],
     ends: [] as Arg<"trackInsertions", 0>["ends"],
-    fits: undefined as Arg<"trackInsertions", 0>["fits"],
+    modelEnds: undefined as Arg<"trackInsertions", 0>["modelEnds"],
   };
 
   private decoded(op: number, answer: LayoutCursor): unknown {
@@ -3475,7 +3475,7 @@ export class LayoutTrackEngine {
     const blueprint = this.insertionBlueprint;
     blueprint.pieces = held.pieces;
     blueprint.ends = held.ends;
-    blueprint.fits = held.fits;
+    blueprint.modelEnds = held.modelEnds;
     const words = this.begin(TRACK_ENGINE.insertions);
     writeValue(words, blueprint);
     words.push(liftable);

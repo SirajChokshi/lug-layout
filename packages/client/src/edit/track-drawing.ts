@@ -82,6 +82,7 @@ import {
   outlineContains,
   trackInsertions,
   type KernelEndFitOf,
+  type KernelModelEnd,
   prepareTurnSequences,
   straightThrough,
   type InsertionEnds,
@@ -662,6 +663,15 @@ const STROKE_RESET = 3;
 const NO_STROKE_DATA: Float64Array<ArrayBuffer> = new Float64Array(0);
 const NO_STROKE_ROUTES: ReadonlyArray<{ readonly from: number; readonly to: number }> = [];
 let strokeCacheGeneration = 0;
+
+interface ModelHeights {
+  readonly ends: ReadonlyArray<KernelModelEnd>;
+  readonly piecePlates: ReadonlyArray<number>;
+}
+
+function matchedPlates(held: ModelHeights | undefined, { ends }: TrackInsertion): number {
+  return held?.ends[ends[0]]?.yPlates ?? 0;
+}
 
 interface ScoredInsertion {
   readonly insertion: TrackInsertion;
@@ -2303,23 +2313,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly modelArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
   private readonly endFitIds = new Map<string, number>();
-  private heldModelFits: Uint32Array | undefined = undefined;
-  private readonly modelFits = new WeakMap<ModelTrackEnds, Uint32Array>();
-  private modelEndFits(track: ModelTrackEnds): Uint32Array {
-    const known = this.modelFits.get(track);
+  private heldModel: ModelHeights | undefined = undefined;
+  private readonly modelHeights = new WeakMap<ModelTrackEnds, ModelHeights>();
+  private modelHeightsOf(track: ModelTrackEnds): ModelHeights {
+    const known = this.modelHeights.get(track);
     if (known !== undefined) return known;
-    const fits = new Uint32Array(track.openEnds.length * 2);
     const carried = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
     const table = this.catalogEndFits();
-    track.openEnds.forEach((end, e) => {
-      const held = carried.find((piece) => piece.instance === end.instance);
-      if (held === undefined || end.connector === undefined) return;
-      const at = (table.start[held.catalogIndex] ?? 0) + end.connector * 2;
-      fits[e * 2] = table.words[at] ?? 0;
-      fits[e * 2 + 1] = table.words[at + 1] ?? 0;
+    const ends = track.openEnds.map(({ instance, connector, yPlates }) => {
+      const held = carried.find((piece) => piece.instance === instance);
+      if (held === undefined || connector === undefined) return { system: 0, rail: 0, yPlates };
+      const at = (table.start[held.catalogIndex] ?? 0) + connector * 2;
+      return { system: table.words[at] ?? 0, rail: table.words[at + 1] ?? 0, yPlates };
     });
-    this.modelFits.set(track, fits);
-    return fits;
+    const heights = { ends, piecePlates: carried.map((piece) => piece.yPlates) };
+    this.modelHeights.set(track, heights);
+    return heights;
   }
 
   private readonly endFitOf: KernelEndFitOf = (placement, connector, out) => {
@@ -7941,14 +7950,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
-  modelInsertion(track: ModelTrackEnds, xLdu: number, zLdu: number): PieceSnap | null {
+  modelInsertions(track: ModelTrackEnds, xLdu: number, zLdu: number): ReadonlyArray<PieceSnap> {
     const arrangement = this.modelArrangement(track);
-    if (arrangement === null) return null;
-    this.heldModelFits = this.modelEndFits(track);
+    if (arrangement === null) return [];
+    const held = this.modelHeightsOf(track);
+    this.heldModel = held;
     try {
-      return this.insertionAt(arrangement, 0, xLdu, zLdu, null);
+      const near = this.insertionsNear(arrangement, xLdu, zLdu);
+      const byLineHeight = Map.groupBy(near, ({ insertion }) => matchedPlates(held, insertion));
+      return [...byLineHeight]
+        .toSorted(([a], [b]) => b - a)
+        .flatMap(([, level]) => this.insertionAt(arrangement, level, 0, xLdu, zLdu, null) ?? []);
     } finally {
-      this.heldModelFits = undefined;
+      this.heldModel = undefined;
     }
   }
 
@@ -8334,7 +8348,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const local = connectors[held];
     const insertion = joint?.atCursor
       ? null
-      : this.insertionAt(arrangement, connector, latticeX, latticeZ, preferredEnds);
+      : this.insertionAt(
+          arrangement,
+          this.insertionsNear(arrangement, latticeX, latticeZ),
+          connector,
+          latticeX,
+          latticeZ,
+          preferredEnds,
+        );
     if (insertion) return insertion;
     const shortfall = joint?.atCursor
       ? null
@@ -8392,12 +8413,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private insertionAt(
     arrangement: TrackArrangement,
+    near: ReadonlyArray<ScoredInsertion>,
     choice: number,
     xLdu: number,
     zLdu: number,
     preferredEnds: InsertionEnds | null,
   ): PieceSnap | null {
-    const ranked = this.insertionsNear(arrangement, xLdu, zLdu)
+    const ranked = near
       .map(({ insertion, blocked, hangs, centreX, centreZ }) => ({
         insertion,
         blocked,
@@ -8560,7 +8582,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   cutInsOnto(
     through: number,
     arrangements: ReadonlyArray<TrackArrangement>,
-    modelFits?: Uint32Array,
+    modelEnds?: ReadonlyArray<KernelModelEnd>,
   ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
     return trackInsertions(
       this.engine() as unknown as Parameters<typeof trackInsertions>[0],
@@ -8570,16 +8592,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       through,
       arrangements,
       this.endFitOf,
-      modelFits,
+      modelEnds,
     );
   }
 
   private cutIns(
     through: number,
     arrangement: TrackArrangement,
-    modelFits?: Uint32Array,
+    modelEnds?: ReadonlyArray<KernelModelEnd>,
   ): ReadonlyArray<TrackInsertion> {
-    return this.cutInsOnto(through, [arrangement], modelFits)[0] ?? NO_CUT_INS;
+    return this.cutInsOnto(through, [arrangement], modelEnds)[0] ?? NO_CUT_INS;
   }
 
   private insertionsNear(
@@ -8660,7 +8682,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const known = this.scoredThrough.get(through);
     if (known) return known;
-    const scored = this.cutIns(through, arrangement, this.heldModelFits).map(
+    const held = this.heldModel;
+    const scored = this.cutIns(through, arrangement, held?.ends).map(
       (insertion): ScoredInsertion => {
         const { placement, yPlates, replaces } = insertion;
         const centre = this.arrangementCentre(arrangement, placement);
@@ -8668,7 +8691,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         const along = zeta16Direction(insertion.line.heading);
         return {
           insertion,
-          blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
+          blocked:
+            this.arrangementBlock(
+              arrangement,
+              placement,
+              yPlates - matchedPlates(held, insertion),
+              replaces,
+              held?.piecePlates,
+            ) !== null,
           hangs: this.hangingPieces(arrangement, placement, yPlates),
           centreX: centre.x,
           centreZ: centre.z,
@@ -8918,10 +8948,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     placement: Pose16,
     yPlates: number,
     replaces: ReadonlySet<number>,
+    piecePlates?: ReadonlyArray<number>,
   ): TrackBlock | null {
-    for (const { piece, placement: local } of pieces) {
+    for (const [p, { piece, placement: local }] of pieces.entries()) {
       const pose = composePose16(placement, local);
-      const block = this.pieceBlock(piece, pose, yPlates, 0, replaces);
+      const block = this.pieceBlock(piece, pose, yPlates + (piecePlates?.[p] ?? 0), 0, replaces);
       if (block) return block;
     }
     return null;

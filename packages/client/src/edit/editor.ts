@@ -583,6 +583,7 @@ import {
   type SupportAfter,
   type CarriedRails,
   type MixedRailPiece,
+  type PieceSnap,
   type PlanPieceSource,
   type TrackRoom,
   type TrackBlock,
@@ -15958,8 +15959,23 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing || !carried || carried.openEnds.length === 0 || drawing.endCount === 0) {
       return null;
     }
-    const insertion = drawing.modelInsertion(carried, cursor.x, cursor.z);
-    if (insertion === null || insertion.replaces.size === 0) return null;
+    let refused: ModelInsertion | null = null;
+    for (const insertion of drawing.modelInsertions(carried, cursor.x, cursor.z)) {
+      const tried = this.triedInsertion(placeable, connected, carried, insertion, yPlates);
+      if (tried?.refusal === null) return tried;
+      refused = tried ?? refused;
+    }
+    return refused;
+  }
+
+  private triedInsertion(
+    placeable: Placeable,
+    connected: Connected,
+    carried: ModelTrackEnds,
+    insertion: PieceSnap,
+    yPlates: number,
+  ): ModelInsertion | null {
+    if (insertion.replaces.size === 0) return null;
     const at = zeta16ToStuds(insertion.placement.position);
     const heading =
       ((insertion.placement.heading % HEADINGS_PER_TURN) + HEADINGS_PER_TURN) % HEADINGS_PER_TURN;
@@ -15970,14 +15986,16 @@ export class Editor implements IEditor, IEditedWorld {
     const pose: LatticePose = {
       x,
       z,
-      yPlates: insertion.yPlates - (carried.openEnds[0]?.yPlates ?? 0),
+      yPlates: insertion.yPlates - (carried.openEnds[insertion.ends?.[0] ?? 0]?.yPlates ?? 0),
       rot: (4 - heading / quarter) % 4,
     };
     const replaces = [...insertion.replaces];
     const skip = this.trackSkip(this.pieceMembers(replaces), NO_MODELS);
     const block = this.trackPlacementReason(placeable, pose, NO_MODELS, skip);
+    const standsBelowTheCursor = pose.yPlates < yPlates && yPlates <= insertion.yPlates;
+    const floor = standsBelowTheCursor ? RESTS_ON_TABLE_Y_PLATES : yPlates;
     const accepted = this.trackWorld.withoutLaid(skip.moving, () =>
-      this.search.accepts(connected, pose, yPlates, this.tileChoice.overlap),
+      this.search.accepts(connected, pose, floor, this.tileChoice.overlap),
     );
     if (block !== null) return { pose, replaces: replaces.length, joins: 0, refusal: block };
     if (!accepted) return null;

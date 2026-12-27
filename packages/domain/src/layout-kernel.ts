@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 88;
+export const LAYOUT_PROTOCOL = 103;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -642,10 +642,16 @@ export interface KernelLaidEnds {
   readonly fits?: ArrayLike<number>;
 }
 
+export interface KernelModelEnd {
+  readonly system: number;
+  readonly rail: number;
+  readonly yPlates: number;
+}
+
 export interface KernelHeldBlueprint {
   readonly pieces: ReadonlyArray<{ readonly piece: number; readonly placement: Pose16 }>;
   readonly ends: ReadonlyArray<Pose16>;
-  readonly fits?: ArrayLike<number> | undefined;
+  readonly modelEnds?: ReadonlyArray<KernelModelEnd> | undefined;
 }
 
 export interface KernelCutIn {
@@ -4289,7 +4295,7 @@ export class LayoutKernel {
           fit[0] = placement.fits[k * RAIL_FIT_WORDS] ?? 0;
           fit[1] = placement.fits[k * RAIL_FIT_WORDS + 1] ?? 0;
         }
-        this.pushRailFit(words, fit, 0);
+        words.push(...fit);
       });
     });
     this.trackInsertionsCall(INSERTIONS_PREPARE, 0, 0, words);
@@ -4303,14 +4309,15 @@ export class LayoutKernel {
     const words: number[] = [held.ends.length];
     held.ends.forEach((end, k) => {
       this.pushZetaPose(words, end);
-      if (held.fits) this.pushRailFit(words, held.fits, k);
+      const own = held.modelEnds?.[k];
+      if (own) words.push(own.system, own.rail, own.yPlates >>> 0);
     });
     words.push(held.pieces.length);
     for (const { piece, placement } of held.pieces) {
       words.push(piece);
       this.pushZetaPose(words, placement);
     }
-    const mode = held.fits ? INSERTIONS_MODEL_QUERY : INSERTIONS_QUERY;
+    const mode = held.modelEnds ? INSERTIONS_MODEL_QUERY : INSERTIONS_QUERY;
     const read = this.trackInsertionsCall(mode, through, liftable, words);
     const cuts: KernelCutIn[] = [];
     for (let c = 0; c < read.count; c++) {
@@ -4346,11 +4353,6 @@ export class LayoutKernel {
     const studs = read.float();
     if (kind === STRAIGHT_LEVEL) return { kind: "level", studs };
     return kind === STRAIGHT_RAMP ? { kind: "ramp" } : null;
-  }
-
-  private pushRailFit(words: number[], fits: ArrayLike<number> | undefined, end: number): void {
-    const at = end * RAIL_FIT_WORDS;
-    words.push(fits?.[at] ?? 0, fits?.[at + 1] ?? 0);
   }
 
   private pushZetaPose(words: number[], at: KernelZetaPose): void {

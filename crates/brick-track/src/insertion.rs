@@ -48,11 +48,26 @@ pub struct ArrangedPiece {
     pub pose: Pose16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelEnd {
+    pub fit: RailFit,
+    pub y_plates: i32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Arrangement {
     pub ends: Vec<Pose16>,
     pub pieces: Vec<ArrangedPiece>,
-    pub model_fits: Option<Vec<RailFit>>,
+    pub model_ends: Option<Vec<ModelEnd>>,
+}
+
+impl Arrangement {
+    fn end_y_plates(&self, end: usize) -> i32 {
+        self.model_ends
+            .as_ref()
+            .and_then(|ends| ends.get(end))
+            .map_or(0, |end| end.y_plates)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,7 +158,7 @@ impl Insertions {
         through: usize,
         arrangement: &Arrangement,
     ) -> Vec<TrackInsertion> {
-        if arrangement.model_fits.is_some() && arrangement.pieces.len() == 1 {
+        if arrangement.model_ends.is_some() && arrangement.pieces.len() == 1 {
             return Vec::new();
         }
         let links = self.run_through(liftable, through);
@@ -169,7 +184,11 @@ impl Insertions {
                     .iter()
                     .map(|far| compose_pose16(&placement, far))
                     .collect();
+                let model_y_plates = y_plates - arrangement.end_y_plates(held);
                 for (last, other) in exits_matched(&exits_at, &placed_ends, held) {
+                    if arrangement.end_y_plates(other) != arrangement.end_y_plates(held) {
+                        continue;
+                    }
                     let exit = links[last].exit;
                     let along = replaced_by(&links, first, last);
                     if along.len() == 1
@@ -185,7 +204,7 @@ impl Insertions {
                     }
                     let Some(others) = self.other_runs_replaced(
                         liftable,
-                        y_plates,
+                        model_y_plates,
                         &placement,
                         arrangement,
                         [held, other],
@@ -205,9 +224,9 @@ impl Insertions {
                     let off_joint_studs = if others.replaces.is_empty() {
                         self.off_joint_studs(
                             liftable,
-                            y_plates,
+                            model_y_plates,
                             &placement,
-                            connectors,
+                            arrangement,
                             [held, other],
                         )
                     } else {
@@ -317,10 +336,10 @@ impl Insertions {
     }
 
     fn model_fits_line(&self, arrangement: &Arrangement, held: usize, laid: usize) -> bool {
-        let Some(fits) = &arrangement.model_fits else {
+        let Some(ends) = &arrangement.model_ends else {
             return true;
         };
-        let Some(&fit) = fits.get(held) else {
+        let Some(&ModelEnd { fit, .. }) = ends.get(held) else {
             return false;
         };
         let partner = self.partner(laid);
@@ -415,7 +434,7 @@ impl Insertions {
     fn other_runs_replaced(
         &self,
         liftable: usize,
-        y_plates: i32,
+        model_y_plates: i32,
         placement: &Pose16,
         arrangement: &Arrangement,
         matched: [usize; 2],
@@ -425,6 +444,7 @@ impl Insertions {
             if matched.contains(&c) {
                 continue;
             }
+            let y_plates = model_y_plates + arrangement.end_y_plates(c);
             if let Some(end) =
                 self.laid_end_at(liftable, y_plates, &compose_pose16(placement, local))
             {
@@ -510,16 +530,17 @@ impl Insertions {
     fn off_joint_studs(
         &self,
         liftable: usize,
-        y_plates: i32,
+        model_y_plates: i32,
         placement: &Pose16,
-        connectors: &[Pose16],
+        arrangement: &Arrangement,
         matched: [usize; 2],
     ) -> Option<f64> {
         let mut nearest: Option<f64> = None;
-        for (c, local) in connectors.iter().enumerate() {
+        for (c, local) in arrangement.ends.iter().enumerate() {
             if matched.contains(&c) {
                 continue;
             }
+            let y_plates = model_y_plates + arrangement.end_y_plates(c);
             if let Some(off) =
                 self.off_joint_of(liftable, y_plates, &compose_pose16(placement, local))
             {
@@ -671,6 +692,10 @@ mod tests {
     }
 
     const KIT: RailFit = RailFit { system: 1, rail: 1 };
+    const LEVEL_END: ModelEnd = ModelEnd {
+        fit: KIT,
+        y_plates: 0,
+    };
 
     fn straight(x: i64, z: i64) -> InsertionPlacement {
         InsertionPlacement {
@@ -728,7 +753,7 @@ mod tests {
         Arrangement {
             ends: vec![pose(0, 0, HALF_TURN), pose(48, 0, 0)],
             pieces,
-            model_fits: None,
+            model_ends: None,
         }
     }
 
@@ -758,7 +783,7 @@ mod tests {
     fn an_imported_model_inserts_only_where_its_ends_fit_the_laid_line() {
         let insertions = run(6);
         let mut model = siding(&[16]);
-        model.model_fits = Some(vec![KIT, KIT]);
+        model.model_ends = Some(vec![LEVEL_END, LEVEL_END]);
         assert_eq!(
             insertions.insertions(6, 2, &model),
             insertions.insertions(6, 2, &siding(&[16]))
@@ -770,9 +795,9 @@ mod tests {
             RailFit { system: 0, rail: 1 },
         ] {
             for end in 0..2 {
-                let mut fits = vec![KIT, KIT];
-                fits[end] = unfit;
-                model.model_fits = Some(fits);
+                let mut ends = vec![LEVEL_END, LEVEL_END];
+                ends[end].fit = unfit;
+                model.model_ends = Some(ends);
                 assert_eq!(insertions.insertions(6, 2, &model), Vec::new());
             }
         }
@@ -782,9 +807,76 @@ mod tests {
                 piece: 1,
                 pose: pose(0, 0, 0),
             }],
-            model_fits: Some(vec![KIT, KIT]),
+            model_ends: Some(vec![LEVEL_END, LEVEL_END]),
         };
         assert_eq!(insertions.insertions(6, 2, &lone), Vec::new());
+    }
+
+    fn model_with_ends(ends: &[(Pose16, i32)]) -> Arrangement {
+        Arrangement {
+            ends: ends.iter().map(|&(pose, _)| pose).collect(),
+            model_ends: Some(
+                ends.iter()
+                    .map(|&(_, y_plates)| ModelEnd { fit: KIT, y_plates })
+                    .collect(),
+            ),
+            ..siding(&[16])
+        }
+    }
+
+    #[test]
+    fn a_users_model_that_climbs_along_the_line_is_never_cut_into_a_level_run() {
+        let climbing = model_with_ends(&[(pose(0, 0, HALF_TURN), 0), (pose(48, 0, 0), 12)]);
+        assert_eq!(run(6).insertions(6, 2, &climbing), Vec::new());
+        let raised = model_with_ends(&[(pose(0, 0, HALF_TURN), 12), (pose(48, 0, 0), 12)]);
+        assert_eq!(
+            run(6).insertions(6, 2, &raised),
+            run(6).insertions(6, 2, &siding(&[16]))
+        );
+    }
+
+    #[test]
+    fn a_users_two_level_model_meets_a_second_run_only_at_the_height_of_its_own_line() {
+        let bridge = |rise| {
+            model_with_ends(&[
+                (pose(0, 0, HALF_TURN), 0),
+                (pose(48, 0, 0), 0),
+                (pose(0, 32, HALF_TURN), rise),
+                (pose(48, 32, 0), rise),
+            ])
+        };
+        let beside_at = |y_plates, along| {
+            let mut laid = Vec::new();
+            for (z, y_plates, along) in [(0, 0, 0), (32, y_plates, along)] {
+                laid.extend((0..4).map(|k| InsertionPlacement {
+                    y_plates,
+                    ..straight(k * 16 + along, z)
+                }));
+            }
+            Insertions::new(joined_up(laid))
+        };
+        let first_cut = |laid: Insertions, model: &Arrangement| {
+            let cut = laid.insertions(8, 1, model).remove(0);
+            (cut.ends, cut.replaces, cut.other_runs, cut.off_joint_studs)
+        };
+        let both = vec![0, 1, 2, 4, 5, 6];
+        let one = vec![0, 1, 2];
+        assert_eq!(
+            [
+                first_cut(beside_at(12, 0), &bridge(12)),
+                first_cut(beside_at(0, 0), &bridge(12)),
+                first_cut(beside_at(12, 0), &bridge(0)),
+                first_cut(beside_at(12, 4), &bridge(12)),
+                first_cut(beside_at(0, 4), &bridge(12)),
+            ],
+            [
+                ([0, 1], both, 1, None),
+                ([0, 1], one.clone(), 0, None),
+                ([0, 1], one.clone(), 0, None),
+                ([0, 1], one.clone(), 0, Some(4.0)),
+                ([0, 1], one, 0, None),
+            ]
+        );
     }
 
     #[test]
@@ -1087,7 +1179,7 @@ mod tests {
                     pose: Pose16::IDENTITY,
                 })
                 .collect(),
-            model_fits: None,
+            model_ends: None,
         }
     }
 

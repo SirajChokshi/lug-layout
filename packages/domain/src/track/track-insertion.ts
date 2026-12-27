@@ -88,11 +88,11 @@ export function trackInsertions(
   through: number,
   arrangements: ReadonlyArray<TrackArrangement>,
   fitOf?: FitOf,
-  modelFits?: Uint32Array,
+  modelEnds?: Parameters<LayoutKernel["trackInsertions"]>[0]["modelEnds"],
 ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
   const ready = prepare(kernel, graph, layout, fitOf);
   return arrangements.map((arrangement) =>
-    ready.trackInsertions({ ...arrangement, fits: modelFits }, liftable, through).map((cut) => ({
+    ready.trackInsertions({ ...arrangement, modelEnds }, liftable, through).map((cut) => ({
       placement: poseOf(cut.placement),
       yPlates: cut.yPlates,
       replaces: new Set(cut.replaces),

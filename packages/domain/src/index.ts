@@ -764,6 +764,7 @@ export {
   type KernelBranchAim,
   type KernelEndFit,
   type KernelEndFitOf,
+  type KernelModelEnd,
   type KernelModelAt,
   type KernelBranchSide,
   type KernelStrokeLine,
