@@ -33,6 +33,7 @@ mod tile_align;
 mod tiling;
 #[cfg(feature = "track")]
 mod track;
+mod upper_parts;
 mod volumes;
 mod walk;
 
@@ -1063,6 +1064,12 @@ pub extern "C" fn brr_layout_track_run_frame(floats: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_stroke_lines(floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_stroke_lines(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_crossing_check(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.crossing_check(floats))
 }
 
 #[allow(unsafe_code)]

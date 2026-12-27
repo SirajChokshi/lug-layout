@@ -74,6 +74,7 @@ function identifiedEdge(ldu: number): number {
 export type LevelHold = (bottomLdu: number) => boolean;
 
 export interface PlacedModel {
+  readonly viewHidden?: Uint8Array | null;
   readonly id: number;
   readonly order: number;
   readonly placement: PlacementRef;
@@ -781,6 +782,24 @@ class PlacedEntry implements PlacedModel {
   meetings = NO_MEETINGS;
   awayParts: Uint8Array | null = null;
   awayStuds: Uint8Array | null = null;
+  viewHidden: Uint8Array | null = null;
+  viewHiddenStuds: Uint8Array | null = null;
+
+  get partlyHidden(): boolean {
+    return this.awayParts !== null || this.viewHidden !== null;
+  }
+
+  hideView(hidden: Uint8Array | null): void {
+    this.viewHidden = hidden;
+    this.viewHiddenStuds = null;
+    if (hidden === null) return;
+    const owners = this.placeable.studs.part;
+    const studs = new Uint8Array(this.placeable.studs.count);
+    if (owners) {
+      for (let s = 0; s < studs.length; s++) studs[s] = hidden[owners[s] ?? hidden.length] ?? 0;
+    }
+    this.viewHiddenStuds = studs;
+  }
   readonly box: WorldBox;
   readonly pose: LatticePose;
   readonly x: number;
@@ -1181,6 +1200,7 @@ class PlacedEntry implements PlacedModel {
     const { cos, sin } = this;
     let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (this.viewHidden?.[b / BOX_FLOATS] === 1) continue;
       if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
@@ -1234,7 +1254,7 @@ class PlacedEntry implements PlacedModel {
     const { cos, sin } = this;
     let found = false;
     for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
-      if (without.has(instance)) continue;
+      if (without.has(instance) || this.viewHidden?.[instance] === 1) continue;
       if (
         holds !== null &&
         !holds(this.yLdu + (boxes[b + 1] ?? 0)) &&
@@ -1357,7 +1377,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
-      if (this.awayParts?.[i] === 1) continue;
+      if (this.awayParts?.[i] === 1 || this.viewHidden?.[i] === 1) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1380,7 +1400,12 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
-      if (this.awayStuds?.[i] === 1 || this.isStudCulled(i, footprints, columns)) continue;
+      if (
+        this.awayStuds?.[i] === 1 ||
+        this.viewHiddenStuds?.[i] === 1 ||
+        this.isStudCulled(i, footprints, columns)
+      )
+        continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1559,6 +1584,7 @@ export class PlacedChunks {
   private readonly orders = new WeakMap<PlacementRef, number>();
   private touchEpoch = 0;
   private readonly farModels = new Map<Placeable, number>();
+  private readonly viewHiddenEntries = new Set<PlacedEntry>();
   private readonly hasAntiStudCovers = (key: number): boolean =>
     (this.byAntiStudChunk.get(key)?.size ?? 0) > 0;
   private readonly footprints = new CellWindowIndex(false);
@@ -1651,7 +1677,7 @@ export class PlacedChunks {
 
   private drawnFarModel(entry: PlacedEntry): number | null {
     const { handle } = entry;
-    if (entry.awayParts) return null;
+    if (entry.partlyHidden) return null;
     return this.paint.indexOf(handle.owner, handle.group) === UNPAINTED_INDEX
       ? this.farModelOf(entry.placeable)
       : null;
@@ -1703,6 +1729,160 @@ export class PlacedChunks {
       entry.addRebuildKeys(keys, this.hasAntiStudCovers);
     }
     return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  hideUpperParts(model: PlacedModel, hidden: Uint8Array): void {
+    if (!(model instanceof PlacedEntry) || !this.live.has(model)) return;
+    model.hideView(hidden);
+    if (model.drawn) this.planChunks.add(model);
+    this.viewHiddenEntries.add(model);
+    this.refreshViewHidden(model);
+  }
+
+  showUpperParts(): void {
+    const keys = new Set<number>();
+    for (const entry of this.viewHiddenEntries) {
+      entry.hideView(null);
+      if (this.live.has(entry)) {
+        if (entry.drawn) {
+          this.planChunks.add(entry);
+          this.showFarModel(entry);
+        }
+        entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+      }
+    }
+    this.viewHiddenEntries.clear();
+    this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  visibleBox(model: PlacedModel, box: WorldBox): WorldBox {
+    if (!(model instanceof PlacedEntry) || !model.viewHidden) return box;
+    const hidden = model.viewHidden;
+    const boxes = model.worldPartBoxes();
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < hidden.length; i++) {
+      if (hidden[i] === 1) continue;
+      const b = i * BOX_FLOATS;
+      minX = Math.min(minX, boxes[b] ?? 0);
+      minY = Math.min(minY, boxes[b + 1] ?? 0);
+      minZ = Math.min(minZ, boxes[b + 2] ?? 0);
+      maxX = Math.max(maxX, boxes[b + 3] ?? 0);
+      maxY = Math.max(maxY, boxes[b + 4] ?? 0);
+      maxZ = Math.max(maxZ, boxes[b + 5] ?? 0);
+    }
+    if (minX === Number.POSITIVE_INFINITY) return box;
+    return { minX, minY, minZ, maxX, maxY, maxZ };
+  }
+
+  visibleParts(
+    model: PlacedModel | null,
+    placeable: Placeable,
+  ): Pick<Placeable, "parts" | "studs"> | null {
+    if (!(model instanceof PlacedEntry) || !model.viewHidden) return null;
+    const hidden = model.viewHidden;
+    const { parts, studs } = placeable;
+    if (hidden.length !== parts.count) return null;
+    let partCount = 0;
+    for (let i = 0; i < parts.count; i++) if (hidden[i] !== 1) partCount++;
+    const partIndex = new Uint16Array(partCount);
+    const colorIndex = new Uint16Array(partCount);
+    const matrices = new Float32Array(partCount * INSTANCE_MATRIX_FLOATS);
+    let at = 0;
+    for (let i = 0; i < parts.count; i++) {
+      if (hidden[i] === 1) continue;
+      partIndex[at] = parts.partIndex[i] ?? 0;
+      colorIndex[at] = parts.colorIndex[i] ?? 0;
+      matrices.set(
+        parts.matrices.subarray(i * INSTANCE_MATRIX_FLOATS, (i + 1) * INSTANCE_MATRIX_FLOATS),
+        at * INSTANCE_MATRIX_FLOATS,
+      );
+      at++;
+    }
+    const owners = studs.part;
+    let studCount = 0;
+    for (let s = 0; s < studs.count; s++) {
+      if (!owners || hidden[owners[s] ?? hidden.length] !== 1) studCount++;
+    }
+    const primitiveIndex = new Uint8Array(studCount);
+    const studColors = new Uint16Array(studCount);
+    const studMatrices = new Float32Array(studCount * INSTANCE_MATRIX_FLOATS);
+    at = 0;
+    for (let s = 0; s < studs.count; s++) {
+      if (owners && hidden[owners[s] ?? hidden.length] === 1) continue;
+      primitiveIndex[at] = studs.primitiveIndex[s] ?? 0;
+      studColors[at] = studs.colorIndex[s] ?? 0;
+      studMatrices.set(
+        studs.matrices.subarray(s * INSTANCE_MATRIX_FLOATS, (s + 1) * INSTANCE_MATRIX_FLOATS),
+        at * INSTANCE_MATRIX_FLOATS,
+      );
+      at++;
+    }
+    return {
+      parts: {
+        originX: parts.originX,
+        originZ: parts.originZ,
+        count: partCount,
+        partIndex,
+        colorIndex,
+        matrices,
+      },
+      studs: { count: studCount, primitiveIndex, colorIndex: studColors, matrices: studMatrices },
+    };
+  }
+
+  carryUpperParts(from: PlacedModel, to: PlacedModel): void {
+    const hidden = from.viewHidden;
+    if (!hidden) return;
+    const before = from.worldPartBoxes();
+    const states = new Set<string>();
+    for (let i = 0; i < hidden.length; i++) {
+      if (hidden[i] === 1)
+        states.add(before.subarray(i * BOX_FLOATS, (i + 1) * BOX_FLOATS).join(","));
+    }
+    const after = to.worldPartBoxes();
+    const next = new Uint8Array(to.placeable.parts.count);
+    let any = false;
+    for (let i = 0; i < next.length; i++) {
+      if (states.has(after.subarray(i * BOX_FLOATS, (i + 1) * BOX_FLOATS).join(","))) {
+        next[i] = 1;
+        any = true;
+      }
+    }
+    if (any) this.hideUpperParts(to, next);
+  }
+
+  upperPartsHidden(): number {
+    if (this.viewHiddenEntries.size === 0) return 0;
+    let count = 0;
+    for (const entry of this.viewHiddenEntries) {
+      if (this.live.has(entry) && entry.viewHidden) count++;
+    }
+    return count;
+  }
+
+  private refreshViewHidden(entry: PlacedEntry): void {
+    if (entry.drawn) this.showFarModel(entry);
+    const keys = new Set<number>();
+    entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  private carryViewHidden(from: PlacedEntry, to: PlacedEntry, drawFarModel = true): void {
+    if (!from.viewHidden) return;
+    this.viewHiddenEntries.delete(from);
+    if (
+      from.placeable.id !== to.placeable.id ||
+      from.viewHidden.length !== to.placeable.parts.count
+    )
+      return;
+    to.hideView(from.viewHidden);
+    this.viewHiddenEntries.add(to);
+    if (drawFarModel && to.drawn) this.showFarModel(to);
   }
 
   awayCounts(): { parts: number; studs: number } {
@@ -1780,9 +1960,14 @@ export class PlacedChunks {
         placeableOf(change.to.refId),
         false,
       );
+      if (this.viewHiddenEntries.size > 0) {
+        const previous = removed.find((model) => model.placement === change.placement);
+        if (previous) this.carryViewHidden(previous, entry, false);
+      }
       entry.addRebuildKeys(touched, this.hasAntiStudCovers);
       added.push(entry);
     }
+    for (const entry of removed) this.viewHiddenEntries.delete(entry);
     return {
       added,
       removed,
@@ -1822,6 +2007,7 @@ export class PlacedChunks {
         this.planShapes,
       );
       replaced.drawn = entry.drawn;
+      this.carryViewHidden(entry, replaced);
       this.entries[index] = replaced;
       this.copies.remove(previous);
       this.copies.add(next);
@@ -1983,6 +2169,7 @@ export class PlacedChunks {
     this.planChunks.clear();
     this.entries.length = 0;
     this.entriesById.clear();
+    this.viewHiddenEntries.clear();
     this.copies.clear();
     this.changes++;
   }

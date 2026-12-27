@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 88;
+export const LAYOUT_PROTOCOL = 93;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -324,6 +324,7 @@ export interface RoadSurfaceCells {
   readonly studSixteenths: ArrayLike<number>;
   readonly road: ArrayLike<number>;
   readonly occupied: ArrayLike<number>;
+  readonly patches?: Float64Array;
 }
 
 export interface RoadCellVolumes {
@@ -339,6 +340,16 @@ export interface RoadKernelPose {
   readonly z: number;
   readonly yLdu: number;
   readonly rot: number;
+}
+
+export interface RoadHeldColumns {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly start: ArrayLike<number>;
+  readonly heights: ArrayLike<number>;
+  readonly upSixteenths: number;
 }
 
 export interface RoadPlacedBox {
@@ -3688,11 +3699,37 @@ export class LayoutKernel {
     return candidates;
   }
 
+  upperParts(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_upper_parts(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
   runFrame(input: Float64Array): Float64Array {
     const at =
       (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
     this.memoryFloats().set(input, at);
     const count = this.exports.brr_layout_track_run_frame(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
+  crossingCheck(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_roads_crossing_check(input.length);
     if (count < 0) throw this.failure(count);
     return new Float64Array(
       this.exports.memory.buffer,
@@ -4999,6 +5036,22 @@ export class LayoutKernel {
       this.exports.memory.buffer,
       this.exports.brr_layout_envelope_outline_routes() >>> 0,
       count,
+    ).slice();
+  }
+
+  envelopePassing(
+    handle: number,
+    guideway: number,
+    budget: number,
+    units: number,
+  ): Float64Array | null {
+    const length = this.exports.brr_layout_envelope_passing(handle, guideway, budget, units);
+    if (length === WORK_PENDING) return null;
+    if (length < 0) throw this.failure(length);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out_floats() >>> 0,
+      length,
     ).slice();
   }
 
@@ -6687,6 +6740,14 @@ export class LayoutKernel {
         surface.rows,
       ),
     );
+    const patches = surface.patches;
+    if (patches !== undefined && patches.length > 0) {
+      const patchAt = this.stageFloats(patches.length);
+      this.floatView.set(patches, patchAt);
+      this.roads(
+        this.exports.brr_layout_roads_surface_patches(lowHalf(key), highHalf(key), patches.length),
+      );
+    }
   }
 
   roadsParts(parts: RoadParts): BuiltRoadSurface {
@@ -6715,6 +6776,16 @@ export class LayoutKernel {
       road[c] = flags & ROAD_CELL_MASK;
       occupied[c] = (flags >> ROAD_OCCUPIED_SHIFT) & ROAD_CELL_MASK;
     }
+    const patchStart = from + cells * ROAD_SURFACE_CELL_WORDS;
+    const patchWords = built - ROAD_PARTS_HEADER_WORDS - cells * ROAD_SURFACE_CELL_WORDS;
+    const patches = new Float64Array(patchWords / 2);
+    if (patches.length > 0) {
+      const view = new DataView(patches.buffer);
+      for (let i = 0; i < patches.length; i++) {
+        view.setUint32(i * 8, words[patchStart + i * 2] ?? 0, true);
+        view.setUint32(i * 8 + 4, words[patchStart + i * 2 + 1] ?? 0, true);
+      }
+    }
     const surface: RoadSurface = {
       minX: parts.minX,
       minZ: parts.minZ,
@@ -6724,6 +6795,7 @@ export class LayoutKernel {
       studSixteenths,
       road,
       occupied,
+      ...(patches.length > 0 ? { patches } : {}),
     };
     return { road: surface, skippedRoadParts };
   }
@@ -6948,6 +7020,42 @@ export class LayoutKernel {
         turn.turns,
         fixedYLdu === null ? ROAD_RESTING_HEIGHT : ROAD_FIXED_HEIGHT,
         fixedYLdu ?? tablePlates,
+      ),
+    );
+  }
+
+  roadsCrossing(
+    world: number,
+    view: number,
+    key: number,
+    cursor: RoadKernelPose,
+    columns: RoadHeldColumns | null,
+  ): number {
+    let count = 0;
+    if (columns !== null) {
+      count = 5 + columns.start.length + columns.heights.length;
+      const at = this.reserveWords(count);
+      const words = this.wordView;
+      words[at] = columns.minX;
+      words[at + 1] = columns.minZ;
+      words[at + 2] = columns.columns;
+      words[at + 3] = columns.rows;
+      words[at + 4] = columns.upSixteenths;
+      let w = at + 5;
+      for (let i = 0; i < columns.start.length; i++) words[w++] = columns.start[i] ?? 0;
+      for (let i = 0; i < columns.heights.length; i++) words[w++] = columns.heights[i] ?? 0;
+    }
+    return this.roads(
+      this.exports.brr_layout_roads_crossing(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        cursor.x,
+        cursor.z,
+        cursor.yLdu,
+        cursor.rot,
+        count,
       ),
     );
   }

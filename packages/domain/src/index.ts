@@ -14,6 +14,9 @@ export { RoadFit } from "./road-fit.ts";
 export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
   KernelRoadWorld,
+  type CrossingSnap,
+  type RoadHeldColumns,
+  type RoadKernelPose,
   LIVE_ROAD_VIEW,
   NO_REFILL,
   RefillTiles,
@@ -370,6 +373,12 @@ export {
   type TableTop,
 } from "./plan/plan-rules.ts";
 export {
+  NO_PARALLEL_TRAINS,
+  type ParallelTrackGroup,
+  type ParallelTrackOwner,
+  type ParallelTrackState,
+} from "./plan/parallel-tracks.ts";
+export {
   realElementPairs,
   type ElementsDescriber,
   type RealElementsDescription,
@@ -388,6 +397,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export type { CrossingOwner, PlanCrossing } from "./plan/crossing-issues.ts";
 export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {

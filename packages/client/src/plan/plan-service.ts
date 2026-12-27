@@ -52,6 +52,7 @@ import {
   type PlanChange,
   type PlanCheck,
   type PlanContents,
+  type PlanCrossing,
   type PlanDelta,
   type PlanIssue,
   type MmRect,
@@ -67,6 +68,7 @@ import {
   type ReachContext,
   type SeamTally,
   type TableJoint,
+  type ParallelTrackState,
   type TrainBlock,
   type TrainClearanceGap,
   type TableTop,
@@ -284,7 +286,9 @@ export interface IPlanService {
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
+  setCrossings(crossings: ReadonlyArray<PlanCrossing> | null): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
+  setParallelTracks(state: ParallelTrackState): void;
   setTrains(count: number): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   describeElementsWith(describe: ElementsDescriber | null): void;
@@ -1191,12 +1195,24 @@ export class PlanService implements IPlanService {
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
+  setCrossings(crossings: ReadonlyArray<PlanCrossing> | null): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    if (evaluation.setCrossings(crossings)) this.afterChange(false);
+  }
+
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
     const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
     const gapChanged = evaluation.setTrainClearanceGap(gap);
     if (blocksChanged || gapChanged) this.afterChange(false);
+  }
+
+  setParallelTracks(state: ParallelTrackState): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    if (evaluation.setParallelTracks(state)) this.afterChange(false);
   }
 
   setTrains(count: number): void {

@@ -129,7 +129,13 @@ function replayOwes(request: LayoutRequest): boolean {
   if (request.kind === "pins") return true;
   if (request.kind !== "envelopes") return false;
   const op = request.call.op;
-  return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
+  return (
+    op !== "check" &&
+    op !== "outline" &&
+    op !== "passing" &&
+    op !== "dropGuideway" &&
+    op !== "dropEnvelope"
+  );
 }
 
 function stagedBody(body: PlacementBody): BodyDefinition["staged"] {
@@ -1032,7 +1038,12 @@ export class LayoutLink {
       const held = this.heldPosts.splice(0);
       const unsent = new Set<number>();
       for (const request of held) {
-        if (request.kind === "engine" && request.call.op === "runFrameJudge") {
+        if (
+          request.kind === "engine" &&
+          (request.call.op === "runFrameJudge" ||
+            request.call.op === "upperParts" ||
+            request.call.op === "crossingCheck")
+        ) {
           unsent.add(request.call.ticket);
           continue;
         }
@@ -1047,7 +1058,7 @@ export class LayoutLink {
         this.runFrameWaits.set(ticket, waiting);
         this.owedReplies++;
         try {
-          this.engine({ op: "runFrameJudge", ticket, input: waiting.input });
+          this.engine({ op: waiting.op, ticket, input: waiting.input });
         } catch {
           this.runFrameWaits.delete(ticket);
           this.owedReplies--;
@@ -1168,6 +1179,7 @@ export class LayoutLink {
         return;
       case "clearance":
       case "outline":
+      case "passing":
         this.owedEnvelopes.delete(reply.job);
         if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
         this.envelopeListener?.(reply);
@@ -1186,7 +1198,11 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (reply.answer.op === "runFrameJudge") {
+        if (
+          reply.answer.op === "runFrameJudge" ||
+          reply.answer.op === "upperParts" ||
+          reply.answer.op === "crossingCheck"
+        ) {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
           waiting?.settle(reply.answer.output);
@@ -1415,7 +1431,11 @@ export class LayoutLink {
         }
         return;
       case "envelopes":
-        if (request.call.op === "check" || request.call.op === "outline") {
+        if (
+          request.call.op === "check" ||
+          request.call.op === "outline" ||
+          request.call.op === "passing"
+        ) {
           this.owedEnvelopes.set(request.call.job, structuredClone(request));
         } else {
           this.journal.push(structuredClone(request));
@@ -1721,7 +1741,8 @@ export class LayoutLink {
   envelopes(call: EnvelopeCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    if (call.op === "check" || call.op === "outline") this.backgroundJobs.add(call.job);
+    if (call.op === "check" || call.op === "outline" || call.op === "passing")
+      this.backgroundJobs.add(call.job);
     else if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
     this.post(endpoint, { kind: "envelopes", call });
   }
@@ -2126,19 +2147,35 @@ export class LayoutLink {
     {
       readonly settle: (output: Float64Array | null) => void;
       readonly input: Float64Array;
+      readonly op: "runFrameJudge" | "upperParts" | "crossingCheck";
       retried: boolean;
     }
   >();
 
-  async runFrameJudge(input: Float64Array): Promise<Float64Array | null> {
+  runFrameJudge(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("runFrameJudge", input);
+  }
+
+  upperParts(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("upperParts", input);
+  }
+
+  crossingCheck(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("crossingCheck", input);
+  }
+
+  private async floatQuery(
+    op: "runFrameJudge" | "upperParts" | "crossingCheck",
+    input: Float64Array,
+  ): Promise<Float64Array | null> {
     const status = await this.start();
     if (status.state !== "loaded") return null;
     return new Promise((resolve) => {
       const ticket = this.nextEngineTicket++;
-      this.runFrameWaits.set(ticket, { settle: resolve, input, retried: false });
+      this.runFrameWaits.set(ticket, { settle: resolve, input, op, retried: false });
       this.owedReplies++;
       try {
-        this.engine({ op: "runFrameJudge", ticket, input });
+        this.engine({ op, ticket, input });
       } catch {
         this.runFrameWaits.delete(ticket);
         this.owedReplies--;
@@ -2318,6 +2355,10 @@ export class LayoutLink {
       this.connectorEpoch = ++this.lastConnectorEpoch;
     }
     this.post(endpoint, { kind: "connectors", call });
+  }
+
+  get connectorVersion(): number {
+    return this.connectorEpoch;
   }
 
   private generationOf(op: number): number {
@@ -2672,7 +2713,9 @@ export class LayoutLink {
       road[c] = answer.next();
       occupied[c] = answer.next();
     }
-    const built = {
+    const patches = new Float64Array(answer.next());
+    for (let k = 0; k < patches.length; k++) patches[k] = answer.next();
+    const built: BuiltRoadSurface = {
       road: {
         minX: parts.minX,
         minZ: parts.minZ,
@@ -2682,6 +2725,7 @@ export class LayoutLink {
         studSixteenths,
         road,
         occupied,
+        ...(patches.length > 0 ? { patches } : {}),
       },
       skippedRoadParts,
     };

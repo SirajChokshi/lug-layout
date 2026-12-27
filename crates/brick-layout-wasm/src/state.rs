@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 88;
+pub const PROTOCOL: u32 = 93;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -632,6 +632,27 @@ impl State {
 
     #[cfg(not(feature = "track"))]
     pub fn run_frame(&mut self, length: usize) -> i32 {
+        if self.floats.get(..length).is_none() {
+            return REFUSED;
+        }
+        NO_SUCH_PLUGIN
+    }
+
+    #[cfg(feature = "roads")]
+    pub fn crossing_check(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = lug_engine::roads::crossing::check(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "roads"))]
+    pub fn crossing_check(&mut self, length: usize) -> i32 {
         if self.floats.get(..length).is_none() {
             return REFUSED;
         }

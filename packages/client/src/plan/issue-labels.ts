@@ -36,6 +36,8 @@ function issueLabel(issue: PlanIssue): string {
       return "overlaps";
     case "roadJoin":
       return "road doesn't join";
+    case "crossingParts":
+      return "missing crossing parts";
     case "bomMapping":
       return "no catalog id";
     case "realElements":
@@ -60,6 +62,8 @@ function issueLabel(issue: PlanIssue): string {
       return "reversing loop";
     case "trackMixedPower":
       return "mixed-power loop";
+    case "parallelTrack":
+      return "parallel tracks too close";
     default: {
       const unhandled: never = rule;
       throw new Error(`unhandled plan rule ${String(unhandled)}`);

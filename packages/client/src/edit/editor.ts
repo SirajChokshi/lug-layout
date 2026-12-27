@@ -116,6 +116,9 @@ import {
   type ModelAssembly,
   NO_NODE,
   SOLID_BOX_FLOATS,
+  NO_PARALLEL_TRAINS,
+  type ParallelTrackGroup,
+  type ParallelTrackOwner,
   type TrainBlock,
   IdTable,
   NO_ID,
@@ -198,7 +201,12 @@ import {
   type TilingTops,
   type KernelConnectorModel,
 } from "@brr/domain";
-import { FOOTPRINT_SEGMENT_FLOATS, FootprintColumns, VersionChanges } from "@brr/domain";
+import {
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
+  TRACK_FAMILY,
+  VersionChanges,
+} from "@brr/domain";
 import type { LayoutVolumes } from "./plan-shapes.ts";
 import {
   NO_RINGS,
@@ -363,7 +371,9 @@ import { groupOwnership } from "./group-owners.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import { CrossingChecker } from "./crossing-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
+import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
@@ -647,6 +657,7 @@ import {
 
 import { ConnectorSites } from "./connector-sites.ts";
 import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
+import { EMPTY_COLUMN } from "@brr/catalog";
 import {
   PlacementQuery,
   type Connected,
@@ -1496,6 +1507,8 @@ export interface EditorSnapshot
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
   readonly takingOut: string | null;
+  readonly insideView: "off" | "loading" | "on";
+  readonly insideViewMessage: string | null;
   readonly selectionFilter: SelectionFilter;
   readonly keyboardCursor: LatticeCell | null;
   readonly hoverPick: string | null;
@@ -1714,6 +1727,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectPiece(ndcX: number, ndcY: number): void;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
   selectInAssembly(node: number): void;
+  lookInsideSelected(): Promise<void>;
+  showUpperParts(): void;
   takeOutSelected(eventTimeMs: number): Promise<boolean>;
   selectAll(): void;
   setSelectionFilter(filter: SelectionFilter): void;
@@ -1848,6 +1863,7 @@ const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
 const CLOSURE_FRAME_BUDGET_MS = 4;
 const CLEARANCE_FRAME_BUDGET_MS = 4;
+const PARALLEL_CHECKING = { kind: "checking" } as const;
 const EVERY_BOX = (): boolean => true;
 const CUT_GUIDE_REACH_LDU = 100_000;
 const DOWN_RAY_FROM_LDU = 100_000;
@@ -2951,6 +2967,7 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
+const NO_CROSSING_PARTNERS: ReadonlySet<number> = new Set();
 const CURSOR_LIFT_STEP = 0;
 const NO_HELD_SUPPORTS: ReadonlyArray<HeldSupport> = [];
 const LIFT_TRACK_REACH_LDU = 4 * 640;
@@ -5255,6 +5272,8 @@ export class Editor implements IEditor, IEditedWorld {
     selection: null,
     selectionRefusal: null,
     takingOut: null,
+    insideView: "off",
+    insideViewMessage: null,
     selectionFilter: ANY_SELECTION,
     keyboardCursor: null,
     hoverPick: null,
@@ -6352,6 +6371,9 @@ export class Editor implements IEditor, IEditedWorld {
   private verdictNames = -1;
   private verdictEpoch = 0;
   private shownEnvelope = -1;
+  private parallelRevision = -1;
+  private parallelNames = -1;
+  private parallelDone = false;
   private envelopeDrawn = false;
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
   private partlyPinnedHeld: ReadonlyArray<ModelMember> | null = null;
@@ -6734,6 +6756,17 @@ export class Editor implements IEditor, IEditedWorld {
     return state.mode === "select" && state.gesture === null && !this.playView;
   }
 
+  private visibleHoverBoxes(
+    whole: ReadonlyArray<SelectionMember>,
+    boxes: ReadonlyArray<WorldBox>,
+  ): ReadonlyArray<WorldBox> {
+    if (boxes.length !== whole.length) return boxes;
+    return boxes.map((box, i) => {
+      const hovered = whole[i];
+      return hovered?.kind === "model" ? this.placed.visibleBox(hovered.model, box) : box;
+    });
+  }
+
   private showHoverPick(): void {
     const hit = this.hoverHit;
     if (!this.picksOnHover(this.state) || !this.pickOnRay(this.ray, hit)) hit.clear();
@@ -6744,7 +6777,10 @@ export class Editor implements IEditor, IEditedWorld {
     const whole = picked === null ? NO_MEMBERS : this.selectableWhole([picked]);
     const member = whole.length > 0 ? picked : null;
     this.hoveredMember = member;
-    this.backend.setHoverBoxes(boxesOf(whole, this.views));
+    const hoverBoxes = boxesOf(whole, this.views);
+    this.backend.setHoverBoxes(
+      this.placed.upperPartsHidden() === 0 ? hoverBoxes : this.visibleHoverBoxes(whole, hoverBoxes),
+    );
     this.update({ hoverPick: member === null ? null : this.memberItem(member) });
   }
 
@@ -7048,6 +7084,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dispose(): void {
+    this.crossingChecker?.dispose();
     this.session.dispose();
     this.link.close?.();
   }
@@ -8813,13 +8850,18 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   };
 
-  private refreshCrossings(): void {
+  private crossingChecker: CrossingChecker | null = null;
+
+  private refreshCrossings(force = false): void {
     this.trackWorld.refreshCrossings();
     const { laid, carriers } = this.trackWorld.trackOverRoad();
     this.plans.setTrackOverRoad(laid, carriers);
+    this.crossingChecker ??= new CrossingChecker(this.trackWorld, this.plans);
+    this.crossingChecker.refresh(laid.size + carriers.size > 0, force);
   }
 
   private forgetLayout(): void {
+    this.forgetParallelTracks();
     this.partsRevision++;
     this.placedRevision++;
     this.worldsForgotten++;
@@ -8828,6 +8870,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
       this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
     }
+    this.crossingChecker?.dispose();
+    this.crossingChecker = null;
+    this.plans.setCrossings(null);
     this.settleOr("crossings", this.showCrossingsNow);
   }
 
@@ -9150,6 +9195,98 @@ export class Editor implements IEditor, IEditedWorld {
       rails && segments.length > 0 ? { y: rails.railTopY + ENVELOPE_LIFT_LDU, segments } : null;
     this.envelopeDrawn = shape !== null;
     this.backend.setEnvelope(shape);
+  }
+
+  private forgetParallelTracks(): void {
+    this.parallelRevision = -1;
+    this.parallelDone = false;
+    this.plans.setParallelTracks(NO_PARALLEL_TRAINS);
+  }
+
+  private parallelTracksFrame(): void {
+    const revision = this.clearance.revision();
+    const names = this.clearance.namesRevision();
+    if (revision === this.parallelRevision && names === this.parallelNames && this.parallelDone) {
+      return;
+    }
+    const state = this.clearance.peek();
+    if (state === null) {
+      this.parallelRevision = -1;
+      this.plans.setParallelTracks(PARALLEL_CHECKING);
+      return;
+    }
+    if (revision !== this.parallelRevision || names !== this.parallelNames) {
+      const renamedOnly = revision === this.parallelRevision;
+      this.parallelRevision = revision;
+      this.parallelNames = names;
+      this.parallelDone = false;
+      switch (state.kind) {
+        case "noTrains":
+          this.plans.setParallelTracks(NO_PARALLEL_TRAINS);
+          this.parallelDone = true;
+          return;
+        case "noEngine":
+          this.plans.setParallelTracks(
+            this.railYard.trains().length > 0
+              ? { kind: "failed", reason: "the layout engine didn't load in this browser" }
+              : NO_PARALLEL_TRAINS,
+          );
+          this.parallelDone = true;
+          return;
+        case "failed":
+          this.plans.setParallelTracks({ kind: "failed", reason: state.reason });
+          this.parallelDone = true;
+          return;
+        case "ready":
+          if (!renamedOnly) this.plans.setParallelTracks(PARALLEL_CHECKING);
+          break;
+        default: {
+          const unhandled: never = state;
+          throw new Error(`unhandled envelope state ${String(unhandled)}`);
+        }
+      }
+    }
+    if (state.kind !== "ready") return;
+    try {
+      const result = this.clearance.passing();
+      if (result === null) return;
+      const track = this.trackWorld.drawing();
+      const laid = track?.pieceCount ?? 0;
+      const groups: ParallelTrackGroup[] = [];
+      for (const group of result) {
+        const owners: ParallelTrackOwner[] = [];
+        let complete = true;
+        for (const piece of group.pieces) {
+          if (piece < laid) {
+            owners.push({ carried: false, source: piece });
+          } else {
+            const carrier = this.trackWorld.carrierOf(piece);
+            if (carrier) owners.push({ carried: true, source: carrier.id });
+            else complete = false;
+          }
+        }
+        if (complete) {
+          groups.push({
+            owners,
+            trains: group.trains,
+            distanceLdu: group.distanceLdu,
+            proved: group.proved,
+          });
+        }
+      }
+      this.plans.setParallelTracks({
+        kind: "checked",
+        groups,
+        gap: this.trainClearanceGap(state),
+      });
+    } catch (error) {
+      if (isLayoutPending(error)) throw error;
+      this.plans.setParallelTracks({
+        kind: "failed",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.parallelDone = true;
   }
 
   private reportClearance(): void {
@@ -13064,6 +13201,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.betweenFrames.frame(startMs);
     this.clearanceStartMs = startMs;
     this.unlessLayoutWaits(this.clearanceFrameNow);
+    this.unlessLayoutWaits(this.parallelTracksFrameNow);
     this.unlessLayoutWaits(this.envelopeFrameNow);
     this.unlessLayoutWaits(this.assistFrameNow);
     this.unlessLayoutWaits(this.closureFrameNow);
@@ -13079,6 +13217,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.noteLayoutWaiting();
     }
     this.restoreDeferredHover();
+  };
+
+  private readonly parallelTracksFrameNow = (): void => {
+    this.parallelTracksFrame();
   };
 
   private readonly envelopeFrameNow = (): void => {
@@ -15944,6 +16086,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!shown || !shown.settled) return null;
     const cursorX = nearestStud(this.hitX);
     const cursorZ = nearestStud(this.hitZ);
+    const crossing = this.crossingSnap(placeable, surface, shown, cursorX, cursorZ);
+    if (crossing !== null) return crossing;
     const snaps = this.snapsNear(surface, cursorX, cursorZ, turns);
     const s = this.acceptedRoadSnap(placeable, shown, snaps);
     if (s === NO_ROAD_SNAP) return null;
@@ -15982,11 +16126,145 @@ export class Editor implements IEditor, IEditedWorld {
     return view;
   }
 
+  private crossingSnap(
+    placeable: Placeable,
+    surface: RoadSurface,
+    shown: PlacementHover,
+    cursorX: number,
+    cursorZ: number,
+  ): RoadSnapView | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried || carried.openEnds.length === 0) return null;
+    if (shown.replacesTrack !== undefined || this.activeTrain !== null) return null;
+    if (this.connectorSnap.synced(drawing, this.carriedConnectorsOf(carried)) === null) return null;
+    const candidates = this.placedRoads.crossing(placeable, {
+      x: cursorX,
+      z: cursorZ,
+      yPlates: this.restingYPlatesAt(cursorX, cursorZ),
+      rot: this.ghostRot,
+    });
+    const connected = this.connectedOf(placeable);
+    const keptTracks = shown.accepted ? shown.trackJoins : 0;
+    const keptPartners =
+      candidates.length > 0 ? this.crossingPartners(placeable, shown) : NO_CROSSING_PARTNERS;
+    for (const candidate of candidates) {
+      const pose: LatticePose = {
+        x: candidate.x,
+        z: candidate.z,
+        yPlates: candidate.yPlates,
+        rot: candidate.rot,
+      };
+      if (candidate.trackJoins < keptTracks) continue;
+      if (
+        candidate.trackJoins === 0 &&
+        candidate.rot !== this.ghostRot &&
+        this.pendingTurns === HELD_TURN
+      ) {
+        continue;
+      }
+      if (!sameLatticePose(shown.pose, pose) || !shown.accepted) {
+        if (
+          !this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.tileChoice.overlap)
+        ) {
+          continue;
+        }
+        const shapesWait = this.heldShapesWait;
+        const refused = this.heldPoseRefusal(placeable, pose) !== null;
+        this.heldShapesWait = shapesWait;
+        if (refused) continue;
+        if (!this.keepsCrossingPartners(placeable, pose, keptPartners)) continue;
+        this.hoverX = pose.x;
+        this.hoverZ = pose.z;
+        this.placeRot = pose.rot;
+        this.aimRoadSnap(placeable, pose);
+      }
+      const view: RoadSnapView = {
+        state: "snapped",
+        metCells: candidate.roadCells,
+        joinedCells: candidate.roadCells,
+        joinedRoadCells: candidate.roadCells,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+        partners: this.roadPartnersAt(surface, pose),
+      };
+      this.keptRoadSnap = {
+        item: placeable.id,
+        cursorX,
+        cursorZ,
+        ghostRot: this.ghostRot,
+        revision: this.search.revision(),
+        placedRoads: this.placedRoads,
+        pose,
+        view,
+      };
+      return view;
+    }
+    return null;
+  }
+
+  private readonly flatSupportTops = new WeakMap<Placeable, number | null>();
+
+  private crossingPartners(placeable: Placeable, shown: PlacementHover): Set<number> {
+    const partners = new Set<number>();
+    if (!shown.accepted) return partners;
+    this.search.evaluate(this.connectedOf(placeable).model, shown.pose, this.snapMates);
+    const report = this.snapMates;
+    const checked = new Set<number>();
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? -1;
+      if (partner < 0 || report.family[k] === TRACK_FAMILY || checked.has(partner)) continue;
+      checked.add(partner);
+      const model = this.searchModels.get(partner);
+      if (model && model.carried === null) {
+        let top = this.flatSupportTops.get(model.placeable);
+        if (top === undefined) {
+          top = null;
+          for (const column of model.placeable.cells.columnTop) {
+            if (column === EMPTY_COLUMN) continue;
+            if (top === null) top = column;
+            else if (column !== top) {
+              top = null;
+              break;
+            }
+          }
+          this.flatSupportTops.set(model.placeable, top);
+        }
+        if (top !== null && model.handle.yPlates + top <= shown.pose.yPlates) continue;
+      }
+      partners.add(partner);
+    }
+    return partners;
+  }
+
+  private keepsCrossingPartners(
+    placeable: Placeable,
+    pose: LatticePose,
+    partners: ReadonlySet<number>,
+  ): boolean {
+    if (partners.size === 0) return true;
+    this.search.evaluate(this.connectedOf(placeable).model, pose, this.snapMates);
+    const remaining = new Set(partners);
+    for (let k = 0; k < this.snapMates.count; k++) {
+      if (this.snapMates.family[k] !== TRACK_FAMILY) {
+        remaining.delete(this.snapMates.partner[k] ?? -1);
+      }
+    }
+    return remaining.size === 0;
+  }
+
   private acceptedRoadSnap(placeable: Placeable, shown: PlacementHover, snaps: RoadSnaps): number {
     const joints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
+    const carried = this.trackWorld.modelTrack(placeable);
+    const partners =
+      snaps.count > 0 && carried && carried.openEnds.length > 0
+        ? this.crossingPartners(placeable, shown)
+        : NO_CROSSING_PARTNERS;
     for (let s = 0; s < snaps.count; s++) {
       if (shown.accepted && atSnap(shown.pose, snaps, s)) return s;
-      if (this.roadSnapAccepted(placeable, snaps, s, joints)) return s;
+      if (this.roadSnapAccepted(placeable, snaps, s, joints)) {
+        if (this.keepsCrossingPartners(placeable, this.tilePose, partners)) return s;
+      }
     }
     return NO_ROAD_SNAP;
   }
@@ -17543,6 +17821,97 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private insideViewRequest = 0;
+
+  async lookInsideSelected(): Promise<void> {
+    if (this.state.insideView === "loading") return;
+    const chosen: UpperPartsModel[] = [];
+    const seen = new Set<PlacedModel>();
+    for (const member of this.selection.members) {
+      if (member.kind !== "model" && member.kind !== "child") continue;
+      const { model } = member;
+      if (seen.has(model) || !model.handle.live) continue;
+      seen.add(model);
+      chosen.push({ model, assembly: this.catalog.assembly(model.placeable) });
+    }
+    if (chosen.length === 0) return;
+    const request = ++this.insideViewRequest;
+    const world = this.world;
+    this.update({ insideView: "loading", insideViewMessage: null });
+    try {
+      const output = await this.layoutLink.upperParts(upperPartsInput(chosen));
+      if (request !== this.insideViewRequest || world !== this.world) return;
+      if (output === null) throw new Error("the layout worker returned no upper pieces");
+      let offset = 0;
+      let changed = false;
+      for (const { model } of chosen) {
+        const count = model.placeable.parts.count;
+        const current = this.placed.models().find((placed) => placed.placement === model.placement);
+        if (
+          current &&
+          current.placeable.id === model.placeable.id &&
+          current.placeable.parts.count === count
+        ) {
+          const hidden = new Uint8Array(count);
+          let any = false;
+          for (let i = 0; i < count; i++) {
+            if (output[offset + i] === 1) {
+              hidden[i] = 1;
+              any = true;
+            }
+          }
+          if (any) {
+            this.requestMeshes(current.placeable);
+            this.placed.hideUpperParts(current, hidden);
+            changed = true;
+          }
+        }
+        offset += count;
+      }
+      this.hoverStale = true;
+      this.showHoverPick();
+      const selected = this.selection.members;
+      if (selected.some((member) => member.kind === "child")) {
+        const models = new Set(chosen.map(({ model }) => model.placement));
+        this.select(
+          selected.map((member) =>
+            member.kind === "child" && models.has(member.model.placement)
+              ? {
+                  kind: "model" as const,
+                  model:
+                    this.placed
+                      .models()
+                      .find((placed) => placed.placement === member.model.placement) ??
+                    member.model,
+                }
+              : member,
+          ),
+        );
+      } else {
+        this.showSelection();
+      }
+      this.update({
+        insideView: this.placed.upperPartsHidden() > 0 ? "on" : "off",
+        insideViewMessage: changed ? null : "This selection has no upper pieces to hide.",
+      });
+    } catch {
+      if (request !== this.insideViewRequest || world !== this.world) return;
+      this.update({
+        insideView: this.placed.upperPartsHidden() > 0 ? "on" : "off",
+        insideViewMessage: "Couldn't hide the upper pieces. Try again.",
+      });
+    }
+  }
+
+  showUpperParts(): void {
+    this.insideViewRequest++;
+    this.placed.showUpperParts();
+    this.hoverStale = true;
+    this.showHoverPick();
+    this.showSelection();
+    this.update({ insideView: "off", insideViewMessage: null });
+  }
+
   takeOutSelected(eventTimeMs: number): Promise<boolean> {
     return this.pieceOut("take-out", eventTimeMs);
   }
@@ -17616,6 +17985,13 @@ export class Editor implements IEditor, IEditedWorld {
           { changes: [], reasons: [], object: `${label} from ${of}` },
         );
         const taken = view.added.find((placed) => placed.handle.refId === out.piece?.refId);
+        if (model.viewHidden && out.rest) {
+          const rest = view.added.find((placed) => placed.handle.refId === out.rest?.refId);
+          if (rest) {
+            this.placed.carryUpperParts(model, rest);
+            if (this.placed.upperPartsHidden() > 0) this.update({ insideView: "on" });
+          }
+        }
         this.select(taken ? [{ kind: "model", model: taken }] : []);
       });
       return committed;
@@ -19574,6 +19950,11 @@ export class Editor implements IEditor, IEditedWorld {
       placement.edit = applied;
       for (const model of applied.removed) this.unsearchable(model);
       for (const model of applied.added) this.searchable(model);
+    });
+    applyData(() => {
+      if (this.state.insideView === "on" && this.placed.upperPartsHidden() === 0) {
+        this.update({ insideView: "off" });
+      }
     });
     let closedLoop = false;
     let drawTrack = nothingToDraw;
@@ -23164,7 +23545,15 @@ export class Editor implements IEditor, IEditedWorld {
   private showSelection(): void {
     this.selectionRevision++;
     const selection = this.selection.view(this.views);
-    this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
+    const members = this.selection.members;
+    this.backend.setSelectionBoxes(
+      selection?.members.map((member, i) => {
+        const picked = members[i];
+        return members.length === selection.members.length && picked?.kind === "model"
+          ? this.placed.visibleBox(picked.model, member.box)
+          : member.box;
+      }) ?? [],
+    );
     this.judgeSelectionAsOneBody();
     this.update({ selection, ...NO_SELECTION_NOTES });
   }
@@ -25055,7 +25444,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private heldGhost(held: HeldGroup): ChunkInstances {
-    const ghosts: GhostMember[] = held.models.map(({ placeable, pose }) => ({ placeable, pose }));
+    const ghosts: GhostMember[] = held.models.map(({ model, placeable, pose }) => ({
+      placeable:
+        (held.kind === "move" ? this.placed.visibleParts(model, placeable) : null) ?? placeable,
+      pose,
+    }));
     const track = this.trackWorld.drawing();
     if (track && held.pieces.length > 0) {
       const pieces = track.piecesGhost(held.pieces, held.frame);
@@ -25081,15 +25474,24 @@ export class Editor implements IEditor, IEditedWorld {
   private heldGhostGlyphs(held: HeldGroup, ghost: ChunkInstances): GhostGlyphs | null {
     const sprites: GhostSprite[] = [];
     let modelParts = 0;
-    for (const { placeable, pose } of held.models) {
+    let parts: Uint8Array | null = null;
+    for (const { model, placeable, pose } of held.models) {
+      const hidden = held.kind === "move" ? model?.viewHidden : null;
+      if (hidden && hidden.length === placeable.parts.count) {
+        parts ??= new Uint8Array(ghost.count);
+        for (let i = 0; i < hidden.length; i++) {
+          if (hidden[i] !== 1) parts[modelParts++] = GHOST_PART_PLAIN;
+        }
+        continue;
+      }
       const sprite = this.placed.planSprite(placeable);
       if (sprite === null) return null;
       const { x, z, rot } = relativePose(pose, held.frame);
       sprites.push({ sprite, x, z, rot });
       modelParts += placeable.parts.count;
     }
-    if (ghost.count === modelParts) return { sprites, parts: null, studs: null };
-    const parts = new Uint8Array(ghost.count);
+    if (ghost.count === modelParts && parts === null) return { sprites, parts: null, studs: null };
+    parts ??= new Uint8Array(ghost.count);
     parts.fill(GHOST_PART_PLAIN, modelParts);
     return { sprites, parts, studs: null };
   }
@@ -28991,6 +29393,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private railsChanged(): void {
     const rails = this.trackWorld.playRails();
+    this.forgetParallelTracks();
     this.railYard.setTrack(rails.track, rails.carriers, rails.layers);
     this.railsRevision++;
     this.refreshTrains();
@@ -29775,6 +30178,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.cancelFill();
     this.clearRulers();
     this.placed.clear();
+    this.insideViewRequest++;
+    if (this.state.insideView !== "off") this.update({ insideView: "off" });
     this.railYard.clear();
     this.carriedKey = null;
     this.consistRefs.clear();

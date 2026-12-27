@@ -107,6 +107,7 @@ export type PlanRuleId =
   | "reach"
   | "overlap"
   | "roadJoin"
+  | "crossingParts"
   | "bomMapping"
   | RealElementsRuleId
   | "unloaded"
@@ -119,7 +120,8 @@ export type PlanRuleId =
   | "trackReversing"
   | "trackMixedPower"
   | "trackOffTable"
-  | "trackSeam";
+  | "trackSeam"
+  | "parallelTrack";
 export type IssueSeverity = "error" | "warning";
 
 export interface PlacementKey {
@@ -253,16 +255,12 @@ function issue(
   return { rule, severity: "error", placements, message, ...offTable };
 }
 
-function isWholeMm(value: number): boolean {
-  return Number.isInteger(value);
-}
-
 function reachLimitValid(region: PlanRegion): boolean {
-  return isWholeMm(region.maxReachMm) && region.maxReachMm >= 0;
+  return Number.isInteger(region.maxReachMm) && region.maxReachMm >= 0;
 }
 
 function rectProblem(rect: MmRect): string | null {
-  if (![rect.x, rect.z, rect.width, rect.depth].every(isWholeMm)) {
+  if (![rect.x, rect.z, rect.width, rect.depth].every(Number.isInteger)) {
     return "is not in whole millimetres";
   }
   if (rect.width <= 0 || rect.depth <= 0) return "has no area";
@@ -282,14 +280,14 @@ function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[
   const blocking = blockingObstacles(region);
   const issues: PlanIssue[] = [];
   if (
-    !isWholeMm(footprint.roomWidthMm) ||
-    !isWholeMm(footprint.roomDepthMm) ||
+    !Number.isInteger(footprint.roomWidthMm) ||
+    !Number.isInteger(footprint.roomDepthMm) ||
     footprint.roomWidthMm <= 0 ||
     footprint.roomDepthMm <= 0
   ) {
     issues.push(issue("footprint", [], "The room needs a positive width and depth in whole mm."));
   }
-  if (!isWholeMm(region.maxOverhangMm) || region.maxOverhangMm < 0) {
+  if (!Number.isInteger(region.maxOverhangMm) || region.maxOverhangMm < 0) {
     issues.push(issue("footprint", [], "The overhang limit must be zero or more whole mm."));
   }
   if (!reachLimitValid(region)) {
@@ -306,7 +304,7 @@ function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[
     const ofTable = { list: "tables", id: table.id } as const;
     const problem = rectProblem(table.rect);
     if (problem) issues.push(itemIssue(ofTable, `Table "${table.name}" ${problem}.`));
-    if (!isWholeMm(table.heightMm) || table.heightMm <= 0) {
+    if (!Number.isInteger(table.heightMm) || table.heightMm <= 0) {
       issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
@@ -1229,10 +1227,6 @@ export function placementIssueCount(
 
 const listScratch = new CoverageScratch();
 
-function cellsText(count: number): string {
-  return `${count} edge ${count === 1 ? "cell" : "cells"}`;
-}
-
 const movedSeam = new Float64Array(SEAM_FLOATS);
 let movedSeams = new Float64Array(0);
 
@@ -1887,7 +1881,7 @@ export function placementIssues(
       issue(
         "roadJoin",
         [key],
-        `${label}'s road doesn't continue into its neighbour on ${cellsText(mismatched)}: the lanes or curbs differ.`,
+        `${label}'s road doesn't continue into its neighbour on ${mismatched} edge ${mismatched === 1 ? "cell" : "cells"}: the lanes or curbs differ.`,
       ),
     );
   }
