@@ -299,6 +299,7 @@ interface ImportOptions {
   readonly omrErrata?: PinnedOmrErrataFile;
   readonly sourceSha256?: string;
   readonly records?: IPartRecords;
+  readonly onPlaced?: PlacementListener;
 }
 
 async function importWith(
@@ -322,6 +323,7 @@ async function importWith(
     omrErrata: givenErrata,
     sourceSha256,
     records,
+    onPlaced,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -387,7 +389,7 @@ async function importWith(
       { kind: "studio", job, bytes: studioArchive, bricklinkParts: {} },
     );
   }
-  return engine.importText(job, undefined, customFiles);
+  return engine.importText(job, onPlaced, customFiles);
 }
 
 async function pinnedShadowLibrary(): Promise<ShadowMirror> {
@@ -2203,6 +2205,32 @@ function recordingCompileMs(reply: Uint8Array, compileMs: number): Uint8Array {
   rewritten.set(rest, 4 + json.length);
   return rewritten;
 }
+
+it(
+  "tells of a model's placement before its studs are checked the first time, and gives the whole model at once when that check is kept",
+  async () => {
+    const bakes = new BakeCache("compiler", memoryCache().cache);
+    const read = async () => {
+      let announced = 0;
+      const { bake, report } = await importWith(
+        pinnedMirror,
+        "brick-on-plate.ldr",
+        BRICK_ON_PLATE,
+        {
+          bakes,
+          onPlaced: () => announced++,
+        },
+      );
+      return { announced, bake, baked: report.bakeShards - report.bakeShardsFromCache };
+    };
+    const first = await read();
+    const again = await read();
+
+    expect(first).toMatchObject({ announced: 1, baked: first.bake ? 2 : 0 });
+    expect(again).toEqual({ announced: 0, bake: first.bake, baked: 0 });
+  },
+  BAKE_TIMEOUT_MS,
+);
 
 it(
   "gives bake helpers that missed the cache the bake time a reopen's cached primary shards recorded, so they aren't cut short",

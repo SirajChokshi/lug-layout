@@ -1771,7 +1771,7 @@ export class ModelImportEngine {
         outcome.catch(() => undefined);
         return { request: seated, outcome };
       });
-      if (placed.status === "baked") await announce(placed);
+      if (placed.status === "baked" && !placement.cached) await announce(placed);
       const placedAt = this.now();
       cached =
         placed.status === "baked"
