@@ -23,6 +23,12 @@ pub(super) struct TriangleHit {
     triangle: usize,
 }
 
+impl TriangleHit {
+    pub fn triangle(&self) -> usize {
+        self.triangle
+    }
+}
+
 pub(super) struct TriangleTree {
     nodes: Vec<TreeNode>,
     triangles: Vec<RayTriangle>,
@@ -210,58 +216,6 @@ impl TriangleTree {
         counts(hit.triangle)
             && self.nodes[hit.leaf].bounds.entry(ray).is_some()
             && self.triangles[hit.triangle].blocks(ray)
-    }
-
-    pub fn find_hit<T>(
-        &self,
-        ray: &Ray,
-        counts: impl Fn(usize) -> bool,
-        mut accept: impl FnMut(usize) -> Option<T>,
-        blocked: &mut bool,
-    ) -> Option<T> {
-        if self.nodes.is_empty() {
-            return None;
-        }
-        let mut stack = [0_usize; STACK_DEPTH];
-        let mut depth = 0;
-        let mut node = 0;
-        loop {
-            let TreeNode { bounds, link } = &self.nodes[node];
-            if bounds.entry(ray).is_some() {
-                match *link {
-                    Link::Leaf { first, count } => {
-                        for (triangle, shape) in
-                            self.triangles.iter().enumerate().skip(first).take(count)
-                        {
-                            if !counts(triangle) || !shape.blocks(ray) {
-                                continue;
-                            }
-                            *blocked = true;
-                            if let Some(found) = accept(triangle) {
-                                return Some(found);
-                            }
-                        }
-                    }
-                    Link::Branch { axis, upper } => {
-                        let lower = node + 1;
-                        let (near, far) = if ray.direction[axis] < 0.0 {
-                            (upper, lower)
-                        } else {
-                            (lower, upper)
-                        };
-                        stack[depth] = far;
-                        depth += 1;
-                        node = near;
-                        continue;
-                    }
-                }
-            }
-            if depth == 0 {
-                return None;
-            }
-            depth -= 1;
-            node = stack[depth];
-        }
     }
 
     pub fn walk(&self, mut enter: impl FnMut(&Bounds, Option<Range<usize>>) -> bool) {

@@ -1,172 +1,70 @@
 use rustc_hash::FxHashMap;
 
-use super::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
-use super::triangle_tree::TriangleTree;
+use super::ray::{cross, dot, sub, HIT_EPSILON};
+use super::triangle_tree::{TriangleHit, TriangleTree};
 use super::{
-    broad_cell, Blocker, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
-    BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
+    Blocker, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS, BELOW_ELEVATION_STEP_DEGREES,
+    BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
 use crate::stud_fit::StudShape;
 use brick_math::affine::Vec3;
 use brick_math::trig::sincos;
 
 const FLOAT_ERROR_BOUND_LDU: f64 = 1e-6;
-const SAME_POSE_BOUND_LDU: f64 = 1e-9;
-const UNIT_SCALE_BOUND: f64 = 1e-12;
+const LEAST_FACING_COSINE: f64 = 2.5e-4;
+const HIT_ERROR_BOUND_LDU: f64 = FLOAT_ERROR_BOUND_LDU / LEAST_FACING_COSINE;
 const LARGEST_BOUNDED_COORDINATE_LDU: f64 = 1e6;
-const OFFSET_KEY_PER_LDU: f64 = 1e6;
-const CERTIFICATES_PER_SETTING: usize = 32;
+const MOST_STRETCH: f64 = 1e3;
+const CLIP_ROUNDING_LDU: f64 = 1e-9;
+const OFFSET_KEY_PER_LDU: f64 = 1e9;
+const SIGHTS_KEPT: usize = 1024;
 const ESCAPES_KEPT: usize = 8;
-const ESCAPE_TRIES: usize = 2;
-const RAYS_PER_RADIAL: usize = BELOW_HEIGHT_STEPS * BELOW_ELEVATION_STEPS;
-const ALL_STEPS: u64 = (1 << BELOW_ELEVATION_STEPS) - 1;
 
-struct Contact {
-    point: Vec3,
-    distance: f64,
-    reach: f64,
-    u: f64,
-    v: f64,
-    determinant: f64,
-}
-
-impl Contact {
-    fn of(points: &[Vec3; 3], ray: &Ray) -> Option<Self> {
-        let edge1 = sub(points[1], points[0]);
-        let edge2 = sub(points[2], points[0]);
-        let p = cross(ray.direction, edge2);
-        let determinant = dot(edge1, p);
-        if determinant == 0.0 {
-            return None;
-        }
-        let s = sub(ray.origin, points[0]);
-        let q = cross(s, edge1);
-        let distance = dot(edge2, q) / determinant;
-        Some(Contact {
-            point: [0, 1, 2].map(|axis| ray.origin[axis] + ray.direction[axis] * distance),
-            distance,
-            reach: ray.reach,
-            u: dot(s, p) / determinant,
-            v: dot(ray.direction, q) / determinant,
-            determinant,
-        })
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Clearance {
-    edges: [f64; 3],
-    low: Vec3,
-    high: Vec3,
-}
-
-impl Clearance {
-    const UNBOUNDED: Clearance = Clearance {
-        edges: [f64::INFINITY; 3],
-        low: [f64::INFINITY; 3],
-        high: [f64::INFINITY; 3],
-    };
-
-    fn meets_bound(&self) -> bool {
-        self.edges
-            .iter()
-            .chain(&self.low)
-            .chain(&self.high)
-            .all(|&room| room >= 0.0)
-    }
-
-    fn tightest(&self, other: &Clearance) -> Clearance {
-        Clearance {
-            edges: [0, 1, 2].map(|k| self.edges[k].min(other.edges[k])),
-            low: [0, 1, 2].map(|k| self.low[k].min(other.low[k])),
-            high: [0, 1, 2].map(|k| self.high[k].min(other.high[k])),
-        }
-    }
-
-    fn scaled(&self, factor: f64) -> Clearance {
-        Clearance {
-            edges: self.edges.map(|room| room * factor),
-            low: self.low.map(|room| room * factor),
-            high: self.high.map(|room| room * factor),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
 struct Face {
+    normal: Vec3,
     double_area: f64,
     altitudes: [f64; 3],
-    min: Vec3,
-    max: Vec3,
-    flat: Option<usize>,
 }
 
-fn flat_axes(points: &[Vec3; 3]) -> impl Iterator<Item = usize> + '_ {
+fn flat_axis(points: &[Vec3; 3]) -> Option<usize> {
     let [a, b, c] = points;
-    (0..3).filter(move |&axis| a[axis] == b[axis] && b[axis] == c[axis])
+    (0..3).find(|&axis| a[axis] == b[axis] && b[axis] == c[axis])
 }
 
 impl Face {
     fn of(points: &[Vec3; 3]) -> Self {
         let [a, b, c] = *points;
-        let normal = cross(sub(b, a), sub(c, a));
+        let edges = [sub(c, b), sub(a, c), sub(b, a)];
+        let normal = cross(edges[2], sub(c, a));
         let double_area = dot(normal, normal).sqrt();
-        let length = |p: Vec3, q: Vec3| dot(sub(q, p), sub(q, p)).sqrt();
         Face {
+            normal,
             double_area,
-            altitudes: [length(b, c), length(a, c), length(a, b)].map(|edge| double_area / edge),
-            min: [0, 1, 2].map(|axis| a[axis].min(b[axis]).min(c[axis])),
-            max: [0, 1, 2].map(|axis| a[axis].max(b[axis]).max(c[axis])),
-            flat: flat_axes(points).next(),
+            altitudes: edges.map(|edge| double_area / dot(edge, edge).sqrt()),
         }
     }
 
-    fn sides(&self, room: impl Fn(usize) -> (f64, f64)) -> (Vec3, Vec3) {
-        let mut low = [f64::INFINITY; 3];
-        let mut high = [f64::INFINITY; 3];
-        for axis in (0..3).filter(|&axis| self.flat != Some(axis)) {
-            (low[axis], high[axis]) = room(axis);
-        }
-        (low, high)
-    }
-
-    fn certify(&self, contact: &Contact) -> Option<Clearance> {
-        let required = FLOAT_ERROR_BOUND_LDU * self.double_area / contact.determinant.abs();
-        let clear_along = contact.determinant.abs() >= 2.0 * HIT_EPSILON
-            && contact.distance - HIT_EPSILON >= required
-            && contact.reach - contact.distance >= required;
-        if !clear_along {
-            return None;
-        }
-        let weights = [1.0 - contact.u - contact.v, contact.u, contact.v];
-        let (low, high) = self.sides(|axis| {
-            (
-                contact.point[axis] - self.min[axis] - required,
-                self.max[axis] - contact.point[axis] - required,
-            )
-        });
-        let clearance = Clearance {
-            edges: [0, 1, 2].map(|k| weights[k] * self.altitudes[k] - required),
-            low,
-            high,
-        };
-        clearance.meets_bound().then_some(clearance)
+    fn margin(&self, points: &[Vec3; 3]) -> f64 {
+        let flat = flat_axis(points);
+        let leanest = (0..3)
+            .filter(|&axis| flat != Some(axis))
+            .map(|axis| {
+                let [a, b] = [1, 2].map(|turn| self.normal[(axis + turn) % 3]);
+                (a * a + b * b).sqrt() / self.double_area
+            })
+            .fold(1.0, f64::min);
+        HIT_ERROR_BOUND_LDU / leanest
     }
 }
 
 pub(super) fn certifiable_faces(points: &[[Vec3; 3]], tree: &TriangleTree) -> Vec<bool> {
     let mut certifiable: Vec<bool> = points
         .iter()
-        .map(|points| {
-            let face = Face::of(points);
-            face.double_area > 0.0
-                && face.altitudes.iter().all(|altitude| altitude.is_finite())
-                && flat_axes(points).count() <= 1
-        })
+        .map(|points| Face::of(points).double_area * LEAST_FACING_COSINE >= 2.0 * HIT_EPSILON)
         .collect();
     tree.each_leaf(|triangles, ancestors| {
         for t in triangles {
-            let Some(axis) = flat_axes(&points[t]).next() else {
+            let Some(axis) = flat_axis(&points[t]) else {
                 continue;
             };
             let plane = points[t][0][axis];
@@ -180,57 +78,298 @@ pub(super) fn certifiable_faces(points: &[[Vec3; 3]], tree: &TriangleTree) -> Ve
     certifiable
 }
 
-pub(super) fn coordinates_bounded(boxes: &[[Vec3; 2]]) -> bool {
-    boxes
-        .iter()
-        .flatten()
-        .flatten()
-        .all(|v| v.abs() <= LARGEST_BOUNDED_COORDINATE_LDU)
+pub(super) fn coordinates_bounded<'a>(mut points: impl Iterator<Item = &'a Vec3>) -> bool {
+    points.all(|point| {
+        point
+            .iter()
+            .all(|v| v.abs() <= LARGEST_BOUNDED_COORDINATE_LDU)
+    })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Form {
-    part: usize,
-    clear: bool,
-    rotation: [u64; 9],
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RayAt {
+    radial: usize,
+    level: usize,
+    step: usize,
 }
 
-struct Anchor {
-    form: Form,
-    offset: Vec3,
-}
-
-impl ModelSolids<'_> {
-    fn reaches(&self, instance: usize, segment: &Segment) -> bool {
-        self.placed[instance]
-            .as_ref()
-            .is_some_and(|placed| placed.blocks && placed.cells.shares_cell(&segment.cells))
+impl RayAt {
+    fn fan(self) -> usize {
+        self.radial * BELOW_HEIGHT_STEPS + self.level
     }
 
-    fn exact_witness(
-        &self,
-        instance: usize,
-        segment: &Segment,
-        blocked: &mut bool,
-    ) -> Option<(usize, Clearance)> {
-        let placed = self.placed[instance].as_ref()?;
-        let ray = placed.local(segment)?;
-        let solid = &self.solids[placed.part];
-        let points = &solid.tree_points;
-        solid.tree.find_hit(
-            &ray,
-            self.counts(placed),
-            |t| {
-                if !solid.certifiable[t] {
-                    return None;
-                }
-                let contact = Contact::of(&points[t], &ray)?;
-                Face::of(&points[t])
-                    .certify(&contact)
-                    .map(|clearance| (t, clearance))
-            },
-            blocked,
+    fn bit(self) -> u64 {
+        1 << self.step
+    }
+}
+
+#[derive(Default)]
+struct RaySet {
+    fans: Vec<u64>,
+}
+
+impl RaySet {
+    const WHOLE_FAN: u64 = u64::MAX >> (u64::BITS as usize - BELOW_ELEVATION_STEPS);
+
+    fn fill(&mut self, fans: usize, steps: u64) {
+        self.fans.clear();
+        self.fans.resize(fans, steps);
+    }
+
+    fn contains(&self, ray: RayAt) -> bool {
+        self.fans
+            .get(ray.fan())
+            .is_some_and(|steps| steps & ray.bit() != 0)
+    }
+
+    fn remove(&mut self, ray: RayAt) {
+        self.fans[ray.fan()] &= !ray.bit();
+    }
+
+    fn remove_all(&mut self, other: &RaySet) {
+        for (steps, removed) in self.fans.iter_mut().zip(&other.fans) {
+            *steps &= !removed;
+        }
+    }
+
+    fn first_from(&self, fan: usize) -> Option<RayAt> {
+        let (at, steps) = (fan..)
+            .zip(&self.fans[fan..])
+            .find(|(_, steps)| **steps != 0)?;
+        Some(RayAt {
+            radial: at / BELOW_HEIGHT_STEPS,
+            level: at % BELOW_HEIGHT_STEPS,
+            step: steps.trailing_zeros() as usize,
+        })
+    }
+}
+
+struct Rays {
+    heights: [f64; BELOW_HEIGHT_STEPS],
+    outside: f64,
+    slopes: Vec<(f64, f64)>,
+    rotation: Option<[u64; 9]>,
+    radials: Vec<Vec3>,
+}
+
+impl Rays {
+    fn new(shape: StudShape) -> Self {
+        Rays {
+            heights: std::array::from_fn(|level| {
+                shape.height * ((level as f64 + 0.5) / BELOW_HEIGHT_STEPS as f64)
+            }),
+            outside: shape.radius * BELOW_START_OUTSIDE,
+            slopes: (1..=BELOW_ELEVATION_STEPS)
+                .map(|step| sincos((-BELOW_ELEVATION_STEP_DEGREES * step as f64).to_radians()))
+                .collect(),
+            rotation: None,
+            radials: Vec::new(),
+        }
+    }
+
+    fn turn_to(&mut self, stud: &BelowStud) {
+        if self.rotation != Some(stud.rotation) {
+            self.rotation = Some(stud.rotation);
+            self.radials = stud.frame.radials();
+        }
+    }
+
+    fn fans(&self) -> usize {
+        self.radials.len() * BELOW_HEIGHT_STEPS
+    }
+
+    fn segment(&self, frame: &StudFrame, ray: RayAt) -> Segment {
+        let radial = self.radials[ray.radial];
+        let (rise, run) = self.slopes[ray.step];
+        Segment::new(
+            frame.at(self.heights[ray.level], radial, self.outside),
+            [0, 1, 2].map(|axis| radial[axis] * run + frame.up[axis] * rise),
+            BELOW_REACH_LDU,
         )
+    }
+}
+
+struct Witness {
+    corners: [Vec3; 3],
+    normal: Vec3,
+    inset: [f64; 3],
+    linear: [Vec3; 3],
+    up: Vec3,
+    heights: [f64; 3],
+}
+
+impl Witness {
+    fn of(model: &ModelSolids, frame: &StudFrame, blocker: &Blocker) -> Option<Self> {
+        let placed = model.placed[blocker.instance].as_ref()?;
+        let solid = &model.solids[placed.part];
+        let triangle = blocker.hit.triangle();
+        if !model.coordinates_bounded || !solid.certifiable[triangle] {
+            return None;
+        }
+        let points = &solid.tree_points[triangle];
+        let face = Face::of(points);
+        let margin = face.margin(points);
+        let base = placed.inverse.apply(frame.base);
+        let m = &placed.inverse.m;
+        let linear = [0, 4, 8].map(|row| [m[row], m[row + 1], m[row + 2]]);
+        let up = linear.map(|row| dot(row, frame.up));
+        let corners = points.map(|point| sub(point, base));
+        Some(Witness {
+            corners,
+            normal: face.normal.map(|v| v / face.double_area),
+            inset: face.altitudes.map(|altitude| margin / altitude),
+            linear,
+            up,
+            heights: corners.map(|corner| dot(corner, up)),
+        })
+    }
+
+    fn crossings(&self, out: Vec3) -> Option<[[f64; 3]; 2]> {
+        let side = cross(out, self.up);
+        let sides = self.corners.map(|corner| dot(corner, side));
+        let mut crossings = [(0, 1), (1, 2), (2, 0)]
+            .into_iter()
+            .filter(|&(i, j)| (sides[i] > 0.0) != (sides[j] > 0.0))
+            .map(|(i, j)| {
+                let mut weights = [0.0; 3];
+                weights[j] = sides[i] / (sides[i] - sides[j]);
+                weights[i] = 1.0 - weights[j];
+                weights
+            });
+        Some([crossings.next()?, crossings.next()?])
+    }
+
+    fn slice(&self, rays: &Rays, radial: usize) -> Option<Slice> {
+        let up = self.up;
+        let out = self.linear.map(|row| dot(row, rays.radials[radial]));
+        let [from, to] = self.crossings(out)?;
+        let outs = self.corners.map(|corner| dot(corner, out));
+        let [across, both, along] = [dot(out, out), dot(out, up), dot(up, up)];
+        let area = across * along - both * both;
+        let stretch = across + along;
+        let evenly_placed = stretch <= MOST_STRETCH && stretch <= MOST_STRETCH * area;
+        if !evenly_placed {
+            return None;
+        }
+        let [start, end] = [from, to].map(|weights| {
+            let [run, rise] = [dot(weights, outs), dot(weights, self.heights)];
+            [
+                (along * run - both * rise) / area - rays.outside,
+                (across * rise - both * run) / area,
+            ]
+        });
+        let line = Line {
+            start,
+            step: [end[0] - start[0], end[1] - start[1]],
+        };
+        let mut kept = Kept([0.0, 1.0]);
+        for corner in 0..3 {
+            kept.where_positive(from[corner] - self.inset[corner], to[corner] - from[corner]);
+        }
+        kept.where_positive(line.start[0], line.step[0]);
+        let reach = BELOW_REACH_LDU - HIT_ERROR_BOUND_LDU * (stretch / area).sqrt();
+        for height in [rays.heights[0], rays.heights[BELOW_HEIGHT_STEPS - 1]] {
+            kept.within(reach, &line.seen_from(height));
+        }
+        let ends = kept.ends()?.map(|part| line.at(part));
+        Some(Slice {
+            ends,
+            depth: dot(self.normal, self.corners[0]) - dot(self.normal, out) * rays.outside,
+            deepening: dot(self.normal, up),
+            steepest: LEAST_FACING_COSINE * stretch.sqrt(),
+        })
+    }
+}
+
+struct Line {
+    start: [f64; 2],
+    step: [f64; 2],
+}
+
+impl Line {
+    fn seen_from(&self, height: f64) -> Line {
+        Line {
+            start: [self.start[0], self.start[1] - height],
+            step: self.step,
+        }
+    }
+
+    fn at(&self, part: f64) -> [f64; 2] {
+        [0, 1].map(|k| self.start[k] + self.step[k] * part)
+    }
+}
+
+struct Kept([f64; 2]);
+
+impl Kept {
+    fn where_positive(&mut self, value: f64, growth: f64) {
+        let root = -value / growth;
+        if growth > 0.0 {
+            self.0[0] = self.0[0].max(root);
+        } else if growth < 0.0 {
+            self.0[1] = self.0[1].min(root);
+        } else if value < 0.0 {
+            self.0 = [1.0, 0.0];
+        }
+    }
+
+    fn within(&mut self, reach: f64, line: &Line) {
+        let pair = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+        let square = pair(line.step, line.step);
+        let half = pair(line.start, line.step);
+        let spread = half * half - square * (pair(line.start, line.start) - reach * reach);
+        if spread <= 0.0 {
+            self.0 = [1.0, 0.0];
+            return;
+        }
+        let spread = spread.sqrt();
+        self.0[0] = self.0[0].max((-half - spread) / square);
+        self.0[1] = self.0[1].min((-half + spread) / square);
+    }
+
+    fn ends(&self) -> Option<[f64; 2]> {
+        (self.0[0] < self.0[1]).then_some(self.0)
+    }
+}
+
+struct Slice {
+    ends: [[f64; 2]; 2],
+    depth: f64,
+    deepening: f64,
+    steepest: f64,
+}
+
+impl Slice {
+    fn faces(&self, height: f64) -> bool {
+        let depth = (self.depth - self.deepening * height).abs();
+        let farthest = self
+            .ends
+            .map(|[out, y]| out * out + (y - height) * (y - height));
+        depth >= 2.0 * HIT_ERROR_BOUND_LDU
+            && farthest
+                .iter()
+                .all(|far| depth * depth >= far * self.steepest * self.steepest)
+    }
+
+    fn passes_over([out, y]: [f64; 2], height: f64, (rise, run): (f64, f64)) -> bool {
+        run * (y - height) < rise * out + CLIP_ROUNDING_LDU
+    }
+
+    fn covered(&self, rays: &Rays) -> [u64; BELOW_HEIGHT_STEPS] {
+        let mut over = [0; 2];
+        rays.heights.map(|height| {
+            for (over, end) in over.iter_mut().zip(self.ends) {
+                *over += rays.slopes[*over..]
+                    .iter()
+                    .take_while(|&&slope| Self::passes_over(end, height, slope))
+                    .count();
+            }
+            if !self.faces(height) {
+                return 0;
+            }
+            let [a, b] = over.map(|count| (1_u64 << count) - 1);
+            a ^ b
+        })
     }
 }
 
@@ -242,635 +381,204 @@ pub(super) struct BelowStud {
     pub coverer: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Setting {
+#[derive(PartialEq, Eq, Hash)]
+struct Pose {
     stud: [u64; 9],
-    owner: Form,
-    coverer: Form,
+    part: usize,
+    clear: bool,
+    rotation: [u64; 9],
     offset: [i64; 3],
 }
 
-struct Slide {
-    triangle: usize,
-    clearance: Clearance,
+struct Sight {
+    covered: RaySet,
+    grazed: Vec<(RayAt, TriangleHit)>,
 }
 
-struct Certificate {
-    seat: Vec3,
-    slides: Vec<Slide>,
-    anchors: Vec<Anchor>,
-    exact_rays: Vec<usize>,
-}
-
-enum Verdict {
-    Certified {
-        instance: usize,
-        triangle: usize,
-        clearance: Clearance,
-    },
-    ExactBlocked,
-    ExactOpen,
-}
-
-struct Prepared {
-    face: Face,
-    rigid: bool,
-    origin: Vec3,
-    radial: Vec3,
-    up: Vec3,
-    lengths: [f64; 3],
-    normal: [f64; 2],
-    across: [f64; 2],
-    turn: [f64; 2],
-    depth: f64,
-}
-
-impl Prepared {
-    fn contact(&self, (rise, run): (f64, f64)) -> Contact {
-        let [radial, both, up] = self.lengths;
-        let scale = (run * run * radial + 2.0 * run * rise * both + rise * rise * up).sqrt();
-        let along = |[r, u]: [f64; 2]| run * r + rise * u;
-        let normal = -along(self.normal);
-        Contact {
-            point: [0, 1, 2].map(|axis| {
-                self.origin[axis]
-                    + (self.radial[axis] * run + self.up[axis] * rise) * self.depth / normal
-            }),
-            distance: self.depth * scale / normal,
-            reach: BELOW_REACH_LDU * scale,
-            u: along(self.across) / normal,
-            v: along(self.turn) / normal,
-            determinant: normal / scale,
-        }
-    }
-
-    fn rigid_certify(&self, (rise, run): (f64, f64)) -> Option<Clearance> {
-        let along = |[r, u]: [f64; 2]| run * r + rise * u;
-        let normal = -along(self.normal);
-        let sign = normal.signum();
-        let size = normal.abs();
-        let required = FLOAT_ERROR_BOUND_LDU * self.face.double_area;
-        let depth = self.depth * sign;
-        let clear_along = size >= 2.0 * HIT_EPSILON
-            && depth - HIT_EPSILON * size >= required
-            && BELOW_REACH_LDU * size - depth >= required;
-        if !clear_along {
-            return None;
-        }
-        let across = along(self.across) * sign;
-        let turn = along(self.turn) * sign;
-        let face = &self.face;
-        let (low, high) = face.sides(|axis| {
-            let travel = (self.radial[axis] * run + self.up[axis] * rise) * depth;
-            (
-                (self.origin[axis] - face.min[axis]) * size + travel - required,
-                (face.max[axis] - self.origin[axis]) * size - travel - required,
-            )
-        });
-        let weights = [size - across - turn, across, turn];
-        let scaled = Clearance {
-            edges: [0, 1, 2].map(|k| weights[k] * face.altitudes[k] - required),
-            low,
-            high,
-        };
-        scaled.meets_bound().then(|| scaled.scaled(size.recip()))
-    }
-
-    fn certify(&self, slope: (f64, f64)) -> Option<Clearance> {
-        if self.rigid {
-            self.rigid_certify(slope)
-        } else {
-            self.face.certify(&self.contact(slope))
-        }
-    }
-
-    fn keeps_depth_between(&self) -> bool {
-        let widest = (self.normal[0] * self.normal[0] + self.normal[1] * self.normal[1]).sqrt();
-        let required = FLOAT_ERROR_BOUND_LDU * self.face.double_area;
-        self.depth.abs() - HIT_EPSILON * widest >= 2.0 * required
-    }
-
-    fn cover_between(&self, slopes: &[(f64, f64)], pending: u64) -> (u64, Clearance) {
-        let mut rest = pending;
-        let first_certified = |rest: &mut u64, step_of: fn(u64) -> usize| {
-            while *rest != 0 {
-                let step = step_of(*rest);
-                *rest &= !(1 << step);
-                if let Some(clearance) = self.rigid_certify(slopes[step]) {
-                    return Some((step, clearance));
-                }
-            }
-            None
-        };
-        let lowest = |bits: u64| bits.trailing_zeros() as usize;
-        let highest = |bits: u64| (u64::BITS - 1 - bits.leading_zeros()) as usize;
-        let Some((low, low_clearance)) = first_certified(&mut rest, lowest) else {
-            return (0, Clearance::UNBOUNDED);
-        };
-        let Some((high, high_clearance)) = first_certified(&mut rest, highest) else {
-            return (1 << low, low_clearance);
-        };
-        let between = (u64::MAX << low) & (u64::MAX >> (u64::BITS as usize - 1 - high));
-        (pending & between, low_clearance.tightest(&high_clearance))
-    }
-
-    fn cover(&self, slopes: &[(f64, f64)], pending: u64) -> (u64, Clearance) {
-        if self.rigid && pending.count_ones() > 2 && self.keeps_depth_between() {
-            return self.cover_between(slopes, pending);
-        }
-        let mut covered = 0;
-        let mut tightest = Clearance::UNBOUNDED;
-        let mut steps = pending;
-        while steps != 0 {
-            let step = steps.trailing_zeros() as usize;
-            steps &= steps - 1;
-            if let Some(clearance) = self.certify(slopes[step]) {
-                covered |= 1 << step;
-                tightest = tightest.tightest(&clearance);
-            }
-        }
-        (covered, tightest)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Fan {
-    origin: Vec3,
-    radial: Vec3,
-    up: Vec3,
-}
-
-struct Proof {
-    owner: usize,
-    slides: Vec<Slide>,
-    others: Vec<usize>,
-    exact_rays: Vec<usize>,
-}
-
-impl Proof {
-    fn record(&mut self, instance: usize, triangle: usize, clearance: &Clearance) {
-        if instance != self.owner {
-            if !self.others.contains(&instance) {
-                self.others.push(instance);
-            }
-            return;
-        }
-        match self
-            .slides
-            .iter_mut()
-            .find(|slide| slide.triangle == triangle)
-        {
-            Some(slide) => slide.clearance = slide.clearance.tightest(clearance),
-            None => self.slides.push(Slide {
-                triangle,
-                clearance: *clearance,
-            }),
-        }
-    }
+struct Beside {
+    instance: usize,
+    sight: Option<usize>,
 }
 
 pub(super) struct BelowCertifier<'m, 'a> {
     model: &'m ModelSolids<'a>,
-    shape: StudShape,
-    bounded: bool,
-    slopes: Vec<(f64, f64)>,
-    certificates: FxHashMap<Setting, Vec<Certificate>>,
-    escapes: Vec<usize>,
-    radials: Vec<Vec3>,
-    blockers: Vec<Option<Blocker>>,
+    rays: Rays,
+    poses: FxHashMap<Pose, usize>,
+    sights: Vec<Sight>,
+    open: RaySet,
+    escapes: Vec<RayAt>,
+    last: Option<Blocker>,
 }
 
 impl<'m, 'a> BelowCertifier<'m, 'a> {
     pub fn new(model: &'m ModelSolids<'a>, shape: StudShape) -> Self {
-        let slopes = (1..=BELOW_ELEVATION_STEPS)
-            .map(|step| sincos((-BELOW_ELEVATION_STEP_DEGREES * step as f64).to_radians()))
-            .collect();
         BelowCertifier {
             model,
-            shape,
-            bounded: model.coordinates_bounded,
-            slopes,
-            certificates: FxHashMap::default(),
+            rays: Rays::new(shape),
+            poses: FxHashMap::default(),
+            sights: Vec::new(),
+            open: RaySet::default(),
             escapes: Vec::new(),
-            radials: Vec::new(),
-            blockers: Vec::new(),
+            last: None,
         }
     }
 
     pub fn closed(&mut self, stud: &BelowStud) -> bool {
-        self.radials = stud.frame.radials();
-        let rays = self.radials.len() * RAYS_PER_RADIAL;
-        if !self.bounded {
-            return (0..rays).all(|ray| self.blocked(stud, ray));
+        self.rays.turn_to(stud);
+        self.open.fill(self.rays.fans(), RaySet::WHOLE_FAN);
+        let beside = self.beside(stud);
+        for sight in beside.iter().filter_map(|near| near.sight) {
+            self.open.remove_all(&self.sights[sight].covered);
         }
-        let setting = self.setting(stud);
-        if let Some(verdict) = setting.and_then(|setting| self.reuse(&setting, stud)) {
-            return verdict;
-        }
-        let tries: Vec<usize> = self
-            .escapes
-            .iter()
-            .rev()
-            .take(ESCAPE_TRIES)
-            .copied()
-            .filter(|&ray| ray < rays)
-            .collect();
-        if tries.into_iter().any(|ray| !self.blocked(stud, ray)) {
+        if self.escapes_again(stud) {
             return false;
         }
-        let Some(certificate) = self.certify(stud, rays) else {
-            return false;
-        };
-        if let Some(setting) = setting {
-            let kept = self.certificates.entry(setting).or_default();
-            if kept.len() < CERTIFICATES_PER_SETTING {
-                kept.push(certificate);
+        self.graze(stud, &beside);
+        let mut fan = 0;
+        while let Some(ray) = self.open.first_from(fan) {
+            if !self.stops(stud, &beside, ray) {
+                self.escaped(ray);
+                return false;
             }
+            fan = ray.fan();
         }
         true
     }
 
-    fn setting(&self, stud: &BelowStud) -> Option<Setting> {
-        let model = self.model;
-        let coverer = model.placed[stud.coverer].as_ref()?;
-        let offset = sub(coverer.translation, stud.frame.base);
-        Some(Setting {
-            stud: stud.rotation,
-            owner: self.form(stud.owner)?,
-            coverer: self.form(stud.coverer)?,
-            offset: offset.map(|v| (v * OFFSET_KEY_PER_LDU).round() as i64),
+    fn beside(&mut self, stud: &BelowStud) -> [Beside; 2] {
+        let near = [stud.owner, stud.coverer];
+        if self.sights.len() + near.len() > SIGHTS_KEPT {
+            self.poses.clear();
+            self.sights.clear();
+        }
+        near.map(|instance| Beside {
+            instance,
+            sight: self.sight(stud, instance),
         })
     }
 
-    fn reuse(&mut self, setting: &Setting, stud: &BelowStud) -> Option<bool> {
-        let base = stud.frame.base;
-        let seat = self.seat(stud.owner, base)?;
-        let exact_rays = self
-            .certificates
-            .get(setting)?
-            .iter()
-            .find(|certificate| {
-                let delta = sub(seat, certificate.seat);
-                certificate
-                    .slides
-                    .iter()
-                    .all(|slide| self.slides(stud.owner, slide, delta))
-                    && certificate
-                        .anchors
-                        .iter()
-                        .all(|anchor| self.holds(anchor, base))
-            })?
-            .exact_rays
-            .clone();
-        Some(exact_rays.into_iter().all(|ray| self.blocked(stud, ray)))
-    }
-
-    fn form(&self, instance: usize) -> Option<Form> {
-        self.model.placed[instance].as_ref().map(|placed| Form {
+    fn sight(&mut self, stud: &BelowStud, instance: usize) -> Option<usize> {
+        if !self.model.coordinates_bounded {
+            return None;
+        }
+        let placed = self.model.placed[instance].as_ref()?;
+        let offset = sub(placed.translation, stud.frame.base);
+        let pose = Pose {
+            stud: stud.rotation,
             part: placed.part,
             clear: !placed.inherited_opaque,
             rotation: placed.rotation,
-        })
-    }
-
-    fn anchor(&self, instance: usize, base: Vec3) -> Option<Anchor> {
-        let placed = self.model.placed[instance].as_ref()?;
-        Some(Anchor {
-            form: self.form(instance)?,
-            offset: sub(placed.translation, base),
-        })
-    }
-
-    fn holds(&self, anchor: &Anchor, base: Vec3) -> bool {
-        let target = [0, 1, 2].map(|axis| base[axis] + anchor.offset[axis]);
-        let lo = target.map(|v| broad_cell(v - SAME_POSE_BOUND_LDU));
-        let hi = target.map(|v| broad_cell(v + SAME_POSE_BOUND_LDU));
-        let matches = |j: &usize| {
-            self.form(*j) == Some(anchor.form)
-                && self.model.placed[*j].as_ref().is_some_and(|placed| {
-                    (0..3).all(|axis| {
-                        (placed.translation[axis] - target[axis]).abs() <= SAME_POSE_BOUND_LDU
-                    })
-                })
+            offset: offset.map(|v| (v * OFFSET_KEY_PER_LDU).round() as i64),
         };
-        (lo[0]..=hi[0]).any(|x| {
-            (lo[1]..=hi[1]).any(|y| {
-                (lo[2]..=hi[2]).any(|z| {
-                    self.model
-                        .anchors
-                        .get(&[x, y, z])
-                        .is_some_and(|instances| instances.iter().any(matches))
-                })
-            })
-        })
-    }
-
-    fn seat(&self, instance: usize, base: Vec3) -> Option<Vec3> {
-        self.model.placed[instance]
-            .as_ref()
-            .map(|placed| placed.inverse.apply(base))
-    }
-
-    fn slides(&self, owner: usize, slide: &Slide, delta: Vec3) -> bool {
-        let Some(placed) = &self.model.placed[owner] else {
-            return false;
-        };
-        let [a, b, c] = self.model.solids[placed.part].tree_points[slide.triangle];
-        let normal = unit(cross(sub(b, a), sub(c, a)));
-        if dot(normal, delta).abs() > SAME_POSE_BOUND_LDU {
-            return false;
+        if let Some(&kept) = self.poses.get(&pose) {
+            return Some(kept);
         }
-        let inward = [sub(c, b), sub(a, c), sub(b, a)].map(|edge| unit(cross(normal, edge)));
-        (0..3).all(|k| {
-            slide.clearance.edges[k] + dot(inward[k], delta) >= 0.0
-                && slide.clearance.low[k] + delta[k] >= 0.0
-                && slide.clearance.high[k] - delta[k] >= 0.0
-        })
+        let mut covered = RaySet::default();
+        covered.fill(self.rays.fans(), 0);
+        self.poses.insert(pose, self.sights.len());
+        self.sights.push(Sight {
+            covered,
+            grazed: Vec::new(),
+        });
+        Some(self.sights.len() - 1)
     }
 
-    fn fan(&self, frame: &StudFrame, fan: usize) -> (Vec3, Vec3) {
-        let radial = self.radials[fan / BELOW_HEIGHT_STEPS];
-        let fraction = ((fan % BELOW_HEIGHT_STEPS) as f64 + 0.5) / BELOW_HEIGHT_STEPS as f64;
-        let origin = frame.at(
-            self.shape.height * fraction,
-            radial,
-            self.shape.radius * BELOW_START_OUTSIDE,
-        );
-        (origin, radial)
-    }
-
-    fn fan_at(&self, frame: &StudFrame, fan: usize) -> Fan {
-        let (origin, radial) = self.fan(frame, fan);
-        Fan {
-            origin,
-            radial,
-            up: frame.up,
+    fn escapes_again(&mut self, stud: &BelowStud) -> bool {
+        let tried = self.escapes.iter().rev().copied();
+        for ray in tried.filter(|&ray| self.open.contains(ray)) {
+            let segment = self.rays.segment(&stud.frame, ray);
+            if self.model.search(&segment).is_none() {
+                self.escaped(ray);
+                return true;
+            }
         }
+        false
     }
 
-    fn ray(&self, frame: &StudFrame, index: usize) -> (Vec3, Vec3) {
-        let (origin, radial) = self.fan(frame, index / BELOW_ELEVATION_STEPS);
-        let (rise, run) = self.slopes[index % BELOW_ELEVATION_STEPS];
-        let direction = [0, 1, 2].map(|axis| radial[axis] * run + frame.up[axis] * rise);
-        (origin, direction)
-    }
-
-    fn blocked(&mut self, stud: &BelowStud, index: usize) -> bool {
-        let (origin, direction) = self.ray(&stud.frame, index);
-        let segment = Segment::new(origin, direction, BELOW_REACH_LDU);
-        if self.blockers.len() <= index {
-            self.blockers.resize(index + 1, None);
-        }
-        let blocker = self.blockers[index]
-            .and_then(|previous| self.model.blocked_by(previous, &segment))
-            .or_else(|| self.model.search(&segment));
-        self.blockers[index] = blocker;
-        if blocker.is_none() {
-            self.escaped(index);
-        }
-        blocker.is_some()
-    }
-
-    fn escaped(&mut self, index: usize) {
-        self.escapes.retain(|&ray| ray != index);
-        self.escapes.push(index);
-        if self.escapes.len() > ESCAPES_KEPT {
+    fn escaped(&mut self, ray: RayAt) {
+        self.escapes.retain(|&kept| kept != ray);
+        if self.escapes.len() == ESCAPES_KEPT {
             self.escapes.remove(0);
         }
+        self.escapes.push(ray);
     }
 
-    fn certify(&mut self, stud: &BelowStud, rays: usize) -> Option<Certificate> {
-        let mut proof = Proof {
-            owner: stud.owner,
-            slides: Vec::new(),
-            others: Vec::new(),
-            exact_rays: Vec::new(),
-        };
-        let mut previous_fan: Vec<(usize, usize)> = Vec::new();
-        let mut fan_used: Vec<(usize, usize)> = Vec::new();
-        let mut previous_radial: Vec<(usize, usize)> = Vec::new();
-        let mut radial_used: Vec<(usize, usize)> = Vec::new();
-        let mut offers: Vec<(usize, usize)> = Vec::new();
-        for radial in 0..rays / RAYS_PER_RADIAL {
-            let first_fan = radial * BELOW_HEIGHT_STEPS;
-            radial_used.clear();
-            let unspanned = self.certify_across_heights(
-                stud,
-                first_fan,
-                &previous_radial,
-                &mut proof,
-                &mut radial_used,
-            );
-            for fan_index in first_fan..first_fan + BELOW_HEIGHT_STEPS {
-                let fan = self.fan_at(&stud.frame, fan_index);
-                let mut pending = unspanned;
-                fan_used.clear();
-                offers.clear();
-                offers.extend_from_slice(&previous_fan);
-                for witness in &previous_radial {
-                    if !offers.contains(witness) {
-                        offers.push(*witness);
-                    }
-                }
-                for &witness in &offers {
-                    if pending == 0 {
-                        break;
-                    }
-                    self.take(&fan, witness, &mut proof, &mut pending, &mut fan_used);
-                }
-                while pending != 0 {
-                    let step = pending.trailing_zeros() as usize;
-                    pending &= !(1 << step);
-                    let index = fan_index * BELOW_ELEVATION_STEPS + step;
-                    let (ray_origin, direction) = self.ray(&stud.frame, index);
-                    match self.exact_walk(ray_origin, direction, stud) {
-                        Verdict::Certified {
-                            instance,
-                            triangle,
-                            clearance,
-                        } => {
-                            proof.record(instance, triangle, &clearance);
-                            self.take(
-                                &fan,
-                                (instance, triangle),
-                                &mut proof,
-                                &mut pending,
-                                &mut fan_used,
-                            );
-                        }
-                        Verdict::ExactBlocked => proof.exact_rays.push(index),
-                        Verdict::ExactOpen => {
-                            self.escaped(index);
-                            return None;
-                        }
-                    }
-                }
-                for witness in &fan_used {
-                    if !radial_used.contains(witness) {
-                        radial_used.push(*witness);
-                    }
-                }
-                std::mem::swap(&mut previous_fan, &mut fan_used);
-            }
-            std::mem::swap(&mut previous_radial, &mut radial_used);
-        }
-        let base = stud.frame.base;
-        let anchors = proof
-            .others
-            .into_iter()
-            .map(|instance| self.anchor(instance, base))
-            .collect::<Option<Vec<Anchor>>>()?;
-        Some(Certificate {
-            seat: self.seat(stud.owner, base)?,
-            slides: proof.slides,
-            anchors,
-            exact_rays: proof.exact_rays,
-        })
-    }
-
-    fn certify_across_heights(
-        &self,
-        stud: &BelowStud,
-        first_fan: usize,
-        witnesses: &[(usize, usize)],
-        proof: &mut Proof,
-        spanned_by: &mut Vec<(usize, usize)>,
-    ) -> u64 {
-        let lowest = self.fan_at(&stud.frame, first_fan);
-        let highest = self.fan_at(&stud.frame, first_fan + BELOW_HEIGHT_STEPS - 1);
-        let mut pending = ALL_STEPS;
-        for &(instance, triangle) in witnesses {
-            if pending == 0 {
-                break;
-            }
-            let Some((low, low_clearance)) = self.cover(&lowest, instance, triangle, pending)
-            else {
+    fn graze(&mut self, stud: &BelowStud, beside: &[Beside; 2]) {
+        for near in beside {
+            let Some(sight) = near.sight else {
                 continue;
             };
-            let Some((both, high_clearance)) = self.cover(&highest, instance, triangle, low) else {
-                continue;
-            };
-            pending &= !both;
-            proof.record(instance, triangle, &low_clearance.tightest(&high_clearance));
-            spanned_by.push((instance, triangle));
-        }
-        pending
-    }
-
-    fn take(
-        &self,
-        fan: &Fan,
-        witness: (usize, usize),
-        proof: &mut Proof,
-        pending: &mut u64,
-        used: &mut Vec<(usize, usize)>,
-    ) {
-        let (instance, triangle) = witness;
-        let Some((covered, clearance)) = self.cover(fan, instance, triangle, *pending) else {
-            return;
-        };
-        *pending &= !covered;
-        proof.record(instance, triangle, &clearance);
-        if !used.contains(&witness) {
-            used.push(witness);
-        }
-    }
-
-    fn cover(
-        &self,
-        fan: &Fan,
-        instance: usize,
-        triangle: usize,
-        pending: u64,
-    ) -> Option<(u64, Clearance)> {
-        let (covered, clearance) = self
-            .prepare(fan, instance, triangle)?
-            .cover(&self.slopes, pending);
-        (covered != 0).then_some((covered, clearance))
-    }
-
-    fn prepare(&self, fan: &Fan, instance: usize, triangle: usize) -> Option<Prepared> {
-        let Fan { origin, radial, up } = *fan;
-        let model = self.model;
-        let placed = model.placed[instance].as_ref()?;
-        let solid = &model.solids[placed.part];
-        if !solid.certifiable[triangle] || !model.counts(placed)(triangle) {
-            return None;
-        }
-        let m = &placed.inverse.m;
-        let linear = |v: Vec3| {
-            [0, 1, 2].map(|row| m[row * 4] * v[0] + m[row * 4 + 1] * v[1] + m[row * 4 + 2] * v[2])
-        };
-        let points = &solid.tree_points[triangle];
-        let local = placed.inverse.apply(origin);
-        let edge1 = sub(points[1], points[0]);
-        let edge2 = sub(points[2], points[0]);
-        let offset = sub(local, points[0]);
-        let turn = cross(offset, edge1);
-        let (radial, up) = (linear(radial), linear(up));
-        let pair = |v: Vec3| [dot(radial, v), dot(up, v)];
-        let lengths = [dot(radial, radial), dot(radial, up), dot(up, up)];
-        Some(Prepared {
-            face: Face::of(points),
-            rigid: (lengths[0] - 1.0).abs() <= UNIT_SCALE_BOUND
-                && lengths[1].abs() <= UNIT_SCALE_BOUND
-                && (lengths[2] - 1.0).abs() <= UNIT_SCALE_BOUND,
-            origin: local,
-            radial,
-            up,
-            lengths,
-            normal: pair(cross(edge1, edge2)),
-            across: pair(cross(edge2, offset)),
-            turn: pair(turn),
-            depth: dot(edge2, turn),
-        })
-    }
-
-    fn exact_walk(&mut self, origin: Vec3, direction: Vec3, stud: &BelowStud) -> Verdict {
-        let model = self.model;
-        let segment = Segment::new(origin, direction, BELOW_REACH_LDU);
-        let mut blocked = false;
-        for preferred in [stud.owner, stud.coverer] {
-            if !model.reaches(preferred, &segment) {
-                continue;
-            }
-            if let Some((triangle, clearance)) =
-                model.exact_witness(preferred, &segment, &mut blocked)
-            {
-                return Verdict::Certified {
-                    instance: preferred,
-                    triangle,
-                    clearance,
+            for &(ray, hit) in &self.sights[sight].grazed {
+                let blocker = Blocker {
+                    instance: near.instance,
+                    hit,
                 };
+                if self.open.contains(ray)
+                    && self
+                        .model
+                        .confirms(blocker, &self.rays.segment(&stud.frame, ray))
+                {
+                    self.open.remove(ray);
+                }
             }
         }
-        let mut witness = None;
-        model.index.any_along(&segment.ray, |instance| {
-            if instance == stud.owner
-                || instance == stud.coverer
-                || !model.reaches(instance, &segment)
-            {
-                return false;
-            }
-            witness = model
-                .exact_witness(instance, &segment, &mut blocked)
-                .map(|(triangle, clearance)| (instance, triangle, clearance));
-            witness.is_some()
+    }
+
+    fn blocker(&self, beside: &[Beside; 2], segment: &Segment) -> Option<Blocker> {
+        let model = self.model;
+        self.last
+            .filter(|&last| model.confirms(last, segment))
+            .or_else(|| {
+                beside
+                    .iter()
+                    .find_map(|near| model.first_blocker(near.instance, segment))
+            })
+            .or_else(|| model.search(segment))
+    }
+
+    fn stops(&mut self, stud: &BelowStud, beside: &[Beside; 2], ray: RayAt) -> bool {
+        let segment = self.rays.segment(&stud.frame, ray);
+        self.last = self.blocker(beside, &segment);
+        let Some(blocker) = self.last else {
+            return false;
+        };
+        self.open.remove(ray);
+        let mut sight = beside
+            .iter()
+            .find(|near| near.instance == blocker.instance)
+            .and_then(|near| near.sight)
+            .map(|sight| &mut self.sights[sight]);
+        let rays = &self.rays;
+        let witness = Witness::of(self.model, &stud.frame, &blocker).filter(|witness| {
+            witness
+                .slice(rays, ray.radial)
+                .is_some_and(|slice| slice.covered(rays)[ray.level] & ray.bit() != 0)
         });
-        match witness {
-            Some((instance, triangle, clearance)) => Verdict::Certified {
-                instance,
-                triangle,
-                clearance,
-            },
-            None if blocked => Verdict::ExactBlocked,
-            None => Verdict::ExactOpen,
+        let Some(witness) = witness else {
+            if let Some(sight) = sight.filter(|sight| sight.grazed.len() < rays.fans()) {
+                sight.grazed.push((ray, blocker.hit));
+            }
+            return true;
+        };
+        for radial in 0..rays.radials.len() {
+            let Some(slice) = witness.slice(rays, radial) else {
+                continue;
+            };
+            let fans = radial * BELOW_HEIGHT_STEPS..;
+            for (fan, covered) in fans.zip(slice.covered(rays)) {
+                self.open.fans[fan] &= !covered;
+                if let Some(sight) = &mut sight {
+                    sight.covered.fans[fan] |= covered;
+                }
+            }
         }
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::ray::Ray;
     use super::super::{CoverInstance, Coverers, Opacity, PartSolid};
     use super::*;
     use crate::mesh;
@@ -900,7 +608,13 @@ mod tests {
     const WITNESS_REACH_LDU: f64 = 30.0;
     const FAR_LDU: f64 = 1e5;
     const NEAR_BOUND_LDU: f64 = 1e-2;
-    const AFFINE_SLACK_LDU: f64 = 1e-9;
+    const LEAST_SHARE_CLAIMED: f64 = 0.98;
+    const LIMIT_SCENES: usize = 50_000;
+    const LIMITS: usize = 5;
+    const HALVINGS: usize = 24;
+    const MANY_SEATS: usize = SIGHTS_KEPT / 2 + 40;
+    const SEATS_APART_LDU: f64 = 400.0;
+    const SEAT_SHIFT_LDU: f64 = 0.004;
 
     struct Scene {
         state: u64,
@@ -1091,13 +805,114 @@ mod tests {
         }
     }
 
-    fn rooms(clearance: &Clearance) -> impl Iterator<Item = f64> + '_ {
-        clearance
-            .edges
+    fn rays_along(radial: usize) -> impl Iterator<Item = RayAt> {
+        (0..BELOW_HEIGHT_STEPS).flat_map(move |level| {
+            (0..BELOW_ELEVATION_STEPS).map(move |step| RayAt {
+                radial,
+                level,
+                step,
+            })
+        })
+    }
+
+    fn every_ray(rays: &Rays) -> impl Iterator<Item = RayAt> {
+        (0..rays.radials.len()).flat_map(rays_along)
+    }
+
+    fn stud_at(world: &Affine, owner: usize, coverer: usize) -> BelowStud {
+        BelowStud {
+            frame: StudFrame::of(world),
+            rotation: super::super::rotation_bits(world),
+            owner,
+            coverer,
+        }
+    }
+
+    fn boxes_of(instances: &[CoverInstance], solids: &[PartSolid]) -> Vec<[Vec3; 2]> {
+        instances
             .iter()
-            .chain(&clearance.low)
-            .chain(&clearance.high)
-            .copied()
+            .map(|instance| super::super::world_box(instance, &solids[instance.part]))
+            .collect()
+    }
+
+    fn with_face<T>(
+        matrix: &Affine,
+        points: [Vec3; 3],
+        ask: impl FnOnce(&ModelSolids, &PartSolid) -> T,
+    ) -> T {
+        let mut t = Vec::new();
+        triangle(&mut t, points);
+        let solids = [PartSolid::from_mesh(&mesh::build(&t, &[]))];
+        let instances = [CoverInstance {
+            matrix,
+            color: OPAQUE,
+            part: 0,
+            studs: &[],
+        }];
+        let boxes = boxes_of(&instances, &solids);
+        let model = ModelSolids::new(&instances, &boxes, &solids, &Opacity::new([CLEAR]));
+        ask(&model, &solids[0])
+    }
+
+    fn claims(witness: &Witness, rays: &Rays, radial: usize) -> [u64; BELOW_HEIGHT_STEPS] {
+        witness
+            .slice(rays, radial)
+            .map_or([0; BELOW_HEIGHT_STEPS], |slice| slice.covered(rays))
+    }
+
+    fn face_witness(model: &ModelSolids, stud: &BelowStud, rays: &Rays) -> Option<Witness> {
+        every_ray(rays)
+            .filter_map(|ray| model.first_blocker(0, &rays.segment(&stud.frame, ray)))
+            .find_map(|hit| Witness::of(model, &stud.frame, &hit))
+    }
+
+    fn rays_of(stud: &BelowStud) -> Rays {
+        let mut rays = Rays::new(STUD);
+        rays.turn_to(stud);
+        rays
+    }
+
+    fn every_ray_is_blocked(model: &ModelSolids, stud: &BelowStud) -> bool {
+        let rays = rays_of(stud);
+        let mut open =
+            every_ray(&rays).filter(|&ray| model.search(&rays.segment(&stud.frame, ray)).is_none());
+        open.next().is_none()
+    }
+
+    fn least_room(points: &[Vec3; 3], ray: &Ray) -> f64 {
+        let edges = [
+            sub(points[2], points[1]),
+            sub(points[0], points[2]),
+            sub(points[1], points[0]),
+        ];
+        let normal = cross(edges[2], sub(points[2], points[0]));
+        let double_area = dot(normal, normal).sqrt();
+        let determinant = -dot(normal, ray.direction);
+        let offset = sub(ray.origin, points[0]);
+        let distance = dot(normal, offset) / determinant;
+        let hit = [0, 1, 2].map(|axis| ray.origin[axis] + ray.direction[axis] * distance);
+        let required = FLOAT_ERROR_BOUND_LDU * double_area / determinant.abs();
+        let inside = [1, 2, 0].into_iter().zip(edges).map(|(corner, edge)| {
+            dot(cross(edge, sub(hit, points[corner])), normal)
+                / (double_area * dot(edge, edge).sqrt())
+        });
+        let boxed = (0..3)
+            .filter(|&axis| flat_axis(points) != Some(axis))
+            .flat_map(|axis| {
+                let along = points.map(|point| point[axis]);
+                [
+                    hit[axis] - along.into_iter().fold(f64::INFINITY, f64::min),
+                    along.into_iter().fold(f64::NEG_INFINITY, f64::max) - hit[axis],
+                ]
+            });
+        if determinant.abs() < 2.0 * HIT_EPSILON {
+            return f64::NEG_INFINITY;
+        }
+        inside
+            .chain(boxed)
+            .chain([distance - HIT_EPSILON, ray.reach - distance])
+            .fold(f64::INFINITY, f64::min)
+            - required
     }
 
     fn studs_of(half: [f64; 2]) -> Vec<Affine> {
@@ -1115,258 +930,426 @@ mod tests {
     }
 
     #[test]
-    fn a_witness_certified_at_both_end_heights_blocks_every_height_between() {
-        let opacity = Opacity::new([CLEAR]);
+    fn a_face_claims_nearly_every_ray_it_blocks_and_none_it_might_miss() {
         let mut scene = Scene { state: 2026 };
-        let (mut spans, mut near_bound, mut middle_refusals) = (0, 0, 0);
-        for _ in 0..WITNESS_SCENES {
-            let mut t = Vec::new();
-            let points = [0, 1, 2].map(|_| around(&mut scene, WITNESS_REACH_LDU));
-            triangle(&mut t, points);
-            let solids = [PartSolid::from_mesh(&mesh::build(&t, &[]))];
+        let (mut claimed, mut blocked, mut near_bound, mut in_the_plane) = (0, 0, 0, 0);
+        for index in 0..WITNESS_SCENES {
             let far = around(&mut scene, FAR_LDU);
-            let stud = turned(&mut scene, [1.0; 3], far);
-            let frame = StudFrame::of(&stud);
-            let scale = match scene.next(3) {
+            let stud_matrix = turned(&mut scene, [1.0; 3], far);
+            let stud = stud_at(&stud_matrix, 0, 0);
+            let rays = rays_of(&stud);
+            let scale = match scene.next(4) {
                 0 => [1.0; 3],
                 1 => [-1.0, 1.0, 1.0],
-                _ => [STRETCH_X, 1.0, STRETCH_Z],
+                2 => [STRETCH_X, 1.0, STRETCH_Z],
+                _ => [0.1, 0.1, 0.1],
             };
             let offset = around(&mut scene, WITNESS_REACH_LDU);
-            let at = [0, 1, 2].map(|axis| frame.base[axis] + offset[axis]);
-            let witness = turned(&mut scene, scale, at);
-            let instances = [CoverInstance {
-                matrix: &witness,
-                color: OPAQUE,
-                part: 0,
-                studs: &[],
-            }];
-            let boxes = [super::super::world_box(&instances[0], &solids[0])];
-            let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
-            let mut certifier = BelowCertifier::new(&model, STUD);
-            certifier.radials = frame.radials();
-            let below = BelowStud {
-                frame,
-                rotation: super::super::rotation_bits(&stud),
-                owner: 0,
-                coverer: 0,
-            };
-            for radial in 0..certifier.radials.len() {
-                let first = radial * BELOW_HEIGHT_STEPS;
-                let last = first + BELOW_HEIGHT_STEPS - 1;
-                let fan = |index: usize| certifier.fan_at(&frame, index);
-                for triangle in 0..solids[0].tree_points.len() {
-                    let mut proof = Proof {
-                        owner: 0,
-                        slides: Vec::new(),
-                        others: Vec::new(),
-                        exact_rays: Vec::new(),
-                    };
-                    let unspanned = certifier.certify_across_heights(
-                        &below,
-                        first,
-                        &[(0, triangle)],
-                        &mut proof,
-                        &mut Vec::new(),
-                    );
-                    let both = ALL_STEPS & !unspanned;
-                    for step in (0..BELOW_ELEVATION_STEPS).filter(|step| both & (1 << step) != 0) {
-                        spans += 1;
-                        let [lowest, highest] = [first, last].map(|index| {
-                            certifier
-                                .cover(&fan(index), 0, triangle, 1 << step)
-                                .expect("both end heights certify this step")
-                                .1
-                        });
-                        let least = lowest.tightest(&highest);
-                        let smallest = rooms(&least).fold(f64::INFINITY, f64::min);
-                        near_bound += usize::from(smallest < NEAR_BOUND_LDU);
-                        for index in first + 1..last {
-                            let (origin, direction) =
-                                certifier.ray(&frame, index * BELOW_ELEVATION_STEPS + step);
-                            assert!(
-                                model
-                                    .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-                                    .is_some(),
-                                "fan {index}, step {step}: certified at both end heights but not blocked"
-                            );
-                            match certifier.cover(&fan(index), 0, triangle, 1 << step) {
-                                Some((_, middle)) => assert!(
-                                    rooms(&middle)
-                                        .zip(rooms(&least))
-                                        .all(|(room, end)| room >= end - AFFINE_SLACK_LDU),
-                                    "fan {index}, step {step}: a clearance dips below both end heights"
-                                ),
-                                None => {
-                                    assert!(smallest < AFFINE_SLACK_LDU);
-                                    middle_refusals += 1;
-                                }
-                            }
-                        }
+            let at = [0, 1, 2].map(|axis| stud.frame.base[axis] + offset[axis]);
+            let matrix = turned(&mut scene, scale, at);
+            let size = WITNESS_REACH_LDU / scale[1];
+            let mut points = [0, 1, 2].map(|_| around(&mut scene, size));
+            if index % 4 == 0 {
+                let radial = scene.next(rays.radials.len() as u64) as usize;
+                let first = RayAt {
+                    radial,
+                    level: scene.next(BELOW_HEIGHT_STEPS as u64) as usize,
+                    step: 0,
+                };
+                let inverse = super::super::inverse(&matrix).expect("a turned face");
+                let gap = 10.0_f64.powi(-(scene.next(10) as i32));
+                let start = inverse.apply(rays.segment(&stud.frame, first).ray.origin);
+                for point in &mut points {
+                    point[1] = start[1] - gap / scale[1];
+                }
+                in_the_plane += 1;
+            }
+            with_face(&matrix, points, |model, solid| {
+                let blocks = |ray| {
+                    let segment = rays.segment(&stud.frame, ray);
+                    model.first_blocker(0, &segment).is_some()
+                };
+                blocked += every_ray(&rays).filter(|&ray| blocks(ray)).count();
+                let Some(witness) = face_witness(model, &stud, &rays) else {
+                    return;
+                };
+                let placed = model.placed[0].as_ref().expect("a placed face");
+                for radial in 0..rays.radials.len() {
+                    let claims = claims(&witness, &rays, radial);
+                    for ray in rays_along(radial).filter(|ray| claims[ray.level] & ray.bit() != 0) {
+                        assert!(blocks(ray), "scene {index}: a claimed ray isn't blocked");
+                        let segment = rays.segment(&stud.frame, ray);
+                        let local = placed.local(&segment).expect("a ray has length");
+                        let room = least_room(&solid.tree_points[0], &local);
+                        assert!(room >= 0.0, "scene {index}: {room} LDU past the bound");
+                        claimed += 1;
+                        near_bound += usize::from(room < NEAR_BOUND_LDU);
                     }
                 }
-            }
+            });
         }
         assert!(
-            spans > 1000 && near_bound > 10,
-            "{spans} steps certified at both end heights, {near_bound} within {NEAR_BOUND_LDU} LDU of the bound"
+            claimed as f64 >= LEAST_SHARE_CLAIMED * blocked as f64,
+            "{claimed} of {blocked} blocked rays claimed"
         );
-        assert_eq!(middle_refusals, 0);
+        assert!(
+            claimed > 10_000 && near_bound > 10 && in_the_plane > 50,
+            "{claimed} claimed, {near_bound} within {NEAR_BOUND_LDU} LDU of the bound, {in_the_plane} faces near a ray's start"
+        );
+    }
+
+    fn between(scene: &mut Scene, [mut low, mut high]: [f64; 2]) -> f64 {
+        for _ in 0..HALVINGS {
+            let middle = (low * high).sqrt();
+            if scene.next(2) == 0 {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        low
+    }
+
+    fn along(direction: Vec3) -> Vec3 {
+        direction.map(|v| v / dot(direction, direction).sqrt())
+    }
+
+    fn across(scene: &mut Scene, axis: Vec3) -> Vec3 {
+        let other = around(scene, 1.0);
+        along(sub(other, axis.map(|v| v * dot(other, axis))))
+    }
+
+    fn leaning(from: Vec3, to: Vec3, lean: f64) -> Vec3 {
+        [0, 1, 2].map(|k| from[k] * (1.0 - lean * lean).sqrt() + to[k] * lean)
+    }
+
+    fn face_around_its_origin(scene: &mut Scene, normal: Vec3, edge: Vec3, room: f64) -> [Vec3; 3] {
+        let inward = cross(normal, edge);
+        let size = between(scene, [3.0 * room, 100.0]);
+        [[size, -room], [-size, -room], [0.0, size]]
+            .map(|[u, v]| [0, 1, 2].map(|k| edge[k] * u + inward[k] * v))
     }
 
     #[test]
-    fn a_witness_certified_at_two_elevations_blocks_every_elevation_between() {
-        let opacity = Opacity::new([CLEAR]);
-        let mut scene = Scene { state: 2027 };
-        let (mut spans, mut near_bound, mut middle_refusals, mut stretched) = (0, 0, 0, 0);
-        for _ in 0..WITNESS_SCENES {
-            let mut t = Vec::new();
-            let points = [0, 1, 2].map(|_| around(&mut scene, WITNESS_REACH_LDU));
-            triangle(&mut t, points);
-            let solids = [PartSolid::from_mesh(&mesh::build(&t, &[]))];
-            let far = around(&mut scene, FAR_LDU);
-            let stud = turned(&mut scene, [1.0; 3], far);
-            let frame = StudFrame::of(&stud);
-            let scale = match scene.next(3) {
-                0 => [1.0; 3],
-                1 => [-1.0, 1.0, 1.0],
-                _ => [STRETCH_X, 1.0, STRETCH_Z],
+    fn a_face_at_the_limit_of_every_bound_claims_no_ray_it_might_miss() {
+        let mut scene = Scene { state: 27 };
+        let mut claimed = [0; LIMITS];
+        let mut kept_back = [0; LIMITS];
+        for index in 0..LIMIT_SCENES {
+            let stud_matrix = turned(&mut scene, [1.0; 3], [0.0; 3]);
+            let stud = stud_at(&stud_matrix, 0, 0);
+            let rays = rays_of(&stud);
+            let aimed = RayAt {
+                radial: scene.next(rays.radials.len() as u64) as usize,
+                level: scene.next(BELOW_HEIGHT_STEPS as u64) as usize,
+                step: scene.next(BELOW_ELEVATION_STEPS as u64) as usize,
             };
-            let offset = around(&mut scene, WITNESS_REACH_LDU);
-            let at = [0, 1, 2].map(|axis| frame.base[axis] + offset[axis]);
-            let witness = turned(&mut scene, scale, at);
-            let instances = [CoverInstance {
-                matrix: &witness,
-                color: OPAQUE,
-                part: 0,
-                studs: &[],
-            }];
-            let boxes = [super::super::world_box(&instances[0], &solids[0])];
-            let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
-            let mut certifier = BelowCertifier::new(&model, STUD);
-            certifier.radials = frame.radials();
-            for radial in 0..certifier.radials.len() {
-                let first = radial * BELOW_HEIGHT_STEPS;
-                for index in [first, first + BELOW_HEIGHT_STEPS - 1] {
-                    let Some(prepared) = certifier.prepare(&certifier.fan_at(&frame, index), 0, 0)
-                    else {
-                        continue;
-                    };
-                    let slopes = &certifier.slopes;
-                    let (claimed, recorded) = prepared.cover(slopes, ALL_STEPS);
-                    let least_recorded = rooms(&recorded).fold(f64::INFINITY, f64::min);
-                    for step in (0..BELOW_ELEVATION_STEPS).filter(|s| claimed & (1 << s) != 0) {
-                        let (origin, direction) =
-                            certifier.ray(&frame, index * BELOW_ELEVATION_STEPS + step);
-                        assert!(
-                            model
-                                .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-                                .is_some(),
-                            "fan {index}, step {step}: claimed by a cover but not blocked"
-                        );
-                        match prepared.certify(slopes[step]) {
-                            Some(own) => assert!(
-                                rooms(&own)
-                                    .zip(rooms(&recorded))
-                                    .all(|(room, kept)| room >= kept - AFFINE_SLACK_LDU),
-                                "fan {index}, step {step}: a cover records more room than the step has"
-                            ),
-                            None => assert!(least_recorded < AFFINE_SLACK_LDU),
-                        }
-                    }
-                    let alone: u64 = (0..BELOW_ELEVATION_STEPS)
-                        .filter(|&step| prepared.certify(slopes[step]).is_some())
-                        .fold(0, |bits, step| bits | 1 << step);
-                    if !prepared.rigid {
-                        assert_eq!(claimed, alone);
-                        stretched += alone.count_ones();
-                        continue;
-                    }
-                    if alone.count_ones() < 2 || !prepared.keeps_depth_between() {
-                        assert_eq!(claimed, alone);
-                        continue;
-                    }
-                    let (low, high) = (
-                        alone.trailing_zeros(),
-                        u64::BITS - 1 - alone.leading_zeros(),
-                    );
-                    let between = (u64::MAX << low) & (u64::MAX >> (u64::BITS - 1 - high));
-                    assert_eq!(claimed, between, "fan {index}: claims exactly the steps between the first and last that certify alone");
-                    spans += 1;
-                    near_bound += usize::from(least_recorded < NEAR_BOUND_LDU);
-                    middle_refusals += (between & !alone).count_ones();
+            let segment = rays.segment(&stud.frame, aimed);
+            let limit = index % LIMITS;
+            let distance = match limit {
+                1 => between(&mut scene, [0.75, 1.0]) * BELOW_REACH_LDU,
+                2 => between(&mut scene, [1e-7, 1.0]),
+                3 => BELOW_REACH_LDU - between(&mut scene, [1e-8, 1e-1]),
+                _ => between(&mut scene, [1.0, BELOW_REACH_LDU]),
+            };
+            let at = [0, 1, 2].map(|k| segment.ray.origin[k] + segment.ray.direction[k] * distance);
+            let matrix = turned(&mut scene, [1.0; 3], at);
+            let inverse = super::super::inverse(&matrix).expect("a turned face");
+            let start = inverse.apply(segment.ray.origin);
+            let aim = along(start.map(|v| -v));
+            let points = match limit {
+                0 => {
+                    let normal = along(around(&mut scene, 1.0));
+                    let edge = across(&mut scene, normal);
+                    let room = between(&mut scene, [1e-8, 1e-1]);
+                    face_around_its_origin(&mut scene, normal, edge, room)
                 }
-            }
+                1 => {
+                    let aside = across(&mut scene, aim);
+                    let steep = between(&mut scene, [1e-4, 1e-3]);
+                    let normal = leaning(aside, aim, steep);
+                    let edge = across(&mut scene, normal);
+                    let room = between(&mut scene, [3e-3, 3e-2]);
+                    face_around_its_origin(&mut scene, normal, edge, room)
+                }
+                2 => {
+                    let normal = along(around(&mut scene, 1.0));
+                    let edge = across(&mut scene, normal);
+                    let inward = cross(normal, edge);
+                    let room = between(&mut scene, [1.0, 2.0]) * HIT_ERROR_BOUND_LDU;
+                    [[10.0, -room], [-10.0, -room], [0.0, room]]
+                        .map(|[u, v]| [0, 1, 2].map(|k| edge[k] * u + inward[k] * v))
+                }
+                3 => {
+                    let aside = across(&mut scene, aim);
+                    let turn = between(&mut scene, [1e-3, 1.0]);
+                    let normal = leaning(aside, aim, turn);
+                    let edge = across(&mut scene, normal);
+                    face_around_its_origin(&mut scene, normal, edge, 1.0)
+                }
+                _ => {
+                    let upright = scene.next(3) as usize;
+                    let axis = [0, 1, 2].map(|k| f64::from(u8::from(k == upright)));
+                    let lean = between(&mut scene, [1e-6, 1e-1]);
+                    let normal = leaning(axis, across(&mut scene, axis), lean);
+                    let level = along(cross(axis, normal));
+                    let room = between(&mut scene, [1e-3, 10.0]);
+                    face_around_its_origin(&mut scene, normal, level, room)
+                }
+            };
+            with_face(&matrix, points, |model, solid| {
+                let Some(hit) = model.first_blocker(0, &segment) else {
+                    return;
+                };
+                let is_claimed = Witness::of(model, &stud.frame, &hit).is_some_and(|witness| {
+                    claims(&witness, &rays, aimed.radial)[aimed.level] & aimed.bit() != 0
+                });
+                let placed = model.placed[0].as_ref().expect("a placed face");
+                let local = placed.local(&segment).expect("a ray has length");
+                let room = least_room(&solid.tree_points[0], &local);
+                assert!(
+                    !is_claimed || room >= 0.0,
+                    "scene {index}: {room} LDU past the bound"
+                );
+                claimed[limit] += usize::from(is_claimed);
+                kept_back[limit] += usize::from(room < 0.0);
+            });
         }
         assert!(
-            spans > 1000 && near_bound > 10 && stretched > 100,
-            "{spans} spans, {near_bound} within {NEAR_BOUND_LDU} LDU of the bound, {stretched} stretched steps"
+            claimed.iter().chain(&kept_back).all(|&count| count > 100),
+            "{claimed:?} claimed, {kept_back:?} past a bound"
         );
-        assert_eq!(middle_refusals, 0);
     }
 
     #[test]
-    fn a_span_never_claims_an_elevation_too_close_to_the_face_to_certify() {
-        let (low, middle, high) = (0, BELOW_ELEVATION_STEPS / 2, BELOW_ELEVATION_STEPS - 1);
-        let opacity = Opacity::new([CLEAR]);
-        let tilt = |y: f64| {
-            let (rise, run) =
-                sincos((-BELOW_ELEVATION_STEP_DEGREES * (middle + 1) as f64).to_radians());
-            let turn = sincos(-(brick_math::trig::atan2(rise, run) + std::f64::consts::FRAC_PI_2));
-            Affine {
-                m: [
-                    turn.1, -turn.0, 0.0, 0.0, turn.0, turn.1, 0.0, y, 0.0, 0.0, 1.0, 0.0,
+    fn a_part_stretched_or_squashed_beyond_measure_claims_no_ray_it_lets_through() {
+        let slanted = std::f64::consts::FRAC_1_SQRT_2;
+        let (squash, shrink) = (1e-6, 1e-4);
+        let cases = [
+            (
+                [4e4, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                [
+                    [-10.0, -50.0, -900.0],
+                    [10.0, -50.0, -900.0],
+                    [0.0, -50.0, 900.0],
                 ],
-            }
+            ),
+            (
+                [
+                    slanted,
+                    -slanted * squash,
+                    0.0,
+                    20.0,
+                    slanted,
+                    slanted * squash,
+                    0.0,
+                    -20.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                ],
+                [
+                    [-12.488_253_284_655_7, 0.0, -28.900_042_373_236_232],
+                    [-12.488_253_284_655_7, 0.0, 31.099_957_626_763_768],
+                    [27.511_746_715_344_3, 0.0, 1.099_957_626_763_767_8],
+                ],
+            ),
+            (
+                [
+                    shrink,
+                    0.0,
+                    0.0,
+                    21.000_000_000_141_423,
+                    0.0,
+                    shrink,
+                    0.0,
+                    -11.999_999_999_858_577,
+                    0.0,
+                    0.0,
+                    shrink,
+                    -5.0,
+                ],
+                [
+                    [-3_768.150_390_625, -3_671.849_609_375, 1_525.662_597_656_25],
+                    [-3_768.150_390_625, -3_671.849_609_375, 98_474.335_937_5],
+                    [24_533.085_937_5, -31_939.144_531_25, 50_000.0],
+                ],
+            ),
+        ];
+        let stud = stud_at(&Affine::IDENTITY, 0, 0);
+        let rays = rays_of(&stud);
+        for (m, points) in cases {
+            with_face(&Affine { m }, points, |model, _| {
+                let witness = face_witness(model, &stud, &rays).expect("a ray meets the face");
+                for radial in 0..rays.radials.len() {
+                    let claims = claims(&witness, &rays, radial);
+                    for ray in rays_along(radial).filter(|ray| claims[ray.level] & ray.bit() != 0) {
+                        let segment = rays.segment(&stud.frame, ray);
+                        assert!(model.first_blocker(0, &segment).is_some(), "{m:?}");
+                    }
+                }
+            });
+        }
+    }
+
+    struct Seat {
+        owner: Affine,
+        coverer: Affine,
+        color: u32,
+    }
+
+    fn verdicts_and_sights(seats: &[Seat], solids: &[PartSolid; 2]) -> Vec<(bool, bool, usize)> {
+        let studs = [vec![placed(0.0, 0.0, 0.0, false)], Vec::new()];
+        let instances: Vec<CoverInstance> = seats
+            .iter()
+            .flat_map(|seat| {
+                [(0, OPAQUE, &seat.owner), (1, seat.color, &seat.coverer)].map(
+                    |(part, color, matrix)| CoverInstance {
+                        matrix,
+                        color,
+                        part,
+                        studs: &studs[part],
+                    },
+                )
+            })
+            .collect();
+        let boxes = boxes_of(&instances, solids);
+        let model = ModelSolids::new(&instances, &boxes, solids, &Opacity::new([CLEAR]));
+        let mut below = BelowCertifier::new(&model, STUD);
+        (0..seats.len())
+            .map(|seat| {
+                let world = seats[seat].owner.then(&studs[0][0]);
+                let stud = stud_at(&world, 2 * seat, 2 * seat + 1);
+                (
+                    below.closed(&stud),
+                    every_ray_is_blocked(&model, &stud),
+                    below.sights.len(),
+                )
+            })
+            .collect()
+    }
+
+    fn seat(row: usize, color: u32, shift: f64) -> Seat {
+        let z = row as f64 * SEATS_APART_LDU;
+        Seat {
+            owner: placed(0.0, 0.0, z, false),
+            coverer: placed(shift, 24.0, z, false),
+            color,
+        }
+    }
+
+    #[test]
+    fn a_part_in_the_same_place_but_clear_or_turned_over_is_looked_at_again() {
+        let solids = [
+            shell([20.0, 20.0], 8.0, false, true),
+            shell([20.0, 20.0], 24.0, false, false),
+        ];
+        let turned_over = |row| Seat {
+            coverer: Affine {
+                m: [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -1.0,
+                    0.0,
+                    24.0,
+                    0.0,
+                    0.0,
+                    -1.0,
+                    row as f64 * SEATS_APART_LDU,
+                ],
+            },
+            ..seat(row, OPAQUE, 0.0)
         };
-        let face_height = -10.0;
-        let gap = FLOAT_ERROR_BOUND_LDU + 0.85 * HIT_EPSILON;
-        let fan_origin = |stud: &Affine| {
-            let frame = StudFrame::of(stud);
-            let placeholder = [PartSolid::from_mesh(&mesh::build(&[], &[]))];
-            let none: [CoverInstance; 0] = [];
-            let empty = ModelSolids::new(&none, &[], &placeholder, &opacity);
-            let mut probe = BelowCertifier::new(&empty, STUD);
-            probe.radials = frame.radials();
-            probe.fan_at(&frame, 0).origin
-        };
-        let unlifted = fan_origin(&tilt(0.0));
-        let stud = tilt(face_height + gap - unlifted[1]);
-        let origin = fan_origin(&stud);
-        let [x, z] = [origin[0].round(), origin[2].round()];
-        let mut t = Vec::new();
-        triangle(
-            &mut t,
+        let seats = [
+            seat(0, OPAQUE, 0.0),
+            seat(1, CLEAR, 0.0),
+            turned_over(2),
+            seat(3, OPAQUE, 0.0),
+        ];
+        let seen = verdicts_and_sights(&seats, &solids);
+        assert_eq!(
+            seen,
             [
-                [x - WITNESS_REACH_LDU, face_height, z - WITNESS_REACH_LDU],
-                [x + WITNESS_REACH_LDU, face_height, z - WITNESS_REACH_LDU],
-                [x, face_height, z + WITNESS_REACH_LDU],
-            ],
+                (true, true, 2),
+                (false, false, 3),
+                (false, false, 4),
+                (true, true, 4)
+            ]
         );
-        let solids = [PartSolid::from_mesh(&mesh::build(&t, &[]))];
-        let identity = Affine::IDENTITY;
-        let instances = [CoverInstance {
-            matrix: &identity,
-            color: OPAQUE,
-            part: 0,
-            studs: &[],
-        }];
-        let boxes = [super::super::world_box(&instances[0], &solids[0])];
-        let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
-        let frame = StudFrame::of(&stud);
-        let mut certifier = BelowCertifier::new(&model, STUD);
-        certifier.radials = frame.radials();
-        let prepared = certifier
-            .prepare(&certifier.fan_at(&frame, 0), 0, 0)
-            .expect("an opaque certifiable face");
-        let slopes = &certifier.slopes;
-        assert!(prepared.rigid);
-        assert!(prepared.rigid_certify(slopes[low]).is_some());
-        assert!(prepared.rigid_certify(slopes[high]).is_some());
-        assert!(prepared.rigid_certify(slopes[middle]).is_none());
-        assert!(!prepared.keeps_depth_between());
-        let (covered, _) = prepared.cover(slopes, ALL_STEPS);
-        assert_eq!(covered & (1 << middle), 0);
+    }
+
+    #[test]
+    fn a_ray_along_an_edge_is_cast_again_for_every_stud() {
+        let solids = [
+            shell([20.0, 20.0], 8.0, false, true),
+            shell([20.0, 20.0], 24.0, false, false),
+        ];
+        let closed = |shift: f64| verdicts_and_sights(&[seat(0, OPAQUE, shift)], &solids)[0].1;
+        let (mut hidden, mut seen) = (0.0, 2.0 * STUD.radius + 20.0);
+        assert!(closed(hidden) && !closed(seen));
+        while seen - hidden > 1e-3 / OFFSET_KEY_PER_LDU {
+            let middle = 0.5 * (hidden + seen);
+            if closed(middle) {
+                hidden = middle;
+            } else {
+                seen = middle;
+            }
+        }
+        let seats = [seat(0, OPAQUE, hidden), seat(1, OPAQUE, seen)];
+        assert_eq!(
+            verdicts_and_sights(&seats, &solids),
+            [(true, true, 2), (false, false, 2)]
+        );
+    }
+
+    #[test]
+    fn a_certifier_that_let_go_of_what_it_saw_still_agrees() {
+        let solids = [
+            shell([20.0, 40.0], 8.0, false, true),
+            shell([20.0, 20.0], 24.0, false, false),
+        ];
+        let studs = [studs_of([20.0, 40.0]), Vec::new()];
+        let matrices: Vec<[Affine; 2]> = (0..MANY_SEATS)
+            .map(|seat| {
+                let x = seat as f64 * SEATS_APART_LDU;
+                let shift = seat as f64 * SEAT_SHIFT_LDU;
+                [
+                    placed(x, 0.0, 0.0, false),
+                    placed(x + shift, 24.0, -20.0, false),
+                ]
+            })
+            .collect();
+        let instances: Vec<CoverInstance> = matrices
+            .iter()
+            .flat_map(|pair| {
+                [0, 1].map(|part| CoverInstance {
+                    matrix: &pair[part],
+                    color: OPAQUE,
+                    part,
+                    studs: &studs[part],
+                })
+            })
+            .collect();
+        let boxes = boxes_of(&instances, &solids);
+        let model = ModelSolids::new(&instances, &boxes, &solids, &Opacity::new([CLEAR]));
+        let mut below = BelowCertifier::new(&model, STUD);
+        let mut let_go = false;
+        for (seat, [owner, _]) in matrices.iter().enumerate() {
+            for stud_matrix in &studs[0][..2] {
+                let world = owner.then(stud_matrix);
+                let stud = stud_at(&world, 2 * seat, 2 * seat + 1);
+                let kept = below.sights.len();
+                let closed = below.closed(&stud);
+                let_go |= below.sights.len() < kept;
+                assert!(below.sights.len() <= SIGHTS_KEPT);
+                assert_eq!(closed, BelowCertifier::new(&model, STUD).closed(&stud));
+            }
+        }
+        assert!(let_go);
     }
 
     #[test]
@@ -1394,7 +1377,7 @@ mod tests {
         studs.push(Vec::new());
         let (mut closed, mut open, mut reused, mut unusual) = (0, 0, 0, 0);
         let mut under_squeezed_gable = 0;
-        let (mut with_slides, mut with_anchors) = (false, false);
+        let mut grazed = 0;
         for seed in 0..=SCENES {
             let far = if seed == SCENES {
                 BEYOND_BOUNDED_LDU
@@ -1471,14 +1454,10 @@ mod tests {
                 })
                 .collect();
             let opacity = Opacity::new([CLEAR]);
-            let boxes: Vec<[Vec3; 2]> = instances
-                .iter()
-                .map(|instance| super::super::world_box(instance, &solids[instance.part]))
-                .collect();
+            let boxes = boxes_of(&instances, &solids);
             let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
             let mut coverers = Coverers::new(&model, STUD);
             let mut below = BelowCertifier::new(&model, STUD);
-            let mut reference = BelowCertifier::new(&model, STUD);
             for (owner, instance) in instances.iter().enumerate() {
                 for stud_matrix in instance.studs {
                     let world = instance.matrix.then(stud_matrix);
@@ -1494,27 +1473,17 @@ mod tests {
                     };
                     unusual += usize::from(instances[coverer].matrix.m[0] != 1.0);
                     under_squeezed_gable += usize::from(coverer == squeezed_gable);
-                    reference.radials = frame.radials();
-                    let rays = reference.radials.len() * RAYS_PER_RADIAL;
-                    let every_ray = (0..rays).all(|index| {
-                        let (origin, direction) = reference.ray(&frame, index);
-                        model
-                            .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-                            .is_some()
-                    });
-                    below.radials = frame.radials();
-                    if let Some(verdict) = below
-                        .setting(&stud)
-                        .and_then(|setting| below.reuse(&setting, &stud))
-                    {
-                        assert_eq!(verdict, every_ray, "reused, scene {seed}, owner {owner}");
-                        reused += 1;
+                    let every_ray = every_ray_is_blocked(&model, &stud);
+                    if seed == SCENES {
+                        assert!(face_witness(&model, &stud, &rays_of(&stud)).is_none());
                     }
+                    let seen = below.sights.len();
                     assert_eq!(
                         below.closed(&stud),
                         every_ray,
                         "scene {seed}, owner {owner}"
                     );
+                    reused += usize::from(seed < SCENES && below.sights.len() < seen + 2);
                     assert_eq!(
                         BelowCertifier::new(&model, STUD).closed(&stud),
                         every_ray,
@@ -1527,19 +1496,18 @@ mod tests {
                     }
                 }
             }
-            for certificate in below.certificates.values().flatten() {
-                with_slides |= !certificate.slides.is_empty();
-                with_anchors |= !certificate.anchors.is_empty();
-            }
+            assert_eq!(below.sights.is_empty(), seed == SCENES);
+            grazed += below
+                .sights
+                .iter()
+                .map(|sight| sight.grazed.len())
+                .sum::<usize>();
         }
         assert!(
             closed > 20 && open > 20 && reused > 10 && unusual > 20,
             "{closed} closed, {open} open, {reused} reused, {unusual} turned, mirrored or stretched"
         );
-        assert!(
-            with_slides && with_anchors,
-            "certificates slide an owner and anchor others"
-        );
+        assert!(grazed > 0, "some rays run along an edge between two faces");
         assert!(
             under_squeezed_gable > 0,
             "the z-squeezed gable covers a stud, so its contact form decides rays"
@@ -1680,14 +1648,10 @@ mod tests {
                 })
                 .collect();
             let opacity = Opacity::new([CLEAR]);
-            let boxes: Vec<[Vec3; 2]> = instances
-                .iter()
-                .map(|instance| super::super::world_box(instance, &solids[instance.part]))
-                .collect();
+            let boxes = boxes_of(&instances, &solids);
             let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
             let mut coverers = Coverers::new(&model, STUD);
             let mut below = BelowCertifier::new(&model, STUD);
-            let mut reference = BelowCertifier::new(&model, STUD);
             for (owner, instance) in instances.iter().enumerate() {
                 for stud_matrix in instance.studs {
                     let world = instance.matrix.then(stud_matrix);
@@ -1701,14 +1665,7 @@ mod tests {
                         owner,
                         coverer,
                     };
-                    reference.radials = frame.radials();
-                    let rays = reference.radials.len() * RAYS_PER_RADIAL;
-                    let every_ray = (0..rays).all(|index| {
-                        let (origin, direction) = reference.ray(&frame, index);
-                        model
-                            .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-                            .is_some()
-                    });
+                    let every_ray = every_ray_is_blocked(&model, &stud);
                     assert_eq!(
                         below.closed(&stud),
                         every_ray,
