@@ -1891,8 +1891,8 @@ export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void
 
 function commitAtCursor(editor: IEditor, camera: IEditorCamera, eventTimeMs: number): void {
   const { hover, keyboardCursor } = editor.snapshot();
-  showKeyboardCursor(editor, camera);
-  if (hover !== null || keyboardCursor !== null) editor.commitKeyboard(eventTimeMs);
+  if (hover === null && keyboardCursor === null) showKeyboardCursor(editor, camera);
+  else editor.commitKeyboard(eventTimeMs);
 }
 
 function followSelection(editor: IEditor, camera: IEditorCamera): void {

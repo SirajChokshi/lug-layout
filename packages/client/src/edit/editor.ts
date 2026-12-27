@@ -16528,7 +16528,12 @@ export class Editor implements IEditor, IEditedWorld {
   commitKeyboard(eventTimeMs: number): void {
     this.settleEdit(() => {
       const cell = this.state.keyboardCursor;
-      if (cell === null) return;
+      if (cell === null) {
+        if (this.gesture?.kind === "paste" && this.hovering) {
+          this.clickAt(this.pointerNdcX, this.pointerNdcY, eventTimeMs);
+        }
+        return;
+      }
       this.clickWith(
         () => this.cellHit(cell.x, cell.z),
         () => this.pickBelow(cell.x, cell.z),

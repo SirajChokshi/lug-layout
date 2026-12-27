@@ -1,4 +1,4 @@
-import { STUD_LDU } from "@brr/math";
+import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
 import { toolHints } from "../commands/tool-hints.ts";
 import { LAYOUT_FOCUS } from "../input/key-focus.ts";
@@ -10,6 +10,8 @@ const TIMEOUT_MS = 180_000;
 const FIRST_X = -640;
 const ON_LAYOUT = { x: 200, z: 440 };
 const FAR_STUDS = 8;
+const TOWER_BRICKS = 5;
+const RAY_LENGTH_LDU = 10_000;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -100,6 +102,44 @@ it(
       cursor: null,
       shownHints: ["drop", "rotate", "cancel"],
       after: [{ x: FIRST_X, z: 0 }, ON_LAYOUT],
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "drops a copy that follows the mouse on the tower it is shown on when Enter is pressed, though a tilted camera looks past the tower's top at the table behind",
+  async () => {
+    const { editor, backend, press } = await copiedBrick();
+    const tower = await importUsersBricks(
+      editor,
+      "my-tower.ldr",
+      Array.from(
+        { length: TOWER_BRICKS },
+        (_, level) => `1 4 0 ${-BRICK_LDU * (level + 1)} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+    );
+    await placeAt(editor, backend, tower, ON_LAYOUT.x, ON_LAYOUT.z);
+    await chosen(editor, null);
+    const topLdu = TOWER_BRICKS * BRICK_LDU;
+    vi.spyOn(backend, "rayThroughNdc").mockImplementation((_ndc, out) => {
+      const { x, z } = ON_LAYOUT;
+      out.set([x, topLdu + RAY_LENGTH_LDU, z + RAY_LENGTH_LDU, 0, -Math.SQRT1_2, -Math.SQRT1_2]);
+    });
+    editor.pointerMove(0, 0);
+
+    press("v", { ctrlKey: true });
+    press("Enter");
+
+    const { x, z, yPlates } = editor.dump().placements;
+    expect({
+      dropped: { x: x[2], z: z[2], yPlates: yPlates[2] },
+      gesture: editor.snapshot().gesture,
+      cursor: editor.snapshot().keyboardCursor,
+    }).toEqual({
+      dropped: { ...ON_LAYOUT, yPlates: topLdu / PLATE_LDU },
+      gesture: null,
+      cursor: null,
     });
   },
   TIMEOUT_MS,
