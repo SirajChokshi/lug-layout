@@ -61718,6 +61718,144 @@ it("refuses to delete laid track a user's platform is seated on, as it refuses t
   });
 }, 240_000);
 
+async function myBeamOnMyHutPlan() {
+  const { editor, backend, container } = await startHalt();
+  const plans = container.get(PLAN_SERVICE);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(await importUserFile(editor, "my-hut.ldr", MY_HUT), 600, 160);
+  await place(await importUserFile(editor, "my-beam.ldr", MY_BEAM), 640, 160);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const file = await editor.exportPlan(planId);
+  if (!file) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+  return { name: file.fileName, bytes: file.bytes };
+}
+
+async function editorAnsweredOverChannel() {
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+  });
+}
+
+it("saves an opened plan of a user's own beam standing on their own hut at the first press, when the layout worker answers over a message channel", async () => {
+  const file = await myBeamOnMyHutPlan();
+  const { editor, container } = await editorAnsweredOverChannel();
+  const plans = container.get(PLAN_SERVICE);
+  const opened = await editor.openPlan(file);
+  const [plan] = plans.plans();
+  if (!plan) throw new Error("the plan file opened no plan");
+  await vi.waitFor(() => expect(plans.unmeasuredCount(plan.id)).toBe(0), { timeout: 60_000 });
+
+  const saved = await editor.exportPlan(plan.id);
+
+  expect({
+    opened,
+    heights: placedRefs(editor)
+      .map(({ yPlates }) => yPlates)
+      .toSorted((a, b) => a - b),
+    saved: saved !== null,
+    error: editor.snapshot().fileError,
+  }).toEqual({ opened: true, heights: [0, 6], saved: true, error: null });
+}, 120_000);
+
+const PLAN_SAVE_WAITS: ReadonlyArray<
+  readonly [waiting: string, meanwhile: (container: Container, act: () => void) => void]
+> = [
+  [
+    "the layout worker works out what holds its models up",
+    (container, act) => {
+      const plans = container.get(PLAN_SERVICE);
+      const issues = plans.issues.bind(plans);
+      vi.spyOn(plans, "issues").mockImplementationOnce((planId) => {
+        queueMicrotask(act);
+        return issues(planId);
+      });
+    },
+  ],
+  [
+    "its parts are counted",
+    (container, act) => {
+      const boms = container.get(BOM_SERVICE);
+      const count = boms.billOfMaterials.bind(boms);
+      vi.spyOn(boms, "billOfMaterials").mockImplementationOnce(async (source, scope) => {
+        const list = await count(source, scope);
+        act();
+        return list;
+      });
+    },
+  ],
+];
+
+async function planSavedWhileDeleting(
+  deleted: "Yard" | "Station",
+  meanwhile: (container: Container, act: () => void) => void,
+) {
+  const file = await myBeamOnMyHutPlan();
+  const { editor, container } = await editorAnsweredOverChannel();
+  const plans = container.get(PLAN_SERVICE);
+  const room = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 40, originChunkZ: 40 };
+  plans.createPlan({ name: "Yard", ...room });
+  expect(await editor.openPlan(file)).toBe(true);
+  const idOf = (name: string) => plans.plans().find((plan) => plan.name === name)?.id ?? "";
+  plans.updatePlan(plans.plans()[1]?.id ?? "", { name: "Station" });
+  plans.createPlan({ name: "Harbour", ...room, originChunkX: 80 });
+  const station = idOf("Station");
+  await vi.waitFor(() => expect(plans.unmeasuredCount(station)).toBe(0), { timeout: 60_000 });
+  container.get(SHEET_SETS).add(station);
+  meanwhile(container, () => plans.removePlan(idOf(deleted)));
+
+  const saved = await editor.exportPlan(station);
+
+  const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
+  const manifest = archive?.ok ? archive.value.manifest : null;
+  return {
+    left: plans.plans().map(({ name }) => name),
+    fileName: saved?.fileName,
+    plan: manifest?.plan.name,
+    models: archive?.ok ? archive.value.shards.flatMap(({ placements }) => placements).length : 0,
+    printSheets: manifest?.sheets?.length,
+    said: saidLast(container.get(OUTCOMES))?.headline,
+    error: editor.snapshot().fileError,
+  };
+}
+
+it.each(PLAN_SAVE_WAITS)(
+  "saves the plan it was asked for when an earlier plan is deleted while %s, and none when that plan itself is",
+  async (_waiting, meanwhile) => {
+    const earlierDeleted = await planSavedWhileDeleting("Yard", meanwhile);
+    const itselfDeleted = await planSavedWhileDeleting("Station", meanwhile);
+
+    expect({ earlierDeleted, itselfDeleted }).toEqual({
+      earlierDeleted: {
+        left: ["Station", "Harbour"],
+        fileName: "World-1.station.brrplan.zip",
+        plan: "Station",
+        models: 2,
+        printSheets: 4,
+        said: 'Saved plan "Station" to World-1.station.brrplan.zip',
+        error: null,
+      },
+      itselfDeleted: {
+        left: ["Yard", "Harbour"],
+        fileName: undefined,
+        plan: undefined,
+        models: 0,
+        printSheets: undefined,
+        said: "Save the plan file",
+        error:
+          'Save the plan file: "Station" is no longer open · open it again or export another plan',
+      },
+    });
+  },
+  240_000,
+);
+
 it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, whether the platform is selected too or the track alone", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],
