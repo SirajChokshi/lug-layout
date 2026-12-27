@@ -346,7 +346,7 @@ it("gives back the room its answers took when another world opens, and answers t
   await link.idle();
   const left = [unanswered()];
   const grown = room() > atFirst;
-  link.resetJournal();
+  link.shrinkAnswers();
   const givenBack = room() === atFirst;
   left.push(unanswered());
   await link.idle();
@@ -817,7 +817,7 @@ it("lets the page run while a stopped layout worker is replaced, so work waiting
 
   expect({ answer, tries, state: link.status.state }).toEqual({
     answer: [7],
-    tries: 3,
+    tries: 2,
     state: "loaded",
   });
 });

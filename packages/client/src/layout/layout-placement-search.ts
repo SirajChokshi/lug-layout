@@ -160,6 +160,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private edits = 0;
   private walk = SETTLED_AT_ONCE;
   private walkRevision = 0;
+  private walkWorker = 0;
   private walkOut: PlacementChoice | null = null;
   private aimWords = new Float64Array(AIM_WORDS);
   private aimCount = 0;
@@ -362,6 +363,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     if (this.walk !== walk) this.link.walkRunning(walk);
     this.walk = walk;
     this.walkRevision = this.edits;
+    this.walkWorker = this.link.restarts;
     this.walkOut = out;
     return walk;
   }
@@ -476,7 +478,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private stepWalk(ticket: number, deadlineMs: number, budget: number): SearchStep {
     const out = this.walkOut;
     if (ticket !== this.walk || ticket === SETTLED_AT_ONCE || out === null) return "stale";
-    if (this.walkRevision !== this.edits) {
+    if (this.walkRevision !== this.edits || this.walkWorker !== this.link.restarts) {
       this.cancel();
       return "stale";
     }
@@ -494,6 +496,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.link.walkCancelled(this.walk);
     this.walk = SETTLED_AT_ONCE;
     this.walkOut = null;
+    if (this.walkWorker !== this.link.restarts) return;
     this.link.editWords();
     this.link.edit(LAYOUT_EDIT.cancelWalk);
   }

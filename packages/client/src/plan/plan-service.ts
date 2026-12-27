@@ -763,7 +763,9 @@ export class PlanService implements IPlanService {
     const coverage: CoverageKernel = layout.planCoverage;
     this.evaluation = new PlanEvaluation(coverage);
     runJudge.subscribe(this, PlanService.runsJudged);
-    coverage.remote?.onSettled(() => {
+    const { remote } = coverage;
+    remote?.onSettled(() => {
+      if (!remote.installed) return;
       this.evaluation.resetChanges();
       this.evaluation.recheckCoverage();
       this.afterChange(true);

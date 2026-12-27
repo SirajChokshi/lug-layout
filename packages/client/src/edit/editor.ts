@@ -30402,7 +30402,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.queuedClick = null;
     this.afterQueuedClick.length = 0;
     this.followingActions = null;
-    this.layoutLink.resetJournal();
+    this.layoutLink.shrinkAnswers();
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
     this.keepModelTablesOfWorld(consists);
