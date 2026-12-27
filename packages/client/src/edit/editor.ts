@@ -40,6 +40,7 @@ import {
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  floorRects,
   SLOT_LIVE,
   type ChunkView,
   ownerAt,
@@ -371,6 +372,7 @@ import {
   posedColourPatches,
   type GlyphColourCells,
 } from "../sheets/glyph-colours.ts";
+import { noteLiesOver } from "../sheets/sheet-areas.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   CONNECTOR_SNAP,
@@ -22636,8 +22638,11 @@ export class Editor implements IEditor, IEditedWorld {
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
     const notes = bottomLayerFirst(this.annotations.records(), (note) => note.layer, layers);
+    return this.sheetNotes(notes.filter((note) => !layers.isHidden(note.layer)));
+  }
+
+  private sheetNotes(notes: ReadonlyArray<NoteRecordV2>): ReadonlyArray<SheetNote> {
     return notes.flatMap((note): SheetNote[] => {
-      if (layers.isHidden(note.layer)) return [];
       switch (note.kind) {
         case "zone":
           return [
@@ -28010,6 +28015,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { ok: false, issues: [...issuesOf(imported), ...issuesOf(trainImports)] };
     }
     const records = this.memberRecords(models, pieces);
+    const missing = this.missingFrom(planId);
     return {
       ok: true,
       value: {
@@ -28019,10 +28025,57 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
-        missing: this.missingFrom(planId),
+        missing,
         labelsLeft: this.labelsAmong(models, pieces),
+        annotationsLeft: {
+          notes: this.notesLeftBy(planId),
+          stations: this.stationsOn(
+            [...records.placements, ...(missing?.placements ?? [])],
+            [...records.track, ...(missing?.track ?? [])],
+          ),
+        },
       },
     };
+  }
+
+  private notesLeftBy(planId: string): NoteRecordV2["kind"][] {
+    const plans = this.plans
+      .plans()
+      .map((region) => ({ id: region.id, floors: floorRects(region) }));
+    return this.sheetNotes(this.annotations.records())
+      .filter((note) => {
+        const under = plans.filter(({ floors }) =>
+          floors.some((floor) => noteLiesOver(note, floor)),
+        );
+        return under.length === 0 || under.some(({ id }) => id === planId);
+      })
+      .map(({ kind }) => kind);
+  }
+
+  private stationsOn(
+    placements: ReadonlyArray<
+      Pick<PlacementRecordV2, "ref" | "color" | "x" | "z" | "yPlates" | "rot">
+    >,
+    track: ReadonlyArray<Pick<TrackRecordV2, "ref" | "heading" | "position" | "yPlates">>,
+  ): number {
+    const refs = this.catalog.refs();
+    const kept = new Set([
+      ...placements.map(({ ref, color, x, z, yPlates, rot }) =>
+        JSON.stringify([ref, color, x, z, yPlates, rot]),
+      ),
+      ...track.map(({ ref, heading, position, yPlates }) =>
+        JSON.stringify([ref, heading, position, yPlates]),
+      ),
+    ]);
+    return this.stationList.filter(({ piece }) => {
+      if (piece.on === "track") {
+        return kept.has(JSON.stringify([piece.ref, piece.heading, piece.position, piece.yPlates]));
+      }
+      const target = this.catalog.resolveRef(piece.ref, piece.color);
+      const ref = target === null ? piece.ref : refs[target.refId];
+      const color = target === null ? piece.color : target.colorId;
+      return kept.has(JSON.stringify([ref, color, piece.x, piece.z, piece.yPlates, piece.rot]));
+    }).length;
   }
 
   private missingFrom(planId: string): PlanMissingPieces | null {
@@ -28052,13 +28105,22 @@ export class Editor implements IEditor, IEditedWorld {
       ...pieces.map((placement) => ({ kind: "track", placement }) as const),
     ];
     const groups = new Set(members.flatMap((member) => this.grouping.outermostOf(member) ?? []));
+    const layers = new Set(members.map((member) => this.memberLayer(member) ?? BASE_LAYER_ID));
+    layers.delete(BASE_LAYER_ID);
     const handles = models.map(({ handle }) => handle);
+    const drawing = this.trackWorld.drawing();
     return {
       names: handles.filter(({ name }) => name !== null).length,
       builders: handles.filter(
         ({ owner, group }) => builderOf(owner, group, this.groupTable) !== null,
       ).length,
+      trackBuilders: pieces.filter(
+        (piece) =>
+          drawing !== null &&
+          builderOf(drawing.pieceOwner(piece), drawing.pieceGroup(piece), this.groupTable) !== null,
+      ).length,
       groups: groups.size,
+      layers: layers.size,
     };
   }
 
