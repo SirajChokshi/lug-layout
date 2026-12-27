@@ -378,7 +378,7 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
-import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import type { ISheetDownloadSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
@@ -1733,7 +1733,7 @@ export interface EditorOptions {
   readonly tier: ChunkTier | null;
 }
 
-export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
+export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   readonly comparison: VersionComparison | null;
   exportLdraw(): Promise<ExportedWorld>;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
@@ -25268,6 +25268,10 @@ export class Editor implements IEditor, IEditedWorld {
         }
       }
     });
+  }
+
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T> {
+    return this.session.inOpenWorld(read);
   }
 
   settlePlanChecks(): void {
