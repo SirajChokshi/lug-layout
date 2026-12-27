@@ -13539,7 +13539,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.liveActionInput = previousLive;
       const result = this.saveActionInput();
       const merged = this.saveActionInput(result);
-      if (viewMoved || !this.sameActionCursor(live, input)) {
+      const cursorWalked =
+        live.keyboardCursor !== null &&
+        live.keyboardCursor === installed.keyboardCursor &&
+        result.keyboardCursor !== null &&
+        result.keyboardCursor !== installed.keyboardCursor;
+      if (!cursorWalked && (viewMoved || !this.sameActionCursor(live, input))) {
         for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
         for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
       }

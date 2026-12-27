@@ -21706,6 +21706,60 @@ it("turns, copies, pastes, moves and drops a pair of the user's bricks from the 
   });
 }, 120_000);
 
+it("moves and drops a pasted copy by an arrow and Enter pressed while the turn, copy and paste before them still wait for the layout worker: the copy is shown a stud over, and Enter drops it there", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, -30 * STUD, 0);
+    await placeAt(brick, -20 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    editor.selectAll();
+    await workerAnswers(started);
+    const target = container.get(EDITOR_CAMERA).target();
+    const turnAndPasteAStudOver = () => {
+      pressKey(input, "R");
+      pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+      pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+      pressKey(input, "ArrowRight");
+    };
+    turnAndPasteAStudOver();
+    await workerAnswers(started);
+    const shown = { cursor: editor.snapshot().keyboardCursor, ghost: [...backend.ghostPose] };
+    editor.cancelGesture();
+    await workerAnswers(started);
+    turnAndPasteAStudOver();
+    pressKey(input, "Enter");
+    const dropped = await workerAnswers(started);
+    const held = editor.snapshot().gesture;
+    const [fromX = 0, fromZ = 0] = [target.x, target.z].map((at) => Math.round(at / STUD) * STUD);
+    return { brick, fromX, fromZ, shown, dropped, poses: posesOf(editor), held };
+  });
+  const { brick, fromX, fromZ: z } = atOnce;
+  const x = fromX + STUD;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    fromX,
+    fromZ: z,
+    shown: { cursor: { x, z }, ghost: [x, 0, z + 5 * STUD, 1] },
+    dropped: true,
+    poses: [
+      `${brick} ${-20 * STUD},0 y0`,
+      `${brick} ${-30 * STUD},0 y0`,
+      `${brick} ${x - 5 * STUD},${z} y0`,
+      `${brick} ${x + 5 * STUD},${z} y0`,
+    ],
+    held: null,
+  });
+}, 120_000);
+
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend } = started;

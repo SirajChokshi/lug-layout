@@ -40,7 +40,7 @@ import { inPlay, type ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
-import { controlOwnsKey, RANGE_KEYS, type KeyFocus } from "./key-focus.ts";
+import { ARROWS, controlOwnsKey, RANGE_KEYS, type KeyFocus } from "./key-focus.ts";
 
 export interface KeyPress extends KeyInput {
   readonly repeat: boolean;
@@ -416,10 +416,16 @@ export class InputController implements IInputController {
       (match.id === "cancel" || match.id === "select-tool")
     ) {
       this.drag.deferred.escape(() => {
-        const resolved = commandForKey(press, typing, (id) => this.enabled(id), untouched);
-        if (resolved !== null && this.enabled(resolved.id)) {
-          this.runMatchNow(resolved, press.timeStampMs);
-        }
+        const resolved = this.commandNow(press, typing, untouched);
+        if (resolved !== null) this.runMatchNow(resolved, press.timeStampMs);
+      });
+      return "editor";
+    }
+    if (this.waitsForPaste(key)) {
+      let resolved: CommandMatch | null = null;
+      this.editor.inOrder(() => {
+        resolved ??= this.commandNow(press, typing, untouched);
+        if (resolved !== null) this.runMatchNow(resolved, press.timeStampMs);
       });
       return "editor";
     }
@@ -454,6 +460,16 @@ export class InputController implements IInputController {
       return "editor-layout";
     }
     return "editor";
+  }
+
+  private waitsForPaste(key: string): boolean {
+    if (!this.keyboardPaste || (key !== ENTER && !ARROWS.has(key))) return false;
+    return this.editor.queuedEditsWaiting?.() === true;
+  }
+
+  private commandNow(press: KeyPress, typing: boolean, untouched: boolean): CommandMatch | null {
+    const match = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+    return match !== null && this.enabled(match.id) ? match : null;
   }
 
   private editorTakes(focus: KeyFocus, key: string): boolean {

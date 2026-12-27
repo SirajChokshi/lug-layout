@@ -28,7 +28,12 @@ export const LAYOUT_FOCUS: KeyFocus = { kind: "layout" };
 
 const SPACE = " ";
 const ENTER = "Enter";
-const ARROWS: ReadonlySet<string> = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+export const ARROWS: ReadonlySet<string> = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+]);
 export const RANGE_KEYS: ReadonlySet<string> = new Set([
   ...ARROWS,
   "Home",
