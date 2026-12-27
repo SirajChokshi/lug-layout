@@ -523,12 +523,14 @@ function WorldsDialog({
 
 function VersionRow({
   editor,
+  world,
   version,
   comparing,
   writable,
   onCompare,
 }: {
   readonly editor: IEditor;
+  readonly world: string;
   readonly version: WorldVersionEntry;
   readonly comparing: boolean;
   readonly writable: boolean;
@@ -536,7 +538,7 @@ function VersionRow({
 }) {
   const onDelete = (): void => {
     if (window.confirm(`Delete version "${version.name}"?`))
-      void editor.removeVersion(version.version);
+      void editor.removeVersion(world, version.version);
   };
   return (
     <li className="world-row" data-version={version.version} data-current={comparing || undefined}>
@@ -657,6 +659,7 @@ function VersionsDialog({
               <VersionRow
                 key={version.version}
                 editor={editor}
+                world={snapshot.world?.id ?? ""}
                 version={version}
                 comparing={comparison?.version === version.version}
                 writable={writable}

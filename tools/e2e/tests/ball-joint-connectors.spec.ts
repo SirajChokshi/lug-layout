@@ -20,13 +20,29 @@ async function seatOn(editor: EditorPage, ball: string): Promise<LatticePoint> {
   return { x: placed.x + SEAT_FROM_BALL.x, z: placed.z + SEAT_FROM_BALL.z };
 }
 
+async function settledHover(editor: EditorPage, page: Page): Promise<DumpedPlacementHover | null> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  let hover: DumpedPlacementHover | null = null;
+  await expect
+    .poll(async () => {
+      hover = await editor.hoverPlacement();
+      return hover === null || (hover.settled && hover.turnSettled);
+    })
+    .toBe(true);
+  return hover;
+}
+
 async function aimAtSeat(page: Page, editor: EditorPage, seat: LatticePoint) {
   for (let dx = -AIM_REACH; dx <= AIM_REACH; dx += AIM_STEP) {
     for (let dz = -AIM_REACH; dz <= AIM_REACH; dz += AIM_STEP) {
       const at = await editor.screenOf({ x: seat.x + dx, z: seat.z + dz });
       await page.mouse.move(at.sx, at.sy);
-      await page.waitForTimeout(200);
-      const hover = await editor.hoverPlacement();
+      const hover = await settledHover(editor, page);
       if (hover?.pose.x === seat.x && hover.pose.z === seat.z) return { at, hover };
     }
   }
@@ -170,8 +186,7 @@ async function aimAtBall(page: Page, editor: EditorPage, near: LatticePoint) {
     for (let dz = -AIM_REACH * 3; dz <= AIM_REACH * 3; dz += AIM_STEP) {
       const at = await editor.screenOf({ x: near.x + dx, z: near.z + dz });
       await page.mouse.move(at.sx, at.sy);
-      await page.waitForTimeout(120);
-      const hover = await editor.hoverPlacement();
+      const hover = await settledHover(editor, page);
       if (hover?.accepted && ballJoints(hover) > 0) return { at, hover };
     }
   }

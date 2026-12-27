@@ -11,7 +11,9 @@ A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run
 
 ## How a run works
 
-1. `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. The merge commit is a PR merged into `main`, or `main` with a landing group stacked on it. A PR's own run keeps only the lanes in `OWN_CHECK_LANES` (`tools/verify/src/cli.ts`). Lints and the Rust and WASM test jobs start straight away.
+A pull request's own run does all of its work in one job, `check`: it plans the change, runs the `lint` lane and checks the commits, on one runner.
+
+1. For a landing group, `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. The merge commit is a PR merged into `main`, or `main` with a landing group stacked on it. A PR's own run keeps only the lanes in `OWN_CHECK_LANES` (`tools/verify/src/cli.ts`). Lints and the Rust and WASM test jobs start straight away.
 2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main-bundle.yml` fills that cache on every push to `main`, apart from `main`'s test run, which can queue for a long time. So `inputs` runs only for a group that changes the engine, the asset pipeline or the lockfile, or one that starts before that fill has finished.
 3. One job per lane or shard restores those outputs and runs its steps. Client files are dealt by `packages/client/test-seconds.json` and browser tests by `tools/e2e/test-seconds.json`, and a change that needs more browser tests gets more browser jobs. The other packages' tests are dealt a package at a time by `tools/verify/package-seconds.json`: one job for a change that reaches a few packages, up to four for one that reaches most.
 4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` if it was needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude.
@@ -36,9 +38,19 @@ Browser tests in CI run without traces, which took a quarter of their time. When
 | `pipeline` | `pins-parity`, `verify-ldraw`, `starter-inputs verify`, and the `--check` of `facts`, `section-vocabulary`, `inventory-errata` and `assembly-compositions` |
 | `tests` | the `library-connectors` binary, the connector records, and the tests of every package but the client |
 
-Every part restores the Rust cache `v0-rust-verify-…` and none saves it, because the cache action never replaces a key that exists: a part that saved first would leave only its own builds under the key that the pull request lanes restore (`.github/actions/rust-tools`). The `rust-cache` job fills that key instead. It runs on `main` alone, restores the same key, and only when the key is missing runs every Rust command of the parts, the engine modules' build and the release binaries, then saves, also when a check fails. `check` doesn't need it, so it never holds a landing.
+Every part restores the Rust cache `v0-rust-verify-…` and none saves it, because the cache action never replaces a key that exists: a part that saved first would leave only its own builds under the key that the pull request lanes restore (`.github/actions/rust-tools`). The `rust-cache` job fills that key instead. It runs on `main` alone, restores the same key, and only when the key is missing runs every Rust command of the parts, the engine modules' build and the release binaries, then saves, also when a check fails. `check` doesn't need it, so it never holds a landing. The same job also saves the compiled workspace crates in `rust-workspace-native-…` and `rust-workspace-wasm-…` when every check succeeds, keyed by the Rust sources. The Rust and WASM parts of `verify` and the pull request Rust lanes restore them, and `.github/actions/rust-workspace-cache` sets the timestamps of files whose content matches the saved cache so Cargo rebuilds only what changed. These CI jobs compile development and test builds without debug information; local builds and production profiles keep their own settings.
 
 `e2e` runs twenty shards and `client-tests` eight. Both take their count from the matrix (`strategy.job-total`), so changing the list is the whole change. The library bake drive runs on e2e shard 2.
+
+`main` saves Turbo's TypeScript, lint, engine and web build results, together with TypeScript's incremental files, in `web-checks-v1-…` (`.github/actions/web-checks-cache`). Later runs restore that cache, and Turbo reruns every task whose inputs changed. Locally, `pnpm typecheck` reuses TypeScript's incremental files after an edit, and `pnpm turbo run '//#lint'` reuses a previous lint result.
+
+`held-out`, `library-bake`, `compile-parity` and `track-geometry-parity` share the three shipped WebAssembly engine modules through `.github/actions/engine-wasm`. The first of these jobs on `main` to build them saves all three immediately under `engine-wasm-v1-…`, keyed by the build inputs and the installed Rust toolchain. Later jobs restore them and check each module against the saved SHA-256 hashes, rebuilding if a module is missing or doesn't match. Other branches restore this cache and build on a miss.
+
+Only a full dependency install on `main` saves the pnpm store, so the saved store contains every workspace package. Deployment jobs restore that store without saving it.
+
+The final `check` job on `main` saves the times of the browser tests that passed in the Actions cache. The next full run's `bundle` job restores the newest of those times and passes the same snapshot to every `e2e` shard, which deals its tests by those times over the ones in `tools/e2e/test-seconds.json`. Without a cached snapshot, every shard uses the committed file.
+
+`library-connectors`, `library-bake`, `compile-parity` and `track-geometry-parity` don't read the part bundle, so they start without waiting for `bundle`; the two parity sweeps wait only for `library-prebuild`. Each decides from the run's changed files whether its checks are needed.
 
 ## What waits for `main`
 

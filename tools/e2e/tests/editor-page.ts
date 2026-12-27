@@ -24,7 +24,6 @@ export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
-const STATS_SETTLE_MS = 1_500;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
 const SAMPLE_STEPS_PX = [140, 70] as const;
 const MIN_SAMPLE_ROWS = 2;
@@ -81,7 +80,18 @@ async function extractFullLibrary(): Promise<URL> {
   return pathToFileURL(`${FULL_LIBRARY}/`);
 }
 
-async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+const pinnedFiles = new Map<string, Promise<Buffer<ArrayBuffer> | null>>();
+
+function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+  let file = pinnedFiles.get(path);
+  if (!file) {
+    file = readPinnedFile(path);
+    pinnedFiles.set(path, file);
+  }
+  return file;
+}
+
+async function readPinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
   for (const root of PINNED_LDRAW) {
     const bytes = await readFile(new URL(path, root)).catch(() => null);
     if (bytes !== null) return bytes;
@@ -93,6 +103,26 @@ async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
 
 interface EditStateElement extends HTMLElement {
   json?: () => string;
+}
+
+interface CameraStateElement extends HTMLElement {
+  waitForCompletion?: (
+    scope: "interaction" | "camera" | "render",
+    timeoutMs: number,
+  ) => Promise<string>;
+}
+
+export function waitForEditor(
+  page: Page,
+  scope: "interaction" | "camera" | "render" = "interaction",
+): Promise<string> {
+  return page.locator("#camera-state").evaluate(
+    async (element: CameraStateElement, args) => {
+      if (!element.waitForCompletion) throw new Error("the editor completion signal is missing");
+      return element.waitForCompletion(args.scope, args.timeoutMs);
+    },
+    { scope, timeoutMs: READY_TIMEOUT_MS },
+  );
 }
 
 export function editStateText(page: Page): Promise<string> {
@@ -394,6 +424,7 @@ export async function newWorldFromFileMenu(page: Page, name: string): Promise<vo
   await page.locator(".worlds-dialog").getByLabel("New world").fill(name);
   await page.locator(".worlds-dialog .world-new button[type=submit]").click();
   await expect(page.locator(".world-title-name")).toHaveText(name);
+  await expect(page.locator(".worlds-dialog")).toHaveCount(0);
 }
 
 export async function openWorldSection(page: Page): Promise<Locator> {
@@ -532,6 +563,7 @@ export class EditorPage {
     const bake = await ServedBake.install(page.context());
     await page.goto(
       `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
+      { waitUntil: "domcontentloaded" },
     );
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
@@ -553,12 +585,7 @@ export class EditorPage {
   }
 
   private async settle(): Promise<void> {
-    await this.page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }),
-    );
+    await waitForEditor(this.page);
   }
 
   async saved(): Promise<void> {
@@ -567,7 +594,7 @@ export class EditorPage {
   }
 
   async reload(): Promise<void> {
-    await this.page.reload();
+    await this.page.reload({ waitUntil: "domcontentloaded" });
     await this.reopened();
   }
 
@@ -601,20 +628,32 @@ export class EditorPage {
   }
 
   async steadyTriangles(): Promise<number> {
-    for (;;) {
-      const triangles = Number((await this.steadyHud("Drawn triangles")).replaceAll(",", ""));
-      if (triangles > 0) return triangles;
-    }
+    let triangles = 0;
+    await expect
+      .poll(
+        async () => {
+          triangles = Number((await this.steadyHud("Drawn triangles")).replaceAll(",", ""));
+          return triangles;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBeGreaterThan(0);
+    return triangles;
   }
 
   async steadyHud(label: string): Promise<string> {
-    let previous = "";
-    for (;;) {
-      await this.page.waitForTimeout(STATS_SETTLE_MS);
-      const value = await this.hud(label);
-      if (value !== "" && value === previous) return value;
-      previous = value;
-    }
+    let value = "";
+    await expect
+      .poll(
+        async () => {
+          await waitForEditor(this.page, "render");
+          value = await this.hud(label);
+          return value;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .not.toBe("");
+    return value;
   }
 
   async canvasCentre(): Promise<ScreenPoint> {
@@ -763,31 +802,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
-    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
-    let resting = "";
-    await expect
-      .poll(
-        async () => {
-          resting = await this.page.evaluate(
-            () =>
-              new Promise<string>((resolve) => {
-                const dump = document.getElementById("camera-state");
-                const before = dump?.textContent ?? "";
-                requestAnimationFrame(() =>
-                  requestAnimationFrame(() =>
-                    requestAnimationFrame(() =>
-                      resolve(dump?.textContent === before ? before : ""),
-                    ),
-                  ),
-                );
-              }),
-          );
-          return resting !== "";
-        },
-        { message: "the camera's view holds still across consecutive frames" },
-      )
-      .toBe(true);
-    return resting;
+    return waitForEditor(this.page, "camera");
   }
 
   async openStats(): Promise<Locator> {
@@ -869,6 +884,7 @@ export class EditorPage {
   private async chooseShelfColor(item: string): Promise<void> {
     const [group, color] = item.split("@");
     const shelf = this.page.locator(`.palette-section:has(.palette-row[data-group="${group}"])`);
+    await shelf.locator(".section-color .color-choice-button").click();
     await shelf.locator(`.palette-color[data-color="${color}"]`).click();
   }
 
@@ -1263,10 +1279,18 @@ export class EditorPage {
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };
+    let state: EditState | undefined;
     await expect
-      .poll(async () => (await read()).world.studChecks, { timeout: MODEL_IMPORT_TIMEOUT_MS })
+      .poll(
+        async () => {
+          state = await read();
+          return state.world.studChecks;
+        },
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
       .toBe(0);
-    return read();
+    if (!state) throw new Error("the editor state dump is missing; open the editor with state=1");
+    return state;
   }
 
   serveLdrawLibrary(): Promise<RawLibrary> {
@@ -1350,17 +1374,35 @@ export class EditorPage {
   }
 
   async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
-    const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const row = this.page.locator(`.palette-ranked [data-library-part="${number}"]`);
+    const main = row.locator(".palette-result-main");
+    const well = row.locator(".part-color .color-choice-button");
     const refused = this.page.locator(
       `.palette-ranked [data-library-refused="${number}@${color}"]`,
     );
-    await swatch.click();
+    let partInColor: string | null;
+    if ((await well.count()) === 0) {
+      partInColor = await main.getAttribute("title");
+      if (
+        partInColor === null ||
+        (await main.getAttribute("data-library-item")) !== `${number}@${color}`
+      )
+        throw new Error(`the library offers no ${number} in colour ${color}`);
+      await main.click();
+    } else {
+      await well.click();
+      const swatch = row.locator(`[data-library-item="${number}@${color}"]`);
+      partInColor = await swatch.getAttribute("aria-label");
+      if (partInColor === null) {
+        throw new Error(`the library offers no ${number} in colour ${color}`);
+      }
+      await swatch.click();
+    }
     await expect
       .poll(
         async () =>
-          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
+          (await refused.count()) > 0 ||
+          (await row.getAttribute("data-library-held")) === `${number}@${color}`,
         { timeout: MODEL_IMPORT_TIMEOUT_MS },
       )
       .toBe(true);
@@ -1573,8 +1615,10 @@ export class EditorPage {
   }
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
+    const items = this.page.locator(`[data-venue="${list}"]`);
+    const added = await items.count();
     await this.page.locator(`[data-action="add-${list}"]`).click();
-    const added = (await this.page.locator(`[data-venue="${list}"]`).count()) - 1;
+    await expect(items).toHaveCount(added + 1);
     await this.editVenueItem(list, added, rect, choice);
   }
 

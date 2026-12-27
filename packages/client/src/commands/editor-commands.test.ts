@@ -164,6 +164,7 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     missing: null,
     error: null,
     notice: null,
+    refusedThrows: 0,
     trains: [],
     driven: 0,
     vehicles: 1,

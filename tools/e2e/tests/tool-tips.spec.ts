@@ -1,6 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { EditorPage, startEmpty, TRACK_ITEM } from "./editor-page.ts";
 
+function sidePanelStop(): { readonly name: string; readonly coveredPx: number } | null {
+  const focused = document.activeElement;
+  const tip = document.querySelector(".side-panel [data-tool-tip]");
+  if (!focused?.closest(".side-panel") || tip === null) return null;
+  const name = focused.getAttribute("aria-label") ?? focused.textContent ?? "";
+  if (tip.contains(focused)) return { name, coveredPx: 0 };
+  const control = focused.getBoundingClientRect();
+  const over = tip.getBoundingClientRect();
+  const coveredPx = Math.min(control.bottom, over.bottom) - Math.max(control.top, over.top);
+  return { name, coveredPx: Math.max(0, Math.round(coveredPx)) };
+}
+
 test("each tool shows one short tip in the status bar the first time it is used, and never again", async ({
   page,
 }) => {
@@ -34,6 +46,33 @@ test("each tool shows one short tip in the status bar the first time it is used,
   await expect(tip).toHaveCount(0);
   await editor.choose(TRACK_ITEM);
   await expect(tip).toHaveCount(0);
+});
+
+test.describe("at 1280×720", () => {
+  test.use({ viewport: { width: 1280, height: 720 } });
+
+  test("Tab through the side panel in Plan never leaves the focused control behind the tip", async ({
+    page,
+  }) => {
+    const editor = await EditorPage.openStarter(page, "train-loop");
+    await editor.chooseMode("plan");
+    await page.locator('[data-action="check-layout"]').click();
+    await expect(page.locator(".side-panel [data-tool-tip]")).toBeVisible();
+    await page.locator(".side-panel summary:visible").first().focus();
+    const covered: string[] = [];
+    let stops = 0;
+    for (
+      let stop = await page.evaluate(sidePanelStop);
+      stop !== null;
+      stop = await page.evaluate(sidePanelStop)
+    ) {
+      stops++;
+      if (stop.coveredPx > 0) covered.push(`${stop.name} is ${stop.coveredPx} px behind the tip`);
+      await page.keyboard.press("Tab");
+    }
+    expect(stops).toBeGreaterThan(1);
+    expect(covered).toEqual([]);
+  });
 });
 
 test.describe("at 1024×768", () => {

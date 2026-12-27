@@ -1,5 +1,6 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { startEditor } from "../connect/allocation-editor.test-support.ts";
 import type { AimedBackend } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -39,7 +40,7 @@ function usersRun(name: string): Uint8Array {
 
 async function importAndPlace(editor: Editor, backend: AimedBackend, name: string): Promise<void> {
   expect(await editor.importModelFile({ name, bytes: usersRun(name) })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);

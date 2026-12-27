@@ -142,6 +142,11 @@ async function cabinOnBaseplate(page: Page): Promise<LaidOut> {
   return { editor, fingers: await Fingers.of(page), cabin: cabin.item };
 }
 
+async function emptyCanvas(page: Page): Promise<Omit<LaidOut, "cabin">> {
+  const editor = await EditorPage.open(page);
+  return { editor, fingers: await Fingers.of(page) };
+}
+
 async function screenPoint(editor: EditorPage, x: number, z: number): Promise<Point> {
   const point = await editor.screenOf({ x, z });
   return { x: point.sx, y: point.sy };
@@ -203,7 +208,7 @@ test.describe("on a touchscreen", () => {
   });
 
   test("one finger dragging with the track tool draws track", async ({ page }) => {
-    const { editor, fingers } = await cabinOnBaseplate(page);
+    const { editor, fingers } = await emptyCanvas(page);
     const from = await screenPoint(editor, -24 * STUD, 28 * STUD);
     const to = await screenPoint(editor, 24 * STUD, 28 * STUD);
 
@@ -390,7 +395,7 @@ test.describe("on a touchscreen", () => {
   test("two fingers that spread past the threshold on their last move before lifting still zoom the view by that spread", async ({
     page,
   }) => {
-    const { editor, fingers } = await cabinOnBaseplate(page);
+    const { editor, fingers } = await emptyCanvas(page);
     const centre = await centreOf(page, "canvas.scene");
     const before = await cameraView(editor);
 
@@ -407,7 +412,7 @@ test.describe("on a touchscreen", () => {
   test("an iOS pinch zooms the view once: the gesture events WebKit fires alongside a two-finger touch pinch add no zoom of their own", async ({
     page,
   }) => {
-    const { editor, fingers } = await cabinOnBaseplate(page);
+    const { editor, fingers } = await emptyCanvas(page);
     const centre = await centreOf(page, "canvas.scene");
     const from = apart(centre, PINCH_SPREAD_PX);
     const to = apart(centre, 2 * PINCH_SPREAD_PX);
@@ -428,7 +433,7 @@ test.describe("on a touchscreen", () => {
   });
 
   test("a Safari trackpad pinch still zooms the view when no finger is down", async ({ page }) => {
-    const { editor } = await cabinOnBaseplate(page);
+    const { editor } = await emptyCanvas(page);
     const before = await cameraView(editor);
 
     await webKitGesture(page, "gesturestart", 1);
@@ -445,7 +450,7 @@ test.describe("on a touchscreen", () => {
     page,
   }) => {
     await page.goto("about:blank");
-    const { fingers } = await cabinOnBaseplate(page);
+    const { fingers } = await emptyCanvas(page);
     const opened = page.url();
     const view = await centreOf(page, "canvas.scene");
     const across = async (selector: string): Promise<readonly [Point, Point]> => {

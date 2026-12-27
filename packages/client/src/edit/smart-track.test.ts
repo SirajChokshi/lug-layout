@@ -31,6 +31,7 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
@@ -1301,7 +1302,7 @@ async function usersShedPlaced(): Promise<TrackDrawing> {
   expect(
     await editor.importModelFile({ name: USERS_SHED_FILE, bytes: await readFile(USERS_SHED) }),
   ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${USERS_SHED_FILE} didn't import`);
   await chosen(editor, item);

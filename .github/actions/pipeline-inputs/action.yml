@@ -1,10 +1,9 @@
 name: Pipeline inputs
-description: Says whether this job runs its whole-library pipeline checks, as the bundle job's run-scope step decided (the decided input). The bundle job skips a library job whose inputs a run doesn't change, so this says true whenever the job runs; it also says true when the bundle job didn't decide, so a run whose scope is unknown checks everything. tools/asset-pipeline/src/run-scope/run-scope.ts holds the rules.
+description: Decides in this job whether it runs its whole-library pipeline checks, from the files this run changes, so the job starts without waiting for the bundle job. Pushes to main, dispatched runs and the nightly run check everything. tools/asset-pipeline/src/run-scope/run-scope.ts holds the rules.
 inputs:
-  decided:
-    description: the bundle job's run-scope output for this job, true or false; empty when the bundle job didn't decide
-    required: false
-    default: ""
+  scope:
+    description: library-connectors or library-bake, the run-scope output this job follows
+    required: true
 outputs:
   changed:
     description: true when the checks have to run
@@ -12,12 +11,23 @@ outputs:
 runs:
   using: composite
   steps:
+    - id: scope
+      if: ${{ env.BRANCH_PUSH == 'true' || github.event_name == 'pull_request' }}
+      uses: ./.github/actions/run-scope
     - id: decide
       shell: bash
       env:
-        DECIDED: ${{ inputs.decided }}
+        SCOPE: ${{ inputs.scope }}
+        LIBRARY_CONNECTORS: ${{ steps.scope.outputs.library-connectors }}
+        LIBRARY_BAKE: ${{ steps.scope.outputs.library-bake }}
       run: |
-        if [ "$DECIDED" = false ]; then
+        set -euo pipefail
+        case "$SCOPE" in
+          library-connectors) decided="$LIBRARY_CONNECTORS" ;;
+          library-bake) decided="$LIBRARY_BAKE" ;;
+          *) echo "unknown pipeline scope: $SCOPE" >&2; exit 1 ;;
+        esac
+        if [ "$decided" = false ]; then
           echo "changed=false" >> "$GITHUB_OUTPUT"
           echo "This run changes none of the pipeline's inputs against its base, so this job's whole-library checks are left to main, its queue tails and the nightly run." >> "$GITHUB_STEP_SUMMARY"
         else

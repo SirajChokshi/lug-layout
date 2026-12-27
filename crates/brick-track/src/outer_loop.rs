@@ -3,6 +3,7 @@ use brick_math::zeta16::{
     add, compose_pose16, normalize_heading, poses_join16, to_studs, Pose16, HALF_TURN, ORDER, ZERO,
 };
 use rustc_hash::FxHashMap;
+use std::cmp::Reverse;
 
 use crate::ladder::{along_line, signed_turn, LaidPiece, Laying, PieceMove, Turnout};
 
@@ -385,10 +386,27 @@ enum Run {
     Corner(Vec<Walked>),
 }
 
-fn runs(steps: &[Walked]) -> Option<Vec<Run>> {
+fn first_side(steps: &[Walked]) -> Option<usize> {
     let count = steps.len();
-    let start =
-        (0..count).find(|&k| steps[k].turn == 0 && steps[(k + count - 1) % count].turn != 0)?;
+    let line = |step: &Walked| (normalize_heading(step.entry.heading) % QUARTER_TURN) as usize;
+    let mut straights_along = [0; QUARTER_TURN as usize];
+    for step in steps {
+        straights_along[line(step)] += step.straights;
+    }
+    (0..count)
+        .filter(|&k| steps[k].turn == 0 && steps[(k + count - 1) % count].turn != 0)
+        .min_by_key(|&k| {
+            let side = &steps[k];
+            (
+                !is_lattice(&side.entry),
+                Reverse(straights_along[line(side)]),
+                normalize_heading(side.entry.heading),
+            )
+        })
+}
+
+fn runs(steps: &[Walked], start: usize) -> Option<Vec<Run>> {
+    let count = steps.len();
     let ordered: Vec<Walked> = (0..count).map(|k| steps[(start + k) % count]).collect();
     let mut runs = Vec::new();
     let mut k = 0;
@@ -450,11 +468,9 @@ fn outer_of(
     cycle: &Cycle,
     apart: usize,
 ) -> Option<Vec<LaidPiece>> {
-    let runs = runs(&cycle.steps)?;
-    let first = cycle.steps.iter().enumerate().find(|&(k, step)| {
-        step.turn == 0 && cycle.steps[(k + cycle.steps.len() - 1) % cycle.steps.len()].turn != 0
-    })?;
-    let inner_start = first.1.entry;
+    let start = first_side(&cycle.steps)?;
+    let runs = runs(&cycle.steps, start)?;
+    let inner_start = cycle.steps[start].entry;
     let backward = shift(
         pieces,
         kit.straight,
@@ -690,9 +706,25 @@ mod tests {
     fn oval(pieces: &[Vec<Pose16>], kit: OuterLoopKit, straights: usize) -> Vec<LaidTrackPiece> {
         let mut side = vec![kit.straight; straights];
         side.extend(std::iter::repeat_n(kit.left, 8));
-        let steps: Vec<PieceMove> = side.iter().chain(side.iter()).copied().collect();
+        laid_loop(pieces, &side.repeat(2))
+    }
+
+    fn loop_with_cut_corners(
+        pieces: &[Vec<Pose16>],
+        kit: OuterLoopKit,
+        side: usize,
+        corner: usize,
+    ) -> Vec<LaidTrackPiece> {
+        let mut quarter = vec![kit.straight; side];
+        quarter.extend([kit.left; 2]);
+        quarter.extend(vec![kit.straight; corner]);
+        quarter.extend([kit.left; 2]);
+        laid_loop(pieces, &quarter.repeat(4))
+    }
+
+    fn laid_loop(pieces: &[Vec<Pose16>], steps: &[PieceMove]) -> Vec<LaidTrackPiece> {
         let mut laying = scratch(pieces);
-        let end = laying.lay_all(&Pose16::IDENTITY, &steps).unwrap();
+        let end = laying.lay_all(&Pose16::IDENTITY, steps).unwrap();
         assert_eq!(end, Pose16::IDENTITY);
         laying
             .laid
@@ -805,6 +837,102 @@ mod tests {
             at.z - 10.0 - 32.0,
         );
         assert_eq!(in_frame, in_world);
+    }
+
+    fn turned(laid: &[LaidTrackPiece], heading: i64) -> Vec<LaidTrackPiece> {
+        laid.iter()
+            .map(|&piece| LaidTrackPiece {
+                placement: compose_pose16(&pose([0; 8], heading), &piece.placement),
+                ..piece
+            })
+            .collect()
+    }
+
+    fn laid_from(laid: &[LaidTrackPiece], first: usize) -> Vec<LaidTrackPiece> {
+        let mut order = laid.to_vec();
+        order.rotate_left(first);
+        order
+    }
+
+    fn outer_beside_first_side(
+        pieces: &[Vec<Pose16>],
+        kit: OuterLoopKit,
+        laid: &[LaidTrackPiece],
+        heading: i64,
+    ) -> OuterLoop {
+        let beside = compose_pose16(&pose([0; 8], heading), &pose([8, 0, 0, 0, -20, 0, 0, 0], 0));
+        let at = to_studs(&beside.position);
+        chosen(&OuterLoops::new(pieces, kit, laid, 0), at.x, at.z)
+    }
+
+    #[test]
+    fn a_loop_with_cut_corners_gets_its_outer_sides_on_the_studs_at_the_crossover_spacing() {
+        let (pieces, kit) = kit_of(16);
+        for (side, corner) in [(4, 1), (1, 4)] {
+            let laid = loop_with_cut_corners(&pieces, kit, side, corner);
+            for first in 0..laid.len() {
+                let outer = outer_beside_first_side(&pieces, kit, &laid_from(&laid, first), 0);
+                let beside_first_side: Vec<f64> = outer
+                    .pieces
+                    .iter()
+                    .filter(|piece| {
+                        piece.piece == kit.straight.piece && is_lattice(&piece.placement)
+                    })
+                    .map(|piece| to_studs(&piece.placement.position).z)
+                    .filter(|&z| z < 0.0)
+                    .collect();
+                assert_eq!(outer.apart * 16, 32);
+                assert_eq!(
+                    beside_first_side,
+                    vec![-32.0; side + 4],
+                    "sides of {side} and corners of {corner}, piece {first} laid first"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_with_cut_corners_gets_the_same_outer_loop_whichever_piece_was_laid_first() {
+        let (pieces, kit) = kit_of(16);
+        for heading in 0..ORDER {
+            let laid = turned(&loop_with_cut_corners(&pieces, kit, 4, 1), heading);
+            let outer = outer_beside_first_side(&pieces, kit, &laid, heading);
+            for first in 1..laid.len() {
+                assert_eq!(
+                    outer_beside_first_side(&pieces, kit, &laid_from(&laid, first), heading),
+                    outer,
+                    "heading {heading}, piece {first} laid first"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_long_sides_of_a_loop_turned_to_any_heading_get_their_outer_line_at_the_crossover_spacing(
+    ) {
+        let (pieces, kit) = kit_of(16);
+        for (shape, laid) in [
+            ("oval", oval(&pieces, kit, 4)),
+            (
+                "loop with cut corners",
+                loop_with_cut_corners(&pieces, kit, 4, 1),
+            ),
+        ] {
+            for heading in 0..ORDER {
+                let outer = outer_beside_first_side(&pieces, kit, &turned(&laid, heading), heading);
+                let first_outer_piece = compose_pose16(
+                    &pose([0; 8], heading),
+                    &pose([-32, 0, 0, 0, -32, 0, 0, 0], 0),
+                );
+                assert!(
+                    outer
+                        .pieces
+                        .iter()
+                        .any(|piece| piece.placement == first_outer_piece),
+                    "{shape} at heading {heading}"
+                );
+            }
+        }
     }
 
     #[test]

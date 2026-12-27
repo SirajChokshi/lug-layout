@@ -10,6 +10,7 @@ import {
   writeRigidFrame,
 } from "@brr/domain";
 import { INSTANCE_MATRIX_FLOATS, type ChunkInstances, type ISceneBackend } from "@brr/render";
+import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlayModel } from "../play/play-models.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
@@ -149,6 +150,9 @@ export function standingGhost(
 }
 
 const POSE_STRIDE = 6;
+const BOX_CORNERS = 8;
+const POINT_FLOATS = 3;
+const BODY_CORNER_FLOATS = BOX_CORNERS * POINT_FLOATS;
 
 export interface VehicleLayers {
   placementOf(edge: number): number;
@@ -211,6 +215,8 @@ export class ConsistBodies {
   private readonly chunks: Array<ChunkInstances | null>;
   private readonly poses: Float64Array;
   private readonly hidden: Uint8Array;
+  private localBounds: Float64Array | null = null;
+  readonly corners: Float64Array;
 
   constructor(
     private readonly backend: ISceneBackend,
@@ -222,6 +228,7 @@ export class ConsistBodies {
     this.chunks = Array.from({ length: slots }, () => null);
     this.poses = new Float64Array(slots * POSE_STRIDE);
     this.hidden = new Uint8Array(consist.vehicles.length);
+    this.corners = new Float64Array(slots * BODY_CORNER_FLOATS);
     consist.vehicles.forEach((vehicle, v) => {
       rigidBodies(vehicle).forEach((rigid, body) => {
         if (!rigid) return;
@@ -237,6 +244,72 @@ export class ConsistBodies {
 
   shown(v: number): boolean {
     return this.hidden[v] !== 1;
+  }
+
+  writeCorners(): number {
+    let bounds = this.localBounds;
+    if (bounds === null) {
+      bounds = new Float64Array(this.chunks.length * BOX_FLOATS).fill(Number.NaN);
+      for (let slot = 0; slot < this.chunks.length; slot++) {
+        const chunk = this.chunks[slot];
+        if (!chunk) continue;
+        const b = slot * BOX_FLOATS;
+        bounds.fill(Number.POSITIVE_INFINITY, b, b + POINT_FLOATS);
+        bounds.fill(Number.NEGATIVE_INFINITY, b + POINT_FLOATS, b + BOX_FLOATS);
+        for (let i = 0; i < chunk.count; i++) {
+          const part = this.consist.parts[chunk.partIndex[i] ?? 0];
+          if (!part) continue;
+          const m = chunk.matrices;
+          for (let axis = 0; axis < POINT_FLOATS; axis++) {
+            const r = i * INSTANCE_MATRIX_FLOATS + axis * (POINT_FLOATS + 1);
+            let low = m[r + POINT_FLOATS] ?? 0;
+            let high = low;
+            for (let k = 0; k < POINT_FLOATS; k++) {
+              const scale = m[r + k] ?? 0;
+              const a = scale * (part.boundsMin[k] ?? 0);
+              const c = scale * (part.boundsMax[k] ?? 0);
+              low += Math.min(a, c);
+              high += Math.max(a, c);
+            }
+            bounds[b + axis] = Math.min(bounds[b + axis] ?? low, low);
+            bounds[b + POINT_FLOATS + axis] = Math.max(
+              bounds[b + POINT_FLOATS + axis] ?? high,
+              high,
+            );
+          }
+        }
+      }
+      this.localBounds = bounds;
+    }
+    let written = 0;
+    const p = this.poses;
+    for (let slot = 0; slot < this.chunks.length; slot++) {
+      const b = slot * BOX_FLOATS;
+      if (
+        !this.shown(Math.floor(slot / BODIES_PER_VEHICLE)) ||
+        !Number.isFinite(bounds[b] ?? Number.NaN)
+      )
+        continue;
+      const o = slot * POSE_STRIDE;
+      const cos = Math.cos(p[o + 3] ?? 0);
+      const sin = Math.sin(p[o + 3] ?? 0);
+      const cosPitch = Math.cos(p[o + 4] ?? 0);
+      const sinPitch = Math.sin(p[o + 4] ?? 0);
+      const cosRoll = Math.cos(p[o + 5] ?? 0);
+      const sinRoll = Math.sin(p[o + 5] ?? 0);
+      for (let corner = 0; corner < BOX_CORNERS; corner++) {
+        const x = bounds[b + (corner & 1 ? 3 : 0)] ?? 0;
+        const y0 = bounds[b + (corner & 2 ? 4 : 1)] ?? 0;
+        const z0 = bounds[b + (corner & 4 ? 5 : 2)] ?? 0;
+        const y = cosRoll * y0 - sinRoll * z0;
+        const z = sinRoll * y0 + cosRoll * z0;
+        const along = cosPitch * x - sinPitch * y;
+        this.corners[written++] = (p[o] ?? 0) + cos * along - sin * z;
+        this.corners[written++] = (p[o + 1] ?? 0) + sinPitch * x + cosPitch * y;
+        this.corners[written++] = (p[o + 2] ?? 0) + sin * along + cos * z;
+      }
+    }
+    return written;
   }
 
   show(v: number, shown: boolean): void {
