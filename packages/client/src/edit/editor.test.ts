@@ -34070,6 +34070,61 @@ it("places every click made with a baseplate while it loads, and holds another b
   });
 }, 90_000);
 
+it("lays quick straights where I clicked them when I move the view before the layout worker answers the first click", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, holdAnswers, giveAnswers } = started;
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  await workerAnswers(started);
+  holdAnswers();
+  backend.aim(0, 0);
+  const spots = [0, 960, 1920];
+  const waited = clickedDown(editor, spots);
+  backend.aim(640, 0);
+  giveAnswers();
+  const answered = await workerAnswers(started);
+
+  expect({
+    waited,
+    answered,
+    endsAt: editor
+      .dump()
+      .trackEnds.map(({ xLdu }) => xLdu)
+      .toSorted((a, b) => a - b),
+    refusedClicks: editor.refusedClicks,
+  }).toEqual({
+    waited: [false, true, true],
+    answered: true,
+    endsAt: spots.flatMap((x) => [x, x + 320]),
+    refusedClicks: 0,
+  });
+}, 120_000);
+
+it("deletes the baseplate I clicked, not the one that comes under that spot when I move the view before the layout worker answers", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, holdAnswers, giveAnswers } = started;
+  const place = settledPlacer(editor, backend);
+  for (const x of [0, 1280, 2560]) await place(SMALLER_BASEPLATE, x, 0);
+  editor.chooseItem(null);
+  backend.aim(2560, 0);
+  editor.click(0, 0, 0);
+  await workerAnswers(started);
+  backend.aim(0, 0);
+  holdAnswers();
+  editor.moveSelectionBy(320, 0, 0);
+  const waited = clickedDown(editor, [0]);
+  editor.deleteSelection(0);
+  const placedAtOnce = editor.snapshot().placements;
+  backend.aim(1280, 0);
+  giveAnswers();
+  await workerAnswers(started);
+
+  expect({ waited, placedAtOnce, left: Array.from(editor.dump().placements.x) }).toEqual({
+    waited: [true],
+    placedAtOnce: 3,
+    left: [1280, 2880],
+  });
+}, 120_000);
+
 const MY_BRICK_WITH_A_TURNED_HOLE = [
   "1 0 0 -8 0 1 0 0 0 1 0 0 0 1 3031.dat",
   "1 4 0 -32 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3700.dat",

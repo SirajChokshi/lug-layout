@@ -591,6 +591,7 @@ import type { RailMismatch } from "./track-drag.ts";
 import { takesStudAt } from "./track-studs.ts";
 import { TrackBridges } from "./track-bridges.ts";
 import { PlanReach } from "./plan-reach.ts";
+import { PointerView } from "./pointer-view.ts";
 import { MovedTrackEnds } from "./moved-track-ends.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
@@ -5083,6 +5084,7 @@ class ActionInput {
   hoverZ = 0;
   hovering = false;
   readonly ray = new Float64Array(RAY_FLOATS);
+  readonly view = new PointerView();
   keptAim = false;
   keptAimNdcX = 0;
   keptAimNdcY = 0;
@@ -5167,6 +5169,7 @@ class ActionInput {
     this.copied = input.copied;
     this.drag = input.drag;
     this.ray.set(input.ray);
+    this.view.copy(input.view);
     this.keptAimRay.set(input.keptAimRay);
     this.keptAimSideRays.set(input.keptAimSideRays);
   }
@@ -5541,6 +5544,8 @@ export class Editor implements IEditor, IEditedWorld {
   private inputDepth = 0;
   private failedInput: ActionInput | null = null;
   private replayingInput: ActionInput | null = null;
+  private replayView: PointerView | null = null;
+  private readonly liveView = new PointerView();
   private liveActionInput: ActionInput | null = null;
   private deferredHover = false;
   private dragReplay: (() => void) | null = null;
@@ -12120,6 +12125,10 @@ export class Editor implements IEditor, IEditedWorld {
       });
   }
 
+  private castPointerRay(ndcX: number, ndcY: number, out: Float64Array): void {
+    (this.replayView ?? this.backend).rayThrough(ndcX, ndcY, out);
+  }
+
   private groundPoint(
     ndcX: number,
     ndcY: number,
@@ -12127,7 +12136,7 @@ export class Editor implements IEditor, IEditedWorld {
     at: number,
     planeY = 0,
   ): boolean {
-    this.backend.rayThrough(ndcX, ndcY, this.ray);
+    this.castPointerRay(ndcX, ndcY, this.ray);
     const originY = this.ray[1] ?? 0;
     const directionY = this.ray[4] ?? 0;
     if (directionY >= 0 || originY <= planeY) return false;
@@ -12261,9 +12270,10 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const ndc = this.screenNdc;
-    this.backend.projectToNdc(x, planeY, z, ndc, 0);
-    this.backend.projectToNdc(x + STUD_LDU, planeY, z, ndc, 2);
-    this.backend.projectToNdc(x, planeY, z + STUD_LDU, ndc, 4);
+    const view = this.replayView ?? this.backend;
+    view.projectToNdc(x, planeY, z, ndc, 0);
+    view.projectToNdc(x + STUD_LDU, planeY, z, ndc, 2);
+    view.projectToNdc(x, planeY, z + STUD_LDU, ndc, 4);
     const xPx = widthPx / (NDC_SPAN * STUD_LDU);
     const yPx = heightPx / (NDC_SPAN * STUD_LDU);
     const ox = ndc[0] ?? 0;
@@ -13188,6 +13198,8 @@ export class Editor implements IEditor, IEditedWorld {
     input.activeRefId = this.activeRefId;
     input.activeTrain = this.activeTrain;
     input.ray.set(this.ray);
+    if (this.replayView === null) input.view.capture(this.backend);
+    else input.view.copy(this.replayView);
     input.keptAimRay.set(this.keptAimRay);
     input.keptAimSideRays.set(this.keptAimSideRays);
     input.mode = this.state.mode;
@@ -13354,20 +13366,25 @@ export class Editor implements IEditor, IEditedWorld {
     const live = this.saveActionInput();
     const previous = this.replayingInput;
     const previousLive = this.liveActionInput;
+    const previousView = this.replayView;
     this.writeActionCursor(input);
     this.writeActionTools(input);
     const installed = this.saveActionInput();
     const turnsMade = this.heldTurnsMade;
     this.replayingInput = input;
+    this.liveView.capture(this.backend);
+    this.replayView = input.view.sameAs(this.liveView) ? null : input.view;
     this.liveActionInput = previousLive ?? live;
     try {
       run();
     } finally {
+      const viewMoved = this.replayView !== null;
       this.replayingInput = previous;
+      this.replayView = previousView;
       this.liveActionInput = previousLive;
       const result = this.saveActionInput();
       const merged = this.saveActionInput(result);
-      if (!this.sameActionCursor(live, input)) {
+      if (viewMoved || !this.sameActionCursor(live, input)) {
         for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
         for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
       }
@@ -13410,6 +13427,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.writeActionCursor(merged);
       this.writeActionTools(merged);
       if (
+        viewMoved ||
         !this.sameActionCursor(live, input) ||
         !this.sameActionTools(live, installed) ||
         live.placementMode !== installed.placementMode ||
@@ -15313,6 +15331,11 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const widthPx = this.canvas?.clientWidth ?? 0;
     if (widthPx <= 0) return false;
+    if (this.replayView !== null) {
+      const sideX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+      this.replayView.rayThrough(sideX, this.pointerNdcY, this.sideRay);
+      return true;
+    }
     const sideNdc = this.sideRayNdc;
     sideNdc[RAY_NDC_X] = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
     sideNdc[RAY_NDC_Y] = this.pointerNdcY;
@@ -16368,7 +16391,7 @@ export class Editor implements IEditor, IEditedWorld {
   private cellHit(x: number, z: number): boolean {
     const drawing = this.drawingTrack();
     const planeY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
-    this.backend.projectToNdc(x, planeY, z, this.cellNdc, 0);
+    (this.replayView ?? this.backend).projectToNdc(x, planeY, z, this.cellNdc, 0);
     this.pointerNdcX = this.cellNdc[0] ?? 0;
     this.pointerNdcY = this.cellNdc[1] ?? 0;
     this.downRay(x, z);
@@ -18064,7 +18087,7 @@ export class Editor implements IEditor, IEditedWorld {
       ndcY === this.keptAimNdcY
     )
       this.ray.set(this.keptAimRay);
-    else this.backend.rayThrough(ndcX, ndcY, this.ray);
+    else this.castPointerRay(ndcX, ndcY, this.ray);
     return this.pickOnRay(this.ray, this.clickHit, drill) ? this.clickHit.member() : null;
   }
 
@@ -24727,7 +24750,7 @@ export class Editor implements IEditor, IEditedWorld {
       ndcY === this.keptAimNdcY
     )
       this.ray.set(this.keptAimRay);
-    else this.backend.rayThrough(ndcX, ndcY, this.ray);
+    else this.castPointerRay(ndcX, ndcY, this.ray);
     const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false, this.levelHold()));
     const standing = this.railYard.seatOf(train);
     const sameWay = grabbed && standing ? this.railYard.runsSameWay(grabbed, standing) : null;
@@ -24745,7 +24768,7 @@ export class Editor implements IEditor, IEditedWorld {
       held.ndcY === this.keptAimNdcY
     )
       this.ray.set(this.keptAimRay);
-    else this.backend.rayThrough(held.ndcX, held.ndcY, this.ray);
+    else this.castPointerRay(held.ndcX, held.ndcY, this.ray);
     const label = this.trainLabelOf(held.train.pose);
     const aim = this.clearedRailAim(
       this.railYard.aimStanding(held.train, this.ray, held.reversed, this.levelHold()),
