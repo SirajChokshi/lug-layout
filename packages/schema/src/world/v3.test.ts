@@ -370,17 +370,17 @@ describe("a shard filled with things that aren't records", () => {
     ]);
   }, 5_000);
 
-  it("refuses a world file whose shard lists 250,000 things that aren't placements, naming the first hundred and counting the rest", () => {
+  it("refuses a world file whose shard lists 250,000 things that aren't placements, naming the first ten and counting the rest", () => {
     const junk = { ...richShardV3, placements: Array.from({ length: 250_000 }, () => 0) };
 
     const read = readWorldFiles(new Map([...RICH_V3, ["shards/0_0.json", JSON.stringify(junk)]]));
     const told = read.ok ? [] : issueText(read.issues).split("; ");
 
-    expect([told.length, told[0], told[99], told[100]]).toEqual([
-      101,
+    expect([told.length, told[0], told[9], told[10]]).toEqual([
+      11,
       "shards/0_0.json.placements.0: must be an object",
-      "shards/0_0.json.placements.99: must be an object",
-      "and 249900 more",
+      "shards/0_0.json.placements.9: must be an object",
+      "and 249990 more",
     ]);
   }, 5_000);
 });
