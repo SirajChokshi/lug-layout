@@ -88,43 +88,13 @@ impl Models {
                 }
             })
             .collect();
-        self.parts.resize_with(
-            self.parts.len().max(starts.len().saturating_sub(1)),
-            KeptPart::default,
-        );
-        for (index, pair) in starts.windows(2).enumerate() {
-            let (from, to) = (pair[0] as usize, pair[1] as usize);
-            let slot = &mut self.parts[index];
-            slot.has_connectors = to > from;
-            slot.connectors = PartConnectors {
-                connectors: faces
-                    .get(from..to)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|face| PartConnector {
-                        gender: face.gender,
-                        axis: face.axis,
-                        sixteenths: face.origin,
-                    })
-                    .collect(),
-            };
-        }
         self.table = Some(TableKeep {
             connectors: ModelConnectors {
                 connectors,
                 instance_start: table.instance_start.clone(),
             },
             input: ModelInput {
-                part: part
-                    .iter()
-                    .map(|&p| {
-                        let at = p as usize;
-                        match (starts.get(at), starts.get(at + 1)) {
-                            (Some(from), Some(to)) if to > from => p,
-                            _ => NO_PART,
-                        }
-                    })
-                    .collect(),
+                part: part.to_vec(),
                 matrices: matrices.as_chunks::<TRANSFORM_FLOATS>().0.to_vec(),
             },
         });
@@ -222,22 +192,10 @@ fn read_part(words: &[u32], floats: &[f64]) -> Option<KeptPart> {
     })
 }
 
-fn read_input(w: &mut Words<'_>, floats: &[f64], parts: &[KeptPart]) -> Option<ModelInput> {
+fn read_input(w: &mut Words<'_>, floats: &[f64]) -> Option<ModelInput> {
     let instances = w.count()?;
-    let slots = w.take(instances)?;
-    let mut part = Vec::with_capacity(instances);
-    for &slot in slots {
-        if slot == NO_PART {
-            part.push(NO_PART);
-            continue;
-        }
-        part.push(match parts.get(slot as usize) {
-            Some(known) if !known.has_connectors => NO_PART,
-            _ => slot,
-        });
-    }
     Some(ModelInput {
-        part,
+        part: w.take(instances)?.to_vec(),
         matrices: transforms(floats, instances)?,
     })
 }
@@ -486,7 +444,7 @@ impl State {
 
     fn keep_connectors(&mut self) -> i32 {
         let mut w = Words::new(&self.words);
-        let Some(input) = read_input(&mut w, &self.floats, &self.models.parts) else {
+        let Some(input) = read_input(&mut w, &self.floats) else {
             return BAD_STAGING;
         };
         let Some(connectors) = read_connectors(&mut w, input.part.len()) else {
@@ -501,21 +459,18 @@ impl State {
             return MODEL_UNKNOWN;
         };
         let mut input = table.input.clone();
-        for slot in &mut input.part {
-            if !self
-                .models
-                .parts
-                .get(*slot as usize)
-                .is_some_and(|part| part.has_connectors)
-            {
-                *slot = NO_PART;
-            }
-        }
-        let instances = input.part.len();
-        let Some(slots) = self.words.get(..instances) else {
+        let Some(slots) = self.words.get(..input.part.len()) else {
             return BAD_STAGING;
         };
         let stud_slots = slots.to_vec();
+        for (part, &slot) in input.part.iter_mut().zip(slots) {
+            let kept = self.models.parts.get(slot as usize);
+            *part = if kept.is_some_and(|kept| kept.has_connectors) {
+                slot
+            } else {
+                NO_PART
+            };
+        }
         let parts = self.part_tables();
         let studs: Vec<Option<Vec<PartStud>>> =
             self.models.parts.iter().map(|p| p.studs.clone()).collect();
@@ -537,6 +492,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brick_layout::model_connectors::{model_table, TableFace, TableInstances, TableParts};
 
     fn state() -> State {
         State::from_plugins(None)
@@ -577,6 +533,70 @@ mod tests {
         assert!(state.models.parts.is_empty());
         assert!(state.models.primitives.is_empty());
         assert_eq!(state.model(OP_STUDS, 0, 0, 0), MODEL_UNKNOWN);
+    }
+
+    #[test]
+    fn a_side_stud_keeps_its_connector_when_the_model_lists_its_parts_in_another_order() {
+        let level = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let side_stud = TableFace {
+            shape: 0,
+            gender: 0,
+            axis: 4,
+            origin: [0, 0, 0],
+            free_origin: [0.0; 3],
+            free_axis: [0.0; 3],
+            piece: 0,
+        };
+        let faces = [
+            side_stud,
+            TableFace {
+                gender: 1,
+                axis: 2,
+                origin: [0, 640, 0],
+                ..side_stud
+            },
+        ];
+        let starts = [0, 1, 2];
+        let part = [0, 1];
+        let matrices = [level, level].concat();
+        let round = brick_connect::FaceSection {
+            code: 0,
+            size: 6.0,
+            length: 4.0,
+        };
+        let round = brick_connect::SnapShape::new(1, false, None, &[round]).unwrap();
+        let table = model_table(
+            &[round],
+            &TableParts {
+                faces: &faces,
+                starts: &starts,
+            },
+            &TableInstances {
+                part: &part,
+                matrices: &matrices,
+                submodels: None,
+            },
+        )
+        .unwrap();
+        let mut state = state();
+        state
+            .models
+            .remember_table(&table, &faces, &starts, &part, &matrices);
+        state.floats = vec![-6.0, 0.0, -6.0, 6.0, 4.0, 6.0];
+        assert_eq!(state.model(OP_PRIMITIVES, 1, 0, 0), 0);
+        state.words = vec![HAS_CONNECTORS, 1, 0, 0, 1, 2, 0, 0, 640, 0];
+        state.floats = vec![0.0; 6];
+        assert_eq!(state.model(OP_PART, 0, 0, 0), 0);
+        state.words = vec![HAS_CONNECTORS | HAS_STUDS, 1, 1, 0, 0, 4, 0, 0, 0, 0, 0];
+        state.floats = vec![0.0; 6];
+        state
+            .floats
+            .extend([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(state.model(OP_PART, 1, 0, 0), 0);
+        state.words = vec![1, NO_PART];
+        assert_eq!(state.model(OP_STUDS, 0, 0, 0), 0);
+        assert_eq!(state.out[..2], [1, 1]);
+        assert_eq!(state.out[state.out.len() - 3..], [0, 1, 0]);
     }
 
     #[test]
