@@ -34,6 +34,7 @@ const TOWARD_MINUS_Z: &str = "1 0 0 0 0 1 0 -1 0";
 const SIX_ALONG_PLUS_Z: &str = "6 0 0 0 0 -6 0 6 0";
 const SIX_ALONG_MINUS_Z: &str = "6 0 0 0 0 6 0 -6 0";
 const STEERING_ARM: &str = "parts/32069.dat";
+const A_HAIR: &str = "1 0 0.000001 0 1 0.000001 -0.000001 -0.000001 1";
 
 fn repo(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -695,6 +696,38 @@ fn raw_ring(sides: usize, radius: f64, turn: f64, decimals: usize, from: f64, to
             format!("4 16 {x1} {y1} {from} {x1} {y1} {to} {x2} {y2} {to} {x2} {y2} {from}\n")
         })
         .collect()
+}
+
+fn with_a_turned_copy(own_part: &str, away: u32, turn: &str) -> MemoryLibrary {
+    let mut files = fixture_library().0;
+    files.insert("parts/my-own-part.dat".to_string(), own_part.to_string());
+    files.insert(
+        "parts/my-turned-part.dat".to_string(),
+        format!(
+            "0 A user's part: another of their parts, turned a little\n\
+             0 BFC CERTIFY CCW\n\
+             1 16 {away} 0 0 {turn} my-own-part.dat\n"
+        ),
+    );
+    MemoryLibrary(files)
+}
+
+#[test]
+fn a_users_beam_drawn_far_from_its_origin_and_tilted_by_a_hair_seats_a_pin_in_each_end() {
+    let own_part = ends_only() + &raw_ring(16, 6.0, 0.0, 4, -16.0, 16.0);
+    let (beam, near_pin, far_pin) = (0, 1, 2);
+    for away in [4_000, 1_000_000] {
+        let model = format!(
+            "1 16 -{away} 0 0 1 0 0 0 1 0 0 0 1 my-turned-part.dat\n\
+             1 0 0 0 -18 0 0 1 0 1 0 -1 0 0 2780.dat\n\
+             1 0 0 0 18 0 0 1 0 1 0 -1 0 0 2780.dat\n"
+        );
+        assert_eq!(
+            seated_pairs_with(with_a_turned_copy(&own_part, away, A_HAIR), &model),
+            [(near_pin, beam), (far_pin, beam)].into(),
+            "{away} LDU away"
+        );
+    }
 }
 
 #[test]
