@@ -3246,12 +3246,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ),
       model,
     );
-    const catalogWarning = this.playModels.get(whole.id)?.catalogWarning;
+    const wholeModel =
+      this.playModels.get(whole.id) ??
+      this.standingModels.get(whole.id) ??
+      this.savedTrainModels.get(whole.id)?.model;
+    const catalogWarning = wholeModel?.catalogWarning;
     const identity = {
       name: source.name,
       label,
       sha256,
-      catalog: this.playModels.get(whole.id)?.catalog === true,
+      catalog: wholeModel?.catalog === true,
       ...(catalogWarning !== undefined ? { catalogWarning } : {}),
     };
     const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);

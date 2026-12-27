@@ -160,10 +160,13 @@ function carry(ids: Set<number>, from: number, to: number): void {
   if (ids.delete(from)) ids.add(to);
 }
 
+type OwedFacts = "all" | "partner" | "track" | "beside" | "meetings";
+
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
   private readonly metByTrack = new Set<PlacedModel>();
+  private readonly partnerOwed = new Set<PlacedModel>();
   private readonly meetingsStale = new Set<PlacedModel>();
   private readonly removedIds = new Set<number>();
   private readonly walked = new Set<number>();
@@ -176,6 +179,7 @@ export class PlanFacts {
   private asked = new Int32Array(16);
   private answered = new Int32Array(8);
   private readonly heldConnections = new Map<number, number>();
+  private heldAt = -1;
   private readonly queuedHeld: PlacedModel[] = [];
   private readonly onTrack = new Set<PlacedModel>();
   private readonly overTrack = new Set<PlacedModel>();
@@ -184,7 +188,9 @@ export class PlanFacts {
   private readonly studReach = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly attempted = new Int32Array(FACT_STRIDE);
-  private readonly owed = new Set<PlacedModel>();
+  private readonly owed = new Map<PlacedModel, OwedFacts>();
+  private holdOwed = false;
+  private deferred = false;
   private readonly uncheckedNeighbours = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
   private readonly lastStood = new WeakMap<PlacedModel, boolean>();
@@ -231,17 +237,20 @@ export class PlanFacts {
   }
 
   mapWith(crosswalk: Crosswalk): void {
+    this.heldConnections.clear();
     this.crosswalk = crosswalk;
     this.unmapped = new WeakMap();
     for (const model of this.placed.models()) this.dirty.add(model);
   }
 
   checkElementsWith(elements: ElementsCheck): void {
+    this.heldConnections.clear();
     this.elements = elements;
     for (const model of this.placed.models()) this.dirty.add(model);
   }
 
   noteAdded(models: ReadonlyArray<PlacedModel>): void {
+    this.heldConnections.clear();
     for (const model of models) {
       this.fresh.add(model);
       this.dirty.add(model);
@@ -250,12 +259,13 @@ export class PlanFacts {
   }
 
   noteWorld(models: ReadonlyArray<PlacedModel>): void {
-    this.standing.clear();
+    this.forgetStanding();
     this.onTrack.clear();
     this.overTrack.clear();
     this.dirty.clear();
     this.nearby.clear();
     this.metByTrack.clear();
+    this.partnerOwed.clear();
     this.meetingsStale.clear();
     this.removedIds.clear();
     this.walked.clear();
@@ -278,6 +288,7 @@ export class PlanFacts {
   }
 
   noteSupportChanged(box: WorldBox): void {
+    this.heldConnections.clear();
     this.placed.touching(this.withStudRise(box), this.near);
     for (const other of this.near) this.dirty.add(other);
   }
@@ -291,7 +302,7 @@ export class PlanFacts {
   }
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
-    this.standing.clear();
+    this.forgetStanding();
     for (const model of models) {
       this.forgetSupport(model);
       this.onTrack.delete(model);
@@ -323,7 +334,7 @@ export class PlanFacts {
   }
 
   noteTrackLaid(box: WorldBox): void {
-    this.standing.clear();
+    this.forgetStanding();
     this.placed.touching(box, this.near);
     for (const other of this.near) {
       this.nearby.add(other);
@@ -332,7 +343,7 @@ export class PlanFacts {
   }
 
   noteTrackChanged(): void {
-    this.standing.clear();
+    this.forgetStanding();
     for (const model of this.onTrack) this.dirty.add(model);
     for (const model of this.overTrack) {
       this.dirty.add(model);
@@ -341,6 +352,7 @@ export class PlanFacts {
   }
 
   noteReplaced(removed: ReadonlyArray<PlacedModel>, added: ReadonlyArray<PlacedModel>): void {
+    this.heldConnections.clear();
     for (let i = 0; i < added.length; i++) {
       const from = removed[i];
       const to = added[i];
@@ -380,6 +392,7 @@ export class PlanFacts {
       const other = this.searched.modelAt(neighbour);
       if (!other) continue;
       this.dirty.add(other);
+      this.heldConnections.delete(neighbour);
       this.meetingsCurrent.delete(other);
       this.forgetPairs(other);
     }
@@ -402,7 +415,16 @@ export class PlanFacts {
     }
   }
 
+  defer(): void {
+    this.deferred = true;
+  }
+
+  get isDeferred(): boolean {
+    return this.deferred;
+  }
+
   flush(out: PlacedModel[]): number {
+    this.deferred = false;
     out.length = 0;
     this.keepStanding();
     this.trackBridges.forget();
@@ -410,27 +432,34 @@ export class PlanFacts {
       if (this.placed.contains(model)) this.recheckNeighboursOf(model);
       else this.uncheckedNeighbours.delete(model);
     }
-    for (const model of this.owed) this.dirty.add(model);
+    if (this.heldAt !== this.layout.editorVersion) this.heldConnections.clear();
+    for (const [model, owed] of this.owed) this.oweAgain(model, owed);
     this.owed.clear();
+    this.holdOwed = false;
     try {
       this.holdAll();
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
-      for (const model of this.queuedHeld) this.owed.add(model);
+      this.holdOwed = true;
       return 0;
     }
     for (const model of this.dirty) {
       if (!this.placed.contains(model)) continue;
-      if (this.settled(model, () => this.measure(model))) this.rewritten.add(model);
+      if (this.settled(model, "all", () => this.measure(model))) this.rewritten.add(model);
     }
     const rewalk = this.addedMayOverlap();
     for (const model of this.nearby) {
       if (this.dirty.has(model) || !this.placed.contains(model)) continue;
-      if (this.settled(model, () => this.remeasureBeside(model, rewalk))) this.rewritten.add(model);
+      const owed = this.besideFacts(model, rewalk);
+      if (this.settled(model, owed, () => this.remeasureBeside(model, owed))) {
+        this.rewritten.add(model);
+      }
     }
     for (const model of this.meetingsStale) {
       if (this.dirty.has(model) || this.nearby.has(model) || !this.placed.contains(model)) continue;
-      if (this.settled(model, () => this.remeasureMeetings(model))) this.rewritten.add(model);
+      if (this.settled(model, "meetings", () => this.remeasureMeetings(model))) {
+        this.rewritten.add(model);
+      }
     }
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
@@ -439,24 +468,32 @@ export class PlanFacts {
     this.dirty.clear();
     this.nearby.clear();
     this.metByTrack.clear();
+    this.partnerOwed.clear();
     this.meetingsStale.clear();
     this.removedIds.clear();
     this.fresh.clear();
     this.rewritten.clear();
-    if (this.owed.size === 0) this.standing.clear();
+    if (this.owed.size === 0) this.forgetStanding();
     return out.length;
+  }
+
+  private forgetStanding(): void {
+    this.standing.clear();
+    this.heldConnections.clear();
   }
 
   private keepStanding(): void {
     const { generation, generationB } = this.layout;
     if (generation === this.standingA && generationB === this.standingB) return;
-    this.standing.clear();
+    this.forgetStanding();
     this.standingA = generation;
     this.standingB = generationB;
   }
 
   get owes(): boolean {
     return (
+      this.deferred ||
+      this.holdOwed ||
       this.owed.size > 0 ||
       this.uncheckedNeighbours.size > 0 ||
       this.reheld.size > 0 ||
@@ -464,7 +501,33 @@ export class PlanFacts {
     );
   }
 
-  private settled(model: PlacedModel, measure: () => boolean): boolean {
+  private oweAgain(model: PlacedModel, owed: OwedFacts): void {
+    switch (owed) {
+      case "all":
+        this.dirty.add(model);
+        return;
+      case "partner":
+        this.nearby.add(model);
+        this.partnerOwed.add(model);
+        return;
+      case "track":
+        this.nearby.add(model);
+        this.metByTrack.add(model);
+        return;
+      case "beside":
+        this.nearby.add(model);
+        return;
+      case "meetings":
+        this.meetingsStale.add(model);
+        return;
+      default: {
+        const unhandled: never = owed;
+        throw new Error(`unhandled owed facts ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private settled(model: PlacedModel, owed: OwedFacts, measure: () => boolean): boolean {
     this.attempted.set(model.facts);
     const meetings = model.meetings;
     try {
@@ -473,7 +536,7 @@ export class PlanFacts {
       if (!isLayoutPending(error)) throw error;
       model.facts.set(this.attempted);
       model.meetings = meetings;
-      this.owed.add(model);
+      this.owed.set(model, owed);
       return false;
     }
   }
@@ -515,14 +578,21 @@ export class PlanFacts {
     return false;
   }
 
-  private remeasureBeside(model: PlacedModel, rewalk: boolean): boolean {
+  private besideFacts(model: PlacedModel, rewalk: boolean): OwedFacts {
+    if (rewalk || this.partnerOwed.has(model) || this.partnerRemoved(model.facts)) {
+      return "partner";
+    }
+    return this.metByTrack.has(model) ? "track" : "beside";
+  }
+
+  private remeasureBeside(model: PlacedModel, owed: OwedFacts): boolean {
     if (!this.walked.has(model.id)) return this.measure(model);
     const id = this.measurableIdOf(model);
     if (id === NOT_PLACED) return this.measure(model);
     const changed =
-      rewalk || this.partnerRemoved(model.facts)
+      owed === "partner"
         ? this.writePartner(model, id)
-        : this.metByTrack.has(model) && this.writeOverlap(model, id, modelPartner(model.facts));
+        : owed === "track" && this.writeOverlap(model, id, modelPartner(model.facts));
     this.writeHeld(model, id);
     const reconnected = this.writeConnections(model, id);
     const met = this.refreshMeetings(model, id);
@@ -565,6 +635,7 @@ export class PlanFacts {
     const stretches = this.stretches;
     met.length = 0;
     this.placed.touching(model.box, this.near);
+    let waits = false;
     for (const other of this.near) {
       const theirs = other.shape?.footing;
       if (other === model || !theirs || theirs.length === 0) continue;
@@ -579,15 +650,22 @@ export class PlanFacts {
         stretches,
       );
       const otherId = this.placedIdOf(other);
-      if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(other, otherId)) {
+      if (stretches.length === 0 || otherId === NOT_PLACED) continue;
+      let joined: number;
+      try {
+        if (!this.stands(other, otherId)) continue;
+        joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        waits = true;
         continue;
       }
-      const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
       for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
         stretches[k + MEETING_JOINED] = joined;
         for (let f = 0; f < MEETING_FLOATS; f++) met.push(stretches[k + f] ?? 0);
       }
     }
+    if (waits) throw LAYOUT_PENDING;
     return met.length === 0 ? NO_MEETINGS : Float64Array.from(sortedMeetings(met));
   }
 
@@ -714,7 +792,6 @@ export class PlanFacts {
   }
 
   private writeHeldAll(): void {
-    this.heldConnections.clear();
     let count = 0;
     if (this.asked.length < this.queuedHeld.length * 2) {
       this.asked = new Int32Array(this.queuedHeld.length * 4);
@@ -726,7 +803,7 @@ export class PlanFacts {
       if (model === undefined) continue;
       try {
         const id = this.measurableIdOf(model);
-        if (id === NOT_PLACED) continue;
+        if (id === NOT_PLACED || this.heldConnections.has(id)) continue;
         const stands = this.stands(model, id);
         this.asked[count * 2] = id;
         this.asked[count * 2 + 1] = stands ? 1 : 0;
@@ -740,6 +817,7 @@ export class PlanFacts {
     if (count === 0) return;
     if (this.layout.status.state !== "loaded") return;
     this.search.heldBy(this.asked, count, this.answered);
+    this.heldAt = this.layout.editorVersion;
     for (let k = 0; k < count; k++) {
       this.heldConnections.set(this.asked[k * 2] ?? NOT_PLACED, this.answered[k] ?? 0);
     }

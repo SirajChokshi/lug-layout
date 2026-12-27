@@ -15,6 +15,7 @@ const OWED_ELSEWHERE = 512;
 const NDC_SPAN_LDU = 4000;
 const BLOCKED_TEXT =
   "Can't move: 3811 Baseplate 32 × 32, Green: overlaps 3867 Baseplate 16 × 16, Green";
+const LOCATED_BLOCKED_TEXT = `${BLOCKED_TEXT} (24.5 studs right and 80.5 studs forward from the layout's starting point)`;
 
 type Opened = Awaited<ReturnType<typeof editorOn>>;
 
@@ -179,7 +180,12 @@ it("names the blocked model of a selection and moves nothing, and says so again 
     after: standing(opened),
     said: [first, second].map((outcome) => (outcome === null ? null : spokenText(outcome.text))),
     again: (second?.serial ?? 0) - (first?.serial ?? 0),
-  }).toEqual({ selected: 12, after: before, said: [BLOCKED_TEXT, BLOCKED_TEXT], again: 1 });
+  }).toEqual({
+    selected: 12,
+    after: before,
+    said: [LOCATED_BLOCKED_TEXT, LOCATED_BLOCKED_TEXT],
+    again: 1,
+  });
 }, 240_000);
 
 it("moves models, track and the train on it together, and an undo pressed before the layout worker answers takes it all back", async () => {

@@ -1,4 +1,4 @@
-import { LABEL_AT, PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, placementLabel } from "@brr/domain";
+import { PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, locatedLabel } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
@@ -18,8 +18,12 @@ import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
 import { builderName } from "./builder-name.ts";
 import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
+export type LocationFormatter = (x: number, z: number, subject?: Subject) => string;
+
 export interface ReasonContext {
   readonly held?: string;
+  readonly location?: LocationFormatter;
+  readonly showPlace?: boolean;
 }
 
 type PlanTrackReasonCode = (typeof PLAN_TRACK_REASON)[keyof typeof PLAN_TRACK_REASON];
@@ -79,11 +83,42 @@ function counted(count: number, one: string, many: string): string {
 }
 
 function nameOf(subject: Subject | undefined, fallback = SOMETHING): string {
-  if (subject?.name === undefined) return fallback;
+  return subject?.name === undefined ? fallback : builderName(subject.name);
+}
+
+function locatedSubject(subject: Subject, location: LocationFormatter | undefined): Subject {
+  if (subject.at === undefined || subject.name === undefined) return subject;
+  const { at, ...rest } = subject;
   const name = builderName(subject.name);
-  if (subject.at === undefined) return name;
-  const { x, z } = subject.at;
-  return placementLabel(LABEL_AT, name, x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU);
+  return {
+    ...rest,
+    name:
+      location === undefined
+        ? name
+        : locatedLabel(
+            name,
+            location(at.x / SIXTEENTHS_PER_LDU, at.z / SIXTEENTHS_PER_LDU, subject),
+          ),
+  };
+}
+
+function locatedReason(reason: Reason, location: LocationFormatter | undefined): Reason {
+  const located =
+    reason.subjects.some((subject) => subject.at !== undefined) ||
+    (reason.remedies?.some((remedy) => remedy.subjects.some((s) => s.at !== undefined)) ?? false);
+  if (!located) return reason;
+  return {
+    ...reason,
+    subjects: reason.subjects.map((subject) => locatedSubject(subject, location)),
+    ...(reason.remedies === undefined
+      ? {}
+      : {
+          remedies: reason.remedies.map((remedy) => ({
+            ...remedy,
+            subjects: remedy.subjects.map((subject) => locatedSubject(subject, location)),
+          })),
+        }),
+  };
 }
 
 function otherName(subject: Subject | undefined, context: ReasonContext): string {
@@ -611,19 +646,25 @@ function unled(reason: Reason, lead: Subject): Reason {
   return { ...reason, subjects: reason.subjects.filter((subject) => subject !== lead) };
 }
 
-function memberLedText(reason: Reason, lead: Subject): string {
-  const known = MEMBER_LED_TEXT.get(reason);
+function memberLedText(reason: Reason, lead: Subject, context: ReasonContext): string {
+  const known = context.location === undefined ? MEMBER_LED_TEXT.get(reason) : undefined;
   if (known !== undefined) return known;
   const held = builderName(lead.name ?? lead.id);
-  const text = `${held}: ${phrased(unled(reason, lead), { held })}`;
-  MEMBER_LED_TEXT.set(reason, text);
+  const text = `${held}: ${phrased(unled(reason, lead), { ...context, held })}`;
+  if (context.location === undefined) MEMBER_LED_TEXT.set(reason, text);
   return text;
 }
 
-export function reasonText(reason: Reason, context: ReasonContext = {}): string {
+export function reasonText(original: Reason, options: ReasonContext = {}): string {
+  const reason = locatedReason(original, options.location);
+  const context =
+    options.showPlace &&
+    original.subjects.some((subject) => subject.at !== undefined && subject.name !== undefined)
+      ? { ...options, showPlace: false }
+      : options;
   const lead = reason.subjects.find(isLead);
   if (lead === undefined) return phrased(reason, context);
-  if (lead.kind === SUBJECT.member) return memberLedText(reason, lead);
+  if (lead.kind === SUBJECT.member) return memberLedText(reason, lead, context);
   return `${lead.name ?? lead.id}: ${phrased(unled(reason, lead), context)}`;
 }
 
@@ -661,7 +702,22 @@ function textOf(reason: Reason, context: ReasonContext): string {
         ? said
         : said(reason, context);
   const remedies = remedyTexts(reason.remedies);
-  return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
+  const at = reason.at;
+  const where =
+    context.showPlace && context.location !== undefined && at !== undefined
+      ? context.location(
+          at.x / SIXTEENTHS_PER_LDU,
+          at.z / SIXTEENTHS_PER_LDU,
+          reason.subjects.find((subject) => subject.kind === SUBJECT.placement),
+        )
+      : null;
+  const placed =
+    where === null || text.includes(where)
+      ? text
+      : text.endsWith(".")
+        ? `${text.slice(0, -1)} (${where}).`
+        : `${text} (${where})`;
+  return remedies.length === 0 ? placed : `${placed}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
 const NAMED_AS_TYPED: ReadonlySet<string> = new Set([

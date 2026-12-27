@@ -722,6 +722,7 @@ export interface IWorldFiles {
 
 export interface IWorldSession extends IWorldFiles {
   ldrawExportHeader(recapture?: () => void): Promise<LdrawExportHeader>;
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T>;
   view(): WorldSessionView;
   blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
   modelFileName(sha256: string): string | null;
@@ -5304,6 +5305,10 @@ export class WorldSession implements IWorldSession {
     return (await retry()) === "done";
   }
 
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T> {
+    return this.inFileQueue(() => this.savingMeanwhile(read));
+  }
+
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
     let followed: string | null = planId;
     let name = this.planService.plans().find((plan) => plan.id === planId)?.name ?? planId;
@@ -5390,9 +5395,10 @@ export class WorldSession implements IWorldSession {
     const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
     const { files } = partsList;
     return {
-      [PLAN_SHEET_FILE]: await this.planService.settle(() =>
-        this.sheets.printable(edited, planId, partsList),
-      ),
+      [PLAN_SHEET_FILE]: await this.planService.settle(() => {
+        edited.settlePlanChecks();
+        return this.sheets.printable(edited, planId, partsList);
+      }),
       [PARTS_CSV_FILE]: files.plainCsv,
       [BRICKLINK_XML_FILE]: files.brickLinkXml,
       [REBRICKABLE_CSV_FILE]: files.rebrickableCsv,

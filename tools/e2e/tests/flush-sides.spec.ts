@@ -216,6 +216,40 @@ test("baseplates brought beside a placed baseplate snap flush edge to edge in as
   await besideFlushes(page, editor, holed, BASEPLATE, BASEPLATE_SPAN / 2 + SMALL_SPAN / 2, false);
 });
 
+test("a baseplate brought near another's corner meets it corner to corner, and the plates between them fit the same grid", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
+  const [placed] = await editor.poses();
+  if (!placed) throw new Error("the first baseplate wasn't placed");
+  const corner = { x: placed.x - BASEPLATE_SPAN, z: placed.z - BASEPLATE_SPAN };
+  for (const [dx, dz] of [
+    [1, 0],
+    [0, 1],
+    [-1, -1],
+    [0, 0],
+  ] as const) {
+    await editor.hoverPlacementAt(BASEPLATE, {
+      x: corner.x + dx * STUD,
+      z: corner.z + dz * STUD,
+    });
+    const hover = await editor.hoverIn("assist");
+    const label = `a baseplate ${dx}, ${dz} studs off the corner`;
+    expect(hover.placement?.accepted, `${label} is accepted`).toBe(true);
+    expect(hover.placement?.pose, `${label} meets it corner to corner`).toEqual({
+      ...corner,
+      yPlates: placed.yPlates,
+      rot: 0,
+    });
+  }
+  const grid = [corner, { x: placed.x, z: corner.z }, { x: corner.x, z: placed.z }];
+  for (const at of grid) {
+    await editor.placeAt(BASEPLATE, at);
+    await expect.poll(() => editor.poses()).toContainEqual({ ...placed, ...at });
+  }
+});
+
 test("a user's own holed module brought beside another, and into an L-shaped module's notch, snaps flush edge to edge in assist mode", async ({
   page,
 }) => {

@@ -12,6 +12,7 @@ import {
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
 import { LAYOUT_PENDING, type LayoutLink, type LayoutTrackEngine } from "./layout-link.ts";
+import { sameOutline } from "./sent-outlines.ts";
 
 interface Steps {
   inFlight: boolean;
@@ -38,14 +39,6 @@ interface ClearanceState {
   children: ClearanceState[];
 }
 
-function sameOutline(a: Float64Array, b: Float64Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let k = 0; k < a.length; k++) {
-    if (!Object.is(a[k], b[k])) return false;
-  }
-  return true;
-}
-
 const NO_RUN: ReadonlyArray<number> = [];
 const PARKED_JOBS = 8;
 const CLEARANCE_HISTORY = 4096;
@@ -53,7 +46,7 @@ const FINISHED: ReadonlySet<KernelClosureStatus> = new Set(["exact", "blocked", 
 
 @injectable()
 export class LayoutClosureKernel implements ClosureKernel {
-  private readonly clearanceChanges = new Map<number, ClearanceState[]>();
+  private readonly clearanceChanges = new Map<number, ClearanceState[] | null>();
   private lastClearanceVersion = 0;
   private clearanceStates = 0;
   private clearanceHistoryLimit = CLEARANCE_HISTORY;
@@ -87,7 +80,7 @@ export class LayoutClosureKernel implements ClosureKernel {
 
   clearanceNew(): number {
     const handle = this.track.clearanceNew();
-    this.clearanceChanges.set(handle, [this.newClearanceState(null)]);
+    this.clearanceChanges.set(handle, null);
     return handle;
   }
 
@@ -104,20 +97,34 @@ export class LayoutClosureKernel implements ClosureKernel {
     const before = this.track.clearanceCount(handle);
     const after = this.track.clearanceTruncate(handle, count);
     const states = this.clearanceChanges.get(handle);
-    if (states !== undefined && after !== before) states.length = after + 1;
+    if (states && after !== before) states.length = after + 1;
     return after;
   }
 
   clearanceAdd(handle: number, outlines: ReadonlyArray<Float64Array>): number {
-    for (const outline of outlines) this.trackClearanceAppend(handle, outline);
-    return this.track.clearanceCount(handle);
+    const count = this.track.clearanceAdd(handle, outlines);
+    this.followAppends(handle);
+    return count;
   }
 
   trackClearanceAppend(handle: number, outline: Float64Array): void {
     this.track.trackClearanceAppend(handle, outline);
+    this.followAppends(handle);
+  }
+
+  private followAppends(handle: number): void {
     const states = this.clearanceChanges.get(handle);
-    const parent = states?.[states.length - 1];
-    if (states === undefined || parent === undefined) return;
+    if (!states) return;
+    const sent = this.track.clearanceOutlines(handle);
+    for (let k = states.length - 1; k < sent.length; k++) {
+      const outline = sent[k];
+      if (outline) this.followAppend(states, outline.points);
+    }
+  }
+
+  private followAppend(states: ClearanceState[], outline: Float64Array): void {
+    const parent = states[states.length - 1];
+    if (parent === undefined) return;
     for (let k = 0; k < parent.children.length; k++) {
       const child = parent.children[k];
       if (child?.outline && sameOutline(child.outline, outline)) {
@@ -126,7 +133,7 @@ export class LayoutClosureKernel implements ClosureKernel {
       }
     }
     if (this.clearanceStates >= this.clearanceHistoryLimit) this.forgetClearanceBranches();
-    const next = this.newClearanceState(outline.slice());
+    const next = this.newClearanceState(outline);
     parent.children.push(next);
     states.push(next);
   }
@@ -139,6 +146,7 @@ export class LayoutClosureKernel implements ClosureKernel {
   private forgetClearanceBranches(): void {
     this.clearanceStates = 0;
     for (const states of this.clearanceChanges.values()) {
+      if (!states) continue;
       for (let k = 0; k < states.length; k++) {
         const state = states[k];
         const next = states[k + 1];
@@ -150,7 +158,12 @@ export class LayoutClosureKernel implements ClosureKernel {
   }
 
   private version(handle: number): string {
-    const states = this.clearanceChanges.get(handle);
+    let states = this.clearanceChanges.get(handle);
+    if (states === null) {
+      states = [this.newClearanceState(null)];
+      this.clearanceChanges.set(handle, states);
+      this.followAppends(handle);
+    }
     const state = states?.[states.length - 1];
     return state === undefined ? "" : `${this.track.clearanceCount(handle)}.${state.version}`;
   }

@@ -57,6 +57,11 @@ export class HeldModelsLink {
   private scene: HeldModelsInput | null = null;
   private sceneVersion = 0;
   private readonly models: HeldModelsInput[] = [];
+  private readonly pieces: HeldModelsInput[] = [];
+  private readonly pieceIds = new WeakMap<
+    object,
+    { readonly studs: object; readonly id: number }
+  >();
 
   constructor(private readonly link: LayoutLink) {}
 
@@ -66,6 +71,7 @@ export class HeldModelsLink {
     const fresh = this.epoch === -1;
     this.epoch = this.link.restarts;
     if (fresh) return;
+    for (const piece of this.pieces) this.send(HELD_MODELS.piece, piece);
     if (this.scene) this.send(HELD_MODELS.scene, this.scene);
     for (const model of this.models) this.send(HELD_MODELS.model, model);
   }
@@ -93,6 +99,22 @@ export class HeldModelsLink {
     const kept = input.copy();
     this.models.push(kept);
     this.send(HELD_MODELS.model, kept);
+    return id;
+  }
+
+  pieceId(surface: object, studs: object): number | undefined {
+    const known = this.pieceIds.get(surface);
+    return known?.studs === studs ? known.id : undefined;
+  }
+
+  addPiece(surface: object, studs: object, input: HeldModelsInput): number {
+    this.sync();
+    const id = this.pieces.length;
+    input.floats.words[0] = id;
+    const kept = input.copy();
+    this.pieces.push(kept);
+    this.pieceIds.set(surface, { studs, id });
+    this.send(HELD_MODELS.piece, kept);
     return id;
   }
 

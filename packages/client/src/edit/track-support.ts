@@ -210,12 +210,8 @@ function framedPartPose(
   const part = placedPartPose(frame, placement);
   const offsetX = runFrame.xLdu * SIXTEENTHS_PER_LDU;
   const offsetZ = runFrame.zLdu * SIXTEENTHS_PER_LDU;
-  return {
-    ...part,
-    x: part.x + offsetX,
-    z: part.z + offsetZ,
-    exact: part.exact && Number.isInteger(offsetX) && Number.isInteger(offsetZ),
-  };
+  const exact = part.exact && Number.isInteger(offsetX) && Number.isInteger(offsetZ);
+  return { ...part, x: part.x + offsetX, z: part.z + offsetZ, exact };
 }
 
 function placedPartPose(frame: TrackPartFrame, placement: Pose16): PartPose {
@@ -244,7 +240,7 @@ export function placedStudsInto(
   runFrame: PlacementFrame,
   origins: Float64Array,
   out: Float64Array,
-): void {
+): Readonly<PartPose> {
   const part = framedPartPose(frame, placement, runFrame);
   for (let i = 0, o = 0; i < origins.length; i += 2, o += PLACED_STUD_FLOATS) {
     const ox = origins[i] ?? 0;
@@ -255,6 +251,7 @@ export function placedStudsInto(
     out[o + 1] = z;
     out[o + 2] = part.exact && Number.isInteger(x) && Number.isInteger(z) ? 1 : 0;
   }
+  return part;
 }
 
 export interface TrackEndAt {

@@ -104,7 +104,7 @@ export const LAYOUT_ASK = {
   groupEvaluate: 52,
 } as const;
 
-export const HELD_MODELS = { scene: 0, model: 1, check: 2, clear: 3 } as const;
+export const HELD_MODELS = { scene: 0, model: 1, check: 2, clear: 3, piece: 4 } as const;
 
 export const HELD_MODEL_EVENT = {
   blocked: 0,
@@ -685,6 +685,7 @@ export type EnvelopeCall =
       readonly job: number;
       readonly boxes: Float64Array;
       readonly count: number;
+      readonly counts?: Int32Array;
       readonly budget: number;
       readonly units: number;
     }
@@ -711,7 +712,14 @@ export type EnvelopeReply =
       readonly made: boolean;
       readonly failed: string | null;
     }
-  | { readonly kind: "clearance"; readonly job: number; readonly verdict: KernelClearance }
+  | {
+      readonly kind: "clearance";
+      readonly job: number;
+      readonly verdict: KernelClearance;
+      readonly verdicts?: ReadonlyArray<KernelClearance>;
+      readonly from?: number;
+      readonly more?: boolean;
+    }
   | {
       readonly kind: "outline";
       readonly job: number;

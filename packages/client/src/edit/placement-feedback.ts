@@ -123,6 +123,7 @@ export interface PickCue {
 export interface QueuedPlacementView {
   readonly x: number;
   readonly z: number;
+  readonly location: string;
 }
 
 export interface LabelledItem {
@@ -790,8 +791,8 @@ export function placementVerdict(tone: PlacementTone): PlacementVerdict | null {
   }
 }
 
-export function queuedText({ x, z }: QueuedPlacementView): string {
-  return `Queued at ${studsText(x)}, ${studsText(z)}`;
+export function queuedText({ location }: QueuedPlacementView): string {
+  return `Queued ${location}`;
 }
 
 function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {

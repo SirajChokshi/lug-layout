@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 100;
+pub const PROTOCOL: u32 = 110;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -635,9 +635,10 @@ impl State {
         let held = &mut self.tracks.held_models;
         let mut answer = Vec::new();
         let done = match op {
-            0 => held.set_scene(input, f64::from(brick_connect::SQUARE)),
+            0 => held.set_scene(input),
             1 => held.set_model(input),
             2 => held.check(&self.tracks.clearances, input, &mut answer),
+            4 => held.set_piece(input, f64::from(brick_connect::SQUARE)),
             3 => {
                 held.clear();
                 Ok(())

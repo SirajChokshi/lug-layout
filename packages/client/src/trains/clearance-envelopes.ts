@@ -292,6 +292,7 @@ function trainsNamed(labels: ReadonlyArray<string>, sections: ReadonlyArray<numb
 export class ClearanceEnvelopes {
   private built: Built | null = null;
   private checking: Built | null = null;
+  private checksLeft = 0;
   private version = 0;
   private labelsVersion = 0;
   private seenKernel: EnvelopeKernel | null = null;
@@ -379,6 +380,38 @@ export class ClearanceEnvelopes {
     if (!verdict) return null;
     this.checking = null;
     return this.explain(built, verdict);
+  }
+
+  startChecks(boxes: Float64Array, counts: Int32Array): ReadonlyArray<TrainClearance> | null {
+    const built = this.current();
+    this.checking = null;
+    if (!built || built.envelope === null) return Array.from(counts, () => CLEAR);
+    this.checking = built;
+    this.checksLeft = counts.length;
+    const first = built.kernel.envelopeChecksStart(
+      built.envelope,
+      boxes,
+      counts,
+      CLEARANCE_BUDGET,
+      CHECK_UNITS_PER_CALL,
+    );
+    return this.explained(built, first);
+  }
+
+  continueChecks(): ReadonlyArray<TrainClearance> | null {
+    const built = this.current();
+    if (!built || built !== this.checking || built.envelope === null) return null;
+    return this.explained(built, built.kernel.envelopeChecksResume(built.envelope));
+  }
+
+  private explained(
+    built: Built,
+    verdicts: ReadonlyArray<KernelClearance> | null,
+  ): ReadonlyArray<TrainClearance> | null {
+    if (verdicts === null) return null;
+    this.checksLeft -= verdicts.length;
+    if (this.checksLeft <= 0) this.checking = null;
+    return verdicts.map((verdict) => this.explain(built, verdict));
   }
 
   renamed(verdict: TrainClearance): TrainClearance {

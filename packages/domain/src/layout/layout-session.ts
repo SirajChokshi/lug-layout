@@ -47,6 +47,7 @@ import {
   type KernelSwap,
   type KernelPlanOutline,
   type KernelPlanRegion,
+  ENVELOPE_BOX_FLOATS,
   PLAN_PIECE_WORDS,
   PLAN_PIECE_FLOATS,
   type KernelEndRail,
@@ -123,6 +124,7 @@ import {
   type StagedBody,
   type StagedModel,
 } from "./layout-protocol.ts";
+import { OutlineLists, KNOWN_OUTLINE, type SharedOutline } from "./shared-outlines.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
 import { TrackQuestionReader } from "./track-questions.ts";
 
@@ -297,6 +299,10 @@ const TRACK_DRAG_SHORT_CROSSING_APPROACH_WORDS = 6;
 class TrackEngineHost {
   private readonly kits = new Map<number, number>();
   private readonly clearances = new Map<number, number>();
+  private readonly outlines = new Map<number, SharedOutline>();
+  private readonly outlineLists = new OutlineLists(({ number }) => {
+    this.outlines.delete(number);
+  });
   private readonly jobs = new Map<number, DragJob>();
   private readonly seamStart = { position: new Float64Array(8), heading: 0 };
   private readonly seamGoal = { position: new Float64Array(8), heading: 0 };
@@ -345,7 +351,6 @@ class TrackEngineHost {
   private scratchSkips = new Int32Array(16);
   private readonly skipList = { ids: new Int32Array(0), length: 0 };
   private scratchOut = new Int32Array(DRAG_OUT_FLOOR);
-  private scratchOutline = new Float64Array(64);
   private readonly fit = {
     along: 0,
     aside: 0,
@@ -365,6 +370,21 @@ class TrackEngineHost {
 
   clearance(id: number): number {
     return id === 0 ? 0 : (this.clearances.get(id) ?? id);
+  }
+
+  private readOutline(cursor: LayoutCursor): SharedOutline {
+    const number = cursor.next();
+    if (cursor.peek(0) === KNOWN_OUTLINE) {
+      cursor.next();
+      const known = this.outlines.get(number);
+      if (!known) throw new RangeError(`the page never sent track outline ${number}`);
+      return known;
+    }
+    const points = new Float64Array(cursor.peek(1));
+    readFloatsInto(cursor, points);
+    const outline = { number, points, uses: 0 };
+    this.outlines.set(number, outline);
+    return outline;
   }
 
   private dragOut(length: number): Int32Array {
@@ -417,6 +437,7 @@ class TrackEngineHost {
         for (const job of this.jobs.values()) kernel.closureDrop(job.handle);
         this.kits.clear();
         this.clearances.clear();
+        this.outlineLists.clear();
         this.jobs.clear();
         if (this.heldModelsUsed) kernel.trackHeldModels(HELD_MODELS.clear, this.scratchFloats, 0);
         this.heldModelsUsed = false;
@@ -445,6 +466,7 @@ class TrackEngineHost {
       case TRACK_ENGINE.clearanceNew: {
         const id = cursor.next();
         if (!this.clearances.has(id)) this.clearances.set(id, kernel.clearanceNew());
+        this.outlineLists.open(id);
         return;
       }
       case TRACK_ENGINE.clearanceDrop: {
@@ -452,19 +474,24 @@ class TrackEngineHost {
         const known = this.clearances.get(id);
         if (known !== undefined) kernel.clearanceDrop(known);
         this.clearances.delete(id);
+        this.outlineLists.drop(id);
         return;
       }
       case TRACK_ENGINE.clearanceTruncate: {
         const id = cursor.next();
-        kernel.clearanceTruncate(this.clearance(id), cursor.next());
+        const count = cursor.next();
+        kernel.clearanceTruncate(this.clearance(id), count);
+        this.outlineLists.truncate(id, count);
         return;
       }
       case TRACK_ENGINE.clearanceAdd: {
         const id = cursor.next();
-        const length = cursor.peek(1);
-        if (this.scratchOutline.length < length) this.scratchOutline = new Float64Array(length * 2);
-        readFloatsInto(cursor, this.scratchOutline);
-        kernel.trackClearanceAppend(this.clearance(id), this.scratchOutline.subarray(0, length));
+        const handle = this.clearance(id);
+        for (let left = cursor.next(); left > 0; left--) {
+          const outline = this.readOutline(cursor);
+          kernel.trackClearanceAppend(handle, outline.points);
+          this.outlineLists.add(id, outline);
+        }
         return;
       }
       case TRACK_ENGINE.seamKitNew: {
@@ -1039,6 +1066,7 @@ export class LayoutSession {
     readonly envelope: number;
     readonly job: number;
     readonly units: number;
+    readonly batch: ClearanceBatch | null;
   }> = [];
   private readonly outlinesOwed: Array<{
     readonly handle: number;
@@ -1066,10 +1094,26 @@ export class LayoutSession {
         this.reply({ kind: "clearance", job: owed.job, verdict: CANCELLED_VERDICT });
         continue;
       }
+      const { batch } = owed;
+      if (batch !== null && !batch.running) {
+        if (!this.nextClearance(owed.envelope, batch, deadlineMs)) continue;
+        this.clearancesOwed.shift();
+        this.reply(clearanceReply(owed.job, CLEAR_VERDICT, batch));
+        continue;
+      }
       const verdict = kernel.envelopeCheckResume(owed.envelope, owed.units);
       if (verdict === null) continue;
+      if (batch !== null) {
+        batch.running = false;
+        batch.verdicts.push(verdict);
+        continue;
+      }
       this.clearancesOwed.shift();
       this.reply({ kind: "clearance", job: owed.job, verdict });
+    }
+    const waiting = this.clearancesOwed[0];
+    if (waiting?.batch && waiting.batch.verdicts.length > waiting.batch.sent) {
+      this.reply(clearanceReply(waiting.job, CLEAR_VERDICT, waiting.batch, true));
     }
     while (this.outlinesOwed.length > 0 && this.now() < deadlineMs) {
       const owed = this.outlinesOwed[0];
@@ -3072,6 +3116,34 @@ export class LayoutSession {
   private readonly guideways = new Map<number, number>();
   private readonly envelopes = new Map<number, number | null>();
 
+  private nextClearance(
+    envelope: number,
+    batch: ClearanceBatch,
+    deadlineMs = Number.POSITIVE_INFINITY,
+  ): boolean {
+    const { call, counts, verdicts } = batch;
+    while (verdicts.length < counts.length) {
+      if (this.now() >= deadlineMs) return false;
+      const count = counts[verdicts.length] ?? 0;
+      const end = batch.at + count * ENVELOPE_BOX_FLOATS;
+      const boxes = call.boxes.subarray(batch.at, end);
+      batch.at = end;
+      const verdict = this.kernel.envelopeCheckStart(
+        envelope,
+        boxes,
+        count,
+        call.budget,
+        call.units,
+      );
+      if (verdict === null) {
+        batch.running = true;
+        return false;
+      }
+      verdicts.push(verdict);
+    }
+    return true;
+  }
+
   private envelope(call: EnvelopeCall): void {
     const kernel = this.kernel;
     switch (call.op) {
@@ -3109,6 +3181,37 @@ export class LayoutSession {
       case "check": {
         const envelope = this.envelopes.get(call.handle) ?? null;
         this.cancelOwedClearance(call.handle);
+        if (call.counts !== undefined) {
+          const batch: ClearanceBatch = {
+            call,
+            counts: call.counts,
+            at: 0,
+            sent: 0,
+            running: false,
+            verdicts: [],
+          };
+          if (envelope === null) {
+            for (let k = 0; k < call.counts.length; k++) batch.verdicts.push(CLEAR_VERDICT);
+          } else if (this.background) {
+            this.clearancesOwed.push({
+              handle: call.handle,
+              envelope,
+              job: call.job,
+              units: call.units,
+              batch,
+            });
+            return;
+          } else {
+            while (!this.nextClearance(envelope, batch)) {
+              let verdict = kernel.envelopeCheckResume(envelope, call.units);
+              while (verdict === null) verdict = kernel.envelopeCheckResume(envelope, call.units);
+              batch.running = false;
+              batch.verdicts.push(verdict);
+            }
+          }
+          this.reply(clearanceReply(call.job, CLEAR_VERDICT, batch));
+          return;
+        }
         if (envelope !== null && this.background) {
           const verdict = kernel.envelopeCheckStart(
             envelope,
@@ -3123,6 +3226,7 @@ export class LayoutSession {
               envelope,
               job: call.job,
               units: call.units,
+              batch: null,
             });
             return;
           }
@@ -3772,6 +3876,30 @@ export class LayoutSession {
       }
     }
   }
+}
+
+interface ClearanceBatch {
+  readonly call: Extract<EnvelopeCall, { op: "check" }>;
+  readonly counts: Int32Array;
+  at: number;
+  sent: number;
+  running: boolean;
+  readonly verdicts: KernelClearance[];
+}
+
+function clearanceReply(
+  job: number,
+  verdict: KernelClearance,
+  batch: ClearanceBatch | null,
+  more = false,
+): EnvelopeReply {
+  if (batch === null) return { kind: "clearance", job, verdict };
+  const from = batch.sent;
+  const verdicts = batch.verdicts.slice(from);
+  batch.sent = batch.verdicts.length;
+  return more
+    ? { kind: "clearance", job, verdict, verdicts, from, more }
+    : { kind: "clearance", job, verdict, verdicts, from };
 }
 
 function checked(

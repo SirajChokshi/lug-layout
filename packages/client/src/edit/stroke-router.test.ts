@@ -394,10 +394,13 @@ it("mirrors a clearance into the layout module within the closure's work budget"
   const budgeted = new KernelClearClosure(kernel);
   const clearance = new TrackClearance();
   for (let i = 0; i < 100; i++) clearance.addRect(i * 40, 0, i * 40 + 20, 20);
-  const added = vi.spyOn(budgeted.engine, "clearanceAdd");
+  const added = vi.spyOn(budgeted.engine, "clearanceFill");
   try {
     const ready = budgeted.prepare(clearance, new TrackClearance(), 1);
-    expect({ ready, withinBudget: added.mock.calls.length <= 8 }).toEqual({
+    expect({
+      ready,
+      withinBudget: added.mock.calls.flatMap(([, outlines]) => outlines).length <= 8,
+    }).toEqual({
       ready: false,
       withinBudget: true,
     });

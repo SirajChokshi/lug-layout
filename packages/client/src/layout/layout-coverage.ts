@@ -387,7 +387,8 @@ export class LayoutCoverage implements CoverageRemote {
     this.invalidations++;
     this.resetStorage();
     this.saved.clear();
-    this.announce(true);
+    if (this.installed) this.announce(true);
+    else this.settledRevision++;
   }
 
   private resetStorage(): void {
