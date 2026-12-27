@@ -1353,11 +1353,7 @@ export class TrackEditSession implements ITrackEditSession {
       if (end === null) continue;
       if (this.verdicts[end] === VERDICT_UNKNOWN) {
         const joint = this.jointOf(words, i, end, true);
-        this.verdicts[end] =
-          joint !== null &&
-          this.snapBlock(track, held, track.jointSnap(arrangement, joint)) === null
-            ? VERDICT_JOINS
-            : VERDICT_REFUSED;
+        this.verdicts[end] = this.jointFits(track, held, joint) ? VERDICT_JOINS : VERDICT_REFUSED;
       }
       if (this.verdicts[end] === VERDICT_JOINS) return end;
     }
@@ -1568,10 +1564,7 @@ export class TrackEditSession implements ITrackEditSession {
       const key = end * arrangement.ends.length + (words[at + CANDIDATE_HELD] ?? 0);
       let fits = this.bodyVerdicts.get(key);
       if (fits === undefined) {
-        const joint = this.jointOf(words, i, end, false);
-        fits =
-          joint !== null &&
-          this.snapBlock(track, held, track.jointSnap(arrangement, joint)) === null;
+        fits = this.jointFits(track, held, this.jointOf(words, i, end, false));
         this.bodyVerdicts.set(key, fits);
       }
       if (!fits) continue;
@@ -2780,7 +2773,18 @@ export class TrackEditSession implements ITrackEditSession {
     return block;
   }
 
-  private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
+  private jointFits(track: TrackDrawing, held: HeldPiece, joint: SnapJoint | null): boolean {
+    if (joint === null) return false;
+    const { placement, yPlates } = joint;
+    const snap = { placement, yPlates, replaces: NO_LAID, lineUnmet: false };
+    return this.snapBlock(track, held, snap) === null;
+  }
+
+  private snapBlock(
+    track: TrackDrawing,
+    held: HeldPiece,
+    snap: Pick<PieceSnap, "placement" | "yPlates" | "replaces" | "lineUnmet">,
+  ): TrackBlock | null {
     if (held.outerRefusal === "wont-close") return OUTER_LOOP_WONT_CLOSE;
     if (held.outerRefusal === "no-spacing") return OUTER_LOOP_NO_SPACING;
     if (held.outerRefusal === "uneven-side") return OUTER_LOOP_UNEVEN_SIDE;

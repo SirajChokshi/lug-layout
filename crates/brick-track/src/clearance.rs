@@ -238,6 +238,15 @@ impl Clearance {
         Ok(())
     }
 
+    pub fn covers(&self, x: f64, z: f64) -> Result<bool, ClearanceError> {
+        let range = cell_range(&[x, z, x, z], 0.0, 0.0)?;
+        Ok((range.x0..=range.x1)
+            .flat_map(|cx| (range.z0..=range.z1).map(move |cz| (cx, cz)))
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .any(|&member| contains(self.outline(member as usize).points, x, z)))
+    }
+
     fn first_overlap(
         &self,
         placed: Placed<'_>,

@@ -57,7 +57,7 @@ import {
 import { PLATE_LDU, STUD_LDU, type Zeta16 } from "@brr/math";
 import {
   TRACK_DRAG_CLEAR,
-  TRACK_DRAG_COVERING,
+  TRACK_DRAG_COVERS,
   TRACK_DRAG_DONE,
   TRACK_DRAG_PROJECT,
   TRACK_DRAG_SHORT_CROSSING_APPROACH,
@@ -786,7 +786,7 @@ class TrackEngineHost {
               ? TRACK_DRAG_PROJECT_WORDS
               : queryOp === TRACK_DRAG_SHORT_CROSSING_APPROACH
                 ? TRACK_DRAG_SHORT_CROSSING_APPROACH_WORDS
-                : queryOp === TRACK_DRAG_COVERING
+                : queryOp === TRACK_DRAG_COVERS
                   ? status
                   : 1;
         this.writeOut(words, status, this.dragOut(length));

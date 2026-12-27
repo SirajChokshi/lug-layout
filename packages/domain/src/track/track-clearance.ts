@@ -313,7 +313,6 @@ export class TrackClearance {
   private readonly outlines: Float64Array[] = [];
   private readonly pooled: Float64Array[] = [];
   private readonly joinedPair = [NO_OBSTACLE, NO_OBSTACLE];
-  private readonly covering: number[] = [];
   readonly mirror = new ClearanceMirror(this.outlines);
 
   bind(engine: TrackDrag): void {
@@ -464,12 +463,10 @@ export class TrackClearance {
   }
 
   covers(x: number, z: number): boolean {
-    this.coveringIds(x, z, this.covering);
-    return this.covering.length > 0;
+    return this.mirror.covers(x, z);
   }
 
-  coveringIds(x: number, z: number, out: number[]): void {
-    out.length = 0;
-    if (this.outlines.length > 0) this.mirror.covering(x, z, out);
+  coversEach(points: Float64Array, count: number, out: Uint8Array): void {
+    this.mirror.coversEach(points, count, out);
   }
 }
