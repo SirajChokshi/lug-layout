@@ -26084,10 +26084,11 @@ export class Editor implements IEditor, IEditedWorld {
       if (squared > ringSquared) break;
       this.shiftModelsInto(held, targets, dx + ox, dz + oz);
       let joints: number;
+      const owedBeforeJoints = this.layoutLink.owed;
       try {
         joints = this.matedJoints(held, joiners, targets.modelPoses);
       } catch (error) {
-        if (isLayoutPending(error)) {
+        if (this.askedAnew(error, owedBeforeJoints)) {
           const start = i;
           let end = start;
           while (
@@ -26119,10 +26120,11 @@ export class Editor implements IEditor, IEditedWorld {
       if (joints < 0) continue;
       this.shiftPiecesInto(held, targets, dx + ox, dz + oz);
       let refusal: RefusedClick | null;
+      const owedBeforeRefusal = this.layoutLink.owed;
       try {
         refusal = this.groupRefusal(held, targets);
       } catch (error) {
-        if (isLayoutPending(error)) {
+        if (this.askedAnew(error, owedBeforeRefusal)) {
           const order = this.memberRanking.rank(targets.modelPoses, held.models);
           this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
             this.withLaidSupportsMoved(held, targets.piecePoses, (withdrawn) =>
@@ -26306,10 +26308,11 @@ export class Editor implements IEditor, IEditedWorld {
         return NO_GROUP_LIFT;
       const connected = this.connectedOf(member.placeable);
       let lift: LiftUnder;
+      const { owed } = this.layoutLink;
       try {
         lift = this.liftUnder(member.placeable, connected, target, this.groupLiftUnder, withheld);
       } catch (error) {
-        if (isLayoutPending(error)) {
+        if (this.askedAnew(error, owed)) {
           const start = index;
           this.search.withdrawn(withheld, () =>
             this.prefetchLayout(held.models.length - start, (question) => {
