@@ -2870,6 +2870,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-origin-frame.json` |
 | `packages/test-fixtures/compiler-wire/bake-piece-recorded.json` |
 | `packages/test-fixtures/compiler-wire/bake-recorded-undrawn.json` |
+| `packages/test-fixtures/compiler-wire/bake-saved-vehicles.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
 | `packages/test-fixtures/compiler-wire/bake-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-unenclosed.json` |
