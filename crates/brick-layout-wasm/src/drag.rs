@@ -898,7 +898,6 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "drag_cases.rs"]
 mod cases;
 
 #[cfg(test)]

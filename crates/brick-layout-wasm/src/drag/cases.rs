@@ -1,17 +1,12 @@
-#[path = "blocker_cases.rs"]
 mod blockers;
-#[path = "ramp_cases.rs"]
-mod ramp_cases;
-#[path = "../../brick-layout/tests/random/mod.rs"]
-mod random;
+mod ramps;
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use blockers::{any_blocker, any_covering};
 use brick_math::trig::{cos, planar_length, sin};
-use ramp_cases::{any_arming, any_band, any_ramp_question, ramp_answer, ramp_kit, ramp_scene};
-use random::Random;
+use ramps::{any_arming, any_band, any_ramp_question, ramp_answer, ramp_kit, ramp_scene};
 
 use super::*;
 
@@ -27,6 +22,22 @@ const NONE: i32 = -1;
 type Point = [f64; 2];
 type Outline = Vec<Point>;
 type Coefficients = [f64; COEFFICIENTS];
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((mixed ^ (mixed >> 31)) % limit as u64) as usize
+    }
+
+    fn among<T: Copy>(&mut self, choices: &[T]) -> T {
+        choices[self.below(choices.len())]
+    }
+}
 
 fn odds(random: &mut Random, one_in: usize) -> bool {
     random.below(one_in) == 0
