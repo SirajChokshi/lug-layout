@@ -8,6 +8,7 @@ import {
 import type { ReactNode } from "react";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
+import { focusLayoutSoon } from "./use-editor-input.ts";
 
 const MODE_FACES: Readonly<Record<ShellMode, { readonly label: string; readonly icon: IconName }>> =
   {
@@ -39,7 +40,10 @@ export function ShellModeSwitch({
             aria-pressed={each === mode}
             disabled={!shellModeOffered(each, play)}
             title={commandSpec(command).title}
-            onClick={() => onChoose(each)}
+            onClick={(event) => {
+              onChoose(each);
+              if (each === "play" && event.detail === 0) focusLayoutSoon();
+            }}
           >
             <Icon name={face.icon} />
             {face.label}
