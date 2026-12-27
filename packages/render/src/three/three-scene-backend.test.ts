@@ -4859,6 +4859,33 @@ describe("a chunk whose rows have rested", () => {
     expect(drawnPartTriangles(chunkMeshes(backend))).toEqual(atRest);
   });
 
+  it("merges its chunks while the view is still and asks for one frame once all are merged", () => {
+    const backend = restingBackend();
+    const nextFrame = framesAsked(backend);
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    backend.setChunk(2, partlyVoxelizedChunk(HANDED_REBUILD_SHIFT_LDU));
+    drawUntilRest(backend);
+    nextFrame();
+    vi.advanceTimersByTime(WELL_PAST_REST_MS);
+    let now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => ++now);
+    const asked: boolean[] = [];
+    const drawn: boolean[] = [];
+    while (backend.needsFrame() && asked.length < MOST_MERGING_FRAMES) {
+      const needed = backend.needsFrameAfterMerging();
+      asked.push(needed);
+      if (needed) drawn.push(...nextFrame().map(({ stillChanged }) => stillChanged));
+    }
+    clock.mockRestore();
+
+    expect(asked.length).toBeGreaterThan(3);
+    expect(asked.slice(0, -1)).toEqual(asked.slice(1).map(() => false));
+    expect(asked.at(-1)).toBe(true);
+    expect(drawn).toEqual([true]);
+    expect(mergedMeshes(backend)).toHaveLength(2);
+    expect(backend.needsFrame()).toBe(false);
+  });
+
   it.each<{
     readonly how: string;
     readonly from: ChunkTier;

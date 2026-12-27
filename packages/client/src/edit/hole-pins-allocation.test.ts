@@ -190,6 +190,7 @@ it("stages my own module's empty Technic holes across a walk's whole window besi
 it("unloads the holes of my own module once a later build replaces it, and still offers every pin that joins the build I hold", async () => {
   const offered = pinsOffered(besideItsCopy);
   const { part, collected } = hoveredThenDropped(besideItsCopy);
+  besideItsCopy.builtAgain();
   for (let round = 0; round < ROUNDS_TO_COLLECT && !collected(); round++) {
     await nextTask();
     globalThis.gc?.();
