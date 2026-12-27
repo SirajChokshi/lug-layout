@@ -810,13 +810,16 @@ function shortfallText(held: TrackPieceView, shortfall: HeldShortfall): string {
   }
 }
 
+export function heldShortfallText(held: TrackPieceView): string | null {
+  const { blocked, shortfall, onLaid } = held;
+  return blocked?.code === TRACK_REASON.crossesPiece && shortfall && !onLaid
+    ? shortfallText(held, shortfall)
+    : null;
+}
+
 function heldFitText(held: TrackPieceView): string | null {
-  const { blocked, shortfall } = held;
-  if (blocked) {
-    return blocked.code === TRACK_REASON.crossesPiece && shortfall
-      ? shortfallText(held, shortfall)
-      : reasonText(blocked);
-  }
+  const { blocked } = held;
+  if (blocked) return heldShortfallText(held) ?? reasonText(blocked);
   if (held.replaces > 0) {
     const replaced = replacedKindsOf(held) ?? [];
     const named =
