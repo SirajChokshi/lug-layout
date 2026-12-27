@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./setup-checklist": "./src/setup-checklist-page.tsx",
     "./tokens.css": "./src/tokens.css",
     "./base.css": "./src/base.css",
     "./icons.css": "./src/icons/icons.css"

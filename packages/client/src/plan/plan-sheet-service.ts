@@ -36,7 +36,15 @@ import {
   type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
-import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
+import { WHOLE_PLAN_SELECTION, type SheetSet } from "../sheets/sheet-sets.ts";
+import { plural } from "../sheets/sheet-blocks.ts";
+import { buildSetupChecklist } from "./setup-checklist.ts";
+import {
+  findSetupChecklist,
+  listSetupChecklists,
+  saveSetupChecklist,
+  setupChecklistId,
+} from "./setup-checklist-store.ts";
 import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { IEventDetails } from "../event/event-details.ts";
@@ -77,7 +85,14 @@ export interface PlanSheetShapes {
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
 }
 
+export interface SetupTrain {
+  readonly name: string;
+  readonly vehicles: number;
+  readonly box: LduRect;
+}
+
 export interface IPlanSheetSource extends IBomSource {
+  setupTrains?(planId: string): ReadonlyArray<SetupTrain>;
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
@@ -89,6 +104,12 @@ export type SheetDownload =
   | { readonly ok: false; readonly refused: ReadonlyArray<string> };
 
 export interface IPlanSheetService {
+  saveSetupChecklist(
+    source: IPlanSheetSource,
+    worldId: string,
+    planId: string,
+    sets: ReadonlyArray<SheetSet>,
+  ): Promise<string>;
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string;
   download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
   downloadAll(
@@ -271,6 +292,55 @@ export class PlanSheetService implements IPlanSheetService {
     });
   }
 
+  async saveSetupChecklist(
+    source: IPlanSheetSource,
+    worldId: string,
+    planId: string,
+    sets: ReadonlyArray<SheetSet>,
+  ): Promise<string> {
+    const world = source.bomWorld();
+    const version = this.plans.version();
+    const { sheet, unloaded, leftOut, trains } = await this.plans.settle(() => ({
+      sheet: this.sheetOf(source, planId, null),
+      unloaded: this.plans.unloadedCount(planId),
+      leftOut: this.plans.leftOutCount(planId),
+      trains: source.setupTrains?.(planId) ?? [],
+    }));
+    const missing = [
+      ...(unloaded > 0
+        ? [
+            `${plural(unloaded, "placement", "placements")} hadn't loaded when this checklist was saved.`,
+          ]
+        : []),
+      ...(leftOut > 0
+        ? [
+            `${plural(leftOut, "placement", "placements")} ${leftOut === 1 ? "is" : "are"} left out of this plan.`,
+          ]
+        : []),
+    ];
+    const id = setupChecklistId(worldId, sheet.name);
+    const previous = findSetupChecklist(
+      await listSetupChecklists(),
+      worldId,
+      { id: planId, name: sheet.name },
+      this.plans.plans(),
+    );
+    const checklist = await buildSetupChecklist(
+      { id, worldId, planId },
+      source.worldName(),
+      sheet,
+      trains,
+      sets,
+      missing,
+      { composer: this.composer, svg: this.svg, nextTask: this.nextTask },
+    );
+    if (source.bomWorld() !== world || this.plans.version() !== version) {
+      throw new Error("The plan changed while the checklist was being saved. Open it again.");
+    }
+    await saveSetupChecklist(checklist, previous?.id ?? id);
+    return id;
+  }
+
   async download(
     source: IPlanSheetSource,
     planId: string,
@@ -408,6 +478,16 @@ export class PlanSheetService implements IPlanSheetService {
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       const tablesUnder = underRows[i] ?? [];
       const placement: SheetPlacement = {
+        identity: JSON.stringify([
+          segment,
+          rows.refOf(row),
+          rows.minX(row),
+          rows.minY(row),
+          rows.minZ(row),
+          rows.maxX(row),
+          rows.maxY(row),
+          rows.maxZ(row),
+        ]),
         number,
         name,
         label: rows.labelOf(row),

@@ -88,6 +88,29 @@ function keyEntries(placements: ReadonlyArray<SheetPlacement>): ReadonlyArray<Ke
   return [...byNumber].map(([number, listed]) => ({ number, placements: listed }));
 }
 
+export interface SetupSheetEntry {
+  readonly number: number;
+  readonly placements: ReadonlyArray<SheetPlacement>;
+  readonly label: string;
+  readonly where: string;
+}
+
+export function setupSheetEntries(
+  placements: ReadonlyArray<SheetPlacement>,
+  from: LduRect | null,
+): ReadonlyArray<SetupSheetEntry> {
+  return keyEntries(placements)
+    .toSorted((a, b) => a.number - b.number)
+    .map((entry) => {
+      return {
+        number: entry.number,
+        placements: entry.placements,
+        label: entryLine(entry),
+        where: measured(placementsBox(entry.placements), from),
+      };
+    });
+}
+
 function groupIssue(placements: ReadonlyArray<SheetPlacement>): PlacementIssue | null {
   return placements.reduce<PlacementIssue | null>(
     (all, placement) => mergedIssue(all, placement.issue),

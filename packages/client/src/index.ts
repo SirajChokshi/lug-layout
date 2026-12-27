@@ -357,6 +357,16 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export {
+  keepSetupChecklistOffline,
+  setupChecklistOfflineReady,
+} from "./plan/setup-checklist-offline.ts";
+export {
+  findSetupChecklist,
+  listSetupChecklists,
+  setupChecklistError,
+  setupChecklistUrl,
+} from "./plan/setup-checklist-store.ts";
 export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
