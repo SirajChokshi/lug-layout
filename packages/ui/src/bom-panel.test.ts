@@ -288,6 +288,21 @@ function toBuyReport(buy: number): OwnVsBuyReport {
   } as unknown as OwnVsBuyReport;
 }
 
+it("announces why a file isn't taken as the parts I own", async () => {
+  const panel = panelIn(clientContainer());
+  panel.show(partsList());
+  const wantedList = new File([], "wanted.csv");
+  wantedList.text = () => Promise.resolve("Item Type,Item No,Color ID,Qty\nP,3001,4,6\n");
+
+  fireEvent.change(await screen.findByLabelText("Parts I own"), {
+    target: { files: [wantedList] },
+  });
+
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "wanted.csv: the first row must name the columns Part, Color and Quantity",
+  );
+});
+
 it("keeps the own vs buy list open, filtered and sorted as chosen while an edit is counted", async () => {
   const panel = panelIn(clientContainer());
   const owned = { name: "mine.csv", parts: [], total: 0, rejected: [] };
