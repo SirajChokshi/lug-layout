@@ -34,6 +34,7 @@ const TURNED_AWAY: KernelZetaPose = { position: [16n, 0n, 0n, 0n, 3n, 0n, 0n, 0n
 const STRAIGHT_STUDS = 1;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
+const RESTART_TRIES = 100;
 const NO_DRIVE = { until: () => undefined };
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
@@ -261,6 +262,79 @@ it.each(["the layout engine stopped", "the layout worker stopped answering"])(
     await expect(link.idle()).rejects.toThrow(reason);
   },
 );
+
+it("lets the page run while a stopped layout worker is replaced, so work waiting on it finishes", async () => {
+  const failures: Array<(reason: string) => void> = [];
+  const worker = (): RpcPort => {
+    const [main, other] = messageChannelPorts({ count: 0 });
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      other,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    const replacement = failures.length > 0;
+    host.listen((request) => {
+      if (request.kind === "start") {
+        host.post({
+          kind: "ready",
+          protocol: LAYOUT_PROTOCOL,
+          plugins: [],
+          kinds: {},
+          lattices: {},
+        });
+      } else if (
+        replacement &&
+        request.kind === "engine" &&
+        request.call.op === "recheckNeighbours"
+      ) {
+        host.post({
+          kind: "editor",
+          ticket: request.call.ticket,
+          answer: { op: "recheckNeighbours", neighbours: Int32Array.of(7) },
+        });
+      }
+    });
+    return {
+      postMessage: (message, transfer) => main.postMessage(message, transfer),
+      addEventListener: (type, listener) => main.addEventListener(type, listener),
+      onFailure: (listener) => {
+        failures.push(listener);
+      },
+    };
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const read = () => Array.from(link.recheckNeighbours(1));
+  expect(read).toThrow(LAYOUT_PENDING);
+  failures[0]?.("the layout worker stopped answering");
+
+  let answer: number[] | null = null;
+  let tries = 0;
+  while (answer === null && tries < RESTART_TRIES) {
+    tries++;
+    try {
+      answer = read();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      await link.idle();
+    }
+  }
+
+  expect({ answer, tries, state: link.status.state }).toEqual({
+    answer: [7],
+    tries: 3,
+    state: "loaded",
+  });
+});
 
 it("keeps editor answers for each world state when an operation alternates between them, and asks again for a new state", async () => {
   const state = { world: 0, asked: 0, worlds: [] as number[] };

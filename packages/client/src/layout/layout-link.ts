@@ -2724,7 +2724,7 @@ export class LayoutLink {
       const check = (error?: Error): void => {
         if (error !== undefined) reject(error);
         else if (this.current.state === "failed") reject(new Error(this.current.reason));
-        else if (this.owedReplies === 0) resolve();
+        else if (this.owedReplies === 0 && !this.recovering) resolve();
         else this.waiters.push(check);
       };
       check();
