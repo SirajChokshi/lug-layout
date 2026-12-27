@@ -313,6 +313,11 @@ interface UnreadableBox {
   readonly caught: unknown;
 }
 
+interface CachedRealSets {
+  readonly at: number;
+  readonly sets: ReadonlyArray<PlanRealSet>;
+}
+
 interface UncheckedIssues {
   readonly at: number;
   readonly issues: ReadonlyArray<PlanIssue>;
@@ -633,11 +638,9 @@ export class PlanService implements IPlanService {
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation: PlanEvaluation;
   private realSetOf: RealSetLookup | null = null;
-  private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
+  private readonly realSetsRead = new Map<string, CachedRealSets>();
   private realSetsReadFor: RealSetLookup | null = null;
   private realSetsReadIn: ReadonlyArray<PlanRegion> = [];
-  private realSetsReadPlan = "";
-  private realSetsReadAt = -1;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
@@ -807,14 +810,13 @@ export class PlanService implements IPlanService {
     if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
     const index = this.indexOf(planId);
     const at = this.evaluation.issueVersion(index);
-    if (
-      lookup === this.realSetsReadFor &&
-      this.regions === this.realSetsReadIn &&
-      planId === this.realSetsReadPlan &&
-      at === this.realSetsReadAt
-    ) {
-      return this.realSetsRead;
+    if (lookup !== this.realSetsReadFor || this.regions !== this.realSetsReadIn) {
+      this.realSetsRead.clear();
+      this.realSetsReadFor = lookup;
+      this.realSetsReadIn = this.regions;
     }
+    const cached = this.realSetsRead.get(planId);
+    if (cached !== undefined && cached.at === at) return cached.sets;
     const rows = this.evaluation.rows;
     const sets: PlanRealSet[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -822,11 +824,7 @@ export class PlanService implements IPlanService {
       const realSet = lookup(rows.refOf(row));
       if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
     }
-    this.realSetsRead = sets;
-    this.realSetsReadFor = lookup;
-    this.realSetsReadIn = this.regions;
-    this.realSetsReadPlan = planId;
-    this.realSetsReadAt = at;
+    this.realSetsRead.set(planId, { at, sets });
     return sets;
   }
 
