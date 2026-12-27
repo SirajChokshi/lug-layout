@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, chooseShellMode, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseShellMode,
+  serveLdrawLibrary,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const BASE_NAME = "custom-base.ldr";
 const BRICK_NAME = "custom-brick.ldr";
@@ -146,6 +152,7 @@ test("laying a run of track that joins its pieces plays a click once sound is on
 
 test("a running train is heard once sound is on", async ({ page }) => {
   await listenToOutput(page);
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: 150_000,
