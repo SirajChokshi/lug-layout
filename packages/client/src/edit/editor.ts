@@ -11245,7 +11245,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refuseLay(layerReason: LayerReason, sample: EditSample | null): void {
     this.tracks.refuseOnLayer(layerReason);
     const at = sample ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
-    const item = sample?.item ?? this.activeTrackTool() ?? "";
+    const item = sample?.item ?? this.tracks.activeTool() ?? "";
     this.refuse(this.refusedFor(item, at, layerReason), null, LAY_TRACK);
   }
 
@@ -11520,10 +11520,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (!deselected && !dropped) {
       reportUnchanged(this.outcomes, DRAW_TRACK, reasonFor(REASON.dragToLay));
     }
-  }
-
-  private activeTrackTool(): string | null {
-    return this.tracks.view().trackTools.find((tool) => tool.active)?.item ?? null;
   }
 
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
@@ -11895,13 +11891,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.queueClick(null);
     this.cancelGestureNow();
     if (id !== null && this.appendTrackPiece(id)) return;
-    const toolBefore = this.activeTrackTool();
+    const toolBefore = this.tracks.activeTool();
     if (id !== null && this.tracks.pick(id)) {
       this.active = null;
       this.select([]);
       const entering = this.state.mode !== "track";
       if (entering) this.trackWorld.setObstacles();
-      if (entering || this.activeTrackTool() !== toolBefore) {
+      if (entering || this.tracks.activeTool() !== toolBefore) {
         this.tracks.armNear(this.hitX, this.hitZ);
       }
       this.update({
@@ -30291,7 +30287,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.notes.resetWorld();
     for (const listener of this.worldClosedListeners) listener();
     if (this.state.mode === "track") {
-      if (this.tracks.holding()) this.chooseItem(this.activeTrackTool());
+      if (this.tracks.holding()) this.chooseItem(this.tracks.activeTool());
     } else if (opening !== "reloaded" || !this.keepsToolOnReload()) {
       this.chooseItem(null);
     }

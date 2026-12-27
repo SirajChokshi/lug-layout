@@ -371,6 +371,7 @@ export interface ITrackEditSession {
   itemInstances(id: string): ChunkInstances | null;
   itemLaidInstances(id: string): ChunkInstances | null;
   drop(): void;
+  activeTool(): string | null;
   holding(): boolean;
   dragging(): boolean;
   showHeld(
@@ -1023,6 +1024,10 @@ export class TrackEditSession implements ITrackEditSession {
     };
     this.lastEditView = view;
     return view;
+  }
+
+  activeTool(): string | null {
+    return this.toolViews().find((tool) => tool.active)?.item ?? null;
   }
 
   private toolViews(): ReadonlyArray<TrackToolView> {
