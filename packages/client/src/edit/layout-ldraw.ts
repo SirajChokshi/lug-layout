@@ -379,8 +379,20 @@ const STANDING_MODEL = "0 !BRR STANDING ";
 
 export function standingModelOf(text: string): string | null {
   const lines = text.split(/\r?\n/u);
-  if (lines[0] !== "0 FILE brr-seated.ldr") return null;
-  for (const line of lines.slice(1)) {
+  const seated = lines.indexOf("0 FILE brr-seated.ldr");
+  if (seated < 0) return null;
+  if (
+    seated > 0 &&
+    !(
+      lines[0]?.startsWith("0 FILE brr-frame-") &&
+      lines
+        .slice(1, seated)
+        .some((line) => line.startsWith("1 ") && line.endsWith(" brr-seated.ldr"))
+    )
+  ) {
+    return null;
+  }
+  for (const line of lines.slice(seated + 1)) {
     if (line.startsWith("0 FILE ")) break;
     if (line.startsWith(STANDING_MODEL)) return line.slice(STANDING_MODEL.length) || null;
   }

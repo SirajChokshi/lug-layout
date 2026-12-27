@@ -11,6 +11,7 @@ import {
   type ConnectorTable,
   type ModelJob,
   type ModelJobResult,
+  type KernelArticulation,
   type KernelModelTable,
   type PartInstances,
   type SnapShapes,
@@ -30,6 +31,10 @@ export interface IModelTables {
     parts: ReadonlyArray<ConnectorTable | null>,
     catalog: ConnectorRecordSource,
   ): Promise<KernelModelTable>;
+  articulation(
+    placeable: ConnectedPlaceable,
+    parts: ReadonlyArray<ConnectorTable | null>,
+  ): Promise<KernelArticulation | undefined>;
   addJobProvider(provider: TableJobProvider): void;
   tables(
     parts: ReadonlyArray<ConnectorTable | null>,
@@ -63,11 +68,6 @@ export class ModelTables implements IModelTables {
     catalog: ConnectorRecordSource,
   ): Promise<KernelModelTable> {
     const jobs = new ModelJobs();
-    const articulation = placeable.partTransforms.count > 1 ? jobs.jobs.length : -1;
-    if (articulation >= 0) {
-      jobs.modelStage(0, 0);
-      jobs.modelCall(MODEL_ARTICULATION);
-    }
     const volumes = placeable.cells && placeable.slabBoxes ? jobs.jobs.length : -1;
     if (placeable.cells && placeable.slabBoxes) {
       stageModelVolumes(jobs, {
@@ -104,8 +104,6 @@ export class ModelTables implements IModelTables {
       boxes = jobs.modelCall(MODEL_BOXES, boxCount);
     }
     const { table, built } = await this.tables(tables, placeable.partTransforms, jobs.jobs);
-    const found = built[articulation];
-    const pose = found && found.status === 0 ? readArticulation(found.out) : undefined;
     const prebuilt: PrebuiltTables = {
       ...(built[volumes] ? { volumes: built[volumes] } : {}),
       ...(built[studs] ? { studs: built[studs] } : {}),
@@ -113,7 +111,20 @@ export class ModelTables implements IModelTables {
       ...(built[boxes] ? { boxes: built[boxes] } : {}),
     };
     this.prebuilt.keep(placeable.id, prebuilt);
-    return pose ? { ...table, articulation: pose } : table;
+    return table;
+  }
+
+  async articulation(
+    placeable: ConnectedPlaceable,
+    tables: ReadonlyArray<ConnectorTable | null>,
+  ): Promise<KernelArticulation | undefined> {
+    if (placeable.partTransforms.count <= 1) return undefined;
+    const jobs = new ModelJobs();
+    jobs.modelStage(0, 0);
+    jobs.modelCall(MODEL_ARTICULATION);
+    const { built } = await this.tables(tables, placeable.partTransforms, jobs.jobs);
+    const found = built[0];
+    return found && found.status === 0 ? readArticulation(found.out) : undefined;
   }
 
   async table(

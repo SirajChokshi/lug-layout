@@ -1301,7 +1301,6 @@ export interface KernelModelTable {
   readonly mateOffset: Int32Array;
   readonly offLattice: number;
   readonly instancesWithoutConnectors: number;
-  readonly articulation?: KernelArticulation;
 }
 
 export type KernelArticulation = Float64Array;

@@ -428,6 +428,7 @@ import type {
   PartWithoutConnectorRecord,
   PlaceableConnectorTables,
 } from "../connect/connector-tables.ts";
+import type { KernelArticulation } from "@brr/domain";
 import {
   type CatalogItemView,
   type CheckedStuds,
@@ -5978,6 +5979,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly seatedItems = new Map<string, string>();
   private readonly standingItems = new Map<string, string>();
   private readonly restoredPoses = new Set<string>();
+  private readonly heldArticulations = new WeakMap<
+    PlaceableConnectorTables,
+    KernelArticulation | null
+  >();
   private seating: string | null = null;
   private seatingNext: string | null = null;
   private readonly tippedFrom = new Map<string, TippedFrom>();
@@ -6173,7 +6178,10 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(LAYOUT_LINK) private readonly layoutLink: LayoutLink,
     @inject(LAYOUT_ENVELOPES) private readonly envelopeKernel: EnvelopeKernel,
     @inject(LAYOUT_ROADS) private readonly roadWorld: RoadWorld,
-    @inject(MODEL_TABLES) private readonly modelTables: Pick<IModelTables, "prebuilt">,
+    @inject(MODEL_TABLES) private readonly modelTables: Pick<
+      IModelTables,
+      "prebuilt" | "articulation"
+    >,
     @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
@@ -7986,10 +7994,13 @@ export class Editor implements IEditor, IEditedWorld {
     for (let kept = item; ;) {
       this.keepOffered(kept);
       const framedFrom = this.frameVariants.sourceOf(kept);
+      const turnedFrom = this.turnedFrames.familyOf(kept)?.source;
       const source =
-        framedFrom === kept
-          ? (this.tippedFrom.get(kept)?.source ?? this.standingItems.get(kept))
-          : framedFrom;
+        framedFrom !== kept
+          ? framedFrom
+          : turnedFrom !== undefined && this.standingItems.has(turnedFrom)
+            ? turnedFrom
+            : (this.tippedFrom.get(kept)?.source ?? this.standingItems.get(kept));
       if (source === undefined || source === kept) return;
       kept = source;
     }
@@ -11168,7 +11179,13 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.active = placeable;
     this.activeRefId = placeable && refId !== null ? refId : -1;
-    if (placeable) this.restoreSeatedPose();
+    if (placeable) {
+      this.restoreSeatedPose();
+      const held = this.heldPoseSource();
+      if (held !== null && !this.standingItems.has(held.id)) {
+        void this.loadArticulation(held).catch(() => undefined);
+      }
+    }
     this.activeTrain =
       placeable && this.trackWorld.carriedParts(placeable).size === 0
         ? this.catalog.playModel(placeable)
@@ -11788,7 +11805,24 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.heldPoseSource();
     if (held === null) return null;
     if (this.standingItems.has(held.id)) return "seated";
-    return this.connectorTables.loaded(held)?.table.articulation ? "standing" : null;
+    const loaded = this.connectorTables.loaded(held);
+    return loaded && this.heldArticulations.get(loaded) ? "standing" : null;
+  }
+
+  private async loadArticulation(held: Placeable): Promise<KernelArticulation | undefined> {
+    const loaded = await this.connectorTables.load(held);
+    if (!this.heldArticulations.has(loaded)) {
+      this.heldArticulations.set(loaded, null);
+      try {
+        const found = await this.modelTables.articulation(held, loaded.tables);
+        this.heldArticulations.set(loaded, found ?? null);
+      } catch (error) {
+        this.heldArticulations.delete(loaded);
+        throw error;
+      }
+      if (this.heldPoseSource()?.id === held.id) this.update({});
+    }
+    return this.heldArticulations.get(loaded) ?? undefined;
   }
 
   private restoreSeatedPose(): void {
@@ -11842,7 +11876,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.holdPoseVariant(standing);
       return;
     }
-    const articulation = this.connectorTables.loaded(held)?.table.articulation;
+    const loaded = this.connectorTables.loaded(held);
+    const articulation = loaded ? this.heldArticulations.get(loaded) : undefined;
     const refId = this.catalog.itemRefId(held.id);
     if (!articulation || refId === null) return;
     const known = this.seatedItems.get(held.id);
