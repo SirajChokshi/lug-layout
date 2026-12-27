@@ -5,7 +5,6 @@ import {
   TRACK_ITEM,
   chooseFromFileMenu,
   newWorldFromFileMenu,
-  startEmpty,
   type Pose,
 } from "./editor-page.ts";
 
@@ -194,7 +193,7 @@ test("a world's undo and redo stay with it across opening another world and back
   const redoButton = page.locator('[data-action="redo"]');
 
   await newWorldFromFileMenu(page, "Second");
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   await expect(undoButton).toBeDisabled();
   await chooseFromFileMenu(page, "open-world");
   await page

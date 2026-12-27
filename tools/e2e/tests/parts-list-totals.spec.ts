@@ -389,7 +389,7 @@ test("the parts list splits a user's own models by builder, and each builder get
 
   await editor.chooseMode("build");
   await newWorldFromFileMenu(page, "Second show");
-  await page.getByRole("button", { name: /Start with an empty table/u }).click();
+  await expect(page.locator(".welcome")).toHaveCount(0);
   for (const name of ["Linus", "Mae"]) {
     await page.locator(`.builders-panel input[aria-label="New builder's name"]`).fill(name);
     await page.getByRole("button", { name: "Add builder" }).click();
