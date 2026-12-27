@@ -627,6 +627,10 @@ const STATELESS_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.trackFitMiss,
   LAYOUT_ASK.solidsCross,
 ]);
+const UNJOURNALED_EDITS: ReadonlySet<number> = new Set([
+  LAYOUT_EDIT.cancelWalk,
+  LAYOUT_EDIT.trackEngine,
+]);
 const CONNECTOR_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.snap,
   LAYOUT_ASK.snapJoins,
