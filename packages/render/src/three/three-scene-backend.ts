@@ -1482,12 +1482,14 @@ class ChunkRecord {
     const swaps = this.swaps;
     const name = TIER_NAMES[tier];
     if (!swaps || name === undefined) return;
-    let ordinal = 0;
+    const ordinals = partOrdinals.restart();
     for (let row = 0; row < this.meshCount; row++) {
       const mesh = this.meshes[row];
       if (!mesh) continue;
       swaps.show(row, mesh, mesh.boundingSphere, name, studs);
-      if (isNumberedAt(swaps, row, tier)) writeEdgeId(mesh, ordinal++, this.edgeSlot);
+      if (isNumberedAt(swaps, row, tier)) {
+        writeEdgeId(mesh, ordinals.of(this.rows.meshes, row, mesh), this.edgeSlot);
+      }
     }
     this.showMerged();
   }
@@ -1548,10 +1550,13 @@ class ChunkRecord {
     const { swaps, rows, edgeSlot } = this;
     const { start } = rows.meshes;
     const name = TIER_NAMES[tier];
-    let ordinal = 0;
+    const ordinals = partOrdinals.restart();
     return this.meshes.slice(0, this.meshCount).map((mesh, row) => {
       const numbered = swaps === undefined || isNumberedAt(swaps, row, tier);
-      const edgeId = swaps && numbered ? packEdgeId(ordinal++, edgeSlot) : edgeIdOf(mesh);
+      const edgeId =
+        swaps && numbered
+          ? packEdgeId(ordinals.of(rows.meshes, row, mesh), edgeSlot)
+          : edgeIdOf(mesh);
       if (!(mesh instanceof ColorIndexedMesh)) return null;
       const from = start[row] ?? 0;
       if (!swaps || name === undefined) {
@@ -1826,7 +1831,7 @@ function orderedPartMesh(
   return mesh;
 }
 
-function isSeeThroughRow(mesh: ColorIndexedMesh | StudMesh): boolean {
+function isSeeThroughRow(mesh: InstancedMesh | StudMesh): boolean {
   return mesh instanceof ColorIndexedMesh && mesh.transparentOrder !== null;
 }
 
@@ -1860,12 +1865,36 @@ function writePartInstances(
   copyRange(page.colorIndex, start, count, mesh.instanceColorIndex);
 }
 
+class PartOrdinals {
+  private next = 0;
+  private part = 0;
+  private start = -1;
+
+  restart(): this {
+    this.next = 0;
+    this.start = -1;
+    return this;
+  }
+
+  of(meshes: MeshPage, row: number, mesh: InstancedMesh | StudMesh): number {
+    if (meshes.kind[row] === MESH_KIND_STUD || isSeeThroughRow(mesh)) return this.next++;
+    const start = meshes.start[row] ?? 0;
+    if (meshes.kind[row] === MESH_KIND_FIXED && start === this.start) return this.part;
+    this.start = start;
+    this.part = this.next++;
+    return this.part;
+  }
+}
+
+const partOrdinals = new PartOrdinals();
+
 function writeNearEdgeIds(record: ChunkRecord): void {
   const nearCount = record.rows.meshes.nearCount;
-  let ordinal = 0;
+  const ordinals = partOrdinals.restart();
   for (let row = 0; row < record.meshCount; row++) {
     const mesh = record.meshes[row];
-    if (mesh && (nearCount[row] ?? 0) > 0) writeEdgeId(mesh, ordinal++, record.edgeSlot);
+    if (!mesh || (nearCount[row] ?? 0) === 0) continue;
+    writeEdgeId(mesh, ordinals.of(record.rows.meshes, row, mesh), record.edgeSlot);
   }
 }
 
@@ -3960,7 +3989,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.retireGhostRows();
     const meshes = rows.meshes;
     this.ghostStudsWait = this.ghostWaits(page);
-    let ordinal = 0;
+    const ordinals = partOrdinals.restart();
     for (let row = 0; row < rows.rows; row++) {
       const start = meshes.start[row] ?? 0;
       const count = meshes.nearCount[row] ?? 0;
@@ -3970,7 +3999,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         : this.fillGhostPartRow(holder, page, meshes, row, start, count);
       if (studs && this.ghostStudsWait) mesh.visible = false;
       this.ghostRowOrder[row] = mesh;
-      if (count > 0) writeEdgeId(mesh, ordinal++, GHOST_EDGE_SLOT);
+      if (count > 0) writeEdgeId(mesh, ordinals.of(meshes, row, mesh), GHOST_EDGE_SLOT);
     }
     const order = this.ghostRowOrder;
     for (let row = rows.rows; row < order.length; row++) order[row] = undefined;

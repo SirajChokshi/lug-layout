@@ -129,6 +129,7 @@ const DISTANT_EYE_LDU = 10_000_000;
 const VIEW_EYE_HEIGHT_LDU = 2_000;
 const WELL_PAST_SETTLE_MS = 1_000;
 const RED = 4;
+const WHITE = 15;
 const NO_STUDS = {
   count: 0,
   primitiveIndex: new Uint8Array(0),
@@ -1406,6 +1407,59 @@ it("gives a chunk the same edge ids whether its far mesh arrived before it was s
     [2048, 4096],
     [2048, 4096],
   ]);
+});
+
+function printedBackend(): ThreeSceneBackend {
+  const body = triangle(20);
+  const indices = Uint32Array.of(0, 1, 2);
+  const printed: PartAsset = {
+    ...part("printed", 20),
+    mesh: {
+      ...body,
+      groups: [
+        ...body.groups,
+        { ldrawColor: RED, indices },
+        { ldrawColor: WHITE, indices },
+        { ldrawColor: TRANSLUCENT_RED, indices },
+      ],
+    },
+  };
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [printed, part("plain", 40)], studPrimitives: [stud()] },
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [WHITE, { srgb: 0xf4f4f4, alpha: OPAQUE }],
+      [TRANSLUCENT_RED, { srgb: 0xc80000, alpha: TRANSLUCENT }],
+    ]),
+  });
+  return backend;
+}
+
+const PRINTED_PLAIN_AND_STUD: ChunkInstances = {
+  ...partsAndStudAt(0, 0),
+  partIndex: Uint16Array.of(0, 1),
+};
+
+it.each<ChunkTier>(["near", "mid"])(
+  "gives a part's body and its opaque prints one edge id at %s, and its see-through print, the next part and the studs their own",
+  (tier) => {
+    const backend = printedBackend();
+    backend.setChunk(1, PRINTED_PLAIN_AND_STUD);
+
+    backend.forceTier(tier);
+
+    expect(drawnEdgeIds(backend)).toEqual([2048, 2048, 4096, 6144, 8192]);
+  },
+);
+
+it("gives a held part's body and all its prints one edge id", () => {
+  const backend = printedBackend();
+
+  backend.setGhost(PRINTED_PLAIN_AND_STUD);
+
+  expect(drawnEdgeIds(backend)).toEqual([2362496, 2362496, 2362496, 2364544, 2366592]);
 });
 
 const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
