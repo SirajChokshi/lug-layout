@@ -1,4 +1,4 @@
-import { ENVELOPE_BOX_FLOATS, LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
+import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER } from "@brr/math";
 import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
@@ -404,16 +404,36 @@ async function envelopeRequests(): Promise<EnvelopeRequest[]> {
   return JSON.parse(text, revived) as EnvelopeRequest[];
 }
 
+async function heldBody(
+  { editor, backend }: Awaited<ReturnType<typeof editorOn>>,
+  wires: Wire[],
+): Promise<number> {
+  const brick = new TextEncoder().encode("0 my brick\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+  const item = await importedOn(wires, editor, "my-brick.ldr", brick);
+  await pumped(wires, chosen(editor, item));
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(wires, editor);
+  const [held] = wires.flatMap(({ sent }) =>
+    sent.flatMap((request) => (request.kind === "facts" ? request.facts.bodies : [])),
+  );
+  if (!held) throw new Error("the held brick has no body");
+  return held.body;
+}
+
 async function envelopeEditor() {
   const wires: Wire[] = [];
   const opened = await editorOn(wires);
+  const body = await heldBody(opened, wires);
   const current = wires[0];
   if (!current?.session) throw new Error("no layout session");
   const requests = await envelopeRequests();
   const session = current.session;
   for (const request of requests.slice(0, 2)) session.handle(request);
-  const check = requests[2];
-  if (!check || check.call.op !== "check") throw new Error("the envelope fixture has no check");
+  const recorded = requests[2]?.call;
+  if (recorded?.op !== "check") throw new Error("the envelope fixture has no check");
+  const parts = { ...recorded.parts, bodies: Int32Array.of(body) };
+  const check: EnvelopeRequest = { kind: "envelopes", call: { ...recorded, parts } };
   return { ...opened, wires, session, current, check };
 }
 
@@ -463,18 +483,25 @@ it("answers clearance checks sent together as it answers each one alone", async 
   const settleAll = () => {
     for (let k = 0; k < 1000 && session.busy; k++) session.drive(performance.now() + 4);
   };
-  const floats = call.count * ENVELOPE_BOX_FLOATS;
-  const near = call.boxes.slice(0, floats);
-  const far = near.map((value, i) => (i % 3 === 0 ? value + 100_000 : value));
-  session.handle({ kind: "envelopes", call: { ...call, job: 8001, boxes: near } });
+  const near = call.parts;
+  const far = {
+    ...near,
+    boxes: near.boxes.map((value, i) => (i % 3 === 0 ? value + 100_000 : value)),
+    poses: near.poses.map((value, i) => (i === 0 ? value + 100_000 : value)),
+  };
+  session.handle({ kind: "envelopes", call: { ...call, job: 8001, parts: near } });
   settleAll();
-  session.handle({ kind: "envelopes", call: { ...call, job: 8002, boxes: far } });
+  session.handle({ kind: "envelopes", call: { ...call, job: 8002, parts: far } });
   settleAll();
-  const boxes = new Float64Array(2 * floats);
-  boxes.set(near);
-  boxes.set(far, floats);
-  const counts = Int32Array.of(call.count, call.count);
-  session.handle({ kind: "envelopes", call: { ...call, job: 8003, boxes, count: 0, counts } });
+  const both = {
+    ...near,
+    boxes: Float64Array.of(...near.boxes, ...far.boxes),
+    instances: Int32Array.of(...near.instances, ...far.instances),
+    counts: Int32Array.of(...near.counts, ...far.counts),
+    bodies: Int32Array.of(...near.bodies, ...far.bodies),
+    poses: Int32Array.of(...near.poses, ...far.poses),
+  };
+  session.handle({ kind: "envelopes", call: { ...call, job: 8003, parts: both, each: true } });
   settleAll();
   current.holdMain = false;
   const answers = replies.flatMap((reply) => (reply.kind === "clearance" ? [reply] : []));

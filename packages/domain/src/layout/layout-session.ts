@@ -47,7 +47,6 @@ import {
   type KernelSwap,
   type KernelPlanOutline,
   type KernelPlanRegion,
-  ENVELOPE_BOX_FLOATS,
   PLAN_PIECE_WORDS,
   PLAN_PIECE_FLOATS,
   type KernelEndRail,
@@ -3243,20 +3242,13 @@ export class LayoutSession {
     batch: ClearanceBatch,
     deadlineMs = Number.POSITIVE_INFINITY,
   ): boolean {
-    const { call, counts, verdicts } = batch;
+    const { call, verdicts } = batch;
+    const { counts } = call.parts;
     while (verdicts.length < counts.length) {
       if (this.now() >= deadlineMs) return false;
-      const count = counts[verdicts.length] ?? 0;
-      const end = batch.at + count * ENVELOPE_BOX_FLOATS;
-      const boxes = call.boxes.subarray(batch.at, end);
-      batch.at = end;
-      const verdict = this.kernel.envelopeCheckStart(
-        envelope,
-        boxes,
-        count,
-        call.budget,
-        call.units,
-      );
+      const model = verdicts.length;
+      const verdict = this.startCheck(envelope, call, model, 1, batch.at);
+      batch.at += counts[model] ?? 0;
       if (verdict === null) {
         batch.running = true;
         return false;
@@ -3264,6 +3256,26 @@ export class LayoutSession {
       verdicts.push(verdict);
     }
     return true;
+  }
+
+  private startCheck(
+    envelope: number,
+    { parts, budget, units }: Extract<EnvelopeCall, { op: "check" }>,
+    model: number,
+    models: number,
+    first: number,
+  ): KernelClearance | null {
+    const bodies = Array.from(
+      parts.bodies.subarray(model, model + models),
+      (id) => this.bodies.get(id) ?? null,
+    );
+    return this.search.envelopeCheckStart(envelope, parts, bodies, model, first, budget, units);
+  }
+
+  private checked(envelope: number, call: Extract<EnvelopeCall, { op: "check" }>): KernelClearance {
+    let verdict = this.startCheck(envelope, call, 0, call.parts.counts.length, 0);
+    while (verdict === null) verdict = this.kernel.envelopeCheckResume(envelope, call.units);
+    return verdict;
   }
 
   private envelope(call: EnvelopeCall): void {
@@ -3303,17 +3315,16 @@ export class LayoutSession {
       case "check": {
         const envelope = this.envelopes.get(call.handle) ?? null;
         this.cancelOwedClearance(call.handle);
-        if (call.counts !== undefined) {
+        if (call.each) {
           const batch: ClearanceBatch = {
             call,
-            counts: call.counts,
             at: 0,
             sent: 0,
             running: false,
             verdicts: [],
           };
           if (envelope === null) {
-            for (let k = 0; k < call.counts.length; k++) batch.verdicts.push(CLEAR_VERDICT);
+            for (let k = 0; k < call.parts.counts.length; k++) batch.verdicts.push(CLEAR_VERDICT);
           } else if (this.background) {
             this.clearancesOwed.push({
               handle: call.handle,
@@ -3335,13 +3346,7 @@ export class LayoutSession {
           return;
         }
         if (envelope !== null && this.background) {
-          const verdict = kernel.envelopeCheckStart(
-            envelope,
-            call.boxes,
-            call.count,
-            call.budget,
-            call.units,
-          );
+          const verdict = this.startCheck(envelope, call, 0, call.parts.counts.length, 0);
           if (verdict === null) {
             this.clearancesOwed.push({
               handle: call.handle,
@@ -3355,7 +3360,7 @@ export class LayoutSession {
           this.reply({ kind: "clearance", job: call.job, verdict });
           return;
         }
-        const verdict = envelope === null ? CLEAR_VERDICT : checked(kernel, envelope, call);
+        const verdict = envelope === null ? CLEAR_VERDICT : this.checked(envelope, call);
         this.reply({ kind: "clearance", job: call.job, verdict });
         return;
       }
@@ -4033,7 +4038,6 @@ export class LayoutSession {
 
 interface ClearanceBatch {
   readonly call: Extract<EnvelopeCall, { op: "check" }>;
-  readonly counts: Int32Array;
   at: number;
   sent: number;
   running: boolean;
@@ -4053,22 +4057,6 @@ function clearanceReply(
   return more
     ? { kind: "clearance", job, verdict, verdicts, from, more }
     : { kind: "clearance", job, verdict, verdicts, from };
-}
-
-function checked(
-  kernel: LayoutKernel,
-  envelope: number,
-  call: Extract<EnvelopeCall, { op: "check" }>,
-): KernelClearance {
-  let verdict = kernel.envelopeCheckStart(
-    envelope,
-    call.boxes,
-    call.count,
-    call.budget,
-    call.units,
-  );
-  while (verdict === null) verdict = kernel.envelopeCheckResume(envelope, call.units);
-  return verdict;
 }
 
 function outlined(
