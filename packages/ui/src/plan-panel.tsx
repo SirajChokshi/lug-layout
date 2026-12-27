@@ -2417,7 +2417,13 @@ export function PlanPanel({
               label="Draw a table"
               title={STAGE_NOTE}
             />
-            <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} readOnly={readOnly} />
+            <TableLibrary
+              editor={editor}
+              plans={plans}
+              planId={null}
+              armedType={armedType}
+              readOnly={readOnly}
+            />
           </PlanEdits>
         </>
       )}

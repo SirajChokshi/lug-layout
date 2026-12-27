@@ -178,6 +178,8 @@ impl PlacedStamp {
             top,
         };
         (stretch, along)
+    }
+
     fn placed_patch(&self, patch: &RoadPatch) -> RoadPatch {
         let stamp = self.stamp();
         let x = i64::from(self.offset_x) * STUD + i64::from(self.phase_x) - stamp.anchor_x;

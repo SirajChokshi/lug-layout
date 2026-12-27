@@ -177,10 +177,6 @@ impl Layout {
         self.world.joins(&self.mates, pose, &self.held)
     }
 
-    pub fn held(&self) -> &[Connector] {
-        &self.held
-    }
-
     pub fn lattice_joins(
         &self,
         cursor: crate::LatticePose,

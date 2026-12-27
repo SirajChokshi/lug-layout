@@ -534,7 +534,7 @@ it("finds a builder's own model by the title its file gives it, as well as by it
       .map((hit) => [hit.entry.key, hit.quality]);
   expect(found("footbridge")).toEqual([["import:hill", "named"]]);
   expect(found("dana-07")).toEqual([["import:hill", expect.any(String)]]);
-})
+});
 
 const IMPORTED: CatalogItemView = {
   id: "import:abc",

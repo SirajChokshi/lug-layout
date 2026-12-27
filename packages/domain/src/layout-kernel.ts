@@ -1609,8 +1609,6 @@ export type SolverFamily = "studs" | "sparse";
 export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
 export const TRACK_FAMILY = SOLVER_FAMILIES.length;
 
-export const TRACK_FAMILY = SOLVER_FAMILIES.length;
-
 export interface KernelProposalProgress {
   finder: number;
   turn: number;

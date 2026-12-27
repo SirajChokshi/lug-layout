@@ -1,3 +1,4 @@
+import { BridgeHeadroom } from "./bridge-headroom.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import {
   checksHeldWarning,

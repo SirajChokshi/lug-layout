@@ -1521,6 +1521,11 @@ mod tests {
                 ("3003.dat", false),
                 ("decal.dat", true),
                 ("custom.dat", true),
+            ]
+        );
+    }
+
+    #[test]
     fn carried_custom_parts_keep_the_colours_of_their_parent_models() {
         let source = [
             "0 FILE figure.ldr",

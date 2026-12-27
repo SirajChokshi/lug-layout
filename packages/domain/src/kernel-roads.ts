@@ -553,6 +553,7 @@ export class KernelRoadWorld implements RoadWorld {
     const sent = this.roads.crossingColumns.get(surface)?.columns;
     const same =
       sent !== undefined &&
+      columns !== null &&
       sent.minX === columns.minX &&
       sent.minZ === columns.minZ &&
       sent.columns === columns.columns &&
