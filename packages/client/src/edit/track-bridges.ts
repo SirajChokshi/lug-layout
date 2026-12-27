@@ -53,6 +53,10 @@ export class TrackBridges {
     });
   }
 
+  current(): ReadonlyArray<SeatPiece> {
+    return this.pieces;
+  }
+
   forget(): void {
     this.seats.clear();
   }

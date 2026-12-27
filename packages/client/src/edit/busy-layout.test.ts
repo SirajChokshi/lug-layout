@@ -150,6 +150,32 @@ it(
       undone: { pieces: 8, ramps: 1, unsupported: 0 },
       redone: { pieces: 12, ramps: 1, unsupported: 0 },
     });
+
+    const internal = editor as Editor;
+    const seats = () =>
+      internal["trackBridges"].current().map((piece, _, all) => ({
+        key: piece.key,
+        joints: piece.joints.map((joint) => all[joint]?.key).toSorted(),
+        carriers: piece.carriers.length,
+      }));
+    const currentSeats = () => {
+      const all = internal["trackWorld"].drawing()?.seatPieces() ?? [];
+      return all.map((piece) => ({
+        key: piece.key,
+        joints: piece.joints.map((joint) => all[joint]?.key).toSorted(),
+        carriers: piece.carriers.length,
+      }));
+    };
+    expect(seats()).toEqual(currentSeats());
+    editor.undo(0);
+    editor.undo(0);
+    await settled();
+    expect(seats()).toEqual(currentSeats());
+    expect(seats()).toHaveLength(4);
+    editor.redo(0);
+    await settled();
+    expect(seats()).toEqual(currentSeats());
+    expect(editor.snapshot().track?.unsupported).toBe(0);
   },
   TIMEOUT_MS,
 );
