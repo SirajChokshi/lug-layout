@@ -313,6 +313,7 @@ import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts"
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
+import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
@@ -1379,6 +1380,8 @@ export interface EditorSnapshot
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
   readonly takingOut: string | null;
+  readonly insideView: "off" | "loading" | "on";
+  readonly insideViewMessage: string | null;
   readonly selectionFilter: SelectionFilter;
   readonly keyboardCursor: LatticeCell | null;
   readonly hoverPick: string | null;
@@ -1587,6 +1590,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
   selectInAssembly(node: number): void;
+  lookInsideSelected(): Promise<void>;
+  showUpperParts(): void;
   takeOutSelected(eventTimeMs: number): Promise<boolean>;
   selectAll(): void;
   setSelectionFilter(filter: SelectionFilter): void;
@@ -4526,6 +4531,8 @@ export class Editor implements IEditor, IEditedWorld {
     selection: null,
     selectionRefusal: null,
     takingOut: null,
+    insideView: "off",
+    insideViewMessage: null,
     selectionFilter: ANY_SELECTION,
     keyboardCursor: null,
     hoverPick: null,
@@ -5840,6 +5847,17 @@ export class Editor implements IEditor, IEditedWorld {
     return state.mode === "select" && state.gesture === null && !this.playView;
   }
 
+  private visibleHoverBoxes(
+    whole: ReadonlyArray<SelectionMember>,
+    boxes: ReadonlyArray<WorldBox>,
+  ): ReadonlyArray<WorldBox> {
+    if (boxes.length !== whole.length) return boxes;
+    return boxes.map((box, i) => {
+      const hovered = whole[i];
+      return hovered?.kind === "model" ? this.placed.visibleBox(hovered.model, box) : box;
+    });
+  }
+
   private showHoverPick(): void {
     const hit = this.hoverHit;
     if (!this.picksOnHover(this.state) || !this.pickOnRay(this.ray, hit)) hit.clear();
@@ -5850,7 +5868,10 @@ export class Editor implements IEditor, IEditedWorld {
     const whole = picked === null ? NO_MEMBERS : this.selectableWhole([picked]);
     const member = whole.length > 0 ? picked : null;
     this.hoveredMember = member;
-    this.backend.setHoverBoxes(boxesOf(whole, this.views));
+    const hoverBoxes = boxesOf(whole, this.views);
+    this.backend.setHoverBoxes(
+      this.placed.upperPartsHidden() === 0 ? hoverBoxes : this.visibleHoverBoxes(whole, hoverBoxes),
+    );
     this.update({ hoverPick: member === null ? null : this.memberItem(member) });
   }
 
@@ -13582,6 +13603,98 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private insideViewRequest = 0;
+
+  async lookInsideSelected(): Promise<void> {
+    if (this.state.insideView === "loading") return;
+    const chosen: UpperPartsModel[] = [];
+    const seen = new Set<PlacedModel>();
+    for (const member of this.selection.members) {
+      if (member.kind !== "model" && member.kind !== "child") continue;
+      const { model } = member;
+      if (seen.has(model) || !model.handle.live) continue;
+      seen.add(model);
+      chosen.push({ model, assembly: this.catalog.assembly(model.placeable) });
+    }
+    if (chosen.length === 0) return;
+    const request = ++this.insideViewRequest;
+    const world = this.world;
+    this.update({ insideView: "loading", insideViewMessage: null });
+    try {
+      if (this.layoutKernel.kernel === null) await this.layoutKernel.install();
+      if (request !== this.insideViewRequest || world !== this.world) return;
+      const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
+      const output = kernel.upperParts(upperPartsInput(chosen));
+      let offset = 0;
+      let changed = false;
+      for (const { model } of chosen) {
+        const count = model.placeable.parts.count;
+        const current = this.placed.models().find((placed) => placed.placement === model.placement);
+        if (
+          current &&
+          current.placeable.id === model.placeable.id &&
+          current.placeable.parts.count === count
+        ) {
+          const hidden = new Uint8Array(count);
+          let any = false;
+          for (let i = 0; i < count; i++) {
+            if (output[offset + i] === 1) {
+              hidden[i] = 1;
+              any = true;
+            }
+          }
+          if (any) {
+            this.requestMeshes(current.placeable);
+            this.placed.hideUpperParts(current, hidden);
+            changed = true;
+          }
+        }
+        offset += count;
+      }
+      this.hoverStale = true;
+      this.showHoverPick();
+      const selected = this.selection.members;
+      if (selected.some((member) => member.kind === "child")) {
+        const models = new Set(chosen.map(({ model }) => model.placement));
+        this.select(
+          selected.map((member) =>
+            member.kind === "child" && models.has(member.model.placement)
+              ? {
+                  kind: "model" as const,
+                  model:
+                    this.placed
+                      .models()
+                      .find((placed) => placed.placement === member.model.placement) ??
+                    member.model,
+                }
+              : member,
+          ),
+        );
+      } else {
+        this.showSelection();
+      }
+      this.update({
+        insideView: this.placed.upperPartsHidden() > 0 ? "on" : "off",
+        insideViewMessage: changed ? null : "This selection has no upper pieces to hide.",
+      });
+    } catch {
+      if (request !== this.insideViewRequest || world !== this.world) return;
+      this.update({
+        insideView: this.placed.upperPartsHidden() > 0 ? "on" : "off",
+        insideViewMessage: "Couldn't hide the upper pieces. Try again.",
+      });
+    }
+  }
+
+  showUpperParts(): void {
+    this.insideViewRequest++;
+    this.placed.showUpperParts();
+    this.hoverStale = true;
+    this.showHoverPick();
+    this.showSelection();
+    this.update({ insideView: "off", insideViewMessage: null });
+  }
+
   takeOutSelected(eventTimeMs: number): Promise<boolean> {
     return this.pieceOut("take-out", eventTimeMs);
   }
@@ -13636,6 +13749,13 @@ export class Editor implements IEditor, IEditedWorld {
       const kind = action === "delete" ? "remove" : "take-out";
       const view = this.show(this.history.commit(kind, requests), eventTimeMs);
       const taken = view.added.find((placed) => placed.handle.refId === out.piece?.refId);
+      if (model.viewHidden && out.rest) {
+        const rest = view.added.find((placed) => placed.handle.refId === out.rest?.refId);
+        if (rest) {
+          this.placed.carryUpperParts(model, rest);
+          if (this.placed.upperPartsHidden() > 0) this.update({ insideView: "on" });
+        }
+      }
       this.select(taken ? [{ kind: "model", model: taken }] : []);
       return true;
     } finally {
@@ -15300,6 +15420,9 @@ export class Editor implements IEditor, IEditedWorld {
       !trackChanged;
     this.applyConsists(edit);
     const view = this.placed.apply(edit, (refId) => this.placeableAt(refId));
+    if (this.state.insideView === "on" && this.placed.upperPartsHidden() === 0) {
+      this.update({ insideView: "off" });
+    }
     for (const model of view.removed) this.unsearchable(model);
     for (const model of view.added) this.searchable(model);
     if (edit.plan) this.plans.restore(edit.plan.after);
@@ -18216,7 +18339,15 @@ export class Editor implements IEditor, IEditedWorld {
   private showSelection(): void {
     this.selectionRevision++;
     const selection = this.selection.view(this.views);
-    this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
+    const members = this.selection.members;
+    this.backend.setSelectionBoxes(
+      selection?.members.map((member, i) => {
+        const picked = members[i];
+        return members.length === selection.members.length && picked?.kind === "model"
+          ? this.placed.visibleBox(picked.model, member.box)
+          : member.box;
+      }) ?? [],
+    );
     this.judgeSelectionAsOneBody();
     this.update({ selection, ...NO_SELECTION_NOTES });
   }
@@ -19704,7 +19835,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private heldGhost(held: HeldGroup): ChunkInstances {
-    const ghosts: GhostMember[] = held.models.map(({ placeable, pose }) => ({ placeable, pose }));
+    const ghosts: GhostMember[] = held.models.map(({ model, placeable, pose }) => ({
+      placeable:
+        (held.kind === "move" ? this.placed.visibleParts(model, placeable) : null) ?? placeable,
+      pose,
+    }));
     const track = this.trackWorld.drawing();
     if (track && held.pieces.length > 0) {
       const pieces = track.piecesGhost(held.pieces, held.frame);
@@ -19730,15 +19865,24 @@ export class Editor implements IEditor, IEditedWorld {
   private heldGhostGlyphs(held: HeldGroup, ghost: ChunkInstances): GhostGlyphs | null {
     const sprites: GhostSprite[] = [];
     let modelParts = 0;
-    for (const { placeable, pose } of held.models) {
+    let parts: Uint8Array | null = null;
+    for (const { model, placeable, pose } of held.models) {
+      const hidden = held.kind === "move" ? model?.viewHidden : null;
+      if (hidden && hidden.length === placeable.parts.count) {
+        parts ??= new Uint8Array(ghost.count);
+        for (let i = 0; i < hidden.length; i++) {
+          if (hidden[i] !== 1) parts[modelParts++] = GHOST_PART_PLAIN;
+        }
+        continue;
+      }
       const sprite = this.placed.planSprite(placeable);
       if (sprite === null) return null;
       const { x, z, rot } = relativePose(pose, held.frame);
       sprites.push({ sprite, x, z, rot });
       modelParts += placeable.parts.count;
     }
-    if (ghost.count === modelParts) return { sprites, parts: null, studs: null };
-    const parts = new Uint8Array(ghost.count);
+    if (ghost.count === modelParts && parts === null) return { sprites, parts: null, studs: null };
+    parts ??= new Uint8Array(ghost.count);
     parts.fill(GHOST_PART_PLAIN, modelParts);
     return { sprites, parts, studs: null };
   }
@@ -23536,6 +23680,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.cancelFill();
     this.clearRulers();
     this.placed.clear();
+    this.insideViewRequest++;
+    if (this.state.insideView !== "off") this.update({ insideView: "off" });
     this.railYard.clear();
     this.carriedKey = null;
     this.consistRefs.clear();
