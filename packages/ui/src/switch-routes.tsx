@@ -7,6 +7,7 @@ import {
   type SwitchRoutesView,
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { KeptPoints } from "./kept-points.ts";
 
 const MIN_LEG_PX = 28;
 const ARROW_PATH = "M 2 0 L -9 -6 L -9 6 Z";
@@ -54,11 +55,13 @@ function placeLegs(
   view: SwitchRoutesView,
   points: Float64Array,
   nodes: Array<LegNodes | null>,
+  kept: KeptPoints,
 ): void {
   routes.project(points);
   const width = layer.clientWidth;
   const height = layer.clientHeight;
   const groups = layer.children;
+  kept.resize(width, height);
   for (let l = 0; l < view.legs.length; l++) {
     const leg = view.legs[l];
     let n = nodes[l] ?? null;
@@ -67,6 +70,9 @@ function placeLegs(
       nodes[l] = n;
     }
     if (!leg || !n) continue;
+    const from = leg.first * PROJECTION_FLOATS;
+    const to = from + leg.count * PROJECTION_FLOATS;
+    if (!kept.moved(l, n.group, points, from, to)) continue;
     let inView = true;
     let lengthPx = 0;
     for (let k = 0; k < leg.count; k++) {
@@ -121,9 +127,10 @@ export function SwitchRoutes({ routes }: { readonly routes: ISwitchRoutes }) {
     if (!layer || view.legs.length === 0) return;
     const points = new Float64Array(view.points * PROJECTION_FLOATS);
     const nodes: Array<LegNodes | null> = [];
+    const kept = new KeptPoints(points.length);
     let frame = 0;
     const tick = (): void => {
-      placeLegs(layer, routes, view, points, nodes);
+      placeLegs(layer, routes, view, points, nodes, kept);
       frame = requestAnimationFrame(tick);
     };
     tick();
