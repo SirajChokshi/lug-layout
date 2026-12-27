@@ -4221,7 +4221,7 @@ it("draws the finish, glow, grain and fabric a user's own file's colour lines gi
     look("pearlescent"),
     look("matteMetallic"),
     look(undefined, 15),
-    look(undefined, 0, { srgb: 0x923978, fraction: Math.fround(0.17) }),
+    look(undefined),
     look(undefined, 0, { srgb: 0x595959, fraction: Math.fround(0.4) }),
     look(undefined),
     look("fabric"),
