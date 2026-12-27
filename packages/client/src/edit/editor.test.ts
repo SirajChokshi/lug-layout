@@ -16787,6 +16787,41 @@ it("keeps the print sheets an imported .brr.zip carries beside the world it open
   await vi.waitFor(() => expect(activePlanSheets(reloaded.container)).toEqual(YARD_SHEET_SETS));
 }, 240_000);
 
+it("names the room, obstacle or aisle a plan gains or loses, as it does a table, and undoes it by that name", async () => {
+  const { editor, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const outcomes = container.get(OUTCOMES);
+  const said: Array<string | undefined> = [];
+  const hear = (id = "") => {
+    said.push(saidLast(outcomes)?.headline);
+    return id;
+  };
+  const rect = { x: 0, z: 0, width: 800, depth: 800 };
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 2560, maxZ: 1280 });
+  hear();
+  const hall = hear(plans.addVenueItem(planId, "rooms", { name: "Hall", rect }));
+  hear(plans.addVenueItem(planId, "rooms", { name: "Annex", rect }));
+  hear(plans.addVenueItem(planId, "obstacles", { name: "Pillar", rect, kind: "pillar" }));
+  hear(plans.addVenueItem(planId, "aisles", { name: "Pit", rect, side: "crew" }));
+  plans.removeVenueItem(planId, "rooms", hall);
+  hear();
+  editor.undo(0);
+  hear();
+  plans.updateVenueItem(planId, "rooms", hall, { name: "Main hall" });
+  hear();
+
+  expect(said).toEqual([
+    "Added Table 1",
+    "Added Hall",
+    "Added Annex",
+    "Added Pillar",
+    "Added Pit",
+    "Removed Hall",
+    "Undid remove Hall",
+    "Edited the plan",
+  ]);
+});
+
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
   const saving = await startImportingEditor();
   const savingPlans = saving.container.get(PLAN_SERVICE);
