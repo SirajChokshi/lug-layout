@@ -3260,6 +3260,7 @@ export class LayoutTrackEngine {
   trackKitDrop(id: number): void {
     if (!this.kits.delete(id)) return;
     this.seamKits.delete(id);
+    if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.kitDrop).push(id);
     this.sent();
   }
@@ -3274,6 +3275,7 @@ export class LayoutTrackEngine {
 
   clearanceDrop(id: number): void {
     if (!this.clearances.delete(id)) return;
+    if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
     this.sent();
   }
