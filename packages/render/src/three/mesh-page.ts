@@ -81,8 +81,8 @@ function fixedCountOf(level: LevelGeometryCounts, part: number): number {
   return (level.parts.present[part] ?? 0) === 0 ? 0 : (level.parts.fixedCount[part] ?? 0);
 }
 
-function shellFromDetailed(instanceClass: number, part: number, far: LevelGeometryCounts): boolean {
-  return isNotUpright(instanceClass) || (far.parts.present[part] ?? 0) === 0;
+export function shellIsDetailed(instanceClass: number, blends: boolean): boolean {
+  return blends || isNotUpright(instanceClass);
 }
 
 class RowWriter {
@@ -127,6 +127,7 @@ function writePartRows(
   page: InstancePage,
   detailed: LevelGeometryCounts,
   far: LevelGeometryCounts | undefined,
+  blendingLooks: Uint8Array,
   rows: RowWriter,
 ): void {
   const runs = page.partRuns;
@@ -138,13 +139,16 @@ function writePartRows(
     const groupStart = runs.start[first] ?? 0;
     const groupSize = (runs.end[next - 1] ?? 0) - groupStart;
     const mirrored = isMirrored(runs.instanceClass[first] ?? 0);
+    const blends = blendingLooks[lookSlot] === 1;
     const nearBodyCount = bodyCountOf(detailed, part);
     const nearFixedCount = fixedCountOf(detailed, part);
     for (let run = first; run < next; run++) {
       const instanceClass = runs.instanceClass[run] ?? 0;
       const runStart = runs.start[run] ?? 0;
       const runSize = (runs.end[run] ?? 0) - runStart;
-      const fromDetailed = far !== undefined && shellFromDetailed(instanceClass, part, far);
+      const fromDetailed =
+        far !== undefined &&
+        (shellIsDetailed(instanceClass, blends) || (far.parts.present[part] ?? 0) === 0);
       const shellLevel = fromDetailed ? detailed : far;
       const shellBodyCount = shellLevel ? bodyCountOf(shellLevel, part) : 0;
       const shellFixedCount = shellLevel ? fixedCountOf(shellLevel, part) : 0;
@@ -224,7 +228,7 @@ export class PooledMeshRows {
   ): void {
     const writer = this.writer;
     writer.reset(undefined);
-    writePartRows(page, detailed, far, writer);
+    writePartRows(page, detailed, far, blendingLooks, writer);
     writeStudRows(page, detailed, far, blendingLooks, writer);
     const rows = writer.row;
     if (rows > this.capacity) {
@@ -232,7 +236,7 @@ export class PooledMeshRows {
       this.meshes = emptyMeshPage(this.capacity);
     }
     writer.reset(this.meshes);
-    writePartRows(page, detailed, far, writer);
+    writePartRows(page, detailed, far, blendingLooks, writer);
     writeStudRows(page, detailed, far, blendingLooks, writer);
     this.rows = rows;
   }
