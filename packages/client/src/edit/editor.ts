@@ -5583,6 +5583,7 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedGroup: QueuedGroupCommit | null = null;
   private readonly afterQueuedClick: Array<() => void> = [];
   private trackPutDowns = 0;
+  private trackCancelledThrough = 0;
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
   private readonly aimedSurface = new Float64Array(3);
@@ -11758,7 +11759,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   putDownTrack(): void {
     this.trackPutDowns += 1;
-    this.cancelWaitingPlacements();
+    if (this.state.mode === "track") this.cancelWaitingPlacements();
+    else this.trackCancelledThrough = Math.max(this.trackCancelledThrough, this.clickCutoff());
     this.putDownTrackInOrder();
   }
 
@@ -13263,16 +13265,18 @@ export class Editor implements IEditor, IEditedWorld {
 
   private actionInputsMade = 0;
   private cursorMoves = 0;
-  private movedCursorX = Number.NaN;
-  private movedCursorZ = Number.NaN;
+  private readonly cursorStuds = new Float64Array([Number.NaN, Number.NaN, 0, 0]);
 
   private noteCursorMove(): void {
     if (this.replayingInput !== null || this.editing > 0) return;
-    const x = nearestStud(this.hitX);
-    const z = nearestStud(this.hitZ);
-    if (x !== this.movedCursorX || z !== this.movedCursorZ) {
-      this.movedCursorX = x;
-      this.movedCursorZ = z;
+    const studs = this.cursorStuds;
+    studs[2] = this.hitX;
+    studs[3] = this.hitZ;
+    studs[2] = nearestStudAt(studs, 2);
+    studs[3] = nearestStudAt(studs, 3);
+    if (studs[2] !== studs[0] || studs[3] !== studs[1]) {
+      studs[0] = studs[2] ?? Number.NaN;
+      studs[1] = studs[3] ?? Number.NaN;
       this.cursorMoves++;
     }
     if (this.holdsActionPreview()) this.forgetPendingTurnsAway();
@@ -17763,6 +17767,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private clickTrack(eventTimeMs: number): void {
     const intent = this.clickIntent;
+    if (intent && intent.serial <= this.trackCancelledThrough) intent.cancelled = true;
     const place = (): void => {
       if (intent?.cancelled) return;
       this.showHeldPieceNow();
