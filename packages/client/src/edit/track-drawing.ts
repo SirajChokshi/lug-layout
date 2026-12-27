@@ -267,6 +267,7 @@ import {
   derivedDragView,
   type DragField,
   type DragEnds,
+  type EnteredEnd,
   type DragRoute,
   type DragTargetView,
   type DragRefusal,
@@ -469,6 +470,7 @@ function connectorFaceWidths(piece: TrackPiece): ReadonlyArray<number | null> {
   );
 }
 export const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
+const ENTRY_SPAN_LDU = 4 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.cos(heading * HEADING_RADIANS),
@@ -2569,6 +2571,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartPartList: ReadonlyArray<SmartPart> | null = null;
   private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
   private readonly smartOutlines = new Map<number, Float64Array>();
+  private readonly strokeAt = new Float64Array(2);
   private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
   private readonly besideRuns = new Map<number, BesideRun>();
   private planningFrame: TrackFrame = WORLD_TRACK_FRAME;
@@ -4030,6 +4033,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ): void {
     const ends: DragEnds = {
       near: (x, z, except) => this.endNear(x, z, except, END_PICK_FLOOR_LDU),
+      entered: (stroke, except) => this.entered(stroke, except),
+      retraced: (stroke, start, reachLdu) => this.retraced(stroke, start, reachLdu),
+      level: (end) => this.endHeight(end) === this.dragPlates,
       catches: (end, x, z) => {
         const at = zeta16ToStuds(end.position);
         const dx = x - at.x * STUD_LDU;
@@ -4616,6 +4622,61 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (outlineContains(this.smartOutline(p), x, z)) return p;
     }
     return null;
+  }
+
+  private trackUnder(x: number, z: number, last: number | null): number | null {
+    const holding = last === null ? null : this.framed[last];
+    if (holding && outlineContains(holding, x, z)) return last;
+    const laid = this.pieceAtWorld(x, z);
+    if (laid !== null) return laid;
+    const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
+    const topLdu = this.bands.bandTopLdu(this.dragPlates);
+    for (let p = this.layout.count; p < this.combined.count; p++) {
+      const outline = this.framed[p];
+      if (!outline || !this.bands.sharesSpan(p, bottomLdu, topLdu)) continue;
+      if (outlineContains(outline, x, z)) return p;
+    }
+    return null;
+  }
+
+  private entered(stroke: StrokePath, except: number | null): EnteredEnd | null {
+    const at = this.strokeAt;
+    let piece: number | null = null;
+    let arcLdu = stroke.length;
+    for (; arcLdu >= 0; arcLdu -= STUD_LDU) {
+      stroke.pointAt(arcLdu, at);
+      const under = this.trackUnder(at[0] ?? 0, at[1] ?? 0, piece);
+      if (under === null) break;
+      piece = under;
+    }
+    if (piece === null || arcLdu < 0) return null;
+    const outX = at[0] ?? 0;
+    const outZ = at[1] ?? 0;
+    const end = this.endNear(outX, outZ, except, END_PICK_FLOOR_LDU);
+    const pose = end === null ? undefined : this.ends[end];
+    if (end === null || !pose || this.endOwners[end] !== piece) return null;
+    stroke.pointAt(arcLdu - ENTRY_SPAN_LDU, at);
+    const outward = normalizeHeading16(pose.heading);
+    const dx = (at[0] ?? 0) - outX;
+    const dz = (at[1] ?? 0) - outZ;
+    const ahead = dx * (HEADING_COS[outward] ?? 0) + dz * (HEADING_SIN[outward] ?? 0);
+    const aside = dz * (HEADING_COS[outward] ?? 0) - dx * (HEADING_SIN[outward] ?? 0);
+    return ahead > Math.abs(aside) ? { end, arcLdu } : null;
+  }
+
+  private retraced(stroke: StrokePath, start: Pose16, reachLdu: number): boolean {
+    const at = this.strokeAt;
+    stroke.pointAt(stroke.length, at);
+    const hitX = at[0] ?? 0;
+    const hitZ = at[1] ?? 0;
+    const { x, z } = poseLdu(start);
+    for (let arcLdu = STUD_LDU; arcLdu <= reachLdu; arcLdu += STUD_LDU) {
+      stroke.pointAt(arcLdu, at);
+      if (planeHypot(hitX - (at[0] ?? 0), hitZ - (at[1] ?? 0)) > END_PICK_FLOOR_LDU) continue;
+      stroke.pointAt(stroke.length - arcLdu, at);
+      if (planeHypot(x - (at[0] ?? 0), z - (at[1] ?? 0)) <= END_PICK_FLOOR_LDU) return true;
+    }
+    return false;
   }
 
   private smartOutline(placement: number): Float64Array {

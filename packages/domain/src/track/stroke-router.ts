@@ -97,7 +97,7 @@ export class StrokeRouter {
   private readonly retrySkips = new ObstacleSkips();
 
   constructor(
-    private readonly outlines: KitOutlines,
+    readonly outlines: KitOutlines,
     private readonly closures: ClosureEngine,
   ) {
     this.startReachLdu = outlines.maxLengthLdu / 2;
