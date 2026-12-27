@@ -14,7 +14,7 @@ export interface ReportedOutcome {
 }
 
 export interface IOutcomes {
-  describeLocationsWith(location: LocationFormatter): void;
+  describeLocationsWith(location: LocationFormatter, version?: () => number): void;
   report(action: OutcomeAction, outcome: Outcome, surface?: OutcomeSurface): ReportedOutcome;
   latest(): ReportedOutcome | null;
   latestOn(surface: OutcomeSurface): ReportedOutcome | null;
@@ -27,6 +27,28 @@ export interface IOutcomes {
 export const RECENT_OUTCOMES = 32;
 
 const NO_OUTCOMES: ReadonlyArray<ReportedOutcome> = [];
+
+function sameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!sameData(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Readonly<Record<string, unknown>>;
+  const right = b as Readonly<Record<string, unknown>>;
+  for (const key in left) {
+    if (!sameData(left[key], right[key])) return false;
+  }
+  for (const key in right) {
+    if (left[key] === undefined && right[key] !== undefined) return false;
+  }
+  return true;
+}
 
 @injectable()
 export class OutcomeChannel implements IOutcomes {
@@ -42,8 +64,38 @@ export class OutcomeChannel implements IOutcomes {
   private location: LocationFormatter | undefined;
   private shownView: ReadonlyArray<ReportedOutcome> | null = NO_OUTCOMES;
 
-  describeLocationsWith(location: LocationFormatter): void {
+  private locationVersion: (() => number) | undefined;
+  private lastRefusal: {
+    readonly action: OutcomeAction;
+    readonly outcome: Outcome;
+    readonly version: number;
+    readonly text: OutcomeText;
+  } | null = null;
+
+  describeLocationsWith(location: LocationFormatter, version?: () => number): void {
     this.location = location;
+    this.locationVersion = version;
+    this.lastRefusal = null;
+  }
+
+  private textOf(action: OutcomeAction, outcome: Outcome): OutcomeText {
+    const version = this.locationVersion;
+    if (version === undefined || outcome.status !== "refused" || outcome.changes.length > 0) {
+      return outcomeText(action, outcome, this.location);
+    }
+    const now = version();
+    const last = this.lastRefusal;
+    if (
+      last !== null &&
+      last.version === now &&
+      sameData(last.action, action) &&
+      sameData(last.outcome, outcome)
+    ) {
+      return last.text;
+    }
+    const text = outcomeText(action, outcome, this.location);
+    this.lastRefusal = { action, outcome, version: now, text };
+    return text;
   }
 
   report(
@@ -57,7 +109,7 @@ export class OutcomeChannel implements IOutcomes {
       action,
       outcome,
       surface,
-      text: outcomeText(action, outcome, this.location),
+      text: this.textOf(action, outcome),
     };
     this.ring[this.serial % RECENT_OUTCOMES] = reported;
     this.latestBySurface.set(surface, reported);

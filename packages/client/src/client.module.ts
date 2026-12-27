@@ -342,8 +342,9 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(OUTCOMES)
     .toDynamicValue((context) => {
       const outcomes = new OutcomeChannel();
-      outcomes.describeLocationsWith((x, z, subject) =>
-        context.get(PLAN_SERVICE).subjectLocation(x, z, subject),
+      outcomes.describeLocationsWith(
+        (x, z, subject) => context.get(PLAN_SERVICE).subjectLocation(x, z, subject),
+        () => context.get(PLAN_SERVICE).version(),
       );
       return outcomes;
     })
