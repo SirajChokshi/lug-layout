@@ -20282,7 +20282,10 @@ type AnsweringEditor = Omit<Awaited<ReturnType<typeof editorAnsweredByMessage>>,
 const FRAMES_TO_ANSWER = 1_500;
 const QUIET_FRAMES = 5;
 
-async function workerAnswers({ editor, frame }: AnsweringEditor): Promise<boolean> {
+async function workerAnswers({
+  editor,
+  frame,
+}: Pick<AnsweringEditor, "editor" | "frame">): Promise<boolean> {
   let quiet = 0;
   for (let turn = 0; turn < FRAMES_TO_ANSWER && quiet < QUIET_FRAMES; turn++) {
     await frame();
@@ -32728,7 +32731,7 @@ async function holdingMyModuleWhileTheHoleWorldLoads() {
     pinPool.resolve();
     await queueSettled(editor);
   };
-  return { editor, module, clickAt, holeWorldLoaded };
+  return { editor, backend, module, clickAt, holeWorldLoaded };
 }
 
 async function afterQueuedClick(next: (editor: IEditor) => void) {
@@ -32868,6 +32871,220 @@ it("runs clicks made on my own module while one waits for the hole world in orde
     afterOneUndo: [`${module} 0,0 y0`],
   });
 }, 120_000);
+
+it("places each click made on my own module while the hole world loads at the turn its preview showed then, a third made through the pointer too, and the next click at the turn chosen last", async () => {
+  const { editor, backend, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  editor.setPlacementMode("precise");
+  clickAt(0, 0);
+  editor.rotate(0);
+  clickAt(1280, 0);
+  editor.rotate(0);
+  backend.aim(2560, 0);
+  editor.pointerMove(0, 0);
+  const press = editor.deferPointerGesture(0, 0);
+  press?.end(0, 0, 0, false, false);
+  editor.rotate(0);
+  await holeWorldLoaded();
+  clickAt(3840, 0);
+
+  expect({
+    pressWaited: press !== null,
+    placed: turnedPosesOf(editor),
+    refusedClicks: editor.refusedClicks,
+  }).toEqual({
+    pressWaited: true,
+    placed: [
+      `${module} 0,0 y0 r0`,
+      `${module} 1280,0 y0 r1`,
+      `${module} 2560,0 y0 r2`,
+      `${module} 3840,0 y0 r3`,
+    ],
+    refusedClicks: 0,
+  });
+}, 120_000);
+
+it.each([
+  ["neither click", { first: false, second: false, after: false }, 640],
+  ["the first click only", { first: true, second: false, after: false }, 640],
+  ["the second click only", { first: false, second: true, after: false }, 660],
+  ["no click but pressed after both", { first: false, second: false, after: true }, 640],
+  ["both clicks", { first: true, second: true, after: false }, 660],
+])(
+  "snaps the second of two clicks made on my own module while the hole world loads to the first unless Alt was held for it, with Alt held for %s",
+  async (_held, alt, secondX) => {
+    const { editor, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads();
+    editor.setPlacementModeOverride(alt.first);
+    clickAt(0, 0);
+    editor.setPlacementModeOverride(alt.second);
+    clickAt(660, 0);
+    editor.setPlacementModeOverride(alt.after);
+    await holeWorldLoaded();
+
+    expect({
+      placed: posesOf(editor).filter((pose) => pose.startsWith(module)),
+      refusedClicks: editor.refusedClicks,
+      altHeld: editor.snapshot().placementModeOverride,
+    }).toEqual({
+      placed: [`${module} 0,0 y0`, `${module} ${secondX},0 y0`],
+      refusedClicks: 0,
+      altHeld: alt.after,
+    });
+  },
+  120_000,
+);
+
+async function editorWithHeldAnswers() {
+  const held: Array<() => void> = [];
+  const answers = { holding: false };
+  const worker = loopbackLayout(layoutKernelOf, () => {
+    const [main, far] = messageChannelPorts({ count: 0 });
+    return [
+      {
+        postMessage: (message, transfer) => main.postMessage(message, transfer),
+        addEventListener: (type, listener) =>
+          main.addEventListener(type, (event) => {
+            if (answers.holding) held.push(() => listener(event));
+            else listener(event);
+          }),
+      },
+      far,
+    ];
+  });
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+  });
+  return {
+    ...started,
+    holdAnswers: () => {
+      answers.holding = true;
+    },
+    giveAnswers: () => {
+      answers.holding = false;
+      const given = held.splice(0);
+      for (const give of given) give();
+      return given.length;
+    },
+  };
+}
+
+it("places my suitcase where I clicked when its copy that sits flat is ready before the layout worker answers the click", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, container, holdAnswers, giveAnswers } = started;
+  const session = container.get(WORLD_SESSION);
+  const copyBuilt = Promise.withResolvers<void>();
+  const copyReady = Promise.withResolvers<void>();
+  const addFrameVariant = session.addFrameVariant.bind(session);
+  vi.spyOn(session, "addFrameVariant").mockImplementation(async (...args) => {
+    const copy = await addFrameVariant(...args);
+    copyBuilt.resolve();
+    await copyReady.promise;
+    return copy;
+  });
+  const suitcase = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  await copyBuilt.promise;
+  await workerAnswers(started);
+  holdAnswers();
+  backend.aim(OPEN_TABLE_X + 60, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const placedAtOnce = editor.snapshot().placements;
+  copyReady.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(suitcase));
+  const answersHeld = giveAnswers() > 0;
+  const answered = await workerAnswers(started);
+
+  expect({
+    placedAtOnce,
+    answersHeld,
+    answered,
+    placed: posesOf(editor).map((pose) => pose.replace(/^\S+ /u, "")),
+    refusedClicks: editor.refusedClicks,
+  }).toEqual({
+    placedAtOnce: 0,
+    answersHeld: true,
+    answered: true,
+    placed: [`${OPEN_TABLE_X + 60},0 y0`],
+    refusedClicks: 0,
+  });
+}, 120_000);
+
+const MY_STANDING_TORSO = [
+  "1 0 0 -40 0 1 0 0 0 1 0 0 0 1 3815.dat",
+  "1 0 0 -28 0 1 0 0 0 1 0 0 0 1 3817.dat",
+  "1 0 0 -28 0 1 0 0 0 1 0 0 0 1 3816.dat",
+  "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 973.dat",
+  "",
+].join("\n");
+const MY_ARM = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3819.dat\n";
+const SHOULDER_X = 12;
+
+it.each([
+  [1, "19,4 y5 r0"],
+  [3, "19,13 y5 r0"],
+])(
+  "seats my own arm on my standing torso's angled shoulder at the turn it was clicked with, after R pressed %i times, when the click came before the copy for that turn was ready and R was pressed again after it",
+  async (turns, seat) => {
+    const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    });
+    const encoder = new TextEncoder();
+    const torso = await importUserFile(
+      editor,
+      "my-standing-torso.ldr",
+      encoder.encode(MY_STANDING_TORSO),
+    );
+    const arm = await importUserFile(editor, "my-arm.ldr", encoder.encode(MY_ARM));
+    await settledPlacer(editor, backend)(torso, 0, 0);
+    const armPoses = () => turnedPosesOf(editor).filter((pose) => !pose.startsWith(torso));
+    const armSeated = () =>
+      vi.waitFor(
+        () => {
+          editor.pointerMove(0, 0);
+          expect(editor.snapshot().hover?.placement?.accepted).toBe(true);
+        },
+        { timeout: 30_000 },
+      );
+    await chosen(editor, arm);
+    backend.aim(SHOULDER_X, 0);
+    await armSeated();
+    for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+    editor.click(0, 0, 0);
+    const waited = editor.snapshot().queuedPlacement !== null;
+    editor.rotate(0);
+    await queueSettled(editor);
+    const early = armPoses();
+    editor.undo(0);
+    editor.chooseItem(null);
+    await chosen(editor, arm);
+    for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+    await armSeated();
+    editor.click(0, 0, 0);
+
+    expect({ waited, early, seat: early.map((pose) => pose.replace(/^\S+ /u, "")) }).toEqual({
+      waited: true,
+      early: armPoses(),
+      seat: [seat],
+    });
+  },
+  120_000,
+);
 
 it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
