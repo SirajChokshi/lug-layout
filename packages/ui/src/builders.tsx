@@ -334,6 +334,8 @@ function LeftOutLots({
   );
 }
 
+const UNREADABLE_FILE = "couldn't be read: check it's still on this device, then try again";
+
 function unchangedSince(roster: IContributorRoster, id: number): () => boolean {
   const world = roster.generation();
   const inventory = roster.contributor(id)?.inventory;
@@ -377,9 +379,10 @@ function BuilderInventory({
             const file = input.files?.[0];
             if (!file) return;
             const unchanged = unchangedSince(roster, builder.id);
-            const csv = await file.text();
+            const csv = await file.text().catch(() => null);
             input.value = "";
-            if (unchanged()) keep(roster.setInventory(builder.id, { name: file.name, csv }));
+            if (csv === null) setIssue(`${file.name} ${UNREADABLE_FILE}`);
+            else if (unchanged()) keep(roster.setInventory(builder.id, { name: file.name, csv }));
           }}
         />
       </label>

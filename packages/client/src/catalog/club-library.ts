@@ -24,6 +24,11 @@ export interface ClubLibraryView {
   readonly problem: string | null;
 }
 
+interface FolderRead {
+  readonly files: ReadonlyArray<FolderFile>;
+  readonly unreadable: ReadonlyArray<string>;
+}
+
 export interface ClubPick {
   readonly name: string;
   readonly sha256: string;
@@ -46,6 +51,7 @@ const MODEL = /\.(?:ldr|mpd|io)$/iu;
 const KIT = /\.(?:brr|brrplan)\.zip$/iu;
 const LDRAW = /\.(?:ldr|mpd|dat)$/iu;
 const AUTHOR = /^\s*0\s+Author:\s*(.+?)\s*$/imu;
+const UNREADABLE_NAMED = 3;
 const EMPTY: ClubLibraryView = { folder: null, items: [], problem: null };
 
 function basenameOf(path: string): string {
@@ -94,9 +100,14 @@ function nextTurn(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function readFolder(
-  files: ReadonlyArray<ClubFolderFile>,
-): Promise<ReadonlyArray<FolderFile>> {
+function unreadableText(paths: ReadonlyArray<string>): string {
+  const named = paths.slice(0, UNREADABLE_NAMED).join(", ");
+  const more = paths.length - UNREADABLE_NAMED;
+  const files = more > 0 ? `${named} and ${more} more` : named;
+  return `${files} couldn't be read: check ${paths.length === 1 ? "it's" : "they're"} on this device, then open the folder again`;
+}
+
+async function readFolder(files: ReadonlyArray<ClubFolderFile>): Promise<FolderRead> {
   const kept = files
     .map((file) => ({ ...file, path: file.path.replaceAll("\\", "/") }))
     .filter(
@@ -104,7 +115,15 @@ async function readFolder(
         !hidden(file.path) &&
         (LDRAW.test(file.path) || KIT.test(file.path) || MODEL.test(file.path)),
     );
-  return Promise.all(kept.map(async (file) => ({ path: file.path, bytes: await file.read() })));
+  const unreadable: string[] = [];
+  const read = await Promise.all(
+    kept.map(async (file) => {
+      const bytes = await file.read().catch(() => null);
+      if (bytes === null) unreadable.push(file.path);
+      return bytes === null ? [] : [{ path: file.path, bytes }];
+    }),
+  );
+  return { files: read.flat(), unreadable: unreadable.toSorted() };
 }
 
 @injectable()
@@ -145,7 +164,11 @@ export class ClubLibraryService implements IClubLibrary {
       await this.load();
       const saved = await this.repository.read();
       if (saved.ok) this.stored = saved.value;
-      const read = await readFolder(files);
+      const { files: read, unreadable } = await readFolder(files);
+      if (unreadable.length > 0) {
+        this.publish(this.stored, unreadableText(unreadable));
+        return;
+      }
       const models = await folderModelsInTurns(read, nextTurn);
       const before =
         this.stored?.folder === folder
