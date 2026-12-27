@@ -103,11 +103,11 @@ function session(
   );
   const firstEnd = pieces.map((_, p) => ends.findIndex(({ placement }) => placement === p));
   const directed = pieces.flatMap((piece, placement) =>
-    piece.routes.flatMap(({ from, to }) => {
+    piece.routes.flatMap(({ from, to }, route) => {
       const first = at(firstEnd, placement);
       return [
-        { placement, from: first + from, to: first + to },
-        { placement, from: first + to, to: first + from },
+        { placement, route, from: first + from, to: first + to },
+        { placement, route, from: first + to, to: first + from },
       ];
     }),
   );
@@ -186,6 +186,7 @@ function session(
         edgeCount: directed.length,
         switchCount: switchEnd.length,
         edgePlacement: Int32Array.from(directed, ({ placement }) => placement),
+        edgeRoute: Int32Array.from(directed, ({ route }) => route),
         endPlacement: Int32Array.from(ends, ({ placement }) => placement),
         endPartner: Int32Array.from(partner),
         switchEnd: Int32Array.from(switchEnd),
