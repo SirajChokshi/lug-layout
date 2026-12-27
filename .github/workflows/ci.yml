@@ -81,6 +81,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/library-prebuild
@@ -117,21 +118,23 @@ jobs:
           key: ${{ needs.bundle.outputs.key }}
       - uses: ./.github/actions/ldraw-inputs
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm lint
+        uses: ./.github/actions/web-checks-cache
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm turbo run '//#lint'
       - if: ${{ matrix.part == 'code' }}
         name: TypeScript engine files and imports only shrink
         run: pnpm lint:engine --base HEAD^1
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm lint:boundaries
+        run: pnpm turbo run '//#lint:boundaries'
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm check:strip-only
+        run: pnpm turbo run '//#check:strip-only'
       - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
       - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         name: The core crates and the importer's frozen app code only tighten
         run: pnpm lint:rust-ratchet --base HEAD^1
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm format:check
+        run: pnpm turbo run '//#format:check'
       - if: ${{ matrix.part == 'code' }}
         run: pnpm check:infra
       - if: ${{ matrix.part == 'wasm' && needs.bundle.outputs.verify-rust != 'false' }}
@@ -171,6 +174,10 @@ jobs:
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
+      - if: ${{ matrix.part == 'code' }}
+        uses: ./.github/actions/web-checks-cache
+        with:
+          mode: save
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm --filter @brr/asset-pipeline part-faces-parity
       - if: ${{ matrix.part == 'tests' && needs.bundle.outputs.verify-code != 'false' }}
@@ -281,6 +288,7 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
       - uses: ./.github/actions/lavapipe
+      - uses: ./.github/actions/web-checks-cache
       - id: e2e
         name: Run this shard's tests, dealt to the shards one test at a time by their measured seconds in tools/e2e/test-seconds.json
         run: pnpm turbo run e2e
@@ -493,6 +501,22 @@ jobs:
           key: library-bake-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-bake-inputs-
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: part-cache
+        name: Restore main's record of each baked part's inputs and verified outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-bake-parts
+          key: library-bake-parts-v1-${{ github.sha }}
+          restore-keys: library-bake-parts-v1-
+      - if: ${{ steps.inputs.outputs.changed == 'true' && steps.part-cache.outputs.cache-matched-key != '' }}
+        name: Restore the previous library bake whose unchanged parts can be reused
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-bake
+          key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
+          restore-keys: library-bake-pinned-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: bake
         name: Recompute every pinned part's bake record, standard GLB and plan glyph and check them against the pin
         run: pnpm --filter @brr/asset-pipeline library-bake --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
@@ -508,6 +532,12 @@ jobs:
         with:
           path: .cache/library-bake
           key: ${{ steps.bake-cache.outputs.cache-primary-key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.bake.outputs.part-cache-key != '' && steps.bake.outputs.part-cache-key != steps.part-cache.outputs.cache-matched-key }}
+        name: Save the checked parts' inputs and output hashes for later incremental bakes
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-bake-parts
+          key: ${{ steps.bake.outputs.part-cache-key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -567,7 +597,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v2-$(node tools/asset-pipeline/src/library-bake/parity-key.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the compile parity sweep on byte-identical inputs
@@ -590,8 +620,25 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        id: compiler-build-key
+        name: Hash every input of the shipped WASM compiler build
+        run: echo "key=compile-parity-wasm-v1-$(node tools/asset-pipeline/src/library-bake/parity-key.ts --build)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        id: compiler-build
+        name: Restore the shipped WASM compiler built by main from the same inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: packages/engine-wasm/dist/brick-compile.wasm
+          key: ${{ steps.compiler-build-key.outputs.key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') && steps.compiler-build.outputs.cache-hit != 'true' }}
         name: Build the shipped WASM compiler
         run: pnpm --filter @brr/engine-wasm build
+      - if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.compiler-build.outcome == 'success' && steps.compiler-build.outputs.cache-hit != 'true' }}
+        name: Save the shipped WASM compiler for later runs with the same build inputs
+        uses: actions/cache/save@v4
+        with:
+          path: packages/engine-wasm/dist/brick-compile.wasm
+          key: ${{ steps.compiler-build-key.outputs.key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
         run: pnpm --filter @brr/e2e library-bake-parity --shard ${{ matrix.shard }}/6
