@@ -481,6 +481,16 @@ function stretchesClash(a: Float64Array, b: Float64Array, rails: RailTrack): boo
   return false;
 }
 
+function standsAlike(a: RailSeat, b: RailSeat): boolean {
+  return (
+    a.consist.vehicles === b.consist.vehicles &&
+    a.consist.parts === b.consist.parts &&
+    a.consist.colors === b.consist.colors &&
+    a.groundY === b.groundY &&
+    a.poses.every((value, at) => value === b.poses[at])
+  );
+}
+
 function setPartRange(
   out: Writable<PosedParts>,
   parts: PosedParts,
@@ -790,6 +800,7 @@ export class RailYard implements IRailYard {
   ) {
     this.supportSkip = new SupportSkip(catalog);
     runningGear.subscribe(() => {
+      this.prepared.clear();
       this.restandAll();
       this.gearChanged?.();
     });
@@ -813,9 +824,15 @@ export class RailYard implements IRailYard {
 
   private restandAll(): void {
     this.ridingAt = -1;
-    this.prepared.clear();
     for (const parked of this.parked) this.restand(parked);
     this.hideRiding();
+  }
+
+  private forgetUnseated(): void {
+    const seated = new Set(this.parked.map(({ seat }) => seat?.consist.vehicles));
+    for (const [key, prepared] of this.prepared) {
+      if ("refusal" in prepared || !seated.has(prepared.vehicles)) this.prepared.delete(key);
+    }
   }
 
   private registerGear(): void {
@@ -852,6 +869,7 @@ export class RailYard implements IRailYard {
     this.layersHidden = this.track?.showLayers(this.layers) ?? false;
     this.run = this.track ? new RailRun(this.track.network) : null;
     this.otherRun = this.track ? new RailRun(this.track.network) : null;
+    this.forgetUnseated();
     this.restandAll();
   }
 
@@ -2073,26 +2091,34 @@ export class RailYard implements IRailYard {
     this.watched?.hideRiding(this.hidden ? this.ridingInstances() : new Map());
   }
 
-  private restand(parked: Parked): void {
-    this.changes++;
-    parked.bodies?.dispose();
-    parked.bodies = null;
-    for (const remainder of parked.remainders) remainder.dispose();
-    parked.remainders = [];
-    parked.seat = null;
+  private stoodAgain(parked: Parked): RailSeat | null {
     const rails = this.track;
     const head = rails?.headOf(parked.handle.pose.anchor) ?? null;
-    if (!rails || !head) return;
+    if (!rails || !head) return null;
     const prepared = this.prepare(
       parked.members,
       rails,
       parked.carriedBy ? railPartAt(rails, head.edge) : rails.railPart,
     );
-    const label = trainLabel(parked.members);
-    const stood =
-      typeof prepared === "string" ? prepared : this.stand(label, prepared, rails, head);
-    if (typeof stood === "string") return;
+    if (typeof prepared === "string") return null;
+    const stood = this.stand(trainLabel(parked.members), prepared, rails, head);
+    return typeof stood === "string" ? null : stood;
+  }
+
+  private restand(parked: Parked): void {
+    this.changes++;
+    const before = parked.seat;
+    const stood = this.stoodAgain(parked);
     parked.seat = stood;
+    if (before && stood && standsAlike(before, stood)) {
+      this.followLayers(parked);
+      return;
+    }
+    parked.bodies?.dispose();
+    parked.bodies = null;
+    for (const remainder of parked.remainders) remainder.dispose();
+    parked.remainders = [];
+    if (!stood) return;
     this.show(parked);
     parked.remainders = stood.remainders.map(
       (remainder) =>
@@ -2137,7 +2163,7 @@ export class RailYard implements IRailYard {
     rails: RailTrack,
     railPart: string = rails.railPart,
   ): Prepared | string {
-    const key = `${this.membersKey(members)}|${railPart}`;
+    const key = `${this.membersKey(members)}|${railPart}|${rails.railTopY}`;
     const known = this.prepared.get(key);
     if (known !== undefined) {
       return "refusal" in known ? `${trainLabel(members)} ${known.refusal}` : known;
