@@ -213,10 +213,11 @@ export class SimSession {
     const state = this.couplingState;
     for (let t = 0; t < count; t++) {
       const at = t * 4;
-      const edge = sim.trainEdge[t] ?? 0;
-      const offset = sim.trainOffset[t] ?? 0;
-      const speed = sim.trainSpeed[t] ?? 0;
-      const derail = sim.trainDerailSpeed[t] ?? 0;
+      const moving = (sim.trainSpeed[t] ?? 0) !== 0;
+      const edge = moving ? 0 : (sim.trainEdge[t] ?? 0);
+      const offset = moving ? 0 : (sim.trainOffset[t] ?? 0);
+      const speed = moving ? 1 : 0;
+      const derail = moving ? 0 : (sim.trainDerailSpeed[t] ?? 0);
       if (
         state[at] !== edge ||
         state[at + 1] !== offset ||

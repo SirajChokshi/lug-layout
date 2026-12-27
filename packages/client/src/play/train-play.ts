@@ -947,6 +947,21 @@ export class TrainPlay implements ITrainPlay {
             drivesInFlight: 0,
           };
         });
+        if (command.kind === "uncouple") {
+          const start = this.startHeads[command.train];
+          if (start !== undefined) {
+            for (let t = 0; t < this.running.length; t++) {
+              const before = previous[t];
+              if (
+                this.running[t]?.active !== false &&
+                (before === undefined || before.active === false)
+              ) {
+                this.startHeads[t] = start;
+              }
+            }
+          }
+        }
+        this.sendTrainStops();
         this.layout = result.layout;
         this.linesKey = "";
         this.update({
@@ -1056,6 +1071,12 @@ export class TrainPlay implements ITrainPlay {
         on: true,
       });
     }
+    this.sendTrainStops();
+  }
+
+  private sendTrainStops(): void {
+    const rails = this.rails;
+    if (!rails) return;
     this.startHeads.forEach((edge, train) => {
       if (this.running[train]?.active === false) return;
       const anchor = rails.anchorOf({ edge, offsetLdu: 0 });
