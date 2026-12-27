@@ -6,7 +6,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -14,6 +14,7 @@ import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
+const CROSSING = "ldraw:32087";
 const disposals: Array<() => void> = [];
 
 afterEach(() => {
@@ -65,6 +66,25 @@ async function layStraights({ editor, backend }: Started): Promise<void> {
   await answered(editor);
 }
 
+async function editorCountingOpenEnds() {
+  const started = await editorAnsweredByMessage();
+  const plans = started.container.get(PLAN_SERVICE);
+  const listed: number[] = [];
+  const look = () => {
+    const open = plans.sandboxIssues().filter(({ rule }) => rule === "trackOpenEnd").length;
+    if (listed.at(-1) !== open) listed.push(open);
+  };
+  disposals.push(plans.subscribe(look));
+  const listedDuring = async (act: () => unknown) => {
+    listed.length = 0;
+    look();
+    await act();
+    await answered(started.editor);
+    return [...listed];
+  };
+  return { started, listedDuring };
+}
+
 it(
   "takes a crossing off the list once undo lifts the road laid over the track",
   async () => {
@@ -92,6 +112,28 @@ it(
       crossed: 1,
       undone: 0,
       redone: 1,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "lists only the track ends that stay open while the engine works out which ends join",
+  async () => {
+    const { started, listedDuring } = await editorCountingOpenEnds();
+    const { editor } = started;
+    const laid = await listedDuring(() => layStraights(started));
+    const undone = await listedDuring(() => editor.undo(0));
+    const redone = await listedDuring(() => editor.redo(0));
+    const { bytes } = await editor.exportWorld();
+    const other = await editorCountingOpenEnds();
+    const opened = await other.listedDuring(() => other.started.editor.importWorld(bytes));
+
+    expect({ laid, undone, redone, opened }).toEqual({
+      laid: [0, 2],
+      undone: [2, 0],
+      redone: [0, 2],
+      opened: [0, 2],
     });
   },
   TIMEOUT_MS,
@@ -379,6 +421,43 @@ it.each<{
 
     expect(still.undo).toBe(2);
     expect(await put(true)).toEqual(still);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "lays a line across another one on two tables that stand side by side",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend, container } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable({ minX: -1280, minZ: -1280, maxX: 320, maxZ: 1280 });
+    await settled();
+    plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
+    await settled();
+    const line = async (from: readonly [number, number], to: readonly [number, number]) => {
+      await chosen(editor, STRAIGHTS);
+      backend.aim(...from);
+      editor.pointerMove(0, 0);
+      await settled();
+      editor.dragStart(0, 0);
+      backend.aim(...to);
+      editor.dragMove(0, 0);
+      await settled();
+      editor.dragEnd(0, 0, 0);
+      await settled();
+      editor.dropTrackEnd();
+      return editor.dump().laidTrack.map(({ ref }) => ref);
+    };
+    const first = await line([-960, 0], [960, 0]);
+    const both = await line([160, -960], [160, 960]);
+
+    expect({
+      first: first.length,
+      both: both.length,
+      crossings: both.filter((ref) => ref === CROSSING).length,
+    }).toEqual({ first: 6, both: 12, crossings: 1 });
   },
   TIMEOUT_MS,
 );
