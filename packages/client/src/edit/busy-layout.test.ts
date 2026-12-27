@@ -18,6 +18,7 @@ import {
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { TrackDrawing } from "./track-drawing.ts";
 import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
@@ -305,6 +306,50 @@ it(
       undone: { pieces: 8, ramps: 1, unsupported: 0 },
       redone: { pieces: 12, ramps: 1, unsupported: 0 },
     });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "checks a held group once for each answer, not again on every frame",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const started = await editorAnsweredByMessage(frames);
+    const { editor, backend } = started;
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const brick = await importUsersBricks(editor, "my-brick.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]);
+    await layStraights(started);
+    for (const x of [-400, -200, 0]) {
+      await placeAt(editor, backend, brick, x, 400);
+      await settled();
+    }
+    editor.chooseItem(null);
+    editor.selectAll();
+    editor.copySelection();
+    editor.pasteClipboard();
+    await settled();
+    const checks = vi.spyOn(TrackDrawing.prototype, "modelBlocker");
+    backend.aim(600, 800);
+    editor.pointerMove(0, 0);
+    let answers = 0;
+    let repeated = 0;
+    while (editor.layoutWaiting() && answers < 200) {
+      const before = checks.mock.calls.length;
+      for (let k = 0; k < 10; k++) for (const frame of frames.splice(0)) frame(performance.now());
+      repeated = Math.max(repeated, checks.mock.calls.length - before);
+      answers++;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await settled();
+
+    expect({
+      waited: answers > 1,
+      checked: checks.mock.calls.length > 0,
+      repeated,
+      held: editor.snapshot().gesture?.kind,
+    }).toEqual({ waited: true, checked: true, repeated: 0, held: "paste" });
   },
   TIMEOUT_MS,
 );
