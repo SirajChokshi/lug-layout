@@ -1,4 +1,4 @@
-import type { KernelArticulation, LayerTable } from "@brr/domain";
+import { articulatedMatrix, type KernelArticulation, type LayerTable } from "@brr/domain";
 import type { Placeable } from "./placeable.ts";
 import type {
   LayoutColourInput,
@@ -260,7 +260,7 @@ function drawnModel(
       color: colors.codeAt(placed.colorIndex[i] ?? 0),
       reference,
       matrix:
-        articulation?.get(i) ??
+        articulatedMatrix(articulation, i) ??
         Array.from(
           partTransforms.matrices.subarray(
             i * INSTANCE_MATRIX_FLOATS,
@@ -375,7 +375,19 @@ function definedColours(
   });
 }
 
-export function seatedModelText(exported: string): string {
+const STANDING_MODEL = "0 !BRR STANDING ";
+
+export function standingModelOf(text: string): string | null {
+  const lines = text.split(/\r?\n/u);
+  if (lines[0] !== "0 FILE brr-seated.ldr") return null;
+  for (const line of lines.slice(1)) {
+    if (line.startsWith("0 FILE ")) break;
+    if (line.startsWith(STANDING_MODEL)) return line.slice(STANDING_MODEL.length) || null;
+  }
+  return null;
+}
+
+export function seatedModelText(exported: string, standing: string): string {
   const sections: string[][] = [];
   for (const line of exported.split(/\r?\n/u)) {
     if (line.startsWith("0 FILE ")) sections.push([line]);
@@ -385,7 +397,9 @@ export function seatedModelText(exported: string): string {
   if (seated < 0) throw new Error("The seated model could not be written");
   const lines = sections.slice(seated).flat();
   const next = lines.findIndex((line, index) => index > 0 && line.startsWith("0 FILE "));
-  return lines
-    .filter((line, index) => line !== "0 !BRR FRAME ORIGIN" || (next >= 0 && index > next))
-    .join("\n");
+  const kept = lines.filter(
+    (line, index) => line !== "0 !BRR FRAME ORIGIN" || (next >= 0 && index > next),
+  );
+  kept.splice(1, 0, `${STANDING_MODEL}${standing}`);
+  return kept.join("\n");
 }

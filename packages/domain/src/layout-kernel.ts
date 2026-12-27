@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 87;
+export const LAYOUT_PROTOCOL = 93;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1304,20 +1304,42 @@ export interface KernelModelTable {
   readonly articulation?: KernelArticulation;
 }
 
-export type KernelArticulation = ReadonlyMap<number, ReadonlyArray<number>>;
+export type KernelArticulation = Float64Array;
+
+const ARTICULATION_FLOATS = MODEL_TRANSFORM_FLOATS + 1;
 
 export function readArticulation(words: Uint32Array): KernelArticulation | undefined {
-  const record = 25;
+  const record = 1 + MODEL_TRANSFORM_FLOATS * 2;
   if (words.length === 0 || words.length % record !== 0) return undefined;
   const view = new DataView(words.buffer, words.byteOffset, words.byteLength);
-  const moved = new Map<number, ReadonlyArray<number>>();
-  for (let at = 0; at < words.length; at += record) {
-    moved.set(
-      words[at] ?? 0,
-      Array.from({ length: 12 }, (_, k) => view.getFloat64((at + 1 + k * 2) * 4, true)),
-    );
+  const moved = new Float64Array((words.length / record) * ARTICULATION_FLOATS);
+  for (let at = 0, to = 0; at < words.length; at += record, to += ARTICULATION_FLOATS) {
+    moved[to] = words[at] ?? 0;
+    for (let k = 0; k < MODEL_TRANSFORM_FLOATS; k++) {
+      moved[to + 1 + k] = view.getFloat64((at + 1 + k * 2) * 4, true);
+    }
   }
   return moved;
+}
+
+export function articulatedMatrix(
+  articulation: KernelArticulation | undefined,
+  instance: number,
+): number[] | undefined {
+  if (articulation === undefined) return undefined;
+  let low = 0;
+  let high = articulation.length / ARTICULATION_FLOATS - 1;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const at = middle * ARTICULATION_FLOATS;
+    const index = articulation[at] ?? 0;
+    if (index === instance) {
+      return Array.from(articulation.subarray(at + 1, at + ARTICULATION_FLOATS));
+    }
+    if (index < instance) low = middle + 1;
+    else high = middle - 1;
+  }
+  return undefined;
 }
 
 export const MODEL_TABLE_CLIP_TO_END = 0x7fffffff;

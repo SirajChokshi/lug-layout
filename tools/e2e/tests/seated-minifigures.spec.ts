@@ -56,13 +56,18 @@ test("a custom standing minifigure sits on a custom seat and bench through their
     await model("my-figure.mpd", [
       "0 FILE my-figure.mpd",
       "0 My figure",
+      "0 !COLOUR My_Orange CODE 500 VALUE #E8761B EDGE #333333",
       "1 16 0 0 0 1 0 0 0 1 0 0 0 1 person.ldr",
       "0 FILE person.ldr",
-      "1 14 0 -96 0 1 0 0 0 1 0 0 0 1 3626b.dat",
+      "1 16 0 -96 0 1 0 0 0 1 0 0 0 1 my-head.dat",
       "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 973.dat",
       "1 1 0 -40 0 1 0 0 0 1 0 0 0 1 3815.dat",
       "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3817.dat",
       "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3816.dat",
+      "0 FILE my-head.dat",
+      "0 My head",
+      "0 !LDRAW_ORG Unofficial_Part",
+      "1 500 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat",
     ]),
   );
   expect(figure.status, figure.text).toBe("placeable");
@@ -122,6 +127,19 @@ test("a custom standing minifigure sits on a custom seat and bench through their
   for (const leg of legs) {
     expect(leg.split(/\s+/u).slice(5, 14)).toEqual(["1", "0", "0", "0", "0", "1", "0", "-1", "0"]);
   }
+
+  expect(exported).toContain("0 !COLOUR My_Orange CODE 500 VALUE #E8761B EDGE #333333");
+
+  const seated = placed.find(
+    (pose) => pose.item !== seat.item && pose.item !== bench.item && pose.item !== "ldraw:3811@2",
+  );
+  if (!seated) throw new Error("no seated figure was placed");
+  await editor.choose(seated.item);
+  await expect(stand).toBeVisible();
+  await stand.click();
+  await expect(sit).toBeVisible();
+  await expect(page.locator(".tool-title")).toContainText("my-figure");
+  await expect(page.locator(".tool-title")).not.toContainText("(seated)");
 
   await editor.choose(figure.item);
   await expect(sit).toBeVisible();

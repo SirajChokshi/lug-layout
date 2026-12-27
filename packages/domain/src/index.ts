@@ -730,6 +730,7 @@ export {
   MODEL_BOXES,
   MODEL_KEEP_CONNECTORS,
   readArticulation,
+  articulatedMatrix,
   MODEL_PART,
   MODEL_PRIMITIVES,
   MODEL_STUDS,

@@ -118,10 +118,28 @@ fn component(
     out
 }
 
+fn shape<'a>(
+    parts: &TableParts<'_>,
+    instances: &TableInstances<'_>,
+    shapes: &'a [brick_connect::SnapShape],
+    instance: u32,
+    index: u32,
+) -> Option<&'a brick_connect::SnapShape> {
+    let part = *instances.part.get(instance as usize)? as usize;
+    let start = *parts.starts.get(part)? as usize;
+    let end = *parts.starts.get(part + 1)? as usize;
+    let at = start + index as usize;
+    if at >= end {
+        return None;
+    }
+    shapes.get(parts.faces.get(at)?.shape as usize)
+}
+
 pub fn articulation(
     table: &ModelTable,
     parts: &TableParts<'_>,
     instances: &TableInstances<'_>,
+    shapes: &[brick_connect::SnapShape],
 ) -> Option<Articulation> {
     let n = instances.part.len();
     if n < 2 {
@@ -140,6 +158,30 @@ pub fn articulation(
         ) else {
             continue;
         };
+        let (Some(male), Some(female)) = (
+            shape(
+                parts,
+                instances,
+                shapes,
+                mate.male_instance,
+                mate.male_connector,
+            ),
+            shape(
+                parts,
+                instances,
+                shapes,
+                mate.female_instance,
+                mate.female_connector,
+            ),
+        ) else {
+            continue;
+        };
+        let spins = brick_connect::Mate::new(male, female)
+            .freedom(mate.offset)
+            .0;
+        if !spins && !(male.sphere() && female.sphere()) {
+            continue;
+        }
         let hinge = if c.axis[0] != 0 {
             0
         } else if c.axis[2] != 0 {
@@ -195,6 +237,8 @@ pub fn articulation(
     let mut best: Option<(usize, Articulation)> = None;
     for ((hinge, _, _), (cut, pivot)) in hinges {
         let mut seen = vec![false; n];
+        let mut above_cache: Vec<Option<bool>> = vec![None; n];
+        let mut component_of = vec![usize::MAX; n];
         let mut choices: BTreeMap<[i32; 3], (Vec<u32>, [i32; 9])> = BTreeMap::new();
         for &edge in &cut {
             let mate = table.mates[edge];
@@ -203,6 +247,9 @@ pub fn articulation(
                     continue;
                 }
                 let group = component(start, &edges, &cut, &mut seen);
+                for &i in &group {
+                    component_of[i] = start;
+                }
                 let own: Vec<&Connector> =
                     group.iter().flat_map(|&i| connectors[i].iter()).collect();
                 let above = own.iter().filter(|c| c.at[1] > pivot[1]).count();
@@ -216,24 +263,28 @@ pub fn articulation(
                 if !foot {
                     continue;
                 }
-                let member: BTreeSet<usize> = group.iter().copied().collect();
-                let rest_above = cut.iter().any(|&e| {
-                    let m = table.mates[e];
-                    let (a, b) = (m.male_instance as usize, m.female_instance as usize);
-                    let other = if member.contains(&a) && !member.contains(&b) {
-                        Some(b)
-                    } else if member.contains(&b) && !member.contains(&a) {
-                        Some(a)
-                    } else {
-                        None
-                    };
-                    other.is_some_and(|o| {
-                        let mut visited = vec![false; n];
-                        component(o, &edges, &cut, &mut visited)
-                            .iter()
-                            .any(|&i| connectors[i].iter().any(|c| c.at[1] > pivot[1]))
-                    })
-                });
+                let mut rest_above = false;
+                'neighbors: for &i in &group {
+                    for &(other, edge) in &edges[i] {
+                        if !cut.contains(&edge) || component_of[other] == start {
+                            continue;
+                        }
+                        if above_cache[other].is_none() {
+                            let mut visited = vec![false; n];
+                            let rest = component(other, &edges, &cut, &mut visited);
+                            let above = rest
+                                .iter()
+                                .any(|&j| connectors[j].iter().any(|c| c.at[1] > pivot[1]));
+                            for j in rest {
+                                above_cache[j] = Some(above);
+                            }
+                        }
+                        if above_cache[other] == Some(true) {
+                            rest_above = true;
+                            break 'neighbors;
+                        }
+                    }
+                }
                 if !rest_above {
                     continue;
                 }
@@ -446,10 +497,34 @@ mod tests {
                 });
             }
         }
-        let found = articulation(&table, &parts, &instances).expect("the legs can bend");
+        let shapes = |code| {
+            vec![brick_connect::SnapShape::new(
+                0,
+                false,
+                None,
+                &[brick_connect::FaceSection {
+                    code,
+                    size: 4.0,
+                    length: 4.0,
+                }],
+            )
+            .unwrap()]
+        };
+        let found = articulation(&table, &parts, &instances, &shapes(brick_connect::ROUND))
+            .expect("the legs can bend");
         assert_eq!(found.moved, vec![1, 2]);
         assert_eq!([found.pivot[1], found.pivot[2]], [28.0, 0.0]);
         assert_eq!(rotate(&found.rotation, [0, 0, -1]), [0, -1, 0]);
         assert_eq!(rotate(&found.rotation, [0, -1, 0]), [0, 0, 1]);
+        for fixed in [
+            brick_connect::AXLE,
+            brick_connect::SQUARE,
+            brick_connect::BOX,
+        ] {
+            assert_eq!(
+                articulation(&table, &parts, &instances, &shapes(fixed)),
+                None
+            );
+        }
     }
 }
