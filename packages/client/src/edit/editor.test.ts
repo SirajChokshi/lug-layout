@@ -23765,6 +23765,40 @@ it("keeps each world's undo and redo with that world across switching worlds and
   });
 }, 240_000);
 
+it("takes away the same baseplate per undo step after a reload as before it, with baseplates side by side", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend } = await open();
+  const place = placer(editor, backend);
+  const spots: ReadonlyArray<Ground> = [
+    [-800, 0],
+    [-160, -640],
+    [480, -640],
+    [480, 0],
+  ];
+  const steps: ReadonlyArray<string>[] = [];
+  for (const [x, z] of spots) {
+    steps.unshift(posesOf(editor));
+    await place(BASEPLATE, x, z);
+  }
+  editor.chooseItem(null);
+  await editor.saveWorld();
+
+  const reloaded = (await open()).editor;
+  await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(spots.length), {
+    timeout: 10_000,
+  });
+  const undone = spots.map(() => {
+    reloaded.undo(0);
+    return posesOf(reloaded);
+  });
+
+  expect(undone).toEqual(steps);
+}, 120_000);
+
 const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
 const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });

@@ -5009,6 +5009,10 @@ const STAMP_TEXT = new TextEncoder();
 const STAMP_DIGEST = /^[0-9a-f]{64}$/;
 let stampBytes = new Uint8Array(4096);
 
+function handleKey({ chunkKey, slot, generation }: PlacementHandle): string {
+  return `${chunkKey}:${slot}:${generation}`;
+}
+
 function digestText(text: string): Promise<string> {
   const bytes = STAMP_TEXT.encodeInto(text, stampBytes);
   if (bytes.read < text.length) {
@@ -28028,8 +28032,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private historyBinding(): HistoryBinding {
+    let shown: ReadonlyMap<string, PlacementRef> | null = null;
     return {
-      placementRef: (handle) => this.placed.placementOf(handle),
+      placementRef: (handle) => {
+        shown ??= new Map(
+          this.placed.models().map((model) => [handleKey(model.handle), model.placement]),
+        );
+        return shown.get(handleKey(handle)) ?? null;
+      },
       consists: () => this.consists.consists(),
       consistRef: (handle) => this.consistRefs.get(handle) ?? null,
     };
