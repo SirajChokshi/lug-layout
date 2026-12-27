@@ -65,21 +65,39 @@ async function listenToOutput(page: Page): Promise<void> {
   );
 }
 
+async function recordingPeak(page: Page, stop: boolean): Promise<number> {
+  return page.evaluate(
+    async ({ rate, finish }) => {
+      const tap = (window as unknown as TappedWindow).soundTap;
+      if (!tap) return 0;
+      await new Promise<void>((done) => {
+        if (finish) {
+          tap.recorder.onstop = () => done();
+          tap.recorder.stop();
+        } else {
+          tap.recorder.addEventListener("dataavailable", () => done(), { once: true });
+          tap.recorder.requestData();
+        }
+      });
+      const blob = new Blob(tap.chunks);
+      if (!finish && blob.size === 0) return 0;
+      const decoder = new OfflineAudioContext(1, 1, rate);
+      const data = await blob.arrayBuffer();
+      const audio = finish
+        ? await decoder.decodeAudioData(data)
+        : await decoder.decodeAudioData(data).catch(() => null);
+      if (audio === null) return 0;
+      let peak = 0;
+      for (const sample of audio.getChannelData(0)) peak = Math.max(peak, Math.abs(sample));
+      return peak;
+    },
+    { rate: DECODE_RATE, finish: stop },
+  );
+}
+
 async function recordedPeak(page: Page): Promise<number> {
-  return page.evaluate(async (rate) => {
-    const tap = (window as unknown as TappedWindow).soundTap;
-    if (!tap) return 0;
-    await new Promise<void>((done) => {
-      tap.recorder.onstop = () => done();
-      tap.recorder.stop();
-    });
-    const audio = await new OfflineAudioContext(1, 1, rate).decodeAudioData(
-      await new Blob(tap.chunks).arrayBuffer(),
-    );
-    let peak = 0;
-    for (const sample of audio.getChannelData(0)) peak = Math.max(peak, Math.abs(sample));
-    return peak;
-  }, DECODE_RATE);
+  await expect.poll(() => recordingPeak(page, false)).toBeGreaterThan(AUDIBLE);
+  return recordingPeak(page, true);
 }
 
 test("sound is off until the builder turns it on, then a custom brick joining a custom base plays a click and a loose brick on the table stays quiet", async ({
@@ -142,7 +160,6 @@ test("a running train is heard once sound is on", async ({ page }) => {
   for (let press = 0; press < 4; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
   await expect(sound).toHaveAttribute("data-train-sounds", "1");
-  await page.waitForTimeout(500);
   expect(await recordedPeak(page)).toBeGreaterThan(AUDIBLE);
 });
 
@@ -179,18 +196,23 @@ const PIN_MODULE = [
   "",
 ].join("\n");
 
-async function dragFill(editor: EditorPage): Promise<void> {
+async function dragFill(editor: EditorPage, shed: string): Promise<void> {
   const { page } = editor;
   const a = await editor.screenOf(FILL_FROM);
   const b = await editor.screenOf(FILL_TO);
   await page.mouse.move(a.sx, a.sy);
+  await editor.hoverIn((await editor.placementModes()).mode);
   await page.mouse.down();
   for (let step = 1; step <= 8; step++) {
     const t = step / 8;
     await page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
   }
+  await expect.poll(() => editor.toolHint()).toMatch(/Filling \d+ ×/u);
   await page.mouse.up();
-  await page.waitForTimeout(500);
+  await expect
+    .poll(async () => (await editor.poses()).filter((pose) => pose.item === shed).length)
+    .toBeGreaterThan(1);
+  await editor.saved();
 }
 
 async function holdPinModuleBeside(editor: EditorPage, item: string): Promise<void> {
@@ -201,11 +223,16 @@ async function holdPinModuleBeside(editor: EditorPage, item: string): Promise<vo
   await expect.poll(() => editor.toolHint(), { timeout: 60_000 }).toMatch(PIN_OFFER);
 }
 
-async function dropPinModule(editor: EditorPage): Promise<void> {
+async function dropPinModule(editor: EditorPage, module: string): Promise<void> {
   const { page } = editor;
   const at = await editor.screenOf(PIN_MODULE_BESIDE);
+  await expect.poll(() => editor.toolHint(), { timeout: 60_000 }).toMatch(PIN_OFFER);
+  await editor.hoverIn("assist");
   await page.mouse.click(at.sx, at.sy);
-  await page.waitForTimeout(500);
+  await expect
+    .poll(async () => (await editor.poses()).filter((pose) => pose.item === module).length)
+    .toBe(2);
+  await editor.saved();
 }
 
 test("a fill of custom sheds onto a baseplate clicks once with sound on and stays quiet with sound off", async ({
@@ -224,18 +251,21 @@ test("a fill of custom sheds onto a baseplate clicks once with sound on and stay
   await editor.press("Shift+G");
   await editor.press("Shift+G");
 
-  await dragFill(editor);
+  await dragFill(editor, shed);
   const filled = (await editor.poses()).filter((pose) => pose.item === shed);
   expect(filled.length).toBeGreaterThan(1);
   await expect(sound).toHaveAttribute("data-join-sounds", "0");
   expect(await page.evaluate(() => (window as unknown as TappedWindow).soundTap)).toBeNull();
 
   await editor.undo();
+  await expect
+    .poll(async () => (await editor.poses()).filter((pose) => pose.item === shed).length)
+    .toBe(0);
   await sound.click();
   await expect(sound).toHaveAttribute("aria-pressed", "true");
-  await dragFill(editor);
-  await expect(sound).toHaveAttribute("data-join-sounds", "1");
+  await dragFill(editor, shed);
   expect((await editor.poses()).filter((pose) => pose.item === shed)).toEqual(filled);
+  await expect(sound).toHaveAttribute("data-join-sounds", "1");
   expect(await recordedPeak(page)).toBeGreaterThan(AUDIBLE);
 });
 
@@ -256,16 +286,19 @@ test("a custom module joined to its copy only by pins clicks with sound on and s
   const held = (await editor.hoverIn("assist")).placement;
   expect(held?.joints).toBe(0);
   expect(held?.bridges.some((bridge) => bridge.pin !== null)).toBe(true);
-  await dropPinModule(editor);
+  await dropPinModule(editor, module);
   await expect(sound).toHaveAttribute("data-join-sounds", "0");
   expect(await page.evaluate(() => (window as unknown as TappedWindow).soundTap)).toBeNull();
 
   await editor.escape();
   await editor.undo();
+  await expect
+    .poll(async () => (await editor.poses()).filter((pose) => pose.item === module).length)
+    .toBe(1);
   await sound.click();
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   await holdPinModuleBeside(editor, module);
-  await dropPinModule(editor);
+  await dropPinModule(editor, module);
   await expect(sound).toHaveAttribute("data-join-sounds", "1");
   expect(await recordedPeak(page)).toBeGreaterThan(AUDIBLE);
 });

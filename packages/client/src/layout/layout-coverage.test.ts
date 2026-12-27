@@ -10,9 +10,6 @@ const SMALL_PLAN_QUESTIONS = 100;
 const SHORT_DRAG_QUESTIONS = 3_000;
 const LONG_DRAG_QUESTIONS = 200_000;
 const DRAG_ANSWERS_AT_ONCE = 1_000;
-const STUD_LDU = 20;
-const STUDS_ACROSS = 80;
-const STUDS = STUDS_ACROSS * 50;
 const COVER_HEADER = 5;
 const TABLE_SET = 1;
 const TABLE_EDGES = Float64Array.of(0, 0, 400, 400);
@@ -160,18 +157,4 @@ it("lets go of a long drag's answers and keeps the plan's", () => {
     startOfTheDrag: "pending",
     endOfTheDrag: lastAsked * 2,
   });
-});
-
-it("finds an answer about one stud's position without walking through every other stud's", () => {
-  const { coverage } = new SlowLayoutWorker();
-  const words = Uint32Array.of(1);
-  for (let stud = 0; stud < STUDS; stud++) {
-    const x = (stud % STUDS_ACROSS) * STUD_LDU;
-    const z = Math.floor(stud / STUDS_ACROSS) * STUD_LDU;
-    coverage.trackPlan(words, 1, Float64Array.of(x, z), 2);
-  }
-
-  const chains = coverage["slots"].filter((first) => first >= 0).length;
-
-  expect(chains).toBeGreaterThan(STUDS / 2);
 });

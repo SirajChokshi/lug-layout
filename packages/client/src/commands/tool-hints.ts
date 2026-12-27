@@ -267,7 +267,10 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
           drag.refusal ??
           `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${drag.mixedRails ? ` · ${mixedRailText(drag.mixedRails)}` : ""}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
-          gesture("Release", drag.refusal === null ? "drop" : "leave it"),
+          gesture(
+            "Release",
+            drag.waiting ? "drop when ready" : drag.refusal === null ? "drop" : "leave it",
+          ),
           key("rotate", "rotate"),
           ...(drag.riders !== undefined
             ? [gesture("Ctrl- or Cmd-drag", "leave what's on it")]
@@ -281,7 +284,14 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
         title: `Pasting ${tallyText(drag)}`,
         detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails),
         hints: [
-          gesture("Click", drag.refusal === null ? "drop" : clickText("refused")),
+          gesture(
+            "Click",
+            drag.waiting
+              ? "drop when ready"
+              : drag.refusal === null
+                ? "drop"
+                : clickText("refused"),
+          ),
           key("rotate", "rotate"),
           key("cancel", "cancel"),
         ],
@@ -894,10 +904,14 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
       : []),
     ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
+  const detail = skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null;
   return {
     tone: placing > 0 || fill.refused === 0 ? "place" : "warn",
     title: `Filling ${fill.wanted} × ${name}`,
-    detail: skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null,
+    detail:
+      fill.supportRefusal === undefined
+        ? detail
+        : [reasonText(fill.supportRefusal), detail].filter((part) => part !== null).join(" · "),
   };
 }
 
@@ -1349,10 +1363,23 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
               : [key("cancel", "cancel stroke")],
         };
       }
+      const cancelHint = commandEnabled("cancel", snapshot)
+        ? key(
+            "cancel",
+            snapshot.keyboardCursor !== null && snapshot.selection === null
+              ? "hide the cursor"
+              : "cancel",
+          )
+        : null;
       const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
-      if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track, track.smart);
+      const active =
+        holding ?? (track?.extend ? extendView(track.extend, released, track, track.smart) : null);
+      if (active) {
+        return cancelHint
+          ? { ...active, hints: [...active.hints.slice(0, -1), cancelHint] }
+          : active;
+      }
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const endsOpen = (track?.openEnds ?? 0) > 0;
       const hints = [
@@ -1361,14 +1388,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        commandEnabled("cancel", snapshot)
-          ? key(
-              "cancel",
-              snapshot.keyboardCursor !== null && snapshot.selection === null
-                ? "hide the cursor"
-                : "cancel",
-            )
-          : key("select-tool", "done"),
+        cancelHint ?? key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
       return {

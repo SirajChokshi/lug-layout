@@ -170,6 +170,7 @@ export interface PlaySnapshot {
   readonly missing: PlayMissing | null;
   readonly error: string | null;
   readonly notice: string | null;
+  readonly refusedThrows: number;
   readonly trains: ReadonlyArray<PlayTrainView>;
   readonly driven: number;
   readonly vehicles: number;
@@ -386,6 +387,7 @@ const IDLE: PlaySnapshot = {
   missing: null,
   error: null,
   notice: null,
+  refusedThrows: 0,
   trains: [],
   driven: 0,
   vehicles: 0,
@@ -972,7 +974,10 @@ export class TrainPlay implements ITrainPlay {
       if (this.throwsInFlight[index] === 0) this.thrownTo[index] = NOT_THROWN;
       this.refusedSwitch = index;
       this.lockNotice = this.lockedNotice(index, current.label);
-      this.update({ notice: this.lockNotice });
+      this.update({
+        notice: this.lockNotice,
+        refusedThrows: this.state.refusedThrows + 1,
+      });
       this.publishStatus();
     });
   }
@@ -1079,7 +1084,14 @@ export class TrainPlay implements ITrainPlay {
     }
     this.frameTrain(frame.data, layout, this.state.driven, train, rails);
     if (mode === "cab") this.editorCamera.placeView(this.riding.cab(this.framing));
-    else this.editorCamera.placeViewInSafeArea(this.riding.chase(this.framing));
+    else {
+      const length = train.bodies.writeCorners();
+      this.editorCamera.placeChasedTrain(
+        this.riding.chase(this.framing),
+        train.bodies.corners,
+        length,
+      );
+    }
   }
 
   private frameTrain(

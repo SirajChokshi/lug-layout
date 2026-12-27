@@ -196,6 +196,27 @@ it("reads a listed part's connectivity and connector records, a part listed with
   expect(again.stats().cached).toBeGreaterThan(0);
 });
 
+it.each(["ldraw:my-custom-hose.ldr", "ldraw:my-custom-building.MPD"])(
+  "reads the user's model file %s as unlisted without downloading the full connector indexes",
+  async (partId) => {
+    const { files, pin } = served();
+    const requests: string[] = [];
+    const source = new LibraryConnectorStore(
+      BASE_URL,
+      pin,
+      serving(files, requests),
+      memoryCache(),
+    ).source(OPTIONS);
+
+    expect(await source.read(partId)).toEqual({ kind: "unlisted" });
+    expect(requests.filter((url) => /\/(connectivity|connector)-index\./.test(url))).toEqual([]);
+    expect(await source.read(OUTSIDE)).toEqual({ kind: "unlisted" });
+    expect(requests.filter((url) => /\/(connectivity|connector)-index\./.test(url))).toHaveLength(
+      2,
+    );
+  },
+);
+
 it("refuses every part, saying why, when the index was computed from another LDraw source or section vocabulary than the import's", async () => {
   const { files, pin } = served();
   const store = () => new LibraryConnectorStore(BASE_URL, pin, serving(files), memoryCache());

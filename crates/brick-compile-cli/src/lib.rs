@@ -16,6 +16,7 @@ pub mod ldconfig;
 pub mod library_records;
 pub mod rails;
 pub mod shipped;
+pub mod visibility_cache;
 
 const COMMENTED_SNAP: &str = "0 //!LDCAD SNAP_";
 const LIVE_SNAP: &str = "0 !LDCAD SNAP_";

@@ -132,6 +132,25 @@ impl Element {
     pub fn end(&self) -> Point {
         self.point(1.0)
     }
+
+    pub fn reversed(&self) -> Element {
+        match *self {
+            Element::Line { from, to } => Element::line(to, from),
+            Element::Arc {
+                centre,
+                radius,
+                turn,
+                half_turn_tangent,
+                ..
+            } => Element::Arc {
+                centre,
+                start: self.end().minus(centre),
+                radius,
+                turn: -turn,
+                half_turn_tangent,
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +200,25 @@ mod tests {
         let tangent = arc.tangent(0.0);
         assert!(tangent.x.certainly_positive());
         assert_eq!(tangent.z, Real::ZERO);
+    }
+
+    #[test]
+    fn an_arc_run_backwards_keeps_its_circle_and_swaps_its_ends() {
+        let arc = Element::arc(
+            Point::exact(0.0, 0.0),
+            Point::exact(1.0, 0.0),
+            Point::exact(480.0, 160.0),
+        )
+        .unwrap();
+        let back = arc.reversed();
+        assert_eq!(back.radius(), arc.radius());
+        let narrow = |x: Real, z: Real, value: [f64; 2]| {
+            inside(x, value[0]) && inside(z, value[1]) && x.width().max(z.width()) < 1e-9
+        };
+        let (start, end) = (back.point(0.0), back.end());
+        assert!(narrow(start.x, start.z, [480.0, 160.0]), "{start:?}");
+        assert!(narrow(end.x, end.z, [0.0, 0.0]), "{end:?}");
+        assert!(back.tangent(1.0).x.certainly_negative());
     }
 
     #[test]
