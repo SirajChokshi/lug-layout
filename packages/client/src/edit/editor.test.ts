@@ -53105,7 +53105,8 @@ describe("BlueBrick maps", () => {
     expect(
       (stored.value.manifest.leftOut ?? [])
         .filter(({ name }) => name === "my-missing-shed.4" || name === "unnamed piece")
-        .map(({ name, x, z }) => [name, x, z]),
+        .map(({ name, x, z }) => [name, x, z])
+        .toSorted((a, b) => Number(a[1]) - Number(b[1])),
     ).toEqual([
       ["my-missing-shed.4", 840, 840],
       ["my-missing-shed.4", 1000, 840],
