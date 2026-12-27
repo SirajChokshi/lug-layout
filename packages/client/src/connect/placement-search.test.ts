@@ -900,6 +900,21 @@ describe("KernelSearchWorld", () => {
     expect(joins()).toBe(0);
   });
 
+  it("keeps a withdrawn model's track ends out of every ask of a drag, and joins them again once it is over", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    const beside: LatticePose = { x: TRACK_STUDS * STUD_LDU, z: 0, yPlates: 0, rot: 0 };
+    const report = new MateReport();
+    const joins = () => {
+      f.search.evaluate(next.connectors, beside, report);
+      return report.count;
+    };
+    const dragged = new Set([LAID]);
+    const whileLifted = Array.from({ length: 3 }, () => f.search.withdrawn(dragged, joins));
+    f.search.settleWithdrawn();
+    expect({ whileLifted, afterwards: joins() }).toEqual({ whileLifted: [0, 0, 0], afterwards: 1 });
+  });
+
   it("gives exactly precise's verdict wherever assist ends at the cursor pose: nothing mated in reach, or the cursor pose itself mated and free", () => {
     const f = fixture();
     const plate = world(f);
