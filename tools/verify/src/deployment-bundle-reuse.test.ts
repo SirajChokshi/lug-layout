@@ -333,9 +333,22 @@ function deploy(published = false): { built: boolean; files: Record<string, stri
       });
     if (!enabled) continue;
     if (step.id === "reuse" || step.name === "Generate the bundle") {
-      const result = spawnSync("bash", ["-e", "-c", step.run ?? ""], {
+      const action = join(repoRoot, ".github/actions/deployment-bundle-reuse");
+      const command =
+        step.uses === "./.github/actions/deployment-bundle-reuse"
+          ? execFileSync(
+              "python3",
+              [
+                "-c",
+                "import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))['runs']['steps'][0]['run'])",
+                join(action, "action.yml"),
+              ],
+              { encoding: "utf8" },
+            )
+          : (step.run ?? "");
+      const result = spawnSync("bash", ["-e", "-c", command], {
         cwd: workspace,
-        env,
+        env: { ...env, GITHUB_ACTION_PATH: action },
         encoding: "utf8",
       });
       log += result.stdout + result.stderr;

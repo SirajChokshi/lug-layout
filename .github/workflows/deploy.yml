@@ -78,10 +78,7 @@ jobs:
       - name: Reuse a verified part bundle from main
         id: reuse
         if: steps.status.outputs.published == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LOCKFILE_HASH: ${{ hashFiles('pnpm-lock.yaml') }}
-        run: python3 .github/actions/deployment-bundle-reuse/reuse.py
+        uses: ./.github/actions/deployment-bundle-reuse
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         if: steps.status.outputs.published == 'false' && steps.reuse.outputs.reused != 'true'
         with:
