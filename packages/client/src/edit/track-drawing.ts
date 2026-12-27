@@ -295,6 +295,7 @@ import {
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
 import { BoxCells, IdMarks } from "./box-cells.ts";
+import { MovedPieceSkips, NearbySkips } from "./moved-piece-skips.ts";
 import { rayRingLayerHit, type LevelHold } from "./placed-chunks.ts";
 import { PlanReach, writeChunkSquares } from "./plan-reach.ts";
 import {
@@ -594,6 +595,7 @@ interface SkippedIds {
   readonly moving: ReadonlySet<number>;
   readonly movingOwners: ReadonlySet<number>;
   readonly ids: Int32Array;
+  moved: MovedPieceSkips | null;
 }
 
 interface HeadingOutline {
@@ -892,6 +894,14 @@ function writeRectOutline(out: Float64Array, rects: Float64Array, at: number): v
   out[5] = maxZ;
   out[6] = minX;
   out[7] = maxZ;
+}
+
+function fieldBoxes({ clearance }: DragField): Float64Array {
+  const boxes = new Float64Array(clearance.count * OUTLINE_BOX_FLOATS);
+  for (let id = 0; id < clearance.count; id++) {
+    outlineBox(clearance.outlineAt(id), boxes, id * OUTLINE_BOX_FLOATS);
+  }
+  return boxes;
 }
 
 function studCells(layer: StudLayer): BoxCells {
@@ -2573,7 +2583,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
   private readonly blockSkips = new ObstacleSkips();
-  private readonly extraSkips = new ObstacleSkips();
+  private readonly nearby = new NearbySkips(new ObstacleSkips());
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
   private readonly heldSkips = new ObstacleSkips();
@@ -5440,10 +5450,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const x = (studs[0] ?? 0) * STUD_LDU;
     const z = (studs[1] ?? 0) * STUD_LDU;
     const skips = this.rampSkips;
-    skips.clear();
-    skips.pushAll(skipping);
+    const nearby = this.nearbySkips(field, box, x, z, joined, skipping, skips);
+    if (!nearby) {
+      skips.clear();
+      skips.pushAll(skipping);
+    }
     this.rampKit();
     for (;;) {
+      if (nearby && !this.nearby.anyLeft(skips)) return NO_OBSTACLE;
       const blocker = field.clearance.blockerExcept(
         outline,
         box,
@@ -5594,8 +5608,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const cached = this.skipped.get(field);
     if (cached?.moving === moving && cached.movingOwners === movingOwners) return cached.ids;
     const ids = field.ownedIds(moving, movingOwners);
-    this.skipped.set(field, { moving, movingOwners, ids });
+    this.skipped.set(field, { moving, movingOwners, ids, moved: null });
     return ids;
+  }
+
+  private nearbySkips(
+    field: DragField,
+    box: Float64Array,
+    x: number,
+    z: number,
+    joined: ArrayLike<number>,
+    skipping: ArrayLike<number>,
+    skips: ObstacleSkips,
+  ): boolean {
+    if (skipping.length === 0) return false;
+    const cached = this.skipped.get(field);
+    if (cached?.ids !== skipping) return false;
+    const { count } = field.clearance;
+    cached.moved ??= new MovedPieceSkips(count, cached.ids, () => fieldBoxes(field));
+    return this.nearby.gather(cached.moved, count, box, x, z, joined, skips);
   }
 
   private headingOutline(part: KitPart, heading: number): HeadingOutline {
@@ -6789,23 +6820,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const skips = this.blockSkips;
     const x = xStuds * STUD_LDU;
     const z = zStuds * STUD_LDU;
-    const first = field.clearance.blockerExcept(
-      outline,
-      box,
-      x,
-      z,
-      joined,
-      skipping,
-      skipping.length,
-    );
-    const extra = this.extraSkips;
-    extra.clear();
-    if (!this.clearsModel(field, first, part, xStuds, zStuds, heading, yPlates, extra))
-      return first;
-    skips.clear();
-    skips.pushAll(skipping);
-    skips.pushAll(extra.ids.subarray(0, extra.length));
+    const nearby = this.nearbySkips(field, box, x, z, joined, skipping, skips);
+    if (!nearby) {
+      skips.clear();
+      skips.pushAll(skipping);
+    }
     for (;;) {
+      if (nearby && !this.nearby.anyLeft(skips)) return NO_OBSTACLE;
       const blocker = field.clearance.blockerExcept(
         outline,
         box,
