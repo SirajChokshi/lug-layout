@@ -343,3 +343,90 @@ it("keeps editor answers for each world state when an operation alternates betwe
   expect(read(false)).toEqual([2]);
   expect(state.asked).toBe(3);
 });
+
+it("keeps every editor answer the last round asked for, however many, and a model's build when the world changes before it is read", async () => {
+  const asked: string[] = [];
+  const worker = (): RpcPort => {
+    const [main, other] = messageChannelPorts({ count: 0 });
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      other,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    host.listen((request) => {
+      if (request.kind === "start") {
+        host.post({
+          kind: "ready",
+          protocol: LAYOUT_PROTOCOL,
+          plugins: [],
+          kinds: {},
+          lattices: {},
+        });
+      } else if (request.kind === "engine" && request.call.op === "recheckNeighbours") {
+        const { owner, ticket } = request.call;
+        asked.push(`neighbours of ${owner}`);
+        host.post({
+          kind: "editor",
+          ticket,
+          answer: { op: "recheckNeighbours", neighbours: Int32Array.of(owner) },
+        });
+      } else if (request.kind === "engine" && request.call.op === "modelBuild") {
+        const { staged, ticket } = request.call;
+        asked.push(`build of ${staged.words.join()}`);
+        host.post({ kind: "editor", ticket, answer: { op: "modelBuild", out: staged.words } });
+      }
+    });
+    return main;
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const owners = Array.from({ length: 700 }, (_, owner) => owner);
+  const builds = owners.map((word) => ({
+    words: Uint32Array.of(word),
+    floats: new Float64Array(0),
+    shapes: { shapes: 0, sections: 0, groupUnits: 0 },
+    parts: 0,
+    faces: 0,
+    instances: 0,
+    submodels: 0,
+  }));
+  const neighbours = () => owners.map((owner) => askNow(() => link.recheckNeighbours(owner)));
+  const built = () => builds.map((staged) => askNow(() => link.modelBuild(staged)));
+  const nothing = owners.map(() => null);
+  const own = owners.map((owner) => [owner]);
+
+  expect(neighbours()).toEqual(nothing);
+  await link.idle();
+  expect(neighbours()).toEqual(own);
+  expect(neighbours()).toEqual(own);
+  expect(asked).toHaveLength(700);
+
+  expect(built()).toEqual(nothing);
+  link.changeWorld(Float64Array.of(1), 1);
+  await link.idle();
+  expect(built()).toEqual(own);
+  expect(asked).toHaveLength(1400);
+
+  expect(neighbours()).toEqual(nothing);
+  await link.idle();
+  expect(neighbours()).toEqual(own);
+  expect(asked).toHaveLength(2100);
+});
+
+function askNow(ask: () => ArrayLike<number>): number[] | null {
+  try {
+    return Array.from(ask());
+  } catch (error) {
+    if (!isLayoutPending(error)) throw error;
+    return null;
+  }
+}

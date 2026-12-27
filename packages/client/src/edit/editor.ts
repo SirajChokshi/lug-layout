@@ -8353,6 +8353,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (drawing === this.syncedLaidDrawing && revision === this.syncedLaidRevision) return;
     const sets = drawing?.laidConnectorSets() ?? NO_LAID_SETS;
     if (sets !== this.syncedLaidSets) {
+      this.buildStudSets(sets);
       const wanted = new Set(sets.map((set) => set.key));
       let supportChanged = false;
       try {
@@ -8395,8 +8396,28 @@ export class Editor implements IEditor, IEditedWorld {
     this.freeLaidOwners.push(owner);
   }
 
+  private readonly studSetModels = new WeakMap<ConnectorTable, ModelConnectors>();
+
   private studSetModel(table: ConnectorTable): ModelConnectors {
-    return this.search.model([table], ONE_PART, NO_TRACK_ENDS);
+    const known = this.studSetModels.get(table);
+    if (known) return known;
+    const model = this.search.model([table], ONE_PART, NO_TRACK_ENDS);
+    this.studSetModels.set(table, model);
+    return model;
+  }
+
+  private buildStudSets(sets: ReadonlyArray<LatticeStudSet>): void {
+    let waits = false;
+    for (const set of sets) {
+      if (this.laidSets.has(set.key)) continue;
+      try {
+        this.studSetModel(set.table);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        waits = true;
+      }
+    }
+    if (waits) throw LAYOUT_PENDING;
   }
 
   private syncTrackBridges(): void {

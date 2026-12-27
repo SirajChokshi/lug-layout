@@ -1463,6 +1463,10 @@ export class LayoutSession {
       this.collect(collected, op, args, count, error);
       return;
     }
+    if (this.transferring) {
+      answered.args = args.slice(0, count);
+      answered.answer = this.words.words.slice(0, this.words.count);
+    }
     this.reply(answered);
   }
 

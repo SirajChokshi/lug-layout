@@ -397,6 +397,12 @@ class AnswerArena {
   }
 }
 
+interface EditorTicket {
+  readonly id: number;
+  answer: EditorAnswer | null;
+  used: number;
+}
+
 class AnswerSlot {
   op = 0;
   generation = STATELESS;
@@ -595,8 +601,9 @@ export class LayoutLink {
   private supportChanged = false;
   private nextEngineTicket = 1;
   private editorEpoch = 0;
-  private readonly editorTickets = new Map<string, number>();
-  private readonly editorAnswers = new Map<number, EditorAnswer | null>();
+  private readonly editorTickets = new Map<string, EditorTicket>();
+  private readonly editorAnswers = new Map<number, EditorTicket>();
+  private editorTicketLimit = EDITOR_TICKETS;
   private readonly engineTickets = new Map<string, number>();
   private readonly engineAnswers = new Map<number, EngineReply>();
   private epoch = 0;
@@ -1035,9 +1042,7 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (this.editorAnswers.has(reply.ticket)) {
-          this.editorAnswers.set(reply.ticket, reply.answer);
-        }
+        this.landedEditor(reply.ticket, reply.answer);
         this.arrive();
         return;
       case "studdedRest":
@@ -1604,29 +1609,43 @@ export class LayoutLink {
     return `${this.editorEpoch}:${this.worldA}:${this.worldB}|${key}`;
   }
 
-  private editorQuery(query: string, call: (ticket: number) => EngineCall): EditorAnswer {
-    const key = this.editorKey(query);
+  private editorQuery(
+    query: string,
+    call: (ticket: number) => EngineCall,
+    key = this.editorKey(query),
+  ): EditorAnswer {
     const known = this.editorTickets.get(key);
     if (known !== undefined) {
-      const answer = this.editorAnswers.get(known);
-      if (answer) return answer;
+      known.used = ++this.uses;
+      if (known.answer) return known.answer;
       throw LAYOUT_PENDING;
     }
-    const ticket = this.nextEngineTicket++;
+    if (this.owedReplies === 0 && !this.passing) this.beginBatch();
+    if (this.editorTickets.size >= this.editorTicketLimit) this.dropUnusedTickets();
+    const id = this.nextEngineTicket++;
+    const ticket: EditorTicket = { id, answer: null, used: ++this.uses };
     this.editorTickets.set(key, ticket);
-    this.editorAnswers.set(ticket, null);
-    if (this.editorTickets.size > EDITOR_TICKETS) {
-      const oldest = this.editorTickets.entries().next().value;
-      if (oldest) {
-        this.editorTickets.delete(oldest[0]);
-        this.editorAnswers.delete(oldest[1]);
-      }
-    }
+    this.editorAnswers.set(id, ticket);
     this.owedReplies++;
-    this.engine(call(ticket));
-    const landed = this.editorAnswers.get(ticket);
-    if (landed) return landed;
+    this.engine(call(id));
+    if (ticket.answer) return ticket.answer;
     throw LAYOUT_PENDING;
+  }
+
+  private landedEditor(id: number, answer: EditorAnswer): void {
+    const ticket = this.editorAnswers.get(id);
+    if (!ticket) return;
+    ticket.answer = answer;
+    this.editorAnswers.delete(id);
+  }
+
+  private dropUnusedTickets(): void {
+    this.editorTickets.forEach((ticket, key) => {
+      if (ticket.used > this.previousBatchStart) return;
+      this.editorTickets.delete(key);
+      this.editorAnswers.delete(ticket.id);
+    });
+    this.editorTicketLimit = Math.max(EDITOR_TICKETS, this.editorTickets.size * 2);
   }
 
   heldBy(asked: Int32Array, count: number, connections: Int32Array): void {
@@ -1983,12 +2002,16 @@ export class LayoutLink {
 
   editAnswered = 0;
 
+  private buildQuery(key: string, call: (ticket: number) => EngineCall): EditorAnswer {
+    return this.editorQuery(key, call, key);
+  }
+
   bodyBuild(facts: BodyFacts): Extract<EditorAnswer, { op: "bodyBuild" }> {
     const known = this.bodyBuilds.get(facts);
     if (known) return known;
     const id = this.bodyBuildIds.get(facts) ?? this.nextId++;
     this.bodyBuildIds.set(facts, id);
-    const answer = this.editorQuery(`bodyBuild:${id}`, (ticket) => ({
+    const answer = this.buildQuery(`bodyBuild:${id}`, (ticket) => ({
       op: "bodyBuild",
       ticket,
       facts,
@@ -1999,7 +2022,7 @@ export class LayoutLink {
   }
 
   modelBuild(staged: StagedModelTable): Uint32Array {
-    const answer = this.editorQuery(`modelBuild:${stagedKey(staged)}`, (ticket) => ({
+    const answer = this.buildQuery(`modelBuild:${stagedKey(staged)}`, (ticket) => ({
       op: "modelBuild",
       ticket,
       staged,
