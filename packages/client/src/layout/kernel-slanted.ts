@@ -1,4 +1,4 @@
-import type { ConnectorTable } from "@brr/domain";
+import type { ConnectorTable, PackedSlanted } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 
 export const SLANTED_CONNECTOR_FLOATS = 11;
@@ -6,9 +6,8 @@ export const SLANTED_JOINT_FLOATS = 7;
 export const SLANTED_PART_FLOATS = 13;
 const SEAT_HEADER_FLOATS = 13;
 const PLACED_POSE_FLOATS = 7;
-const MODEL_HEADER_FLOATS = 2;
 const MATRIX_FLOATS = 12;
-const RAW_CONNECTOR_FLOATS = 9;
+const TEMPLATE_FLOATS = 8;
 const FREE_AXIS = -1;
 const SLANTED_FLAG = 10;
 const GENDER = 7;
@@ -39,59 +38,79 @@ export interface SlantedSource {
   readonly matrices: Float64Array;
 }
 
-export function rawSlanted(
+export function packedSlanted(
   tables: ReadonlyArray<ConnectorTable | null>,
   instances: SlantedSource,
-): Float64Array {
+): PackedSlanted {
+  const slots = new Map<ConnectorTable, number>();
+  const used: ConnectorTable[] = [];
+  const parts = new Int32Array(instances.count).fill(-1);
   let connectors = 0;
-  for (let i = 0; i < instances.count; i++) {
-    connectors += tables[instances.partIndex[i] ?? -1]?.count ?? 0;
-  }
-  const out = new Float64Array(
-    MODEL_HEADER_FLOATS + instances.count * MATRIX_FLOATS + connectors * RAW_CONNECTOR_FLOATS,
-  );
-  out[0] = instances.count;
-  out[1] = connectors;
-  out.set(instances.matrices.subarray(0, instances.count * MATRIX_FLOATS), MODEL_HEADER_FLOATS);
-  let at = MODEL_HEADER_FLOATS + instances.count * MATRIX_FLOATS;
+  let unique = 0;
   for (let i = 0; i < instances.count; i++) {
     const table = tables[instances.partIndex[i] ?? -1];
+    if (!table || table.count === 0) continue;
+    let slot = slots.get(table);
+    if (slot === undefined) {
+      slot = used.length;
+      slots.set(table, slot);
+      used.push(table);
+      unique += table.count;
+    }
+    parts[i] = slot;
+    connectors += table.count;
+  }
+  const templates = new Float64Array(unique * TEMPLATE_FLOATS);
+  const starts = new Uint32Array(used.length + 1);
+  let templateIndex = 0;
+  for (let slot = 0; slot < used.length; slot++) {
+    const table = used[slot];
+    starts[slot] = templateIndex;
     if (!table) continue;
-    for (let c = 0; c < table.count; c++, at += RAW_CONNECTOR_FLOATS) {
+    for (let c = 0; c < table.count; c++, templateIndex++) {
+      const at = templateIndex * TEMPLATE_FLOATS;
       const code = table.axis[c] ?? FREE_AXIS;
       const free = code === FREE_AXIS;
       const axis = free ? null : AXIS_VECTORS[code];
-      out[at] = i;
       for (let k = 0; k < 3; k++) {
         const v = c * 3 + k;
-        out[at + 1 + k] = free
+        templates[at + k] = free
           ? (table.originFree[v] ?? 0)
           : (table.origin[v] ?? 0) / SIXTEENTHS_PER_LDU;
-        out[at + 4 + k] = free ? (table.axisFree[v] ?? 0) : (axis?.[k] ?? 0);
+        templates[at + 3 + k] = free ? (table.axisFree[v] ?? 0) : (axis?.[k] ?? 0);
       }
-      out[at + 7] = table.shape[c] ?? 0;
-      out[at + 8] = table.gender[c] ?? 0;
+      templates[at + 6] = table.shape[c] ?? 0;
+      templates[at + 7] = table.gender[c] ?? 0;
     }
   }
-  return out;
+  starts[used.length] = templateIndex;
+  const matrices = new Float64Array(instances.count * MATRIX_FLOATS);
+  matrices.set(instances.matrices.subarray(0, instances.count * MATRIX_FLOATS));
+  return { instances: instances.count, connectors, matrices, templates, starts, parts };
 }
 
-export function rawHasSlanted(raw: Float64Array): boolean {
-  const instances = raw[0] ?? 0;
-  const connectors = raw[1] ?? 0;
-  const matrices = MODEL_HEADER_FLOATS;
-  let at = matrices + instances * MATRIX_FLOATS;
-  for (let c = 0; c < connectors; c++, at += RAW_CONNECTOR_FLOATS) {
-    const m = matrices + (raw[at] ?? 0) * MATRIX_FLOATS;
-    let axes = 0;
-    for (let r = 0; r < 3; r++) {
-      const v =
-        (raw[m + r * 4] ?? 0) * (raw[at + 4] ?? 0) +
-        (raw[m + r * 4 + 1] ?? 0) * (raw[at + 5] ?? 0) +
-        (raw[m + r * 4 + 2] ?? 0) * (raw[at + 6] ?? 0);
-      if (Math.abs(v) > 1e-6) axes++;
+export function packedHasSlanted(packed: PackedSlanted): boolean {
+  const matrices = packed.matrices;
+  if (matrices === null) throw new RangeError("slanted connectors need the model's part matrices");
+  const templates = packed.templates;
+  for (let i = 0; i < packed.instances; i++) {
+    const part = packed.parts[i] ?? -1;
+    if (part < 0) continue;
+    const start = packed.starts[part] ?? 0;
+    const end = packed.starts[part + 1] ?? start;
+    const m = i * MATRIX_FLOATS;
+    for (let c = start; c < end; c++) {
+      const at = c * TEMPLATE_FLOATS;
+      let axes = 0;
+      for (let r = 0; r < 3; r++) {
+        const v =
+          (matrices[m + r * 4] ?? 0) * (templates[at + 3] ?? 0) +
+          (matrices[m + r * 4 + 1] ?? 0) * (templates[at + 4] ?? 0) +
+          (matrices[m + r * 4 + 2] ?? 0) * (templates[at + 5] ?? 0);
+        if (Math.abs(v) > 1e-6) axes++;
+      }
+      if (axes > 1) return true;
     }
-    if (axes > 1) return true;
   }
   return false;
 }

@@ -7,7 +7,7 @@ use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS};
 use crate::polygon::{plane_hypot, HEADING_RADIANS};
 use crate::ramp_rest::{piece_heights, ramp_rises, RampBands, RampDrag, RampPose, RampScene};
 use crate::seams::SeamLine;
-use crate::seams::{exit_of, scene_key, SeamKit};
+use crate::seams::{exit_of, SeamKit};
 use brick_math::zeta16::Pose16;
 
 pub const LOOKAHEAD_PIECES: usize = 3;
@@ -418,10 +418,7 @@ impl Follow {
         let mut next_seams = seams;
         if let Some((scene, travel)) = seams {
             if let Some(piece) = scene.kit.frames.get(frame) {
-                if !scene
-                    .kit
-                    .clear(frame, &travel, scene.seams, scene_key(scene.seams))
-                {
+                if !scene.kit.clear(frame, &travel, scene.seams) {
                     return f64::INFINITY;
                 }
                 next_seams = Some((scene, exit_of(piece, &travel)));
@@ -470,10 +467,7 @@ impl Follow {
         let Some(scene) = &site.seams else {
             return true;
         };
-        frame >= scene.kit.frames.len()
-            || scene
-                .kit
-                .clear(frame, &self.travel, scene.seams, scene_key(scene.seams))
+        frame >= scene.kit.frames.len() || scene.kit.clear(frame, &self.travel, scene.seams)
     }
 
     fn choose(&self, site: &StrokeSite<'_>) -> Option<usize> {

@@ -240,8 +240,11 @@ function bundleConnectors(manifest: Manifest): ConnectorRecords {
   );
 }
 
-async function compilerModule(): Promise<WebAssembly.Module> {
-  return new WebAssembly.Module(await engineModuleBytes("compiler"));
+let compiledCompiler: Promise<WebAssembly.Module> | undefined;
+
+function compilerModule(): Promise<WebAssembly.Module> {
+  compiledCompiler ??= engineModuleBytes("compiler").then((bytes) => new WebAssembly.Module(bytes));
+  return compiledCompiler;
 }
 
 async function bundleCompiler(): Promise<BrickCompiler> {
@@ -530,11 +533,12 @@ async function importOutsideTheBundle(
   onPlaced?: PlacementListener,
   compiler?: BrickCompiler,
   listing: ILibraryListing | null = null,
+  fetchUrl: FetchFunction = pinnedMirror,
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
   const engine = new ModelImportEngine(
     compiler ?? (await bundleCompiler()),
-    new LdrawMirror(manifest.source, pinnedMirror, undefined, listing),
+    new LdrawMirror(manifest.source, fetchUrl, undefined, listing),
     bundleConnectors(manifest),
     records,
     () => 0,
@@ -700,6 +704,90 @@ it(
     expect(listedCompiler.placements).toEqual(["baked"]);
     expect(listed.bake?.vehicles.length).toBeGreaterThan(0);
     expect(comparable(listed)).toEqual(comparable(unlisted));
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it.each([
+  [
+    "a server error",
+    async () => new Response(null, { status: 503 }),
+    /the part library is busy and didn't send 73092\.dat/u,
+  ],
+  [
+    "a network error",
+    async (): Promise<Response> => {
+      throw new TypeError("network unavailable");
+    },
+    /the part library didn't answer for 73092\.dat/u,
+  ],
+  [
+    "a connection dropped while reading the response body",
+    async (): Promise<Response> =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("0 partial file\n"));
+            controller.error(new TypeError("terminated"));
+          },
+        }),
+      ),
+    /the part library didn't answer for 73092\.dat/u,
+  ],
+] as const)(
+  "a custom wagon imports when prefetching its detached magnet fails with %s, and fails when the wagon needs that magnet",
+  async (_name, failure, message) => {
+    const attached = await readFile(myWagonInACraneYardFile, "utf8");
+    const withoutMagnets = attached
+      .split("\n")
+      .filter((line) => !line.endsWith(" 73092.dat"))
+      .join("\n");
+    const detached = `${withoutMagnets}\n1 0 2000 -59 2000 1 0 0 0 1 0 0 0 1 73092.dat\n`;
+    const manifest = await bundleManifest();
+    const records = async () =>
+      new CompiledRecords(
+        await bundleCompiler(),
+        await bundleVocabulary(manifest),
+        manifest.compiler.cavityProbe,
+      );
+    let failedRequests = 0;
+    const failing: FetchFunction = async (url) => {
+      if (url.endsWith("/73092.dat")) {
+        failedRequests++;
+        return failure();
+      }
+      return pinnedMirror(url);
+    };
+
+    const expected = await importOutsideTheBundle(
+      "my-wagon-with-detached-magnet.ldr",
+      detached,
+      await records(),
+    );
+    const imported = await importOutsideTheBundle(
+      "my-wagon-with-detached-magnet.ldr",
+      detached,
+      await records(),
+      undefined,
+      undefined,
+      null,
+      failing,
+    );
+    expect(failedRequests).toBeGreaterThan(0);
+    expect(imported.bake?.vehicles.length).toBeGreaterThan(0);
+    expect(comparable(imported)).toEqual(comparable(expected));
+
+    await expect(
+      importOutsideTheBundle(
+        "my-wagon-in-a-crane-yard.ldr",
+        attached,
+        await records(),
+        undefined,
+        undefined,
+        null,
+        failing,
+      ),
+    ).rejects.toThrow(message);
   },
   BAKE_TIMEOUT_MS,
 );

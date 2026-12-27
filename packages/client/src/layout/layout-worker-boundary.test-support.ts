@@ -38,7 +38,7 @@ export interface Wire {
   terminated: number;
   fail(reason: string): void;
   deliverToWorker(): void;
-  deliverToMain(): void;
+  deliverToMain(most?: number): boolean;
   pump(): void;
   holdWorker: boolean;
   holdMain: boolean;
@@ -104,15 +104,16 @@ function wire(): Wire {
         if (!state.dropWorker) workerListener?.({ data });
       }
     },
-    deliverToMain: () => {
+    deliverToMain: (most = Number.POSITIVE_INFINITY) => {
       const kept: unknown[] = [];
-      while (toMain.length > 0) {
+      for (let left = most; left > 0 && toMain.length > 0; left--) {
         const data = toMain.shift();
         const body = (data as { readonly body?: LayoutReply }).body;
         if (state.holdHovers && body?.kind === "hovered") kept.push(data);
         else mainListener?.({ data });
       }
       toMain.push(...kept);
+      return toMain.length > 0;
     },
     pump: () => {
       for (let round = 0; round < 50; round++) {

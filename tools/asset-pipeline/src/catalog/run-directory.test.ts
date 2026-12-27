@@ -46,9 +46,9 @@ function runOfChild(prefix: string, ending: ChildEnding) {
   return scratchOfChild(
     [
       `import { withRunDirectory } from ${JSON.stringify(RUN_DIRECTORY)};`,
-      "let directory = '';",
-      `const run = withRunDirectory(${JSON.stringify(prefix)}, (made) => { directory = made; return new Promise(() => undefined); });`,
-      "while (directory === '') await new Promise((resolve) => setTimeout(resolve, 5));",
+      "const created = Promise.withResolvers();",
+      `const run = withRunDirectory(${JSON.stringify(prefix)}, (made) => { created.resolve(made); return new Promise(() => undefined); });`,
+      "const directory = await Promise.race([created.promise, run]);",
     ].join("\n"),
     "directory",
     ending,
@@ -85,9 +85,9 @@ function assemblyOfChild(out: string, ending: ChildEnding) {
   return scratchOfChild(
     [
       `import { replaceDirectory } from ${JSON.stringify(RUN_DIRECTORY)};`,
-      "let staging = '';",
-      `const assembly = replaceDirectory(${JSON.stringify(out)}, (made) => { staging = made; return new Promise(() => undefined); });`,
-      "while (staging === '') await new Promise((resolve) => setTimeout(resolve, 5));",
+      "const created = Promise.withResolvers();",
+      `const assembly = replaceDirectory(${JSON.stringify(out)}, (made) => { created.resolve(made); return new Promise(() => undefined); });`,
+      "const staging = await Promise.race([created.promise, assembly]);",
     ].join("\n"),
     "staging",
     ending,
