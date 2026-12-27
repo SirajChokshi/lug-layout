@@ -1,4 +1,6 @@
 import type { LduRect } from "@brr/domain";
+import { INDEXED_DB } from "@brr/storage";
+import { IDBFactory } from "fake-indexeddb";
 import type { Container } from "inversify";
 import { vi } from "vitest";
 import {
@@ -61,6 +63,7 @@ export interface Parts {
   readonly placed?: ReadonlyArray<string>;
   readonly table?: LduRect;
   readonly kit?: ReadonlyArray<string>;
+  readonly stored?: boolean;
 }
 
 interface LoadedTables {
@@ -123,6 +126,7 @@ export class Builder {
       vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
         this.frames.push(frame),
       );
+      if (this.parts.stored) bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
       bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
       bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
     });

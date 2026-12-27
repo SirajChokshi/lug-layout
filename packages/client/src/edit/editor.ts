@@ -13573,6 +13573,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.layoutLink.status.state === "failed";
   }
 
+  clicksWaiting(): boolean {
+    return this.clicksShown;
+  }
+
   onQueuedEdits(listener: () => void): () => void {
     this.queuedEditListeners.add(listener);
     return () => {
@@ -13580,11 +13584,21 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private clicksShown = false;
+
   private noteQueuedEdits(): void {
     const waiting = this.queuedEditsWaiting();
     const stopped = this.layoutStopped();
-    if (waiting === this.queuedEditsShown && stopped === this.queuedEditsStopped) return;
+    const clicks = this.clickWaits() || (this.editing > 0 && this.clicksShown);
+    if (
+      waiting === this.queuedEditsShown &&
+      stopped === this.queuedEditsStopped &&
+      clicks === this.clicksShown
+    ) {
+      return;
+    }
     this.queuedEditsShown = waiting;
+    this.clicksShown = clicks;
     this.queuedEditsStopped = stopped;
     for (const listener of this.queuedEditListeners) listener();
   }
@@ -13725,6 +13739,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.inputDepth = depth;
       this.editing--;
       this.activeEdit = previous;
+      if (this.editing === 0) this.noteQueuedEdits();
       if (!retry) this.pendingTrackRaise = null;
     }
   }
@@ -16454,9 +16469,19 @@ export class Editor implements IEditor, IEditedWorld {
     return this.queuedClick !== null || this.queuedGroup !== null || this.queuedFillEnd !== null;
   }
 
+  private setQueuedGroup(queued: QueuedGroupCommit | null): void {
+    this.queuedGroup = queued;
+    this.noteLayoutWaiting();
+  }
+
+  private setQueuedFillEnd(end: (() => void) | null): void {
+    this.queuedFillEnd = end;
+    this.noteLayoutWaiting();
+  }
+
   private dropQueuedGroup(): void {
     if (this.queuedGroup === null) return;
-    this.queuedGroup = null;
+    this.setQueuedGroup(null);
     this.releaseDeferredGroup();
     queueMicrotask(() => this.settleQueuedClick());
   }
@@ -20801,7 +20826,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return true;
     }
-    this.queuedFillEnd = null;
+    this.setQueuedFillEnd(null);
     this.settleEdit(end);
     return true;
   }
@@ -20826,8 +20851,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.settleQueuedClick();
     };
     this.actionInputs.set(end, this.saveActionInput());
-    this.queuedFillEnd = end;
-    this.noteLayoutWaiting();
+    this.setQueuedFillEnd(end);
   }
 
   private alignFill(fill: FillTool): boolean {
@@ -21271,8 +21295,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.fillTool?.drafting || this.fillTool.cancelled) return;
     this.fillTool.cancel();
     if (this.queuedFillEnd !== null) {
-      this.queuedFillEnd = null;
       this.fillTool.end();
+      this.setQueuedFillEnd(null);
       queueMicrotask(() => this.settleQueuedClick());
     }
     const active = this.active;
@@ -23646,7 +23670,7 @@ export class Editor implements IEditor, IEditedWorld {
     const leaves = this.leftJoins(edit, placement);
     this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot);
     if (this.queuedGroup !== null) {
-      this.queuedGroup = { ...this.queuedGroup, warnsOfJoins: true };
+      this.setQueuedGroup({ ...this.queuedGroup, warnsOfJoins: true });
       return;
     }
     if (placement.refusal === null && (opens > 0 || leaves.length > 0)) {
@@ -24919,7 +24943,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.clickQueued()) this.afterQueuedClick.length = 0;
     this.queueClick(null);
     if (this.queuedGroup !== null) {
-      this.queuedGroup = null;
+      this.setQueuedGroup(null);
       this.releaseDeferredGroup();
       this.update({ selectionRefusal: null });
     }
@@ -26755,7 +26779,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!queued) return;
     const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, leftOut, pinFrame } = queued;
     if (this.state.readOnly || this.gesture) {
-      this.queuedGroup = null;
+      this.setQueuedGroup(null);
       this.releaseDeferredGroup();
     } else {
       let placement: ReturnType<Editor["withGroupLift"]>;
@@ -26778,7 +26802,7 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       this.releaseDeferredGroup();
-      this.queuedGroup = null;
+      this.setQueuedGroup(null);
       if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
         this.withSelectionPinned(() =>
           this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
@@ -27356,7 +27380,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
     if (placement.waits) {
-      this.queuedGroup = {
+      this.setQueuedGroup({
         kind,
         edit,
         targets,
@@ -27366,7 +27390,7 @@ export class Editor implements IEditor, IEditedWorld {
         kitName,
         leftOut,
         pinFrame,
-      };
+      });
     } else {
       this.dropQueuedGroup();
     }

@@ -606,6 +606,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   settleGesture(): Promise<boolean>;
   queuedEditsWaiting?(): boolean;
+  clicksWaiting?(): boolean;
   layoutStopped?(): boolean;
   onQueuedEdits?(listener: () => void): () => void;
   resumeQueuedEdits?(): void;
@@ -1686,6 +1687,12 @@ export class WorldSession implements IWorldSession {
     );
   }
 
+  private inputWaiting(): boolean {
+    return (
+      this.planEditsWaiting() || (!this.state.readOnly && this.edited?.clicksWaiting?.() === true)
+    );
+  }
+
   private pendingEditsStopped(): boolean {
     return this.disposed || this.edited?.layoutStopped?.() === true;
   }
@@ -1744,14 +1751,14 @@ export class WorldSession implements IWorldSession {
     const save = this.state.world?.save;
     if (current && !this.saveFailed) {
       if (
-        this.planEditsWaiting() &&
+        this.inputWaiting() &&
         this.pendingEditsStopped() &&
         (save === "saved" || save === "saving")
       ) {
         this.setWorldView(current, { save: "failed" });
-      } else if (this.planEditsWaiting() && save === "saved") {
+      } else if (this.inputWaiting() && save === "saved") {
         this.setWorldView(current, { save: "saving" });
-      } else if (!this.planEditsWaiting() && save === "saving" && this.worldSavesInFlight === 0) {
+      } else if (!this.inputWaiting() && save === "saving" && this.worldSavesInFlight === 0) {
         this.setWorldView(current, { save: this.settledSave() });
       }
     }
@@ -2450,8 +2457,8 @@ export class WorldSession implements IWorldSession {
   }
 
   private settledSave(): SaveState {
-    if (this.planEditsWaiting() && this.pendingEditsStopped()) return "failed";
-    if (this.unsavedContent() || this.cameraDirty || this.planEditsWaiting()) return "saving";
+    if (this.inputWaiting() && this.pendingEditsStopped()) return "failed";
+    if (this.unsavedContent() || this.cameraDirty || this.inputWaiting()) return "saving";
     return this.copyLost || this.unstoredSheetSets !== null ? "failed" : "saved";
   }
 
@@ -2466,7 +2473,7 @@ export class WorldSession implements IWorldSession {
       !this.openWorldDeleted() &&
       (this.unsavedContent() ||
         this.contentSaving ||
-        this.planEditsWaiting() ||
+        this.inputWaiting() ||
         this.unstoredContent() ||
         this.sheetSetsUnsaved() ||
         this.copyLost);

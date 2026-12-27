@@ -378,6 +378,60 @@ it.each([
   TEST_TIMEOUT_MS,
 );
 
+it.each([
+  ["bricks", PLAIN, false],
+  ["my suitcases", OWN, false],
+  ["my suitcases that are still loading", OWN, true],
+])(
+  "doesn't say my world is saved while I wait for %s I clicked",
+  async (_name, parts, loading) => {
+    const builder = await builderWith({ ...parts, stored: true });
+    const saved = (): unknown => {
+      const { unsavedEdits, world } = builder.editor.snapshot();
+      return { unsavedEdits, save: world?.save };
+    };
+    const untilSaved = (): Promise<void> =>
+      vi.waitFor(() => expect(saved()).toEqual({ unsavedEdits: false, save: "saved" }), 10_000);
+    if (!loading) builder.act(pick(0));
+    await builder.settled();
+    await untilSaved();
+    builder.hold({ loading });
+    if (loading) builder.act(pick(0));
+    builder.act(clickAt(0));
+    const whileWaiting = saved();
+    await builder.give();
+    await untilSaved();
+
+    expect({ whileWaiting, layout: builder.layout() }).toEqual({
+      whileWaiting: { unsavedEdits: true, save: "saving" },
+      layout: ["part 0 at 0,0 up 0 turned 0"],
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "says my world is saved again once Escape takes back a click that waits for its part",
+  async () => {
+    const builder = await builderWith({ ...OWN, stored: true });
+    const saves = (): string | undefined => builder.editor.snapshot().world?.save;
+    await vi.waitFor(() => expect(saves()).toBe("saved"), 10_000);
+    builder.hold({ loading: true });
+    builder.act(pick(0));
+    builder.act(clickAt(0));
+    const waiting = saves();
+    builder.act(ESCAPE);
+
+    await vi.waitFor(() => expect(saves()).toBe("saved"), 10_000);
+
+    expect({ waiting, unsaved: builder.editor.snapshot().unsavedEdits }).toEqual({
+      waiting: "saving",
+      unsaved: false,
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
 it(
   "leaves no gap in a row like the axle in a hole of the world I reopened",
   async () => {
