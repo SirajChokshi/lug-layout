@@ -11,7 +11,7 @@ use crate::ldcad_path::{
 };
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
-use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
+use crate::lsynth::{self, LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
 use crate::malformed::unplaceable;
 use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
@@ -1454,13 +1454,8 @@ fn bake_identified(
     )?;
     let lsynth = lsynth.finish(|name| {
         let section = &sections[*index.get(name)?];
-        (section.is_part() && section.lsynth.keyword).then(|| {
-            section
-                .lsynth
-                .description
-                .clone()
-                .unwrap_or_else(|| name.to_string())
-        })
+        (section.is_part() && section.lsynth.keyword)
+            .then(|| lsynth::label(section.lsynth.description.as_deref().unwrap_or(name)))
     });
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);

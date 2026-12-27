@@ -7,6 +7,7 @@ pub const NO_ELEMENT: i32 = -1;
 const BEGIN: &str = "BEGIN";
 const END: &str = "END";
 const SYNTHESIZED: &str = "SYNTHESIZED";
+pub const LONGEST_LABEL: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LsynthGroups {
@@ -15,6 +16,13 @@ pub struct LsynthGroups {
     pub unverified: Vec<bool>,
     pub provenance: Vec<Vec<String>>,
     pub instance_element: Vec<i32>,
+}
+
+pub(crate) fn label(text: &str) -> String {
+    match text.char_indices().nth(LONGEST_LABEL) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 struct SynthBlock<'a> {
@@ -96,8 +104,8 @@ pub(crate) struct LsynthWalk {
 }
 
 impl LsynthWalk {
-    fn element(&mut self, label: &str, color: u32) -> usize {
-        self.labels.push(label.to_string());
+    fn element(&mut self, title: &str, color: u32) -> usize {
+        self.labels.push(label(title));
         self.colors.push(color);
         self.unverified.push(false);
         self.provenance.push(Vec::new());
@@ -135,9 +143,9 @@ impl LsynthWalk {
         self.assign(element, reference);
     }
 
-    pub(crate) fn unbuilt_path(&mut self, label: &str, color: u32, notice: &str) {
-        let element = self.element(label, color);
-        self.provenance[element].push(notice.to_string());
+    pub(crate) fn unbuilt_path(&mut self, title: &str, color: u32, notice: &str) {
+        let element = self.element(title, color);
+        self.provenance[element].push(label(notice));
     }
 
     pub(crate) fn finish(self, description: impl Fn(&str) -> Option<String>) -> LsynthGroups {
