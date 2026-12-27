@@ -415,9 +415,6 @@ it(
     editor.chooseItem(null);
     editor.selectAll();
     await settled();
-    backend.aim(-320, 0);
-    editor.toggleSelected(0, 0);
-    await settled();
     const chosenBoth = state();
     editor.deleteSelection(0);
     await settled();

@@ -5191,6 +5191,7 @@ class ActionInput {
   placementModeOverride = false;
   selection: ReadonlyArray<SelectionMember> = [];
   selectionPivot: LatticePoint | null = null;
+  unfinishedSelection: ReadonlyArray<SelectionMember> | null = null;
   copied: Copied | null = null;
   drag: "start" | "move" | "end" | null = null;
   madeAt = 0;
@@ -5237,6 +5238,7 @@ class ActionInput {
     this.placementModeOverride = input.placementModeOverride;
     this.selection = input.selection;
     this.selectionPivot = input.selectionPivot;
+    this.unfinishedSelection = input.unfinishedSelection;
     this.copied = input.copied;
     this.drag = input.drag;
     this.ray.set(input.ray);
@@ -13633,6 +13635,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (result.copied === installed.copied) merged.copied = live.copied;
       if (previous === null) {
         this.forwardActionChanges(input, installed, result, turned);
+        if (result.selection !== installed.selection) input.unfinishedSelection = result.selection;
         this.settledRoadTurn = null;
       }
       this.writeActionCursor(merged);
@@ -13747,6 +13750,7 @@ export class Editor implements IEditor, IEditedWorld {
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
+    const unfinished = before.selection === after.selection ? null : input.unfinishedSelection;
     const placement =
       before.placementMode !== after.placementMode ||
       before.placementModeOverride !== after.placementModeOverride;
@@ -13754,6 +13758,7 @@ export class Editor implements IEditor, IEditedWorld {
       !tool &&
       !turn &&
       !selection &&
+      unfinished === null &&
       !placement &&
       before.copied === after.copied &&
       before.keyboardCursor === after.keyboardCursor &&
@@ -13785,7 +13790,7 @@ export class Editor implements IEditor, IEditedWorld {
         later.snapTurnTaken = after.snapTurnTaken;
         later.keptRoadSnap = after.keptRoadSnap;
       }
-      if (selection) {
+      if (selection || (unfinished !== null && later.selection === unfinished)) {
         later.selection = after.selection;
         later.selectionPivot = after.selectionPivot;
       }
@@ -14110,6 +14115,9 @@ export class Editor implements IEditor, IEditedWorld {
       retry = !(completed || this.shownEdits !== shown);
       if (retry) {
         this.failedInput = saved ?? this.saveActionInput(buffer);
+        if (!saved && this.selection.members !== buffer.selection) {
+          this.failedInput.unfinishedSelection = this.selection.members;
+        }
       } else {
         this.failedInput = null;
       }
