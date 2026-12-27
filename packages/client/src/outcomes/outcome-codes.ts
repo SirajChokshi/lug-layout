@@ -43,6 +43,7 @@ export const CHANGE = {
   held: "lug:held",
   opened: "lug:opened",
   saved: "lug:saved",
+  compared: "lug:compared",
   loopClosed: "lug:loop-closed",
   pinned: "lug:pinned",
   tableResized: "lug:table-resized",

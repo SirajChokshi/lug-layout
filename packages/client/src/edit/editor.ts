@@ -4367,6 +4367,11 @@ function leavesHeldBack(left: ReadonlyArray<SelectionMember>): string {
 const STANDING_UNKNOWN = "what stands on the table isn't known until every model can be read";
 const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
+const COMPARE: OutcomeAction = { name: "Compare versions", done: "Comparing with" };
+const STOP_COMPARING: OutcomeAction = {
+  name: "Stop comparing",
+  done: "Stopped comparing with",
+};
 const DOESNT_FIT = "it doesn't fit there";
 const HELD_LEAD = /^It /u;
 const HELD_LEAD_AFTER_COLON = "it ";
@@ -10757,9 +10762,36 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private reportComparison(
+    action: OutcomeAction,
+    { version, name }: VersionComparison,
+    found: ReadonlyArray<Reason>,
+  ): void {
+    const subject = { kind: SUBJECT.world, id: `version ${version}`, name };
+    this.outcomes.report(
+      { ...action, object: `"${name}"` },
+      settleOutcome(
+        [{ kind: "extension", code: CHANGE.compared, subjects: [subject] }],
+        found,
+        "refused",
+      ),
+    );
+  }
+
   private showComparison(comparison: VersionComparison | null): void {
-    if (this.shownComparison === comparison) return;
+    const before = this.shownComparison;
+    if (before === comparison) return;
     this.shownComparison = comparison;
+    if (comparison === null) {
+      if (before !== null) this.reportComparison(STOP_COMPARING, before, []);
+    } else if (before?.version !== comparison.version) {
+      const { added, removed, moved } = comparison;
+      this.reportComparison(COMPARE, comparison, [
+        explained(
+          `${added.toLocaleString("en")} added, ${removed.toLocaleString("en")} removed, ${moved.toLocaleString("en")} moved`,
+        ),
+      ]);
+    }
     this.state = { ...this.state };
     for (const listener of this.listeners) listener();
   }

@@ -4784,13 +4784,26 @@ export class WorldSession implements IWorldSession {
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
       const trimmed = name.trim();
-      await this.withRoomToStore(() =>
+      const saved = await this.withRoomToStore(() =>
         this.repository.saveVersion(
           id,
           trimmed === "" ? unusedVersionName(this.savedVersions) : trimmed,
         ),
       );
       await this.listVersions(id);
+      this.reportDone(
+        FILE_ACTIONS["saving the version"],
+        quotedName(saved.name),
+        [
+          {
+            kind: "extension",
+            code: CHANGE.saved,
+            subjects: [{ kind: SUBJECT.world, id, name: saved.name }],
+          },
+        ],
+        [],
+        "canvas",
+      );
     });
   }
 
