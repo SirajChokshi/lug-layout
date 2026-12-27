@@ -286,7 +286,7 @@ test("a user's own corner run whose curve stands across the seam from the front 
   await shot(page, "corner-curve-across-the-seam");
 
   expect(rows.filter((row) => row.startsWith("trackSeam: "))).toEqual([
-    `trackSeam: Track carried by my-corner-run.ldr at stud 50, 35 stands across the seam between tables "Table 2" and "Table 3"; a seam must fall between placements. No move that lands a joint on the seam keeps track on the tables. Replace the model or change its file so a joint sits on the seam. ${ONE_TOP}`,
+    `trackSeam: Track carried by my-corner-run.ldr (on Table 2, 11.6 studs from the left and 36.1 studs from the back) stands across the seam between tables "Table 2" and "Table 3"; a seam must fall between placements. No move that lands a joint on the seam keeps track on the tables. Replace the model or change its file so a joint sits on the seam. ${ONE_TOP}`,
   ]);
 });
 
