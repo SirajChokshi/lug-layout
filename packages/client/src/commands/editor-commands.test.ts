@@ -357,9 +357,27 @@ describe("file commands", () => {
   it("still exports the open world once the editor has stopped, when nothing else can get its edits out, and exports nothing while it loads", () => {
     expect([
       live({ ...ready, status: "stopped", error: "Error: WebGL2 context lost" }),
+      live({ ...ready, status: "error", startNotice: "engine" }),
       live({ ...ready, status: "loading" }),
       live({ ...ready, status: "stopped", world: null }),
-    ]).toEqual([["export-world"], [], []]);
+      live({ ...ready, status: "error", startNotice: "engine", world: null }),
+    ]).toEqual([["export-world"], ["export-world"], [], [], []]);
+    expect([
+      commandEnabled("export-ldraw", {
+        ...ready,
+        status: "stopped",
+        error: "Error: WebGL2 context lost",
+      }),
+      commandEnabled("export-ldraw", { ...ready, status: "error", startNotice: "engine" }),
+      commandEnabled("export-ldraw", { ...ready, status: "loading" }),
+      commandEnabled("export-ldraw", { ...ready, status: "stopped", world: null }),
+      commandEnabled("export-ldraw", {
+        ...ready,
+        status: "error",
+        startNotice: "engine",
+        world: null,
+      }),
+    ]).toEqual([true, true, false, false, false]);
   });
 
   it("saves a plan file only while a plan is open, in a read-only tab and under a running train too", () => {
