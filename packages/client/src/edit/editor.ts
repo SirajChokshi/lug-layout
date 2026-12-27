@@ -11970,7 +11970,7 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       case "click":
         this.hovering = true;
-        this.trackClick(eventTimeMs);
+        this.settleEdit(() => this.trackClick(eventTimeMs));
         return;
       case "settled":
         this.update(this.tracks.view());
@@ -12153,7 +12153,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private trackClick(eventTimeMs: number): void {
     if (this.trackWorld.drawing() === null) return;
-    this.repaintTrackPreview();
+    if (!this.catchUpTrackPreview()) this.repaintTrackPreviewNow();
     if (this.tracks.onExtension(this.hitX, this.hitZ)) {
       this.extendTrack(null, eventTimeMs);
       return;
@@ -12180,17 +12180,22 @@ export class Editor implements IEditor, IEditedWorld {
         this.repaintTrackPreview();
         return;
       }
-      if (
-        turn === null &&
-        (this.replayingInput !== null ||
-          this.deferredWork.has("track preview") ||
-          this.deferredWork.has("aim") ||
-          this.layoutLink.waiting)
-      ) {
-        this.refreshTrackPreview();
-      }
+      if (turn === null) this.catchUpTrackPreview();
       this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
     });
+  }
+
+  private catchUpTrackPreview(): boolean {
+    if (
+      this.replayingInput === null &&
+      !this.deferredWork.has("track preview") &&
+      !this.deferredWork.has("aim") &&
+      !this.layoutLink.waiting
+    ) {
+      return false;
+    }
+    this.refreshTrackPreview();
+    return true;
   }
 
   private appendTrackPiece(id: string): boolean {

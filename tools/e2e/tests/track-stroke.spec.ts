@@ -283,3 +283,28 @@ test("a stroke from a siding's end toward a user's yard's open end that no track
   expect(skewedHeld).not.toMatch(/about \d+ studs/u);
   expect((await editor.trackCounts()).pieces).toBe(siding.pieces);
 });
+
+test("resting on the previewed next piece and clicking lays it, again and again", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(300);
+  await editor.choose(TRACK_ITEM);
+  const drawn = await editor.dragTrack({ x: -640, z: 0 }, { x: 0, z: 0 });
+  await editor.hoverAt(await editor.screenOf({ x: 160, z: 0 }));
+  await expect.poll(() => editor.toolHint()).toContain("Next piece: straight");
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect
+    .poll(() => editor.trackCounts())
+    .toMatchObject({ pieces: 3, openEnds: 2, joins: 2, lastCommit: "laid" });
+  await editor.hoverAt(await editor.screenOf({ x: 480, z: 0 }));
+  await expect.poll(() => editor.toolHint()).toContain("Next piece: straight");
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect
+    .poll(() => editor.trackCounts())
+    .toMatchObject({ pieces: 4, openEnds: 2, joins: 3, lastCommit: "laid" });
+
+  expect(drawn).toMatchObject({ pieces: 2, openEnds: 2, joins: 1 });
+});

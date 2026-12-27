@@ -350,3 +350,52 @@ it("pastes at the nearest spot that fits also when the pointer moves on before t
   expect(waited).toHaveLength(6);
   expect(quick).toEqual(waited);
 }, 120_000);
+
+it.each([
+  [
+    "the next piece I click in the preview of a line I just drew",
+    [
+      [0, 640, 200, 640],
+      [640, 640, 640, 640],
+    ],
+    2,
+  ],
+  [
+    "track drawn from beside a join I just made",
+    [
+      [320, 0, 640, 160],
+      [640, 0, 640, 0],
+      [640, 0, 960, 160],
+    ],
+    3,
+  ],
+] as const)(
+  "lays %s also when the layout worker hasn't answered yet",
+  async (_what, strokes, pieces) => {
+    const laid: unknown[] = [];
+    for (const waits of [true, false]) {
+      const s = await start();
+      await chosen(s.editor, "track:ldraw:74746");
+      await s.settled();
+      if (!waits) s.hold();
+      for (const [x, z, toX, toZ] of strokes) {
+        s.aim(x, z);
+        if (waits) await s.settled();
+        s.editor.dragStart(0, 0);
+        if (waits) await s.settled();
+        s.aim(toX, toZ);
+        if (x !== toX || z !== toZ) s.editor.dragMove(0, 0);
+        s.editor.dragEnd(0, 0, 0);
+        if (waits) await s.settled();
+      }
+      s.release();
+      await s.settled();
+      laid.push(s.editor.dump().laidTrack);
+    }
+
+    const [waited, quick] = laid;
+    expect(waited).toHaveLength(pieces);
+    expect(quick).toEqual(waited);
+  },
+  120_000,
+);
