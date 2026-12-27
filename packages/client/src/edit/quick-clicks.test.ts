@@ -356,6 +356,21 @@ const CASES: ReadonlyArray<Case> = [
       "ldraw:53400 at 32,0,0,0,32,0,0,0 up 0 heading 0",
     ],
   },
+  {
+    name: "track drawn on beside a join I made just before",
+    parts: TRACK,
+    held: [pick(3)],
+    quick: [
+      { kind: "drag", x: 320, z: 0, toX: 640, toZ: 160, turned: false },
+      clickAt(640),
+      { kind: "drag", x: 640, z: 0, toX: 960, toZ: 160, turned: false },
+    ],
+    layout: [
+      "ldraw:74746 at 16,0,0,0,40,-40,0,0 up 0 heading 1",
+      "ldraw:74746 at 16,16,0,0,40,-40,0,0 up 0 heading 1",
+      "ldraw:74747 at 16,0,0,0,0,0,0,0 up 0 heading 0",
+    ],
+  },
 ];
 
 it.each(CASES.map((each) => [each.name, each] as const))(
