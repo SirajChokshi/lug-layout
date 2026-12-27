@@ -511,6 +511,7 @@ import {
 } from "./placement-hover.ts";
 import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
 import { ComponentSupport } from "./component-support.ts";
+import { GroupChecks, type GroupCheck } from "./group-checks.ts";
 import { ReusedBoxes } from "./reused-boxes.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import { SEAT_POSE_X, SEAT_POSE_Z, SEAT_X, SEAT_Z } from "./model-track-frame.ts";
@@ -27842,16 +27843,33 @@ export class Editor implements IEditor, IEditedWorld {
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
     this.heldShapesWait = false;
     this.syncLaidTrack();
+    const check = this.resumedCheck(edit, placed);
+    if (check?.verdict) return check.verdict.refusal;
     this.refusalEdit = edit;
     this.refusalTargets = placed;
     this.refusalHeld = this.heldByOwnTrack(edit);
+    this.refusalCheck = check;
     try {
-      return this.trackWorld.withoutLaid(edit.trackSkip.moving, this.refusalWithoutLaid);
+      const refusal = this.trackWorld.withoutLaid(edit.trackSkip.moving, this.refusalWithoutLaid);
+      if (!this.heldShapesWait) check?.finish(refusal);
+      return refusal;
     } finally {
       this.refusalEdit = null;
       this.refusalTargets = null;
       this.refusalHeld = NO_COMPONENTS;
+      this.refusalCheck = null;
     }
+  }
+
+  private readonly groupChecks = new GroupChecks<RefusedClick>();
+  private refusalCheck: GroupCheck<RefusedClick> | null = null;
+
+  private resumedCheck(edit: GroupEdit, placed: GroupTargets): GroupCheck<RefusedClick> | null {
+    const { layoutLink, queried, state } = this;
+    if (queried === null || !this.query.searching) return null;
+    const track = layoutLink.trackEngine().currentRevision();
+    const marks = [queried, state, layoutLink.generation, layoutLink.generationB, track];
+    return this.groupChecks.resume(marks, edit, placed);
   }
 
   private heldByOwnTrack({ models, pieces }: GroupEdit): ReadonlySet<number> {
@@ -28117,6 +28135,7 @@ export class Editor implements IEditor, IEditedWorld {
     held: ReadonlySet<number>,
   ): RefusedClick | null {
     const { models: members, exempt, placedRoads, trackSkip: skip, riding } = check;
+    const kept = this.refusalCheck?.modelRests;
     const components = this.componentSupport;
     components.begin(members.length);
     for (const component of held) components.support(component);
@@ -28131,7 +28150,11 @@ export class Editor implements IEditor, IEditedWorld {
       if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
         return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label, pose));
       }
-      const { yPlates } = pose;
+      const rested = kept?.[ranked];
+      if (rested !== undefined) {
+        this.countMember(poses, index, component, rested);
+        continue;
+      }
       const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
       this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
@@ -28146,9 +28169,8 @@ export class Editor implements IEditor, IEditedWorld {
         );
         return { ...refused, overlapped: hit.placed };
       }
-      if (choice.accepted) components.support(component);
-      const low = components.lowestOf(component);
-      components.offerLowest(component, index, yPlates, poses[low]?.yPlates ?? yPlates);
+      const { accepted } = choice;
+      this.countMember(poses, index, component, accepted);
       const track = this.trackPlacementReason(placeable, pose, exempt, skip);
       if (track !== null) {
         const cause = this.unjudgedTrackReason(track) ?? track;
@@ -28162,6 +28184,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (cut !== null) {
         return this.refusedFor(placeable.id, pose, cut, NO_ROAD_CELLS, placeable.label);
       }
+      if (kept) kept[ranked] = accepted;
     }
     for (let k = 0; k < components.count; k++) {
       const component = components.componentAt(k);
@@ -28177,6 +28200,19 @@ export class Editor implements IEditor, IEditedWorld {
       return this.refusedFor(base.id, basePose, cause, NO_ROAD_CELLS, base.label);
     }
     return null;
+  }
+
+  private countMember(
+    poses: ReadonlyArray<PlacementPose>,
+    index: number,
+    component: number,
+    rests: boolean,
+  ): void {
+    const components = this.componentSupport;
+    if (rests) components.support(component);
+    const yPlates = poses[index]?.yPlates ?? 0;
+    const lowest = poses[components.lowestOf(component)]?.yPlates ?? yPlates;
+    components.offerLowest(component, index, yPlates, lowest);
   }
 
   private refusalRank = 0;
@@ -28233,14 +28269,18 @@ export class Editor implements IEditor, IEditedWorld {
     if (!track || edit.pieces.length === 0) return null;
     this.trackWorld.ensureObstacles();
     const { moving, owners } = edit.trackSkip;
-    for (let index = 0; index < edit.pieces.length; index++) {
+    const check = this.refusalCheck;
+    for (let index = check?.clearPieces ?? 0; index < edit.pieces.length; index++) {
       this.refusalRank = index;
       const member = edit.pieces[index];
       const pose = poses[index];
       if (!member || !pose) continue;
       const { piece, yPlates, rise } = member;
       const blocked = track.pieceBlock(piece, pose, yPlates, rise, moving, owners);
-      if (!blocked) continue;
+      if (!blocked) {
+        if (check) check.clearPieces = index + 1;
+        continue;
+      }
       const label = this.pieceLabel(member);
       const at = { ...latticeCentre(track.pieceBox(member.piece, pose)), rot: 0 };
       return this.refusedFor(this.pieceItem(member.piece), at, blocked, NO_ROAD_CELLS, label);
