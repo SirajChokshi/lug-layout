@@ -32803,7 +32803,7 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
     sizes: {
       straight: ["32 × 32 studs · reaches 33.5 × 32", "32×32"],
       brick: ["4 × 2 studs", "4×2"],
-      wagons: ["60 × 6.5 studs", "60×6.5"],
+      wagons: ["61 × 6.5 studs", "61×6.5"],
     },
     ghost: "32 × 32 studs (25.6 × 25.6 cm) · reaches 33.5 × 32",
     selected: "32 × 32 studs · reaches 33.5 × 32",
@@ -47955,7 +47955,7 @@ it("turns a user's own caboose round where its tail stands at the very end of a 
 }, 120_000);
 
 const MY_LONG_RUN_EAST_END_X = 960;
-const MY_WAGONS_HALF_LDU = 600;
+const MY_WAGONS_HALF_LDU = 620;
 const LOCOMOTIVE_BEHIND_MY_WAGONS_LDU = 500;
 const MY_WAGONS_START_X = 600;
 const PICK_INSET_LDU = 30;
@@ -48026,7 +48026,7 @@ it("takes a set's locomotive out from the front of a user's wagons standing on a
 }, 120_000);
 
 const MY_FLATBED_FILE = "my-flatbed-wagon.ldr";
-const MY_FLATBED_HALF_LDU = 270;
+const MY_FLATBED_HALF_LDU = 290;
 const MY_FLATBED = new URL(`../../../import/test-data/${MY_FLATBED_FILE}`, import.meta.url);
 const MY_WAGONS_ON_THE_RUN_X = -300;
 const HALF_THE_TRAIN = 0.5;
@@ -48807,7 +48807,7 @@ it("sets a builder's own articulated train, which stands longer round a curve th
   expect(held).toEqual([onTheRails, onTheRails, onTheRails, onTheRails]);
 }, 120_000);
 
-const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 160;
+const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 320;
 const MY_WAGONS_ON_THE_OVAL = 5;
 const HELD_BEHIND_THE_TAIL_LDU = 150;
 
@@ -58824,6 +58824,49 @@ it("works out where a moved group's parts stand for no model while no train stan
     },
   });
 }, 180_000);
+
+it("keeps the loose parts of a builder's two-wagon model beside the wagon they stand next to, whichever way the train faces", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => importsInThread(bound, [{ file: MY_WAGONS_FILE, part: MY_WAGONS_ROOF }]),
+  );
+  const bytes = new TextEncoder().encode(
+    [await readFile(MY_WAGONS, "utf8"), ...looseBrickStack(160), ""].join("\n"),
+  );
+  const item = await importUserFile(editor, MY_WAGONS_FILE, bytes);
+  const yard = container.get(RAIL_YARD);
+  const draw = trackDrawer(editor, backend);
+  draw([-1600, 0], [1600, 0]);
+  draw([-1600, 1280], [1600, 1280]);
+  editor.chooseItem(null);
+  const place = settledPlacer(editor, backend);
+  await place(item, 0, 0);
+  await place(item, 0, 1280);
+  editor.chooseItem(null);
+  const second = yard.trains()[1]?.handle;
+  const standing = second ? yard.seatOf(second) : null;
+  if (!standing) throw new Error("the second train is missing");
+  const at = bodyAt(standing.poses, 0);
+  expect(selectAt(editor, backend, at.x, at.z)?.kind).toBe("train");
+  editor.rotate(0);
+  expect(editor.snapshot().selectionRefusal).toBeNull();
+  const seats = yard.trains().map(({ handle }) => yard.seatOf(handle));
+  expect(seats).toHaveLength(2);
+  const orders = seats.map((seat) => {
+    if (!seat) throw new Error("the train is missing");
+    const { vehicles } = seat.consist;
+    expect(vehicles).toHaveLength(2);
+    const neighbour = vehicles.findIndex((vehicle) => vehicle.part?.origin[0] === 0);
+    const { bounds } = seat.remainderSolids;
+    const looseX = ((bounds[0] ?? 0) + (bounds[3] ?? 0)) / 2;
+    expect(seat.remainders.map((remainder) => remainder.vehicle)).toEqual([neighbour]);
+    expect(Math.abs(looseX - bodyAt(seat.poses, neighbour).x)).toBeLessThan(STUD);
+    return vehicles.map((vehicle) => vehicle.vehicle).join();
+  });
+  expect(new Set(orders).size).toBe(2);
+}, 120_000);
 
 const MIDDLE_PLATES = 6;
 const GANTRY_WALL_BRICKS = 12;

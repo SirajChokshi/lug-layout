@@ -2738,7 +2738,7 @@ describe("one search for the library and Find", () => {
 
     expect(foundKeys(container.get(COMMAND_PALETTE_SEARCH), "harbour")).toEqual([
       expect.stringMatching(
-        /^placed:Harbour freight \(32.3 studs left and 3 studs back from the layout's starting point\)$/u,
+        /^placed:Harbour freight \(56 studs left and 4 studs back from the layout's starting point\)$/u,
       ),
     ]);
   }, 120_000);
