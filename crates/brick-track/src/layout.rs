@@ -1,3 +1,4 @@
+use brick_layout::carry::{CarryLayer, CarryLayers, LayerInput};
 use brick_layout::exact_pose::HEADINGS;
 use brick_layout::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
 use brick_layout::{
@@ -31,6 +32,10 @@ impl LayoutPlugin for TrackLayout {
     fn pose_lattice(&self) -> Option<&dyn PoseLattice> {
         Some(self)
     }
+
+    fn carry_layers(&self) -> Option<&dyn CarryLayers> {
+        Some(self)
+    }
 }
 
 impl MatingRule for TrackLayout {
@@ -50,5 +55,24 @@ impl PoseLattice for TrackLayout {
                 .position()
                 .iter()
                 .all(|coefficient| coefficient % i64::from(STUD_SIXTEENTHS) == 0)
+    }
+}
+
+impl CarryLayers for TrackLayout {
+    fn layer(&self, input: LayerInput) -> CarryLayer {
+        let mut undersides = vec![input.bottom, input.level];
+        let mut tops = Vec::new();
+        if input.surface.is_finite() {
+            tops.push(input.surface);
+        }
+        tops.push(input.top);
+        undersides.retain(|height| height.is_finite());
+        tops.retain(|height| height.is_finite());
+        CarryLayer {
+            connector_owner: input.connector_owner,
+            rings: input.rings,
+            undersides,
+            tops,
+        }
     }
 }

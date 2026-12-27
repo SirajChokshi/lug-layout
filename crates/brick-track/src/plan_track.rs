@@ -2377,6 +2377,43 @@ pub fn laid_place(
         .collect()
 }
 
+pub fn tables_under_pieces(
+    region: &PlanRegion,
+    outlines: &[Outline],
+    pieces: &[LaidPiece],
+) -> Option<Vec<Vec<usize>>> {
+    let mut found = vec![Vec::new(); pieces.len()];
+    for (index, &table) in region.tables.iter().enumerate() {
+        let single = PlanRegion {
+            room: region.room,
+            walls: Vec::new(),
+            tables: vec![table],
+            obstacles: Vec::new(),
+            seams: Vec::new(),
+            overhang_ldu: 0.0,
+            reach: None,
+        };
+        let prepared = Prepared::new(&single, pieces);
+        for (piece_index, piece) in pieces.iter().enumerate() {
+            let outline = outlines.get(piece.outline)?;
+            if !outline.coherent() || outline.points.is_empty() || clear_of(&single, &piece.bounds)
+            {
+                continue;
+            }
+            let posed = Posed::new(outline, &piece.pose, &prepared.exact().lattice);
+            if prepared
+                .exact()
+                .tables
+                .iter()
+                .any(|at| posed.meets(at) && posed.lies_within(&table))
+            {
+                found[piece_index].push(index);
+            }
+        }
+    }
+    Some(found)
+}
+
 pub fn laid_reach(regions: &[PlanRegion], pieces: &[LaidPiece]) -> Vec<u32> {
     let prepared: Vec<Prepared> = regions
         .iter()

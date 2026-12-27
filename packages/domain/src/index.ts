@@ -45,6 +45,7 @@ export {
   type CoverAnswer,
   type CoverageKernel,
   type CoverageRemote,
+  type RequiredTrackPlan,
 } from "./kernel-cover.ts";
 export {
   EditHistory,
@@ -874,6 +875,8 @@ export {
   PLAN_ASK_SEAMS,
   PLAN_ASK_RECTS_SEAM,
   PLAN_ASK_BOUNDS_SEAM,
+  PLAN_ASK_TABLES,
+  PLAN_ASK_MARKS,
   PLAN_ASK_REACH,
   PLAN_ASK_ONE_TABLE,
   PLAN_ROOM_UNPLANNED,
@@ -922,7 +925,12 @@ export {
   RAILS_BAND_ONLY,
   type KernelEndRail,
 } from "./layout-kernel.ts";
-export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
+export {
+  movedTrackMarks,
+  outlinePlanFindings,
+  outlineSeamFindings,
+  rectsOutOfReach,
+} from "./kernel-track-plan.ts";
 export { instanceRotations, withInstanceRotations } from "./instance-rotations.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {

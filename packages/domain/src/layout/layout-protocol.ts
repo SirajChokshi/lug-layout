@@ -106,6 +106,7 @@ export const EDIT_CHECK_CODES: Readonly<Record<WorkerEditCheck, number>> = {
   keeps: 2,
   holders: 3,
   partners: 4,
+  carry: 5,
   riders: 6,
 };
 
@@ -115,7 +116,7 @@ export const EDIT_CHECK_OPS: ReadonlyArray<WorkerEditCheck | undefined> = [
   "keeps",
   "holders",
   "partners",
-  undefined,
+  "carry",
   "riders",
 ];
 
