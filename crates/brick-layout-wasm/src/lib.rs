@@ -584,7 +584,7 @@ pub extern "C" fn brr_layout_volumes_standing(
         }
         #[cfg(not(feature = "track"))]
         {
-            let _ = (handle, held, table_ldu, word_count);
+            let _ = (state, handle, held, table_ldu, word_count);
             REFUSED
         }
     })
