@@ -176,7 +176,11 @@ function UnderlayCalibrator({
             name="underlay-distance"
             value={distance}
             onChange={(event) => setDistance(event.target.value)}
-            onKeyDown={(event) => event.key === "Enter" && apply()}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              apply();
+            }}
           />
         </label>
         <select

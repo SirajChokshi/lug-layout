@@ -1,5 +1,6 @@
 import type { IUnderlayService, UnderlayPatch, UnderlayView } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { UnderlaySection } from "./underlay-section.tsx";
@@ -25,6 +26,23 @@ const NO_UNDERLAY: IUnderlayService = {
   imageIssue: async () => null,
   edit: async () => [],
   remove: async () => [],
+};
+
+const STORED: UnderlayView = {
+  record: {
+    image: "0".repeat(64),
+    from: [0, 0],
+    to: [100, 0],
+    distanceMm: 1000,
+    x: 0,
+    z: 0,
+    opacity: 50,
+    locked: false,
+  },
+  name: "hall.png",
+  image: new Blob([]),
+  mmPerPixel: 10,
+  undrawn: null,
 };
 
 function show(underlay: IUnderlayService): void {
@@ -96,23 +114,7 @@ it("names a floor plan whose file can't be read, and takes it once it can", asyn
 
 it("keeps every opacity step made while an earlier one waits to be stored, and goes back when one is refused", async () => {
   const listeners = new Set<() => void>();
-  const stored: UnderlayView = {
-    record: {
-      image: "0".repeat(64),
-      from: [0, 0],
-      to: [100, 0],
-      distanceMm: 1000,
-      x: 0,
-      z: 0,
-      opacity: 50,
-      locked: false,
-    },
-    name: "hall.png",
-    image: new Blob([]),
-    mmPerPixel: 10,
-    undrawn: null,
-  };
-  let view = stored;
+  let view = STORED;
   let refused = false;
   let saving = Promise.withResolvers<void>();
   show({
@@ -147,4 +149,35 @@ it("keeps every opacity step made while an earlier one waits to be stored, and g
   stepUp();
   await act(async () => saving.resolve());
   expect(slider.value).toBe("65");
+});
+
+it("closes the scale dialog once Enter applies the scale, with Rescale focused but not pressed again by that Enter", async () => {
+  const user = userEvent.setup();
+  const edits: UnderlayPatch[] = [];
+  show({
+    ...NO_UNDERLAY,
+    view: () => STORED,
+    edit: async (patch) => {
+      edits.push(patch);
+      return [];
+    },
+  });
+  const rescale = screen.getByRole("button", { name: "Rescale" });
+  rescale.focus();
+  await user.keyboard("{Enter}");
+  const opened = pictureToScale() !== null;
+  screen.getByLabelText("Distance between them").focus();
+  await user.keyboard("{Enter}");
+
+  expect({
+    opened,
+    open: pictureToScale() !== null,
+    focusBack: document.activeElement === rescale,
+    edits,
+  }).toEqual({
+    opened: true,
+    open: false,
+    focusBack: true,
+    edits: [{ from: [0, 0], to: [100, 0], distanceMm: 1000 }],
+  });
 });
