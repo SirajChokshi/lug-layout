@@ -100,6 +100,15 @@ function bend(sign: 1 | -1): TrackRun {
   };
 }
 
+function strokeAlongRun(kit: DrawingKit, start: Pose16, run: TrackRun): StrokePath {
+  const stroke = new StrokePath(0, 0, STROKE_SPACING_LDU);
+  runMoves(kit, run).forEach((_, k, moves) => {
+    const { x, z } = poseLdu(layMoves(start, moves.slice(0, k + 1)).end);
+    stroke.extend(x, z);
+  });
+  return stroke;
+}
+
 function fixedRun(moves: ReadonlyArray<TrackMove>, progressLdu: Float64Array): FollowedRun {
   return { moves, progressLdu, blocked: null, blocker: NO_OBSTACLE, joined: false };
 }
@@ -154,7 +163,12 @@ beforeAll(async () => {
       site([lastPiece], [studlessTop]),
     ],
     followStroke: strokeAlongX(3.1 * lengthLdu),
-    joinStrokes: [strokeAlongX(3 * lengthLdu), strokeAlongX(12 * lengthLdu)],
+    joinStrokes: [
+      strokeAlongX(3 * lengthLdu),
+      strokeAlongX(12 * lengthLdu),
+      strokeAlongRun(kit, origin, bend(1)),
+      strokeAlongRun(kit, origin, bend(-1)),
+    ],
   };
 });
 

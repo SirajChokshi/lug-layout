@@ -780,19 +780,21 @@ async function finished<T>(wires: Wire[], work: Promise<T>): Promise<T> {
   return work;
 }
 
-async function besideOwnCottage(wires: Wire[], at: Aim) {
+async function besideOwnCottages(wires: Wire[], spots: ReadonlyArray<Aim>) {
   const { editor, backend } = await editorOn(wires);
   const bytes = new TextEncoder().encode(OWN_COTTAGE);
   await finished(wires, editor.importModelFile({ name: "members-cottage.ldr", bytes }));
   await finished(wires, chosen(editor, editor.snapshot().modelImport?.item ?? ""));
-  backend.aim(...at);
-  editor.pointerMove(0, 0);
-  await settle(wires);
-  editor.click(0, 0, 0);
-  await settle(wires);
-  expect(editor.snapshot().placements).toBe(1);
+  for (const spot of spots) {
+    backend.aim(...spot);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    editor.click(0, 0, 0);
+    await settle(wires);
+  }
+  expect(editor.snapshot().placements).toBe(spots.length);
   await finished(wires, chosen(editor, trackToolId("ldraw:74746")));
-  const draw = async ([first = at, ...rest]: ReadonlyArray<Aim>): Promise<number[]> => {
+  const draw = async ([first = [0, 0], ...rest]: ReadonlyArray<Aim>): Promise<number[]> => {
     backend.aim(...first);
     editor.pointerMove(0, 0);
     await settle(wires);
@@ -811,12 +813,18 @@ async function besideOwnCottage(wires: Wire[], at: Aim) {
   return { editor, draw };
 }
 
-it("settles each pointer move near the end of a drawn loop in a few messages to the layout worker, beside a builder's own cottage", async () => {
+it("settles each pointer move near the end of a drawn loop in a few messages to the layout worker, beside eight of a builder's own cottages, and closes the loop", async () => {
   const wires: Wire[] = [];
-  const { editor, draw } = await besideOwnCottage(wires, [-480, -700]);
+  const inside = LOOP_HALF_DEPTH - 200;
+  const cottages = [-480, -160, 160, 480].flatMap((x): Aim[] => [
+    [x, inside],
+    [x, -inside],
+  ]);
+  const { editor, draw } = await besideOwnCottages(wires, cottages);
   const messages = await draw(drawnLoop());
   expect(Math.max(...messages)).toBeLessThan(120);
   editor.dragEnd(0, 0, 0);
   await settle(wires);
   expect(editor.dump().laidTrack.length).toBeGreaterThan(20);
+  expect(editor.dump().trackEnds).toHaveLength(0);
 }, 120_000);

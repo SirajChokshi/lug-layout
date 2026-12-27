@@ -57987,6 +57987,61 @@ it("closes an oval drawn in one stroke around a builder's own cottage, every end
   expect(editor.dump().placements.refId).toHaveLength(placed);
 }, 180_000);
 
+function strokeQuarterTurn(centreX: number, centreZ: number, from: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
+    const angle = from + (Math.PI * k) / (2 * ARC_POINTS);
+    return [
+      Math.round(centreX + LOOP_RADIUS_LDU * Math.cos(angle)),
+      Math.round(centreZ + LOOP_RADIUS_LDU * Math.sin(angle)),
+    ];
+  });
+}
+
+function roundedStrokeAround(
+  halfX: number,
+  halfZ: number,
+): ReadonlyArray<readonly [number, number]> {
+  const [edgeX, edgeZ] = [halfX - LOOP_RADIUS_LDU, halfZ - LOOP_RADIUS_LDU];
+  const down = (x: number, from: number, to: number) =>
+    strokeLine(from, to, x).map(([z, at]): readonly [number, number] => [at, z]);
+  return [
+    ...strokeLine(0, edgeX, -halfZ),
+    ...strokeQuarterTurn(edgeX, -edgeZ, -Math.PI / 2).slice(1),
+    ...down(halfX, -edgeZ, edgeZ).slice(1),
+    ...strokeQuarterTurn(edgeX, edgeZ, 0).slice(1),
+    ...strokeLine(edgeX, -edgeX, halfZ).slice(1),
+    ...strokeQuarterTurn(-edgeX, edgeZ, Math.PI / 2).slice(1),
+    ...down(-halfX, edgeZ, -edgeZ).slice(1),
+    ...strokeQuarterTurn(-edgeX, -edgeZ, Math.PI).slice(1),
+    ...strokeLine(-edgeX, 0, -halfZ).slice(1),
+  ];
+}
+
+it.each([
+  { halfX: 63, halfZ: 57 },
+  { halfX: 75, halfZ: 49 },
+])(
+  "closes a loop drawn in one stroke around a builder's own cottage, $halfX studs to either side of it and $halfZ in front and behind, though no whole number of straights fits, and leaves the cottage alone",
+  async ({ halfX, halfZ }) => {
+    const { editor, backend } = await startImportingEditor();
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(cottage, 0, 0);
+    const placed = editor.dump().placements.refId.length;
+    editor.chooseItem(TRACK_ITEM_ID);
+    strokeTrack(editor, backend, roundedStrokeAround(halfX * STUD, halfZ * STUD));
+
+    expect(editor.snapshot().track?.lastCommit).toBe("joined");
+    expect(editor.dump().trackEnds).toEqual([]);
+    expect(editor.dump().laidTrack.length).toBeGreaterThan(16);
+    expect(editor.dump().placements.refId).toHaveLength(placed);
+  },
+  180_000,
+);
+
 async function rampedLoop(sim: InThreadSim) {
   const started = await startEditor(
     [OVERHANGING_LOCOMOTIVE.slice(4)],

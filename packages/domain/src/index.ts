@@ -499,7 +499,7 @@ export {
   TrackDrag,
   type TrackDrag as TrackDragEngine,
 } from "./kernel-track-drag.ts";
-export { bindSeamKit } from "./kernel-track-drag.ts";
+export { bindSeamKit, keepsDragJob } from "./kernel-track-drag.ts";
 export { BASIS_X, BASIS_Z, KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
   PROJECTED_ARC,
