@@ -272,6 +272,21 @@ fn a_slab_laid_flush_beside_another_of_its_height_crosses_it_only_where_they_ove
 }
 
 #[test]
+fn a_slanted_beam_slid_along_itself_crosses_the_beam_it_lay_on_until_it_is_past_its_end() {
+    let beam = || solid([-50.0, -9.0, 0.0], [50.0, 9.0, 20.0], None);
+    let mut table = table_of(vec![beam(), beam()]);
+    let slope = [0.8, -0.6, 0.0, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let at = frame(&slope, [640.0, 24.0, 320.0]);
+    for (slid, crosses) in [(0.0, true), (20.0, true), (40.0, true), (100.0, false)] {
+        let past = frame(&slope, [640.0 + 0.8 * slid, 24.0 + 0.6 * slid, 320.0]);
+        for (one, other) in [(&at, &past), (&past, &at)] {
+            let found = table.cross_waiving(0, one, 1, other, None);
+            assert_eq!(found, Some(crosses), "slid {slid}");
+        }
+    }
+}
+
+#[test]
 fn a_solid_inside_anothers_hollow_is_clear_until_it_reaches_into_the_wall() {
     let hollow = solid(
         [-20.0, -20.0, -20.0],
