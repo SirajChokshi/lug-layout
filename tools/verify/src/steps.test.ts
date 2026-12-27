@@ -35,8 +35,32 @@ describe("the steps a change needs", () => {
     const nothing = parseScope(
       "verify=false\nverify-code=false\nverify-rust=false\nverify-pipeline=false\ne2e=false\nlibrary-connectors=false\nlibrary-bake=false\n",
     );
-    expect(stepsFor({ base: "base", files: ["README.md"], specs: [], scope: nothing })).toEqual([]);
+    expect(stepsFor({ base: "base", files: [], specs: [], scope: nothing })).toEqual([]);
     expect(leftToMain(nothing)).toEqual([]);
+  });
+
+  it("run the tests that read CI workflows in the pull request's early lane, and the tests that read other files before landing", () => {
+    const nothing = parseScope(
+      "verify=false\nverify-code=false\nverify-rust=false\nverify-pipeline=false\ne2e=false\nlibrary-connectors=false\nlibrary-bake=false\n",
+    );
+    const workflow = {
+      base: "base",
+      files: [".github/workflows/ci.yml"],
+      specs: [],
+      scope: nothing,
+    };
+    expect(stepsFor(workflow).map(({ id, lane, command }) => ({ id, lane, command }))).toEqual([
+      {
+        id: "ci-file-tests",
+        lane: "lint",
+        command: "node tools/verify/src/file-tests.ts ci base",
+      },
+    ]);
+    expect(laneJobs(workflow).map(({ lane, early }) => ({ lane, early }))).toEqual([
+      { lane: "lint", early: true },
+    ]);
+    const document = { ...workflow, files: ["docs/ci.md"] };
+    expect(stepsFor(document).map(({ id }) => id)).toContain("file-tests");
   });
 
   it("run only the client tests a change reaches, and all of them for code that saves layouts", () => {
