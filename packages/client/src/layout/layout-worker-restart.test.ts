@@ -348,3 +348,32 @@ it("still compares the layout with an old version after the layout worker was re
 
   expect(editor.comparison).toMatchObject({ added: 1, removed: 0, moved: 0 });
 }, 120_000);
+
+it("owes no replies once the replacement layout worker answers the questions asked while it started", async () => {
+  const wires: Wire[] = [];
+  const { container } = await editorOn(wires);
+  const link = container.get(LAYOUT_LINK);
+  await settle(wires);
+  const second = stopped(wires, 0);
+  const fitted = link.runFrameJudge(new Float64Array(0), true);
+  expect(() => link.heldBy(new Int32Array(0), 0, new Int32Array(0))).toThrow("hasn't answered yet");
+  link.envelopes({
+    op: "check",
+    handle: 1,
+    job: 2,
+    boxes: new Float64Array(0),
+    count: 0,
+    budget: 1,
+    units: 1,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const beforeReady = second.sent.map((request) => request.kind);
+  await settle(wires);
+  await fitted;
+
+  expect({ beforeReady, workers: wires.length, owed: link.owed }).toEqual({
+    beforeReady: ["start"],
+    workers: 2,
+    owed: 0,
+  });
+}, 120_000);
