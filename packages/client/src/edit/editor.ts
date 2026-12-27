@@ -9,6 +9,7 @@ import {
   type ILayoutKernelInstaller,
   type LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
+import { NO_HEADROOM } from "../plan/bridge-headroom.ts";
 import {
   INHERIT_COLOR,
   LINK_PROGRESS,
@@ -7961,6 +7962,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
       this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
+      this.plans.setHeadroom(NO_HEADROOM);
     }
     this.refreshCrossings();
     this.showMarkers();
@@ -8456,9 +8458,15 @@ export class Editor implements IEditor, IEditedWorld {
     const low = this.trackWorld.measureClearance();
     if (!low) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
+      this.reportHeadroom();
       return;
     }
     this.plans.setLowClearance(low.laid, low.carriers, track.tallestTrain?.model ?? "");
+    this.reportHeadroom();
+  }
+
+  private reportHeadroom(): void {
+    this.plans.setHeadroom(this.trackWorld.headroom());
   }
 
   private measureTallestTrain(): void {
@@ -16422,6 +16430,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.liveRoads.refresh(roadModels);
       this.trackWorld.setRoads(this.liveRoads.placements);
       this.placedRoads = this.liveRoads.placedRoads;
+      if ((this.trackWorld.drawing()?.raisedCount() ?? 0) > 0) {
+        this.reportHeadroom();
+      }
       this.facts.noteRoads(this.liveRoads.report, roadModels);
     } else {
       this.liveRoads.retally();

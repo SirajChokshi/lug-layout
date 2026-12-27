@@ -182,7 +182,7 @@ function unsupportedText(track: TrackView): string {
 }
 
 function lowBridgesText(track: TrackView): string {
-  if (track.lowClearance === null) return "not checked until a train is measured";
+  if (track.lowClearance === null) return "waiting for the catalog's train measurements";
   if (track.lowClearance === 0) return "none";
   const last = track.lastLowClearance;
   const lastLaid = last ? ` (last laid: ${lowClearanceText(last)})` : "";
