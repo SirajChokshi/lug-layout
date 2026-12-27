@@ -133,7 +133,7 @@ export interface IInputController {
   pointerDown(pointer: PointerInput): boolean;
   pointerMove(pointer: PointerInput): void;
   pointerUp(pointer: PointerInput, cancelled: boolean, offCanvas?: boolean): void;
-  pointerLeave(): void;
+  pointerLeave(touch?: boolean): void;
   hover(ndcX: number, ndcY: number): void;
   wheel(input: WheelInput): void;
   pinch(scaleRatio: number): void;
@@ -816,8 +816,8 @@ export class InputController implements IInputController {
     else if (kind === "box" || kind === "move") this.editor.cancelGesture();
   }
 
-  pointerLeave(): void {
-    this.editor.pointerLeave();
+  pointerLeave(touch = false): void {
+    this.editor.pointerLeave(touch);
   }
 
   hover(ndcX: number, ndcY: number): void {

@@ -1246,6 +1246,7 @@ interface TableFillChoice {
 }
 
 export interface FillResult {
+  readonly supportRefusal?: Reason;
   readonly item: string;
   readonly placed: number;
   readonly refused: number;
@@ -1709,7 +1710,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   restoreHeld(id: string | null, mark: number): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
-  pointerLeave(): void;
+  pointerLeave(touch?: boolean): void;
   surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean;
   surfaceAtPointer(out: Float64Array): boolean;
   aimKeyboard(step: KeyboardStep): void;
@@ -4466,6 +4467,16 @@ interface SettledFill {
   readonly cause: Reason | null;
 }
 
+function supportingPlate(cause: Reason): Subject | undefined {
+  if (cause.code !== REASON.replaceStrands) return undefined;
+  const subjects = cause.subjects.filter((subject) => subject.kind !== SUBJECT.member);
+  return subjects[1];
+}
+
+function fillSupportRefusal(cause: Reason | null): { readonly supportRefusal?: Reason } {
+  return cause !== null && supportingPlate(cause) !== undefined ? { supportRefusal: cause } : {};
+}
+
 const NO_EXTRA: EditExtra = { changes: [], reasons: [] };
 
 function withLoopClosed(extra: EditExtra | null): EditExtra {
@@ -5639,7 +5650,6 @@ export class Editor implements IEditor, IEditedWorld {
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
   private readonly liftPieces: number[] = [];
-  private readonly liftPiecePlates: PlacedModel[] = [];
   private keptGroupPlacement: {
     readonly source: PlacementHover;
     readonly view: PlacementHover;
@@ -5853,6 +5863,7 @@ export class Editor implements IEditor, IEditedWorld {
     groupPlan: ReadonlyArray<HeldPlanHint>;
     groupPlacement: PlacementHover | null;
     filling: boolean;
+    fillSupport: Reason | null;
     settled: boolean;
     placementMode: PlacementMode | null;
     override: boolean;
@@ -5869,6 +5880,7 @@ export class Editor implements IEditor, IEditedWorld {
     groupPlan: NO_HELD_PLAN_HINTS,
     groupPlacement: null,
     filling: false,
+    fillSupport: null,
     settled: false,
     placementMode: null,
     override: false,
@@ -6176,6 +6188,8 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private tableLayout: TableLayoutMove | null = null;
   private fillTool: FillTool | null = null;
+  private releasedFillX = 0;
+  private releasedFillZ = 0;
   private reportedPlans: PlanState;
   private guideY = 0;
   private compared: {
@@ -6742,8 +6756,19 @@ export class Editor implements IEditor, IEditedWorld {
       this.deferredWork.set("selection joins", this.refreshSelectionJoins);
       this.noteLayoutWaiting();
     }
-    const patch =
+    let patch =
       joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    const released = before.lastFill;
+    if (
+      released?.supportRefusal !== undefined &&
+      patch.lastFill === undefined &&
+      ((patch.mode !== undefined && patch.mode !== before.mode) ||
+        (patch.activeItem !== undefined && patch.activeItem !== before.activeItem) ||
+        (patch.placementMode !== undefined && patch.placementMode !== before.placementMode))
+    ) {
+      const { supportRefusal: _dismissed, ...remaining } = released;
+      patch = { ...patch, lastFill: remaining };
+    }
     if (
       !changesAny(before, patch) &&
       (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
@@ -7020,6 +7045,8 @@ export class Editor implements IEditor, IEditedWorld {
     const groupPlacement =
       gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
     const filling = fillDraft !== null;
+    const fillSupport =
+      (fillDraft !== null ? fillDraft.supportRefusal : this.state.lastFill?.supportRefusal) ?? null;
     const trackBlock = track?.drag?.blocked ?? null;
     const shown = this.verdictShownFor;
     if (
@@ -7034,6 +7061,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.groupPlan === groupPlan &&
       shown.groupPlacement === groupPlacement &&
       shown.filling === filling &&
+      shown.fillSupport === fillSupport &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
       shown.override === placementModeOverride &&
@@ -7052,14 +7080,26 @@ export class Editor implements IEditor, IEditedWorld {
     shown.groupPlan = groupPlan;
     shown.groupPlacement = groupPlacement;
     shown.filling = filling;
+    shown.fillSupport = fillSupport;
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
     shown.override = placementModeOverride;
     shown.track = track;
-    const verdict =
+    const current =
       ghostVerdict(this.state, this.blockerBoxes(this.shownCause())) ??
       heldTrackVerdict(track) ??
       this.trackBlockVerdict(trackBlock);
+    let verdict = current;
+    const plate = fillSupport === null ? undefined : supportingPlate(fillSupport);
+    const support =
+      plate === undefined || fillSupport === null ? null : this.boxOf(plate, fillSupport);
+    if (support !== null) {
+      if (current === null) {
+        verdict = { tone: null, hit: null, blockers: [support], precise: false };
+      } else if (!current.blockers.includes(support)) {
+        verdict = { ...current, blockers: [...current.blockers, support] };
+      }
+    }
     if (sameVerdict(verdict, this.shownVerdict)) return;
     this.shownVerdict = verdict;
     this.backend.setGhostVerdict(verdict);
@@ -15377,7 +15417,6 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
     const found = this.liftPieces;
-    const holders = this.liftPiecePlates;
     let count = 0;
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
@@ -15387,10 +15426,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.liftPlanModel = null;
       for (let w = 0; w < within; w++) {
         const piece = this.liftTrack[w] ?? 0;
-        if (!foundBefore(found, count, piece)) {
-          holders[count] = model;
-          found[count++] = piece;
-        }
+        if (!foundBefore(found, count, piece)) found[count++] = piece;
       }
     }
     if (count === 0) return TRACK_KEPT;
@@ -15401,22 +15437,67 @@ export class Editor implements IEditor, IEditedWorld {
     const vacated = earlier ? this.vacatedNear(lifted, earlier) : [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
       this.trackWorld.carriedParts(model.placeable);
-    const after = track.supportAfter(pieces, (range, reach) => {
-      const within = PlanReach.of(reach);
-      const models: SupportModel[] = staying.filter((model) => within.reaches(model.box));
-      if (within.reaches(held.box)) models.push(held);
-      for (let h = 0; h < alsoHeld.length; h++) {
-        const other = alsoHeld[h];
-        if (other && within.reaches(other.box)) models.push(other);
-      }
-      const reaching = new Uint8Array(models.length).fill(REACHES);
-      return {
-        obstacles: withVacated(obstaclesOver(models, range, trackParts, reaching), vacated, range),
-        pending: seatsPending(models, range),
-      };
-    });
+    const support = (
+      judged: ReadonlyArray<number>,
+      present: ReadonlyArray<SupportModel>,
+      removed: ReadonlyArray<SupportModel>,
+      replacement: boolean,
+      restored: SupportModel | null = null,
+    ): SupportAfter =>
+      track.supportAfter(judged, (range, reach) => {
+        const within = PlanReach.of(reach);
+        const models: SupportModel[] = present.filter((model) => within.reaches(model.box));
+        if (replacement) {
+          if (within.reaches(held.box)) models.push(held);
+          for (let h = 0; h < alsoHeld.length; h++) {
+            const other = alsoHeld[h];
+            if (other && within.reaches(other.box)) models.push(other);
+          }
+        }
+        if (restored && within.reaches(restored.box)) models.push(restored);
+        const reaching = new Uint8Array(models.length).fill(REACHES);
+        return {
+          obstacles: withVacated(
+            obstaclesOver(models, range, trackParts, reaching),
+            removed,
+            range,
+          ),
+          pending: seatsPending(models, range),
+        };
+      });
+    const after = support(pieces, staying, vacated, true);
     if (after.kind !== "lost") return after;
-    const plate = holders[pieces.indexOf(after.piece)];
+    const lost = [after.piece];
+    const candidates = [...lifted].filter((model) => {
+      this.liftPlanModel = model;
+      const within = track.placementsWithinInto(this.meetsLiftedInPlan, this.liftTrack);
+      this.liftPlanModel = null;
+      return this.liftTrack.slice(0, within).includes(after.piece);
+    });
+    let plate = lifted.size === 1 ? candidates[0] : undefined;
+    if (lifted.size > 1) {
+      plate = candidates.find((candidate) => {
+        const others = [...lifted].filter((model) => model !== candidate && !earlier?.has(model));
+        const alone = support(
+          lost,
+          [...staying, ...others, ...alsoHeld],
+          [...vacated.filter((model) => !lifted.has(model) || earlier?.has(model)), candidate],
+          false,
+        );
+        return alone.kind === "lost" && alone.piece === after.piece;
+      });
+      plate ??= candidates.find(
+        (candidate) =>
+          !earlier?.has(candidate) &&
+          support(
+            lost,
+            staying,
+            vacated.filter((model) => model !== candidate),
+            true,
+            candidate,
+          ).kind === "kept",
+      );
+    }
     return plate ? { kind: "lost", piece: after.piece, plate } : after;
   }
 
@@ -16492,6 +16573,9 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.hovering = this.groundHit(ndcX, ndcY);
+    if (!this.hovering || this.hitX !== this.releasedFillX || this.hitZ !== this.releasedFillZ) {
+      this.dismissFillSupport();
+    }
     this.noteCursorMove();
     if (this.holdsActionPreview()) {
       this.deferredHover = true;
@@ -16517,6 +16601,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly hoverViewNow = (): HoverView | null => this.hoverView();
 
   aimKeyboard(step: KeyboardStep): void {
+    this.dismissFillSupport();
     this.keptAim = false;
     this.hovering = this.cellHit(step.cell.x, step.cell.z);
     this.noteCursorMove();
@@ -16725,7 +16810,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.pendingTurns = HELD_TURN;
   }
 
-  pointerLeave(): void {
+  pointerLeave(touch = false): void {
+    if (!touch) this.dismissFillSupport();
     const tipped = this.tippedClickHover;
     if (tipped?.deferred && this.queuedClick !== null) {
       tipped.hovering = false;
@@ -21535,9 +21621,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (!placeable) return;
     this.backend.setGhost(null);
     this.fillReplaces = true;
-    this.settleFill(fill, placeable);
+    const { cause } = this.settleFill(fill, placeable);
     this.showGuides();
-    this.update({ fillDraft: fill.view() });
+    this.update({
+      fillDraft: { ...fill.view(), ...(fill.overLimit ? {} : fillSupportRefusal(cause)) },
+    });
   }
 
   private fillDragEnd(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -21843,6 +21931,7 @@ export class Editor implements IEditor, IEditedWorld {
       refused: fill.refused,
       alreadyThere: fill.alreadyThere,
       reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
+      ...(fill.laid === 0 ? {} : fillSupportRefusal(cause)),
     };
     const joins = requests.length > 0 && this.fillJoins(requests);
     fill.cancel();
@@ -21852,6 +21941,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.dropFill(requests, eventTimeMs, extra, joins);
     } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     fill.cancel();
+    this.releasedFillX = this.hitX;
+    this.releasedFillZ = this.hitZ;
     this.update({ fillDraft: null, lastFill: result });
   }
 
@@ -21872,7 +21963,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private dismissFillSupport(): void {
+    const fill = this.state.lastFill;
+    if (fill === null || fill.supportRefusal === undefined) return;
+    const { supportRefusal: _dismissed, ...remaining } = fill;
+    this.update({ lastFill: remaining });
+  }
+
   private cancelFill(): void {
+    this.dismissFillSupport();
     if (!this.fillTool?.drafting || this.fillTool.cancelled) return;
     this.fillTool.cancel();
     const active = this.active;

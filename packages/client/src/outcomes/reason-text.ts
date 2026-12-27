@@ -366,7 +366,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     const track = stranded?.kind === SUBJECT.trackPiece;
     const under = plate === undefined ? "the plates under it" : `${nameOf(plate)} under it`;
     const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
-    return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
+    const holds = plate === undefined ? "they hold up" : "it holds up";
+    const off = plate === undefined ? "them" : "it";
+    return `can't replace ${under}: ${holds} ${piece}. To place this, move ${track ? "that track" : "that model"} off ${off} first`;
   },
   [REASON.belowTable]: "would go below the table",
   [REASON.cannotSeatExactly]: ({ subjects }, context) =>
