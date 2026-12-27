@@ -56,7 +56,7 @@ const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const FLEXIBLE_DONORS_BUNDLE_FILE = "flexible-donors.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
-const LIBRARY_FILES_FILE = "library-files.json";
+export const LIBRARY_FILES_FILE = "library-files.json";
 const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
 const CATALOG_PACK_FILE = "catalog-pack.bin";

@@ -218,3 +218,26 @@ fn releasing_a_route_hands_the_train_back() {
     assert_eq!(router.follow(0, 0), Follow::Off);
     assert!(!router.assign(0, Some(9), 0));
 }
+
+#[test]
+fn starting_every_train_gives_one_on_the_siding_a_loop_through_the_siding() {
+    let mut router = Router::new(siding(), 1);
+    router.find(0, 0).unwrap();
+    let siding_piece = 6;
+    assert_eq!(router.dispatch(&[2 * siding_piece]), 1);
+    let taken = &router.routes(0)[router.chosen(0).unwrap()];
+    assert!(pieces(&taken.edges).contains(&siding_piece));
+}
+
+#[test]
+fn a_train_too_long_to_leave_the_end_it_turned_at_does_not_turn_again() {
+    let mut router = Router::new(line(2), 1);
+    router.find(0, 2).unwrap();
+    assert!(router.assign(0, Some(0), 2));
+    assert_eq!(router.motion(0, 2, 300.0, true), Motion::Turn);
+    router.turned(0, 1);
+    assert_eq!(router.motion(0, 1, 290.0, true), Motion::Run);
+    assert_eq!(router.motion(0, 1, 290.0, true), Motion::Run);
+    assert_eq!(router.motion(0, 1, 295.0, false), Motion::Run);
+    assert_eq!(router.motion(0, 1, 300.0, true), Motion::Turn);
+}

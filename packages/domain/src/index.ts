@@ -874,7 +874,6 @@ export {
   type KernelPlanOutline,
   PLAN_ASK_FINDINGS,
   PLAN_ASK_SEAMS,
-  PLAN_ASK_RECTS_SEAM,
   PLAN_ASK_BOUNDS_SEAM,
   PLAN_ASK_TABLES,
   PLAN_ASK_MARKS,
@@ -1070,6 +1069,7 @@ export {
   HOVER_REPLY,
 } from "./layout/layout-protocol.ts";
 export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
+export { expandSlanted, type PackedSlanted } from "./layout/slanted-data.ts";
 export {
   KernelMates,
   KernelPoses,

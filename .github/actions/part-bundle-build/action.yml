@@ -15,6 +15,7 @@ runs:
       run: |
         input_key=$(node tools/asset-pipeline/src/input-key-cli.ts)
         echo "key=part-bundle-${input_key}-${{ hashFiles('pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+        echo "incremental=part-bundle-incremental-${input_key}-${{ hashFiles('pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v4
       with:
@@ -34,8 +35,20 @@ runs:
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
       uses: ./.github/actions/asset-pipeline-tools
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
+      id: incremental
+      uses: actions/cache/restore@v4
+      with:
+        path: .cache/part-bundle-incremental
+        key: ${{ steps.key.outputs.incremental }}
+        restore-keys: part-bundle-incremental-
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
       shell: bash
       run: pnpm --filter @brr/asset-pipeline build
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' && steps.incremental.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: .cache/part-bundle-incremental
+        key: ${{ steps.key.outputs.incremental }}
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
       shell: bash
       working-directory: tools/asset-pipeline

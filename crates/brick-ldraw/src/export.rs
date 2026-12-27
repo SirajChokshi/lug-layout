@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::Write;
 
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{cos, sin};
@@ -6,7 +7,10 @@ use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16;
 
 use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
-use crate::ldraw::{normalize_reference, parse, parse_color, rereferenced_subfile_line, Line};
+use crate::ldraw::{
+    normalize_reference, parse, parse_color, parsed_subfile_reference as line_reference,
+    rereferenced_subfile_line, Line,
+};
 use crate::model::declared_as_model;
 
 const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
@@ -422,19 +426,40 @@ fn part_line(color: u32, y_up: &Affine, reference: &str) -> Result<String, Strin
     let m = y_up.ldraw_to_y_up().m;
     let numbers = [
         m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10],
-    ]
-    .into_iter()
-    .map(ldraw_number)
-    .collect::<Result<Vec<_>, _>>()?;
-    let reference = flat_name(reference);
-    if reference.is_empty() {
-        return Err("an LDraw placement names no file".to_owned());
+    ];
+    let mut line = String::with_capacity(64 + reference.len());
+    line.push_str("1 ");
+    if color >= FIRST_HEX_COLOUR {
+        let _ = write!(line, "0x{color:X}");
+    } else {
+        let _ = write!(line, "{color}");
     }
-    Ok(format!(
-        "1 {} {} {reference}",
-        colour_text(color),
-        numbers.join(" ")
-    ))
+    for value in numbers {
+        line.push(' ');
+        if !value.is_finite() {
+            return Err(format!("{value} can't be written in an LDraw file"));
+        }
+        if value.abs() <= REPRESENTATION_NOISE {
+            line.push('0');
+        } else if value == 1.0 {
+            line.push('1');
+        } else if value == -1.0 {
+            line.push_str("-1");
+        } else {
+            let _ = write!(line, "{value}");
+        }
+    }
+    let mut words = reference.split_whitespace();
+    let Some(first) = words.next() else {
+        return Err("an LDraw placement names no file".to_owned());
+    };
+    line.push(' ');
+    line.push_str(first);
+    for word in words {
+        line.push(' ');
+        line.push_str(word);
+    }
+    Ok(line)
 }
 
 pub fn library_reference(path: &str) -> String {
@@ -561,13 +586,6 @@ fn is_end_meta(line: &str) -> bool {
             .next()
             .is_some_and(|token| token.eq_ignore_ascii_case("NOFILE"))
         && tokens.next().is_none()
-}
-
-fn line_reference(line: &str) -> Option<String> {
-    match parse(line).lines.as_slice() {
-        [Line::Subfile { reference, .. }] => Some(reference.clone()),
-        _ => None,
-    }
 }
 
 fn name_meta_value(line: &str) -> Option<String> {
@@ -1231,14 +1249,18 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             claimed.first().cloned().unwrap_or_default(),
         );
         for (section, name) in model.sections.iter().zip(&claimed) {
-            let own = normalize_reference(&section.name);
             model_lines.push(format!("0 FILE {name}"));
-            model_lines.extend(
-                section
-                    .lines
-                    .iter()
-                    .map(|line| renamed_line(line, &own, &renames)),
-            );
+            if renames.is_empty() {
+                model_lines.extend(section.lines.iter().cloned());
+            } else {
+                let own = normalize_reference(&section.name);
+                model_lines.extend(
+                    section
+                        .lines
+                        .iter()
+                        .map(|line| renamed_line(line, &own, &renames)),
+                );
+            }
         }
     }
 

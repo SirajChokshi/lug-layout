@@ -42,6 +42,9 @@ const NOUNS: Readonly<Record<string, CountNoun>> = {
   [SUBJECT.studioLine]: ["Studio part line", "Studio part lines"],
   [SUBJECT.modelLine]: ["damaged line", "damaged lines"],
   [SUBJECT.table]: ["table", "tables"],
+  [SUBJECT.room]: ["room", "rooms"],
+  [SUBJECT.obstacle]: ["obstacle", "obstacles"],
+  [SUBJECT.aisle]: ["aisle", "aisles"],
   [SUBJECT.plan]: ["plan", "plans"],
 };
 

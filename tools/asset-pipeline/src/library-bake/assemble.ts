@@ -75,12 +75,27 @@ async function listings(build: string): Promise<PartListing[]> {
   return parts.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-async function moveAddressed(build: string, out: string, file: string): Promise<string> {
+const ASSEMBLY_CONCURRENCY = 16;
+
+type Directories = Map<string, Promise<string | undefined>>;
+
+async function moveAddressed(
+  build: string,
+  out: string,
+  file: string,
+  directories: Directories,
+): Promise<{ name: string; bytes: Buffer }> {
   const bytes = await readFile(join(build, file));
   const name = contentAddressedName(file, sha256(bytes));
-  await mkdir(dirname(join(out, name)), { recursive: true });
+  const directory = dirname(join(out, name));
+  let created = directories.get(directory);
+  if (created === undefined) {
+    created = mkdir(directory, { recursive: true });
+    directories.set(directory, created);
+  }
+  await created;
   await rename(join(build, file), join(out, name));
-  return name;
+  return { name, bytes };
 }
 
 async function writeAddressed(out: string, file: string, text: string): Promise<string> {
@@ -91,15 +106,15 @@ async function writeAddressed(out: string, file: string, text: string): Promise<
 
 type DiagnosticsRows = RollingDiagnosticsFile["parts"];
 
-async function servedRowsFit(
-  out: string,
+function servedRowsFit(
+  bytes: Buffer,
   glb: string,
   rows: DiagnosticsRows[string] | undefined,
-): Promise<boolean> {
-  const bytes = await readFile(join(out, glb));
-  const buffer = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
+): boolean {
+  const buffer = (
+    bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
   ) as ArrayBuffer;
   const bands = parseGlb(buffer, glb).document.extras.rolling?.unread ?? [];
   return rows === undefined ? bands.length === 0 : rollingDiagnosticsFit(bands, rows);
@@ -179,28 +194,47 @@ async function assembleInto(out: string, inputs: LibraryBakeInputs): Promise<Lib
   const failed: Record<string, string> = {};
   const licenses = new Set<string>();
   const listed = await listings(build);
-  for (const listing of listed) {
-    if ("failed" in listing) {
-      failed[listing.id] = listing.failed;
-      continue;
-    }
-    for (const license of listing.licenses) licenses.add(license);
-    const part: LibraryBakePart = {
-      record: await moveAddressed(build, out, listing.record),
-      glb: await moveAddressed(build, out, listing.glb),
-      ...(listing.glyph === undefined
-        ? {}
-        : { glyph: await moveAddressed(build, out, listing.glyph) }),
-      ...(listing.glyphIssue === undefined ? {} : { glyphIssue: listing.glyphIssue }),
-    };
-    if (!(await servedRowsFit(out, part.glb, listing.rollingDiagnostics))) {
+  const directories: Directories = new Map();
+  const assemblePart = async (
+    listing: Exclude<PartListing, { failed: string }>,
+  ): Promise<LibraryBakePart> => {
+    const record = await moveAddressed(build, out, listing.record, directories);
+    const glb = await moveAddressed(build, out, listing.glb, directories);
+    const glyph =
+      listing.glyph === undefined
+        ? undefined
+        : await moveAddressed(build, out, listing.glyph, directories);
+    if (!servedRowsFit(glb.bytes, glb.name, listing.rollingDiagnostics)) {
       throw new Error(
         `${listing.id}: its rolling diagnostics rows don't match its GLB's unread bands index by index`,
       );
     }
-    parts[listing.id] = part;
-    if (listing.rollingDiagnostics !== undefined)
-      diagnostics[listing.id] = listing.rollingDiagnostics;
+    return {
+      record: record.name,
+      glb: glb.name,
+      ...(glyph === undefined ? {} : { glyph: glyph.name }),
+      ...(listing.glyphIssue === undefined ? {} : { glyphIssue: listing.glyphIssue }),
+    };
+  };
+  for (let start = 0; start < listed.length; start += ASSEMBLY_CONCURRENCY) {
+    const batch = listed.slice(start, start + ASSEMBLY_CONCURRENCY);
+    const results = await Promise.allSettled(
+      batch.map((listing) => ("failed" in listing ? undefined : assemblePart(listing))),
+    );
+    for (const [offset, listing] of batch.entries()) {
+      if ("failed" in listing) {
+        failed[listing.id] = listing.failed;
+        continue;
+      }
+      const result = results[offset];
+      if (result === undefined) throw new Error(`${listing.id}: assembly result is missing`);
+      if (result.status === "rejected") throw result.reason;
+      if (result.value === undefined) throw new Error(`${listing.id}: assembly result is missing`);
+      for (const license of listing.licenses) licenses.add(license);
+      parts[listing.id] = result.value;
+      if (listing.rollingDiagnostics !== undefined)
+        diagnostics[listing.id] = listing.rollingDiagnostics;
+    }
   }
   const index: LibraryBakeIndex = {
     format: LIBRARY_BAKE_FORMAT,

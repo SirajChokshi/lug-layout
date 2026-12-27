@@ -77,13 +77,19 @@ import {
   SEAM_FLOATS,
   SEAM_PAIR,
   engineBoundsMeetSeam,
-  rectsCrossSeam,
   freeTableEdges,
   type OpenFloor,
   tableSeams,
   type SeamSides,
   type TableSeams,
 } from "./plan-table-edges.ts";
+import {
+  askedSeams,
+  crossedSeams,
+  crossesAnySeam,
+  movesClearOfSeams,
+  type AskedSeams,
+} from "./seam-crossings.ts";
 import { RECT_STRIDE, growTo } from "./rect-cut.ts";
 import {
   NO_MEETINGS,
@@ -499,7 +505,7 @@ export interface PlanRegionContext {
   readonly obstacleEdges: Float64Array;
   readonly footprintIssues: ReadonlyArray<PlanIssue>;
   readonly coverage: CoverageContext;
-  readonly seams: TableSeams;
+  readonly seams: AskedSeams;
   readonly reach: ReachContext | null;
   readonly reachStanding: ReachStanding | null;
   readonly marks: EndMarks;
@@ -589,7 +595,7 @@ export function coverageContext(
   return attachCoverage(coverage, kernel);
 }
 
-const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [], slackLdu: 0 };
+const NO_SEAMS = askedSeams(tableSeams([]), NO_COVERAGE_KERNEL);
 const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
 
 function sameEdges(a: Float64Array, b: Float64Array): boolean {
@@ -641,7 +647,10 @@ export function regionContext(region: PlanRegion, kernel: CoverageKernel): PlanR
     },
     coverage,
     seams: coverage.surfacesFinite
-      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)), coverage.reachLdu)
+      ? askedSeams(
+          tableSeams(tables, topOfEachTable(tables, joinedTables(region)), coverage.reachLdu),
+          kernel,
+        )
       : NO_SEAMS,
     reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
@@ -949,13 +958,6 @@ function anyOutlineCrossesAnySeam(
   return false;
 }
 
-function crossesAnySeam(seams: TableSeams, rects: Float64Array, count: number): boolean {
-  for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
-    if (rectsCrossSeam(seams.edges, seam, rects, count, seams.slackLdu)) return true;
-  }
-  return false;
-}
-
 function rowReachFails(
   ctx: PlanRegionContext,
   reach: ReachContext,
@@ -1233,7 +1235,6 @@ function cellsText(count: number): string {
   return `${count} edge ${count === 1 ? "cell" : "cells"}`;
 }
 
-const movedSeam = new Float64Array(SEAM_FLOATS);
 let movedSeams = new Float64Array(0);
 
 interface MovingBody {
@@ -1427,6 +1428,7 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
   const apartStuds = linesApartStuds(under, pitchStuds);
   const candidates =
     apartStuds === 0 ? gridLines.flatMap((line) => across.map((at) => line - at)) : [];
+  const footingClears = movesClearOfSeams(ctx.seams, axis, candidates, body.footing);
   return {
     square,
     onGrid: across.length,
@@ -1440,27 +1442,9 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
       body,
       candidates,
       true,
-      (move) =>
-        clearedByMove(ctx.coverage, edges, axis, outlines, move) &&
-        footingClearedByMove(ctx.seams, axis, body, move),
+      (move) => clearedByMove(ctx.coverage, edges, axis, outlines, move) && footingClears(move),
     ),
   };
-}
-
-function footingClearedByMove(
-  { edges, slackLdu }: TableSeams,
-  axis: number,
-  body: MovingBody,
-  move: number,
-): boolean {
-  const footing = body.footing ?? new Float64Array(0);
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (edges[seam + EDGE_AXIS] !== axis) continue;
-    movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
-    movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-    if (rectsCrossSeam(movedSeam, 0, footing, footing.length / RECT_FLOATS, slackLdu)) return false;
-  }
-  return true;
 }
 
 function footingClearances(
@@ -1485,7 +1469,7 @@ function footingClearances(
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
   const candidates = footingClearances(ctx.coverage, axis, body.footing ?? new Float64Array(0));
-  const clears = (move: number): boolean => footingClearedByMove(ctx.seams, axis, body, move);
+  const clears = movesClearOfSeams(ctx.seams, axis, candidates, body.footing);
   return nearestMoves(ctx, axis, body, candidates, false, clears);
 }
 
@@ -1648,14 +1632,13 @@ function footingSeamIssue(
   label: string,
   body: MovingBody,
 ): PlanIssue | null {
-  const footing = body.footing ?? new Float64Array(0);
-  const count = footing.length / RECT_FLOATS;
+  const crossed = crossedSeams(ctx.seams, body.footing ?? new Float64Array(0));
   return seamIssue(
     ctx,
     "seam",
     key,
     label,
-    (seam) => rectsCrossSeam(ctx.seams.edges, seam, footing, count, ctx.seams.slackLdu),
+    (seam) => crossed.has(seam),
     (seam, sides) => modelMoveClause(ctx, seam, body, sides),
   );
 }

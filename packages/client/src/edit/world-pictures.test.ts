@@ -5,6 +5,7 @@ import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
@@ -102,7 +103,7 @@ async function tab(origin: IDBFactory): Promise<Tab> {
 
 async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;
@@ -146,7 +147,7 @@ it("keeps a train standing on a user's own model's track in the picture of a wor
   const halt = await imported(on.editor, "my-wide-halt.ldr", HALT);
   await place(on, halt, 0, 0);
   await place(on, CABOOSE, 0, 0);
-  await vi.waitFor(() => expect(on.editor.snapshot().trains.length).toBe(1), { timeout: 30_000 });
+  await expectWhenNotified(on.editor, () => expect(on.editor.snapshot().trains.length).toBe(1));
   const entry = await saved(on, "Halt");
   const read = await repository.read(entry.id);
   if (!read.ok) throw new Error("the saved world can't be read");
@@ -162,9 +163,9 @@ it("keeps a train standing on a user's own model's track in the picture of a wor
   await repository.putPicture(entry.id, null);
   const fresh = await tab(origin);
   expect(await fresh.editor.openWorld(entry.id)).toBe(true);
-  await vi.waitFor(() => expect(fresh.editor.snapshot().trains.length).toBe(1), {
-    timeout: 30_000,
-  });
+  await expectWhenNotified(fresh.editor, () =>
+    expect(fresh.editor.snapshot().trains.length).toBe(1),
+  );
   const reopened = await fresh.editor.worldPicture(entry.id);
   const whole = fresh.renderer.counts.get(reopened ?? "");
 
@@ -213,10 +214,8 @@ it("redraws a world's picture once the world is opened, after its picture showed
   if (!current) throw new Error("the garden isn't saved");
   expect(current.savedAt).not.toBe(0);
   await repository.putPicture(garden.id, { savedAt: current.savedAt - 1, url: STALE });
-  await vi.waitFor(
-    () =>
-      expect(second.editor.snapshot().worlds.some((world) => world.id === garden.id)).toBe(true),
-    { timeout: 30_000 },
+  await expectWhenNotified(second.editor, () =>
+    expect(second.editor.snapshot().worlds.some((world) => world.id === garden.id)).toBe(true),
   );
   expect(await second.editor.worldPicture(garden.id)).toBe(STALE);
 
@@ -282,12 +281,10 @@ it("keeps a world's picture through a save that changes only its notes", async (
   on.container.get(WORLD_SESSION).notesEdited();
   const resaved = await saved(on, "Garden");
   expect(resaved.savedAt).not.toBe(garden.savedAt);
-  await vi.waitFor(
-    () =>
-      expect(on.editor.snapshot().worlds.find((w) => w.id === garden.id)?.savedAt).toBe(
-        resaved.savedAt,
-      ),
-    { timeout: 30_000 },
+  await expectWhenNotified(on.editor, () =>
+    expect(on.editor.snapshot().worlds.find((w) => w.id === garden.id)?.savedAt).toBe(
+      resaved.savedAt,
+    ),
   );
   expect(await on.editor.worldPicture(garden.id)).toBe(drawn);
   expect(on.renderer.counts.size).toBe(renders);
@@ -308,10 +305,8 @@ it("tells a watcher when a world's picture is drawn after the watcher was told t
   await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
 
   const second = await tab(origin);
-  await vi.waitFor(
-    () =>
-      expect(second.editor.snapshot().worlds.some((world) => world.id === garden.id)).toBe(true),
-    { timeout: 30_000 },
+  await expectWhenNotified(second.editor, () =>
+    expect(second.editor.snapshot().worlds.some((world) => world.id === garden.id)).toBe(true),
   );
   expect(await second.editor.worldPicture(garden.id)).toBeNull();
   const told: string[] = [];
@@ -360,12 +355,29 @@ it("draws a world's picture only once its late imports have arrived, so the pict
   const repository = second.container.get(WORLD_REPOSITORY);
   const importedFile = repository.importedFile.bind(repository);
   const late = Promise.withResolvers<void>();
+  const reading = Promise.withResolvers<void>();
   const gate = vi.spyOn(repository, "importedFile").mockImplementation(async (sha256) => {
+    reading.resolve();
     await late.promise;
     return importedFile(sha256);
   });
+  const grace = Promise.withResolvers<() => void>();
+  const schedule = globalThis.setTimeout;
+  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) => {
+    if (ms === 2000 && typeof callback === "function") {
+      grace.resolve(() => callback(...args));
+      return schedule(() => undefined, 0);
+    }
+    return schedule(callback, ms, ...args);
+  });
   const opening = second.editor.openWorld(garden.id);
-  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  const [endGrace] = await Promise.all([grace.promise, reading.promise]);
+  timers.mockRestore();
+  endGrace();
+  const session = second.container.get(WORLD_SESSION);
+  await expectWhenNotified(session, () =>
+    expect(session.view().opening).toEqual({ models: 1, imported: 0 }),
+  );
   expect(await second.editor.worldPicture(garden.id)).toBeNull();
   late.resolve();
   expect(await opening).toBe(true);
@@ -407,9 +419,9 @@ it("draws the picture of the world reopened at startup", async () => {
   await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
 
   const second = await tab(origin);
-  await vi.waitFor(() => expect(second.editor.snapshot().worlds.length).toBeGreaterThan(0), {
-    timeout: 30_000,
-  });
+  await expectWhenNotified(second.editor, () =>
+    expect(second.editor.snapshot().worlds.length).toBeGreaterThan(0),
+  );
   const repository = second.container.get(WORLD_REPOSITORY);
   expect((await repository.list())[0]?.id).toBe(garden.id);
   await vi.waitFor(
