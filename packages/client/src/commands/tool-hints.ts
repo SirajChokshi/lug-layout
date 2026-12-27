@@ -267,7 +267,10 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
           drag.refusal ??
           `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${drag.mixedRails ? ` · ${mixedRailText(drag.mixedRails)}` : ""}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
-          gesture("Release", drag.refusal === null ? "drop" : "leave it"),
+          gesture(
+            "Release",
+            drag.waiting ? "drop when ready" : drag.refusal === null ? "drop" : "leave it",
+          ),
           key("rotate", "rotate"),
           ...(drag.riders !== undefined
             ? [gesture("Ctrl- or Cmd-drag", "leave what's on it")]
@@ -281,7 +284,14 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
         title: `Pasting ${tallyText(drag)}`,
         detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails),
         hints: [
-          gesture("Click", drag.refusal === null ? "drop" : clickText("refused")),
+          gesture(
+            "Click",
+            drag.waiting
+              ? "drop when ready"
+              : drag.refusal === null
+                ? "drop"
+                : clickText("refused"),
+          ),
           key("rotate", "rotate"),
           key("cancel", "cancel"),
         ],
