@@ -515,6 +515,7 @@ function WorldRow({
         )}
         <button
           type="button"
+          aria-label={`Rename ${item.name}`}
           data-action="rename-world"
           disabled={disabled || renaming}
           onClick={() => setRenaming(true)}
