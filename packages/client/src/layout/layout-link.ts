@@ -19,6 +19,8 @@ import {
   PLAN_PIECE_WORDS,
   PLAN_PIECE_FLOATS,
   PLAN_ROOM_FLOATS,
+  TRACK_DRAG_PROJECT,
+  TRACK_DRAG_SHORT_CROSSING_APPROACH,
   TRACK_DRAG_RAMP_KIT,
   TRACK_DRAG_RAMP_BAND,
   TRACK_DRAG_RAMP_DRAG,
@@ -1558,6 +1560,7 @@ export class LayoutLink {
   private asynchronous = false;
 
   hold(): void {
+    this.flushDeferredTrackEdits();
     this.holding = this.asynchronous;
   }
 
@@ -1646,6 +1649,7 @@ export class LayoutLink {
   }
 
   flush(): void {
+    this.trackEditsDeferred = false;
     const endpoint = this.endpoint;
     if (!endpoint || this.current.state !== "loaded" || this.batchWords.count === 0) return;
     this.sending++;
@@ -1686,6 +1690,23 @@ export class LayoutLink {
     this.watchAlive();
   }
 
+  private trackEditsDeferred = false;
+
+  private readonly flushDeferredTrackEdits = (): void => {
+    if (this.trackEditsDeferred) this.flush();
+  };
+
+  flushTrackEditsLater(): void {
+    if (!this.asynchronous || this.holding || this.recovering) {
+      this.flush();
+      return;
+    }
+    if (!this.trackEditsDeferred) {
+      this.trackEditsDeferred = true;
+      queueMicrotask(this.flushDeferredTrackEdits);
+    }
+  }
+
   private editsQueued = false;
   private journalEdits: { readonly kind: "batch"; words: Float64Array; count: number } = {
     kind: "batch",
@@ -1718,6 +1739,7 @@ export class LayoutLink {
   }
 
   resetJournal(): void {
+    this.flushDeferredTrackEdits();
     this.answers.shrink();
     this.laidJournaled = false;
     const roads = retainedRoadRequests(this.journal);
@@ -2210,6 +2232,7 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (!this.recovering) this.flushDeferredTrackEdits();
     if (
       !this.recovering &&
       !this.holding &&
@@ -3895,7 +3918,7 @@ export class LayoutTrackEngine {
 
   private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
+    this.link.flushTrackEditsLater();
   }
 
   private scene = 0;
@@ -4008,11 +4031,11 @@ export class LayoutTrackEngine {
     return this.revision;
   }
 
-  private begin(op: number): LayoutWords {
+  private begin(op: number, revision?: number): LayoutWords {
     this.sync();
     const words = this.link.request();
     words.push(op);
-    words.push(this.revision);
+    words.push(revision ?? this.revision);
     return words;
   }
 
@@ -4218,15 +4241,49 @@ export class LayoutTrackEngine {
   }
 
   trackBranchEnd(branched: boolean, aim: Arg<"trackBranchEnd", 1>, finished: boolean): boolean {
-    const words = this.begin(TRACK_ENGINE.branchEnd);
+    const words = this.begin(TRACK_ENGINE.branchEnd, 0);
     words.push(branched ? 1 : 0);
     writeValue(words, aim);
     words.push(finished ? 1 : 0);
     return this.finish().next() === 1;
   }
 
+  private strokeLinesVersion = 0;
+  private strokeLinesGeneration = -1;
+  private strokeLinesPlacements = -1;
+  private strokeLinesEpoch = -1;
+  private readonly strokeLinesUpdate = new LayoutWords();
+
   trackStrokeLines(asked: Arg<"trackStrokeLines", 0>): Out<"trackStrokeLines"> {
-    writeValue(this.begin(TRACK_ENGINE.strokeLines), asked);
+    const words = this.begin(TRACK_ENGINE.strokeLines, 0);
+    const revisionAt = words.count - 1;
+    writeValue(words, asked);
+    const previous = this.strokeLinesUpdate;
+    if (
+      this.strokeLinesGeneration !== asked.generation ||
+      this.strokeLinesPlacements !== asked.placements ||
+      this.strokeLinesEpoch !== this.epoch
+    ) {
+      this.strokeLinesGeneration = asked.generation;
+      this.strokeLinesPlacements = asked.placements;
+      this.strokeLinesEpoch = this.epoch;
+      this.strokeLinesVersion++;
+      previous.reset();
+    }
+    if (asked.pieceCount !== 0 || asked.reachability.length !== 0) {
+      const from = revisionAt + 1;
+      const count = words.count - from;
+      let same = previous.count === count;
+      for (let k = 0; same && k < count; k++) {
+        same = Object.is(previous.words[k], words.words[from + k]);
+      }
+      if (!same) {
+        this.strokeLinesVersion++;
+        previous.reset();
+        previous.copy(words.words, from, count);
+      }
+    }
+    words.words[revisionAt] = this.strokeLinesVersion;
     return this.decoded(TRACK_ENGINE.strokeLines, this.finish()) as Out<"trackStrokeLines">;
   }
 
@@ -4429,11 +4486,42 @@ export class LayoutTrackEngine {
     return this.readPlan(this.finish());
   }
 
+  private readonly roomCache: { input: Float64Array; revisionAt: number; output: Int32Array }[] =
+    [];
+
   trackRoomRun(turnable: boolean): Int32Array {
     const words = this.begin(TRACK_ENGINE.roomRun);
+    const revisionAt = words.count - 1;
     this.writePlan(words);
     words.push(turnable ? 1 : 0);
-    return this.readPlan(this.finish());
+    const input = words.words;
+    const cache = this.link.status.state === "loaded" ? this.roomCache : [];
+    for (const cached of cache) {
+      if (cached.input.length !== words.count || cached.revisionAt !== revisionAt) continue;
+      let same = true;
+      for (let k = words.count - 1; k >= 0; k--) {
+        if (k !== revisionAt && !Object.is(cached.input[k], input[k])) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        if (this.planFound.length < cached.output.length)
+          this.planFound = new Int32Array(cached.output.length);
+        this.planFound.set(cached.output);
+        return this.planFound;
+      }
+    }
+    const answer = this.finish();
+    const count = answer.peek(0);
+    const found = this.readPlan(answer);
+    if (this.roomCache.length >= 4) this.roomCache.shift();
+    this.roomCache.push({
+      input: words.words.slice(0, words.count),
+      revisionAt,
+      output: found.slice(0, count),
+    });
+    return found;
   }
 
   trackPlanRoom(pieces: number, sizes: Float64Array): void {
@@ -4563,7 +4651,7 @@ export class LayoutTrackEngine {
     const job = this.jobs.get(id);
     if (!job) throw new RangeError(`track drag job ${id} isn't running`);
     const index = job.step + 1;
-    const words = this.begin(TRACK_ENGINE.dragStep);
+    const words = this.begin(TRACK_ENGINE.dragStep, this.link.restarts);
     words.push(id);
     words.push(index);
     const status = this.readDrag(this.finish());
@@ -4835,7 +4923,10 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
-    const out = this.begin(TRACK_ENGINE.dragQuery);
+    const independent = op === TRACK_DRAG_PROJECT || op === TRACK_DRAG_SHORT_CROSSING_APPROACH;
+    const out = independent
+      ? this.begin(TRACK_ENGINE.dragQuery, 0)
+      : this.begin(TRACK_ENGINE.dragQuery);
     out.push(op);
     out.push(clearance);
     out.push(studlessTops);

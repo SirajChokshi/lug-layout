@@ -495,6 +495,8 @@ export {
 export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
 export {
+  TRACK_DRAG_PROJECT,
+  TRACK_DRAG_SHORT_CROSSING_APPROACH,
   TRACK_DRAG_RAMP_BAND,
   TRACK_DRAG_RAMP_DRAG,
   TRACK_DRAG_RAMP_KIT,
