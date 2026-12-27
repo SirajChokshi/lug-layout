@@ -178,7 +178,7 @@ test("an imported model left out of a new world's catalog leaves the hotbar ther
   await worlds.getByLabel("New world").fill("Elsewhere");
   await worlds.getByRole("button", { name: "Create" }).click();
   await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   await editor.saved();
   await editor.reload();
   await startEmpty(page);
@@ -202,7 +202,9 @@ test("a pin made less than a quarter second before a reload is still there after
   await place(editor, GREEN_BASEPLATE, 0);
   await editor.escape();
   await editor.saved();
-  await page.waitForTimeout(300);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("brr.hotbar")))
+    .toContain(GREEN_BASEPLATE);
   await page.clock.install();
   await page.clock.pauseAt(Date.now() + 1000);
   const greenSlot = page.locator(".hotbar li").first();

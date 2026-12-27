@@ -115,7 +115,9 @@ function drawnBetween(page: Page, before: Buffer, after: Buffer, cssWidth: numbe
       const [was, now] = await Promise.all(
         [beforeBytes, afterBytes].map(async (bytes) => {
           const bitmap = await createImageBitmap(
-            new Blob([new Uint8Array(bytes)], { type: "image/png" }),
+            new Blob([Uint8Array.from(atob(bytes ?? ""), (c) => c.charCodeAt(0))], {
+              type: "image/png",
+            }),
           );
           const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
           const context = canvas.getContext("2d");
@@ -153,8 +155,8 @@ function drawnBetween(page: Page, before: Buffer, after: Buffer, cssWidth: numbe
       };
     },
     {
-      beforeBytes: [...before],
-      afterBytes: [...after],
+      beforeBytes: before.toString("base64"),
+      afterBytes: after.toString("base64"),
       changedChannel: CHANGED_CHANNEL,
       width: cssWidth,
     },

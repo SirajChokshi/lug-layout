@@ -1,6 +1,7 @@
 import { allocationWindows } from "@brr/config/allocation";
 import { GHOST_PART_REFUSED, type ChunkInstances, type GhostGlyphs } from "@brr/render";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { studMarks } from "../scene/stud-stream.ts";
 import { PLACEABLE_CATALOG } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -46,7 +47,7 @@ async function draggingTrackAtAUsersWall() {
   expect(
     await editor.importModelFile({ name: WALL, bytes: new TextEncoder().encode(USERS_WALL) }),
   ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const wall = editor.snapshot().modelImport?.item;
   if (!wall) throw new Error(`${WALL} didn't import`);
   await chosen(editor, wall);

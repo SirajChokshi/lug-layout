@@ -13,6 +13,7 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         save-if: ${{ env.SAVE_CACHES == 'true' }}
+    - uses: ./.github/actions/pnpm-store
     - shell: bash
       run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
     - uses: ./.github/actions/ldraw-inputs

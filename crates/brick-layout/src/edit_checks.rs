@@ -304,7 +304,7 @@ impl EditChecks {
                 return Err(EditError::UnknownPlacement(gone));
             };
             if !worlds.bodies.holds(gone) {
-                self.partner_list(worlds.solver, worlds.joints, at)?;
+                self.partner_list(worlds, at)?;
                 for &partner in &self.partners {
                     if !self.removed.contains(&partner) && worlds.bodies.holds(partner) {
                         self.candidates.push(partner);
@@ -313,6 +313,12 @@ impl EditChecks {
                 continue;
             }
             worlds.solver.reaching(gone, &mut self.candidates);
+            worlds
+                .bodies
+                .slanted_holders_into(gone, worlds.shapes, &mut self.slanted_holders);
+            for &tilted in &self.slanted_holders {
+                self.candidates.push(tilted);
+            }
             self.standing.clear();
             worlds.rests.standing_on(id_of(gone), &mut self.standing);
             for &other in &self.standing {
@@ -357,7 +363,7 @@ impl EditChecks {
             };
             let removed_set = std::mem::take(&mut self.removed);
             holders.clear();
-            let seen = self.mates(
+            let mut seen = self.mates(
                 worlds.solver,
                 worlds.joints,
                 at,
@@ -365,6 +371,13 @@ impl EditChecks {
                 &mut holders,
             )?;
             self.removed = removed_set;
+            worlds
+                .bodies
+                .slanted_holders_into(other, worlds.shapes, &mut self.slanted_holders);
+            for tilted in &self.slanted_holders {
+                seen.count += 1;
+                seen.outside |= !self.removed.contains(tilted);
+            }
             if seen.count > 0 && seen.outside {
                 continue;
             }
@@ -436,17 +449,18 @@ impl EditChecks {
         result
     }
 
-    fn partner_list(
-        &mut self,
-        solver: &mut ConnectionSolver,
-        joints: &mut dyn Joints,
-        at: Placed,
-    ) -> Result<(), EditError> {
+    fn partner_list(&mut self, worlds: &mut EditWorlds<'_>, at: Placed) -> Result<(), EditError> {
         self.partners.clear();
         let partners = &mut self.partners;
-        solver.mating(at.part, at.pose, |partner, _| partners.push(partner))?;
-        joints.partners(at.owner, at.pose, &mut self.joints);
+        worlds
+            .solver
+            .mating(at.part, at.pose, |partner, _| partners.push(partner))?;
+        worlds.joints.partners(at.owner, at.pose, &mut self.joints);
         partners.extend_from_slice(&self.joints);
+        worlds
+            .bodies
+            .slanted_holders_into(at.owner, worlds.shapes, &mut self.slanted_holders);
+        partners.extend_from_slice(&self.slanted_holders);
         Ok(())
     }
 
@@ -547,7 +561,7 @@ impl EditChecks {
                 .placed_at(owner)
                 .filter(|_| worlds.bodies.holds(owner))
                 .ok_or(EditError::UnknownPlacement(owner))?;
-            self.partner_list(worlds.solver, worlds.joints, at)?;
+            self.partner_list(worlds, at)?;
             out.extend_from_slice(&self.partners);
         }
         Ok(())

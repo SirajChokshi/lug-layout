@@ -1,6 +1,7 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { startAimedEditor, type AimedBackend } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -51,9 +52,7 @@ function dragTrack(editor: Editor, backend: AimedBackend, fromX: number, toX: nu
 }
 
 async function piersPlaced(editor: Editor): Promise<void> {
-  await vi.waitFor(() => expect(editor.snapshot().track?.placingPiers).toBe(false), {
-    timeout: TIMEOUT_MS,
-  });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().track?.placingPiers).toBe(false));
 }
 
 it(
@@ -95,7 +94,9 @@ it(
         name,
         bytes: new TextEncoder().encode(myPier(plates)),
       });
-      await vi.waitFor(() => expect(editor.snapshot().modelImport?.item ?? "").not.toBe(""));
+      await expectWhenNotified(editor, () =>
+        expect(editor.snapshot().modelImport?.item ?? "").not.toBe(""),
+      );
       const item = editor.snapshot().modelImport?.item ?? "";
       await chosen(editor, item);
       for (let r = 0; r < site.rot; r++) editor.rotate(0, 1);
