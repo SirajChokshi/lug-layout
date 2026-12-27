@@ -5,19 +5,27 @@ import {
   DataTexture,
   LinearFilter,
   LinearMipmapLinearFilter,
+  NearestFilter,
   NoColorSpace,
   RGBAFormat,
+  RGFormat,
   SRGBColorSpace,
   UnsignedByteType,
   Vector2,
 } from "three/webgpu";
 import {
+  cameraFar,
+  cameraNear,
+  clamp,
+  dFdx,
+  dFdy,
   dot,
   float,
   fwidth,
   max,
   min,
   mix,
+  positionView,
   saturate,
   smoothstep,
   step as stepAt,
@@ -34,7 +42,12 @@ const PAGE_TEXELS = 4096;
 const FIRST_PAGE_ROWS = 256;
 export const GUTTER_TEXELS = 4;
 const CHANNELS = 4;
+const DROP_CHANNELS = 2;
+const BYTE_BITS = 8;
 const BYTE_MAX = 255;
+const BYTE_VALUES = 256;
+const MAX_DROP_LDU = 0xffff;
+const RELIEF_CLEARANCE_LDU = 0.25;
 const OPAQUE_ALPHA = 255;
 const ROOM_TEXELS = PAGE_TEXELS - 2 * GUTTER_TEXELS;
 
@@ -48,6 +61,7 @@ export interface AtlasSlot {
   readonly minZ: number;
   readonly maxX: number;
   readonly maxZ: number;
+  readonly topLdu: number;
 }
 
 export type LdrawColorOf = (code: number) => LdrawColor;
@@ -58,6 +72,17 @@ const GLYPH_EDGE_LEAST_TEXELS = 1;
 const LEAST_TEXELS_PER_PX = 1e-3;
 const LIGHT_FILL_FROM = 0.25;
 const LIGHT_FILL_FULL = 0.45;
+
+export function glyphSample(
+  page: AtlasPage,
+  texel: Node<"vec2">,
+  rect: Node<"vec4">,
+): Node<"vec4"> {
+  const at = texel.mul(page.size);
+  const inset = min(max(fwidth(at), vec2(1, 1)).div(2), rect.zw.div(2));
+  const held = clamp(at, rect.xy.add(inset), rect.xy.add(rect.zw).sub(inset)).div(page.size);
+  return texture(page.texture, held).grad(dFdx(texel), dFdy(texel));
+}
 
 export function rimmedGlyphColor(
   page: AtlasPage,
@@ -96,6 +121,19 @@ export function rimmedGlyphColor(
   return mix(fill, vec3(rim.r, rim.g, rim.b), edge.mul(rimmed));
 }
 
+export function reliefDepth(
+  page: AtlasPage,
+  texel: Node<"vec2">,
+  upright: Node<"float">,
+): Node<"float"> {
+  const bytes = texture(page.drops, texel);
+  const drop = bytes.r.mul(BYTE_VALUES).add(bytes.g).mul(BYTE_MAX);
+  const viewZ = positionView.z.sub(drop.mul(upright).add(RELIEF_CLEARANCE_LDU));
+  const reversed = uniform(0).onRenderUpdate(({ camera }) => (camera?.reversedDepth ? 1 : 0));
+  const range = cameraFar.sub(cameraNear);
+  return mix(viewZ.add(cameraNear).div(range).negate(), viewZ.add(cameraFar).div(range), reversed);
+}
+
 function pageTexture(rows: number): DataTexture {
   const result = new DataTexture(
     new Uint8Array(PAGE_TEXELS * rows * CHANNELS),
@@ -114,8 +152,61 @@ function pageTexture(rows: number): DataTexture {
   return result;
 }
 
+function dropTexture(rows: number): DataTexture {
+  const result = new DataTexture(
+    new Uint8Array(PAGE_TEXELS * rows * DROP_CHANNELS),
+    PAGE_TEXELS,
+    rows,
+    RGFormat,
+    UnsignedByteType,
+  );
+  result.colorSpace = NoColorSpace;
+  result.flipY = false;
+  result.unpackAlignment = 1;
+  result.generateMipmaps = false;
+  result.minFilter = NearestFilter;
+  result.magFilter = NearestFilter;
+  result.needsUpdate = true;
+  return result;
+}
+
+function bytesOf(page: DataTexture): Uint8Array {
+  return (page.image as { data: Uint8Array }).data;
+}
+
+function growTexture(page: DataTexture, rows: number, channels: number): void {
+  const data = new Uint8Array(PAGE_TEXELS * rows * channels);
+  data.set(bytesOf(page));
+  page.dispose();
+  page.image = { data, width: PAGE_TEXELS, height: rows };
+  page.needsUpdate = true;
+}
+
+function spreadDrops(
+  drops: Uint16Array,
+  known: Uint8Array,
+  start: number,
+  step: number,
+  count: number,
+): void {
+  let before = -1;
+  for (let k = 0; k <= count; k++) {
+    if (k < count && known[start + k * step] !== 1) continue;
+    for (let gap = before + 1; gap < k; gap++) {
+      const toBefore = before < 0 ? Number.POSITIVE_INFINITY : gap - before;
+      const toNext = k === count ? Number.POSITIVE_INFINITY : k - gap;
+      if (Math.min(toBefore, toNext) > GUTTER_TEXELS) continue;
+      const nearest = toBefore <= toNext ? before : k;
+      drops[start + gap * step] = drops[start + nearest * step] ?? 0;
+      known[start + gap * step] = 1;
+    }
+    before = k;
+  }
+}
+
 export class AtlasPage {
   readonly texture = pageTexture(FIRST_PAGE_ROWS);
+  readonly drops = dropTexture(FIRST_PAGE_ROWS);
   readonly size = uniform(new Vector2(PAGE_TEXELS, FIRST_PAGE_ROWS));
   private rows = FIRST_PAGE_ROWS;
   private cursorX = 0;
@@ -123,8 +214,11 @@ export class AtlasPage {
   private shelfRows = 0;
 
   get data(): Uint8Array {
-    const { data } = this.texture.image as { data: Uint8Array };
-    return data;
+    return bytesOf(this.texture);
+  }
+
+  get dropData(): Uint8Array {
+    return bytesOf(this.drops);
   }
 
   reserve(width: number, depth: number): readonly [number, number] | null {
@@ -147,17 +241,20 @@ export class AtlasPage {
     if (rows <= this.rows) return;
     let grown = this.rows;
     while (grown < rows) grown *= 2;
-    const data = new Uint8Array(PAGE_TEXELS * grown * CHANNELS);
-    data.set(this.data);
-    this.texture.dispose();
-    this.texture.image = { data, width: PAGE_TEXELS, height: grown };
-    this.texture.needsUpdate = true;
+    growTexture(this.texture, grown, CHANNELS);
+    growTexture(this.drops, grown, DROP_CHANNELS);
     this.rows = grown;
     this.size.value.set(PAGE_TEXELS, grown);
   }
 
   changed(): void {
     this.texture.needsUpdate = true;
+    this.drops.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.texture.dispose();
+    this.drops.dispose();
   }
 }
 
@@ -175,6 +272,8 @@ export class GlyphAtlas {
     const [page, texelX, texelY] = this.reserve(width, depth);
     this.resolvePalette(sprite, colorOf, inherited);
     this.write(sprite, step, page, texelX, texelY, width, depth);
+    this.writeDrops(sprite, step, page, texelX, texelY, width, depth);
+    page.changed();
     const pixelLdu = STUD_LDU / glyph.pixelsPerStud;
     const minX = glyph.originX * pixelLdu + sprite.shiftX;
     const minZ = glyph.originZ * pixelLdu + sprite.shiftZ;
@@ -188,11 +287,12 @@ export class GlyphAtlas {
       minZ,
       maxX: minX + width * step * pixelLdu,
       maxZ: minZ + depth * step * pixelLdu,
+      topLdu: glyph.topLdu + sprite.shiftY,
     };
   }
 
   dispose(): void {
-    for (const page of this.pages) page.texture.dispose();
+    for (const page of this.pages) page.dispose();
   }
 
   private reserve(width: number, depth: number): readonly [AtlasPage, number, number] {
@@ -251,12 +351,15 @@ export class GlyphAtlas {
             const pixel = z * glyph.width + x;
             const covered = glyph.coverage[pixel] ?? 0;
             if (covered === 0) continue;
+            const share = glyph.blendShare[pixel] ?? 0;
             const p = (glyph.colorIndex[pixel] ?? 0) * CHANNELS;
-            const weight = covered * (palette[p + 3] ?? 0);
-            r += (palette[p] ?? 0) * weight;
-            g += (palette[p + 1] ?? 0) * weight;
-            b += (palette[p + 2] ?? 0) * weight;
-            a += weight;
+            const q = (glyph.blendIndex[pixel] ?? 0) * CHANNELS;
+            const own = (covered - share) * (palette[p + 3] ?? 0);
+            const blended = share * (palette[q + 3] ?? 0);
+            r += (palette[p] ?? 0) * own + (palette[q] ?? 0) * blended;
+            g += (palette[p + 1] ?? 0) * own + (palette[q + 1] ?? 0) * blended;
+            b += (palette[p + 2] ?? 0) * own + (palette[q + 2] ?? 0) * blended;
+            a += own + blended;
           }
         }
         const o = ((texelY + row) * PAGE_TEXELS + texelX + column) * CHANNELS;
@@ -266,6 +369,40 @@ export class GlyphAtlas {
         data[o + 3] = Math.round((a / samples) * BYTE_MAX);
       }
     }
-    page.changed();
+  }
+
+  private writeDrops(
+    { glyph }: PlanSprite,
+    step: number,
+    page: AtlasPage,
+    texelX: number,
+    texelY: number,
+    width: number,
+    depth: number,
+  ): void {
+    const wide = width + 2 * GUTTER_TEXELS;
+    const deep = depth + 2 * GUTTER_TEXELS;
+    const drops = new Uint16Array(wide * deep).fill(MAX_DROP_LDU);
+    const known = new Uint8Array(wide * deep);
+    for (let pixel = 0; pixel < glyph.coverage.length; pixel++) {
+      if ((glyph.coverage[pixel] ?? 0) === 0) continue;
+      const column = Math.floor((pixel % glyph.width) / step);
+      const row = Math.floor(Math.floor(pixel / glyph.width) / step);
+      const at = (row + GUTTER_TEXELS) * wide + column + GUTTER_TEXELS;
+      drops[at] = Math.min(drops[at] ?? 0, glyph.drops[pixel] ?? 0);
+      known[at] = 1;
+    }
+    for (let row = 0; row < deep; row++) spreadDrops(drops, known, row * wide, 1, wide);
+    for (let column = 0; column < wide; column++) spreadDrops(drops, known, column, wide, deep);
+    const data = page.dropData;
+    for (let row = 0; row < deep; row++) {
+      let o =
+        ((texelY - GUTTER_TEXELS + row) * PAGE_TEXELS + texelX - GUTTER_TEXELS) * DROP_CHANNELS;
+      for (let column = 0; column < wide; column++) {
+        const drop = drops[row * wide + column] ?? 0;
+        data[o++] = drop >>> BYTE_BITS;
+        data[o++] = drop & BYTE_MAX;
+      }
+    }
   }
 }

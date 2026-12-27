@@ -8,18 +8,17 @@ use crate::file_reasons::OFF_GRID;
 use brick_ldraw::colors::ColourTable;
 
 use crate::compile::{
-    compile_part, studs_only, studs_only_mesh, CompileError, CompileOptions, CompiledPart,
-    RollingMode,
+    compile_part, compile_stud_meshes, studs_only, studs_only_mesh, CompileError, CompileOptions,
+    CompiledPart,
 };
 
-use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::record::{BakeRecord, RecordError};
 use crate::vehicle::{
     detect_vehicles, KnownParts, PartFace, PartSurface, RailHeadBand, RunningGear, Vehicle,
     VehicleError,
 };
 use brick_connect::ShapeError;
-use brick_extract::technic::TechnicPrimitives;
+use brick_glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use brick_ldraw::flatten::StudReference;
 use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
@@ -352,12 +351,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     ) -> Result<Self, BakeError> {
         let options = CompileOptions {
             lod: Lod::Standard,
-            rolling_mode: RollingMode::Skip,
             stud_primitives,
             unofficial_allowlist,
-            technic: TechnicPrimitives::default(),
+            ..CompileOptions::default()
         };
-        let stud_meshes = StudMeshes::compile(
+        let stud_meshes = compile_stud_meshes(
             library,
             &options.stud_primitives,
             &options.unofficial_allowlist,

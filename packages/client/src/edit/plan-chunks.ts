@@ -163,6 +163,7 @@ export class PlanChunks {
       glyph: recoloredGlyph(decoded.value, placeable.fileColorCodes),
       inheritedColor: inheritedColorOf(placeable),
       shiftX: placeable.frameShift[0],
+      shiftY: placeable.frameShift[1],
       shiftZ: placeable.frameShift[2],
     });
     this.sprites.set(placeable.id, ref);

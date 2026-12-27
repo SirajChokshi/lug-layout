@@ -34,7 +34,7 @@ import {
   PLAN_SHEET_SERVICE,
 } from "../tokens.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
-import type { IPlanSheetSource } from "./plan-sheet-service.ts";
+import { interleavedRows, type IPlanSheetSource } from "./plan-sheet-service.ts";
 import type { SheetNote } from "./plan-sheet.ts";
 
 function countedNothing(planId: string): Partial<BillOfMaterials> {
@@ -579,4 +579,26 @@ it("says in a printed key how many part and colour pairs of a model were never p
     "my-kiosk.ldr · error: 1 part and colour pair never produced",
     "my-goods-shed.ldr · warning: 3 part and colour pairs can't be checked",
   ]);
+});
+
+it("models are interleaved when they reach into each other's box, seen from above and from the side, not a house on a baseplate or neighbours side by side", () => {
+  const boxes = [
+    { minX: 0, minY: 0, minZ: 0, maxX: 960, maxY: 240, maxZ: 960 },
+    { minX: 400, minY: 8, minZ: 400, maxX: 480, maxY: 48, maxZ: 440 },
+    { minX: 960, minY: 0, minZ: 0, maxX: 1600, maxY: 4, maxZ: 640 },
+    { minX: 1000, minY: 4, minZ: 40, maxX: 1200, maxY: 300, maxZ: 200 },
+  ];
+  const side =
+    (name: keyof (typeof boxes)[number]) =>
+    (row: number): number =>
+      boxes[row]?.[name] ?? 0;
+  const rows = {
+    minX: side("minX"),
+    minY: side("minY"),
+    minZ: side("minZ"),
+    maxX: side("maxX"),
+    maxY: side("maxY"),
+    maxZ: side("maxZ"),
+  };
+  expect([...interleavedRows(rows, [3, 2, 1, 0])].toSorted((a, b) => a - b)).toEqual([0, 1]);
 });

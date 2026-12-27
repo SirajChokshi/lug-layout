@@ -39,7 +39,7 @@ import {
   type SheetSelection,
 } from "./sheet-document.ts";
 import { DrawBounds } from "./draw-bounds.ts";
-import { FINE_MM, PAINTS, SMALL_MM } from "./sheet-paints.ts";
+import { FINE_MM, modelColourPaint, PAINTS, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, areaViews } from "./sheet-areas.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -3465,10 +3465,52 @@ describe("table setup sheets", () => {
   });
 });
 
+function inked(placements: ReadonlyArray<SheetPlacement>) {
+  return composer
+    .compose(sheetWith(placements), { kind: "whole" }, WHOLE_PLAN_SELECTION)
+    .pages.flatMap((page) => walk(page.items))
+    .flatMap(({ item }) =>
+      item.kind === "path" && item.role === "colour" ? [item.paint.fill] : [],
+    );
+}
+
+describe("models on printed sheets", () => {
+  it("draws a car standing on a module's grass over the grass and under the module's own awning, whichever is listed first", () => {
+    const [grass, carPaint, awning] = [0x237841, 0xf2cd37, 0xc91a09];
+    const patch = (srgb: number, top: number, corner: number, side: number) => ({
+      srgb,
+      alpha: 255,
+      top,
+      rings: square(corner, corner, side),
+    });
+    const module: SheetPlacement = {
+      ...COTTAGE,
+      name: "my-module.ldr",
+      top: 240,
+      colours: [patch(grass, 8, 1000, 640), patch(awning, 120, 1200, 80)],
+      rings: square(1000, 1000, 640),
+    };
+    const car: SheetPlacement = {
+      ...COTTAGE,
+      name: "my-car.ldr",
+      top: 48,
+      colours: [patch(carPaint, 48, 1240, 80)],
+      rings: square(1240, 1240, 80),
+    };
+    const colours = [grass, carPaint, awning].map(
+      (srgb) => modelColourPaint({ srgb, alpha: 255 }).fill,
+    );
+    expect({ moduleFirst: inked([module, car]), carFirst: inked([car, module]) }).toEqual({
+      moduleFirst: colours,
+      carFirst: colours,
+    });
+  });
+});
+
 describe("stud grid on printed sheets", () => {
   const yard: SheetPlacement = {
     ...MY_MODULE,
-    colours: [{ srgb: 0x237841, alpha: 255, rings: MY_MODULE.rings }],
+    colours: [{ srgb: 0x237841, alpha: 255, top: MY_MODULE.top, rings: MY_MODULE.rings }],
   };
   const offTable: SheetPlacement = {
     ...MY_COTTAGE,

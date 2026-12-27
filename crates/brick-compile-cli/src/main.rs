@@ -11,7 +11,6 @@ use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
 use brick_compile::glb::{self, UintArray};
-use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::{keep_authored_joints, KeptJoints};
 use brick_compile::unseatable::{sites_of, unseatable, ConnectorSite, Unseatable, UnseatableSite};
@@ -33,8 +32,9 @@ use brick_extract::{
     PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
+use brick_glyph::Glyph;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
-use brick_ldraw::colors::{parse_ldconfig, ColourTable};
+use brick_ldraw::colors::{parse_ldconfig, translucent_codes, ColourTable};
 use brick_ldraw::ldraw::{normalize_reference, parse as parse_ldraw, Header};
 use brick_ldraw::model::{
     bake_model_with, mpd_sections, official_reference, submodel_index, AuthoredColumns,
@@ -951,12 +951,18 @@ fn run(args: &Args) -> Result<(), String> {
         "{}: cavityProbe must be a part path",
         args.inferred.display()
     ))?;
+    let ldconfig = library
+        .source(LDCONFIG)
+        .ok_or("LDConfig.ldr is missing from the LDraw library")?
+        .to_string();
+    let see_through = translucent_codes(&parse_ldconfig(&ldconfig));
     let primitive_options = CompileOptions {
         lod: args.lod,
         stud_primitives: Vec::new(),
         unofficial_allowlist: unofficial_allowlist.clone(),
         technic: TechnicPrimitives::default(),
         rolling_mode: RollingMode::Skip,
+        see_through: see_through.clone(),
     };
     let compiler = json!({
         "unofficialAllowlist": unofficial_allowlist,
@@ -969,12 +975,9 @@ fn run(args: &Args) -> Result<(), String> {
         unofficial_allowlist: unofficial_allowlist.clone(),
         technic,
         rolling_mode: RollingMode::ReadBy(required_stud_roundness(&library, &stud_primitives)?),
+        see_through,
     };
     fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
-    let ldconfig = library
-        .source(LDCONFIG)
-        .ok_or("LDConfig.ldr is missing from the LDraw library")?
-        .to_string();
     let geometry: Value = serde_json::from_slice(
         &fs::read(&args.geometry).map_err(|e| format!("{}: {e}", args.geometry.display()))?,
     )

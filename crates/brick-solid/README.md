@@ -7,7 +7,7 @@ What a part's geometry does in space, built on `brick-math`, `brick-geom`, `bric
 - **Top surface.** `top_surface::TopSurface` is a part's top as a grid of `TopCell`s: open, flat, a pocket, or undecided.
 - **Footing.** `table::table_footing` reads how a part stands on the table (`TableFooting`), or says why it can't be read exactly (`InexactFooting`). `table_depth` derives the table's one depth from the parts that stand only on it, and names them when they disagree (`TableDepthError`).
 - **Lattice and seating.** `lattice::model_lattice` finds the stud-lattice phase of a model's parts (`LatticeInstance`, `LatticeReceptor`, `ModelLattice`). `stud_fit` gives a stud's shape and the receptors it fits, and `seat::seat` seats a model's studs in its receptors and reports the ones it refuses.
-- **Surfaces and voxels.** `surface::surface_match` compares two sets of faces within a reach. `voxel::voxelize` fills a model's lattice cells by colour into a `VoxelGrid`, and `greedy_mesh` meshes it.
+- **Surfaces and voxels.** `surface::surface_match` compares two sets of faces within a reach. `voxel::voxelize` fills a model's lattice cells into a `VoxelGrid`, each in the colour seen most on its open sides (`cell_sides`), and `greedy_mesh` meshes it.
 
 ```rust
 use brick_ldraw::flatten::Triangle;

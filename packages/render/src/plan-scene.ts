@@ -4,6 +4,7 @@ export interface PlanSprite {
   readonly glyph: PlanGlyph;
   readonly inheritedColor: number;
   readonly shiftX: number;
+  readonly shiftY: number;
   readonly shiftZ: number;
 }
 

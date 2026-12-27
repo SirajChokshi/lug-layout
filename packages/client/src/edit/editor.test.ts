@@ -22454,11 +22454,17 @@ function placeableField(placeable: Placeable & FileColored, field: string): unkn
     if (placeable.glyph === null) return null;
     const drawn = decodePlanGlyph(placeable.glyph);
     if (!drawn.ok) return placeable.glyph;
-    const { colors, colorIndex, ...shape } = drawn.value;
+    const { colors, colorIndex, blendIndex, blendShare, ...shape } = drawn.value;
     const tint = inheritedColorOf(placeable);
-    const pixelColors = Array.from(colorIndex, (index) => {
+    const codeOf = (index: number) => {
       const code = colors[index];
       return code === INHERIT_COLOR ? tint : code;
+    };
+    const pixelColors = Array.from(colorIndex, (index, pixel) => {
+      const color = codeOf(index);
+      const blend = codeOf(blendIndex[pixel] ?? 0);
+      const share = blend === color ? 0 : (blendShare[pixel] ?? 0);
+      return share === 0 ? [color] : [color, blend, share];
     });
     return comparable({ ...shape, pixelColors });
   }
@@ -68602,7 +68608,7 @@ async function planAndSceneColours(name: string, bytes: Uint8Array) {
       drawn.add(code === INHERIT_COLOR ? sprite.inheritedColor : code);
     }
   }
-  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL);
+  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL, "one");
   const srgbOf = (code: number) =>
     Number.parseInt(colors.bundleColor(code)?.rgb.slice(1) ?? "", HEX);
   return {
