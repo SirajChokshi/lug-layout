@@ -41158,7 +41158,7 @@ it.each([
   120_000,
 );
 
-async function filled(editor: IEditor, frame: () => Promise<void>): Promise<void> {
+async function tablesFilled(editor: IEditor, frame: () => Promise<void>): Promise<void> {
   await vi.waitFor(
     async () => {
       await frame();
@@ -41194,7 +41194,7 @@ it("lays a baseplate refused at one table corner at the other corner, fills arou
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await filled(editor, frame);
+  await tablesFilled(editor, frame);
   const plates = platesOnTable(editor);
   const cover = tableCover(editor, catalog, [table]);
   const lastFill = editor.snapshot().lastFill;
@@ -41214,7 +41214,7 @@ it("counts the stud a refused spot blocks among the studs left bare when no plat
   await chosen(editor, "ldraw:3811@4");
 
   editor.fillTables(0);
-  await filled(editor, frame);
+  await tablesFilled(editor, frame);
   const lastFill = editor.snapshot().lastFill;
   const laid = platesOnTable(editor);
 
@@ -41259,7 +41259,7 @@ it.each([
     await chosen(editor, BASEPLATE);
 
     editor.fillTables(0);
-    await filled(editor, frame);
+    await tablesFilled(editor, frame);
 
     expect(platesOnTable(editor).toSorted((a, b) => a.x - b.x)).toEqual(
       laid.map((x) => ({ ref: BASEPLATE, x, z: 320 })),
