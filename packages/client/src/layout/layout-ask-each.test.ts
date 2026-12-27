@@ -18,10 +18,15 @@ const TURNED_AWAY: KernelZetaPose = { position: [16n, 0n, 0n, 0n, 3n, 0n, 0n, 0n
 const SHORT_LIST = 40;
 const LONG_LIST = 600;
 const BLOCKS = 24;
+const LAST_BLOCK = (BLOCKS - 1) * 40 + 10;
+const STUD_CELL = Float64Array.of(0, 0, 20, 0, 20, 20, 0, 20);
 
-async function deferredLink() {
+async function deferredLink(failures: Array<(reason: string) => void> = []) {
   const posted = { count: 0 };
-  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts(posted));
+  const worker = loopbackLayout(layoutKernelOf, () => {
+    const [near, far] = messageChannelPorts(posted);
+    return [{ ...near, onFailure: (listener) => failures.push(listener) }, far];
+  });
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -33,7 +38,7 @@ async function deferredLink() {
     }),
   );
   await container.get(LAYOUT_MODULE).install();
-  return { posted, link: container.get(LAYOUT_LINK), laid: container.get(LAID_TRACK) };
+  return { posted, worker, link: container.get(LAYOUT_LINK), laid: container.get(LAID_TRACK) };
 }
 
 async function answered<T>(link: LayoutLink, ask: () => T): Promise<T> {
@@ -58,6 +63,67 @@ function blocksAskedOf(link: LayoutLink) {
   return (x: number) => blocks.blocker(probe, box, 0, x, 0, NO_OBSTACLE, NO_OBSTACLE);
 }
 
+it("sends the shapes a track change adds and the question after them in one message", async () => {
+  const { link, posted } = await deferredLink();
+  const askFirst = blocksAskedOf(link);
+  await answered(link, () => askFirst(0));
+  const before = posted.count;
+  const askAt = blocksAskedOf(link);
+  expect(() => askAt(LAST_BLOCK)).toThrow("hasn't answered yet");
+  const messages = posted.count - before;
+
+  const alone = blocksAskedOf(await layoutLinkForTests())(LAST_BLOCK);
+  expect({ messages, found: await answered(link, () => askAt(LAST_BLOCK)) }).toEqual({
+    messages: 1,
+    found: alone,
+  });
+});
+
+it("still knows the shapes a track change added when the worker is lost before they were sent", async () => {
+  const failures: Array<(reason: string) => void> = [];
+  const { link } = await deferredLink(failures);
+  const askFirst = blocksAskedOf(link);
+  await answered(link, () => askFirst(0));
+  const askAt = blocksAskedOf(link);
+  failures[0]?.("the layout worker stopped answering");
+  const found = await answered(link, () => askAt(LAST_BLOCK));
+
+  const alone = blocksAskedOf(await layoutLinkForTests())(LAST_BLOCK);
+  expect({ found, workers: failures.length, state: link.status.state }).toEqual({
+    found: alone,
+    workers: 2,
+    state: "loaded",
+  });
+});
+
+it("sends a track change made inside a held list before the check that needs it", async () => {
+  const { link } = await deferredLink();
+  const askFirst = blocksAskedOf(link);
+  await answered(link, () => askFirst(0));
+  const engine = link.trackEngine();
+  const restsOn = (tops: number) =>
+    link.engineAnswer(`rest ${tops}`, (ticket) => ({
+      op: "studdedRest",
+      ticket,
+      tops,
+      outline: STUD_CELL,
+      cells: Uint32Array.of(0, 0),
+    }));
+  const studded = engine.clearanceNew();
+  let bare = -1;
+  link.askEach(1, () => {
+    bare = engine.clearanceNew();
+    engine.trackClearanceAppend(bare, STUD_CELL);
+    expect(() => restsOn(bare)).toThrow("hasn't answered yet");
+  });
+
+  expect({
+    studded: await answered(link, () => restsOn(studded)),
+    bare: await answered(link, () => restsOn(bare)),
+    restarts: link.restarts,
+  }).toMatchObject({ studded: { rests: true }, bare: { rests: false }, restarts: 1 });
+});
+
 it("asks hundreds of different track checks, each more than once and in another order, in one message and gives each its own answer", async () => {
   const { link, posted } = await deferredLink();
   const places = Array.from({ length: BLOCKS * 13 }, (_, index) => index * 3 + 0.5);
@@ -73,6 +139,24 @@ it("asks hundreds of different track checks, each more than once and in another 
   const alone = asked.map(blocksAskedOf(await layoutLinkForTests()));
   expect(new Set(alone).size).toBe(BLOCKS + 1);
   expect({ batched, messages }).toEqual({ batched: alone, messages: 1 });
+});
+
+it("keeps only a few of the message buffers the worker sends back, however many questions were out at once", async () => {
+  const { link, laid, posted, worker } = await deferredLink();
+  worker.session()?.transferBuffers();
+  const ask = (miss: number) => () => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, miss);
+  await answered(link, ask(0));
+  const before = posted.count;
+  for (let miss = 1; miss <= LONG_LIST; miss++) {
+    expect(ask(miss)).toThrow("hasn't answered yet");
+  }
+  const messages = posted.count - before;
+  await link.idle();
+
+  expect({ messages, kept: link["spareBatches"].length }).toEqual({
+    messages: LONG_LIST,
+    kept: 16,
+  });
 });
 
 it("asks a list of questions in one message, says the list waits until every answer has arrived, and sends a list longer than it keeps open in parts", async () => {

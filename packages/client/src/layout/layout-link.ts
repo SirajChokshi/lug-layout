@@ -247,6 +247,7 @@ const STARTING_WORKER_MS = 60_000;
 const RESTARTS = 4;
 const RESTARTS_WITHIN_MS = 120_000;
 const BATCH_WORDS = 256;
+const SPARE_BATCHES_KEPT = 16;
 const NO_HOVER = new Float64Array(0);
 const NO_TRANSFERS: Transferable[] = [];
 const EVERY_TURN = 4;
@@ -1127,7 +1128,10 @@ export class LayoutLink {
         return;
       }
       case "recycle":
-        if (reply.words.buffer instanceof ArrayBuffer) {
+        if (
+          reply.words.buffer instanceof ArrayBuffer &&
+          this.spareBatches.length < SPARE_BATCHES_KEPT
+        ) {
           this.spareBatches.push(reply.words as Float64Array<ArrayBuffer>);
         }
         return;
@@ -3092,7 +3096,6 @@ export class LayoutTrackEngine {
 
   private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
   }
 
   private scene = 0;
