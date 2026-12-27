@@ -609,6 +609,7 @@ const ADD_TABLE_HINT =
   "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).";
 const ADD_TABLE_FLOOR_FULL =
   "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
+const PLACE_NEEDS_PLAN = "This world has no plan yet. Choose New plan here, then Place again.";
 
 function TablesEditor({
   editor,
@@ -768,6 +769,7 @@ function TableTypeRow({
   type,
   placed,
   armed,
+  addNext,
   report,
 }: {
   readonly editor: IEditor;
@@ -775,6 +777,7 @@ function TableTypeRow({
   readonly type: TableType;
   readonly placed: number | null;
   readonly armed: boolean;
+  readonly addNext: (typeId: number) => void;
   readonly report: ReportIssues;
 }) {
   const [editing, setEditing] = useState(false);
@@ -849,7 +852,10 @@ function TableTypeRow({
           type="button"
           data-action="place-table-type"
           aria-pressed={armed}
-          onClick={() => editor.armTableType(armed ? null : type.id)}
+          onClick={(event) => {
+            if (event.detail === 0 && !armed) addNext(type.id);
+            else editor.armTableType(armed ? null : type.id);
+          }}
         >
           {armed ? "Placing" : "Place"}
           {armed && <span className="key-hint"> (Esc)</span>}
@@ -976,12 +982,27 @@ function TableLibrary({
   readonly armedType: number | null;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
+  const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
   const report: ReportIssues = (issues) =>
     setProblem(issues.length === 0 ? null : issuesText(issues));
   const region = plans.plans().find((plan) => plan.id === planId);
+  const addNext = (typeId: number): void => {
+    setProblem(region ? null : PLACE_NEEDS_PLAN);
+    const added = region ? plans.addNextTable(region.id, typeId) : null;
+    setFullFootprint(region && added === null ? region.footprint : null);
+  };
+  const full = region !== undefined && region.footprint === fullFootprint;
+  const told = problem ?? (full ? ADD_TABLE_FLOOR_FULL : null);
   const counts = region ? placedTableCounts(region) : null;
   return (
-    <section className="plan-section" aria-label="Table library" onChange={() => setProblem(null)}>
+    <section
+      className="plan-section"
+      aria-label="Table library"
+      onChange={() => {
+        setProblem(null);
+        setFullFootprint(null);
+      }}
+    >
       <h3>Table library</h3>
       {plans.tableTypes().map((type) => (
         <TableTypeRow
@@ -991,6 +1012,7 @@ function TableLibrary({
           type={type}
           placed={counts ? (counts.get(type.id) ?? 0) : null}
           armed={armedType === type.id}
+          addNext={addNext}
           report={report}
         />
       ))}
@@ -1002,9 +1024,9 @@ function TableLibrary({
           return added.ok;
         }}
       />
-      {problem && (
+      {told && (
         <p className="plan-errors" role="alert">
-          {problem}
+          {told}
         </p>
       )}
     </section>

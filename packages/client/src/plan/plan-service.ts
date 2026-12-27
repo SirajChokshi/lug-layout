@@ -298,7 +298,7 @@ export interface IPlanService {
   updateTableType(typeId: number, patch: Partial<TableTypeInput>): ReadonlyArray<Issue>;
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
-  addNextTable(planId: string): string | null;
+  addNextTable(planId: string, typeId?: number): string | null;
   updateTable(planId: string, tableId: string, patch: TablePatch): void;
   setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
@@ -1660,17 +1660,20 @@ export class PlanService implements IPlanService {
     return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? tableIdOf(planId, number);
   }
 
-  addNextTable(planId: string): string | null {
+  addNextTable(planId: string, typeId?: number): string | null {
     const plan = this.regionOf(planId);
     if (!plan) return null;
     const last = plan.footprint.tables.at(-1);
-    const type = last
+    const usual = last
       ? this.types.find((t) => t.id === last.typeId)
       : (this.types.find((t) => t.owned > 0) ?? this.types[0]);
-    const rect = nextTableRect(plan, type && { width: type.widthMm, depth: type.depthMm });
+    const type = typeId === undefined ? usual : this.types.find((t) => t.id === typeId);
+    const sizeMm = type && { width: type.widthMm, depth: type.depthMm };
+    const rect = nextTableRect(plan, sizeMm, type === usual);
     if (!rect) return null;
+    const number = lowestFreeTableNumber(plan.footprint.tables);
     this.editRegion(planId, (region) => withDrawnTable(region, rect, type, this.grow).region, true);
-    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? null;
+    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? tableIdOf(planId, number);
   }
 
   private regionOf(planId: string): PlanRegion | undefined {
