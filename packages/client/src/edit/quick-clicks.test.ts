@@ -645,6 +645,86 @@ it(
 );
 
 it(
+  "gives back the brick I picked just before I dragged another part in",
+  async () => {
+    const builder = await builderWith(PLAIN);
+    builder.act(pick(0));
+    await builder.settled();
+    builder.hold();
+    const quick: ReadonlyArray<Step> = [
+      clickAt(0, 640),
+      pick(1),
+      { kind: "drag in", part: 2, x: 0, z: 1280 },
+      clickAt(640, 640),
+    ];
+    for (const step of quick) builder.act(step);
+    await builder.give();
+
+    expect(builder.layout()).toEqual([
+      "part 0 at 0,640 up 0 turned 0",
+      "part 1 at 640,640 up 0 turned 0",
+      "part 2 at 0,1280 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+describe.each([
+  ["before", true],
+  ["after", false],
+] as const)(
+  "a part of my kit dragged in, loaded %s the click before it is placed",
+  (_when, first) => {
+    it.each([
+      ["a brick", [], ["part 0 at 0,1280 up 0 turned 0"]],
+      ["a brick and Escape", [ESCAPE], []],
+    ] satisfies ReadonlyArray<readonly [string, ReadonlyArray<Step>, ReadonlyArray<string>]>)(
+      "lands where I dropped it after %s, and then gives back what I held",
+      async (_after, more, next) => {
+        const builder = await builderWith(KIT_AXLES);
+        builder.act(pick(0));
+        await builder.settled();
+        builder.hold();
+        for (const step of [clickAt(0, 640), ...more]) builder.act(step);
+        const piece = builder.dragInWhileItLoads(320, 640);
+        if (first) await piece.arrives();
+        else await builder.give();
+        if (!first) await piece.arrives();
+        builder.act(clickAt(0, 1280));
+        await builder.give();
+
+        expect(builder.layout()).toEqual([
+          ...next,
+          "part 0 at 0,640 up 0 turned 0",
+          "part 1 at 320,640 up 0 turned 0",
+          "placed at 0,0 up 0 turned 0",
+        ]);
+      },
+      TEST_TIMEOUT_MS,
+    );
+  },
+);
+
+it(
+  "keeps the brick I picked while a part I dragged in was loading, and places neither at the drop",
+  async () => {
+    const builder = await builderWith(KIT_AXLES);
+    const piece = builder.dragInWhileItLoads(320, 640);
+    builder.act(pick(0));
+    await builder.settled();
+    await piece.arrives();
+    builder.act(clickAt(0, 1280));
+    await builder.settled();
+
+    expect(builder.layout()).toEqual([
+      "part 0 at 0,1280 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
   "places my next brick after the part of a row I dragged out can't be loaded",
   async () => {
     const builder = await builderWith(KIT_AXLES);
@@ -839,6 +919,7 @@ const SELECTING: ReadonlyArray<Step["kind"]> = [
   "undo",
 ];
 const DRAGGING: ReadonlyArray<Step["kind"]> = [...ACTS, "drag", "drag"];
+const DRAGGING_IN: ReadonlyArray<Step["kind"]> = [...ACTS, "drag in", "drag in", "drag in"];
 const WHILE_LOADING: ReadonlyArray<Step["kind"]> = [
   "click",
   "click",
@@ -872,6 +953,13 @@ function walked({ parts, xs, zs, acts = ACTS }: Walk, seed: number) {
         return { kind, direction: random() < 0.75 ? 1 : -1 };
       case "pick":
         return { kind, part: Math.floor(random() * partCount) };
+      case "drag in":
+        return {
+          kind,
+          part: Math.floor(random() * partCount),
+          x: oneOf(xs, 0),
+          z: oneOf(zs, 0),
+        };
       case "drag": {
         const x = oneOf(xs, 0);
         const z = oneOf(zs, 0);
@@ -945,6 +1033,23 @@ const WALKS: ReadonlyArray<Walk> = [
     xs: [0, 320, 640, 960],
     zs: [0, 640],
     seeds: [2, 16, 30, 36, 47, 55],
+  },
+  {
+    of: "track and bricks dragged in from the library",
+    parts: TRACK,
+    xs: [0, 320, 640, 960],
+    zs: [0, 640],
+    acts: DRAGGING_IN,
+    seeds: [1, 2, 3, 4, 5, 6],
+  },
+  {
+    of: "my own parts dragged in from the library while they load",
+    parts: OWN,
+    xs: [0, 60, 320],
+    zs: [0, 200],
+    acts: [...WHILE_LOADING, "drag in", "drag in", "drag in"],
+    loading: true,
+    seeds: [1, 2, 3, 4, 5, 6],
   },
   {
     of: "an arm beside a figure's shoulder",

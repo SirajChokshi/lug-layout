@@ -17,7 +17,7 @@ export interface AssemblyPlacementView {
 export interface IAssemblyPlacer {
   view(): AssemblyPlacementView;
   subscribe(listener: () => void): () => void;
-  place(assembly: SetAssemblyView): Promise<boolean>;
+  place(assembly: SetAssemblyView): Promise<string | null>;
 }
 
 @injectable()
@@ -36,8 +36,8 @@ export class AssemblyPlacer implements IAssemblyPlacer {
     return () => this.listeners.delete(listener);
   }
 
-  async place(assembly: SetAssemblyView): Promise<boolean> {
-    if (this.state.pending !== null) return false;
+  async place(assembly: SetAssemblyView): Promise<string | null> {
+    if (this.state.pending !== null) return null;
     this.set({ pending: assembly.item, refused: null });
     const outcome = await this.editor
       .pickSetPiece(assembly.set, assembly.name)
@@ -53,7 +53,7 @@ export class AssemblyPlacer implements IAssemblyPlacer {
             }
           : null,
     });
-    return outcome.kind === "added";
+    return outcome.kind === "added" ? outcome.item : null;
   }
 
   private set(next: AssemblyPlacementView): void {

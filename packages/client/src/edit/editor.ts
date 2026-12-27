@@ -1665,6 +1665,11 @@ export interface EditorOptions {
   readonly tier: ChunkTier | null;
 }
 
+export interface HeldMark {
+  readonly item: string | null;
+  readonly trackPutDowns: number;
+}
+
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   readonly comparison: VersionComparison | null;
   exportLdraw(): Promise<ExportedWorld>;
@@ -1693,8 +1698,9 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   followKeyboardPicks(keyboardPicks: () => boolean): void;
   keyboardPickNow(): boolean;
   putDownTrack(): void;
-  heldMark(): number;
-  restoreHeld(id: string | null, mark: number): void;
+  heldMark(): HeldMark;
+  whileHeld(item: string, run: () => void): void;
+  restoreHeld(mark: HeldMark, instead: string | null): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -11636,13 +11642,26 @@ export class Editor implements IEditor, IEditedWorld {
     this.putDownTrackInOrder();
   }
 
-  heldMark(): number {
-    return this.trackPutDowns;
+  heldMark(): HeldMark {
+    const mark = { item: this.state.activeItem, trackPutDowns: this.trackPutDowns };
+    this.settleAfterClick(() => {
+      mark.item = this.state.activeItem;
+    });
+    return mark;
   }
 
-  restoreHeld(id: string | null, mark: number): void {
-    this.chooseItem(id);
-    if (mark !== this.trackPutDowns) this.putDownTrackInOrder();
+  whileHeld(item: string, run: () => void): void {
+    this.settleAfterClick(() => {
+      const { activeItem } = this.state;
+      if (activeItem !== null && this.sameModel(activeItem, item)) run();
+    });
+  }
+
+  restoreHeld(mark: HeldMark, instead: string | null): void {
+    this.settleAfterClick(() => {
+      if (mark.item !== instead) this.chooseItemNow(mark.item);
+    });
+    if (mark.trackPutDowns !== this.trackPutDowns) this.putDownTrackInOrder();
   }
 
   private putDownTrackInOrder(): void {

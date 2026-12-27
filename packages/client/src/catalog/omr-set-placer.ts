@@ -27,7 +27,7 @@ export interface IOmrSetPlacer {
   view(): OmrPlacementView;
   subscribe(listener: () => void): () => void;
   warm(): void;
-  place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
+  place(set: OmrSetView, model: OmrModelView): Promise<string | null>;
 }
 
 async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownloaded> {
@@ -88,11 +88,11 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     this.editor.warmModelImports("library");
   }
 
-  async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {
-    if (this.state.pending !== null) return false;
+  async place(set: OmrSetView, model: OmrModelView): Promise<string | null> {
+    if (this.state.pending !== null) return null;
     if (this.editor.snapshot().catalog.some((item) => item.id === model.item)) {
       this.editor.chooseItem(model.item);
-      return true;
+      return model.item;
     }
     this.set({ pending: model.file, refused: null });
     const fromKeyboard = this.editor.keyboardPickNow();
@@ -114,7 +114,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
         }
       : { file: model.file, ...bytes };
     this.set({ pending: null, refused: placed ? null : refused });
-    return placed;
+    return placed ? model.item : null;
   }
 
   private set(next: OmrPlacementView): void {

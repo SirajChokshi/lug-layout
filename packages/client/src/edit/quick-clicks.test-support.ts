@@ -8,9 +8,16 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
+import type { IPaletteDrag } from "../catalog/palette-drag.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { LAYER_SERVICE, LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
+import {
+  LAYER_SERVICE,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
+  PALETTE_DRAG,
+  PLAN_SERVICE,
+} from "../tokens.ts";
 import { importUsersBricks, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -31,11 +38,19 @@ interface Drag {
   readonly turned: boolean;
 }
 
+interface DragIn {
+  readonly kind: "drag in";
+  readonly part: number;
+  readonly x: number;
+  readonly z: number;
+}
+
 export type Step =
   | { readonly kind: "click" | "point"; readonly x: number; readonly z: number }
   | { readonly kind: "view"; readonly x: number; readonly z: number; readonly zoom: number }
   | { readonly kind: "turn"; readonly direction: 1 | -1 }
   | { readonly kind: "pick"; readonly part: number }
+  | DragIn
   | Drag
   | {
       readonly kind:
@@ -83,6 +98,7 @@ export class Builder {
   private holding = false;
   private started: Editor | null = null;
   private planService: IPlanService | null = null;
+  private paletteDrag: IPaletteDrag | null = null;
   private layerService: ILayerService | null = null;
 
   static async start(parts: Parts): Promise<Builder> {
@@ -96,6 +112,11 @@ export class Builder {
   get editor(): Editor {
     if (this.started === null) throw new Error("the editor hasn't started");
     return this.started;
+  }
+
+  private get palette(): IPaletteDrag {
+    if (this.paletteDrag === null) throw new Error("the editor hasn't started");
+    return this.paletteDrag;
   }
 
   get plan(): IPlanService {
@@ -134,6 +155,7 @@ export class Builder {
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     this.started = editor;
     this.planService = container.get(PLAN_SERVICE);
+    this.paletteDrag = container.get(PALETTE_DRAG);
     this.layerService = container.get(LAYER_SERVICE);
     if (this.parts.table) this.plan.drawTable(this.parts.table);
     const { view } = this;
@@ -176,7 +198,35 @@ export class Builder {
     return picked.item;
   }
 
+  private dragIn(part: number, x: number, z: number): void {
+    const item = this.items[part];
+    if (item === undefined) throw new Error(`the builder has no part ${part}`);
+    this.palette.start(item);
+    this.dropAt(x, z);
+  }
+
+  dragInWhileItLoads(x: number, z: number): { readonly arrives: () => Promise<void> } {
+    return this.whileItLoads((pick) => {
+      this.palette.startPick(async () => {
+        const outcome = await pick();
+        return outcome.kind === "added" ? outcome.item : null;
+      });
+      this.dropAt(x, z);
+    });
+  }
+
+  private dropAt(x: number, z: number): void {
+    this.palette.drop(...this.ndcOf(x, z), 0);
+    this.palette.end();
+  }
+
   pickWhileItLoads(): { readonly arrives: () => Promise<void> } {
+    return this.whileItLoads((pick) => void pick());
+  }
+
+  private whileItLoads(start: (pick: () => ReturnType<Editor["pickSetPiece"]>) => void): {
+    readonly arrives: () => Promise<void>;
+  } {
     const { editor, kit } = this;
     if (kit === null) throw new Error("the builder has no kit");
     const loaded = Promise.withResolvers<void>();
@@ -185,7 +235,12 @@ export class Builder {
       await loaded.promise;
       return load(...asked);
     };
-    const picked = editor.pickSetPiece(kit, "piece.ldr");
+    let picked: Promise<unknown> = Promise.resolve();
+    start(() => {
+      const pick = editor.pickSetPiece(kit, "piece.ldr");
+      picked = pick;
+      return pick;
+    });
     return {
       arrives: async () => {
         loaded.resolve();
@@ -393,6 +448,9 @@ export class Builder {
         return;
       case "pick":
         editor.chooseItem(this.items[step.part] ?? null);
+        return;
+      case "drag in":
+        this.dragIn(step.part, step.x, step.z);
         return;
       case "mode": {
         const assisted = editor.snapshot().placementMode === "assist";

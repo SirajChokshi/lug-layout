@@ -40,7 +40,7 @@ it("lets another set be picked after a download breaks off partway, saying it ca
       ),
   );
 
-  expect(await placer.place(SET, MODEL)).toBe(false);
+  expect(await placer.place(SET, MODEL)).toBeNull();
   expect(placer.view()).toEqual({
     pending: null,
     refused: {
