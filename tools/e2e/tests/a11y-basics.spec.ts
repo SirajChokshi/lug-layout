@@ -187,9 +187,11 @@ test("each colour and track system group is one tab stop whose arrow keys choose
   page,
 }) => {
   await EditorPage.open(page);
-  const systems = page.getByRole("radiogroup", { name: "Track system" }).getByRole("radio");
+  const systems = page.getByRole("radiogroup", { name: "Draw with" }).getByRole("radio");
   const colours = page.getByRole("radiogroup", { name: "baseplates colour" }).getByRole("radio");
   const colourMenu = page.getByRole("button", { name: /^baseplates colour:/u });
+  await page.locator('[data-action="draw-track"]').click();
+  await expect(systems.first()).toBeVisible();
   for (const radios of [systems, colours]) {
     if (radios === colours) {
       await colourMenu.click();
