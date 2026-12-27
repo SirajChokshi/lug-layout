@@ -1444,8 +1444,13 @@ function selectionUnits(selection: EditorSnapshot["selection"]): number {
   return selection ? selection.groups.length + selection.loose : 0;
 }
 
+function pendingTrains(snapshot: EditorSnapshot): number {
+  return snapshot.selection === null ? (snapshot.pendingTrains?.length ?? 0) : 0;
+}
+
 function selectionBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+  if (pendingTrains(snapshot) > 0) return refused(REASON.notMovable);
   if (snapshot.selection === null) return nothingToDo(REASON.nothingSelected);
   if (!snapshot.selection.movable) return refused(REASON.notMovable);
   if (snapshot.mode !== "select") return refused(REASON.notSelecting);
@@ -1484,10 +1489,11 @@ function rotateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.noteTool?.selected?.note.kind === "text" ||
     snapshot.selection?.movable === true ||
     turnsRoundOnRails(snapshot) ||
+    (pendingTrains(snapshot) === 1 && snapshot.mode === "select" && snapshot.gesture === null) ||
     (snapshot.gesture !== null && snapshot.gesture.kind !== "box") ||
     snapshot.track?.held != null;
   if (turnable) return null;
-  return snapshot.selection === null
+  return snapshot.selection === null && pendingTrains(snapshot) === 0
     ? nothingToDo(REASON.nothingToRotate)
     : refused(REASON.notMovable);
 }
@@ -1505,7 +1511,8 @@ function deleteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
       : nothingToDo(REASON.noNoteSelected);
   }
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-  if (snapshot.selection === null) return nothingToDo(REASON.nothingSelected);
+  if (snapshot.selection === null && pendingTrains(snapshot) === 0)
+    return nothingToDo(REASON.nothingSelected);
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
@@ -1536,7 +1543,9 @@ function flipSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 
 function duplicateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-  return snapshot.selection === null ? nothingToDo(REASON.nothingSelected) : null;
+  return snapshot.selection === null && pendingTrains(snapshot) === 0
+    ? nothingToDo(REASON.nothingSelected)
+    : null;
 }
 
 function groupBlocker(snapshot: EditorSnapshot, grouping: boolean): CommandBlock | null {
@@ -1555,7 +1564,9 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 
 function cancelsInHand(snapshot: EditorSnapshot): boolean {
   return (
-    (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
+    (snapshot.keyboardCursor !== null &&
+      snapshot.selection === null &&
+      pendingTrains(snapshot) === 0) ||
     (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
     snapshot.fillDraft !== null ||
@@ -1571,6 +1582,7 @@ function cancelsImport(snapshot: EditorSnapshot): boolean {
     snapshot.modelImport?.status === "importing" &&
     snapshot.mode === "select" &&
     snapshot.selection === null &&
+    pendingTrains(snapshot) === 0 &&
     !cancelsInHand(snapshot)
   );
 }
@@ -1713,6 +1725,7 @@ export function commandBlocker(
     case "pick-slot":
       return editBlocker(snapshot);
     case "copy":
+      if (pendingTrains(snapshot) > 0) return refused(REASON.notMovable);
       if (snapshot.selection === null) return nothingToDo(REASON.nothingSelected);
       return snapshot.selection.movable ? null : refused(REASON.notMovable);
     case "group":
@@ -1741,7 +1754,9 @@ export function commandBlocker(
     case "select-previous":
       return selectModeBlocker(snapshot);
     case "focus":
-      return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
+      return snapshot.selection !== null || pendingTrains(snapshot) > 0
+        ? null
+        : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       if (unfinished(snapshot)) return null;
@@ -2057,8 +2072,27 @@ export function runEditorAction(
       void editor.saveWorld();
       return;
     case "focus": {
-      const selection = editor.snapshot().selection;
-      if (selection) camera.focus(selection.box);
+      const snapshot = editor.snapshot();
+      if (snapshot.selection) camera.focus(snapshot.selection.box);
+      else if (pendingTrains(snapshot) > 0) {
+        const slots = snapshot.pendingTrains ?? [];
+        const unsubscribe = editor.subscribe(() => {
+          const next = editor.snapshot();
+          if (pendingTrains(next) > 0) return;
+          unsubscribe();
+          const selection = next.selection;
+          if (
+            selection &&
+            selection.members.length === slots.length &&
+            selection.members.every(
+              (member, i) =>
+                (member.kind === "train" && member.slot === slots[i]) ||
+                (member.kind === "vehicle" && slots.length === 1),
+            )
+          )
+            camera.focus(selection.box);
+        });
+      }
       return;
     }
     case "fit-all":
