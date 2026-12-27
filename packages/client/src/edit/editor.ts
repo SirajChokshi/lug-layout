@@ -28375,7 +28375,7 @@ export class Editor implements IEditor, IEditedWorld {
       };
     }
     const laid = new Set(this.laidSupportsOf(pieces).map((support) => support.owner));
-    if (!members.some((model) => standsOnTable(model) || this.standsOnLaid(model, laid))) {
+    if (!members.some(standsOnTable) && !members.some((model) => this.standsOnLaid(model, laid))) {
       return {
         path: planName,
         message:

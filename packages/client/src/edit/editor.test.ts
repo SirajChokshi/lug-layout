@@ -62274,7 +62274,7 @@ const MY_LONG_PLATFORM = usersBricks("my-long-platform.ldr", [
   "1 15 0 0 0 0 0 1 0 1 0 -1 0 0 3034.dat",
 ]);
 
-it("refuses to save a plan that takes in only the far end of a user's long platform, saves it once the plan takes in the laid straight the platform stands on, and opens the plan file in an empty world with the platform on that straight, even before the track's own studs have loaded there", async () => {
+it("refuses to save a plan that takes in only the far end of a user's long platform, saves it once the plan takes in the laid straight the platform stands on, without asking what stands on that straight once the plan holds a baseplate too, and opens the plan file in an empty world with the platform on that straight, even before the track's own studs have loaded there", async () => {
   const { editor, backend, frame, container } = await startHalt();
   const plans = container.get(PLAN_SERVICE);
   const platform = await importUserFile(editor, "my-long-platform.ldr", MY_LONG_PLATFORM);
@@ -62311,6 +62311,15 @@ it("refuses to save a plan that takes in only the far end of a user's long platf
     withTheStraight: { saved: true, error: null },
   });
   if (!saved) throw new Error("the plan wasn't saved");
+  await placer(editor, backend)(SMALLER_BASEPLATE, -480, 160);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const asked = vi.spyOn(container.get(PLACEMENT_SEARCH), "matedPartners");
+  const besideABaseplate = await editor.exportPlan(planId);
+  expect({
+    placed: posesOf(editor).length,
+    saved: besideABaseplate !== null,
+    asked: asked.mock.calls.length,
+  }).toEqual({ placed: 2, saved: true, asked: 0 });
 
   const platformLoaded = Promise.withResolvers<void>();
   const club = await startHalt((bound) => {
