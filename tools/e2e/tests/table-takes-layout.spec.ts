@@ -68,7 +68,7 @@ test("dragging a table takes a user's own model standing on it along and leaves 
     crates: [onFirst - MOVED, onSecond],
   };
   await expect.poll(() => standing(editor)).toEqual(taken);
-  await expect(page.locator(".tool-outcome")).toContainText("Moved 1 table and 1 model");
+  await expect(page.locator(".tool-outcome")).toContainText("Moved 1 model and 1 table");
   await page.screenshot({ path: test.info().outputPath("table-took-its-model.png") });
 
   await editor.undo();

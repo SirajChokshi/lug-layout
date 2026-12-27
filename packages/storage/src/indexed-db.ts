@@ -23,6 +23,22 @@ export interface StoreSpec {
   readonly indexes?: ReadonlyArray<string>;
 }
 
+const STORED_VERSION_IS_NEWER = "VersionError";
+
+export class StoredByNewerVersion extends Error {
+  constructor() {
+    super(
+      "a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload",
+    );
+  }
+}
+
+function openFailure(request: IDBOpenDBRequest): unknown {
+  return request.error?.name === STORED_VERSION_IS_NEWER
+    ? new StoredByNewerVersion()
+    : request.error;
+}
+
 function upgradedStore(request: IDBOpenDBRequest, store: StoreSpec): IDBObjectStore {
   const db = request.result;
   if (db.objectStoreNames.contains(store.name)) {
@@ -39,6 +55,10 @@ function upgradeBlockedText(name: string): string {
   return `another tab of the editor still has ${name} open from an older version, so this one can't update it. Close the editor's other tabs and reload`;
 }
 
+const ANSWER_DEADLINE_MS = 30_000;
+const UNANSWERED = "this browser's storage for the site didn't answer";
+const ANSWERS = ["upgradeneeded", "blocked", "success", "error"] as const;
+
 function upgradeStores(request: IDBOpenDBRequest, stores: ReadonlyArray<StoreSpec>): void {
   for (const store of stores) {
     const upgraded = upgradedStore(request, store);
@@ -51,6 +71,13 @@ function upgradeStores(request: IDBOpenDBRequest, stores: ReadonlyArray<StoreSpe
 function settledOpen(request: IDBOpenDBRequest, name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let refused = false;
+    const unanswered = setTimeout(() => {
+      refused = true;
+      reject(new Error(UNANSWERED));
+    }, ANSWER_DEADLINE_MS);
+    for (const answer of ANSWERS) {
+      request.addEventListener(answer, () => clearTimeout(unanswered));
+    }
     request.addEventListener("blocked", () => {
       refused = true;
       reject(new Error(upgradeBlockedText(name)));
@@ -59,7 +86,7 @@ function settledOpen(request: IDBOpenDBRequest, name: string): Promise<IDBDataba
       if (refused) request.result.close();
       else resolve(request.result);
     });
-    request.addEventListener("error", () => reject(request.error));
+    request.addEventListener("error", () => reject(openFailure(request)));
   });
 }
 

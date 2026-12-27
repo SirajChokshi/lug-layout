@@ -1,4 +1,5 @@
 import { ASSEMBLY_ROOT, NO_NODE, type ModelAssembly } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { AssemblyChildView, AssemblyView } from "./selection.ts";
@@ -7,6 +8,7 @@ const FILE_EXTENSION = /\.(?:ldr|dat|mpd|l3b)$/iu;
 const SET_NUMBER_PREFIX = /^\d+(?:-\d+)? - /u;
 const LOOSE_PARTS = "Loose parts";
 const VEHICLE = "Vehicle";
+const CLEAR_GAP_LDU = STUD_LDU / 2;
 
 function fileLabel(name: string): string {
   const file = name.split("/").at(-1) ?? name;
@@ -61,19 +63,154 @@ export function assemblyView(assembly: ModelAssembly, node: number, root: string
   };
 }
 
+function pieceNode(assembly: ModelAssembly, instance: number): number {
+  const child = assembly.childHolding(ASSEMBLY_ROOT, instance);
+  return child === NO_NODE || assembly.kindOf(child) === "loose" ? NO_NODE : child;
+}
+
+function pieceInstances(assembly: ModelAssembly, instance: number): ArrayLike<number> {
+  const node = pieceNode(assembly, instance);
+  return node === NO_NODE ? [instance] : assembly.instances(node);
+}
+
+function inPiece(assembly: ModelAssembly, node: number, instance: number, part: number): boolean {
+  return node === NO_NODE ? part === instance : assembly.holds(node, part);
+}
+
+function isPart(instance: number, parts: number): boolean {
+  return Number.isInteger(instance) && instance >= 0 && instance < parts;
+}
+
+export function pieceSubmodel(
+  assembly: ModelAssembly,
+  instance: number,
+  root: string,
+): string | null {
+  if (!isPart(instance, assembly.instances(ASSEMBLY_ROOT).length)) return null;
+  const node = pieceNode(assembly, instance);
+  return node === NO_NODE ? null : assemblyLabel(assembly, node, root);
+}
+
+export function standsApart(
+  assembly: ModelAssembly,
+  instance: number,
+  partBoxes: ArrayLike<number>,
+): boolean {
+  const parts = partBoxes.length / BOX_FLOATS;
+  if (!isPart(instance, parts)) return false;
+  const node = pieceNode(assembly, instance);
+  let minX = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  let restMinX = Number.POSITIVE_INFINITY;
+  let restMinZ = Number.POSITIVE_INFINITY;
+  let restMaxX = Number.NEGATIVE_INFINITY;
+  let restMaxZ = Number.NEGATIVE_INFINITY;
+  for (let part = 0; part < parts; part++) {
+    const b = part * BOX_FLOATS;
+    const x0 = partBoxes[b] ?? 0;
+    const z0 = partBoxes[b + 2] ?? 0;
+    const x1 = partBoxes[b + 3] ?? 0;
+    const z1 = partBoxes[b + 5] ?? 0;
+    if (inPiece(assembly, node, instance, part)) {
+      minX = Math.min(minX, x0);
+      minZ = Math.min(minZ, z0);
+      maxX = Math.max(maxX, x1);
+      maxZ = Math.max(maxZ, z1);
+    } else {
+      restMinX = Math.min(restMinX, x0);
+      restMinZ = Math.min(restMinZ, z0);
+      restMaxX = Math.max(restMaxX, x1);
+      restMaxZ = Math.max(restMaxZ, z1);
+    }
+  }
+  if (restMaxX < restMinX) return false;
+  const gap = Math.max(restMinX - maxX, minX - restMaxX, restMinZ - maxZ, minZ - restMaxZ);
+  if (gap <= CLEAR_GAP_LDU) return false;
+  return (maxX - minX) * (maxZ - minZ) < (restMaxX - restMinX) * (restMaxZ - restMinZ);
+}
+
+function widestPart(partBoxes: ArrayLike<number>): number {
+  let widest = -1;
+  let area = 0;
+  const parts = partBoxes.length / BOX_FLOATS;
+  for (let part = 0; part < parts; part++) {
+    const b = part * BOX_FLOATS;
+    const covered =
+      ((partBoxes[b + 3] ?? 0) - (partBoxes[b] ?? 0)) *
+      ((partBoxes[b + 5] ?? 0) - (partBoxes[b + 2] ?? 0));
+    if (covered > area) {
+      area = covered;
+      widest = part;
+    }
+  }
+  return widest;
+}
+
+export function pastBase(
+  assembly: ModelAssembly,
+  instance: number,
+  partBoxes: ArrayLike<number>,
+  x: number,
+  z: number,
+): boolean {
+  const parts = partBoxes.length / BOX_FLOATS;
+  if (!isPart(instance, parts)) return false;
+  const base = widestPart(partBoxes);
+  if (base < 0 || inPiece(assembly, pieceNode(assembly, instance), instance, base)) return false;
+  const at = base * BOX_FLOATS;
+  const baseMinX = partBoxes[at] ?? 0;
+  const baseMinZ = partBoxes[at + 2] ?? 0;
+  const baseMaxX = partBoxes[at + 3] ?? 0;
+  const baseMaxZ = partBoxes[at + 5] ?? 0;
+  if (x >= baseMinX && x <= baseMaxX && z >= baseMinZ && z <= baseMaxZ) return false;
+  let minX = baseMinX;
+  let minZ = baseMinZ;
+  let maxX = baseMaxX;
+  let maxZ = baseMaxZ;
+  for (let part = 0; part < parts; part++) {
+    const b = part * BOX_FLOATS;
+    const x0 = partBoxes[b] ?? 0;
+    const z0 = partBoxes[b + 2] ?? 0;
+    const x1 = partBoxes[b + 3] ?? 0;
+    const z1 = partBoxes[b + 5] ?? 0;
+    const gap = Math.max(baseMinX - x1, x0 - baseMaxX, baseMinZ - z1, z0 - baseMaxZ);
+    if (gap > CLEAR_GAP_LDU) continue;
+    minX = Math.min(minX, x0);
+    minZ = Math.min(minZ, z0);
+    maxX = Math.max(maxX, x1);
+    maxZ = Math.max(maxZ, z1);
+  }
+  const baseArea = (baseMaxX - baseMinX) * (baseMaxZ - baseMinZ);
+  return baseArea * 2 > (maxX - minX) * (maxZ - minZ);
+}
+
+export function pieceBox(
+  assembly: ModelAssembly,
+  instance: number,
+  worldPartBoxes: Float64Array,
+): WorldBox {
+  return instancesBox(pieceInstances(assembly, instance), worldPartBoxes);
+}
+
 export function assemblyBox(
   assembly: ModelAssembly,
   node: number,
   worldPartBoxes: Float64Array,
 ): WorldBox {
+  return instancesBox(assembly.instances(node), worldPartBoxes);
+}
+
+function instancesBox(instances: ArrayLike<number>, worldPartBoxes: Float64Array): WorldBox {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let minZ = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   let maxZ = Number.NEGATIVE_INFINITY;
-  for (const instance of assembly.instances(node)) {
-    const b = instance * BOX_FLOATS;
+  for (let i = 0; i < instances.length; i++) {
+    const b = (instances[i] ?? 0) * BOX_FLOATS;
     minX = Math.min(minX, worldPartBoxes[b] ?? 0);
     minY = Math.min(minY, worldPartBoxes[b + 1] ?? 0);
     minZ = Math.min(minZ, worldPartBoxes[b + 2] ?? 0);

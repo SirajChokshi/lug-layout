@@ -177,7 +177,7 @@ pub fn outward_round_bands(spans: &[ReferenceSpan], triangles: &[Triangle]) -> V
         .filter(|span| is_circular_primitive(&span.reference))
         .filter_map(|span| outward_band(span, triangles))
         .collect();
-    pieces.sort_by(|a, b| a.from.total_cmp(&b.from));
+    brick_math::sort_by(&mut pieces, |a, b| a.from.total_cmp(&b.from));
     let mut bands: Vec<RoundBand> = Vec::new();
     for piece in pieces {
         match bands

@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brick_ldraw::flatten::Triangle;
+pub use brick_ldraw::weld::WELD_EPSILON_LDU;
+use brick_ldraw::weld::{weld_key, WeldKey};
 use brick_math::affine::Vec3;
 
-pub const WELD_EPSILON_LDU: f64 = 0.05;
 const MIN_SMOOTHING_COSINE: f64 = 0.5;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,16 +59,7 @@ impl Mesh {
     }
 }
 
-type WeldKey = (i64, i64, i64);
 type EdgeIncidence = (usize, usize, usize);
-
-fn weld_key(p: Vec3) -> WeldKey {
-    (
-        (p[0] / WELD_EPSILON_LDU).round() as i64,
-        (p[1] / WELD_EPSILON_LDU).round() as i64,
-        (p[2] / WELD_EPSILON_LDU).round() as i64,
-    )
-}
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -83,6 +75,10 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
 
 fn length(v: Vec3) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 fn edge_key(a: u32, b: u32) -> (u32, u32) {
@@ -121,6 +117,29 @@ impl DisjointSet {
     }
 }
 
+fn neighbours_round<'f>(
+    edge: Vec3,
+    unit: &[Vec3],
+    faces: &'f mut [EdgeIncidence],
+) -> impl Iterator<Item = [EdgeIncidence; 2]> + use<'f> {
+    let first = unit[faces[0].0];
+    let quarter = cross(edge, first);
+    let scale = length(quarter);
+    let turn = |face: usize| {
+        let x = dot(unit[face], first);
+        let y = dot(unit[face], quarter) / scale;
+        let across = x / (x.abs() + y.abs());
+        if y < 0.0 {
+            2.0 + across
+        } else {
+            -across
+        }
+    };
+    faces.sort_by(|a, b| turn(a.0).total_cmp(&turn(b.0)));
+    let wrap = (faces.len() > 2).then(|| [faces[faces.len() - 1], faces[0]]);
+    faces.windows(2).map(|pair| [pair[0], pair[1]]).chain(wrap)
+}
+
 struct Welded {
     positions: Vec<Vec3>,
     triangles: Vec<([u32; 3], u32)>,
@@ -141,7 +160,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
         })
     };
     for (source, triangle) in (0u32..).zip(triangles) {
-        let windings: &[[usize; 3]] = if triangle.double_sided {
+        let windings: &[[usize; 3]] = if triangle.double_sided || triangle.unclipped {
             &[[0, 1, 2], [0, 2, 1]]
         } else {
             &[[0, 1, 2]]
@@ -205,23 +224,20 @@ pub fn build(triangles: &[Triangle], hard_edges: &[[Vec3; 2]]) -> Mesh {
         .collect();
 
     let mut sets = DisjointSet::new(welded.triangles.len() * 3);
-    for (key, faces) in &incidences {
+    for (key, faces) in &mut incidences {
         if hard.contains(key) {
             continue;
         }
-        for (i, &(fa, aa, ab)) in faces.iter().enumerate() {
-            for &(fb, ba, bb) in &faces[i + 1..] {
-                let na = unit[fa];
-                let nb = unit[fb];
-                if na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2] < MIN_SMOOTHING_COSINE {
-                    continue;
-                }
-                let corners_a = welded.triangles[fa].0;
-                let corners_b = welded.triangles[fb].0;
-                for (ca, va) in [(aa, corners_a[aa]), (ab, corners_a[ab])] {
-                    let cb = if corners_b[ba] == va { ba } else { bb };
-                    sets.union(fa * 3 + ca, fb * 3 + cb);
-                }
+        let [from, to] = [key.0, key.1].map(|end| welded.positions[end as usize]);
+        for [(fa, aa, ab), (fb, ba, bb)] in neighbours_round(sub(to, from), &unit, faces) {
+            if dot(unit[fa], unit[fb]) < MIN_SMOOTHING_COSINE {
+                continue;
+            }
+            let corners_a = welded.triangles[fa].0;
+            let corners_b = welded.triangles[fb].0;
+            for (ca, va) in [(aa, corners_a[aa]), (ab, corners_a[ab])] {
+                let cb = if corners_b[ba] == va { ba } else { bb };
+                sets.union(fa * 3 + ca, fb * 3 + cb);
             }
         }
     }
@@ -263,4 +279,58 @@ pub fn build(triangles: &[Triangle], hard_edges: &[[Vec3; 2]]) -> Mesh {
         mesh.file_order.extend(order);
     }
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dot, neighbours_round, DisjointSet, MIN_SMOOTHING_COSINE};
+    use brick_math::affine::Vec3;
+    use brick_math::trig::{cos, sin};
+
+    const TURNS_DEGREES: [f64; 9] = [0.0, 0.0, 200.0, 45.0, 350.0, 90.0, 200.0, 290.0, 130.0];
+
+    fn normals() -> Vec<Vec3> {
+        TURNS_DEGREES
+            .map(f64::to_radians)
+            .map(|turn| [cos(turn), sin(turn), 0.0])
+            .to_vec()
+    }
+
+    fn smoothed(faces: usize, unit: &[Vec3], pairs: &[[usize; 2]]) -> Vec<Vec<usize>> {
+        let mut sets = DisjointSet::new(faces);
+        for &[a, b] in pairs {
+            if dot(unit[a], unit[b]) >= MIN_SMOOTHING_COSINE {
+                sets.union(a, b);
+            }
+        }
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for face in 0..faces {
+            let root = sets.find(face);
+            match groups.iter_mut().find(|group| sets.find(group[0]) == root) {
+                Some(group) => group.push(face),
+                None => groups.push(vec![face]),
+            }
+        }
+        groups
+    }
+
+    #[test]
+    fn faces_round_an_edge_smooth_as_every_pair_would_from_one_comparison_each() {
+        let unit = normals();
+        for count in 2..=unit.len() {
+            let mut faces: Vec<_> = (0..count).map(|face| (face, 0, 1)).collect();
+            let neighbours = neighbours_round([0.0, 0.0, 8.0], &unit, &mut faces)
+                .map(|pair| pair.map(|(face, _, _)| face))
+                .collect::<Vec<_>>();
+            let every_pair: Vec<[usize; 2]> = (0..count)
+                .flat_map(|a| (a + 1..count).map(move |b| [a, b]))
+                .collect();
+            assert!(neighbours.len() <= count);
+            assert_eq!(
+                smoothed(count, &unit, &neighbours),
+                smoothed(count, &unit, &every_pair),
+                "{count} faces"
+            );
+        }
+    }
 }

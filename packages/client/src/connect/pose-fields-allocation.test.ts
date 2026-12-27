@@ -1,15 +1,17 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { CandidatePoses, ModelConnectors, type LatticePose, type PlacementPose } from "@brr/domain";
-import { Container } from "inversify";
-import { expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import {
-  installTestLayoutKernel,
-  layoutKernelForTests,
-} from "../layout/layout-module.test-support.ts";
+  CandidatePoses,
+  ConnectionSolver,
+  type LatticePose,
+  ModelConnectors,
+  type PlacementPose,
+  SOLVER_FAMILIES,
+  SnapMating,
+  SnapShapes,
+} from "@brr/domain";
+import { expect, it } from "vitest";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { relativePose } from "../edit/group-transform.ts";
-import { CONNECTION_SOLVER, PLACEMENT_SEARCH, SNAP_MATING } from "../tokens.ts";
-import { PlacementSearch } from "./placement-search.ts";
 
 const tableKernel = await layoutKernelForTests();
 
@@ -33,17 +35,13 @@ async function placementPathShapes(): Promise<{
   readonly votesAt: (pose: LatticePose) => number;
   readonly shapes: readonly [LatticePose, ...LatticePose[]];
 }> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  await installTestLayoutKernel(container);
-  const search = container.get(PLACEMENT_SEARCH);
-  if (!(search instanceof PlacementSearch))
-    throw new Error("the placement search is another class");
-  const solver = container.get(CONNECTION_SOLVER);
+  const mating = new SnapMating(new SnapShapes());
+  const solver = new ConnectionSolver(mating, SOLVER_FAMILIES);
+  solver.useKernel(await layoutKernelForTests());
   const model = ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    { kernel: tableKernel, shapes: container.get(SNAP_MATING).shapes },
+    { kernel: tableKernel, shapes: mating.shapes },
   );
 
   const member = relativePose(HELD_MEMBER, HALF_TURNED_FRAME);

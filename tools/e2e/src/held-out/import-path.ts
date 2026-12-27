@@ -106,6 +106,7 @@ export async function importThroughWorkerPath(
           result: await engine.importText({
             ...job,
             text: ldrawFileText(input.bytes),
+            sourceSha256: createHash("sha256").update(input.bytes).digest("hex"),
           }),
         };
       case "studio":

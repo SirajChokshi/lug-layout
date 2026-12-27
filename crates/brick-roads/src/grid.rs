@@ -258,6 +258,7 @@ pub(crate) struct Beside {
     pub owner: i32,
     pub top: i64,
     pub stud: i64,
+    pub road: u8,
 }
 
 impl CellGrid {
@@ -463,11 +464,26 @@ impl CellGrid {
                     owner: by,
                     top: at,
                     stud: block.stud[r as usize],
+                    road: block.road[r as usize],
                 });
             }
             r = block.next[r as usize];
         }
         found
+    }
+
+    pub fn carries_road(&self, cell_x: i32, cell_z: i32, top: i64, phase: u16, owner: i32) -> bool {
+        let Some(block) = self.block(cell_x >> BLOCK_SHIFT, cell_z >> BLOCK_SHIFT) else {
+            return false;
+        };
+        let mut r = block.matching(block.first(slot_of(cell_x, cell_z)), top, phase);
+        while r != NO_RECORD {
+            if block.owner[r as usize] == owner {
+                return block.road[r as usize] != 0;
+            }
+            r = block.matching(block.next_of(r), top, phase);
+        }
+        false
     }
 
     pub fn holds_any(&self, cell_x: i32, cell_z: i32, owner: i32) -> bool {

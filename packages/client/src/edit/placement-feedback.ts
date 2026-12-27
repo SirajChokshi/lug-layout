@@ -101,6 +101,7 @@ type PlacementGestureView =
       readonly kind: "move" | "paste";
       readonly refusal: string | null;
       readonly placement: PlacementHover | null;
+      readonly heldByOwnTrack?: boolean;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
       readonly mixedRails?: RailMismatch | null;
@@ -146,6 +147,7 @@ export interface PlacementView extends PlacementModeView {
   readonly mode: string;
   readonly hover: PlacementHoverInput | null;
   readonly heldVehicleIssue?: string | null;
+  readonly heldVehicleRuns?: boolean;
   readonly ghostSettled: boolean;
   readonly gesture: PlacementGestureView | null;
   readonly fillDraft: FillView | null;
@@ -220,6 +222,10 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
       };
     }
     const lines = placementLines(hover, placement);
+    if (group.kind !== "train" && group.heldByOwnTrack) {
+      const loose = lines.findIndex((shown) => shown.kind === "loose");
+      if (loose >= 0) lines[loose] = line("lift", "Held by the track that came along");
+    }
     if (mixed !== null) lines.push(line("rails", mixedRailText(mixed)));
     const left = group.kind === "train" ? null : leftJoins(group.leaves);
     if (left !== null && placement.accepted) {
@@ -671,7 +677,7 @@ function line(kind: PlacementLineKind, text: string): PlacementLine {
 }
 
 function searching(placement: PlacementHover | null): boolean {
-  return placement !== null && placement.mode === "assist" && !placement.settled;
+  return placement !== null && !placement.settled;
 }
 
 function placementTone(hover: PlacementHoverInput): PlacementTone {
@@ -790,7 +796,19 @@ function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolea
     planWarns ||
     hover.placement?.mixedRails?.mixedSystems === true ||
     seamShort(hover.placement) ||
-    roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
+    (!joinsBeyondStuds(hover.placement) && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS))
+  );
+}
+
+function heldByStuds({ kind, partnerKinds }: HoverMateCount): boolean {
+  return kind.stud || partnerKinds.some((partner) => partner.stud);
+}
+
+function joinsBeyondStuds(placement: PlacementHover | null): boolean {
+  if (placement === null) return false;
+  return (
+    fittedBridges(placement.bridges) > 0 ||
+    joined(placement.mates).some((mate) => !heldByStuds(mate))
   );
 }
 
@@ -975,7 +993,16 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
     lines.push(line("plan", heldPlanText(plan)));
   }
   const vehicleIssue = view.heldVehicleIssue ?? null;
-  if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
+  if (vehicleIssue !== null) {
+    lines.push(
+      line(
+        "rails",
+        view.heldVehicleRuns
+          ? `Runs on the rails, but ${vehicleIssue}`
+          : `Won't run on the rails: ${vehicleIssue}`,
+      ),
+    );
+  }
   const trackRoom = hover.trackRoom ?? null;
   const roomText = trackRoom === null || !lands ? null : trackRoomText(trackRoom);
   if (roomText !== null) lines.push(line("plan", roomText));

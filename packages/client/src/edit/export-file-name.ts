@@ -4,6 +4,7 @@ const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu;
 const PART_MAX_BYTES = 64;
 const UNNAMED_WORLD = "world";
 const PART_SEPARATOR = ".";
+const DEFAULT_WORLD_NAME = /^World [1-9]\d*(?: \(\d+\))?$/u;
 
 const utf8 = new TextEncoder();
 
@@ -31,6 +32,11 @@ function worldPart(worldName: string): string {
 
 export function fileNameQualifier(text: string): string {
   return safePart(text).toLowerCase();
+}
+
+export function exportOwnerName(worldName: string, eventTitle: string | null | undefined): string {
+  const title = eventTitle?.trim() ?? "";
+  return DEFAULT_WORLD_NAME.test(worldName) && safePart(title) !== "" ? title : worldName;
 }
 
 export function exportFileStem(worldName: string, ...qualifiers: ReadonlyArray<string>): string {

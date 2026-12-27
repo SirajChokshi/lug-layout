@@ -19,7 +19,7 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const THROTTLE_PRESSES = 3;
 
-test("Play starts with a user's own train standing and its HUD titled Playing and offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping the train; the driving console over the layout steps the throttle, turns the train back, throws that switch and stops it", async ({
+test("Play starts with a user's own train standing and its HUD titled Playing and offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, Space after that click stops the train, and Space on a lever reached by key throws it without stopping the train; the driving console over the layout steps the throttle, turns the train back, throws that switch and stops it", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -78,6 +78,11 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   await lever.locator(".switch-lever-base").click();
   await expect(panel).toHaveAttribute("data-switches", "d");
   states.push(await thrown());
+  await page.keyboard.press("]");
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
+  await page.keyboard.press(" ");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await expect(panel).toHaveAttribute("data-switches", "d");
   await lever.focus();
   await page.keyboard.press("Enter");
   await expect(panel).toHaveAttribute("data-switches", "s");
@@ -92,6 +97,7 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
     .toBeGreaterThan(0);
   const throttle = driving.locator('input[type="range"]');
   const target = await throttle.inputValue();
+  await page.locator(":focus").blur();
   await lever.focus();
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-switches", "d");

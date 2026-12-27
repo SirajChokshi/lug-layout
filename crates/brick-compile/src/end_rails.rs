@@ -1,13 +1,12 @@
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use num_bigint::BigInt;
-
+use crate::rail_profile::midpoint;
 use crate::rail_scan::{
     crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, Interval, ScanLine,
 };
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
-use brick_math::exact::{Decimal, ExactRational};
+use brick_math::exact::{Decimal, Exact, ExactRational};
 use brick_math::identify::{IDENTIFY_TEN_THOUSANDTHS, TEN_THOUSANDTHS_PER_LDU};
 use brick_math::trig::{cos, sin};
 
@@ -56,26 +55,10 @@ pub fn residual_limit() -> ExactRational {
 }
 
 pub fn rational_from_f64(value: f64) -> ExactRational {
-    if value == 0.0 || !value.is_finite() {
+    if !value.is_finite() {
         return ExactRational::integer(0);
     }
-    let bits = value.to_bits();
-    let negative = bits >> 63 == 1;
-    let exponent = i64::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
-    let fraction = bits & ((1u64 << 52) - 1);
-    let (mantissa, power) = if exponent == 0 {
-        (fraction, -1074)
-    } else {
-        (fraction | (1u64 << 52), exponent - 1075)
-    };
-    let mantissa = BigInt::from(mantissa);
-    let signed = if negative { -mantissa } else { mantissa };
-    let (numerator, denominator) = if power >= 0 {
-        (signed << power.unsigned_abs(), BigInt::from(1u32))
-    } else {
-        (signed, BigInt::from(1u32) << power.unsigned_abs())
-    };
-    ExactRational::new(numerator, denominator).expect("a power of two is never zero")
+    ExactRational::from_exact(&Exact::from_f64(value))
 }
 
 pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<MeasuredRail> {
@@ -107,14 +90,6 @@ pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<Measu
         });
     }
     rails
-}
-
-fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
 }
 
 fn face_frame(face: &EndFaceLine) -> (PlanPoint, PlanPoint) {
@@ -221,7 +196,7 @@ pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32
         .filter(|polygon| polygon.y.compare(top) == Ordering::Equal)
         .map(|polygon| polygon.color)
         .collect();
-    colors.sort_unstable();
+    brick_math::sort(&mut colors);
     colors.dedup();
     if let [Some(only)] = colors.as_slice() {
         return FaceColor::Read(*only);
@@ -245,7 +220,7 @@ pub fn closed_under_half_turn(bands: &[Interval]) -> Vec<Interval> {
         to: band.from.neg(),
     });
     let mut all: Vec<Interval> = bands.iter().cloned().chain(images).collect();
-    all.sort_by(|a, b| a.from.compare(&b.from));
+    brick_math::sort_by(&mut all, |a, b| a.from.compare(&b.from));
     let mut closed: Vec<Interval> = Vec::new();
     for band in all {
         match closed.last_mut() {
@@ -270,7 +245,7 @@ fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
         .flat_map(|band| [&band.from, &band.to])
         .enumerate()
         .fold(ExactRational::integer(0), |largest, (at, end)| {
-            let deviation = absolute(&end.sub(rail.band_ends.get(at).unwrap_or(end)));
+            let deviation = end.sub(rail.band_ends.get(at).unwrap_or(end)).abs();
             if deviation.compare(&largest) == Ordering::Greater {
                 deviation
             } else {
@@ -340,7 +315,7 @@ pub fn identify_end_rail(
         };
     }
     let mut sorted: Vec<&(&MeasuredRail, ExactRational)> = deviations.iter().collect();
-    sorted.sort_by(|a, b| a.1.compare(&b.1));
+    brick_math::sort_by(&mut sorted, |a, b| a.1.compare(&b.1));
     let nearest = sorted
         .first()
         .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
@@ -355,17 +330,5 @@ pub fn identify_end_rail(
 }
 
 pub fn midpoint_of(extremes: &[PlanPoint; 2]) -> PlanPoint {
-    let two = ExactRational::integer(2);
-    PlanPoint {
-        x: extremes[0]
-            .x
-            .add(&extremes[1].x)
-            .div(&two)
-            .expect("two is not zero"),
-        z: extremes[0]
-            .z
-            .add(&extremes[1].z)
-            .div(&two)
-            .expect("two is not zero"),
-    }
+    midpoint(&extremes[0], &extremes[1])
 }

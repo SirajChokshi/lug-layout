@@ -1,5 +1,5 @@
-import { isDirectColor, UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
-import type { FileColor, PlanGlyph } from "@brr/schema/bundle";
+import { UNCOLOURED_EDGE_SRGB, type PartAsset } from "@brr/catalog";
+import { isCustomPartId, type FileColor, type PlanGlyph } from "@brr/schema/bundle";
 import type { ColorTable } from "./viewer-scene.ts";
 
 export type FileColorCodes = ReadonlyMap<number, number>;
@@ -25,19 +25,18 @@ export function fileColorCodes(
 ): FileColorCodes {
   const codes = new Map<number, number>();
   for (const color of fileColors) {
-    if (isDirectColor(color.drawnAs)) continue;
-    codes.set(
-      color.drawnAs,
-      colors.defineColor({
-        name: color.name,
-        srgb: srgbOf(color.value),
-        alpha: color.alpha,
-        edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),
-        ...(color.finish === undefined ? {} : { finish: color.finish }),
-        ...(color.luminance === undefined ? {} : { luminance: color.luminance }),
-        ...(color.material === undefined ? {} : { material: color.material }),
-      }),
-    );
+    const defined = colors.defineColor({
+      name: color.name,
+      code: color.code,
+      srgb: srgbOf(color.value),
+      alpha: color.alpha,
+      edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),
+      ...(color.finish === undefined ? {} : { finish: color.finish }),
+      ...(color.luminance === undefined ? {} : { luminance: color.luminance }),
+      ...(color.material === undefined ? {} : { material: color.material }),
+    });
+    const sharesValue = codes.has(color.drawnAs) && codes.get(color.drawnAs) !== defined;
+    codes.set(color.drawnAs, sharesValue ? color.drawnAs : defined);
   }
   return codes;
 }
@@ -50,6 +49,25 @@ export function recolored(ldrawColor: Uint32Array, codes: FileColorCodes): Uint3
     drawn[i] = codes.get(code) ?? code;
   }
   return drawn;
+}
+
+export function recoloredParts(
+  parts: ReadonlyArray<PartAsset>,
+  { fileColorCodes: codes }: FileColored,
+): ReadonlyArray<PartAsset> {
+  if (codes === undefined) return parts;
+  return parts.map((part) => {
+    if (!isCustomPartId(part.id)) return part;
+    const groups = part.mesh.groups.map((group) => ({
+      ...group,
+      ldrawColor: codes.get(group.ldrawColor) ?? group.ldrawColor,
+    }));
+    return {
+      ...part,
+      mesh: { ...part.mesh, groups },
+      studColors: recolored(part.studColors, codes),
+    };
+  });
 }
 
 export function withFileColorCodes<T extends object>(

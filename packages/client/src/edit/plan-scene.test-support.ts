@@ -45,6 +45,8 @@ export class RecordingPlanScene implements IPlanSceneBackend {
   setPartGlyph(partIndex: number, sprite: PlanSprite): void {
     this.partGlyphs.set(partIndex, sprite);
   }
+
+  setPaintColors(): void {}
 }
 
 function u32(value: number): ReadonlyArray<number> {

@@ -1,11 +1,13 @@
 import { ContainerModule } from "inversify";
 import { bindAssetCache } from "./asset-cache.module.ts";
+import { IndexedDbClubLibraryRepository } from "./club-library-repository.ts";
 import { IndexedDbImportCompactor } from "./import-compaction.ts";
 import { IndexedDbOwnedPartsRepository } from "./owned-parts-repository.ts";
 import { PersistenceRequests } from "./persistence-requests.ts";
 import { isPersistentStorage } from "./persistent-storage.ts";
 import { BrowserStoredData } from "./stored-data.ts";
 import {
+  CLUB_LIBRARY_REPOSITORY,
   IMPORT_COMPACTOR,
   OWNED_PARTS_REPOSITORY,
   PERSISTENCE_REQUESTS,
@@ -33,6 +35,7 @@ export const storageModule = new ContainerModule(({ bind }) => {
   bind(WORLD_SAVES).to(BroadcastWorldSaves).inSingletonScope();
   bind(WORLD_DELETIONS).to(BroadcastWorldDeletions).inSingletonScope();
   bind(OWNED_PARTS_REPOSITORY).to(IndexedDbOwnedPartsRepository).inSingletonScope();
+  bind(CLUB_LIBRARY_REPOSITORY).to(IndexedDbClubLibraryRepository).inSingletonScope();
   bind(STORED_DATA).to(BrowserStoredData).inSingletonScope();
   bind(IMPORT_COMPACTOR).to(IndexedDbImportCompactor).inSingletonScope();
 });

@@ -17,8 +17,6 @@ import {
   WorldName,
   YPlates,
   ascendingSuperChunks,
-  byIndex,
-  groupBySuperChunk,
   placementsInside,
   schemaVersionField,
   strictMessage,
@@ -247,55 +245,3 @@ export const WorldShardV1 = v.pipe(
   ),
 );
 export type WorldShardV1 = v.InferOutput<typeof WorldShardV1>;
-
-function comparePlacementsV1(a: PlacementRecordV1, b: PlacementRecordV1): number {
-  if (a.ref !== b.ref) return a.ref < b.ref ? -1 : 1;
-  return a.color - b.color || a.x - b.x || a.z - b.z || a.yPlates - b.yPlates || a.rot - b.rot;
-}
-
-function untaggedPlacement(placement: PlacementRecordV1): PlacementRecordV1 {
-  return {
-    ref: placement.ref,
-    color: placement.color,
-    x: placement.x,
-    z: placement.z,
-    yPlates: placement.yPlates,
-    rot: placement.rot,
-  };
-}
-
-function untaggedPiece(piece: TrackRecordV1): TrackRecordV1 {
-  return {
-    index: piece.index,
-    ref: piece.ref,
-    heading: piece.heading,
-    position: piece.position,
-    yPlates: piece.yPlates,
-    ...(piece.rise === undefined ? {} : { rise: piece.rise }),
-  };
-}
-
-function worldShardV1(
-  superChunk: SuperChunk,
-  placements: ReadonlyArray<PlacementRecordV1>,
-  track: ReadonlyArray<TrackRecordV1>,
-): WorldShardV1 {
-  const sortedPlacements = placements.map(untaggedPlacement);
-  sortedPlacements.sort(comparePlacementsV1);
-  return {
-    format: SHARD_FORMAT,
-    schemaVersion: 1,
-    superChunk,
-    placements: sortedPlacements,
-    track: byIndex(track).map(untaggedPiece),
-  };
-}
-
-export function worldShardsV1(
-  placements: ReadonlyArray<PlacementRecordV1>,
-  track: ReadonlyArray<TrackRecordV1>,
-): WorldShardV1[] {
-  return groupBySuperChunk(placements, track).map((group) =>
-    worldShardV1(group.superChunk, group.placements, group.track),
-  );
-}

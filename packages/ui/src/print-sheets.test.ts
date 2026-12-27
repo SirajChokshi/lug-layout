@@ -328,6 +328,38 @@ it("clears what the last download saved when a sheet is added or deleted, as it 
   expect({ afterAdd, afterDelete }).toEqual({ afterAdd: null, afterDelete: null });
 });
 
+function refusedLines(): ReadonlyArray<string | null> {
+  return [...document.querySelectorAll("[data-sheet-refused]")].map((line) => line.textContent);
+}
+
+it("clears a refused download's line once the sheet is changed", async () => {
+  setUp(PLAN, () => ["Too big for one PDF page: use Tiled at 1:1"]);
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await vi.waitFor(() =>
+    expect(refusedLines()).toEqual(["Too big for one PDF page: use Tiled at 1:1"]),
+  );
+  fireEvent.change(field("sheet-layout"), { target: { value: "tiled" } });
+
+  expect(refusedLines()).toEqual([]);
+});
+
+it.each(["Download sheet", "Download all sheets"])(
+  "says why when %s fails, and saves nothing",
+  async (name) => {
+    const { downloads } = setUp(PLAN, () => {
+      throw new Error("The source image could not be decoded.");
+    });
+    fireEvent.click(screen.getByRole("button", { name }));
+    await vi.waitFor(() =>
+      expect(refusedLines()).toEqual([
+        "The download failed: The source image could not be decoded. Try again, or choose another layout or format.",
+      ]),
+    );
+
+    expect(downloads).toEqual([]);
+  },
+);
+
 it("keeps a sheet's paper and orientation through a change of layout to Image and back, and its pixels per stud through a change to Fit and back, for one sheet and for all", async () => {
   const { single, all } = setUp();
   const download = screen.getByRole("button", { name: "Download sheet" });

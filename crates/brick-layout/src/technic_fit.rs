@@ -288,22 +288,37 @@ fn components_fit(
     true
 }
 
-fn shaft_fits(shaft: &PosedItem<'_>, hole: &PosedItem<'_>, waivers: &[Waiver]) -> bool {
-    let line = shaft.feature(shaft.features().start);
-    hole.features().any(|h| {
-        let bore = hole.feature(h);
-        same_line(&line, &bore) && components_fit(shaft, hole, &bore, waivers)
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Clear,
+    Overlaps,
+    NoBoreOnTheShaftsLine,
 }
 
-pub fn items_overlap(a: &PosedItem<'_>, b: &PosedItem<'_>, waivers: &[Waiver]) -> bool {
+fn shaft_fit(shaft: &PosedItem<'_>, hole: &PosedItem<'_>, waivers: &[Waiver]) -> Fit {
+    let line = shaft.feature(shaft.features().start);
+    let mut fit = Fit::NoBoreOnTheShaftsLine;
+    for h in hole.features() {
+        let bore = hole.feature(h);
+        if !same_line(&line, &bore) {
+            continue;
+        }
+        if components_fit(shaft, hole, &bore, waivers) {
+            return Fit::Clear;
+        }
+        fit = Fit::Overlaps;
+    }
+    fit
+}
+
+pub fn items_fit(a: &PosedItem<'_>, b: &PosedItem<'_>, waivers: &[Waiver]) -> Fit {
     if !boxes_overlap(a.posed_box(), b.posed_box()) {
-        return false;
+        return Fit::Clear;
     }
     match (a.kind(), b.kind()) {
-        (TechnicKind::Shaft, TechnicKind::Hole) => !shaft_fits(a, b, waivers),
-        (TechnicKind::Hole, TechnicKind::Shaft) => !shaft_fits(b, a, waivers),
-        _ => true,
+        (TechnicKind::Shaft, TechnicKind::Hole) => shaft_fit(a, b, waivers),
+        (TechnicKind::Hole, TechnicKind::Shaft) => shaft_fit(b, a, waivers),
+        _ => Fit::Overlaps,
     }
 }
 
@@ -313,6 +328,10 @@ mod tests {
 
     const BORE: i32 = 96;
     const STUD: i32 = 20 * SIXTEENTHS_PER_LDU;
+
+    fn items_overlap(a: &PosedItem<'_>, b: &PosedItem<'_>, waivers: &[Waiver]) -> bool {
+        items_fit(a, b, waivers) != Fit::Clear
+    }
 
     fn at(x: i32, z: i32, y_plates: i32, rot: u8) -> VolumePose {
         VolumePose {

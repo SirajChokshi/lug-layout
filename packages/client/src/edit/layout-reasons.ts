@@ -16,6 +16,9 @@ const SHOWN_DECIMALS = 4;
 const THE_FILE_AXES = "the file's axes";
 const CLIPPED = "…";
 const FILE_ORIGIN: readonly [number, number, number] = [0, 0, 0];
+const BLANK_LAYOUT = "unnamed layout";
+export const BLANK_LEFT_OUT_NAME = "unnamed piece";
+const BLANK_REASON = "no reason given";
 
 export interface LayoutAnchorPlacement {
   readonly label: string;
@@ -141,6 +144,10 @@ function clipped(text: string, maxLength: number): string {
   return text.length <= maxLength ? text : `${text.slice(0, maxLength - CLIPPED.length)}${CLIPPED}`;
 }
 
+function storable(text: string, maxLength: number, blank: string): string {
+  return text.trim() === "" ? blank : clipped(text, maxLength);
+}
+
 export function leftOutRecord(
   layout: string,
   name: string,
@@ -148,9 +155,9 @@ export function leftOutRecord(
   { x, z }: LeftOutAt,
 ): LeftOutPieceV2 {
   return {
-    layout: clipped(layout, LABEL_MAX_LENGTH),
-    name: clipped(name, LABEL_MAX_LENGTH),
-    reason: clipped(reason, LONG_TEXT_MAX_LENGTH),
+    layout: storable(layout, LABEL_MAX_LENGTH, BLANK_LAYOUT),
+    name: storable(name, LABEL_MAX_LENGTH, BLANK_LEFT_OUT_NAME),
+    reason: storable(reason, LONG_TEXT_MAX_LENGTH, BLANK_REASON),
     x,
     z,
   };

@@ -13,7 +13,7 @@ use brick_extract::{
     ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::library::{resolve_reference, Lod};
-use brick_ldraw::model::{bake_model_with, official_reference, BakeOptions};
+use brick_ldraw::model::{official_reference, BakeOptions, ModelSource};
 use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, IDENTIFY_LDU};
 use serde_json::{json, Value};
@@ -263,14 +263,9 @@ fn run() -> Result<bool, String> {
     models.sort();
     for model_path in models {
         let source = fs::read_to_string(&model_path).map_err(|e| e.to_string())?;
-        let baked = bake_model_with(
-            &source,
-            BakeOptions {
-                flexible_donors: Some(brick_compile_cli::flexible_donors()),
-                ..BakeOptions::default()
-            },
-        )
-        .map_err(|e| format!("{}: {e:?}", model_path.display()))?;
+        let baked = ModelSource::read(&source, Some(brick_compile_cli::flexible_donors()))
+            .bake(BakeOptions::default())
+            .map_err(|e| format!("{}: {e:?}", model_path.display()))?;
         let mut placed: Vec<Placed> = Vec::new();
         for (index, instance) in baked.instances.iter().enumerate() {
             let reference = instance

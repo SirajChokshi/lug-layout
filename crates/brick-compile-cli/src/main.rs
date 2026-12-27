@@ -23,7 +23,7 @@ use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
 };
 use brick_compile_cli::{
-    read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
+    read_json, read_section_vocabulary, stem, strings, verified_patch_paths, LazyLibrary,
 };
 use brick_extract::TechnicPrimitives;
 use brick_extract::{
@@ -35,8 +35,8 @@ use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::ldraw::{normalize_reference, parse as parse_ldraw, Header};
 use brick_ldraw::model::{
-    bake_model_with, official_reference, submodel_index, AuthoredColumns, BakeOptions,
-    ModelInstance, RationalText, UndrawnSections,
+    bake_model_with, mpd_sections, official_reference, submodel_index, AuthoredColumns,
+    BakeOptions, ModelInstance, ModelSource, RationalText, UndrawnSections,
 };
 use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -76,6 +76,7 @@ struct Args {
     third_party_root: Option<PathBuf>,
     track_catalog: Option<PathBuf>,
     part_roles: PathBuf,
+    joining_parts: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -111,6 +112,7 @@ fn parse_args() -> Result<Args, String> {
         third_party_root: values.get("--third-party-root").map(PathBuf::from),
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
         part_roles: take("--part-roles")?.into(),
+        joining_parts: take("--joining-parts")?.into(),
     })
 }
 
@@ -153,7 +155,7 @@ fn authored_identification_json(columns: &AuthoredColumns) -> Value {
 }
 
 fn part_summary(part: &CompiledPart) -> Value {
-    let [min, max] = part.mesh.bounds().unwrap_or([[0.0; 3]; 2]);
+    let [min, max] = part.bounds().unwrap_or([[0.0; 3]; 2]);
     json!({
         "triangles": part.mesh.triangle_count(),
         "vertices": part.mesh.vertex_count(),
@@ -456,7 +458,12 @@ fn part_cells<'s, L: Library>(
         .lattice(&baked.instances, &drawn_shapes)
         .map_err(|e| format!("{reference}: {e}"))?;
     let cover = baker
-        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .cover(
+            &baked.instances,
+            &drawn_shapes,
+            lattice.as_ref(),
+            CoverShard::WHOLE,
+        )
         .map_err(|e| format!("{reference}: {e}"))?;
     let per_instance = vec![sites; baked.instances.len()];
     let found = unseatable(&baked.instances, &per_instance);
@@ -781,6 +788,43 @@ fn connector_records<L: Library, S: Library>(
         );
     }
     Ok(indexes)
+}
+
+struct JoiningParts {
+    ids: Vec<String>,
+    unbundled: Vec<Value>,
+}
+
+fn joining_parts<L: Library>(
+    library: &L,
+    listing: &Value,
+    bundled: &[Value],
+    credits: &mut BTreeMap<String, Value>,
+) -> Result<JoiningParts, String> {
+    let known: BTreeSet<&str> = bundled
+        .iter()
+        .filter_map(|part| part["id"].as_str())
+        .collect();
+    let mut joining = JoiningParts {
+        ids: Vec::new(),
+        unbundled: Vec::new(),
+    };
+    for name in strings(listing, "joining")? {
+        let id = format!("{LDRAW_NAMESPACE}:{name}");
+        if !known.contains(id.as_str()) {
+            let path = format!("parts/{name}.dat");
+            let file = library
+                .parsed(&path)
+                .ok_or_else(|| format!("{path} joins pin holes but isn't pinned"))?;
+            let entry = credit(&path, &file.header);
+            joining
+                .unbundled
+                .push(json!({ "id": id, "path": path, "license": file.header.license }));
+            credits.entry(path).or_insert(entry);
+        }
+        joining.ids.push(id);
+    }
+    Ok(joining)
 }
 
 fn derived_track_parts(
@@ -1109,7 +1153,6 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
-                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
                     ..BakeOptions::default()
                 },
             ),
@@ -1117,7 +1160,6 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.fixtures,
                 BakeOptions {
                     omr_authoring_identification: entry["identifyAuthored"] == json!(true),
-                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
                     ..BakeOptions::default()
                 },
             ),
@@ -1133,7 +1175,10 @@ fn run(args: &Args) -> Result<(), String> {
         let (text, applied_errata) =
             apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
                 .map_err(|e| format!("{name}: {e}"))?;
-        let baked = bake_model_with(&text, options.clone()).map_err(|e| format!("{file}: {e}"))?;
+        let parsed_model = ModelSource::read(&text, Some(brick_compile_cli::flexible_donors()));
+        let baked = parsed_model
+            .bake(options.clone())
+            .map_err(|e| format!("{file}: {e}"))?;
         let paths = brick_ldraw::model::path_sources(&text, brick_compile_cli::flexible_donors());
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         let mut not_drawn: Vec<Value> = Vec::new();
@@ -1149,6 +1194,7 @@ fn run(args: &Args) -> Result<(), String> {
             not_drawn.push(json!({ "section": loose.section, "kind": "looseGeometry", "triangles": loose.triangles, "quads": loose.quads, "reason": reason }));
         }
         let mut inline_parts: Vec<Value> = Vec::new();
+        let sections = mpd_sections(&text);
         for part in &baked.inline_parts {
             if let Some(reason) = acknowledged.get(&part.inline) {
                 used.insert(part.inline.clone());
@@ -1169,7 +1215,7 @@ fn run(args: &Args) -> Result<(), String> {
             if paths.contains_key(&part.inline) {
                 continue;
             }
-            let comparison = compare_inline_part(&library, &text, &part.inline, &part.official)
+            let comparison = compare_inline_part(&library, &sections, &part.inline, &part.official)
                 .map_err(|e| format!("{file}: {}: {e:?}", part.inline))?;
             if !comparison.equivalent() {
                 return Err(format!(
@@ -1289,12 +1335,14 @@ fn run(args: &Args) -> Result<(), String> {
             .map(|&index| &shapes[index])
             .collect();
         let drawn_mask: Vec<bool> = baked.instances.iter().map(is_drawn).collect();
-        let kept = keep_authored_joints(&text, &options, &drawn_mask, &drawn_faces)
+        let kept = keep_authored_joints(&parsed_model, &options, &drawn_mask, &drawn_faces)
             .map_err(|e| format!("{file}: {e}"))?;
         let baked = if kept == KeptJoints::default() {
             baked
         } else {
-            bake_model_with(&text, kept.options(&options)).map_err(|e| format!("{file}: {e}"))?
+            parsed_model
+                .bake(kept.options(&options))
+                .map_err(|e| format!("{file}: {e}"))?
         };
         let drawn: Vec<ModelInstance> = baked
             .instances
@@ -1322,8 +1370,8 @@ fn run(args: &Args) -> Result<(), String> {
             part_transforms.extend(instance.matrix.m);
         }
         let (vehicles, vehicle_issue): (Vec<Vehicle>, Option<String>) =
-            match baker.vehicles(&drawn, &drawn_faces, &rails) {
-                Ok(detected) => (detected, None),
+            match baker.reported_vehicles(&drawn, &drawn_faces, &rails) {
+                Ok((detected, issue)) => (detected, issue),
                 Err(VehiclesError::Detection(refusal)) => {
                     eprintln!("brick-compile: {file}: its vehicles are refused: {refusal}");
                     (Vec::new(), Some(refusal.to_string()))
@@ -1348,7 +1396,7 @@ fn run(args: &Args) -> Result<(), String> {
             Some(cached) => (cached["file"].clone(), cached["summary"].clone()),
             None => {
                 let cover = baker
-                    .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
+                    .cover(&drawn, &drawn_shapes, lattice.as_ref(), CoverShard::WHOLE)
                     .map_err(|e| format!("{file}: {e}"))?;
                 let pair = (cover_json(&cover), cover_summary(&cover));
                 if let (Some(path), Lod::Standard) = (&cached, args.lod) {
@@ -1506,8 +1554,14 @@ fn run(args: &Args) -> Result<(), String> {
             )
             .map_err(|e| format!("{file}: {e}"))?;
             let whole = overlay.instances;
+            let whole_shapes = whole
+                .iter()
+                .map(|instance| overlay_baker.lattice_shape(&instance.part))
+                .collect::<Result<Vec<LatticeShape>, _>>()
+                .map_err(|e| format!("{file}: {e}"))?;
+            let drawn: Vec<&LatticeShape> = whole_shapes.iter().collect();
             let whole_cover = overlay_baker
-                .cover(&whole, lattice.as_ref(), CoverShard::WHOLE)
+                .cover(&whole, &drawn, lattice.as_ref(), CoverShard::WHOLE)
                 .map_err(|e| format!("{file}: {e}"))?;
             let mut whole_lattice = lattice_json.clone();
             if let Some(lattice) = &lattice {
@@ -1715,7 +1769,14 @@ fn run(args: &Args) -> Result<(), String> {
         }
         parts.push(summary);
     }
-    let indexes = connector_records(&mut extractor, &mut extractions, &parts, &args.out)?;
+    let joining = joining_parts(
+        &library,
+        &read_json(&args.joining_parts)?,
+        &parts,
+        &mut credits,
+    )?;
+    let recorded: Vec<Value> = parts.iter().chain(&joining.unbundled).cloned().collect();
+    let indexes = connector_records(&mut extractor, &mut extractions, &recorded, &args.out)?;
     let connectivity_source = &palette["connectivitySource"];
     let connectivity_index = json!({
         "package": "connectivity",
@@ -1773,6 +1834,7 @@ fn run(args: &Args) -> Result<(), String> {
         "compiler": compiler,
         "connectors": { "file": CONNECTOR_INDEX_FILE },
         "connectivity": { "file": CONNECTIVITY_INDEX_FILE },
+        "joiningParts": joining.ids,
         "rollingDiagnostics": { "file": ROLLING_DIAGNOSTICS_FILE },
         "pierCourses": pier_courses.json(),
     });

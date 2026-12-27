@@ -44,8 +44,15 @@ export interface HoverBridgeCount {
   readonly waiting: boolean;
 }
 
+export interface HitPiece {
+  readonly of: "placed" | "held";
+  readonly label: string;
+  readonly instance: number;
+}
+
 export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
+  readonly inTheWay: HitPiece | null;
   readonly part: string;
   readonly partLabel: string;
   readonly wholeModel: boolean;

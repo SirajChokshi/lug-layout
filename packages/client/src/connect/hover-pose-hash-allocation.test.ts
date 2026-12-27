@@ -7,7 +7,7 @@ import { CursorPick } from "../edit/cursor-pick.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { Editor } from "../edit/editor.ts";
 import { startEditor } from "./allocation-editor.test-support.ts";
-import { PlacementSearch } from "./placement-search.ts";
+import { sessionModel, sessionOf } from "../layout/layout-module.test-support.ts";
 
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
@@ -31,7 +31,7 @@ async function imported(editor: Editor, name: string, bytes: Uint8Array): Promis
 }
 
 async function holdingTheYardAroundItsJoin() {
-  const { editor, backend } = await startEditor();
+  const { editor, backend, container } = await startEditor();
   const yard = await imported(editor, CRANE_YARD, await readFile(CRANE_YARD_FILE));
   await chosen(editor, yard);
   backend.aim(0, 0);
@@ -48,16 +48,12 @@ async function holdingTheYardAroundItsJoin() {
       picks.push(pick);
     }
   }
-  const search = editor["search"];
-  if (!(search instanceof PlacementSearch)) {
-    throw new Error("the placement search is another class");
-  }
   const held = editor["active"];
   if (!held) throw new Error(`${CRANE_YARD} isn't held`);
   return {
     placements: editor.snapshot().placements,
-    search,
-    model: editor["connectedOf"](held).model,
+    search: sessionOf(container).search,
+    model: sessionModel(container, editor["connectedOf"](held).model),
     picks,
   };
 }

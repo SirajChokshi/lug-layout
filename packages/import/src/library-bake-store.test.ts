@@ -1,8 +1,10 @@
 import {
   contentAddressedFile,
+  encodeCatalogPack,
   LIBRARY_BAKE_BUCKETS,
   LIBRARY_BAKE_FORMAT,
   LIBRARY_BAKE_INDEX_FILE,
+  LIBRARY_BAKE_PACK_LISTING,
   libraryBakeBucket,
   type LibraryBakeIndex,
   type LibraryBakePart,
@@ -274,4 +276,62 @@ it("tries a failed index or bucket download again on the next lookup", async () 
   const recovered = await store.lookup(PARTS, OPTIONS);
 
   expect([indexDown.size, bucketsDown.size, recovered.size]).toEqual([0, 0, PARTS.length]);
+});
+
+const PACK_FILE = "packs/town.pack";
+
+function packed(): Served {
+  const { files, parts } = served();
+  const inPack = PARTS.slice(0, 2).map((id) => {
+    const part = parts.get(id);
+    if (!part) throw new Error(`${id} is not served`);
+    return [id, part] as const;
+  });
+  const listing = new TextEncoder().encode(JSON.stringify({ parts: Object.fromEntries(inPack) }));
+  const pack = encodeCatalogPack([
+    [LIBRARY_BAKE_PACK_LISTING, listing],
+    ...inPack.map(([, { record }]) => [record, files.get(record) ?? new Uint8Array()] as const),
+  ]);
+  const file = contentAddressedFile(PACK_FILE, sha256(pack));
+  const withPack = served((index) => ({
+    ...index,
+    packs: [{ file, parts: inPack.map(([id]) => id) }],
+  }));
+  withPack.files.set(file, pack);
+  return withPack;
+}
+
+it("reads a world's packed parts in one request, and only the rest from buckets and record files", async () => {
+  const { files, pin, parts } = packed();
+  const requests: string[] = [];
+  const store = new LibraryBakeStore(BASE_URL, pin, serving(files, requests), memoryCache());
+
+  const found = await store.lookup(PARTS, OPTIONS);
+  const records = await Promise.all(PARTS.map((id) => store.bytes(found.get(id)?.record ?? "")));
+
+  expect(found).toEqual(parts);
+  expect(records.map((bytes) => new TextDecoder().decode(bytes))).toEqual([
+    "record 3001",
+    "record 3002",
+    "record 3626c",
+  ]);
+  expect(requests.map((url) => url.slice(BASE_URL.length).split(/[/.]/u)[0])).toEqual([
+    "library-bake",
+    "packs",
+    "buckets",
+    "records",
+  ]);
+});
+
+it("reads the buckets and record files when a pack isn't served", async () => {
+  const { files, pin, parts } = packed();
+  const missing = serving(files, [], (file) => file.startsWith("packs/"));
+  const store = new LibraryBakeStore(BASE_URL, pin, missing, memoryCache());
+
+  const found = await store.lookup(PARTS, OPTIONS);
+
+  expect(found).toEqual(parts);
+  expect(new TextDecoder().decode(await store.bytes(found.get(PARTS[0] ?? "")?.record ?? ""))).toBe(
+    "record 3001",
+  );
 });

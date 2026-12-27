@@ -6,7 +6,10 @@ pub mod constants {
 }
 pub mod exact;
 pub mod identify;
+pub mod sorting;
 pub mod trig;
 pub mod units;
 pub mod vec3;
 pub mod zeta16;
+
+pub use sorting::{sort, sort_by, sort_by_key};

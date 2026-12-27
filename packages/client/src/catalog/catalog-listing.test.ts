@@ -1,5 +1,9 @@
+import { readFile } from "node:fs/promises";
+import type { ModelErratum } from "@brr/schema/bundle";
+import { contentSha256 } from "@brr/storage";
 import { describe, expect, it } from "vitest";
 import { frameVariantFile } from "../edit/frame-variant.ts";
+import { framedCopyText, omrErrataOf, recordedOmrSource } from "./recorded-corrections.ts";
 import { pierFile, type PierCourse } from "../edit/pier-kit.ts";
 import { tippedVariantFile } from "../edit/tipped-variant.ts";
 import { catalogView, importListing, type ImportFacts } from "./catalog-listing.ts";
@@ -55,8 +59,8 @@ describe("catalog listing of an imported file", () => {
     expect(importListing(facts(tree, [["ldraw:3470", 2]]))).toEqual({
       kind: "part",
       item: "ldraw:3470@2",
-      label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
-      shortLabel: "Plant Tree Oval 4 x 4 x 6",
+      label: "3470 Plant Tree Oval 4 × 4 × 6, Green",
+      shortLabel: "Plant Tree Oval 4 × 4 × 6",
       color: GREEN,
     });
   });
@@ -80,8 +84,8 @@ describe("catalog listing of an imported file", () => {
       {
         kind: "part",
         item: "ldraw:3001@72",
-        label: "3001 Brick 2 x 4, Dark Bluish Gray",
-        shortLabel: "Brick 2 x 4",
+        label: "3001 Brick 2 × 4, Dark Bluish Gray",
+        shortLabel: "Brick 2 × 4",
         color: DARK_GREY,
       },
       { kind: "file" },
@@ -201,5 +205,61 @@ describe("catalog view of a catalog item", () => {
       heldElsewhere: tree.id,
       absent: undefined,
     });
+  });
+});
+
+describe("credits of a framed copy of a pinned OMR file", () => {
+  it("keeps the pinned file's errata on a framed copy saved without a source marker, and on a framed copy of that copy", async () => {
+    const bytes = new Uint8Array(
+      await readFile(new URL("../../../../.cache/omr/2150-1.mpd", import.meta.url)),
+    );
+    const recorded = (
+      JSON.parse(
+        await readFile(
+          new URL("../../../../tools/asset-pipeline/omr-errata.json", import.meta.url),
+          "utf8",
+        ),
+      ) as { errata: ReadonlyArray<ModelErratum & { model: string; sha256: string }> }
+    ).errata.filter((erratum) => erratum.model === "2150-1");
+    const sha256 = await contentSha256(bytes);
+    const pinned = { [sha256]: recorded };
+    const source = { sha256, name: "2150-1.mpd", bytes };
+    const corrections = {
+      model: "2150-1",
+      errata: recorded,
+      identification: undefined,
+      framed: null,
+    };
+    const framedBytes = new TextEncoder().encode(
+      framedCopyText(corrections, { pinned: source, offsetSixteenths: Int32Array.of(0, 0, 160) }),
+    );
+    const framed = {
+      sha256: await contentSha256(framedBytes),
+      name: "framed.ldr",
+      bytes: framedBytes,
+    };
+    const nested = frameVariantFile(
+      framed,
+      { text: new TextDecoder().decode(framedBytes), customFiles: [] },
+      [160, 0, 0],
+    );
+    const nestedFile = {
+      sha256: await contentSha256(nested.bytes),
+      name: nested.name,
+      bytes: nested.bytes,
+    };
+    const edited = new TextEncoder().encode(
+      new TextDecoder().decode(framedBytes).replace("\n0 main", "\n0 maim"),
+    );
+
+    expect({
+      marked: recordedOmrSource(framedBytes),
+      framed: await omrErrataOf(framed, pinned),
+      nested: await omrErrataOf(nestedFile, pinned),
+      edited: await omrErrataOf(
+        { sha256: await contentSha256(edited), name: "edited.ldr", bytes: edited },
+        pinned,
+      ),
+    }).toEqual({ marked: null, framed: recorded, nested: recorded, edited: [] });
   });
 });

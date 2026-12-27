@@ -23,6 +23,7 @@ pub struct TopBox {
 
 pub struct TopsBody {
     boxes: Vec<TopBox>,
+    tallest: f64,
     road: bool,
     grid_x: i64,
     grid_z: i64,
@@ -93,8 +94,13 @@ impl TopsBody {
                 }
             }
         }
+        let tallest = boxes
+            .iter()
+            .map(|b| b.rest_top)
+            .fold(f64::NEG_INFINITY, f64::max);
         Some(TopsBody {
             boxes,
+            tallest,
             road,
             grid_x,
             grid_z,
@@ -287,6 +293,14 @@ impl Surroundings for PlacedTops {
             beside = Some((placed.id, at));
         }
         beside.map(|(id, top)| (id, top_in_sixteenths(top)))
+    }
+
+    fn tallest_top(&self, placement: i32) -> f64 {
+        self.placed
+            .get(&placement)
+            .map_or(f64::NEG_INFINITY, |placed| {
+                top_in_sixteenths(placed.y_ldu + placed.body.tallest)
+            })
     }
 }
 

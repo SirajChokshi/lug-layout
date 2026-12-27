@@ -2,6 +2,7 @@ import {
   LibraryConnectorsPin,
   LibraryEndFaces,
   LibraryMoves,
+  LibraryPins,
   LibrarySeats,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -22,6 +23,7 @@ import {
   extractShadowArchive,
   pinnedShadowArchive,
 } from "../section-vocabulary.ts";
+import { readRecordPackGroups } from "../library-bake/record-packs.ts";
 import {
   reusablePublication,
   runPointerCommand,
@@ -37,6 +39,7 @@ import {
 import { phaseRun, selectedPhases, ONLY_FLAG, type CheckPhase } from "./check-phases.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
+import { LIBRARY_PINS, surveyPins } from "./pins-survey.ts";
 import { LIBRARY_SEATS, surveySeats } from "./seats-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 
@@ -141,6 +144,7 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
       ldraw: lock.source,
       shadow: shadow.source,
       sectionVocabulary: await fileSha256(join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary)),
+      packs: await readRecordPackGroups(repoRoot),
     });
   });
   const seconds = Math.round((performance.now() - started) / 1000);
@@ -262,6 +266,22 @@ async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void
   }
 }
 
+async function surveyOrCheckPins(check: boolean): Promise<void> {
+  const survey = await surveyPins({ libraryRoot: ldrawLibraryRoot, connectorsRoot: outRoot });
+  const summary = `${survey.joining.length} library parts join two pin holes`;
+  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_PINS), LibraryPins, survey, check);
+  if (outcome === "written") {
+    process.stdout.write(`wrote ${LIBRARY_PINS}: ${summary}\n`);
+  } else if (outcome === "differs") {
+    process.stderr.write(
+      `${LIBRARY_PINS} differs from the library parts this code finds joining two pin holes (${summary}); run library-connectors\n`,
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(`${LIBRARY_PINS} matches: ${summary}\n`);
+  }
+}
+
 async function readPin(): Promise<LibraryConnectorsPin> {
   const path = join(repoRoot, LIBRARY_CONNECTORS_PIN);
   return decodedOrThrow(
@@ -293,6 +313,7 @@ const PHASE_CHECKS: Readonly<
   "end-faces": (lock, check) => surveyOrCheckEndFaces(lock, availableParallelism(), check),
   moves: surveyOrCheckMoves,
   seats: surveyOrCheckSeats,
+  pins: (_lock, check) => surveyOrCheckPins(check),
 };
 
 const commands = {

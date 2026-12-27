@@ -87,6 +87,7 @@ describe("hotbar view", () => {
         footprint: { studsWide: 32, studsDeep: 32, sizeLabel: "32×32", wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
         sketch: null,
+        thumbnail: null,
         pinned: true,
         pinnable: true,
       },
@@ -105,6 +106,7 @@ describe("hotbar view", () => {
         },
         color: null,
         sketch: null,
+        thumbnail: null,
         pinned: false,
         pinnable: true,
       },
@@ -123,6 +125,7 @@ describe("hotbar view", () => {
         },
         color: null,
         sketch: null,
+        thumbnail: null,
         pinned: false,
         pinnable: true,
       },
@@ -141,27 +144,40 @@ describe("hotbar view", () => {
         },
         color: GREEN.rgb,
         sketch: null,
+        thumbnail: null,
         pinned: false,
         pinnable: true,
       },
     ]);
   });
 
-  it("shows a track blueprint's plan sketch in its slot, and keeps a set's footprint in its slot though the set has a rendered thumbnail", () => {
+  it("shows a track blueprint's plan sketch in its slot, gives a set's slot the picture its library row shows, and keeps the footprint for slots whose pictures are still to be drawn", () => {
     const hotbar = [
       { item: BLUEPRINT.id, pick: BLUEPRINT.id },
       { item: PICTURED_SET.id, pick: PICTURED_SET.id },
+      { item: IMPORTED.id, pick: IMPORTED.id },
+      { item: "ldraw:3470@2", pick: TREE.id },
     ].reduce(hotbarWith, EMPTY_HOTBAR);
 
     expect(
-      hotbarView(hotbar, [BLUEPRINT, PICTURED_SET]).map(({ item, sketch, footprint }) => ({
-        item,
-        sketch,
-        footprint: footprint !== null,
-      })),
+      hotbarView(hotbar, [BLUEPRINT, PICTURED_SET, IMPORTED, TREE]).map(
+        ({ pick, sketch, thumbnail, footprint }) => ({
+          pick,
+          sketch,
+          thumbnail,
+          footprint: footprint !== null,
+        }),
+      ),
     ).toEqual([
-      { item: BLUEPRINT.id, sketch: SKETCH, footprint: true },
-      { item: PICTURED_SET.id, sketch: null, footprint: true },
+      { pick: BLUEPRINT.id, sketch: SKETCH, thumbnail: null, footprint: true },
+      {
+        pick: PICTURED_SET.id,
+        sketch: null,
+        thumbnail: PICTURED_SET.thumbnail,
+        footprint: true,
+      },
+      { pick: IMPORTED.id, sketch: null, thumbnail: null, footprint: true },
+      { pick: TREE.id, sketch: null, thumbnail: null, footprint: true },
     ]);
   });
 

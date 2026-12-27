@@ -36,6 +36,8 @@ import {
   type MirrorSource,
   type ModelImportEngine,
   type PartConnectorSource,
+  openRecordIndexes,
+  type OpenRecordsRequest,
   type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
@@ -48,6 +50,7 @@ import { inject, injectable } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { IHeldWrites } from "./held-writes.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import { BUNDLE_CONNECTORS_KEY, keptFetch } from "./kept-library-fetch.ts";
 import {
   BAKE_HELPER_REGISTRY,
   BAKE_WRITES,
@@ -66,6 +69,7 @@ export interface IImportWorkerService {
     onProgress?: ImportProgressListener,
     onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
+  openRecords(request: OpenRecordsRequest): Promise<void>;
   prefetchRecords(request: PrefetchRecordsRequest): Promise<void>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
@@ -125,7 +129,11 @@ export class ImportWorkerService implements IImportWorkerService {
     ]);
     let records = this.connectorStores.get(key);
     if (records === undefined) {
-      const files = new VerifiedFiles(base.href, this.countedFetch, this.assetCache);
+      const files = new VerifiedFiles(
+        base.href,
+        keptFetch(this.countedFetch, this.assetCache, BUNDLE_CONNECTORS_KEY),
+        this.assetCache,
+      );
       const read = async (path: string): Promise<unknown> =>
         JSON.parse(utf8.decode(await files.kept(path)));
       records = new ConnectorRecords(
@@ -188,6 +196,15 @@ export class ImportWorkerService implements IImportWorkerService {
     return listing;
   }
 
+  openRecords(request: OpenRecordsRequest): Promise<void> {
+    return openRecordIndexes(
+      this.partRecords(request.libraryBake),
+      this.partConnectors(request, request.job.source),
+      request.job,
+      request.reach,
+    );
+  }
+
   async prefetchRecords(request: PrefetchRecordsRequest): Promise<void> {
     const { compiler } = await this.compilers.load();
     const prefetch = new RecordPrefetch(
@@ -202,11 +219,7 @@ export class ImportWorkerService implements IImportWorkerService {
       request.job,
       () => new Promise((resolve) => setTimeout(resolve, 0)),
     );
-    await Promise.allSettled([
-      prefetch.studs(),
-      prefetch.indexes(),
-      prefetch.models(request.texts),
-    ]);
+    await Promise.allSettled([prefetch.studs(), prefetch.models(request.texts)]);
   }
 
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {

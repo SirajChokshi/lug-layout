@@ -274,6 +274,13 @@ describe("world schema", () => {
     ]);
   });
 
+  it("refuses a colour on a track piece of a world v1 shard, which only a plan file's shard can hold", () => {
+    const decoded = decode(WorldShardV1, withTrack({ color: 8 }));
+    expect(decoded.ok ? [] : decoded.issues).toEqual([
+      { path: "$.track.0.color", message: "is not part of this format" },
+    ]);
+  });
+
   it("reports a fractional heading once", () => {
     const decoded = decode(WorldShardV1, withTrack({ heading: 16.5 }));
     expect(decoded.ok ? [] : decoded.issues).toEqual([

@@ -296,13 +296,13 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
     everyLine: [
       "3742 Rebrickable 3742 / 4 · Red · 6 · 0 · 6",
       "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
-      "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
+      "3020 Plate 2 × 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
       "3741a Rebrickable 3741 / 2 · Green · 3 · 3 · 0",
     ],
     linesToBuy: [
       "3742 Rebrickable 3742 / 4 · Red · 6 · 0 · 6",
       "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
-      "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
+      "3020 Plate 2 × 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
     ],
     offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
   });
@@ -385,11 +385,16 @@ test("the parts list splits a user's own models by builder, and each builder get
   await expect(sheet.locator(".member-sheet")).toContainText("my-sign.ldr");
   await expect(sheet.locator(".member-sheet")).not.toContainText("my-booth-with-extras.mpd");
   expect(await printedColors(sheet)).toContain(gracesColor);
+  await sheet.evaluate(() => {
+    window.print = () => document.body.setAttribute("data-printed", "");
+  });
+  await sheet.getByRole("button", { name: "Print" }).click();
+  await expect(sheet.locator("body[data-printed]")).toHaveCount(1);
   await sheet.close();
 
   await editor.chooseMode("build");
   await newWorldFromFileMenu(page, "Second show");
-  await page.getByRole("button", { name: /Start with an empty table/u }).click();
+  await expect(page.locator(".welcome")).toHaveCount(0);
   for (const name of ["Linus", "Mae"]) {
     await page.locator(`.builders-panel input[aria-label="New builder's name"]`).fill(name);
     await page.getByRole("button", { name: "Add builder" }).click();

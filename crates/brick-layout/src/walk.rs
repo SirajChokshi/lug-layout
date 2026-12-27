@@ -8,6 +8,7 @@ use crate::check::{
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::rest::{Rest, RestError};
+use crate::side_flush::SideFlush;
 use crate::solver::{Candidates, ProposalProgress, SnapWindow, SolverError, StudTops, Votes};
 use crate::sparse::WalkProgress;
 use crate::turn::QuarterTurn;
@@ -319,6 +320,7 @@ impl Region {
         self.cells != NO_REGION
             && self.pose.turn == turn
             && self.turns >= turns
+            && on_one_stud_grid(self.pose, window.pose)
             && (window.pose.x - self.pose.x).abs() + reach(window.cells) <= reach(self.cells)
             && (window.pose.z - self.pose.z).abs() + reach(window.cells) <= reach(self.cells)
             && (window.pose.y_plates - self.pose.y_plates).abs() + window.plates <= self.plates
@@ -399,6 +401,7 @@ struct Flight {
     cover_attempt: u32,
     stage: Stage,
     covering: bool,
+    besides: bool,
     cover_revision: u32,
     cover_restarts: u32,
     phase: Phase,
@@ -603,6 +606,10 @@ fn turned(turn: QuarterTurn, by: i32) -> QuarterTurn {
     QuarterTurn::ALL[(i32::from(turn.index()) + by).rem_euclid(TURNS) as usize]
 }
 
+fn on_one_stud_grid(a: LatticePose, b: LatticePose) -> bool {
+    (a.x - b.x) % STUD_LDU == 0 && (a.z - b.z) % STUD_LDU == 0
+}
+
 fn quarter_turns_apart(turn: i32) -> i32 {
     let turns = turn.rem_euclid(TURNS);
     turns.min(TURNS - turns)
@@ -640,6 +647,7 @@ pub struct Walker {
     pub plugin: PluginStage,
     memo: PoseMemo,
     memo_key: Option<MemoKey>,
+    memo_withheld: FxHashSet<i32>,
     held_region: Region,
     turned_region: Region,
     proposing: Region,
@@ -655,6 +663,7 @@ pub struct Walker {
     level_poses: Vec<LatticePose>,
     bridged: Vec<u32>,
     lift: StudTopLift,
+    sides: SideFlush,
     flight: Option<Flight>,
 }
 
@@ -664,6 +673,7 @@ impl Default for Walker {
             plugin: PluginStage::default(),
             memo: PoseMemo::default(),
             memo_key: None,
+            memo_withheld: FxHashSet::default(),
             held_region: Region::NONE,
             turned_region: Region::NONE,
             proposing: Region::NONE,
@@ -679,6 +689,7 @@ impl Default for Walker {
             level_poses: Vec::new(),
             bridged: Vec::new(),
             lift: StudTopLift::default(),
+            sides: SideFlush::default(),
             flight: None,
         }
     }
@@ -733,6 +744,7 @@ impl Walker {
                 revision: aim.revision,
                 moving: aim.moving,
             },
+            worlds.bodies.withheld(),
             key_count,
         );
         self.flight = Some(Flight {
@@ -745,6 +757,11 @@ impl Walker {
             cover_attempt: 0,
             stage: Stage::Held,
             covering: false,
+            besides: window.radius > 0.0
+                && window.first_turn == 0
+                && window.pose.y_plates == aim.table_y_plates
+                && checked.accepted
+                && checked.footing == Footing::Table,
             cover_revision: 0,
             cover_restarts: 0,
             phase: Phase::Cover,
@@ -773,7 +790,7 @@ impl Walker {
                 chosen: None,
             });
         }
-        let chosen = self.finish_walk(worlds, &flight)?;
+        let chosen = self.finish_walk(worlds, checker, &flight)?;
         self.flight = None;
         Ok(Advanced {
             step: Step::Settled,
@@ -868,12 +885,14 @@ impl Walker {
         self.rest_levels[usize::from(pose.turn.index()) * window.levels() as usize + level]
     }
 
-    fn prepare_memo(&mut self, key: MemoKey, count: usize) {
-        if self.memo_key == Some(key) && self.memo.room_for(count) {
+    fn prepare_memo(&mut self, key: MemoKey, withheld: &FxHashSet<i32>, count: usize) {
+        let known = self.memo_key == Some(key) && self.memo_withheld == *withheld;
+        if known && self.memo.room_for(count) {
             return;
         }
         self.memo.reset();
         self.memo_key = Some(key);
+        self.memo_withheld.clone_from(withheld);
         self.held_region = Region::NONE;
         self.turned_region = Region::NONE;
     }
@@ -981,8 +1000,7 @@ impl Walker {
             self.turned_region = self.proposing;
         }
         for (pose, _) in self.proposals.iter() {
-            if (pose.x - window.pose.x) % STUD_LDU != 0 || (pose.z - window.pose.z) % STUD_LDU != 0
-            {
+            if !on_one_stud_grid(pose, window.pose) {
                 continue;
             }
             let slot = self.memo.slot(pose)?;
@@ -1097,6 +1115,50 @@ impl Walker {
             }
         }
         Ok(true)
+    }
+
+    fn flush_beside(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        checker: &mut Checker,
+        aim: &Aim,
+    ) -> Result<Option<Chosen>, WalkError> {
+        let window = aim.window;
+        let volumes = worlds.bodies.body_volumes(aim.body)?;
+        let (world, held, exemptions) = worlds
+            .bodies
+            .split_held(volumes, volume_pose(window.pose))?;
+        exemptions.moving = aim.moving;
+        self.sides.rank(
+            &world.index,
+            held,
+            exemptions,
+            window.cells,
+            window.radius * window.radius,
+        );
+        for k in 0..self.sides.ranked.len() {
+            let flush = self.sides.ranked[k];
+            let pose = LatticePose::new(
+                window.pose.x + flush.dx,
+                window.pose.z + flush.dz,
+                window.pose.y_plates,
+                window.pose.turn,
+            );
+            let checked = self.check_at(worlds, checker, aim, pose, CheckOp::Verdict)?;
+            if !checked.accepted || checked.footing != Footing::Table {
+                continue;
+            }
+            if flush.dx == 0 && flush.dz == 0 {
+                return Ok(None);
+            }
+            return Ok(Some(Chosen {
+                pose,
+                votes: 0,
+                footing: checked.footing,
+                footed_by: checked.footed_by,
+            }));
+        }
+        Ok(None)
     }
 
     fn check_at(
@@ -1233,8 +1295,14 @@ impl Walker {
     fn finish_walk(
         &mut self,
         worlds: &mut CheckWorlds<'_>,
+        checker: &mut Checker,
         flight: &Flight,
     ) -> Result<Option<Chosen>, WalkError> {
+        if !flight.resting.found && flight.besides {
+            if let Some(flush) = self.flush_beside(worlds, checker, &flight.aim)? {
+                return Ok(Some(flush));
+            }
+        }
         let chosen = if flight.resting.found {
             flight.resting
         } else {

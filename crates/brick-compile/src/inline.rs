@@ -3,14 +3,13 @@ use std::collections::{BTreeMap, HashMap};
 use crate::compile::{refuse_malformed, CompileError};
 use brick_ldraw::flatten::{Flattened, Flattener};
 use brick_ldraw::library::{Library, Lod};
-use brick_ldraw::model::mpd_sections;
 use brick_solid::mesh::WELD_EPSILON_LDU;
 use brick_solid::surface::{surface_match, Face, SurfaceMatch};
 
 const LIBRARY_DIRECTORIES: [&str; 2] = ["parts/", "p/"];
 
 struct SectionsFirst<'a, L: Library> {
-    sections: HashMap<String, String>,
+    sections: &'a HashMap<String, String>,
     library: &'a L,
 }
 
@@ -58,14 +57,11 @@ fn faces_by_color(flattened: &Flattened) -> BTreeMap<u32, Vec<Face>> {
 
 pub fn compare_inline_part<L: Library>(
     library: &L,
-    model_source: &str,
+    sections: &HashMap<String, String>,
     inline: &str,
     official: &str,
 ) -> Result<InlineComparison, CompileError> {
-    let sections_first = SectionsFirst {
-        sections: mpd_sections(model_source),
-        library,
-    };
+    let sections_first = SectionsFirst { sections, library };
     let mut inline_flattener = Flattener::new(&sections_first, Lod::Standard, &[]);
     let inline_flattened = inline_flattener.flatten(inline);
     let mut official_flattener = Flattener::new(library, Lod::Standard, &[]);

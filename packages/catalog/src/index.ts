@@ -2,10 +2,16 @@ export { AssetResponseError } from "./asset-response-error.ts";
 export { AssetStalledError } from "./asset-stalled-error.ts";
 export { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 export type { ICatalogApi } from "./catalog-api-client.ts";
+export {
+  EACH_BUNDLE_FILE_READ_AFRESH,
+  installBundleFileReads,
+  type BundleFileReads,
+} from "./bundle-file-reads.ts";
 export { catalogModule } from "./catalog.module.ts";
 export {
   DIRECT_COLOR_ALPHA,
   UNCOLOURED_EDGE_SRGB,
+  directColorCode,
   directColorSrgb,
   isDirectColor,
   ldrawColorText,

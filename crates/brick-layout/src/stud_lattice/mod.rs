@@ -67,6 +67,11 @@ struct Level {
     plane: u32,
 }
 
+struct LevelPlane {
+    bucket: u32,
+    cells: StudPlane,
+}
+
 #[derive(Clone, Copy)]
 struct Engagement {
     group: u32,
@@ -147,7 +152,8 @@ pub struct StudLatticeFinder {
     classes: MateClassTable,
     parts: FxHashMap<PartKey, Loaded>,
     placed: FxHashMap<PlacementId, Placed>,
-    planes: Vec<StudPlane>,
+    planes: Vec<LevelPlane>,
+    empty_planes: usize,
     buckets: Vec<Vec<Level>>,
     uses: Vec<u32>,
     present: Vec<u8>,
@@ -168,6 +174,7 @@ impl StudLatticeFinder {
             parts: FxHashMap::default(),
             placed: FxHashMap::default(),
             planes: Vec::new(),
+            empty_planes: 0,
             buckets: Vec::new(),
             uses: vec![0; usize::from(provenances)],
             present: Vec::new(),
@@ -277,9 +284,9 @@ impl StudLatticeFinder {
     }
 
     pub fn clear(&mut self) {
-        for plane in &mut self.planes {
-            plane.clear();
-        }
+        self.planes.clear();
+        self.empty_planes = 0;
+        self.buckets.clear();
         self.placed.clear();
         self.uses.fill(0);
         self.present_changed();
@@ -302,7 +309,7 @@ impl StudLatticeFinder {
             for engagement in lists.list(entry) {
                 let group = phases.group(engagement.group as usize);
                 probes.planes_scanned += 1;
-                n += finder.planes[engagement.plane as usize].count_under(
+                n += finder.planes[engagement.plane as usize].cells.count_under(
                     phases.raster(group),
                     group.rows,
                     group.words,
@@ -340,7 +347,7 @@ impl StudLatticeFinder {
                 let group = phases.group(g);
                 let has_studs = run.iter().any(|engagement| {
                     probes.planes_scanned += 1;
-                    finder.planes[engagement.plane as usize].count_under(
+                    finder.planes[engagement.plane as usize].cells.count_under(
                         phases.raster(group),
                         group.rows,
                         group.words,
@@ -355,7 +362,7 @@ impl StudLatticeFinder {
                     let x = at.cell_x + member.cell_x;
                     let z = at.cell_z + member.cell_z;
                     for engagement in run {
-                        let plane = &finder.planes[engagement.plane as usize];
+                        let plane = &finder.planes[engagement.plane as usize].cells;
                         let held_y = group.y + at.base_y;
                         let centre_x = x * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
                         let centre_z = z * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
@@ -562,29 +569,44 @@ impl StudLatticeFinder {
         owner: i32,
         adding: bool,
     ) -> Result<(), StudLatticeError> {
-        for stamp in stamps {
-            let plane = match self.level_at(stamp.bucket, stamp.y) {
-                Some(plane) => plane,
-                None if adding => self.add_level(stamp.bucket, stamp.y),
-                None => {
-                    return Err(StudLatticeError::NoLevel {
-                        cell_x: stamp.cell_x,
-                        cell_z: stamp.cell_z,
-                    })
+        for (index, stamp) in stamps.iter().enumerate() {
+            if let Err(refused) = self.apply_one(stamp, owner, adding) {
+                if adding {
+                    self.apply(&stamps[..index], owner, false)?;
                 }
-            };
-            let plane = &mut self.planes[plane as usize];
-            if adding {
-                plane
-                    .add(stamp.cell_x, stamp.cell_z, owner)
-                    .map_err(StudLatticeError::Plane)?;
-            } else {
-                plane
-                    .remove(stamp.cell_x, stamp.cell_z, owner)
-                    .map_err(StudLatticeError::Plane)?;
+                return Err(refused);
             }
-            self.use_provenance(stamp.provenance, adding);
         }
+        Ok(())
+    }
+
+    fn apply_one(
+        &mut self,
+        stamp: &Stamp,
+        owner: i32,
+        adding: bool,
+    ) -> Result<(), StudLatticeError> {
+        let plane = match self.level_at(stamp.bucket, stamp.y) {
+            Some(plane) => plane,
+            None if adding => self.add_level(stamp.bucket, stamp.y),
+            None => {
+                return Err(StudLatticeError::NoLevel {
+                    cell_x: stamp.cell_x,
+                    cell_z: stamp.cell_z,
+                })
+            }
+        };
+        let plane = &mut self.planes[plane as usize].cells;
+        let was_empty = plane.is_empty();
+        if adding {
+            plane.add(stamp.cell_x, stamp.cell_z, owner)
+        } else {
+            plane.remove(stamp.cell_x, stamp.cell_z, owner)
+        }
+        .map_err(StudLatticeError::Plane)?;
+        self.empty_planes += usize::from(plane.is_empty());
+        self.empty_planes -= usize::from(was_empty);
+        self.use_provenance(stamp.provenance, adding);
         Ok(())
     }
 
@@ -602,13 +624,29 @@ impl StudLatticeFinder {
         if self.buckets.len() <= b {
             self.buckets.resize_with(b + 1, Vec::new);
         }
-        let plane = self.planes.len() as u32;
-        self.planes.push(StudPlane::new());
+        let plane = self.empty_plane(bucket);
         let levels = &mut self.buckets[b];
         let at = levels.partition_point(|level| level.y < y);
         levels.insert(at, Level { y, plane });
         self.epoch += 1;
         plane
+    }
+
+    fn empty_plane(&mut self, bucket: u32) -> u32 {
+        if self.empty_planes > 0 {
+            if let Some(at) = self.planes.iter().position(|plane| plane.cells.is_empty()) {
+                let plane = &mut self.planes[at];
+                self.buckets[plane.bucket as usize].retain(|level| level.plane != at as u32);
+                plane.bucket = bucket;
+                return at as u32;
+            }
+        }
+        self.planes.push(LevelPlane {
+            bucket,
+            cells: StudPlane::new(),
+        });
+        self.empty_planes += 1;
+        self.planes.len() as u32 - 1
     }
 
     fn use_provenance(&mut self, provenance: u8, adding: bool) {
@@ -807,19 +845,19 @@ mod tests {
                 .unwrap();
         };
         let mut filler = StudConnectors::with_capacity(1);
-        filler.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        filler.push([half, 0, half], Some(Axis::NegY), 0);
         let mut refused = StudConnectors::with_capacity(2);
-        refused.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
-        refused.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
-        let mut held = StudConnectors::with_capacity(1);
-        held.push(
+        refused.push(
             [half + STUD_SIXTEENTHS, PLATE_SIXTEENTHS, half],
             Some(Axis::PosY),
             0,
         );
-        load(&mut finder, PLATE_PART, &filler, &[STUD]);
-        load(&mut finder, PartKey(3), &refused, &[SOCKET, STUD]);
-        load(&mut finder, HELD, &held, &[STUD]);
+        refused.push([half, 0, half], Some(Axis::NegY), 0);
+        let mut held = StudConnectors::with_capacity(1);
+        held.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
+        load(&mut finder, PLATE_PART, &filler, &[SOCKET]);
+        load(&mut finder, PartKey(3), &refused, &[STUD, SOCKET]);
+        load(&mut finder, HELD, &held, &[SOCKET]);
         let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
         for owner in 0..255 {
             finder.insert(PlacementId(owner), PLATE_PART, at).unwrap();
@@ -829,7 +867,7 @@ mod tests {
         finder
             .mates(
                 HELD,
-                LatticePose::new(0, 0, -1, QuarterTurn::R0),
+                LatticePose::new(0, 0, 1, QuarterTurn::R0),
                 &mut mates,
                 &mut Probes::default(),
             )
@@ -1030,5 +1068,20 @@ mod tests {
         assert_eq!(owners(&finder), [3]);
         finder.remove(PlacementId(3), PLATE_PART, base).unwrap();
         assert_eq!(signature(&finder, on_top), (0, Vec::new()));
+    }
+
+    #[test]
+    fn a_part_carried_far_and_high_keeps_no_more_planes_than_placing_it_takes() {
+        let mut finder = finder();
+        let mut at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        finder.insert(PlacementId(1), PLATE_PART, at).unwrap();
+        let planes = finder.planes.len();
+        for _ in 0..500 {
+            finder.remove(PlacementId(1), PLATE_PART, at).unwrap();
+            at = shifted(at, [70, 130], 1);
+            finder.insert(PlacementId(1), PLATE_PART, at).unwrap();
+        }
+        assert_eq!(finder.planes.len(), planes);
+        assert_eq!(finder.buckets.iter().map(Vec::len).sum::<usize>(), planes);
     }
 }

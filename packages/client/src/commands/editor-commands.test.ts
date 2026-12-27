@@ -6,6 +6,7 @@ import type { TrackDragView } from "../edit/track-drag.ts";
 import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
@@ -62,6 +63,13 @@ describe("shortcut map", () => {
       "]": ["select-next", "throttle-up"],
       "[": ["select-previous", "throttle-down"],
     });
+  });
+
+  it("says where each command on a shared arrow key works, except the cursor moves, which answer by default", () => {
+    const arrows = COMMANDS.filter((spec) => spec.keys.some(({ key }) => key.startsWith("Arrow")));
+    expect(
+      arrows.filter((spec) => spec.where === undefined).every(({ id }) => id.startsWith("cursor-")),
+    ).toBe(true);
   });
 
   it("routes a shared chord to the first command that would act, and to the first bound when none would", () => {
@@ -125,7 +133,7 @@ describe("shortcut map", () => {
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
   });
 
-  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+  it("gives a field nobody has typed in undo, redo and save, and no other key", () => {
     expect([
       fromUntouchedField("z", { ctrlKey: true }),
       fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
@@ -137,7 +145,7 @@ describe("shortcut map", () => {
       fromUntouchedField("s", { ctrlKey: true }),
       fromUntouchedField("Backspace"),
       fromUntouchedField("3"),
-    ]).toEqual([null, null, null, null, null]);
+    ]).toEqual([null, null, "save", null, null]);
   });
 
   it("still opens and closes the palette with Cmd+K or Ctrl+K from a field", () => {
@@ -150,6 +158,8 @@ describe("shortcut map", () => {
     [{ key: "Escape" }, "Esc", "Esc"],
     [{ key: "?" }, "?", "?"],
     [{ key: "ArrowUp", shift: true }, "⇧↑", "Shift+↑"],
+    [{ key: "PageUp", shift: true }, "⇧Page Up", "Shift+Page Up"],
+    [{ key: "Home" }, "Home", "Home"],
   ])("labels %o per platform", (chord, mac, other) => {
     expect(chordText(chord, "mac")).toBe(mac);
     expect(chordText(chord, "other")).toBe(other);
@@ -294,11 +304,13 @@ describe("file commands", () => {
     "show-starters",
     "import-model",
     "import-layout",
+    "open-club-folder",
     "import-bluebrick",
     "add-to-world",
     "import-world",
     "export-world",
     "world-versions",
+    "open-plan",
   ];
   const ready: EditorSnapshot = {
     ...readyEditor(),
@@ -317,11 +329,33 @@ describe("file commands", () => {
   const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>
     FILE_COMMANDS.filter((id) => commandEnabled(id, snapshot, running));
 
-  it("opens no other world under a running train, but still exports the one it runs in", () => {
-    expect([live(ready), live(ready, play({}))]).toEqual([
-      FILE_COMMANDS,
-      ["import-model", "import-layout", "export-world"],
-    ]);
+  it("opens no other world in Play, but still exports the current world", () => {
+    const allowed = ["import-model", "import-layout", "open-club-folder", "export-world"];
+    expect([
+      live(ready),
+      live(ready, play({ status: "idle" })),
+      ...(["waiting", "loading", "running", "empty", "error"] as const).map((status) =>
+        live(ready, play({ status })),
+      ),
+    ]).toEqual([FILE_COMMANDS, FILE_COMMANDS, allowed, allowed, allowed, allowed, allowed]);
+  });
+
+  it("saves a plan file only while a plan is open, in a read-only tab and under a running train too", () => {
+    const planned = { ...ready, activePlan: "plan-1" };
+    expect([
+      commandEnabled("save-plan", ready),
+      commandEnabled("save-plan", planned),
+      commandEnabled("save-plan", { ...planned, readOnly: true }),
+      commandEnabled("save-plan", planned, play({})),
+    ]).toEqual([false, true, true, true]);
+  });
+
+  it("still exports the open world once the editor has stopped, when nothing else can get its edits out, and exports nothing while it loads", () => {
+    expect([
+      live({ ...ready, status: "stopped", error: "Error: WebGL2 context lost" }),
+      live({ ...ready, status: "loading" }),
+      live({ ...ready, status: "stopped", world: null }),
+    ]).toEqual([["export-world"], [], []]);
   });
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
@@ -330,10 +364,38 @@ describe("file commands", () => {
         (id) => id !== "new-world" && id !== "open-world" && id !== "world-versions",
       ),
       FILE_COMMANDS.filter(
-        (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
+        (id) =>
+          id !== "import-model" &&
+          id !== "import-layout" &&
+          id !== "open-club-folder" &&
+          id !== "add-to-world" &&
+          id !== "open-plan",
       ),
     ]);
   });
+
+  it("refuses to add a second member's file while one is still being read, saying an import is still running", () => {
+    const reading = { ...ready, openingFile: { file: "adas-shed.brr.zip", model: null } };
+    expect([live(reading), commandBlocker("add-to-world", reading)?.reason.code]).toEqual([
+      FILE_COMMANDS.filter((id) => id !== "add-to-world"),
+      REASON.importRunning,
+    ]);
+  });
+});
+
+it.each<[EditorSnapshot["status"], string]>([
+  ["loading", "the editor is still loading"],
+  ["stopped", "the editor isn't running; reload the page"],
+  ["error", "the editor isn't running; reload the page"],
+])("a command refused while the editor is %s says %s", (status, said) => {
+  const snapshot: EditorSnapshot = { ...readyEditor(), status };
+  const blocks = (["import-model", "new-world", "save-picture", "undo"] as const).map((id) =>
+    commandBlocker(id, snapshot),
+  );
+
+  expect(blocks.map((block) => (block === null ? null : reasonText(block.reason)))).toEqual(
+    blocks.map(() => said),
+  );
 });
 
 describe("showcase view keys", () => {

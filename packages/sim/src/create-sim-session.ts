@@ -22,6 +22,7 @@ export function createSimSession(scenario: SimScenario): SimSession {
     keeper && seed !== null ? autopilot(keeper, seed, capacity) : null,
     scenario.obstacles ?? null,
   );
+  scenario.switchStates?.forEach((state, index) => simulation.setSwitch(index, state));
   for (const train of scenario.trains) simulation.addTrain(train.spec, train.placement);
   if (railway?.kernel) {
     simulation.attachRoutes(

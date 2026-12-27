@@ -49,13 +49,16 @@ function roadsPanel(): (
     createElement(RoadsPanel, {
       editor,
       camera,
-      snapshot: { ...snapshot, roads: { ...snapshot.roads, placements: 1, toLookAt } },
+      snapshot: {
+        ...snapshot,
+        roads: { ...snapshot.roads, placements: 1, joinedCells: 1, toLookAt },
+      },
     });
 }
 
 function listedEnds(): ReadonlyArray<string | null> {
-  return within(screen.getByRole("list", { name: "Road edges to look at" }))
-    .getAllByRole("listitem")
+  return within(screen.getByRole("list", { name: "Open ends", hidden: true }))
+    .getAllByRole("listitem", { hidden: true })
     .map((row) => row.querySelector("span")?.textContent ?? null);
 }
 
@@ -71,5 +74,72 @@ it("lists only the road ends still on the table after two copies of a user's roa
   expect({ stacked, left: listedEnds() }).toEqual({
     stacked: 6,
     left: ["Open end: my road, 32 studs", "Open end: my road, 32 studs"],
+  });
+});
+
+function issue(status: RoadIssueView["status"], line: number): RoadIssueView {
+  const frame = { minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 8, maxZ: 20 };
+  return {
+    status,
+    item: "my-street",
+    side: "minX",
+    line,
+    from: 0,
+    to: 80,
+    topLdu: 0,
+    cells: 4,
+    frame,
+  };
+}
+
+function shownFor(cells: { readonly mismatchedCells: number }) {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const editor = container.get(EDITOR);
+  const snapshot = editor.snapshot();
+  const roads = {
+    ...snapshot.roads,
+    placements: 1,
+    openCells: 8,
+    ...cells,
+    toLookAt: [
+      ...(cells.mismatchedCells > 0 ? [issue("mismatch", 0)] : []),
+      issue("open", 1),
+      issue("open", 2),
+    ],
+  };
+  const { container: root } = render(
+    createElement(RoadsPanel, {
+      editor,
+      camera: container.get(EDITOR_CAMERA),
+      snapshot: { ...snapshot, roads },
+    }),
+  );
+  return {
+    counts: Array.from(root.querySelectorAll(".road-key li"), (row) => row.textContent),
+    listed: Array.from(root.querySelectorAll(".road-issues li"))
+      .filter((row) => row.closest("details:not([open])") === null)
+      .map((row) => row.getAttribute("data-status")),
+    folded: root.querySelector("details:not([open]) > summary")?.textContent,
+  };
+}
+
+it("stays away while road edges are only open, then lists what doesn't line up and folds the open ends behind their count", () => {
+  expect({
+    loose: shownFor({ mismatchedCells: 0 }),
+    met: shownFor({ mismatchedCells: 4 }),
+  }).toEqual({
+    loose: { counts: [], listed: [], folded: undefined },
+    met: {
+      counts: ["Open8", "Doesn't line up4"],
+      listed: ["mismatch"],
+      folded: "2 open ends",
+    },
   });
 });
