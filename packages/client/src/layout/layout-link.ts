@@ -497,6 +497,24 @@ function binaryKey(value: Uint32Array | Float64Array): string {
   return text;
 }
 
+function roadKey(parts: RoadParts): string {
+  let a = HASH_SEED;
+  let b = 0x9e3779b9;
+  let c = 0x85ebca6b;
+  let d = 0xc2b2ae35;
+  for (const value of [parts.floats, parts.words]) {
+    const words = new Uint32Array(value.buffer, value.byteOffset, value.byteLength >>> 2);
+    for (let k = 0; k < words.length; k++) {
+      const word = words[k] ?? 0;
+      a = Math.imul(a ^ word, HASH_PRIME);
+      b = Math.imul(b ^ word, 0x5bd1e995);
+      c = Math.imul((c + word) | 0, 0x27d4eb2d) ^ (a >>> 13);
+      d = Math.imul((d ^ word) + b, 0x165667b1) ^ (c >>> 11);
+    }
+  }
+  return `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${parts.floats.length},${parts.words.length}|${a >>> 0},${b >>> 0},${c >>> 0},${d >>> 0}`;
+}
+
 function stagedKey(staged: StagedModelTable): string {
   const jobs = (staged.jobs ?? [])
     .map(
@@ -3197,7 +3215,7 @@ export class LayoutLink {
   private readonly roadSurfaces = new Map<string, BuiltRoadSurface>();
 
   roadsParts(parts: RoadParts): BuiltRoadSurface {
-    const key = `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${binaryKey(parts.floats)}|${binaryKey(parts.words)}`;
+    const key = roadKey(parts);
     const known = this.roadSurfaces.get(key);
     if (known) return known;
     const words = this.request();
