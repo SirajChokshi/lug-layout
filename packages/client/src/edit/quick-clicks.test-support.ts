@@ -188,11 +188,65 @@ export class Builder {
     await this.settled();
   }
 
+  private errorsRaised(): ReadonlyArray<unknown> {
+    const raised: unknown[] = [];
+    const later = globalThis.queueMicrotask;
+    vi.stubGlobal("queueMicrotask", (run: () => void) =>
+      later(() => {
+        try {
+          run();
+        } catch (error) {
+          raised.push(error);
+        }
+      }),
+    );
+    return raised;
+  }
+
+  failNext(
+    broken: "clickHeld" | "groupRefusal" | "commitGroup" | "commitFill",
+  ): ReadonlyArray<unknown> {
+    const { editor } = this;
+    Object.defineProperty(editor, broken, {
+      configurable: true,
+      value: () => {
+        Reflect.deleteProperty(editor, broken);
+        throw new Error(`${broken} failed`);
+      },
+    });
+    return this.errorsRaised();
+  }
+
+  failWaitingClick(): ReadonlyArray<unknown> {
+    const { editor } = this;
+    const replay = editor["replayClick"].bind(editor);
+    const failing = editor["queuedClick"];
+    editor["replayClick"] = (queued) => {
+      if (queued === failing) throw new Error("the waiting click failed");
+      replay(queued);
+    };
+    return this.errorsRaised();
+  }
+
   hold({ loading = false }: { readonly loading?: boolean } = {}): void {
     this.holding = true;
     if (!loading) return;
     const imported = this.items.slice(0, this.parts.bricks.length);
     for (const item of imported) this.notLoaded.add(item);
+  }
+
+  async nudgeBeforeShapesArrive(): Promise<() => void> {
+    const { editor } = this;
+    const place = editor["placeGroup"].bind(editor);
+    editor["placeGroup"] = (...asked) => ({ ...place(...asked), waits: true });
+    this.act({ kind: "nudge" });
+    for (let turn = 0; turn < QUIET_TURNS; turn++) await this.pump();
+    if (editor["queuedGroup"] === null) throw new Error("the move doesn't wait");
+    return () => {
+      Reflect.deleteProperty(editor, "placeGroup");
+      editor["solidsAwaited"] = true;
+      editor["solidsArrived"]();
+    };
   }
 
   async give(): Promise<void> {

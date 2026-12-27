@@ -471,6 +471,49 @@ it.each(WAITING_ROWS)(
 );
 
 it(
+  "places the axle I clicked after a row that waited for its copy and then fails",
+  async () => {
+    const builder = await builderWith(AXLES);
+    builder.hold();
+    builder.act(pick(0));
+    builder.act(dragAcross(320, 480));
+    await builder.giveUntilRowWaits();
+    builder.act(clickAt(0, 640));
+    const raised = builder.failNext("commitFill");
+    await builder.give();
+
+    expect(raised).toHaveLength(1);
+    expect(builder.layout()).toEqual([
+      "part 0 at 0,640 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "takes down the row that waited for its copy and then fails, and fills a table after it",
+  async () => {
+    const builder = await builderWith(AXLES);
+    builder.hold();
+    builder.act(pick(0));
+    builder.act(dragAcross(320, 480));
+    await builder.giveUntilRowWaits();
+    builder.failNext("commitFill");
+    await builder.give();
+    const { fillDraft } = builder.editor.snapshot();
+    builder.plan.drawTable({ minX: 320, minZ: 320, maxX: 480, maxZ: 400 });
+    await builder.settled();
+    builder.act(FILL);
+    await builder.settled();
+
+    expect(fillDraft).toBeNull();
+    expect(builder.layout()).toContain("part 0 at 440,380 up 0 turned 0");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
   "places my next brick after the part of a row I dragged out can't be loaded",
   async () => {
     const builder = await builderWith(KIT_AXLES);
@@ -522,6 +565,61 @@ it.each(WAITING_ROWS)(
     await builder.settled();
 
     expect(builder.layout()).toContain("part 1 at 360,380 up 0 turned 0");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it.each([
+  ["before it's placed", false, (builder: Builder) => builder.failWaitingClick()],
+  ["while it's placed", false, (builder: Builder) => builder.failNext("clickHeld")],
+  ["once the brick has loaded", true, (builder: Builder) => builder.failWaitingClick()],
+] as const)(
+  "places the bricks I clicked after one whose click fails %s, and none of them later",
+  async (_when, loading, fail) => {
+    const builder = await builderWith(PLAIN);
+    if (loading) builder.hold({ loading });
+    builder.act(pick(0));
+    if (!loading) await builder.settled();
+    builder.hold();
+    for (const x of [0, 320, 640, 960]) builder.act(clickAt(x));
+    const raised = fail(builder);
+    await builder.give();
+    const placed = builder.layout();
+    builder.hold();
+    builder.act(clickAt(1280));
+    await builder.give();
+
+    const others = [
+      "part 0 at 320,0 up 0 turned 0",
+      "part 0 at 640,0 up 0 turned 0",
+      "part 0 at 960,0 up 0 turned 0",
+    ];
+    expect(raised).toHaveLength(1);
+    expect(placed).toEqual(others);
+    expect(builder.layout()).toEqual(["part 0 at 1280,0 up 0 turned 0", ...others]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it.each(["groupRefusal", "commitGroup"] as const)(
+  "places the brick I clicked after a move that waited for part shapes and then fails in %s",
+  async (broken) => {
+    const builder = await builderWith(PLAIN);
+    for (const step of [pick(0), clickAt(0), ESCAPE, clickAt(0)]) {
+      builder.act(step);
+      await builder.settled();
+    }
+    const shapesArrive = await builder.nudgeBeforeShapesArrive();
+    for (const step of [pick(0), clickAt(640)]) builder.act(step);
+    const raised = builder.failNext(broken);
+    shapesArrive();
+    await builder.settled();
+
+    expect(raised).toHaveLength(1);
+    expect(builder.layout()).toEqual([
+      "part 0 at 0,0 up 0 turned 0",
+      "part 0 at 640,0 up 0 turned 0",
+    ]);
   },
   TEST_TIMEOUT_MS,
 );
