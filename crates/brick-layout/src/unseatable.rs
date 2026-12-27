@@ -43,9 +43,9 @@ pub struct UnseatableCheck {
 fn turn(rot: u8, x: f64, z: f64) -> (f64, f64) {
     match rot % 4 {
         0 => (x, z),
-        1 => (z, x),
+        1 => (z, -x),
         2 => (-x, -z),
-        _ => (-z, -x),
+        _ => (-z, x),
     }
 }
 
@@ -393,7 +393,7 @@ mod tests {
             &mut check,
             0,
             ORIGIN,
-            &[connector(Gender::Female, [100.0, 0.0, 40.0], UP, hole)],
+            &[connector(Gender::Female, [100.0, 0.0, -40.0], UP, hole)],
             &[],
         );
         model(&mut check, 1, ORIGIN, &[], &[site]);
@@ -405,10 +405,37 @@ mod tests {
             &mut check,
             0,
             ORIGIN,
-            &[connector(Gender::Female, [100.0, 0.0, 40.0], UP, hole)],
+            &[connector(Gender::Female, [100.0, 0.0, -40.0], UP, hole)],
             &[],
         );
         model(&mut check, 1, ORIGIN, &[], &[site]);
         assert_eq!(check.owner(), None);
+    }
+
+    #[test]
+    fn a_turned_models_tilted_peg_is_named_where_it_stands_and_not_at_its_mirror_image() {
+        let (mut check, peg, hole, _) = shapes();
+        let site = connector(Gender::Male, [100.0, 0.0, 40.0], TILT, peg);
+        let stands_at = [
+            [100.0, 40.0],
+            [40.0, -100.0],
+            [-100.0, -40.0],
+            [-40.0, 100.0],
+        ];
+        for (rot, [x, z]) in (0..4).zip(stands_at) {
+            let named = [z, -z].map(|z| {
+                check.clear();
+                model(
+                    &mut check,
+                    0,
+                    ORIGIN,
+                    &[connector(Gender::Female, [x, 0.0, z], UP, hole)],
+                    &[],
+                );
+                model(&mut check, 7, VolumePose { rot, ..ORIGIN }, &[], &[site]);
+                check.owner()
+            });
+            assert_eq!(named, [Some(7), None], "turned {rot} quarters");
+        }
     }
 }
