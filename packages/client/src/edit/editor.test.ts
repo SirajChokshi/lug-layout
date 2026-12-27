@@ -52002,6 +52002,56 @@ function selectFromSide(editor: IEditor, backend: AimedBackend, x: number, z: nu
   return editor.snapshot().selection?.primary ?? null;
 }
 
+const RAISED_STROKE_PIECES = 24;
+
+it("keeps a raised stroke going and reports no failed import when the piers it will stand on land while the layout worker is still answering", async () => {
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      importer = new StudsLandLaterImporter(
+        new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)),
+      );
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+      bound.rebind(LAYOUT_DRIVE).toConstantValue({ until: () => undefined });
+    },
+  );
+  const piers = () =>
+    catalog.placeables().filter((placeable) => placeable?.label.startsWith("Track pier")).length;
+  const errors = new Set<string>();
+  editor.subscribe(() => {
+    const { fileError } = editor.snapshot();
+    if (fileError !== null) errors.add(fileError);
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(1), { timeout: 60_000 });
+  backend.aim(-32 * STUD, 0);
+  editor.dragStart(0, 0);
+  (importer as StudsLandLaterImporter | null)?.release();
+  for (let pieces = 1; pieces <= RAISED_STROKE_PIECES; pieces++) {
+    backend.aim(pieces * ONE_STRAIGHT_LDU - 32 * STUD, 0);
+    editor.dragMove(0, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  await vi.waitFor(
+    () => {
+      expect({ piers: piers(), checking: editor.snapshot().studChecks }).toEqual({
+        piers: 2,
+        checking: 0,
+      });
+      expect(editor.snapshot().track?.drag?.pieces).toBe(RAISED_STROKE_PIECES);
+    },
+    { timeout: 60_000 },
+  );
+
+  expect([...errors]).toEqual([]);
+}, 180_000);
+
 it("lays raised runs on generated brick piers of real parts without announcing them as a model import, each piece held only by its anti-studs on a pier's studs: joined, reported unsupported once its pier is removed, and undone and redone with its piers as one edit", async () => {
   const { editor, backend, catalog, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);

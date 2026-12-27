@@ -8302,7 +8302,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update(this.tracks.view());
       return;
     }
-    if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
+    if (this.tracks.dragging()) this.redrawStroke();
     else this.update(this.tracks.view());
     this.repaintTrackPreview();
   }
@@ -8326,12 +8326,8 @@ export class Editor implements IEditor, IEditedWorld {
       () => {
         this.catalogRecovered("track-support");
         this.layoutChanged();
-        if (this.tracks.dragging()) {
-          this.settleOr("drag move", () => {
-            this.resumeDragStart();
-            if (this.tracks.dragging()) this.moveStroke();
-          });
-        } else {
+        if (this.tracks.dragging()) this.redrawStroke();
+        else {
           this.settleOr("track view", () => {
             this.update(this.tracks.view());
             this.repaintTrackPreview();
@@ -10487,6 +10483,13 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private redrawStroke(): void {
+    this.settleOr("drag move", () => {
+      this.resumeDragStart();
+      if (this.tracks.dragging()) this.moveStroke();
+    });
+  }
+
   private moveStroke(x = this.hitX, z = this.hitZ): void {
     const view = this.tracks.moveDrag(x, z);
     const layerReason = this.layers.activeLayerReason();
@@ -10840,7 +10843,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   setTrackRampPlates(plates: number): void {
     if (!this.tracks.setRampPlates(plates)) return;
-    if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
+    if (this.tracks.dragging()) this.redrawStroke();
     else this.repaintTrackPreview();
     this.update(this.tracks.view());
   }
