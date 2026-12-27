@@ -14166,6 +14166,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.writeIssues(delta);
     this.plans.apply(delta);
     this.railsChanged();
+    this.showSettledTrains();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
     this.checkSettledLayout();
@@ -19624,7 +19625,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     return whole.filter((member) => {
       if (member.kind === "train") {
-        return this.trainView(member.train) !== null && this.selectable(member);
+        return this.mayStand(member.train) && this.selectable(member);
       }
       const group = this.grouping.outermostOf(member);
       return this.selectable(member) && (group === null || !blocked.has(group));
@@ -20220,7 +20221,7 @@ export class Editor implements IEditor, IEditedWorld {
     const members = this.selection.members;
     if (members.every((member) => member.kind === "train")) {
       const standing = members.filter(
-        (member) => member.kind === "train" && this.trainView(member.train) !== null,
+        (member) => member.kind === "train" && this.mayStand(member.train),
       );
       if (standing.length !== members.length) this.select(standing);
     }
@@ -23327,12 +23328,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.showSelection();
   }
 
-  private showSelection(): void {
+  private showSelection(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
     this.selectionRevision++;
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
-    this.update({ selection, ...NO_SELECTION_NOTES });
+    this.update({ selection, ...notes });
   }
 
   private selectionMidEdit(): boolean {
@@ -23483,6 +23484,19 @@ export class Editor implements IEditor, IEditedWorld {
       otherHand: piece.otherHand,
       size: piece.size,
     };
+  }
+
+  private mayStand(train: ConsistHandle): boolean {
+    return this.trainView(train) !== null || this.trackWorld.drawing()?.graphSettling === true;
+  }
+
+  private showSettledTrains(): void {
+    const members = this.selection.members;
+    if (!members.some(({ kind }) => kind === "train" || kind === "vehicle")) return;
+    if (this.selectionMidEdit()) return;
+    const kept = this.selectableWhole(members);
+    if (kept.length === members.length) this.showSelection({});
+    else this.select(kept);
   }
 
   private trainView(handle: ConsistHandle): TrainSelectionView | null {
