@@ -1,5 +1,6 @@
 import { Container } from "inversify";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { planEditOutcome } from "../outcomes/plan-outcome.ts";
@@ -147,7 +148,7 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
     save: (record) => saved.push(record),
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  await expectWhenNotified(first, () => expect(first.loading()).toBe(false));
   const [, perTable] = first.sets("plan-0");
   if (!perTable) throw new Error("the defaults are there");
   first.update("plan-0", perTable.id, { name: "Crew sheets" });
@@ -168,7 +169,7 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
     save: () => undefined,
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  await expectWhenNotified(second, () => expect(second.loading()).toBe(false));
   const areas = (planId: string) => second.sets(planId).map(({ name, area }) => ({ name, area }));
 
   expect({ "plan-0": areas("plan-0"), "plan-1": areas("plan-1") }).toEqual({
@@ -193,7 +194,7 @@ it("opens a plan whose sheets were all deleted with no sheets, and one whose sto
     save: (record) => saved.push(record),
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  await expectWhenNotified(first, () => expect(first.loading()).toBe(false));
   for (const set of first.sets("plan-0")) first.remove("plan-0", set.id);
   const stored = saved.at(-1);
   if (!stored) throw new Error("the deletes were stored");
@@ -204,7 +205,7 @@ it("opens a plan whose sheets were all deleted with no sheets, and one whose sto
     save: () => undefined,
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  await expectWhenNotified(second, () => expect(second.loading()).toBe(false));
   const names = (planId: string) => second.sets(planId).map((set) => set.name);
 
   expect({ allDeleted: names("plan-0"), unreadable: names("plan-1") }).toEqual({
@@ -224,7 +225,7 @@ it("keeps a world's sheets in view, each with its own id, while another tab's sa
     save: (record) => saved.push(record),
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await expectWhenNotified(sets, () => expect(sets.loading()).toBe(false));
   sets.update(planId, sets.add(planId).id, { name: "Yard sheet" });
   const stored = saved.at(-1);
   const yard = stored?.plans[planId]?.at(-1);
@@ -241,7 +242,7 @@ it("keeps a world's sheets in view, each with its own id, while another tab's sa
     ...stored,
     plans: { [planId]: [...(stored.plans[planId] ?? []), { ...yard, name: "Crew sheet" }] },
   });
-  await vi.waitFor(() => expect(sets.sets(planId)).toHaveLength(before.length + 1));
+  await expectWhenNotified(sets, () => expect(sets.sets(planId)).toHaveLength(before.length + 1));
 
   const landed = { reloading: sets.reloading(), shown: shown() };
 
@@ -420,7 +421,7 @@ it("saves no sheet sets over the stored ones when reading them failed, and says 
     save: (record) => saved.push(record),
     refused: (unreadable) => refusals.push(unreadable),
   });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await expectWhenNotified(sets, () => expect(sets.loading()).toBe(false));
 
   sets.add(planId);
 
@@ -443,7 +444,7 @@ it("a table's own sheet set still names that table after it is renamed, saved an
     save: (record) => saved.push(record),
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await expectWhenNotified(sets, () => expect(sets.loading()).toBe(false));
   sets.update(planId, sets.add(planId).id, {
     name: "First table",
     area: { kind: "table", tableId: first },
@@ -484,7 +485,7 @@ it("a table's own sheet set still names that table after it is renamed, saved an
     save: () => undefined,
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(reopenedSets.loading()).toBe(false));
+  await expectWhenNotified(reopenedSets, () => expect(reopenedSets.loading()).toBe(false));
   const storedArea = reopenedSets.sets(planId).find((set) => set.name === "First table")?.area;
   const fromBrowser = storedArea?.kind === "table" ? named(storedArea.tableId) : storedArea?.kind;
 
@@ -541,7 +542,7 @@ it("a sheet set stored beside a world by table number before tables took their n
     save: () => undefined,
     refused: () => undefined,
   });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await expectWhenNotified(sets, () => expect(sets.loading()).toBe(false));
   const area = sets.sets(planId)[0]?.area;
   const table =
     area?.kind === "table"
@@ -658,7 +659,7 @@ it("keeps a sheet left with a half-typed overlap or pixel size through a reload,
     refused: () => undefined,
   });
   sets.showWorld(world(null));
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await expectWhenNotified(sets, () => expect(sets.loading()).toBe(false));
   const [tiled, image] = sets.sets(planId);
   if (!tiled || !image) throw new Error("the defaults are there");
   sets.update(planId, tiled.id, {
@@ -672,7 +673,7 @@ it("keeps a sheet left with a half-typed overlap or pixel size through a reload,
 
   const exported = sets.records(planId)?.map((record) => decode(SheetSetRecordV2, record).ok);
   sets.showWorld(world(saved.at(-1) ?? null));
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await expectWhenNotified(sets, () => expect(sets.loading()).toBe(false));
   const reopened = sets.sets(planId).map(({ name, layout }) => ({ name: name.trim(), layout }));
 
   expect(exported).toEqual([true, true, true]);

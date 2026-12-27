@@ -34,9 +34,9 @@ variable "d1_read_replication" {
 }
 
 variable "workers_dev_enabled" {
-  description = "Serve the Worker on <name>.<account>.workers.dev. The edge Cache API is a no-op there; use a zone route for caching."
+  description = "Serve the Worker on <name>.<account>.workers.dev. Off unless set: the edge Cache API is a no-op there, so every request reaches the Worker. Deployed apps use a zone route."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "zone_id" {

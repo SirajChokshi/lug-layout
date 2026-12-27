@@ -1,4 +1,9 @@
-import { type KernelTrainRoute, type LayoutKernel, type SimTrack } from "@brr/domain";
+import {
+  type KernelTrainRoute,
+  type LayoutKernel,
+  ROUTE_FOLLOW_OFF,
+  type SimTrack,
+} from "@brr/domain";
 import type { BlockTopology } from "../blocks/block-map.ts";
 
 export const MANUAL_ROUTE = -1;
@@ -60,7 +65,14 @@ export class TrainRoutes {
     return this.kernel.routesMotion(this.handle, train, front, offsetLdu, stopped);
   }
 
-  turned(train: number, front: number): void {
+  turned(train: number, front: number): boolean {
     this.kernel.routesTurned(this.handle, train, front);
+    if (this.follow(train, front) !== ROUTE_FOLLOW_OFF) return true;
+    const offered = this.offered[train] ?? [];
+    for (let route = 0; route < offered.length; route++) {
+      if (offered[route]?.edges.includes(front) && this.assign(train, route, front)) return true;
+    }
+    this.assign(train, MANUAL_ROUTE, front);
+    return false;
   }
 }

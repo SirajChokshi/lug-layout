@@ -1,5 +1,6 @@
 import type { LduRect, PlacementRequest } from "@brr/domain";
 import { CHUNK_STUDS, STUD_LDU } from "@brr/math";
+import type { Reason } from "@brr/schema/outcome";
 import { GUIDE_GRID_STUDS, type GuideKind, type GuideSegment } from "@brr/render";
 import type { LocalBox } from "./local-box.ts";
 import { posedBox } from "./placed-chunks.ts";
@@ -32,6 +33,7 @@ export function nextFillGrid(studs: number): number {
 }
 
 export interface FillView {
+  readonly supportRefusal?: Reason;
   readonly wanted: number;
   readonly refused: number;
   readonly alreadyThere: number;

@@ -79,9 +79,9 @@ test("height labels along a raised run never overlap: zoomed out only a few show
   await expect
     .poll(async () => (await editor.laidTrack()).length, { message: "the raised run is laid" })
     .toBeGreaterThanOrEqual(MIN_RUN_PIECES);
-  for (let step = 0; step < ZOOM_OUT_STEPS; step++) await editor.zoom(ZOOM_STEP);
+  await editor.zoom(ZOOM_STEP * ZOOM_OUT_STEPS);
   const far = await labelBoxes(page);
-  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoom(-ZOOM_STEP);
+  await editor.zoom(-ZOOM_STEP * ZOOM_IN_STEPS);
   const near = await labelBoxes(page);
 
   expect({ far: overlapping(far), near: overlapping(near) }).toEqual({ far: [], near: [] });
