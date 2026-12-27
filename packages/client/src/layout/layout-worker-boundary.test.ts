@@ -801,3 +801,93 @@ it("lays a whole run of track in the layout worker after one round of questions,
     ),
   ).toEqual([]);
 }, 120_000);
+
+const OWN_COTTAGE = [
+  "0 A cottage a member built",
+  "0 Name: members-cottage.ldr",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+  "1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 -40 -24 60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+const LOOP_HALF_WIDTH = 75 * STUD_LDU;
+const LOOP_HALF_DEPTH = 49 * STUD_LDU;
+const LOOP_CORNER = 40 * STUD_LDU;
+
+type Aim = readonly [number, number];
+
+function drawnLoop(): Aim[] {
+  const [edgeX, edgeZ] = [LOOP_HALF_WIDTH - LOOP_CORNER, LOOP_HALF_DEPTH - LOOP_CORNER];
+  const corners: ReadonlyArray<readonly [number, number, number]> = [
+    [edgeX, -edgeZ, 270],
+    [edgeX, edgeZ, 0],
+    [-edgeX, edgeZ, 90],
+    [-edgeX, -edgeZ, 180],
+  ];
+  const bends = corners.flatMap(([x, z, from]) =>
+    Array.from({ length: 7 }, (_, k): Aim => {
+      const angle = ((from + k * 15) * Math.PI) / 180;
+      return [
+        Math.round(x + LOOP_CORNER * Math.cos(angle)),
+        Math.round(z + LOOP_CORNER * Math.sin(angle)),
+      ];
+    }),
+  );
+  return [
+    [0, -LOOP_HALF_DEPTH],
+    ...bends,
+    ...[80, 60, 40, 20, 0].map((left): Aim => [(-left * edgeX) / 100, -LOOP_HALF_DEPTH]),
+  ];
+}
+
+async function finished<T>(wires: Wire[], work: Promise<T>): Promise<T> {
+  const state = { done: false };
+  void work.then(() => {
+    state.done = true;
+  });
+  while (!state.done) await settle(wires);
+  return work;
+}
+
+async function besideOwnCottage(wires: Wire[], at: Aim) {
+  const { editor, backend } = await editorOn(wires);
+  const bytes = new TextEncoder().encode(OWN_COTTAGE);
+  await finished(wires, editor.importModelFile({ name: "members-cottage.ldr", bytes }));
+  await finished(wires, chosen(editor, editor.snapshot().modelImport?.item ?? ""));
+  backend.aim(...at);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  expect(editor.snapshot().placements).toBe(1);
+  await finished(wires, chosen(editor, trackToolId("ldraw:74746")));
+  const draw = async ([first = at, ...rest]: ReadonlyArray<Aim>): Promise<number[]> => {
+    backend.aim(...first);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    expect(editor.dragStart(0, 0)).toBe(true);
+    await settle(wires);
+    const messages: number[] = [];
+    for (const aim of rest) {
+      const before = wires[0]?.traffic ?? 0;
+      backend.aim(...aim);
+      editor.dragMove(0, 0);
+      await settle(wires);
+      messages.push((wires[0]?.traffic ?? 0) - before);
+    }
+    return messages;
+  };
+  return { editor, draw };
+}
+
+it("settles each pointer move near the end of a drawn loop in a few messages to the layout worker, beside a builder's own cottage", async () => {
+  const wires: Wire[] = [];
+  const { editor, draw } = await besideOwnCottage(wires, [-480, -700]);
+  const messages = await draw(drawnLoop());
+  expect(Math.max(...messages)).toBeLessThan(120);
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  expect(editor.dump().laidTrack.length).toBeGreaterThan(20);
+}, 120_000);
