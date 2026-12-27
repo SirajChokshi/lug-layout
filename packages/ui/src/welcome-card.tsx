@@ -1,7 +1,12 @@
-import type { IEditor, IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
+import {
+  replacingUnsavedWorld,
+  type IEditor,
+  type IStarterWorlds,
+  type StarterWorldView,
+  type WelcomeView,
+} from "@brr/client";
 import { useRef } from "react";
 import { useConfirmations } from "./confirm-dialog.tsx";
-import { replacingUnsavedWorld } from "./file-menu.tsx";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
