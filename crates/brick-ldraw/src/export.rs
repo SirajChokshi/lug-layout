@@ -388,6 +388,7 @@ impl Colours {
         let mut exported = HashMap::new();
         let mut definitions = HashMap::new();
         let mut names = HashSet::new();
+        let mut tried: HashMap<String, usize> = HashMap::new();
         for colour in &layout.colours {
             while used.contains(&next) {
                 next += 1;
@@ -396,10 +397,10 @@ impl Colours {
             next += 1;
             let mut named = colour.clone();
             let base = colour_name(&colour.name);
-            let mut n = 1;
+            let n = tried.entry(base.clone()).or_default();
             while !names.insert(colour_name(&named.name)) {
+                *n += 1;
                 named.name = format!("{base}_{n}");
-                n += 1;
             }
             definitions.insert(code, colour_definition(&named, code)?);
             exported.insert(colour.code, code);
@@ -697,6 +698,7 @@ fn clash_free_name(name: &str, tag: Option<&str>, n: usize) -> String {
 #[derive(Default)]
 struct Names {
     taken: HashSet<String>,
+    tried: HashMap<String, usize>,
 }
 
 impl Names {
@@ -705,27 +707,27 @@ impl Names {
     }
 
     fn claim_isolated(&mut self, name: &str) -> String {
-        let base = flat_name(name);
-        let mut n = 1;
-        let mut claimed = clash_free_name(&base, None, n);
-        while self.taken.contains(&normalize_file_name(&claimed)) {
-            n += 1;
-            claimed = clash_free_name(&base, None, n);
-        }
-        self.reserve(&claimed);
-        claimed
+        self.numbered(&flat_name(name), None)
     }
 
     fn claim(&mut self, name: &str, tag: Option<&str>) -> String {
         let base = flat_name(name);
-        let mut claimed = base.clone();
-        let mut n = 1;
-        while self.taken.contains(&normalize_file_name(&claimed)) {
-            claimed = clash_free_name(&base, tag, n);
-            n += 1;
+        if self.taken.insert(normalize_file_name(&base)) {
+            return base;
         }
-        self.reserve(&claimed);
-        claimed
+        self.numbered(&base, tag)
+    }
+
+    fn numbered(&mut self, base: &str, tag: Option<&str>) -> String {
+        let first = normalize_file_name(&clash_free_name(base, tag, 1));
+        let tried = self.tried.entry(first).or_default();
+        loop {
+            *tried += 1;
+            let claimed = clash_free_name(base, tag, *tried);
+            if self.taken.insert(normalize_file_name(&claimed)) {
+                return claimed;
+            }
+        }
     }
 }
 
@@ -1766,6 +1768,67 @@ mod tests {
         let text = exported_with(pieces.into());
         assert_eq!(drawn_by(&text), drawn_by(&market));
         assert_eq!(text.matches("0 FILE").count(), 6, "{text}");
+    }
+
+    #[test]
+    fn parts_of_one_name_are_numbered_in_order_past_the_numbers_in_use() {
+        let house = |placed: &str, own: &str| {
+            let line = format!("1 1 0 0 0 1 0 0 0 1 0 0 0 1 {placed}");
+            format!("0 FILE house.ldr\n{BRICK}\n{line}\n0 FILE {own}\n{TILE}\n")
+        };
+        let models = [
+            ("a", house("door.dat", "door.dat")),
+            ("b", house("Door.dat", "Door.dat")),
+            ("c", house("3 - door.dat", "unused.ldr")),
+            ("d", house("7 - door.dat", "7 - door.dat")),
+            ("e", house("door.dat", "door.dat")),
+        ]
+        .map(|(key, text)| original(key, &text));
+        let text = exported_with(models.into());
+        let files: Vec<String> = text.lines().filter_map(file_meta_name).collect();
+        assert_eq!(
+            files[2..],
+            [
+                "house.ldr",
+                "1 - door.dat",
+                "b-house.ldr",
+                "2 - Door.dat",
+                "c-house.ldr",
+                "unused.ldr",
+                "d-house.ldr",
+                "4 - door.dat",
+                "e-house.ldr",
+                "5 - door.dat",
+            ]
+        );
+    }
+
+    #[test]
+    fn colours_of_one_name_are_numbered_in_order_past_the_names_in_use() {
+        let mut layout = laid_out("Ground.ldr", Vec::new(), [0.0; 3]);
+        for (code, name) in (100..).zip(["Mine", "Mine", "Mine_2", "Mine", "Mine"]) {
+            layout.colours.push(DefinedColour {
+                code,
+                name: name.to_owned(),
+                rgb: [1, 2, 3],
+                alpha: OPAQUE,
+                edge: [0; 3],
+                finish: None,
+                luminance: None,
+                material: None,
+            });
+            layout.groups[0].placements.push(Placement {
+                color: code,
+                target: Target::Part("parts/3001.dat".to_owned()),
+                pose: Pose::Lattice(AT_ORIGIN),
+            });
+        }
+        let text = write_layout(&layout, &[]).unwrap();
+        let names: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("0 !COLOUR ")?.split(' ').next())
+            .collect();
+        assert_eq!(names, ["Mine", "Mine_1", "Mine_2", "Mine_3", "Mine_4"]);
     }
 
     #[test]
