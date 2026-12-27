@@ -22,6 +22,7 @@ import {
   FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
+  flushSide,
   MEETING_AXIS,
   MEETING_FLOATS,
   MEETING_FROM,
@@ -31,6 +32,7 @@ import {
   meetingStretches,
   MODEL_SEGMENT,
   NO_MEETINGS,
+  NOTHING_BESIDE,
   NO_OVERLAP_PARTNER,
   toCatalog,
   PLACEMENT_CELL_INTS,
@@ -350,6 +352,7 @@ export class PlanFacts {
       this.forgetPairs(from);
       to.facts.set(from.facts);
       to.meetings = from.meetings;
+      to.beside = from.beside;
       const stood = this.lastStood.get(from);
       if (stood !== undefined) this.lastStood.set(to, stood);
       if (this.onTrack.delete(from)) this.onTrack.add(to);
@@ -466,13 +469,14 @@ export class PlanFacts {
 
   private settled(model: PlacedModel, measure: () => boolean): boolean {
     this.attempted.set(model.facts);
-    const meetings = model.meetings;
+    const { meetings, beside } = model;
     try {
       return measure();
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
       model.facts.set(this.attempted);
       model.meetings = meetings;
+      model.beside = beside;
       this.owed.add(model);
       return false;
     }
@@ -552,41 +556,49 @@ export class PlanFacts {
   }
 
   private writeMeetings(model: PlacedModel, id: number): boolean {
+    const { beside } = model;
     const meetings = this.meetingsOf(model, id);
-    if (sameMeetings(model.meetings, meetings)) return false;
+    const stayed = sameMeetings(beside, model.beside);
+    if (sameMeetings(model.meetings, meetings)) return !stayed;
     model.meetings = meetings;
     return true;
   }
 
   private meetingsOf(model: PlacedModel, id: number): Float64Array {
+    model.beside = NOTHING_BESIDE;
     const footing = model.shape?.footing;
     if (!footing || footing.length === 0 || !this.stands(model, id)) return NO_MEETINGS;
     const met = this.met;
     const stretches = this.stretches;
     met.length = 0;
+    const flush: [number, number][] = [];
     this.placed.touching(model.box, this.near);
     for (const other of this.near) {
       const theirs = other.shape?.footing;
       if (other === model || !theirs || theirs.length === 0) continue;
       stretches.length = 0;
-      meetingStretches(
-        footing,
-        model.handle.x,
-        model.handle.z,
-        theirs,
-        other.handle.x,
-        other.handle.z,
-        stretches,
-      );
+      const [here, there] = [model.handle, other.handle];
+      meetingStretches(footing, here.x, here.z, theirs, there.x, there.z, stretches);
+      const ahead = stretches.length;
+      meetingStretches(theirs, there.x, there.z, footing, here.x, here.z, stretches);
       const otherId = this.placedIdOf(other);
       if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(other, otherId)) {
         continue;
       }
-      const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
+      let sides = 0;
       for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
+        sides |= flushSide(stretches[k + MEETING_AXIS] ?? 0, k < ahead ? 1 : -1);
+      }
+      flush.push([other.id, sides]);
+      if (ahead === 0) continue;
+      const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
+      for (let k = 0; k < ahead; k += MEETING_FLOATS) {
         stretches[k + MEETING_JOINED] = joined;
         for (let f = 0; f < MEETING_FLOATS; f++) met.push(stretches[k + f] ?? 0);
       }
+    }
+    if (flush.length > 0) {
+      model.beside = Float64Array.from(flush.toSorted(([a], [b]) => a - b).flat());
     }
     return met.length === 0 ? NO_MEETINGS : Float64Array.from(sortedMeetings(met));
   }
@@ -837,8 +849,9 @@ export class PlanFacts {
       this.onTrack.delete(model);
       this.overTrack.delete(model);
       this.meetingsCurrent.delete(model);
-      meetingsChanged = model.meetings !== NO_MEETINGS;
+      meetingsChanged = model.meetings !== NO_MEETINGS || model.beside !== NOTHING_BESIDE;
       model.meetings = NO_MEETINGS;
+      model.beside = NOTHING_BESIDE;
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
