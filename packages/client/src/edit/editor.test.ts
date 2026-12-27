@@ -23772,6 +23772,7 @@ it("cancels an import the part library never answers, with the rest of the files
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
 
   const importing = editor.importModelFiles([
     pickedFile("my-signal-box.ldr", SIGNAL_BOX),
@@ -23782,10 +23783,12 @@ it("cancels an import the part library never answers, with the rest of the files
   await (
     await importing
   ).reported;
+  const retry = notices.notices().find((notice) => notice.action?.label === "Try again")?.action;
   const afterCancel = {
     said: saidLast(outcomes),
     modelImport: editor.snapshot().modelImport,
     retry: editor.snapshot().importRetry,
+    action: retry?.label,
   };
   reachable = true;
   const retried = await editor.retryImport();
@@ -23802,6 +23805,7 @@ it("cancels an import the part library never answers, with the rest of the files
       },
       modelImport: null,
       retry: ["my-signal-box.ldr", "my-wall.ldr"],
+      action: "Try again",
     },
   });
   expect({ offered: retried.offered, said: saidLast(outcomes)?.headline }).toEqual({

@@ -122,11 +122,28 @@ const TRY_AGAIN = "Try again";
 
 type OutcomeOffer = "retry-import" | "retry-world";
 
-function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
+function skipsRetryFile(outcome: Outcome, retry: ReadonlyArray<string> | null): boolean {
+  if (retry === null) return false;
+  return outcome.changes.some(
+    (change) =>
+      change.kind === "skipped" &&
+      change.subject?.kind === SUBJECT.file &&
+      retry.includes(change.subject.name ?? change.subject.id),
+  );
+}
+
+function outcomeOffer(
+  snapshot: EditorSnapshot,
+  serial: number,
+  retryImportSerial: number | null,
+): OutcomeOffer | null {
   const { modelImport, importRetry, worldRetry } = snapshot;
   if (worldRetry !== null && worldRetry.outcome === serial) return "retry-world";
-  if (modelImport?.outcome?.serial !== serial) return null;
-  if (importRetry !== null) return "retry-import";
+  if (
+    importRetry !== null &&
+    (modelImport?.outcome?.serial === serial || retryImportSerial === serial)
+  )
+    return "retry-import";
   return null;
 }
 
@@ -296,6 +313,7 @@ export class NoticeService implements INotices {
   private toldOutcome = 0;
   private shownOutcome = 0;
   private outcomeOffer: OutcomeOffer | null = null;
+  private retryImportSerial: number | null = null;
   private errorBeforeImport = false;
   private smartTrack: boolean | null = null;
 
@@ -348,7 +366,11 @@ export class NoticeService implements INotices {
     this.errorBeforeImport = tone === "error" && this.importUnreported();
     this.shownOutcome = latest.serial;
     this.toldFileError = tone === "error" && this.editor.snapshot().fileError !== null;
-    this.outcomeOffer = outcomeOffer(this.editor.snapshot(), latest.serial);
+    const snapshot = this.editor.snapshot();
+    this.retryImportSerial = skipsRetryFile(latest.outcome, snapshot.importRetry)
+      ? latest.serial
+      : null;
+    this.outcomeOffer = outcomeOffer(snapshot, latest.serial, this.retryImportSerial);
     this.show("outcome", { tone, text: spokenText(latest.text), ...this.offeredAction() });
     this.changed();
   }
@@ -374,7 +396,7 @@ export class NoticeService implements INotices {
   }
 
   private refreshOffer(snapshot: EditorSnapshot): void {
-    const offer = outcomeOffer(snapshot, this.shownOutcome);
+    const offer = outcomeOffer(snapshot, this.shownOutcome, this.retryImportSerial);
     if (offer === this.outcomeOffer) return;
     this.outcomeOffer = offer;
     const action = this.offeredAction();
