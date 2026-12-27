@@ -29617,8 +29617,9 @@ export class Editor implements IEditor, IEditedWorld {
     stored: StoredContents,
     worldName: string,
     leaveOpenWorld: () => Promise<void>,
+    worldId: string | null = null,
   ): Promise<ReadonlyArray<Issue>> {
-    const issues = await this.loadContents(stored, "opened", leaveOpenWorld);
+    const issues = await this.loadContents(stored, "opened", leaveOpenWorld, worldId);
     if (issues.length === 0) this.reportOpened(worldName);
     return issues;
   }
@@ -29678,11 +29679,16 @@ export class Editor implements IEditor, IEditedWorld {
     stored: StoredContents,
     opening: "opened" | "reloaded",
     leaveOpenWorld: () => Promise<void> = NOTHING_TO_LEAVE,
+    worldId: string | null = null,
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
     this.forgetPick();
     await this.loadStoredPlaceables(stored);
     await leaveOpenWorld();
+    const coverage = this.layoutLink.coverage;
+    const coverageKey =
+      opening === "reloaded" ? coverage.currentWorld : worldId === null ? null : `world:${worldId}`;
+    const savedCoverage = await coverage.savedFor(coverageKey);
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
     this.copied = this.copied && this.copiedElsewhere(this.copied);
@@ -29706,10 +29712,11 @@ export class Editor implements IEditor, IEditedWorld {
       world: this.world,
       unloaded: this.unresolved,
     });
-    if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
     if (opening === "reloaded") this.plans.reload(stored.plans);
     else this.plans.open(stored.plans);
+    this.layoutLink.coverage.switchWorld(coverageKey, savedCoverage);
+    if (noteIssues.length > 0) return noteIssues;
     const allowThirdParty =
       stored.document.allowThirdParty === true ||
       (this.trackWorld.drawing()?.laidThirdParty() ?? 0) > 0;

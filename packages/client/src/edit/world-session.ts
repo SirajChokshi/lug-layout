@@ -173,6 +173,7 @@ import type {
 } from "../sheets/sheet-sets.ts";
 import { variantSourceTag } from "../catalog/catalog-listing.ts";
 import { NOT_AN_UNDERLAY_IMAGE, underlayImageType } from "../underlay/underlay-image.ts";
+import { clearSavedCoverage } from "../layout/saved-coverage.ts";
 import { errorText, releaseOfflineData, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName, exportOwnerName } from "./export-file-name.ts";
@@ -624,6 +625,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     stored: StoredContents,
     worldName: string,
     leaveOpenWorld: () => Promise<void>,
+    worldId?: string | null,
   ): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
@@ -2216,6 +2218,7 @@ export class WorldSession implements IWorldSession {
       return await store();
     } catch (error) {
       if (!storageIsFull(error)) throw error;
+      await clearSavedCoverage();
       await Promise.all([
         ...[this.assets, this.bakes].map((cache) => cache.clear().catch(() => undefined)),
         releaseOfflineData(),
@@ -3657,7 +3660,7 @@ export class WorldSession implements IWorldSession {
         newerStations: null,
         underlay: null,
       };
-      await this.loadEditedWorld(name, NOTHING_STORED, "opened");
+      await this.loadEditedWorld(name, NOTHING_STORED, "opened", summary.id);
       this.keptModels = new Set();
       this.restoreView(null);
       this.finishOpen(current, [], null, NOTHING_STORED.plans, next);
@@ -3694,10 +3697,11 @@ export class WorldSession implements IWorldSession {
     name: string,
     stored: StoredContents,
     opening: WorldOpening,
+    worldId: string | null = null,
   ): Promise<void> {
     const edited = this.editedWorld();
     const issues = await (opening === "opened"
-      ? edited.load(stored, name, () => this.storeLateEdits(name))
+      ? edited.load(stored, name, () => this.storeLateEdits(name), worldId)
       : edited.reload(stored));
     if (issues.length > 0) {
       throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
@@ -3717,7 +3721,7 @@ export class WorldSession implements IWorldSession {
     underlay: WorldUnderlay | null,
   ): Promise<void> {
     const { manifest, notes } = stored;
-    await this.loadEditedWorld(manifest.name, contents, opening);
+    await this.loadEditedWorld(manifest.name, contents, opening, id);
     const opened: OpenWorld = {
       id,
       name: manifest.name,

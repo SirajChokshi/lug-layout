@@ -139,6 +139,54 @@ function replayOwes(request: LayoutRequest): boolean {
   return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
 }
 
+interface RegisteredDefinition {
+  readonly model: number;
+  readonly body: number;
+  readonly item: string;
+  staged: ModelDefinition["staged"];
+  stagedBody: BodyDefinition["staged"] | null;
+}
+
+function stagedHash(value: unknown, seed = 2166136261): number {
+  let hash = seed;
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    hash = Math.imul(hash ^ bytes.length, 16777619);
+    for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ (bytes[i] ?? 0), 16777619);
+    return hash >>> 0;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const key of Object.keys(value)) {
+      hash = stagedHash(key, hash);
+      hash = stagedHash(Reflect.get(value, key), hash);
+    }
+    return hash >>> 0;
+  }
+  const text = String(value);
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  return Math.imul(hash ^ text.length, 16777619) >>> 0;
+}
+
+function sameStaged(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
+    if (a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
+    const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    return true;
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(b, key) || !sameStaged(Reflect.get(a, key), Reflect.get(b, key)))
+      return false;
+  }
+  return true;
+}
+
 function stagedBody(body: PlacementBody): BodyDefinition["staged"] {
   const volumes = body.volumes;
   const stagedVolumes = stagedVolumeWords(volumes);
@@ -303,6 +351,7 @@ const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
 const BATCH_WORDS = 256;
+const MAX_SPARE_BATCHES = 32;
 const NO_HOVER = new Float64Array(0);
 const NO_TRANSFERS: Transferable[] = [];
 const EVERY_TURN = 4;
@@ -1177,7 +1226,10 @@ export class LayoutLink {
         return;
       }
       case "recycle":
-        if (reply.words.buffer instanceof ArrayBuffer) {
+        if (
+          reply.words.buffer instanceof ArrayBuffer &&
+          this.spareBatches.length < MAX_SPARE_BATCHES
+        ) {
           this.spareBatches.push(reply.words as Float64Array<ArrayBuffer>);
         }
         return;
@@ -1447,7 +1499,24 @@ export class LayoutLink {
 
   private journalRequest(request: LayoutRequest): void {
     switch (request.kind) {
-      case "facts":
+      case "facts": {
+        const kept = structuredClone(request);
+        this.journal.push(kept);
+        if (kept.kind === "facts") {
+          for (const model of kept.facts.models) {
+            const entry = this.registeredByModel.get(model.model);
+            if (entry) entry.staged = model.staged;
+          }
+          for (const body of kept.facts.bodies) {
+            const entry = this.registeredByModel.get(body.model);
+            if (entry) {
+              entry.staged = body.stagedModel;
+              entry.stagedBody = body.staged;
+            }
+          }
+        }
+        return;
+      }
       case "laid":
       case "connectors":
       case "roads":
@@ -1607,6 +1676,22 @@ export class LayoutLink {
   };
 
   registerBody(item: string, facts: BodyFacts, body: PlacementBody): void {
+    const staged = stagedBody(body);
+    const modelData = stagedModel(body.model, facts.instances.matrices);
+    const hash = stagedHash(modelData, stagedHash(staged, stagedHash(item, 2166136261)));
+    const known = this.registeredBodies.get(hash);
+    for (const entry of known ?? []) {
+      if (
+        entry.item === item &&
+        sameStaged(entry.stagedBody, staged) &&
+        sameStaged(entry.staged, modelData)
+      ) {
+        this.bodyIds.set(body, entry.body);
+        this.volumesIds.set(body.volumes, entry.body);
+        this.modelIds.set(body.model, entry.model);
+        return;
+      }
+    }
     const id = this.nextId++;
     const model = this.nextId++;
     this.bodyIds.set(body, id);
@@ -1617,23 +1702,50 @@ export class LayoutLink {
       model,
       item,
       facts,
-      staged: stagedBody(body),
-      stagedModel: stagedModel(body.model, facts.instances.matrices),
+      staged,
+      stagedModel: modelData,
     });
+    const entry: RegisteredDefinition = {
+      model,
+      body: id,
+      item,
+      staged: modelData,
+      stagedBody: staged,
+    };
+    if (known) known.push(entry);
+    else this.registeredBodies.set(hash, [entry]);
+    this.registeredByModel.set(model, entry);
   }
 
   registerModel(
     model: ModelConnectors,
     definition: Omit<ModelDefinition, "model" | "staged">,
   ): void {
+    const staged = stagedModel(model, definition.instances.matrices);
+    const hash = stagedHash(staged);
+    const known = this.registeredModels.get(hash);
+    for (const entry of known ?? []) {
+      if (sameStaged(entry.staged, staged)) {
+        this.modelIds.set(model, entry.model);
+        return;
+      }
+    }
     const id = this.nextId++;
     this.modelIds.set(model, id);
     this.models.push({
       ...definition,
       model: id,
-      staged: stagedModel(model, definition.instances.matrices),
+      staged,
     });
+    const entry: RegisteredDefinition = { model: id, body: -1, item: "", staged, stagedBody: null };
+    if (known) known.push(entry);
+    else this.registeredModels.set(hash, [entry]);
+    this.registeredByModel.set(id, entry);
   }
+
+  private readonly registeredBodies = new Map<number, RegisteredDefinition[]>();
+  private readonly registeredModels = new Map<number, RegisteredDefinition[]>();
+  private readonly registeredByModel = new Map<number, RegisteredDefinition>();
 
   private sendSolid(part: number, solid: PartSolid): void {
     if (solid.primitives !== this.primitivesSent) {

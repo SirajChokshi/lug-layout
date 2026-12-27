@@ -10,6 +10,7 @@ import {
   type EditorAnswer,
   type RequiredTrackPlan,
 } from "@brr/domain";
+import { SavedCoverage } from "./saved-coverage.ts";
 
 type CoverageCall = Extract<EngineCall, { op: "planCoverage" }>;
 type CoverageAnswer = Extract<EditorAnswer, { op: "planCoverage" }>;
@@ -37,6 +38,39 @@ const EACH = 8;
 const BOXES = 9;
 const BULK_LIMIT = 1 << 18;
 
+function grownLength(length: number): number {
+  return length >= KEPT_BATCH_WORDS ? length + Math.ceil(length / 4) : length * 2;
+}
+
+interface SharedInputData {
+  readonly values: Float64Array<ArrayBuffer>;
+  readonly starts: Int32Array<ArrayBuffer>;
+  readonly lengths: Int32Array<ArrayBuffer>;
+  readonly hashes: Int32Array<ArrayBuffer>;
+  readonly next: Int32Array<ArrayBuffer>;
+  readonly heads: Int32Array<ArrayBuffer>;
+}
+
+export interface CoverageData {
+  readonly slots: Int32Array<ArrayBuffer>;
+  readonly nextEntry: Int32Array<ArrayBuffer>;
+  readonly entryHash: Int32Array<ArrayBuffer>;
+  readonly entryState: Uint8Array<ArrayBuffer>;
+  readonly entryStatus: Int32Array<ArrayBuffer>;
+  readonly entryInput: Int32Array<ArrayBuffer>;
+  readonly entryInputLength: Int32Array<ArrayBuffer>;
+  readonly entryOut: Int32Array<ArrayBuffer>;
+  readonly entryOutLength: Int32Array<ArrayBuffer>;
+  readonly entries: number;
+  readonly inputs: Float64Array<ArrayBuffer>;
+  readonly outputs: Float64Array<ArrayBuffer>;
+  readonly shared: SharedInputData;
+  readonly bulkSlots: Int32Array<ArrayBuffer>;
+  readonly bulkKeys: Float64Array<ArrayBuffer>;
+  readonly bulkAnswers: Uint8Array<ArrayBuffer>;
+  readonly bulkCount: number;
+}
+
 class SharedInputs {
   private values = new Float64Array(0);
   private bits = new Uint32Array(this.values.buffer);
@@ -47,6 +81,29 @@ class SharedInputs {
   private hashes = new Int32Array(0);
   private next = new Int32Array(0);
   private heads = new Int32Array(0);
+
+  save(): SharedInputData {
+    return {
+      values: this.values.slice(0, this.top),
+      starts: this.starts.slice(0, this.count),
+      lengths: this.lengths.slice(0, this.count),
+      hashes: this.hashes.slice(0, this.count),
+      next: this.next.slice(0, this.count),
+      heads: this.heads,
+    };
+  }
+
+  restore(data: SharedInputData): void {
+    this.values = data.values;
+    this.bits = new Uint32Array(data.values.buffer);
+    this.top = data.values.length;
+    this.count = data.starts.length;
+    this.starts = data.starts;
+    this.lengths = data.lengths;
+    this.hashes = data.hashes;
+    this.next = data.next;
+    this.heads = data.heads;
+  }
 
   clear(): void {
     this.values = new Float64Array(0);
@@ -83,13 +140,15 @@ class SharedInputs {
       }
     }
     if (this.top + length > this.values.length) {
-      const values = new Float64Array(Math.max(1024, this.values.length * 2, this.top + length));
+      const values = new Float64Array(
+        Math.max(1024, grownLength(this.values.length), this.top + length),
+      );
       values.set(this.values.subarray(0, this.top));
       this.values = values;
       this.bits = new Uint32Array(values.buffer);
     }
     if (this.count === this.starts.length) {
-      const capacity = Math.max(256, this.count * 2);
+      const capacity = Math.max(256, grownLength(this.count));
       const grow = (array: Int32Array): Int32Array<ArrayBuffer> => {
         const to = new Int32Array(capacity);
         to.set(array);
@@ -278,23 +337,193 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   forget(): void {
+    this.invalidations++;
+    this.resetStorage();
+    this.saved.clear();
+    this.settledRevision++;
+    for (const listener of this.listeners) listener();
+  }
+
+  private resetStorage(): void {
     this.epoch++;
-    this.slots.fill(-1);
+    this.slots = new Int32Array(INITIAL_SLOTS).fill(-1);
+    this.nextEntry = new Int32Array(INITIAL_SLOTS);
+    this.entryHash = new Int32Array(INITIAL_SLOTS);
+    this.entryState = new Uint8Array(INITIAL_SLOTS);
+    this.entryStatus = new Int32Array(INITIAL_SLOTS);
+    this.entryInput = new Int32Array(INITIAL_SLOTS);
+    this.entryInputLength = new Int32Array(INITIAL_SLOTS);
+    this.entryOut = new Int32Array(INITIAL_SLOTS);
+    this.entryOutLength = new Int32Array(INITIAL_SLOTS);
+    this.entryAskedAt = new Int32Array(INITIAL_SLOTS);
     this.entries = 0;
     this.entryLimit = FEWEST_KEPT_ENTRIES;
+    this.inputs = new Float64Array(4096);
+    this.inputBits = new Uint32Array(this.inputs.buffer);
     this.inputTop = 0;
     this.shared.clear();
+    this.packed = new Float64Array(0);
+    this.packedBits = new Uint32Array(this.packed.buffer);
+    this.outputs = new Float64Array(4096);
+    this.outputBytes = new Uint8Array(this.outputs.buffer);
     this.outputTop = 0;
+    this.probe = new Float64Array(256);
+    this.probeBits = new Uint32Array(this.probe.buffer);
+    this.trackAnswer.words = new Int32Array(16);
+    this.batchCovers = new Float64Array(512);
     this.batchCoverTop = 0;
     this.batchCoverEntries.length = 0;
+    this.batchTrackWords = new Uint32Array(256);
     this.batchTrackWordTop = 0;
+    this.batchTrackFloats = new Float64Array(256);
     this.batchTrackFloatTop = 0;
+    this.batchTrackWordStarts = new Uint32Array(16);
+    this.batchTrackFloatStarts = new Uint32Array(16);
     this.batchTrackEntries.length = 0;
+    this.setEdges.clear();
     this.sentSets.clear();
     this.owedSets.length = 0;
     this.flights.clear();
     this.waitingAnswers = 0;
+    this.bulkSlots = new Int32Array(0);
+    this.bulkKeys = new Float64Array(0);
+    this.bulkKeyStoreBits = new Uint32Array(this.bulkKeys.buffer);
+    this.bulkAnswers = new Uint8Array(0);
     this.clearBulk();
+  }
+
+  private readonly saved = new SavedCoverage<CoverageData>();
+  private worldKey: string | null = null;
+  private invalidations = 0;
+  private readInvalidations = 0;
+
+  private snapshot(): CoverageData | null {
+    if (typeof globalThis.indexedDB === "undefined" || this.entries === 0) return null;
+    let ready = 0;
+    let inputWords = 0;
+    let outputWords = 0;
+    for (let e = 0; e < this.entries; e++) {
+      if (this.entryState[e] !== READY) continue;
+      ready++;
+      inputWords += this.entryInputLength[e] ?? 0;
+      outputWords += this.entryOutLength[e] ?? 0;
+    }
+    if (ready === 0) return null;
+    let slotCount = INITIAL_SLOTS;
+    while (ready * 2 > slotCount) slotCount *= 2;
+    const slots = new Int32Array(slotCount).fill(-1);
+    const nextEntry = new Int32Array(ready);
+    const entryHash = new Int32Array(ready);
+    const entryState = new Uint8Array(ready).fill(READY);
+    const entryStatus = new Int32Array(ready);
+    const entryInput = new Int32Array(ready);
+    const entryInputLength = new Int32Array(ready);
+    const entryOut = new Int32Array(ready);
+    const entryOutLength = new Int32Array(ready);
+    const inputs = new Float64Array(Math.max(inputWords, 4096));
+    const outputs = new Float64Array(Math.max(outputWords, 4096));
+    let kept = 0;
+    let inputAt = 0;
+    let outputAt = 0;
+    for (let e = 0; e < this.entries; e++) {
+      if (this.entryState[e] !== READY) continue;
+      const input = this.entryInput[e] ?? 0;
+      const inputLength = this.entryInputLength[e] ?? 0;
+      const out = this.entryOut[e] ?? 0;
+      const outLength = this.entryOutLength[e] ?? 0;
+      inputs.set(this.inputs.subarray(input, input + inputLength), inputAt);
+      outputs.set(this.outputs.subarray(out, out + outLength), outputAt);
+      const hash = this.entryHash[e] ?? 0;
+      entryHash[kept] = hash;
+      entryStatus[kept] = this.entryStatus[e] ?? 0;
+      entryInput[kept] = inputAt;
+      entryInputLength[kept] = inputLength;
+      entryOut[kept] = outputAt;
+      entryOutLength[kept] = outLength;
+      const slot = hash & (slotCount - 1);
+      nextEntry[kept] = slots[slot] ?? -1;
+      slots[slot] = kept;
+      inputAt += inputLength;
+      outputAt += outLength;
+      kept++;
+    }
+    return {
+      slots,
+      nextEntry,
+      entryHash,
+      entryState,
+      entryStatus,
+      entryInput,
+      entryInputLength,
+      entryOut,
+      entryOutLength,
+      entries: kept,
+      inputs,
+      outputs,
+      shared: this.shared.save(),
+      bulkSlots: this.bulkSlots,
+      bulkKeys: this.bulkKeys,
+      bulkAnswers: this.bulkAnswers,
+      bulkCount: this.bulkCount,
+    };
+  }
+
+  private restore(data: CoverageData): void {
+    this.slots = data.slots;
+    this.nextEntry = data.nextEntry;
+    this.entryHash = data.entryHash;
+    this.entryState = data.entryState;
+    this.entryStatus = data.entryStatus;
+    this.entryInput = data.entryInput;
+    this.entryInputLength = data.entryInputLength;
+    this.entryOut = data.entryOut;
+    this.entryOutLength = data.entryOutLength;
+    this.entryAskedAt = new Int32Array(data.entries).fill(this.landings);
+    this.entries = data.entries;
+    this.entryLimit = Math.max(FEWEST_KEPT_ENTRIES, data.entries * 2);
+    this.inputs = data.inputs;
+    this.inputBits = new Uint32Array(data.inputs.buffer);
+    this.inputTop = 0;
+    for (let e = 0; e < data.entries; e++) this.inputTop += data.entryInputLength[e] ?? 0;
+    this.outputs = data.outputs;
+    this.outputBytes = new Uint8Array(data.outputs.buffer);
+    this.outputTop = 0;
+    for (let e = 0; e < data.entries; e++) this.outputTop += data.entryOutLength[e] ?? 0;
+    this.shared.restore(data.shared);
+    this.bulkSlots = data.bulkSlots;
+    this.bulkKeys = data.bulkKeys;
+    this.bulkKeyStoreBits = new Uint32Array(data.bulkKeys.buffer);
+    this.bulkAnswers = data.bulkAnswers;
+    this.bulkCount = data.bulkCount;
+  }
+
+  get currentWorld(): string | null {
+    return this.worldKey;
+  }
+
+  async savedFor(key: string | null): Promise<CoverageData | null> {
+    if (key === null || key === this.worldKey) return null;
+    const invalidations = this.invalidations;
+    this.readInvalidations = invalidations;
+    const data = await this.saved.read(key);
+    return invalidations === this.invalidations ? data : null;
+  }
+
+  switchWorld(key: string | null, restored: CoverageData | null): void {
+    const current = this.snapshot();
+    const previous = this.worldKey;
+    this.worldKey = key;
+    let next = restored;
+    if (key !== null && key !== previous) {
+      if (this.readInvalidations !== this.invalidations) next = null;
+      this.saved.remove(key);
+    }
+    if (current !== null && previous !== null) {
+      if (previous === key) next = current;
+      else this.saved.save(previous, coverageBytes(current), current);
+    }
+    this.resetStorage();
+    if (next !== null) this.restore(next);
     this.settledRevision++;
     for (const listener of this.listeners) listener();
   }
@@ -429,7 +658,9 @@ export class LayoutCoverage implements CoverageRemote {
     span: number,
   ): void {
     if (this.outputTop + span > this.outputs.length) {
-      const grown = new Float64Array(Math.max(this.outputs.length * 2, this.outputTop + span));
+      const grown = new Float64Array(
+        Math.max(grownLength(this.outputs.length), this.outputTop + span),
+      );
       grown.set(this.outputs);
       this.outputs = grown;
       this.outputBytes = new Uint8Array(grown.buffer);
@@ -729,7 +960,9 @@ export class LayoutCoverage implements CoverageRemote {
     if (this.entries === this.entryHash.length) this.growEntries();
     if ((this.entries + 1) * 2 > this.slots.length) this.growSlots();
     if (this.inputTop + size > this.inputs.length) {
-      const grown = new Float64Array(Math.max(this.inputs.length * 2, this.inputTop + size));
+      const grown = new Float64Array(
+        Math.max(grownLength(this.inputs.length), this.inputTop + size),
+      );
       grown.set(this.inputs);
       this.inputs = grown;
       this.inputBits = new Uint32Array(grown.buffer);
@@ -789,7 +1022,7 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   private growEntries(): void {
-    const size = this.entryHash.length * 2;
+    const size = grownLength(this.entryHash.length);
     const grow32 = (from: Int32Array): Int32Array<ArrayBuffer> => {
       const to = new Int32Array(size);
       to.set(from);
@@ -957,6 +1190,14 @@ export class LayoutCoverage implements CoverageRemote {
     this.link.sendCoverage(call);
     if (flight.immediate && this.flights.has(ticket)) flight.immediate = false;
   }
+}
+
+function coverageBytes(data: CoverageData): number {
+  let bytes = 0;
+  for (const value of [...Object.values(data), ...Object.values(data.shared)]) {
+    if (ArrayBuffer.isView(value)) bytes += value.byteLength;
+  }
+  return bytes;
 }
 
 interface Flight {
