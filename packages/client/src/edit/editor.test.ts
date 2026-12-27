@@ -33070,6 +33070,20 @@ async function pinImportsSettled(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
 }
 
+async function tippedCopiesSettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await vi.waitFor(() => expect([...editor["tipItems"].values()]).not.toContain(null), {
+    timeout: 30_000,
+  });
+}
+
+async function turnedCopiesSettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await vi.waitFor(() => expect(editor["turnedFrames"]["building"].size).toBe(0), {
+    timeout: 30_000,
+  });
+}
+
 async function backgroundLoadsSettled(editor: IEditor): Promise<void> {
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   await editor["realElements"].load();
@@ -33518,6 +33532,17 @@ it.each([
   120_000,
 );
 
+function clickedDown(editor: IEditor, spots: ReadonlyArray<number>): boolean[] {
+  return spots.map((x) => {
+    const [ndcX, ndcY] = ndcOf([x, 0]);
+    editor.pointerMove(ndcX, ndcY);
+    const press = editor.deferPointerGesture(ndcX, ndcY);
+    if (press === null) editor.click(ndcX, ndcY, 0);
+    else press.end(ndcX, ndcY, 0, false, false);
+    return press !== null;
+  });
+}
+
 it("lays each of four straights where I clicked it down when the layout worker answers the first click only after the last, running each click once", async () => {
   const started = await editorWithHeldAnswers();
   const { editor, backend, holdAnswers, giveAnswers } = started;
@@ -33532,14 +33557,7 @@ it("lays each of four straights where I clicked it down when the layout worker a
   holdAnswers();
   backend.aim(0, 0);
   const spots = [0, 960, 1920, 2880];
-  const waited = spots.map((x) => {
-    const [ndcX, ndcY] = ndcOf([x, 0]);
-    editor.pointerMove(ndcX, ndcY);
-    const press = editor.deferPointerGesture(ndcX, ndcY);
-    if (press === null) editor.click(ndcX, ndcY, 0);
-    else press.end(ndcX, ndcY, 0, false, false);
-    return press !== null;
-  });
+  const waited = clickedDown(editor, spots);
   const laidAtOnce = editor.dump().laidTrack.length;
   giveAnswers();
   const answered = await workerAnswers(started);
@@ -33605,6 +33623,219 @@ it("places every click made with a baseplate while it loads, and holds another b
     },
   });
 }, 90_000);
+
+const MY_BRICK_WITH_A_TURNED_HOLE = [
+  "1 0 0 -8 0 1 0 0 0 1 0 0 0 1 3031.dat",
+  "1 4 0 -32 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3700.dat",
+  "",
+].join("\n");
+const TURNED_HOLE_MOUTH = 8;
+const OFF_MY_BRICK = 200;
+
+async function holdingMyPinInATurnedHole() {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const brick = await importUserFile(
+    editor,
+    "my-brick-with-a-turned-hole.ldr",
+    encoder.encode(MY_BRICK_WITH_A_TURNED_HOLE),
+  );
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await settledPlacer(editor, backend)(brick, 0, 0);
+  await chosen(editor, pin);
+  const seated = () =>
+    vi.waitFor(
+      () => {
+        editor.pointerMove(0, 0);
+        expect(editor.snapshot().hover?.placement?.accepted).toBe(true);
+      },
+      { timeout: 30_000 },
+    );
+  backend.aim(TURNED_HOLE_MOUTH, TURNED_HOLE_MOUTH);
+  await seated();
+  const pinPoses = () =>
+    turnedPosesOf(editor)
+      .filter((pose) => !pose.startsWith(brick))
+      .map((pose) => pose.replace(/^\S+ /u, ""));
+  return { editor, backend, pinPoses, seated };
+}
+
+it("puts my own pin in a hole turned 45 degrees when I press R and click before the pin's copy for that turn is ready", async () => {
+  const { editor, pinPoses } = await holdingMyPinInATurnedHole();
+  editor.rotate(0);
+  editor.click(0, 0, 0);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  editor.pointerLeave();
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
+    timeout: 30_000,
+  });
+  await tippedCopiesSettled(editor);
+
+  expect({ waited, pins: pinPoses(), refusedClicks: editor.refusedClicks }).toEqual({
+    waited: true,
+    pins: ["-8,7 y1 r0"],
+    refusedClicks: 0,
+  });
+}, 120_000);
+
+it("turns my own pin once for each R pressed while it sits in a hole turned 45 degrees", async () => {
+  const { editor, backend, seated } = await holdingMyPinInATurnedHole();
+  const turns: Array<number | undefined> = [];
+  for (let press = 0; press < 4; press++) {
+    editor.rotate(0);
+    await seated();
+    backend.aim(OFF_MY_BRICK, OFF_MY_BRICK);
+    await seated();
+    turns.push(editor.snapshot().hover?.placement?.pose.rot);
+    backend.aim(TURNED_HOLE_MOUTH, TURNED_HOLE_MOUTH);
+    await seated();
+  }
+
+  expect(turns).toEqual([1, 2, 3, 0]);
+}, 120_000);
+
+async function answersUntil(
+  { frame, holdAnswers, giveAnswers }: Awaited<ReturnType<typeof editorWithHeldAnswers>>,
+  reached: () => boolean,
+): Promise<boolean> {
+  for (let turn = 0; turn < FRAMES_TO_ANSWER && !reached(); turn++) {
+    giveAnswers();
+    holdAnswers();
+    await frame();
+  }
+  return reached();
+}
+
+async function hoverSettled(
+  started: Awaited<ReturnType<typeof editorWithHeldAnswers>>,
+  spot: Ground,
+): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      started.editor.pointerMove(...ndcOf(spot));
+      await workerAnswers(started);
+      expect(started.editor.snapshot().hover?.placement?.accepted).toBe(true);
+    },
+    { timeout: 30_000 },
+  );
+}
+
+it("holds my arm at the turn I gave it with R while two clicks waited, the second on my torso's angled shoulder", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, holdAnswers, giveAnswers } = started;
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const encoder = new TextEncoder();
+  const torso = await importUserFile(
+    editor,
+    "my-standing-torso.ldr",
+    encoder.encode(MY_STANDING_TORSO),
+  );
+  const arm = await importUserFile(editor, "my-arm.ldr", encoder.encode(MY_ARM));
+  await settledPlacer(editor, backend)(torso, 0, 0);
+  await chosen(editor, arm);
+  backend.aim(0, 0);
+  await hoverSettled(started, [SHOULDER_X, 0]);
+  await hoverSettled(started, [640, 0]);
+  holdAnswers();
+  clickedDown(editor, [1600, SHOULDER_X]);
+  const bothWait = await answersUntil(
+    started,
+    () =>
+      editor.snapshot().queuedPlacement !== null &&
+      !editor.queuedEditsWaiting() &&
+      editor["afterQueuedClick"].length > 0,
+  );
+  editor.rotate(0);
+  editor.pointerMove(...ndcOf([960, 0]));
+  giveAnswers();
+  await workerAnswers(started);
+  await hoverSettled(started, [960, 0]);
+
+  expect({
+    bothWait,
+    arms: turnedPosesOf(editor)
+      .filter((pose) => !pose.startsWith(torso))
+      .map((pose) => pose.replace(/^\S+ /u, ""))
+      .toSorted(),
+    heldTurn: editor.snapshot().hover?.placement?.pose.rot,
+  }).toEqual({ bothWait: true, arms: ["1600,0 y0 r0", "19,9 y5 r0"], heldTurn: 1 });
+}, 120_000);
+
+it("gives my suitcase the turn from an R pressed before its click, while the clicks before both still wait for the layout worker", async () => {
+  const started = await editorWithHeldAnswers();
+  const { editor, backend, holdAnswers, giveAnswers } = started;
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const suitcase = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  await chosen(editor, suitcase);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(suitcase), {
+    timeout: 30_000,
+  });
+  await workerAnswers(started);
+  holdAnswers();
+  clickedDown(editor, [960, 1920, 2880]);
+  const waitBothWays = await answersUntil(
+    started,
+    () => editor.queuedEditsWaiting() && editor["afterQueuedClick"].length > 0,
+  );
+  editor.rotate(0);
+  clickedDown(editor, [3840]);
+  giveAnswers();
+  await workerAnswers(started);
+  await queueSettled(editor);
+
+  expect({
+    waitBothWays,
+    last: turnedPosesOf(editor)
+      .map((pose) => pose.replace(/^\S+ /u, ""))
+      .filter((pose) => pose.startsWith("3840,")),
+    held: editor.snapshot().ghostRot,
+  }).toEqual({ waitBothWays: true, last: ["3840,0 y0 r1"], held: 1 });
+}, 120_000);
+
+it("holds my arm at the turn I gave it with R after I clicked it onto my torso's angled shoulder and moved away, before its copy for the shoulder was ready", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const torso = await importUserFile(
+    editor,
+    "my-standing-torso.ldr",
+    encoder.encode(MY_STANDING_TORSO),
+  );
+  const arm = await importUserFile(editor, "my-arm.ldr", encoder.encode(MY_ARM));
+  await settledPlacer(editor, backend)(torso, 0, 0);
+  await chosen(editor, arm);
+  backend.aim(SHOULDER_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  editor.rotate(0);
+  backend.aim(OFF_MY_BRICK, OFF_MY_BRICK);
+  editor.pointerMove(0, 0);
+  await queueSettled(editor);
+  await turnedCopiesSettled(editor);
+  editor.pointerMove(0, 0);
+
+  expect({
+    waited,
+    placed: editor.snapshot().placements,
+    heldTurn: editor.snapshot().hover?.placement?.pose.rot,
+  }).toEqual({ waited: true, placed: 2, heldTurn: 1 });
+}, 120_000);
 
 it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
