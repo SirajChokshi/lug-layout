@@ -6921,7 +6921,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
-    if (!before.readOnly) this.cancelWaitingPlacements();
+    if (!before.readOnly) {
+      this.selectDragGeneration++;
+      if (this.selectDragBehindGroup !== null) this.selectDragBehindGroup.cancelled = true;
+      this.selectDragBehindGroup = null;
+      this.cancelWaitingPlacements();
+    }
     if (this.active || this.tracks.holding() || this.gesture) {
       this.chooseItemNow(null);
     }
@@ -18810,7 +18815,26 @@ export class Editor implements IEditor, IEditedWorld {
             break;
           }
           if (ref.kind === "refused") continue;
-          const seat = this.checkedPin(ref.refId, placement, edit);
+          const { owed } = this.layoutLink;
+          let seat: PlacementPose | null;
+          try {
+            seat = this.checkedPin(ref.refId, placement, edit);
+          } catch (error) {
+            if (pairs.length > 1 && this.askedAnew(error, owed)) {
+              this.askTogether(pairs.length, (index) => {
+                const remaining = pairs[index];
+                if (!remaining) return;
+                for (const next of remaining.choices) {
+                  const candidate = this.holePins.placement(next);
+                  const ready = this.holePins.ref(candidate);
+                  if (ready.kind === "pending") return;
+                  if (ready.kind === "refused") continue;
+                  if (this.checkedPin(ready.refId, candidate, edit) !== null) return;
+                }
+              });
+            }
+            throw error;
+          }
           if (seat !== null) {
             chosen = { title: choice.pin.title, seat };
             break;
@@ -19042,10 +19066,22 @@ export class Editor implements IEditor, IEditedWorld {
     this.pinClickIntent = intent;
     const replay = (): void => {
       if (this.pinDrop === replay) this.pinDrop = null;
+      const held = this.gesture;
+      const shown = this.shownEdits;
+      const world = this.world;
       try {
         this.withActionInput(input, () => this.clickWith(hit, pick, eventTimeMs));
       } catch (error) {
-        if (this.pinDrop === null && this.gesture?.kind === "paste") this.pinDrop = replay;
+        if (this.world === world) {
+          this.keepGestureForRetry(error, held, shown);
+          if (this.pinDrop === null && this.gesture?.kind === "paste") this.pinDrop = replay;
+        }
+        if (isLayoutPending(error) && this.pinDrop === replay && this.world === world) {
+          this.queuePreviewRefresh(() => {
+            if (this.pinDrop === replay && this.world === world) replay();
+          });
+          return;
+        }
         throw error;
       }
       if (this.afterQueuedClick.length > 0) this.settleQueuedClick();
@@ -26647,6 +26683,81 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private queuedSelectDrag = false;
+  private selectDragBehindGroup: { cancelled: boolean } | null = null;
+  private selectDragGeneration = 0;
+  private replayingSelectDrag = false;
+  private readonly selectDragMoves = new WeakMap<() => void, { cancelled: boolean }>();
+
+  private waitsForGroup(): boolean {
+    return (
+      this.queuedGroup !== null || (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
+    );
+  }
+
+  private queueSelectDrag(drag: { cancelled: boolean }, action: () => void, moving = false): void {
+    const input = this.saveActionInput();
+    const world = this.world;
+    const generation = this.selectDragGeneration;
+    const run = (): void => {
+      if (
+        drag.cancelled ||
+        world !== this.world ||
+        generation !== this.selectDragGeneration ||
+        this.state.readOnly
+      ) {
+        drag.cancelled = true;
+        return;
+      }
+      const previous = this.replayingSelectDrag;
+      this.replayingSelectDrag = true;
+      try {
+        action();
+      } finally {
+        this.replayingSelectDrag = previous;
+      }
+    };
+    const execute = (): void => {
+      if (drag.cancelled || world !== this.world) return;
+      if (this.clickQueued()) {
+        this.afterQueuedClick.unshift(execute);
+        return;
+      }
+      this.actionInputs.set(run, this.inputBehindClick(input));
+      if (this.editing === 0 && this.queuedEdits.length > 0) {
+        this.queueAction(run);
+      } else if (!this.editSettled(run)) {
+        this.queueAction(run, this.failedInput ?? undefined);
+      }
+    };
+    const queue =
+      !this.clickQueued() && this.afterQueuedClick.length === 0 && this.queuedEdits.length > 0
+        ? this.queuedEdits
+        : this.afterQueuedClick;
+    const last = queue[queue.length - 1];
+    if (
+      moving &&
+      last !== undefined &&
+      last !== this.activeEdit &&
+      this.selectDragMoves.get(last) === drag
+    ) {
+      queue.pop();
+      this.selectDragMoves.delete(last);
+    }
+    if (moving) this.selectDragMoves.set(execute, drag);
+    queue.push(execute);
+    if (queue === this.queuedEdits) this.noteLayoutWaiting();
+  }
+
+  private deferSelectDragEvent(action: () => void, moving: boolean): boolean {
+    const drag = this.selectDragBehindGroup;
+    if (drag === null || this.replayingSelectDrag) return false;
+    if (drag.cancelled) return true;
+    if (this.clickQueued() || this.afterQueuedClick.length > 0 || this.queuedEdits.length > 0) {
+      this.queueSelectDrag(drag, action, moving);
+      return true;
+    }
+    return false;
+  }
 
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null {
     const pressed =
@@ -26656,6 +26767,28 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.editing === 0) {
       this.selectPress = null;
       this.cancelledQueuedDrag = false;
+    }
+    if (!this.replayingSelectDrag) {
+      this.selectDragBehindGroup = null;
+      if (
+        !this.state.readOnly &&
+        this.state.mode === "select" &&
+        this.state.pendingItem === null &&
+        !this.gesture &&
+        this.waitsForGroup()
+      ) {
+        const drag = { cancelled: false };
+        this.selectDragBehindGroup = drag;
+        this.queueSelectDrag(drag, () => {
+          this.selectDragStart(ndcX, ndcY, additive);
+        });
+        const picked = pressed?.picked ?? this.unlessLayoutWaitsFor(() => this.pickAt(ndcX, ndcY));
+        return picked !== null &&
+          (this.grabsMovable(picked) ||
+            (picked.kind === "train" && this.trainChosenAlone(picked.train)))
+          ? "move"
+          : "box";
+      }
     }
     if (
       this.editing === 0 &&
@@ -26718,6 +26851,9 @@ export class Editor implements IEditor, IEditedWorld {
     const model = picked?.kind === "model" || picked?.kind === "child" ? picked.model : null;
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture)
       return null;
+    if (!this.state.readOnly && this.waitsForGroup()) {
+      return this.selectDragStart(ndcX, ndcY, additive);
+    }
     if (picked !== null && model !== null && movable) {
       const current = model.handle.live
         ? model
@@ -26886,6 +27022,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectDragMove(ndcX: number, ndcY: number): void {
+    if (this.deferSelectDragEvent(() => this.selectDragMove(ndcX, ndcY), true)) return;
     if (this.cancelledQueuedDrag && this.editing === 0) return;
     if (this.queuedSelectDrag && this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueDragMove("selectDragMove", ndcX, ndcY);
@@ -26945,6 +27082,12 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    const deferred = this.deferSelectDragEvent(
+      () => this.selectDragEnd(ndcX, ndcY, eventTimeMs),
+      false,
+    );
+    if (!this.replayingSelectDrag) this.selectDragBehindGroup = null;
+    if (deferred) return;
     if (this.cancelledQueuedDrag && this.editing === 0) {
       this.cancelledQueuedDrag = false;
       return;
@@ -27048,6 +27191,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.pointerGesture.cancelled = true;
     }
     if (this.queuedToolDrag || this.queuedSelectDrag) this.cancelledQueuedDrag = true;
+    if (this.selectDragBehindGroup !== null) {
+      this.selectDragBehindGroup.cancelled = true;
+      this.selectDragBehindGroup = null;
+    }
     this.queuedSelectDrag = false;
     this.queuedToolDrag = false;
     this.selectPress = null;

@@ -33250,7 +33250,10 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   });
 }, 120_000);
 
-async function pastedBesideHoles(grouped: boolean, whilePinsWait?: "put down" | "undo") {
+async function pastedBesideHoles(
+  grouped: boolean,
+  whilePinsWait?: "put down" | "undo" | "layout pending" | "layout pending, then put down",
+) {
   const { editor, backend, frame } = await startPinEditor();
   const module = await importUserFile(
     editor,
@@ -33294,10 +33297,28 @@ async function pastedBesideHoles(grouped: boolean, whilePinsWait?: "put down" | 
       .spyOn(internal, "dropPins")
       .mockImplementation((...args) => ({ ...dropPins(...args), waiting: true }));
     editor.click(0, 0, 0);
-    if (whilePinsWait === "put down") editor.chooseItem(null);
-    else editor.undo(0);
+    if (whilePinsWait === "put down" || whilePinsWait === "layout pending, then put down") {
+      editor.chooseItem(null);
+    } else if (whilePinsWait === "undo") {
+      editor.undo(0);
+    }
     waiting.mockRestore();
-    internal.replayOrRehover();
+    const committing = editor as unknown as { commitGroup(...args: unknown[]): void };
+    const pending =
+      whilePinsWait === "layout pending" || whilePinsWait === "layout pending, then put down"
+        ? vi.spyOn(committing, "commitGroup").mockImplementationOnce(() => {
+            throw LAYOUT_PENDING;
+          })
+        : null;
+    backend.aim(-2000, -2000);
+    editor.pointerMove(0, 0);
+    try {
+      internal.replayOrRehover();
+      await frame();
+      await frame();
+    } finally {
+      pending?.mockRestore();
+    }
   }
   await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const { refs, placements } = editor.dump();
@@ -33316,6 +33337,7 @@ async function pastedBesideHoles(grouped: boolean, whilePinsWait?: "put down" | 
   const pastedGrip = pasted.find(({ item }) => item === grip);
   if (pastedGrip) selectAt(editor, backend, pastedGrip.x, pastedGrip.z);
   return {
+    poses: placed.map(({ item, x, z }) => `${item} ${x},${z}`).toSorted(),
     placements: placed.length,
     pins: pins.length,
     pinGroups: [...new Set(pins.map(({ group }) => group))],
@@ -33332,8 +33354,12 @@ it("pastes a copy of my own grouped module and grip beside a placed module whose
   const loose = await pastedBesideHoles(false);
   const [pastedGroup] = grouped.pastedGroups;
 
-  expect({ grouped, loose }).toEqual({
+  expect({
+    grouped: { ...grouped, poses: [] },
+    loose: { ...loose, poses: [] },
+  }).toEqual({
     grouped: {
+      poses: [],
       placements: 5 + grouped.pins,
       pins: grouped.pins,
       pinGroups: [pastedGroup],
@@ -33342,6 +33368,7 @@ it("pastes a copy of my own grouped module and grip beside a placed module whose
       selectedWithThePastedGrip: 2 + grouped.pins,
     },
     loose: {
+      poses: [],
       placements: 5 + grouped.pins,
       pins: grouped.pins,
       pinGroups: [null],
@@ -33364,6 +33391,17 @@ it.each(["put down", "undo"] as const)(
       action === "put down" ? waited.placements : PLACED_BEFORE_THE_PASTE.size,
     );
     expect(quick.pins).toBe(action === "put down" ? waited.pins : 0);
+  },
+  240_000,
+);
+
+it.each(["layout pending", "layout pending, then put down"] as const)(
+  "lands a paste of my own grouped module once where I clicked when it waited for its pins and then for the layout worker (%s)",
+  async (action) => {
+    const waited = await pastedBesideHoles(true);
+    const retried = await pastedBesideHoles(true, action);
+
+    expect(retried).toEqual(waited);
   },
   240_000,
 );
