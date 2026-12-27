@@ -79,6 +79,7 @@ export class Builder {
   private readonly notLoaded = new Set<string>();
   private readonly items: string[] = [];
   private placedItem: string | null = null;
+  private kit: string | null = null;
   private holding = false;
   private started: Editor | null = null;
   private planService: IPlanService | null = null;
@@ -169,9 +170,30 @@ export class Builder {
       "0 FILE piece.ldr",
       ...piece,
     ]);
+    this.kit = kit;
     const picked = await this.editor.pickSetPiece(kit, "piece.ldr");
     if (picked.kind !== "added") throw new Error("the kit has no such piece");
     return picked.item;
+  }
+
+  pickWhileItLoads(): { readonly arrives: () => Promise<void> } {
+    const { editor, kit } = this;
+    if (kit === null) throw new Error("the builder has no kit");
+    const loaded = Promise.withResolvers<void>();
+    const load = editor["wholeFileOf"].bind(editor);
+    editor["wholeFileOf"] = async (...asked) => {
+      await loaded.promise;
+      return load(...asked);
+    };
+    const picked = editor.pickSetPiece(kit, "piece.ldr");
+    return {
+      arrives: async () => {
+        loaded.resolve();
+        await picked;
+        editor["wholeFileOf"] = load;
+        await this.settled();
+      },
+    };
   }
 
   private loadLate(): void {

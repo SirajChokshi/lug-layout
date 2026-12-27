@@ -5106,6 +5106,7 @@ class ActionInput {
   selectionPivot: LatticePoint | null = null;
   copied: Copied | null = null;
   layer = BASE_LAYER_ID;
+  handClaim = 0;
   drag: "start" | "move" | "end" | null = null;
 
   copy(input: ActionInput): void {
@@ -5138,6 +5139,7 @@ class ActionInput {
     this.selectionPivot = input.selectionPivot;
     this.copied = input.copied;
     this.layer = input.layer;
+    this.handClaim = input.handClaim;
     this.drag = input.drag;
     this.ray.set(input.ray);
     this.view.copy(input.view);
@@ -5869,6 +5871,7 @@ export class Editor implements IEditor, IEditedWorld {
   private handSeen = EMPTY_HAND;
   private handClaims = 0;
   private handOwner = 0;
+  private handingOver: number | null = null;
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
@@ -11582,6 +11585,7 @@ export class Editor implements IEditor, IEditedWorld {
   private chooseItemNow(id: string | null): void {
     const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
     if (this.waitsBehindClick(() => this.chooseItemKept(id, fromKeyboard))) return;
+    this.handOwner = Math.max(this.handOwner, this.pressedClaim());
     this.keepsPickedFrame = this.placementMode() === "precise";
     this.update({ lastFill: null });
     if (id !== null && id !== this.state.activeItem) this.dropRefusal();
@@ -11663,6 +11667,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.handOwner = this.handClaims;
   }
 
+  private pressedClaim(): number {
+    return this.replayingInput?.handClaim ?? this.handingOver ?? ++this.handClaims;
+  }
+
   private claimHand(): number {
     this.countBuilderClaim();
     this.handClaims += 1;
@@ -11672,8 +11680,13 @@ export class Editor implements IEditor, IEditedWorld {
   private handOver(claim: number, id: string | null, fromKeyboard: boolean): void {
     this.countBuilderClaim();
     if (this.handOwner > claim) return;
-    if (id === null) this.chooseItem(null);
-    else this.chooseItemFrom(id, fromKeyboard);
+    this.handingOver = claim;
+    try {
+      if (id === null) this.chooseItem(null);
+      else this.chooseItemFrom(id, fromKeyboard);
+    } finally {
+      this.handingOver = null;
+    }
     this.handSeen = this.handNow();
     this.handOwner = claim;
   }
@@ -11909,7 +11922,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private continueHold(id: string, automaticVariant = false): void {
     const cursor = this.state.keyboardCursor;
+    const seen = sameHand(this.handNow(), this.handSeen);
     this.holdItem(id, automaticVariant);
+    if (seen) this.handSeen = this.handNow();
     if (cursor === null || this.state.keyboardCursor !== null) return;
     if (this.state.mode !== "place" || this.state.activeItem === null) return;
     this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
@@ -13185,6 +13200,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.selectionPivot = this.selection.rememberedPivot;
     input.copied = this.copied;
     input.layer = this.placingLayer();
+    input.handClaim = this.pressedClaim();
     return input;
   }
 
@@ -13749,9 +13765,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private runWithActionInput(input: ActionInput, run: () => void): boolean {
     let completed = false;
+    this.countBuilderClaim();
     this.withActionInput(input, () => {
       completed = this.unlessLayoutWaits(run);
     });
+    const hand = this.handNow();
+    if (!sameHand(hand, this.handSeen)) {
+      this.handSeen = hand;
+      this.handOwner = Math.max(this.handOwner, input.handClaim);
+    }
     return completed;
   }
 
