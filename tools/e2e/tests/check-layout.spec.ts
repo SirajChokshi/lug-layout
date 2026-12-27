@@ -120,7 +120,7 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
     "data-sandbox-warnings",
     "0",
   );
-  await expect(panel.locator("[data-unmeasured]")).toHaveCount(0);
+  await expect(checks.locator("[data-unmeasured]")).toHaveCount(0);
   await editor.saved();
   const checked = await planOf(editor);
   await page.screenshot({ path: test.info().outputPath("checked.png") });
