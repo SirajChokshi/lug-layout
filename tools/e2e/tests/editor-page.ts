@@ -912,6 +912,7 @@ export class EditorPage {
       await choice.click();
       await expect(choice).toHaveAttribute("aria-checked", "true");
       await expect(this.root).toHaveAttribute("data-mode", "track");
+      await closeDrawers(this.page);
       return;
     }
     await showDrawer(this.page, "toggle-library");
