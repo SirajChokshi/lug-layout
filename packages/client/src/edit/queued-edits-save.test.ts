@@ -1,12 +1,22 @@
 import { STUD_LDU } from "@brr/math";
-import { INDEXED_DB, WORLD_LOCKS, WORLD_REPOSITORY, type IWorldLocks } from "@brr/storage";
+import { worldHeader } from "@brr/schema/world";
+import {
+  INDEXED_DB,
+  WORLD_LOCKS,
+  WORLD_REPOSITORY,
+  storageModule,
+  type IWorldLocks,
+} from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
+import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import {
   INPUT_CONTROLLER,
   LAYOUT_LINK,
   OUTCOMES,
+  SHEET_SETS,
   SIM_WORKER_FACTORY,
   WORLD_SESSION,
 } from "../tokens.ts";
@@ -124,6 +134,7 @@ async function queuedUndo(storage: "kept" | "off" = "kept") {
   return {
     container,
     editor,
+    backend,
     session,
     repository,
     id,
@@ -258,6 +269,115 @@ it(
       unsavedEdits: true,
       world: { id, save: "failed" },
     });
+  },
+  TIMEOUT_MS,
+);
+
+async function savedByAnotherTab({
+  container,
+  id,
+}: Awaited<ReturnType<typeof queuedUndo>>): Promise<string> {
+  const tab = new Container();
+  tab.load(storageModule);
+  tab.rebind(INDEXED_DB).toConstantValue(container.get(INDEXED_DB));
+  const other = tab.get(WORLD_REPOSITORY);
+  const stored = await other.read(id);
+  if (!stored.ok) throw new Error("the world couldn't be read");
+  const name = "Renamed in another tab";
+  await other.save(id, {
+    header: { ...worldHeader(stored.value.manifest), name },
+    put: [],
+    drop: [],
+    putNotes: [],
+    dropNotes: [],
+  });
+  return name;
+}
+
+it.each([
+  ["a save", (session: WorldSession) => session.saveWorld()],
+  ["a return to the tab", (session: WorldSession) => session.keepStoredWorld()],
+])(
+  "keeps a queued edit when %s finds that another tab has saved the world, and holds it unsaved instead of loading the newer copy over it",
+  async (_, check) => {
+    const world = await queuedUndo();
+    const { container, session, repository, id } = world;
+    const name = await savedByAnotherTab(world);
+
+    const checking = observed<unknown>(check(session));
+    await turns();
+    const settledEarly = checking.done;
+    world.release();
+    const result = await checking.result;
+
+    expect({
+      settledEarly,
+      saved: result === true,
+      view: session.view(),
+      said: container
+        .get(OUTCOMES)
+        .latest()
+        ?.outcome.reasons.map(({ code }) => code),
+      tracks: await world.exportedTrack(),
+    }).toMatchObject({
+      settledEarly: false,
+      saved: false,
+      view: { savedElsewhere: true, readOnly: true, unsavedEdits: true, world: { save: "failed" } },
+      said: [REASON.savedElsewhere],
+      tracks: 0,
+    });
+    expect((await repository.list()).find((stored) => stored.id === id)?.name).toBe(name);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "keeps a queued edit when another tab has saved the world and a changed print sheet can't be stored over that copy",
+  async () => {
+    const world = await queuedUndo();
+    const { container, session, repository } = world;
+    await savedByAnotherTab(world);
+    const put = vi.spyOn(repository, "putSheetSets");
+
+    container.get(SHEET_SETS).add("plan-0");
+    await vi.waitFor(() => expect(put.mock.settledResults[0]?.type).toBe("rejected"));
+    await turns();
+    const heldEarly = session.view().readOnly;
+    world.release();
+    await vi.waitFor(() => expect(session.view().savedElsewhere).toBe(true));
+
+    expect({ heldEarly, unsaved: session.view().unsavedEdits }).toEqual({
+      heldEarly: false,
+      unsaved: true,
+    });
+    expect(await world.exportedTrack()).toBe(0);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "keeps a click that waits for the layout engine when a return to the tab finds that another tab has saved the world",
+  async () => {
+    const world = await queuedUndo();
+    const { editor, session, backend } = world;
+    world.release();
+    expect(await session.saveWorld()).toBe(true);
+    await chosen(editor, "ldraw:3811@2");
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    const aiming = vi.spyOn(editor["query"], "awaitsPublish", "get").mockReturnValue(true);
+    editor.click(0, 0, 0);
+    expect(editor.snapshot().placements).toBe(0);
+    await savedByAnotherTab(world);
+
+    const checking = session.keepStoredWorld();
+    await turns();
+    aiming.mockRestore();
+    editor["layoutAnswered"]();
+    await checking;
+
+    expect(editor.snapshot().placements).toBe(1);
+    expect(session.view()).toMatchObject({ savedElsewhere: true, unsavedEdits: true });
   },
   TIMEOUT_MS,
 );

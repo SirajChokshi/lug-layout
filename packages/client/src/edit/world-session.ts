@@ -3852,6 +3852,8 @@ export class WorldSession implements IWorldSession {
   private async meetNewerSave(current: OpenWorld): Promise<void> {
     const { id } = current;
     if (id === null || this.current?.id !== id) return;
+    await this.landWaitingEdits();
+    if (this.current?.id !== id) return;
     if (!this.unsavedContent() && !this.sheetSetsUnsaved() && !this.saveFailed) {
       this.update({ readOnly: true });
       const reloaded = await this.loadWorld(id, "reloaded").then(
@@ -3869,6 +3871,11 @@ export class WorldSession implements IWorldSession {
       return;
     }
     this.holdNewerSave(current);
+  }
+
+  private async landWaitingEdits(): Promise<void> {
+    await this.editedWorld().settleGesture();
+    await this.waitForPendingEdits();
   }
 
   private holdNewerSave(current: OpenWorld): void {
@@ -3933,14 +3940,22 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (error instanceof WorldSavedElsewhere && current?.id === worldId) {
         const fileError = savedElsewhereText(current.name);
-        this.unstoredSheetSets = {
+        const refused = {
           worldId,
           reason: errorText(error),
           retryable: false,
           fileError,
           fileErrorOnceStored: null,
         };
-        this.holdNewerSave(current);
+        this.unstoredSheetSets = refused;
+        await this.landWaitingEdits();
+        if (
+          this.current?.id === worldId &&
+          this.unstoredSheetSets === refused &&
+          !this.state.savedElsewhere
+        ) {
+          this.holdNewerSave(this.current);
+        }
         return false;
       }
       if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, error);
