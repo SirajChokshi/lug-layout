@@ -263,11 +263,13 @@ import type { EventRecordV2, NoteRecordV2, WorldVersionEntry } from "@brr/schema
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
+  blueBrickLeftOutPieces,
   blueBrickReport,
   brickKey,
   framedPlan,
   relayeredNotes,
   type BlueBrickLeftOut,
+  type BlueBrickOmission,
 } from "./bluebrick-import.ts";
 import {
   BASE_LAYER_ID,
@@ -299,6 +301,7 @@ import {
 import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
+  groupedLeftOut,
   lsynthInputs,
   notDrawnItems,
   type BroughtModel,
@@ -2423,6 +2426,7 @@ interface QueuedGroupCommit {
   readonly refused: string;
   readonly pivot: LatticePoint | null;
   readonly kitName: string | null;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
   readonly warnsOfJoins?: true;
   readonly pinFrame: number | null;
 }
@@ -9235,7 +9239,11 @@ export class Editor implements IEditor, IEditedWorld {
         ? layout
         : {
             ...layout,
-            leftOut: omitted.map(({ name, reason }) => ({ layout: file.name, name, reason })),
+            leftOut: groupedLeftOut(
+              omitted.map(({ name, reason, x, z }) =>
+                leftOutRecord(file.name, name, reason, { x, z }),
+              ),
+            ),
           };
     const [frame] = members;
     if (!frame) {
@@ -9354,7 +9362,7 @@ export class Editor implements IEditor, IEditedWorld {
     layout: BlueBrickLayout,
   ): Promise<{ readonly reason: string | null }> {
     const madeWorld = this.worldsLoaded;
-    const { group, reason } = await this.blueBrickGroup(file, layout);
+    const { group, reason, leftOut } = await this.blueBrickGroup(file, layout);
     if (this.worldsLoaded !== madeWorld) throw new Error(ANOTHER_WORLD_OPENED);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
@@ -9366,7 +9374,16 @@ export class Editor implements IEditor, IEditedWorld {
       false,
     );
     if (placement.refusal) throw new Error(placement.refusal.reason);
-    this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
+    this.commitGroup(
+      "place",
+      group,
+      placement,
+      performance.now(),
+      PASTE_REFUSED,
+      null,
+      null,
+      leftOut,
+    );
     this.select([]);
     this.camera.fitAll();
     return { reason };
@@ -9375,21 +9392,30 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickGroup(
     file: ModelFileInput,
     layout: BlueBrickLayout,
-  ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
-    const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
+  ): Promise<{
+    readonly group: HeldGroup;
+    readonly reason: string | null;
+    readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
+  }> {
+    const targets = new Map<number, BlueBrickTarget | BlueBrickOmission>();
     for (const { entry } of layout.parts) {
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
     }
-    const leftOut: BlueBrickLeftOut[] = layout.mapping.flatMap(({ outcome }, entry) =>
-      outcome.kind === "part" || outcome.kind === "model" ? [] : [{ kind: "unmapped", entry }],
-    );
+    const leftOut: BlueBrickLeftOut[] = layout.sites
+      .flatMap(({ brick, entry }): BlueBrickLeftOut[] => {
+        const outcome = layout.mapping[entry]?.outcome;
+        return outcome?.kind === "part" || outcome?.kind === "model"
+          ? []
+          : [{ kind: "unmapped", entry, brick }];
+      })
+      .toSorted((a, b) => a.entry - b.entry);
     const placing: Array<{ readonly brick: BlueBrickBrickRef; readonly target: BlueBrickTarget }> =
       [];
     for (const { brick, entry } of layout.parts) {
       const target = targets.get(entry);
       if (!target) continue;
       if ("placeable" in target) placing.push({ brick, target });
-      else leftOut.push(target);
+      else leftOut.push({ ...target, brick });
     }
     const placed = await this.catalog.blueBrickParts(
       file.bytes,
@@ -9399,7 +9425,8 @@ export class Editor implements IEditor, IEditedWorld {
     for (const issue of placed.issues) {
       const entry =
         issue.kind === "notQuarterTurn" ? entryOf.get(brickKey(issue.brick)) : undefined;
-      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry });
+      if (issue.kind === "notQuarterTurn" && entry !== undefined)
+        leftOut.push({ kind: "notQuarterTurn", entry, brick: issue.brick });
     }
     const targetOf = new Map(placing.map(({ brick, target }) => [brickKey(brick), target]));
     const active = this.layers.activeLayer();
@@ -9464,6 +9491,7 @@ export class Editor implements IEditor, IEditedWorld {
         kitName: null,
       },
       reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
+      leftOut: blueBrickLeftOutPieces(file.name, layout, leftOut),
     };
   }
 
@@ -9486,7 +9514,12 @@ export class Editor implements IEditor, IEditedWorld {
       const brush = drawing.brushColor(piece.catalogIndex, outcome.color);
       if (!brush.offered) {
         const colorName = this.catalog.colorName(outcome.color);
-        leftOut.push({ kind: "colorNotOffered", entry: piece.entry, colorName });
+        leftOut.push({
+          kind: "colorNotOffered",
+          entry: piece.entry,
+          colorName,
+          brick: piece.brick,
+        });
         continue;
       }
       pieces.push({
@@ -9513,7 +9546,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickTarget(
     layout: BlueBrickLayout,
     entry: number,
-  ): Promise<BlueBrickTarget | BlueBrickLeftOut> {
+  ): Promise<BlueBrickTarget | BlueBrickOmission> {
     const outcome = layout.mapping[entry]?.outcome;
     if (outcome?.kind === "model") {
       const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
@@ -19531,9 +19564,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private leftOutLines(scope: BomScope): ReadonlyArray<LeftOutLine> {
     if (scope.kind === "builder" && scope.builder !== null) return [];
-    return this.leftOut
-      .filter(({ x, z }) => this.scopeHolds(scope, x, z))
-      .map(({ layout, name, reason }) => ({ layout, name, reason }));
+    return groupedLeftOut(this.leftOut.filter(({ x, z }) => this.scopeHolds(scope, x, z)));
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
@@ -22966,7 +22997,7 @@ export class Editor implements IEditor, IEditedWorld {
   private replayQueuedGroup(): void {
     const queued = this.queuedGroup;
     if (!queued) return;
-    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame } = queued;
+    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, leftOut, pinFrame } = queued;
     if (this.state.readOnly || this.gesture) {
       this.queuedGroup = null;
       this.releaseDeferredGroup();
@@ -22995,7 +23026,7 @@ export class Editor implements IEditor, IEditedWorld {
           refused,
           pivot,
           kitName,
-          NO_LEFT_OUT,
+          leftOut,
           pinFrame,
         );
       }
@@ -23443,7 +23474,17 @@ export class Editor implements IEditor, IEditedWorld {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
     if (placement.waits) {
-      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame };
+      this.queuedGroup = {
+        kind,
+        edit,
+        targets,
+        eventTimeMs,
+        refused,
+        pivot,
+        kitName,
+        leftOut,
+        pinFrame,
+      };
     } else {
       this.dropQueuedGroup();
     }
@@ -24709,8 +24750,8 @@ export class Editor implements IEditor, IEditedWorld {
       const off = offLatticeText(placeable.label, x, z);
       return off === null ? [] : [off];
     });
-    const leftOut = this.leftOut.map(({ layout, name, reason }) => ({ layout, name, reason }));
-    const omitted = leftOut
+    const leftOut = groupedLeftOut(this.leftOut);
+    const omitted = this.leftOut
       .map((piece) => leftOutText({ ...piece, name: `${piece.name} from ${piece.layout}` }))
       .join("; ");
     const reason = layoutHeldReason(offLattice, omitted);

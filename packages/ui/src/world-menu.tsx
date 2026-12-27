@@ -3,6 +3,7 @@ import {
   modelImportWarns,
   type IEditor,
   type IOutcomes,
+  leftOutKey,
   type LeftOutLine,
   type ModelImportView,
   type ReportedOutcome,
@@ -65,8 +66,9 @@ function LeftOutReport({
   readonly file: string;
   readonly pieces: ReadonlyArray<LeftOutLine>;
 }) {
+  const count = pieces.reduce((sum, piece) => sum + piece.quantity, 0);
   return (
-    <details className="model-import-report" data-left-out={pieces.length}>
+    <details className="model-import-report" data-left-out={count}>
       <summary>Import report</summary>
       <section className="module-report" data-file={file}>
         <h2>{file}</h2>
@@ -74,10 +76,11 @@ function LeftOutReport({
           <div>
             <dt>Left out</dt>
             <dd>
-              {plural(pieces.length, "piece", "pieces")}, not drawn, checked or counted
+              {plural(count, "piece", "pieces")}, not drawn, checked or counted
               <ul>
                 {pieces.map((piece) => (
-                  <li key={`${piece.layout}-${piece.name}-${piece.reason}`} data-piece={piece.name}>
+                  <li key={leftOutKey(piece)} data-piece={piece.name}>
+                    {piece.quantity}×{" "}
                     {piece.layout === file ? piece.name : `${piece.name} from ${piece.layout}`}:{" "}
                     {piece.reason}
                   </li>
