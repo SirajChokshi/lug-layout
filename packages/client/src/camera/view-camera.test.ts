@@ -877,6 +877,8 @@ it("keeps every corner of a long chased train in the uncovered view from behind,
       const saved = camera.savedView();
       expect(saved.yaw).toBe(yaw);
       expect(saved.pitch).toBe(chase.pitch);
+      const xs: number[] = [];
+      const ys: number[] = [];
       for (let i = 0; i < corners.length; i += 3) {
         expect(camera.ndcOf(corners[i] ?? 0, corners[i + 1] ?? 0, corners[i + 2] ?? 0, out)).toBe(
           true,
@@ -887,7 +889,17 @@ it("keeps every corner of a long chased train in the uncovered view from behind,
         expect(x).toBeLessThanOrEqual(layout.width - layout.right);
         expect(y).toBeGreaterThanOrEqual(layout.top);
         expect(y).toBeLessThanOrEqual(layout.height - layout.bottom);
+        xs.push(x);
+        ys.push(y);
       }
+      expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(
+        (layout.left + layout.width - layout.right) / 2,
+        3,
+      );
+      expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(
+        (layout.top + layout.height - layout.bottom) / 2,
+        3,
+      );
     }
   }
 });

@@ -40,6 +40,7 @@ const SCROLL_PAN_MAX_SHARE = 0.25;
 const FULL_TURN = Math.PI * 2;
 const GROUND_Y_LDU = 0;
 const MIN_SAFE_SHARE = 0.25;
+const CHASE_CENTRING_STEPS = 24;
 const CORNER_SIDES = [-1, -1, 1, -1, 1, 1, -1, 1] as const;
 const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
@@ -685,8 +686,36 @@ export class ViewCamera {
     );
     pose.distance = clamp(centreAhead - fittedAhead, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
     const eyeAhead = centreAhead - pose.distance;
-    const eyeAcross = (rightmost + rightSlope * eyeAhead + leftmost + leftSlope * eyeAhead) / 2;
-    const eyeAlong = (topmost + topSlope * eyeAhead + bottommost + bottomSlope * eyeAhead) / 2;
+    let acrossLow = rightmost + rightSlope * eyeAhead;
+    let acrossHigh = leftmost + leftSlope * eyeAhead;
+    let alongLow = topmost + topSlope * eyeAhead;
+    let alongHigh = bottommost + bottomSlope * eyeAhead;
+    for (let step = 0; step < CHASE_CENTRING_STEPS; step++) {
+      const acrossMiddle = (acrossLow + acrossHigh) / 2;
+      const alongMiddle = (alongLow + alongHigh) / 2;
+      let acrossMin = Number.POSITIVE_INFINITY;
+      let acrossMax = Number.NEGATIVE_INFINITY;
+      let alongMin = Number.POSITIVE_INFINITY;
+      let alongMax = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < length; i += 3) {
+        const x = corners[i] ?? 0;
+        const y = corners[i + 1] ?? 0;
+        const z = corners[i + 2] ?? 0;
+        const depth = forwardX * x + forwardY * y + forwardZ * z - eyeAhead;
+        const across = (sinYaw * x - cosYaw * z - acrossMiddle) / depth;
+        const along = (upX * x + upY * y + upZ * z - alongMiddle) / depth;
+        acrossMin = Math.min(acrossMin, across);
+        acrossMax = Math.max(acrossMax, across);
+        alongMin = Math.min(alongMin, along);
+        alongMax = Math.max(alongMax, along);
+      }
+      if (acrossMin + acrossMax > 2 * centreX * tanX) acrossLow = acrossMiddle;
+      else acrossHigh = acrossMiddle;
+      if (alongMin + alongMax > 2 * centreY * tanY) alongLow = alongMiddle;
+      else alongHigh = alongMiddle;
+    }
+    const eyeAcross = (acrossLow + acrossHigh) / 2;
+    const eyeAlong = (alongLow + alongHigh) / 2;
     pose.targetX = sinYaw * eyeAcross + upX * eyeAlong + forwardX * centreAhead;
     pose.targetY = upY * eyeAlong + forwardY * centreAhead;
     pose.targetZ = -cosYaw * eyeAcross + upZ * eyeAlong + forwardZ * centreAhead;
