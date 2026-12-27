@@ -27,6 +27,7 @@ const MAX_Y = 4;
 export const CLEARANCE_BUDGET = 20_000;
 const OUTLINE_PAIRS_PER_CALL = 1;
 const CHECK_UNITS_PER_CALL = 1;
+const PASSING_UNITS_PER_CALL = 32;
 
 export interface ClearanceSources {
   kernel(): EnvelopeKernel | null;
@@ -289,6 +290,15 @@ function trainsNamed(labels: ReadonlyArray<string>, sections: ReadonlyArray<numb
   return named.length === 0 ? last : `${named.join(", ")} and ${last}`;
 }
 
+const NO_PASSING: ReadonlyArray<PassingGroup> = [];
+
+export interface PassingGroup {
+  readonly pieces: ReadonlyArray<number>;
+  readonly trains: string;
+  readonly distanceLdu: number;
+  readonly proved: boolean;
+}
+
 export class ClearanceEnvelopes {
   private built: Built | null = null;
   private checking: Built | null = null;
@@ -300,6 +310,11 @@ export class ClearanceEnvelopes {
   private seenTrains = -1;
   private drawn: DrawnOutline | null = null;
   private seenNames = -1;
+  private passed: {
+    readonly built: Built;
+    readonly out: Float64Array;
+    readonly result: ReadonlyArray<PassingGroup>;
+  } | null = null;
 
   constructor(private readonly sources: ClearanceSources) {}
 
@@ -468,6 +483,51 @@ export class ClearanceEnvelopes {
     return kept.subarray(0, used);
   }
 
+  passing(): ReadonlyArray<PassingGroup> | null {
+    const built = this.current();
+    if (!built) return NO_PASSING;
+    const state = settled(built);
+    if (state === null) return null;
+    if (built.envelope === null || built.guideway === null) {
+      return NO_PASSING;
+    }
+    if (this.passed?.built === built) return this.passed.result;
+    const out =
+      this.passed &&
+      this.passed.built.kernel === built.kernel &&
+      this.passed.built.envelope === built.envelope &&
+      this.passed.built.guideway === built.guideway
+        ? this.passed.out
+        : built.kernel.envelopePassing(
+            built.envelope,
+            built.guideway,
+            CLEARANCE_BUDGET,
+            PASSING_UNITS_PER_CALL,
+          );
+    if (out === null) return null;
+    const groups: PassingGroup[] = [];
+    let at = 0;
+    while (at < out.length) {
+      const ownerCount = out[at] ?? 0;
+      const sectionCount = out[at + 1] ?? 0;
+      const distanceLdu = out[at + 2] ?? 0;
+      const proved = out[at + 3] === 1;
+      at += 4;
+      const pieces = Array.from(out.subarray(at, at + ownerCount));
+      at += ownerCount;
+      const sections = Array.from(out.subarray(at, at + sectionCount));
+      at += sectionCount;
+      groups.push({
+        pieces,
+        trains: trainsNamed(built.labels, sections),
+        distanceLdu,
+        proved,
+      });
+    }
+    this.passed = { built, out, result: groups };
+    return groups;
+  }
+
   dispose(): void {
     this.release();
   }
@@ -502,6 +562,7 @@ export class ClearanceEnvelopes {
 
   private release(): void {
     const built = this.built;
+    this.passed = null;
     this.checking = null;
     if (!built) return;
     freed(built);

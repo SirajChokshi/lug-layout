@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 150;
+export const LAYOUT_PROTOCOL = 155;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -3794,6 +3794,19 @@ export class LayoutKernel {
     ).slice();
   }
 
+  crossingCheck(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_roads_crossing_check(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
   trackPlanOpen(
     outlines: ReadonlyArray<KernelPlanOutline | undefined>,
     outlineCount: number,
@@ -5096,6 +5109,22 @@ export class LayoutKernel {
       this.exports.memory.buffer,
       this.exports.brr_layout_envelope_outline_routes() >>> 0,
       count,
+    ).slice();
+  }
+
+  envelopePassing(
+    handle: number,
+    guideway: number,
+    budget: number,
+    units: number,
+  ): Float64Array | null {
+    const length = this.exports.brr_layout_envelope_passing(handle, guideway, budget, units);
+    if (length === WORK_PENDING) return null;
+    if (length < 0) throw this.failure(length);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out_floats() >>> 0,
+      length,
     ).slice();
   }
 

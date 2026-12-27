@@ -222,7 +222,13 @@ function replayOwes(request: LayoutRequest): boolean {
   if (request.kind === "engine") return request.call.op === "heldBy";
   if (request.kind !== "envelopes") return false;
   const op = request.call.op;
-  return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
+  return (
+    op !== "check" &&
+    op !== "outline" &&
+    op !== "passing" &&
+    op !== "dropGuideway" &&
+    op !== "dropEnvelope"
+  );
 }
 
 interface RegisteredDefinition {
@@ -1495,6 +1501,7 @@ export class LayoutLink {
         this.arrive();
         return;
       case "outline":
+      case "passing":
         this.owedEnvelopes.delete(reply.job);
         if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
         this.envelopeListener?.(reply);
@@ -1513,7 +1520,11 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (reply.answer.op === "runFrameJudge" || reply.answer.op === "upperParts") {
+        if (
+          reply.answer.op === "runFrameJudge" ||
+          reply.answer.op === "upperParts" ||
+          reply.answer.op === "crossingCheck"
+        ) {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
           waiting?.settle(reply.answer.output);
@@ -1850,7 +1861,7 @@ export class LayoutLink {
         return;
       case "envelopes":
         const envelope = request.call;
-        if (envelope.op === "check" || envelope.op === "outline") {
+        if (envelope.op === "check" || envelope.op === "outline" || envelope.op === "passing") {
           this.owedEnvelopes.set(envelope.job, structuredClone(request));
         } else if (envelope.op === "dropGuideway" || envelope.op === "dropEnvelope") {
           const made = envelope.op === "dropGuideway" ? "guideway" : "envelope";
@@ -2293,7 +2304,8 @@ export class LayoutLink {
   envelopes(call: EnvelopeCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    if (call.op === "check" || call.op === "outline") this.backgroundJobs.add(call.job);
+    if (call.op === "check" || call.op === "outline" || call.op === "passing")
+      this.backgroundJobs.add(call.job);
     else if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
     this.post(endpoint, { kind: "envelopes", call });
   }
@@ -2809,6 +2821,10 @@ export class LayoutLink {
 
   upperParts(input: Float64Array): Promise<Float64Array | null> {
     return this.floatQuery((ticket) => ({ op: "upperParts", ticket, input }));
+  }
+
+  crossingCheck(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery((ticket) => ({ op: "crossingCheck", ticket, input }));
   }
 
   private async floatQuery(callFor: (ticket: number) => EngineCall): Promise<Float64Array | null> {

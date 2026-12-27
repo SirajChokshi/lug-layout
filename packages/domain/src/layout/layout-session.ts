@@ -185,6 +185,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "runFrameJudge",
   "upperParts",
   "verticalGaps",
+  "crossingCheck",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -1039,7 +1040,10 @@ export class LayoutSession {
 
   get busy(): boolean {
     return (
-      this.walk.id !== STALE_WALK || this.clearancesOwed.length > 0 || this.outlinesOwed.length > 0
+      this.walk.id !== STALE_WALK ||
+      this.clearancesOwed.length > 0 ||
+      this.outlinesOwed.length > 0 ||
+      this.passingOwed.length > 0
     );
   }
 
@@ -1076,6 +1080,32 @@ export class LayoutSession {
     readonly envelope: number;
     readonly call: Extract<EnvelopeCall, { op: "outline" }>;
   }> = [];
+
+  private readonly passingOwed: Array<{
+    readonly handle: number;
+    readonly envelope: number;
+    readonly guideway: number;
+    readonly call: Extract<EnvelopeCall, { op: "passing" }>;
+  }> = [];
+
+  private passingStep(
+    envelope: number,
+    guideway: number,
+    call: Extract<EnvelopeCall, { op: "passing" }>,
+  ): EnvelopeReply | null {
+    try {
+      const result = this.kernel.envelopePassing(envelope, guideway, call.budget, call.units);
+      return result === null ? null : { kind: "passing", job: call.job, result, failed: null };
+    } catch (error) {
+      if (!this.kernel.answers()) throw error;
+      return {
+        kind: "passing",
+        job: call.job,
+        result: new Float64Array(0),
+        failed: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 
   private cancelOwedClearance(handle: number): void {
     const owed = this.clearancesOwed;
@@ -1135,6 +1165,25 @@ export class LayoutSession {
       if (segments === null) continue;
       this.outlinesOwed.shift();
       this.reply(outlineReply(kernel, owed.call.job, segments));
+    }
+    while (this.passingOwed.length > 0 && this.now() < deadlineMs) {
+      const owed = this.passingOwed[0];
+      if (!owed) break;
+      if (this.envelopes.get(owed.handle) !== owed.envelope) {
+        this.passingOwed.shift();
+        this.reply({
+          kind: "passing",
+          job: owed.call.job,
+          result: new Float64Array(0),
+          failed: null,
+        });
+        continue;
+      }
+      const reply = this.passingStep(owed.envelope, owed.guideway, owed.call);
+      this.pulse();
+      if (reply === null) continue;
+      this.passingOwed.shift();
+      this.reply(reply);
     }
   }
 
@@ -3317,6 +3366,27 @@ export class LayoutSession {
         );
         return;
       }
+      case "passing": {
+        const envelope = this.envelopes.get(call.handle) ?? null;
+        const guideway = this.guideways.get(call.guideway);
+        if (envelope === null || guideway === undefined) {
+          this.reply({
+            kind: "passing",
+            job: call.job,
+            result: new Float64Array(0),
+            failed: "the trains' envelope is no longer available",
+          });
+          return;
+        }
+        if (this.background) {
+          this.passingOwed.push({ handle: call.handle, envelope, guideway, call });
+          return;
+        }
+        let reply = this.passingStep(envelope, guideway, call);
+        while (reply === null) reply = this.passingStep(envelope, guideway, call);
+        this.reply(reply);
+        return;
+      }
       case "dropGuideway": {
         const guideway = this.guideways.get(call.handle);
         if (guideway !== undefined) kernel.guidewayDrop(guideway);
@@ -3718,6 +3788,16 @@ export class LayoutSession {
           gaps: kernel.verticalGaps(call.input),
         });
         return;
+      case "crossingCheck": {
+        let output: Float64Array;
+        try {
+          output = kernel.crossingCheck(call.input);
+        } catch {
+          output = new Float64Array(0);
+        }
+        this.editorReply(call.ticket, { op: "crossingCheck", output });
+        return;
+      }
       case "modelBuild":
         kernel.mirror(this.search.shapes);
         this.editorReply(call.ticket, { op: "modelBuild", out: kernel.modelTable(call.staged) });

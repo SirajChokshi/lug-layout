@@ -563,6 +563,13 @@ export class InputController implements IInputController {
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "save") this.shell?.commitFocusedField?.();
+    if (match.id === "export-world" || match.id === "export-ldraw") {
+      const status = this.editor.snapshot().status;
+      if (status === "stopped" || status === "error") {
+        this.runMatchNow(match, eventTimeMs);
+        return;
+      }
+    }
     const command = placementCommand(match.id, this.editor.snapshot());
     if (command === undefined) {
       this.editor.inOrder(

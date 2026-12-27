@@ -34,6 +34,7 @@ export const LAYOUT_RULES: ReadonlySet<PlanRuleId> = new Set<PlanRuleId>([
   "clearance",
   "overlap",
   "roadJoin",
+  "crossingParts",
   "trackOpenEnd",
   "trackJoin",
   "trackUnverified",

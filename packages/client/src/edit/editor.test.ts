@@ -30258,6 +30258,19 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
   const twoJoinedAtTheSeam = await settled();
   await lay(1, 160, 1120, tiledRow);
   const runOverTiles = await settled();
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "crossingParts")
+      .map((issue) => issue.message.slice(issue.message.indexOf("missing ")))
+      .toSorted(),
+  ).toEqual(
+    [
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 1, 5 studs from the left and 9 studs from the back), rising toward +x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 2, 27 studs from the left and 9 studs from the back), rising toward −x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 2, 27 studs from the left and 23 studs from the back), rising toward −x.",
+    ].toSorted(),
+  );
 
   expect({
     butted,
@@ -30294,6 +30307,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     runOverTiles: {
       seams: { joined: 1, butted: 1 },
       issues: [
+        ...Array<string>(3).fill("crossingParts"),
         "trackOpenEnd",
         "trackOpenEnd",
         "trackOpenEnd",
@@ -54771,11 +54785,12 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
 
   expect(
     [
-      "Real crossing parts where track crosses road (not checked for 3 track placements)",
       "Spacing between parallel tracks (not checked for 3 track pieces)",
       "Aisle width (not checked for 2 tables)",
     ].filter((line) => !notChecked.includes(`· ${line}`)),
   ).toEqual([]);
+  expect(notChecked).not.toContain("Real crossing parts where track crosses road");
+  expect(notChecked).not.toContain("Level crossings have their crossing parts");
 
   expect(texts).toEqual(
     expect.arrayContaining([
@@ -54783,7 +54798,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
       "32 studs · 25.6 cm",
       "room 96 studs · 76.8 cm",
       "Parts list: 15 parts in 5 part and colour lines, from 5 placements",
-      expect.stringMatching(/^\d+ errors? · 1 check not made yet$/u),
+      "7 errors",
     ]),
   );
   expect(key.slice(0, 11)).toEqual([
@@ -61291,6 +61306,74 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     undone: before,
   });
 }, 180_000);
+
+it.each([
+  { name: "two", centers: [-240, 240], expected: 8 },
+  { name: "three", centers: [-560, 0, 560], expected: 12 },
+])(
+  "reports each missing crossing ramp once for a user's own model with $name separate road patches",
+  async ({ centers, expected }) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 1280, maxZ: 640 });
+    const road = await importUserFile(
+      editor,
+      "my-separate-road-patches.ldr",
+      userRoadFile(
+        "my-separate-road-patches.ldr",
+        centers.map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat`),
+      ),
+    );
+    const run = await importUserFile(
+      editor,
+      "my-crossing-run.ldr",
+      userRoadFile(
+        "my-crossing-run.ldr",
+        [-640, -320, 0, 320, 640].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+      ),
+    );
+    const place = placer(editor, backend);
+    await place(road, 0, 0);
+    await place(run, 0, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const ramps = () =>
+      plans
+        .issues(planId)
+        .filter((issue) => issue.rule === "crossingParts")
+        .map((issue) => issue.message.slice(issue.message.indexOf("missing ")));
+    await vi.waitFor(
+      () => {
+        expect(plans.unmeasuredCount(planId)).toBe(0);
+        expect(ramps().length).toBeGreaterThan(0);
+      },
+      { timeout: 60_000 },
+    );
+    const missing = ramps();
+    expect(missing.toSorted()).toEqual([...new Set(missing)].toSorted());
+    expect(missing).toHaveLength(expected);
+    expect(missing.filter((message) => message.includes("rising toward +z"))).toHaveLength(
+      expected / 2,
+    );
+    expect(missing.filter((message) => message.includes("rising toward −z"))).toHaveLength(
+      expected / 2,
+    );
+
+    const count = editor.snapshot().track?.crossings.length ?? 0;
+    expect(count).toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      await editor.placeCrossingRamps(i, 0);
+    }
+    await vi.waitFor(
+      () => {
+        expect(plans.unmeasuredCount(planId)).toBe(0);
+        expect(ramps()).toEqual([]);
+      },
+      { timeout: 60_000 },
+    );
+  },
+  180_000,
+);
 
 it("hides a level crossing's ramp preview, parts and ticks, while the layer of its user's own track file or its user's own road plate file is hidden, and draws the same preview again once that layer is shown", async () => {
   const { editor, backend, container } = await startImportingEditor();

@@ -698,6 +698,14 @@ export type EnvelopeCall =
       readonly stepLdu: number;
       readonly pairs: number;
     }
+  | {
+      readonly op: "passing";
+      readonly handle: number;
+      readonly guideway: number;
+      readonly job: number;
+      readonly budget: number;
+      readonly units: number;
+    }
   | { readonly op: "dropGuideway"; readonly handle: number }
   | { readonly op: "dropEnvelope"; readonly handle: number };
 
@@ -727,6 +735,12 @@ export type EnvelopeReply =
       readonly job: number;
       readonly segments: Float64Array;
       readonly routes: Uint32Array;
+    }
+  | {
+      readonly kind: "passing";
+      readonly job: number;
+      readonly result: Float64Array;
+      readonly failed: string | null;
     };
 
 export interface ClosureStepped {
@@ -902,6 +916,7 @@ export type EngineCall =
     }
   | { readonly op: "upperParts"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "verticalGaps"; readonly ticket: number; readonly input: Float64Array }
+  | { readonly op: "crossingCheck"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
   | {
       readonly op: "shapeMate";
@@ -985,6 +1000,7 @@ export type EditorAnswer =
   | { readonly op: "runFrameJudge"; readonly output: Float64Array }
   | { readonly op: "upperParts"; readonly output: Float64Array | null }
   | { readonly op: "verticalGaps"; readonly gaps: Float64Array }
+  | { readonly op: "crossingCheck"; readonly output: Float64Array }
   | { readonly op: "shapeMate"; readonly out: Int32Array }
   | {
       readonly op: "bodyBuild";

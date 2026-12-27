@@ -10,6 +10,9 @@ import type { HeadroomSpans } from "./track-drawing.ts";
 import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   type ClosureKernel,
+  MODEL_SEGMENT,
+  TRACK_SEGMENT,
+  type CrossingOwner,
   ModelJobs,
   type LatticePose,
   LayerTable,
@@ -92,6 +95,7 @@ import {
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
+import type { CrossingCheckInput } from "./crossing-check.ts";
 import type { Placeable } from "./placeable.ts";
 import type { PlanReach } from "./plan-reach.ts";
 import type {
@@ -321,6 +325,8 @@ export interface ITrackWorld extends PlanTrackSource {
   lowClearanceCount(): number | null;
   lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null;
   refreshCrossings(): void;
+  crossingCheckInput(): CrossingCheckInput | null;
+  crossingOwners(pieces: ReadonlyArray<number>): ReadonlyArray<CrossingOwner>;
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
@@ -1636,6 +1642,26 @@ export class TrackWorld implements ITrackWorld {
 
   crossings(): ReadonlyArray<SuggestedCrossing> {
     return this.suggested;
+  }
+
+  crossingCheckInput(): CrossingCheckInput | null {
+    if (!this.track || !this.bundle) return null;
+    return {
+      facts: this.bundle.levelCrossing,
+      parts: this.catalog.parts(),
+      roads: this.roads,
+      pieces: this.track.crossingPieces(),
+      models: this.placed.models(),
+      modelsVersion: this.placed.version,
+    };
+  }
+
+  crossingOwners(pieces: ReadonlyArray<number>): ReadonlyArray<CrossingOwner> {
+    const { laid, carriers } = this.splitByOwner(pieces);
+    return [
+      ...[...laid].map((source) => ({ segment: TRACK_SEGMENT, source })),
+      ...[...carriers].map((source) => ({ segment: MODEL_SEGMENT, source })),
+    ];
   }
 
   crossingViews(): ReadonlyArray<CrossingView> {

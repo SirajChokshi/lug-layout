@@ -1,6 +1,6 @@
 mod cells;
 mod contact;
-mod crossing;
+pub mod crossing;
 mod fit;
 mod grid;
 mod lift;

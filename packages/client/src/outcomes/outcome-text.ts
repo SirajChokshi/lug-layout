@@ -156,6 +156,10 @@ function consequences(changes: ReadonlyArray<Change>): string[] {
 }
 
 function doneText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {
+  const only = changes.length === 1 ? changes[0] : undefined;
+  if (action.done === "" && only?.kind === "extension" && only.code === CHANGE.loopClosed) {
+    return action.name;
+  }
   const head = joined(action.done, objectText(action, changes));
   const after = consequences(changes);
   if (action.object === undefined && !action.primaryOnly) {

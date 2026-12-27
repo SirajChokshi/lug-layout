@@ -600,6 +600,11 @@ export class EditHistory {
     return edit ? (this.serials.get(edit) ?? null) : null;
   }
 
+  serialBefore(step: HistoryStep): number {
+    const edit = step === "undo" ? this.undone.at(-1) : this.done.at(-2);
+    return edit ? (this.serials.get(edit) ?? 0) : 0;
+  }
+
   nextRedoSerial(): number | null {
     const edit = this.undone.at(-1);
     return edit ? (this.serials.get(edit) ?? null) : null;
