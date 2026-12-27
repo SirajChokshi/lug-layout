@@ -21167,34 +21167,52 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private joinedComponents(chosen: ReadonlyArray<PlacedModel>): ReadonlyArray<number> {
-    const parent = chosen.map((_, index) => index);
-    const root = (index: number): number => {
-      let at = index;
-      while (parent[at] !== at) at = parent[at] ?? at;
-      return at;
-    };
-    const carries = chosen.map((carrier) => this.searchIds.has(carrier.id));
-    const mates = chosen.map((model, i) =>
-      carries[i] &&
-      chosen.some((carrier, j) => j !== i && carries[j] && boxesTouch(model.box, carrier.box))
-        ? this.mateCountOf(model)
-        : 0,
-    );
-    chosen.forEach((carrier, j) => {
-      const id = this.searchIds.get(carrier.id);
-      if (id === undefined) return;
-      const touching = chosen.flatMap((model, i) =>
-        i !== j && (mates[i] ?? 0) > 0 && boxesTouch(model.box, carrier.box) ? [i] : [],
+    const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
+    const count = chosen.length;
+    const items = new Float64Array(count * 8);
+    chosen.forEach((model, index) => {
+      const id = this.searchIds.get(model.id);
+      const box = model.box;
+      items.set(
+        [
+          id === undefined ? 0 : 1,
+          id ?? 0,
+          box.minX,
+          box.minY,
+          box.minZ,
+          box.maxX,
+          box.maxY,
+          box.maxZ,
+        ],
+        index * 8,
       );
-      if (touching.length === 0) return;
-      this.search.withdrawn(new Set([id]), () => {
-        for (const i of touching) {
-          const model = chosen[i];
-          if (model && this.mateCountOf(model) < (mates[i] ?? 0)) parent[root(i)] = root(j);
-        }
-      });
     });
-    return parent.map((_, index) => root(index));
+    kernel.joinedBegin(items, count);
+    let status = kernel.joinedStep(0, null);
+    const report = this.memberMates;
+    const evaluate = (without: boolean): number => {
+      const model = chosen[kernel.rows(2)[0] ?? 0];
+      if (!model) throw new RangeError("joined model wasn't given");
+      const connectors = this.connectedOf(model.placeable).model;
+      this.search.evaluate(connectors, poseOf(model), report);
+      const partners =
+        !without && connectors.trackEndCount === 0 ? report.partner.slice(0, report.count) : null;
+      return kernel.joinedStep(report.count, partners);
+    };
+    while (status === 1) {
+      const carrier = kernel.rows(2)[1] ?? -1;
+      if (carrier < 0) {
+        status = evaluate(false);
+        continue;
+      }
+      const placement = items[carrier * 8 + 1] ?? 0;
+      status = this.search.withdrawn(new Set([placement]), () => {
+        let next = evaluate(true);
+        while (next === 1 && (kernel.rows(2)[1] ?? -1) === carrier) next = evaluate(true);
+        return next;
+      });
+    }
+    return Array.from(kernel.rows(count).subarray(0, count));
   }
 
   private mateCountOf(model: PlacedModel): number {

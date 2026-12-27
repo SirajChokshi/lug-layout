@@ -48,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 74;
+export const LAYOUT_PROTOCOL = 78;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -997,6 +997,8 @@ export interface LayoutExports {
   readonly brr_layout_rest_query: Call;
   readonly brr_layout_rest_levels: Call;
   readonly brr_layout_support_set: Call;
+  readonly brr_layout_joined_begin: Call;
+  readonly brr_layout_joined_step: Call;
   readonly brr_layout_support_remove: Call;
   readonly brr_layout_support_clear: Call;
   readonly brr_layout_support_holdees: Call;
@@ -1199,6 +1201,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_rest_query",
   "brr_layout_rest_levels",
   "brr_layout_support_set",
+  "brr_layout_joined_begin",
+  "brr_layout_joined_step",
   "brr_layout_support_remove",
   "brr_layout_support_clear",
   "brr_layout_support_holdees",
@@ -1445,6 +1449,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_rest_query: take("brr_layout_rest_query"),
     brr_layout_rest_levels: take("brr_layout_rest_levels"),
     brr_layout_support_set: take("brr_layout_support_set"),
+    brr_layout_joined_begin: take("brr_layout_joined_begin"),
+    brr_layout_joined_step: take("brr_layout_joined_step"),
     brr_layout_support_remove: take("brr_layout_support_remove"),
     brr_layout_support_clear: take("brr_layout_support_clear"),
     brr_layout_support_holdees: take("brr_layout_support_holdees"),
@@ -6182,6 +6188,25 @@ export class LayoutKernel {
 
   edits(op: EditCheckOp, length: number): number {
     const status = this.exports.brr_layout_edits(EDIT_CHECK_OP[op], length);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  joinedBegin(items: Float64Array, count: number): void {
+    const at =
+      (this.exports.brr_layout_floats(items.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(items, at);
+    const status = this.exports.brr_layout_joined_begin(count);
+    if (status < 0) throw this.failure(status);
+  }
+
+  joinedStep(count: number, partners: Int32Array | null): number {
+    if (partners !== null) {
+      const at = this.reserveWords(count);
+      const words = this.memoryWords();
+      for (let k = 0; k < count; k++) words[at + k] = partners[k] ?? 0;
+    }
+    const status = this.exports.brr_layout_joined_step(count, partners === null ? -1 : count);
     if (status < 0) throw this.failure(status);
     return status;
   }

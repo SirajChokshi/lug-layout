@@ -9,6 +9,7 @@ pub mod edit_checks;
 pub mod exact_pose;
 pub mod face;
 pub mod ids;
+pub mod joined;
 pub mod layout;
 pub mod mate_zones;
 pub mod mating;
