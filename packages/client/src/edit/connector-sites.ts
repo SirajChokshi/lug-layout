@@ -30,20 +30,40 @@ export class ConnectorSites {
   model(model: ModelConnectors, shapes: SnapShapes): KernelEncodedConnectors {
     const known = this.models.get(model);
     if (known !== undefined) return known;
-    let count = 0;
-    let length = 0;
+    const all: number[] = [];
+    for (let k = 0; k < model.count; k++) if ((model.axis[k] ?? -1) >= 0) all.push(k);
+    const encoded = this.encode(model, all, shapes);
+    this.models.set(model, encoded);
+    return encoded;
+  }
+
+  oneOfEachShape(model: ModelConnectors, shapes: SnapShapes): KernelEncodedConnectors {
+    const seen = new Set<number>();
+    const firsts: number[] = [];
     for (let k = 0; k < model.count; k++) {
-      if ((model.axis[k] ?? -1) < 0) continue;
-      count++;
+      const shape = model.shape[k] ?? 0;
+      if ((model.axis[k] ?? -1) < 0 || seen.has(shape)) continue;
+      seen.add(shape);
+      firsts.push(k);
+    }
+    return this.encode(model, firsts, shapes);
+  }
+
+  private encode(
+    model: ModelConnectors,
+    connectors: ReadonlyArray<number>,
+    shapes: SnapShapes,
+  ): KernelEncodedConnectors {
+    let length = 0;
+    for (const k of connectors) {
       length +=
         UNSEATABLE_CONNECTOR_FLOATS +
         shapes.sectionCount(model.shape[k] ?? 0) * UNSEATABLE_SECTION_FLOATS;
     }
     const floats = new Float64Array(length);
     let f = 0;
-    for (let k = 0; k < model.count; k++) {
+    for (const k of connectors) {
       const code = model.axis[k] ?? -1;
-      if (code < 0) continue;
       const shape = model.shape[k] ?? 0;
       floats[f] = (model.gender[k] ?? GENDER_MALE) === GENDER_MALE ? 1 : 0;
       floats[f + 1] = (model.origin[k * AXES] ?? 0) / SIXTEENTHS_PER_LDU;
@@ -64,9 +84,7 @@ export class ConnectorSites {
         f += UNSEATABLE_SECTION_FLOATS;
       }
     }
-    const encoded = { count, floats };
-    this.models.set(model, encoded);
-    return encoded;
+    return { count: connectors.length, floats };
   }
 
   tilted(found: UnseatableConnectors | undefined): KernelEncodedConnectors {
