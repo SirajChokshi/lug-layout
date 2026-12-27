@@ -246,6 +246,14 @@ const WALKS: ReadonlyArray<Walk> = [
     seeds: [17, 30, 33, 46, 3057, 3150],
   },
   {
+    of: "road plates on an open table",
+    parts: { bricks: [ROAD], items: ["ldraw:44336p04@72"] },
+    xs: [0, 640, 660, 10],
+    zs: [0, 640],
+    acts: ["click", "turn"],
+    seeds: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
     of: "track",
     parts: {
       bricks: [BRICK],
