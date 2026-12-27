@@ -18,6 +18,13 @@ const AXLE = ["1 0 0 0 4 1 0 0 0 1 0 0 0 1 3705.dat"];
 const HOLED_BRICK = ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3701.dat", ...BRICK];
 const AXLES: Parts = { bricks: [AXLE, BRICK], placed: HOLED_BRICK };
 const KIT_AXLES: Parts = { bricks: [BRICK], kit: AXLE, placed: HOLED_BRICK };
+const PINS: Parts = {
+  bricks: [["1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat"], BRICK],
+  placed: [
+    "1 0 0 -8 0 1 0 0 0 1 0 0 0 1 3031.dat",
+    "1 4 0 -32 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3700.dat",
+  ],
+};
 const TRACK: Parts = {
   bricks: [BRICK],
   items: ["track-piece:ldraw:74746", "track-piece:ldraw:53400", "track:ldraw:74746"],
@@ -330,6 +337,28 @@ it.each(CASES.map((each) => [each.name, each] as const))(
       placedAtOnce: before,
       layout,
     });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "puts a pin back into the angled hole it was just undone from",
+  async () => {
+    const builder = await builderWith(PINS);
+    for (const step of [pick(0), clickAt(8)]) {
+      builder.act(step);
+      await builder.settled();
+    }
+    const placed = builder.layout();
+    builder.act(UNDO);
+    await builder.settled();
+    const undone = builder.layout();
+    builder.act(clickAt(8));
+    await builder.settled();
+
+    expect(undone).toEqual(["placed at 0,0 up 0 turned 0"]);
+    expect(placed).toHaveLength(undone.length + 1);
+    expect(builder.layout()).toEqual(placed);
   },
   TEST_TIMEOUT_MS,
 );
@@ -1047,6 +1076,14 @@ const WALKS: ReadonlyArray<Walk> = [
     zs: [0, 320],
     acts: SELECTING,
     seeds: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
+    of: "pins and an angled hole",
+    parts: PINS,
+    xs: [8, 8, 14, 320],
+    zs: [8, 0],
+    acts: ["click", "click", "click", "pick", "pick", "turn", "undo", "redo", "escape", "point"],
+    seeds: [1, 2, 9, 17, 101, 118],
   },
   {
     of: "plain bricks placed with the keyboard",

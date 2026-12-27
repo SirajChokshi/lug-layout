@@ -25,6 +25,7 @@ import { importUsersBricks, startAimedEditor } from "./aimed-editor.test-support
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 
+const FRAMES: FrameRequestCallback[] = [];
 const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const SETTLE_LIMIT_MS = 30_000;
@@ -98,7 +99,6 @@ export class Builder {
   private readonly view = { x: 0, z: 0, zoom: 1 };
   private readonly answers: Array<() => void> = [];
   private readonly loads: Array<() => void> = [];
-  private readonly frames: FrameRequestCallback[] = [];
   private readonly notLoaded = new Set<string>();
   private readonly items: string[] = [];
   private placedItem: string | null = null;
@@ -159,9 +159,7 @@ export class Builder {
       ];
     });
     const { container, editor, backend } = await startAimedEditor((bound: Container) => {
-      vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
-        this.frames.push(frame),
-      );
+      vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => FRAMES.push(frame));
       if (this.parts.stored) bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
       bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
       bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
@@ -376,7 +374,7 @@ export class Builder {
   }
 
   private async pump(): Promise<void> {
-    for (const frame of this.frames.splice(0)) frame(performance.now());
+    for (const frame of FRAMES.splice(0)) frame(performance.now());
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -555,7 +553,7 @@ export class Builder {
     const framed = editor["frameVariants"].sourceOf(item);
     if (framed !== item) return this.nameOf(framed);
     const turned = editor["turnedFrames"].familyOf(item);
-    if (turned) return `${this.nameOf(turned.source)} turned ${turned.sourceRot}`;
+    if (turned) return `${this.nameOf(turned.source)} as ${item}`;
     const tipped = editor["tippedFrom"].get(item);
     if (tipped) return `${this.nameOf(tipped.source)} tipped ${tipped.orientation}`;
     return item;

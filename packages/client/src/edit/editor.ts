@@ -12499,7 +12499,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const tip = onto === -1 ? null : this.holePins.tip(model, onto, this.tipAt);
     if (tip === null || tip === this.tipThatMisfits?.orientation) return UPRIGHT;
-    return tip;
+    return this.seatsSlanted(source) ? UPRIGHT : tip;
   }
 
   private standsBackUpWhereItsTipMisfits(): boolean {
@@ -12726,20 +12726,16 @@ export class Editor implements IEditor, IEditedWorld {
     return false;
   }
 
-  private followSlanted(placeable: Placeable): boolean {
-    const family = this.turnedFrames.familyOf(placeable.id);
-    if (family === null && !this.placedSlantedNear()) return false;
-    const sourceId = family?.source ?? placeable.id;
-    const heldRot = isRot90(this.placeRot) ? this.placeRot : 0;
-    const sourceRot = ((family?.sourceRot ?? 0) + heldRot) & 3;
-    const sourceRef = family === null ? null : this.catalog.itemRefId(sourceId);
-    const source =
-      family === null
-        ? placeable
-        : sourceRef === null
-          ? undefined
-          : this.catalog.placeables()[sourceRef];
-    if (!source || this.layoutModule.status.state !== "loaded") return false;
+  private seatsSlanted(item: string): boolean {
+    if (!this.placedSlantedNear() || this.layoutModule.status.state !== "loaded") return false;
+    const refId = this.catalog.itemRefId(item);
+    const source = refId === null ? undefined : this.catalog.placeables()[refId];
+    if (!source) return false;
+    const turn = this.heldTurns.get(item) ?? 0;
+    return this.slantedSeat(source, isRot90(turn) ? turn : 0) !== null;
+  }
+
+  private slantedSeat(source: Placeable, sourceRot: number) {
     this.flushSlanted();
     const heldConnected = this.connectedOf(source);
     const reach = this.pick.radiusLdu;
@@ -12761,8 +12757,7 @@ export class Editor implements IEditor, IEditedWorld {
     const heldOpening = openings[0];
     const held = heldOpening?.open ?? null;
     const heldBody = heldOpening?.body ?? null;
-    if (held === null || held.length === 0 || heldBody === null)
-      return this.leaveSlanted(family, sourceId, sourceRot);
+    if (held === null || held.length === 0 || heldBody === null) return null;
     const query = this.slantedQuery;
     query.begin(held, heldBody, sourceRot, this.ray, reach);
     for (let i = 0; i < nearby.length; i++) {
@@ -12774,7 +12769,24 @@ export class Editor implements IEditor, IEditedWorld {
       const handle = model.handle;
       query.place(model.id, placedBody, handle.x, handle.yPlates * PLATE_LDU, handle.z, handle.rot);
     }
-    const seat = query.seat(this.slantedLink, source.frameShift, source.seatOffset);
+    return query.seat(this.slantedLink, source.frameShift, source.seatOffset);
+  }
+
+  private followSlanted(placeable: Placeable): boolean {
+    const family = this.turnedFrames.familyOf(placeable.id);
+    if (family === null && !this.placedSlantedNear()) return false;
+    const sourceId = family?.source ?? placeable.id;
+    const heldRot = isRot90(this.placeRot) ? this.placeRot : 0;
+    const sourceRot = ((family?.sourceRot ?? 0) + heldRot) & 3;
+    const sourceRef = family === null ? null : this.catalog.itemRefId(sourceId);
+    const source =
+      family === null
+        ? placeable
+        : sourceRef === null
+          ? undefined
+          : this.catalog.placeables()[sourceRef];
+    if (!source || this.layoutModule.status.state !== "loaded") return false;
+    const seat = this.slantedSeat(source, sourceRot);
     if (seat === null) return this.leaveSlanted(family, sourceId, sourceRot);
     if (this.slantedPartsStaged !== this.slantedPartsCount) {
       this.stageSlantedParts();
@@ -12804,7 +12816,7 @@ export class Editor implements IEditor, IEditedWorld {
           return true;
         }
         const folded = this.turnedFrames.familyOf(placeable.id)?.compensation ?? [0, 0, 0];
-        const settled = query.settle(
+        const settled = this.slantedQuery.settle(
           this.slantedLink,
           seat.subarray(SEAT_POSE, SEAT_POSE + 4),
           fileShift(placeable),
