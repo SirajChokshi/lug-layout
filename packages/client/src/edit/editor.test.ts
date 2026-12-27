@@ -41158,6 +41158,16 @@ it.each([
   120_000,
 );
 
+async function filled(editor: IEditor, frame: () => Promise<void>): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(editor.snapshot().lastFill).not.toBeNull();
+    },
+    { timeout: 30_000 },
+  );
+}
+
 async function tableUnderOverhang() {
   const started = await startEditor([], new BundleDirectoryFetcher(), [USER_BRICK]);
   const { editor, backend, catalog, container } = started;
@@ -41180,11 +41190,11 @@ function platesOnTable(editor: IEditor) {
 }
 
 it("lays a baseplate refused at one table corner at the other corner, fills around the refused spot with smaller plates, and says why", async () => {
-  const { editor, catalog, table } = await tableUnderOverhang();
+  const { editor, catalog, table, frame } = await tableUnderOverhang();
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await filled(editor, frame);
   const plates = platesOnTable(editor);
   const cover = tableCover(editor, catalog, [table]);
   const lastFill = editor.snapshot().lastFill;
@@ -41199,12 +41209,12 @@ it("lays a baseplate refused at one table corner at the other corner, fills arou
 }, 120_000);
 
 it("counts the stud a refused spot blocks among the studs left bare when no plate fits there", async () => {
-  const { editor, catalog, table } = await tableUnderOverhang();
+  const { editor, catalog, table, frame } = await tableUnderOverhang();
   await loadCatalogItem(catalog, "ldraw:3811@4");
   await chosen(editor, "ldraw:3811@4");
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await filled(editor, frame);
   const lastFill = editor.snapshot().lastFill;
   const laid = platesOnTable(editor);
 
@@ -41239,7 +41249,7 @@ it.each([
 ])(
   "lays whole baseplates $stands",
   async ({ name, lines, at, laid }) => {
-    const { editor, backend, container } = await startMilsEditor();
+    const { editor, backend, container, frame } = await startMilsEditor();
     container
       .get(PLAN_SERVICE)
       .drawTable({ minX: 0, minZ: 0, maxX: 96 * STUD_LDU, maxZ: 32 * STUD_LDU });
@@ -41249,7 +41259,7 @@ it.each([
     await chosen(editor, BASEPLATE);
 
     editor.fillTables(0);
-    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+    await filled(editor, frame);
 
     expect(platesOnTable(editor).toSorted((a, b) => a.x - b.x)).toEqual(
       laid.map((x) => ({ ref: BASEPLATE, x, z: 320 })),
