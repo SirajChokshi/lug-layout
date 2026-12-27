@@ -1334,6 +1334,7 @@ export class LayoutLink {
       }
       for (const request of this.placedConnectors.values()) endpoint.post(request);
       if (this.heldConnectors !== null) endpoint.post(this.heldConnectors);
+      this.backgroundJobs.clear();
       for (const request of this.owedEnvelopes.values()) {
         this.owedReplies++;
         endpoint.post(request);
@@ -1345,39 +1346,24 @@ export class LayoutLink {
       this.holdBatch();
       const held = this.heldPosts.splice(0);
       this.flushFacts(endpoint);
-      const unsent = new Set<number>();
       for (const request of held) {
-        if (
-          request.kind === "engine" &&
-          (request.call.op === "runFrameJudge" ||
-            request.call.op === "upperParts" ||
-            request.call.op === "crossingCheck")
-        ) {
-          unsent.add(request.call.ticket);
-          continue;
-        }
         if (request.kind === "batch") this.rememberBatch(request.words, request.count);
         if (!journaled(request)) endpoint.post(request);
+        else if (replayOwes(request)) this.owedReplies--;
       }
       for (const [ticket, waiting] of runFrames) {
-        if (waiting.retried && !unsent.has(ticket)) {
+        if (waiting.retried) {
           waiting.settle(null);
           continue;
         }
-        waiting.retried = !unsent.has(ticket);
+        if (!waiting.unsent) {
+          waiting.retried = true;
+          this.owedReplies++;
+        }
+        waiting.unsent = false;
         this.runFrameWaits.set(ticket, waiting);
-        this.owedReplies++;
         try {
-          this.engine(
-            waiting.op === "runFrameJudge"
-              ? {
-                  op: waiting.op,
-                  ticket,
-                  input: waiting.input,
-                  ...(waiting.fit ? { fit: true as const } : {}),
-                }
-              : { op: waiting.op, ticket, input: waiting.input },
-          );
+          this.engine(waiting.call);
         } catch {
           this.runFrameWaits.delete(ticket);
           this.owedReplies--;
@@ -2766,48 +2752,45 @@ export class LayoutLink {
     number,
     {
       readonly settle: (output: Float64Array | null) => void;
-      readonly input: Float64Array;
-      readonly fit?: true;
-      readonly op: "runFrameJudge" | "upperParts" | "crossingCheck";
+      readonly call: EngineCall;
       retried: boolean;
+      unsent: boolean;
     }
   >();
 
   runFrameJudge(input: Float64Array, fit?: true): Promise<Float64Array | null> {
-    return this.floatQuery("runFrameJudge", input, fit);
+    return this.floatQuery((ticket) => ({
+      op: "runFrameJudge",
+      ticket,
+      input,
+      ...(fit ? { fit } : {}),
+    }));
   }
 
   upperParts(input: Float64Array): Promise<Float64Array | null> {
-    return this.floatQuery("upperParts", input);
+    return this.floatQuery((ticket) => ({ op: "upperParts", ticket, input }));
   }
 
   crossingCheck(input: Float64Array): Promise<Float64Array | null> {
-    return this.floatQuery("crossingCheck", input);
+    return this.floatQuery((ticket) => ({ op: "crossingCheck", ticket, input }));
   }
 
-  private async floatQuery(
-    op: "runFrameJudge" | "upperParts" | "crossingCheck",
-    input: Float64Array,
-    fit?: true,
-  ): Promise<Float64Array | null> {
+  private async floatQuery(callFor: (ticket: number) => EngineCall): Promise<Float64Array | null> {
     const status = await this.start();
     if (status.state !== "loaded") return null;
     return new Promise((resolve) => {
       const ticket = this.nextEngineTicket++;
+      const call = callFor(ticket);
       this.runFrameWaits.set(ticket, {
         settle: resolve,
-        input,
+        call,
         retried: false,
-        ...(fit ? { fit } : {}),
-        op,
+        unsent: this.recovering,
       });
       this.owedReplies++;
+      if (this.recovering) return;
       try {
-        this.engine(
-          op === "runFrameJudge"
-            ? { op, ticket, input, ...(fit ? { fit } : {}) }
-            : { op, ticket, input },
-        );
+        this.engine(call);
       } catch {
         this.runFrameWaits.delete(ticket);
         this.owedReplies--;
