@@ -89,9 +89,8 @@ class KernelClosureJob implements ClearClosureJob {
     return budget <= 0 ? null : this.search(this.handle, budget);
   }
 
-  private search(handle: number, work: number): ClearClosureResult | null {
+  private search(handle: number, left: number): ClearClosureResult | null {
     const { kernel, query } = this.owner;
-    let left = work;
     for (;;) {
       const call = left < MAX_CLOSURE_WORK ? left : MAX_CLOSURE_WORK;
       const status = kernel.closureAdvance(handle, call, query);
@@ -108,9 +107,10 @@ class KernelClosureJob implements ClearClosureJob {
           if (left <= 0) return null;
           break;
         case "exact": {
+          const kit = this.kit;
           const { frames } = this.site.outlines;
-          const moves = kernel.closureRun().map((i) => frames[i]?.move ?? this.kit.straight);
-          return { kind: "exact", run: runOfMoves(this.kit, moves) };
+          const moves = kernel.closureRun().map((i) => frames[i]?.move ?? kit.straight);
+          return { kind: "exact", run: runOfMoves(kit, moves) };
         }
         case "blocked":
           return { kind: "blocked", blocker: kernel.closureBlocker() };
