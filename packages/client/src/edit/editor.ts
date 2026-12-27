@@ -11089,7 +11089,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       return;
     }
-    if (!this.tracks.dragging() && !this.hasQueuedDragStart()) return;
+    if (!this.tracks.dragging() && !this.hasQueuedDrag("start")) return;
     if (!this.groundHit(ndcX, ndcY)) return;
     const { hitX, hitZ } = this;
     this.settleOr("drag move", () => {
@@ -11118,10 +11118,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.refuse(this.refusedFor(item, at, layerReason), null, LAY_TRACK);
   }
 
-  private hasQueuedDragStart(): boolean {
+  private hasQueuedDrag(drag: "start" | "end"): boolean {
     for (let i = 0; i < this.queuedEdits.length; i++) {
       const run = this.queuedEdits[i];
-      if (run !== undefined && this.actionInputs.get(run)?.drag === "start") return true;
+      if (run !== undefined && this.actionInputs.get(run)?.drag === drag) return true;
     }
     return false;
   }
@@ -11536,6 +11536,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dropTrackEnd(): boolean {
+    if (this.editing === 0 && this.state.mode === "track" && this.hasQueuedDrag("end")) {
+      this.queueAction(() => void this.dropTrackEnd());
+      return true;
+    }
     if (this.state.mode === "track" && this.tracks.dragging()) {
       this.tracks.interruptDrag();
       this.update(this.tracks.view());
