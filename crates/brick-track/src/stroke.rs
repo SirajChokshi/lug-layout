@@ -3,7 +3,7 @@ use brick_math::trig::{atan2, cos, sin};
 use crate::clearance::{
     studless_top_blocker, Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING,
 };
-use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS};
+use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS, HEADINGS};
 use crate::polygon::{plane_hypot, HEADING_RADIANS};
 use crate::ramp_rest::{piece_heights, ramp_rises, RampBands, RampDrag, RampPose, RampScene};
 use crate::seams::SeamLine;
@@ -14,6 +14,7 @@ pub const LOOKAHEAD_PIECES: usize = 3;
 pub const MAX_FOLLOWED_PIECES: usize = 512;
 const HEADING_WEIGHT_PIECES_PER_RADIAN: f64 = 0.5;
 const HALF_TURN: i32 = 8;
+const LEAST_TURN_BACK_PIECES: f64 = 4.0;
 const POINT_FLOATS: usize = 3;
 pub(crate) const NO_FRAME: i32 = -1;
 
@@ -65,7 +66,7 @@ impl StrokePath {
             return None;
         }
         let [sx, sz] = self.origin();
-        let end = self.point_at(self.length());
+        let end = self.end();
         if side(end[0], end[1]).abs() >= side(sx, sz).abs() {
             return None;
         }
@@ -81,6 +82,10 @@ impl StrokePath {
             .collect();
         (!points.is_empty() && floats.len().is_multiple_of(POINT_FLOATS))
             .then_some(StrokePath { points })
+    }
+
+    fn end(&self) -> [f64; 2] {
+        self.point_at(self.length())
     }
 
     fn count(&self) -> usize {
@@ -207,6 +212,17 @@ pub(crate) fn heading_error(heading: usize, tangent: f64) -> f64 {
     }
     let d = heading as f64 * HEADING_RADIANS - tangent;
     atan2(sin(d), cos(d)).abs()
+}
+
+pub(crate) fn tightest_radius(kit: &KitFrames) -> f64 {
+    kit.frames
+        .iter()
+        .map(|frame| {
+            let left = normalize_heading(frame.turn);
+            let steps = left.min(HEADINGS - left);
+            frame.length_ldu / (steps as f64 * HEADING_RADIANS)
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 pub fn exit_ldu(kit: &KitFrames, frame: usize, heading: usize) -> (f64, f64) {
@@ -336,6 +352,11 @@ pub struct Follow {
     at: [f64; 2],
     progress: f64,
     laid: f64,
+    alongside: f64,
+    full_turn: f64,
+    end: [f64; 2],
+    nearest: usize,
+    nearest_distance: f64,
     chosen: Vec<usize>,
     chosen_progress: Vec<f64>,
     skips: Vec<i32>,
@@ -369,8 +390,19 @@ impl Follow {
             .iter()
             .fold(f64::NEG_INFINITY, |most, frame| most.max(frame.length_ldu));
         let origin = pose_ldu(site.kit, &from.start, &[0.0; COEFFICIENTS]);
+        let laid = from.from_arc.min(from.stroke.length());
+        let radius = tightest_radius(site.kit);
         let mut follow = Follow {
-            laid: from.from_arc.min(from.stroke.length()),
+            laid,
+            alongside: laid,
+            full_turn: if radius.is_finite() {
+                std::f64::consts::TAU * radius
+            } else {
+                0.0
+            },
+            end: from.stroke.end(),
+            nearest: 0,
+            nearest_distance: f64::INFINITY,
             stroke: from.stroke,
             origin,
             start: from.start,
@@ -534,8 +566,38 @@ impl Follow {
         self.heading = normalize_heading(self.heading as i32 + piece.turn);
         let (sx, sz) = kit.coefficients_ldu(&self.coefficients);
         self.at = [self.origin[0] + sx, self.origin[1] + sz];
-        self.progress = self.progress_of(self.at, self.progress);
-        self.laid += piece.length_ldu;
+        self.go_on(piece.length_ldu);
+    }
+
+    fn go_on(&mut self, piece_length: f64) {
+        let here = self.projection(self.at, self.progress);
+        self.progress = self.progress.max(here.arc);
+        self.laid += piece_length;
+        if here.distance <= self.max_length / 2.0 {
+            self.alongside = self.laid;
+        }
+    }
+
+    fn most_drawn(&self) -> f64 {
+        self.stroke.length() + self.max_length
+    }
+
+    fn note_end(&mut self) {
+        let distance = plane_hypot(self.at[0] - self.end[0], self.at[1] - self.end[1]);
+        if self.laid <= self.most_drawn() || distance < self.nearest_distance {
+            self.nearest = self.chosen.len();
+            self.nearest_distance = distance;
+        }
+    }
+
+    fn ends_before(&self, piece_length: f64) -> bool {
+        let length = self.stroke.length();
+        let most = if self.goal.is_some() || length < LEAST_TURN_BACK_PIECES * self.max_length {
+            self.most_drawn()
+        } else {
+            self.most_drawn().max(self.alongside + self.full_turn)
+        };
+        length - self.progress < piece_length / 2.0 || self.laid + piece_length > most
     }
 
     fn plan_along(&mut self, site: &StrokeSite<'_>, frame: usize) {
@@ -546,6 +608,7 @@ impl Follow {
             self.at,
             self.progress,
             self.laid,
+            self.alongside,
         );
         self.plan.clear();
         self.plan.extend_from_slice(&self.chosen);
@@ -561,10 +624,7 @@ impl Follow {
                 break;
             };
             let piece_length = kit.frames[next].length_ldu;
-            let length = self.stroke.length();
-            if length - self.progress < piece_length / 2.0
-                || self.laid + piece_length > length + self.max_length
-            {
+            if self.ends_before(piece_length) {
                 break;
             }
             self.plan.push(next);
@@ -576,6 +636,7 @@ impl Follow {
             self.at,
             self.progress,
             self.laid,
+            self.alongside,
         ) = saved;
     }
 
@@ -653,13 +714,19 @@ impl Follow {
 
     fn finish(&mut self, site: &mut StrokeSite<'_>, blocked: i32, blocker: i32, joined: bool) {
         site.clearance.truncate(self.mark);
-        self.phase = Phase::Done(Followed {
-            frames: self.chosen.clone(),
-            progress: self.chosen_progress.clone(),
-            blocked,
-            blocker,
+        self.phase = Phase::Done(self.nearest_run(blocked, blocker, joined));
+    }
+
+    fn nearest_run(&self, blocked: i32, blocker: i32, joined: bool) -> Followed {
+        let cut = !joined && self.nearest < self.chosen.len();
+        let pieces = if cut { self.nearest } else { self.chosen.len() };
+        Followed {
+            frames: self.chosen[..pieces].to_vec(),
+            progress: self.chosen_progress[..=pieces].to_vec(),
+            blocked: if cut { NO_FRAME } else { blocked },
+            blocker: if cut { NO_OBSTACLE } else { blocker },
             joined,
-        });
+        }
     }
 
     pub fn advance(&mut self, site: &mut StrokeSite<'_>) -> Result<Option<Asked>, StrokeError> {
@@ -677,10 +744,7 @@ impl Follow {
                         return Ok(None);
                     };
                     let piece_length = site.kit.frames[frame].length_ldu;
-                    let length = self.stroke.length();
-                    if length - self.progress < piece_length / 2.0
-                        || self.laid + piece_length > length + self.max_length
-                    {
+                    if self.ends_before(piece_length) {
                         self.finish(site, NO_FRAME, NO_OBSTACLE, false);
                         return Ok(None);
                     }
@@ -751,9 +815,9 @@ impl Follow {
             self.heading = normalize_heading(self.heading as i32 + piece.turn);
             let (sx, sz) = site.kit.coefficients_ldu(&self.coefficients);
             self.at = [self.origin[0] + sx, self.origin[1] + sz];
-            self.progress = self.progress_of(self.at, self.progress);
+            self.go_on(piece.length_ldu);
             self.chosen_progress.push(self.progress);
-            self.laid += piece.length_ldu;
+            self.note_end();
             self.phase = Phase::Choose;
             if let Some(goal) = &self.goal {
                 if self.heading == goal.heading && self.coefficients == goal.coefficients {
@@ -792,13 +856,7 @@ impl Follow {
             } else {
                 hit
             };
-            self.phase = Phase::Done(Followed {
-                frames: self.chosen.clone(),
-                progress: self.chosen_progress.clone(),
-                blocked: frame as i32,
-                blocker,
-                joined: false,
-            });
+            self.phase = Phase::Done(self.nearest_run(frame as i32, blocker, false));
             return true;
         }
         let next = self.blocker(site, frame, except).unwrap_or(hit);

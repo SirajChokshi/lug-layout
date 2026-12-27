@@ -1,12 +1,15 @@
+use std::f64::consts::PI;
+
+use brick_math::trig::{atan2, cos, sin};
 use brick_math::zeta16::Pose16;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::clearance::{Placed, NO_OBSTACLE};
 use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS, HEADINGS};
-use crate::polygon::{boxes_overlap, polygons_overlap};
+use crate::polygon::{boxes_overlap, plane_hypot, polygons_overlap, HEADING_RADIANS};
 use crate::stroke::{
-    exit_ldu, heading_error, piece_placement, pose_ldu, Asked, FollowStart, Followed, Goal,
-    StrokeError, StrokePath, StrokeSite, MAX_FOLLOWED_PIECES, NO_FRAME,
+    exit_ldu, heading_error, piece_placement, pose_ldu, tightest_radius, Asked, FollowStart,
+    Followed, Goal, StrokeError, StrokePath, StrokeSite, MAX_FOLLOWED_PIECES, NO_FRAME,
 };
 
 const MOST_ALONGSIDE: usize = 64;
@@ -20,6 +23,8 @@ const HEADING_COST: f64 = 4.0;
 const BEND_CHANGE_COST: f64 = 3.0;
 const SUSPECT_COST: f64 = 40.0;
 const GUIDE_POINTS_PER_PIECE: f64 = 8.0;
+const LEAST_TIGHT_TURN: f64 = PI / 3.0;
+const LEAST_SHORT_OF_RADIUS: f64 = 0.05;
 
 type Ranked = (f64, usize, usize);
 type Joint = ([i32; COEFFICIENTS], usize);
@@ -51,6 +56,10 @@ struct Laid {
     coefficients: [f64; COEFFICIENTS],
 }
 
+fn turn_between(from: f64, to: f64) -> f64 {
+    atan2(sin(to - from), cos(to - from))
+}
+
 struct Guide {
     points: Vec<[f64; 2]>,
     tangents: Vec<f64>,
@@ -69,6 +78,87 @@ impl Guide {
                 .collect(),
             spacing,
         }
+    }
+
+    fn tightness(&self, radius: f64) -> f64 {
+        let last = self.points.len() - 1;
+        let mut turned = Vec::with_capacity(self.tangents.len());
+        let (mut sum, mut before) = (0.0, self.tangents[0]);
+        for &tangent in &self.tangents {
+            sum += turn_between(before, tangent);
+            before = tangent;
+            turned.push(sum);
+        }
+        let half_turn = (PI * radius / self.spacing) as usize;
+        let mut short = [0.0f64; 2];
+        for from in 0..last {
+            for to in from + 1..=last.min(from + half_turn) {
+                let turn = turned[to] - turned[from];
+                if turn.abs() >= LEAST_TIGHT_TURN {
+                    let side = &mut short[usize::from(turn > 0.0)];
+                    *side = side.max(radius - (to - from) as f64 * self.spacing / turn.abs());
+                }
+            }
+        }
+        let least = LEAST_SHORT_OF_RADIUS * radius;
+        match short {
+            [right, left] if right > least && left <= least => -right,
+            [right, left] if left > least && right <= least => left,
+            _ => 0.0,
+        }
+    }
+
+    fn off_heading(&self, heading: usize) -> f64 {
+        let ends = [self.tangents[0], self.tangents[self.tangents.len() - 1]];
+        let sum = |of: fn(f64) -> f64| ends.iter().map(|&tangent| of(tangent)).sum::<f64>();
+        turn_between(atan2(sum(sin), sum(cos)), heading as f64 * HEADING_RADIANS)
+    }
+
+    fn eased(&self, kit: &KitFrames, closed_from: Option<usize>, half_span: f64) -> Option<Guide> {
+        let radius = tightest_radius(kit);
+        if !radius.is_finite() || self.tangents.iter().any(|tangent| tangent.is_nan()) {
+            return None;
+        }
+        let wider = self.tightness(radius);
+        if wider == 0.0 {
+            return None;
+        }
+        let last = self.points.len() - 1;
+        let [start_x, start_z] = self.points[0];
+        let within_a_ring =
+            |&[x, z]: &[f64; 2]| plane_hypot(x - start_x, z - start_z) <= 2.0 * radius + half_span;
+        let swing = match closed_from {
+            Some(heading) if self.points.iter().all(within_a_ring) => self.off_heading(heading),
+            _ => 0.0,
+        };
+        let outward = |i: usize| {
+            let tangent = self.tangents[i];
+            [wider * sin(tangent), -wider * cos(tangent)]
+        };
+        let ([from_x, from_z], [to_x, to_z]) = (outward(0), outward(last));
+        let (c, s) = (cos(swing), sin(swing));
+        let points: Vec<[f64; 2]> = (0..=last)
+            .map(|i| {
+                let ([x, z], [out_x, out_z]) = (self.points[i], outward(i));
+                let t = i as f64 / last as f64;
+                let dx = x - start_x + out_x - from_x - t * (to_x - from_x);
+                let dz = z - start_z + out_z - from_z - t * (to_z - from_z);
+                [start_x + c * dx - s * dz, start_z + s * dx + c * dz]
+            })
+            .collect();
+        let span = ((half_span / self.spacing).round() as usize).max(1);
+        let tangents = (0..=last)
+            .map(|i| {
+                let [ax, az] = points[i.saturating_sub(span)];
+                let [bx, bz] = points[(i + span).min(last)];
+                atan2(bz - az, bx - ax)
+            })
+            .collect();
+        Some(Guide {
+            points,
+            tangents,
+            spacing: self.spacing,
+        })
     }
 
     fn nearest(&self, [x, z]: [f64; 2], lo: f64, hi: f64) -> (f64, f64) {
@@ -249,6 +339,7 @@ enum Phase {
 pub struct DrawnJoin {
     from: FollowStart,
     guide: Guide,
+    eased: Option<Guide>,
     turned: Vec<[Turned; HEADINGS]>,
     goal: Goal,
     mark: usize,
@@ -318,6 +409,8 @@ impl DrawnJoin {
             pieces: 0,
             by: None,
         };
+        let mark = site.clearance.count();
+        let closed_from = (goal.owner >= mark as i32).then_some(from.heading);
         let middle = (start_arc + goal_arc) / 2.0;
         let shared = max_length / 2.0;
         Ok(DrawnJoin {
@@ -331,9 +424,10 @@ impl DrawnJoin {
                 reached(goal.coefficients, goal.heading, goal_arc),
                 middle - shared,
             ),
-            mark: site.clearance.count(),
+            mark,
             max_length,
             min_length,
+            eased: guide.eased(site.kit, closed_from, max_length / 2.0),
             guide,
             turned: turned_pieces(site.kit),
             from,
@@ -366,7 +460,7 @@ impl DrawnJoin {
                 Phase::Meet => {
                     self.phase = match self.best_run(site.kit) {
                         Some(run) => Phase::Check(run),
-                        None => self.unjoined(),
+                        None => self.again_eased(),
                     };
                 }
                 Phase::Check(_) => {
@@ -400,7 +494,7 @@ impl DrawnJoin {
     fn settle(&mut self) {
         self.phase = match std::mem::replace(&mut self.phase, Phase::FromStart) {
             Phase::Check(run) if !run.refused => Phase::Done(run.followed),
-            _ if self.rounds >= MOST_ROUNDS => self.unjoined(),
+            _ if self.rounds >= MOST_ROUNDS => self.again_eased(),
             _ => {
                 self.rounds += 1;
                 self.ahead = self.ahead.again();
@@ -408,6 +502,17 @@ impl DrawnJoin {
                 Phase::FromStart
             }
         };
+    }
+
+    fn again_eased(&mut self) -> Phase {
+        let Some(guide) = self.eased.take() else {
+            return self.unjoined();
+        };
+        self.guide = guide;
+        self.rounds = 1;
+        self.ahead = self.ahead.again();
+        self.behind = self.behind.again();
+        Phase::FromStart
     }
 
     fn unjoined(&self) -> Phase {
@@ -795,8 +900,8 @@ mod tests {
     use super::*;
     use crate::clearance::Clearance;
     use crate::kit::Frame;
-    use crate::polygon::{outline_box, HEADING_RADIANS};
-    use brick_math::trig::{cos, sin};
+    use crate::polygon::outline_box;
+    use crate::stroke::Follow;
     use brick_math::units::STUD_LDU;
 
     const STRAIGHT: usize = 0;
@@ -1031,6 +1136,192 @@ mod tests {
         let run = open_ground(&kit, from);
         assert!(run.joined);
         assert_eq!(run.frames, oval());
+    }
+
+    fn ring(radius: f64, across: f64, facing: f64, side: f64) -> StrokePath {
+        let (c, s) = (cos(facing), sin(facing));
+        let joints: Vec<[f64; 2]> = (0..=48)
+            .map(|k| {
+                let turned = f64::from(k) * PI / 24.0;
+                let (x, z) = (radius * sin(turned), side * across * (1.0 - cos(turned)));
+                [c * x - s * z, s * x + c * z]
+            })
+            .collect();
+        by_hand(&joints, 5.0)
+    }
+
+    #[test]
+    fn closes_a_ring_too_small_for_its_curves_as_the_smallest_that_fits() {
+        let kit = kit();
+        for studs in [12.0, 20.0, 30.0, 36.0] {
+            for facing in [-0.7, -0.3, 0.0, 0.4, 0.75] {
+                for (side, bend) in [(1.0, LEFT), (-1.0, RIGHT)] {
+                    let radius = studs * f64::from(STUD_LDU);
+                    let mut from = drawn(&kit, &[], 0.0);
+                    from.stroke = ring(radius, radius * 0.9, facing, side);
+                    from.goal = Some(Goal {
+                        coefficients: [0.0; COEFFICIENTS],
+                        heading: 0,
+                        owner: 0,
+                    });
+                    let run = open_ground(&kit, from);
+                    let case = format!("{studs} studs, facing {facing}, side {side}");
+                    assert!(run.joined, "{case}");
+                    let bends = run.frames.iter().filter(|&&frame| frame == bend).count();
+                    let straights = run.frames.iter().filter(|&&f| f == STRAIGHT).count();
+                    assert_eq!(bends + straights, run.frames.len(), "{case}");
+                    assert_eq!(bends, 16, "{case}");
+                    assert!(straights <= 4, "{case}: {straights}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn widens_only_a_stroke_whose_tight_turns_all_go_one_way() {
+        let kit = kit();
+        let eased = |stroke: &StrokePath| {
+            Guide::of(stroke, LENGTH / GUIDE_POINTS_PER_PIECE, LENGTH / 2.0)
+                .eased(&kit, None, LENGTH / 2.0)
+                .is_some()
+        };
+        let hook = |side: f64| -> Vec<[f64; 2]> {
+            vec![
+                [0.0, 0.0],
+                [LENGTH * 4.0, 0.0],
+                [LENGTH * 4.0, side * LENGTH * 4.0],
+            ]
+        };
+        assert!(eased(&by_hand(&hook(1.0), 0.0)));
+        assert!(eased(&by_hand(&hook(-1.0), 0.0)));
+        let mut both = hook(1.0);
+        both.push([LENGTH * 8.0, LENGTH * 4.0]);
+        assert!(!eased(&by_hand(&both, 0.0)));
+        assert!(!eased(&by_hand(&laid_out(&kit, &oval()).joints, 5.0)));
+    }
+
+    fn follow(kit: &KitFrames, stroke: StrokePath) -> Followed {
+        let mut from = drawn(kit, &[], 0.0);
+        from.stroke = stroke;
+        from.goal = None;
+        let mut site = StrokeSite {
+            kit,
+            clearance: &mut Clearance::default(),
+            studless_tops: &Clearance::default(),
+            seams: None,
+            ramps: None,
+        };
+        let mut follow = Follow::new(&mut site, from).unwrap();
+        assert_eq!(follow.advance(&mut site).unwrap(), None);
+        follow.followed().unwrap().clone()
+    }
+
+    #[test]
+    fn follows_a_tight_turn_round_and_back_to_the_stroke() {
+        let kit = kit();
+        for width in [20.0, 32.0, 48.0] {
+            let z = width * f64::from(STUD_LDU);
+            let corners = [[0.0, 0.0], [LENGTH * 7.0, 0.0], [LENGTH * 7.0, z], [0.0, z]];
+            let run = follow(&kit, by_hand(&corners, 0.0));
+            let end = laid_out(&kit, &run.frames);
+            let [x, at_z] = end.joints[run.frames.len()];
+            assert!(x.abs() < LENGTH, "{width}: ends {x} along");
+            assert!((at_z - z).abs() < LENGTH, "{width}: ends {at_z} across");
+        }
+    }
+
+    #[test]
+    fn lays_no_ring_for_a_scribble_shorter_than_four_pieces() {
+        let kit = kit();
+        for studs in [5.0, 8.0, 9.5] {
+            let scribble = ring(studs * f64::from(STUD_LDU), studs * 18.0, 0.0, 1.0);
+            let most = (scribble.length() / LENGTH) as usize + 1;
+            let laid = follow(&kit, scribble).frames.len();
+            assert!(laid <= most, "{studs} studs: {laid} pieces, at most {most}");
+        }
+    }
+
+    #[test]
+    fn lays_a_straight_stroke_with_straights_only_or_with_pieces_longer_than_a_full_circle() {
+        let line = || {
+            let (c, s) = (cos(0.17), sin(0.17));
+            by_hand(&[[0.0, 0.0], [LENGTH * 20.0 * c, LENGTH * 20.0 * s]], 0.0)
+        };
+        let mut straights = kit();
+        straights.frames.truncate(1);
+        assert!(follow(&straights, line()).frames.len() >= 19);
+        let mut long = kit();
+        for bend in [LEFT, RIGHT] {
+            long.frames[bend].length_ldu = LENGTH / 5.0;
+            for part in &mut long.frames[bend].delta {
+                *part /= 5.0;
+            }
+        }
+        long.frames[STRAIGHT].length_ldu = LENGTH * 4.0;
+        for part in &mut long.frames[STRAIGHT].delta {
+            *part *= 4.0;
+        }
+        assert!(!follow(&long, line()).frames.is_empty());
+    }
+
+    #[test]
+    fn ends_where_it_is_nearest_the_pointer_when_the_stroke_curls_up_out_of_reach() {
+        let kit = kit();
+        let unit = f64::from(STUD_LDU);
+        for studs in [6.0, 9.0, 15.0] {
+            for quarters in 1..=4 {
+                let mut joints = vec![[0.0, 0.0], [LENGTH * 7.5, 0.0]];
+                for k in 1..=quarters * 6 {
+                    let turned = f64::from(k) * PI / 12.0;
+                    joints.push([
+                        LENGTH * 7.5 + studs * unit * sin(turned),
+                        studs * unit * (1.0 - cos(turned)),
+                    ]);
+                }
+                let stroke = by_hand(&joints, 0.0);
+                let within = ((stroke.length() + LENGTH) / LENGTH) as usize;
+                let [x, z] = *joints.last().unwrap();
+                let away = |[a, b]: [f64; 2]| plane_hypot(a - x, b - z);
+                let run = follow(&kit, stroke);
+                let laid = laid_out(&kit, &run.frames);
+                let end = away(laid.joints[run.frames.len()]);
+                let least = laid.joints[within.min(run.frames.len())..]
+                    .iter()
+                    .fold(f64::INFINITY, |least, &joint| least.min(away(joint)));
+                assert!(
+                    end <= least,
+                    "{studs} studs, {quarters} quarters: {end} {least}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn widens_a_long_narrow_loop_without_turning_it_away_from_the_drawing() {
+        let kit = kit();
+        let unit = f64::from(STUD_LDU);
+        let from = 0.1f64;
+        let joints: Vec<[f64; 2]> = (0..=72)
+            .map(|k| {
+                let turned = from + f64::from(k) * PI / 36.0;
+                [
+                    100.0 * unit * (cos(turned) - cos(from)),
+                    20.0 * unit * (sin(turned) - sin(from)),
+                ]
+            })
+            .collect();
+        let stroke = by_hand(&joints, 0.0);
+        let guide = Guide::of(&stroke, LENGTH / GUIDE_POINTS_PER_PIECE, LENGTH / 2.0);
+        for heading in 0..HEADINGS {
+            let eased = guide.eased(&kit, Some(heading), LENGTH / 2.0).unwrap();
+            for (before, after) in guide.points.iter().zip(&eased.points) {
+                let moved = plane_hypot(after[0] - before[0], after[1] - before[1]);
+                assert!(
+                    moved < 2.0 * tightest_radius(&kit),
+                    "heading {heading}: {moved}"
+                );
+            }
+        }
     }
 
     #[test]
