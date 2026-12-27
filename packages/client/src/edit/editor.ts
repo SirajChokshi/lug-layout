@@ -12331,11 +12331,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
       if (this.tracks.dragging() || this.tracks.piering()) return;
+      this.catchUpTrackPreview();
       if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
         this.repaintTrackPreview();
         return;
       }
-      if (turn === null) this.catchUpTrackPreview();
       this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
     });
   }
@@ -12443,6 +12443,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.showHeldPiece();
         return;
       }
+      this.catchUpTrackPreview();
       if (this.tracks.cycleChoice(step)) this.repaintTrackPreview();
     });
   }
@@ -12452,6 +12453,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       if (this.state.mode !== "track" || this.state.readOnly) return;
       if (!lowering && !this.tracks.dragging()) {
+        this.catchUpTrackPreview();
         if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
         if (this.tracks.selectDescent()) {
           this.repaintTrackPreview();
@@ -12467,6 +12469,7 @@ export class Editor implements IEditor, IEditedWorld {
   selectTrackChoice(index: number): void {
     this.settleEdit(() => {
       if (this.state.mode !== "track") return;
+      this.catchUpTrackPreview();
       const view = this.tracks.selectChoice(index);
       if (view) this.update(view);
     });
@@ -12997,6 +13000,7 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       if (this.state.mode !== "track" || this.state.readOnly) return;
+      this.catchUpTrackPreview();
       if (this.tracks.nextPreviewEnd()) this.repaintTrackPreview();
     });
   }
