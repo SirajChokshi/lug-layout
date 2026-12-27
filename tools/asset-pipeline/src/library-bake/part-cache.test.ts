@@ -131,7 +131,7 @@ it("reuses verified parts, rebuilds changed dependencies and damaged outputs, an
       out,
       source: SOURCE,
       options: OPTIONS,
-      packs: {},
+      packs: { town: { parts: ["ldraw:a", "ldraw:b"], outsideBundle: ["ldraw:b"] } },
     });
     expect(pin.parts).toBe((await readdir(join(lib, "parts"))).length);
     if (!cached) return 0;
