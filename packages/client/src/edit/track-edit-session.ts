@@ -841,8 +841,10 @@ export class TrackEditSession implements ITrackEditSession {
   private trackRoom: TrackRoom | null = null;
   private unlabelledRoom: TrackRoom | null = null;
   private lastCommit: TrackCommitResult | null = null;
-  private settlingCommit: { readonly origin: LayOrigin; readonly shown: TrackCommitResult } | null =
-    null;
+  private settlingCommit: {
+    readonly origin: LayOrigin;
+    readonly shown: TrackCommitResult | null;
+  } | null = null;
   private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
   private lastNoFit: NoFit | null = null;
@@ -860,7 +862,10 @@ export class TrackEditSession implements ITrackEditSession {
   private trackLastPiers = 0;
   private lastOverhangs = 0;
   private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
-  private layOutcomes = new WeakMap<TrackChange, LayOutcome>();
+  private layOutcomes = new WeakMap<
+    TrackChange,
+    { readonly outcome: LayOutcome; readonly origin: LayOrigin }
+  >();
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -1854,7 +1859,9 @@ export class TrackEditSession implements ITrackEditSession {
     if (kind === "replace") return;
     this.clearLayOutcome();
     const redone = step === "redo" ? this.layOutcomes.get(track) : undefined;
-    if (redone) Object.assign(this, redone);
+    if (!redone) return;
+    Object.assign(this, redone.outcome);
+    this.settlingCommit = { origin: redone.origin, shown: redone.outcome.lastCommit };
   }
 
   private loopScanUnpublished = false;
@@ -2128,17 +2135,20 @@ export class TrackEditSession implements ITrackEditSession {
     }
     const drag = origin.kind === "drag" ? origin : null;
     this.layOutcomes.set(change, {
-      lastCommit: this.lastCommit,
-      lastBlock: drag ? drag.blocked : this.lastBlock,
-      lastWithheld: drag ? drag.withheld : this.lastWithheld,
-      lastNoFit: drag ? drag.noFit : this.lastNoFit,
-      lastFitMiss: drag ? drag.fitMiss : this.lastFitMiss,
-      lastUnsupported: this.lastUnsupported,
-      lastPiers: this.lastPiers,
-      lastOverhangs: this.lastOverhangs,
-      lastLow: this.lastLow,
-      lastSmartSkip: drag ? drag.smartSkip : this.lastSmartSkip,
-      lastMismatched: this.lastMismatched,
+      origin,
+      outcome: {
+        lastCommit: this.lastCommit,
+        lastBlock: drag ? drag.blocked : this.lastBlock,
+        lastWithheld: drag ? drag.withheld : this.lastWithheld,
+        lastNoFit: drag ? drag.noFit : this.lastNoFit,
+        lastFitMiss: drag ? drag.fitMiss : this.lastFitMiss,
+        lastUnsupported: this.lastUnsupported,
+        lastPiers: this.lastPiers,
+        lastOverhangs: this.lastOverhangs,
+        lastLow: this.lastLow,
+        lastSmartSkip: drag ? drag.smartSkip : this.lastSmartSkip,
+        lastMismatched: this.lastMismatched,
+      },
     });
   }
 

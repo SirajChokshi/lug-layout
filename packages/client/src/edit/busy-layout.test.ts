@@ -806,3 +806,41 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it(
+  "says a line joined again when redo brings it back",
+  async () => {
+    const started = await editorAnsweredByMessage();
+    const { editor, backend } = started;
+    await layStraights(started);
+    const line = async (from: number, to: number) => {
+      backend.aim(from, 0);
+      editor.pointerMove(0, 0);
+      await answered(editor);
+      editor.dragStart(0, 0);
+      backend.aim(to, 0);
+      editor.dragMove(0, 0);
+      await answered(editor);
+      editor.dragEnd(0, 0, 0);
+      await answered(editor);
+    };
+    await line(1600, 960);
+    const said = () => editor.snapshot().track?.lastCommit;
+    const apart = said();
+    await line(320, 960);
+    const joined = said();
+    editor.undo(0);
+    await answered(editor);
+    const undone = said();
+    editor.redo(0);
+    await answered(editor);
+
+    expect({ apart, joined, undone, redone: said() }).toEqual({
+      apart: "laid",
+      joined: "joined",
+      undone: null,
+      redone: "joined",
+    });
+  },
+  TIMEOUT_MS,
+);
