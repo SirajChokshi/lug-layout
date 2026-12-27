@@ -87,6 +87,12 @@ import {
   type UnloadedPoint,
 } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
+import {
+  NO_PARALLEL_TRAINS,
+  parallelTrackIssue,
+  parallelTrackRows,
+  type ParallelTrackState,
+} from "./parallel-tracks.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
 type ScopeOf = (row: number) => number;
@@ -110,6 +116,8 @@ export interface PlanContents {
   readonly trains: number;
   readonly trainsChecked: boolean;
   readonly trainsBeingChecked: boolean;
+  readonly parallelTracks: ParallelTrackState["kind"];
+  readonly parallelTracksGap: string | null;
 }
 
 const BOM_SUMS = 2;
@@ -274,7 +282,13 @@ class RegionState {
 
   contents(): Omit<
     PlanContents,
-    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked" | "trainsBeingChecked"
+    | "clearanceMeasured"
+    | "trackOverRoad"
+    | "trains"
+    | "trainsChecked"
+    | "trainsBeingChecked"
+    | "parallelTracks"
+    | "parallelTracksGap"
   > {
     return {
       placements: this.insideCount,
@@ -574,6 +588,16 @@ export class PlanEvaluation {
   private readonly trainBlockSources = new Map<number, ReadonlyMap<number, TrainBlock>>();
   private trainGap: TrainClearanceGap | null = null;
   private trains = 0;
+  private parallelTracks: ParallelTrackState = NO_PARALLEL_TRAINS;
+  private readonly parallelLists = new WeakMap<
+    RegionState,
+    {
+      readonly base: ReadonlyArray<PlanIssue>;
+      readonly version: number;
+      readonly issues: ReadonlyArray<PlanIssue>;
+    }
+  >();
+  private parallelVersion = 0;
   private readonly trackOverRoad = new Map<number, ReadonlySet<number>>();
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
@@ -694,7 +718,8 @@ export class PlanEvaluation {
       (this.trainGap === null ? 0 : 1) +
       state.bomIssueCount() +
       state.rowIssueCount +
-      state.trackCount
+      state.trackCount +
+      this.parallelIssues(region).length
     );
   }
 
@@ -727,6 +752,13 @@ export class PlanEvaluation {
       trains: this.trains,
       trainsChecked: this.trainGap === null,
       trainsBeingChecked: this.trainGap?.kind === "checking",
+      parallelTracks: this.parallelTracks.kind,
+      parallelTracksGap:
+        this.parallelTracks.kind === "failed"
+          ? this.parallelTracks.reason
+          : this.parallelTracks.kind === "checked"
+            ? this.parallelTracks.gap
+            : null,
     };
   }
 
@@ -746,14 +778,14 @@ export class PlanEvaluation {
 
   issueVersion(region: number): number {
     const state = this.state(region);
-    return state.issueVersion + state.seamVersion;
+    return state.issueVersion + state.seamVersion + this.parallelVersion;
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
     const state = this.state(region);
     this.footprintIssueCount(state);
     const asked = this.unanswered();
-    const issues = state.issueList(
+    const base = state.issueList(
       this.rows,
       this.trackIssues,
       this.runOf,
@@ -766,7 +798,52 @@ export class PlanEvaluation {
       this.leftOut,
     );
     if (this.unanswered() !== asked) state.listWaits = true;
+    if (this.parallelTracks.kind !== "checked" || this.parallelTracks.groups.length === 0) {
+      return base;
+    }
+    const cached = this.parallelLists.get(state);
+    if (cached && cached.base === base && cached.version === this.parallelVersion) {
+      return cached.issues;
+    }
+    const parallel = this.parallelIssues(region);
+    const issues = parallel.length === 0 ? base : [...base, ...parallel];
+    this.parallelLists.set(state, { base, version: this.parallelVersion, issues });
     return issues;
+  }
+
+  private readonly parallelRegionCache = new WeakMap<
+    RegionState,
+    { readonly version: number; readonly issues: ReadonlyArray<PlanIssue> }
+  >();
+
+  private parallelIssues(region: number): ReadonlyArray<PlanIssue> {
+    if (this.parallelTracks.kind !== "checked" || this.parallelTracks.groups.length === 0) {
+      return NO_ISSUES;
+    }
+    const state = this.state(region);
+    const cached = this.parallelRegionCache.get(state);
+    if (cached && cached.version === this.version) return cached.issues;
+    const found: PlanIssue[] = [];
+    for (const group of this.parallelTracks.groups) {
+      const rows = parallelTrackRows(this.rows, group);
+      if (!rows.some((row) => this.isInside(region, row))) continue;
+      const issue = parallelTrackIssue(this.rows, group);
+      if (issue) found.push(issue);
+    }
+    this.parallelRegionCache.set(state, { version: this.version, issues: found });
+    return found;
+  }
+
+  setParallelTracks(next: ParallelTrackState): boolean {
+    if (this.parallelTracks === next) return false;
+    this.parallelTracks = next;
+    this.invalidateParallelTracks();
+    this.version++;
+    return true;
+  }
+
+  private invalidateParallelTracks(): void {
+    this.parallelVersion++;
   }
 
   unloadedCount(region: number): number {
@@ -819,6 +896,14 @@ export class PlanEvaluation {
       if (!this.trackIssueInRegions(i)) found.push(trackIssue(WORLD_ORIGIN_REGION, track, i));
     }
     const kept = found.filter((issue) => LAYOUT_RULES.has(issue.rule)).map(asWarning);
+    if (this.parallelTracks.kind === "checked") {
+      for (const group of this.parallelTracks.groups) {
+        const groupRows = parallelTrackRows(this.rows, group);
+        if (groupRows.some((row) => (this.regionsIn[row] ?? 0) > 0)) continue;
+        const issue = parallelTrackIssue(this.rows, group);
+        if (issue) kept.push(issue);
+      }
+    }
     this.sandbox = kept.length === 0 ? NO_ISSUES : kept;
     this.sandboxAt = this.version;
     return this.sandbox;
@@ -962,6 +1047,13 @@ export class PlanEvaluation {
     if (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0) this.runOutlines = null;
     if (delta.trackRunsWritten) this.replaceTrackRuns(delta, delta.trackRuns, delta.trackRunCount);
     else if (delta.cleared) this.replaceTrackRuns(delta, NO_RUNS, 0);
+    if (
+      this.parallelTracks.kind === "checked" &&
+      this.parallelTracks.groups.length > 0 &&
+      (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0)
+    ) {
+      this.invalidateParallelTracks();
+    }
     this.version++;
   }
 

@@ -217,7 +217,13 @@ function replayOwes(request: LayoutRequest): boolean {
   if (request.kind === "engine") return request.call.op === "heldBy";
   if (request.kind !== "envelopes") return false;
   const op = request.call.op;
-  return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
+  return (
+    op !== "check" &&
+    op !== "outline" &&
+    op !== "passing" &&
+    op !== "dropGuideway" &&
+    op !== "dropEnvelope"
+  );
 }
 
 interface RegisteredDefinition {
@@ -1483,6 +1489,7 @@ export class LayoutLink {
         return;
       case "clearance":
       case "outline":
+      case "passing":
         this.owedEnvelopes.delete(reply.job);
         if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
         this.envelopeListener?.(reply);
@@ -1833,7 +1840,11 @@ export class LayoutLink {
         }
         return;
       case "envelopes":
-        if (request.call.op === "check" || request.call.op === "outline") {
+        if (
+          request.call.op === "check" ||
+          request.call.op === "outline" ||
+          request.call.op === "passing"
+        ) {
           this.owedEnvelopes.set(request.call.job, structuredClone(request));
         } else {
           this.journal.push(structuredClone(request));
@@ -2258,7 +2269,8 @@ export class LayoutLink {
   envelopes(call: EnvelopeCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    if (call.op === "check" || call.op === "outline") this.backgroundJobs.add(call.job);
+    if (call.op === "check" || call.op === "outline" || call.op === "passing")
+      this.backgroundJobs.add(call.job);
     else if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
     this.post(endpoint, { kind: "envelopes", call });
   }

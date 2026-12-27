@@ -10,6 +10,7 @@ import {
   planVerdict,
   raisedTrackScope,
   scopeOf,
+  sideBySideTrackScope,
   trackScope,
   waitingChecks,
   type CoverageScope,
@@ -171,6 +172,30 @@ const CHECKED_RULES = {
     label: "Trains clear the models",
     failing: "Trains that don't clear the models",
     scope: modelsTrainsPass,
+  },
+  parallelTrack: {
+    label: "Spacing between parallel tracks",
+    failing: "Parallel tracks too close for trains to pass",
+    scope: sideBySideTrackScope,
+    gap: (contents) => {
+      const count = sideBySideTrackScope(contents).count;
+      switch (contents.parallelTracks) {
+        case "noTrains":
+          return { count, why: "until a train is placed" };
+        case "checking":
+          return { count, why: "still being checked" };
+        case "failed":
+          return { count, why: contents.parallelTracksGap ?? "the trains couldn't be checked" };
+        case "checked":
+          return contents.parallelTracksGap === null
+            ? NO_GAP
+            : { count, why: contents.parallelTracksGap };
+        default: {
+          const unhandled: never = contents.parallelTracks;
+          throw new Error(`unhandled parallel track check ${String(unhandled)}`);
+        }
+      }
+    },
   },
   seam: {
     label: "Clear of seams",

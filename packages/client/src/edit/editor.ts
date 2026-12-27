@@ -118,6 +118,9 @@ import {
   type ModelAssembly,
   NO_NODE,
   SOLID_BOX_FLOATS,
+  NO_PARALLEL_TRAINS,
+  type ParallelTrackGroup,
+  type ParallelTrackOwner,
   type TrainBlock,
   IdTable,
   NO_ID,
@@ -1912,6 +1915,7 @@ const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
 const CLOSURE_FRAME_BUDGET_MS = 4;
 const CLEARANCE_FRAME_BUDGET_MS = 4;
+const PARALLEL_CHECKING = { kind: "checking" } as const;
 const EVERY_BOX = (): boolean => true;
 const CUT_GUIDE_REACH_LDU = 100_000;
 const DOWN_RAY_FROM_LDU = 100_000;
@@ -6671,6 +6675,9 @@ export class Editor implements IEditor, IEditedWorld {
   private verdictNames = -1;
   private verdictEpoch = 0;
   private shownEnvelope = -1;
+  private parallelRevision = -1;
+  private parallelNames = -1;
+  private parallelDone = false;
   private envelopeDrawn = false;
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
   private partlyPinnedHeld: ReadonlyArray<ModelMember> | null = null;
@@ -9493,6 +9500,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private forgetLayout(): void {
+    this.forgetParallelTracks();
     this.partsRevision++;
     this.placedRevision++;
     this.worldsForgotten++;
@@ -10033,6 +10041,98 @@ export class Editor implements IEditor, IEditedWorld {
       rails && segments.length > 0 ? { y: rails.railTopY + ENVELOPE_LIFT_LDU, segments } : null;
     this.envelopeDrawn = shape !== null;
     this.backend.setEnvelope(shape);
+  }
+
+  private forgetParallelTracks(): void {
+    this.parallelRevision = -1;
+    this.parallelDone = false;
+    this.plans.setParallelTracks(NO_PARALLEL_TRAINS);
+  }
+
+  private parallelTracksFrame(): void {
+    const revision = this.clearance.revision();
+    const names = this.clearance.namesRevision();
+    if (revision === this.parallelRevision && names === this.parallelNames && this.parallelDone) {
+      return;
+    }
+    const state = this.clearance.peek();
+    if (state === null) {
+      this.parallelRevision = -1;
+      this.plans.setParallelTracks(PARALLEL_CHECKING);
+      return;
+    }
+    if (revision !== this.parallelRevision || names !== this.parallelNames) {
+      const renamedOnly = revision === this.parallelRevision;
+      this.parallelRevision = revision;
+      this.parallelNames = names;
+      this.parallelDone = false;
+      switch (state.kind) {
+        case "noTrains":
+          this.plans.setParallelTracks(NO_PARALLEL_TRAINS);
+          this.parallelDone = true;
+          return;
+        case "noEngine":
+          this.plans.setParallelTracks(
+            this.railYard.trains().length > 0
+              ? { kind: "failed", reason: "the layout engine didn't load in this browser" }
+              : NO_PARALLEL_TRAINS,
+          );
+          this.parallelDone = true;
+          return;
+        case "failed":
+          this.plans.setParallelTracks({ kind: "failed", reason: state.reason });
+          this.parallelDone = true;
+          return;
+        case "ready":
+          if (!renamedOnly) this.plans.setParallelTracks(PARALLEL_CHECKING);
+          break;
+        default: {
+          const unhandled: never = state;
+          throw new Error(`unhandled envelope state ${String(unhandled)}`);
+        }
+      }
+    }
+    if (state.kind !== "ready") return;
+    try {
+      const result = this.clearance.passing();
+      if (result === null) return;
+      const track = this.trackWorld.drawing();
+      const laid = track?.pieceCount ?? 0;
+      const groups: ParallelTrackGroup[] = [];
+      for (const group of result) {
+        const owners: ParallelTrackOwner[] = [];
+        let complete = true;
+        for (const piece of group.pieces) {
+          if (piece < laid) {
+            owners.push({ carried: false, source: piece });
+          } else {
+            const carrier = this.trackWorld.carrierOf(piece);
+            if (carrier) owners.push({ carried: true, source: carrier.id });
+            else complete = false;
+          }
+        }
+        if (complete) {
+          groups.push({
+            owners,
+            trains: group.trains,
+            distanceLdu: group.distanceLdu,
+            proved: group.proved,
+          });
+        }
+      }
+      this.plans.setParallelTracks({
+        kind: "checked",
+        groups,
+        gap: this.trainClearanceGap(state),
+      });
+    } catch (error) {
+      if (isLayoutPending(error)) throw error;
+      this.plans.setParallelTracks({
+        kind: "failed",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.parallelDone = true;
   }
 
   private reportClearance(): void {
@@ -14162,6 +14262,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.betweenFrames.frame(startMs);
     this.clearanceStartMs = startMs;
     this.unlessLayoutWaits(this.clearanceFrameNow);
+    this.unlessLayoutWaits(this.parallelTracksFrameNow);
     this.unlessLayoutWaits(this.envelopeFrameNow);
     this.unlessLayoutWaits(this.assistFrameNow);
     this.unlessLayoutWaits(this.closureFrameNow);
@@ -14180,6 +14281,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.noteLayoutWaiting();
     }
     this.restoreDeferredHover();
+  };
+
+  private readonly parallelTracksFrameNow = (): void => {
+    this.parallelTracksFrame();
   };
 
   private readonly envelopeFrameNow = (): void => {
@@ -32142,6 +32247,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private railsChanged(): void {
     const rails = this.trackWorld.playRails();
+    this.forgetParallelTracks();
     this.railYard.setTrack(rails.track, rails.carriers, rails.layers);
     this.railsRevision++;
     this.refreshTrains();

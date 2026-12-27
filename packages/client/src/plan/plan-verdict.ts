@@ -52,7 +52,7 @@ export function modelsTrainsPass(contents: PlanContents): CoverageScope {
   return contents.trains > 0 ? modelScope(contents) : NOTHING_IN_SCOPE;
 }
 
-function sideBySideTrackScope(contents: PlanContents): CoverageScope {
+export function sideBySideTrackScope(contents: PlanContents): CoverageScope {
   const scope = trackScope(contents);
   return scope.count === 1 && contents.trackCarriers === 0 ? NOTHING_IN_SCOPE : scope;
 }
@@ -115,9 +115,12 @@ const UNCHECKED_WHERE_IT_APPLIES: ReadonlyArray<UncheckedPlanRule> = [
     id: "parallelTrack",
     label: "Spacing between parallel tracks",
     detail:
-      "Trains on tracks side by side aren't checked against each other, so nothing says when two tracks lie too close for trains to pass. This doesn't hold back \"Buildable as planned\".",
+      'Parallel tracks are checked once the trains placed in the world have been measured. This doesn\'t hold back "Buildable as planned".',
     blocks: false,
-    scope: sideBySideTrackScope,
+    scope: (contents) =>
+      contents.parallelTracks === "checked" && contents.parallelTracksGap === null
+        ? NOTHING_IN_SCOPE
+        : sideBySideTrackScope(contents),
   },
 ];
 

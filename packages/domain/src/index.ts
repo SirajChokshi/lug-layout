@@ -374,6 +374,12 @@ export {
   type TableTop,
 } from "./plan/plan-rules.ts";
 export {
+  NO_PARALLEL_TRAINS,
+  type ParallelTrackGroup,
+  type ParallelTrackOwner,
+  type ParallelTrackState,
+} from "./plan/parallel-tracks.ts";
+export {
   realElementPairs,
   type ElementsDescriber,
   type RealElementsDescription,
