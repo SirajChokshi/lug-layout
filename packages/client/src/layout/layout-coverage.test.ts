@@ -1,4 +1,10 @@
-import type { CoverAnswer, EditorAnswer, EngineCall, RequiredTrackPlan } from "@brr/domain";
+import {
+  TrackQuestionReader,
+  type CoverAnswer,
+  type EditorAnswer,
+  type EngineCall,
+  type RequiredTrackPlan,
+} from "@brr/domain";
 import { expect, it } from "vitest";
 import { LayoutCoverage } from "./layout-coverage.ts";
 
@@ -25,14 +31,18 @@ function doubled(call: CoverageCall): CoverageAnswer {
     out.push(question);
     outStarts.push(out.length);
   }
-  const tracks = Array.from(call.trackWords, (word) => word * 2);
+  const reader = new TrackQuestionReader();
+  const tracks = Array.from({ length: call.tracks.count }, (_, t) => {
+    reader.read(call.tracks, t);
+    return (reader.words[0] ?? 0) * 2;
+  });
   return {
     op: "planCoverage",
     status: Int32Array.from(status),
     out: Float64Array.from(out),
     outStarts: Uint32Array.from(outStarts),
     tracks: Int32Array.from(tracks),
-    trackStarts: call.trackWordStarts,
+    trackStarts: Uint32Array.from({ length: tracks.length + 1 }, (_, t) => t),
   };
 }
 
@@ -45,7 +55,7 @@ class SlowLayoutWorker {
   readonly coverage = new LayoutCoverage({
     sendCoverage: (call) => {
       this.calls.push(call);
-      this.asked += doubled(call).status.length + call.trackWordStarts.length - 1;
+      this.asked += doubled(call).status.length + call.tracks.count;
     },
     coverageState: () => "ready",
     coverageAnswersNow: () => false,

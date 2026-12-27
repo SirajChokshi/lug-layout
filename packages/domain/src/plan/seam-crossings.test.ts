@@ -4,6 +4,7 @@ import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { COVER_SEAMS, stageModelTable } from "../layout-kernel.ts";
 import { KernelShapesTable } from "../layout/kernel-search-world.ts";
 import type { LayoutReply } from "../layout/layout-protocol.ts";
+import { NO_TRACK_QUESTIONS } from "../layout/track-questions.ts";
 import { LayoutSession } from "../layout/layout-session.ts";
 import {
   ALONG_X,
@@ -160,10 +161,7 @@ it.each(["direct", "worker"] as const)(
           setEdges: loaded ? new Float64Array(0) : edges,
           setStarts: loaded ? Uint32Array.of(0) : Uint32Array.of(0, edges.length),
           covers: Float64Array.of(1, COVER_SEAMS, 1, 0, rects.length, ...rects),
-          trackWords: new Uint32Array(0),
-          trackWordStarts: Uint32Array.of(0),
-          trackFloats: new Float64Array(0),
-          trackFloatStarts: Uint32Array.of(0),
+          tracks: NO_TRACK_QUESTIONS,
         },
       });
       loaded = true;
