@@ -15,6 +15,7 @@ import {
   type LayoutWorkerStart,
   type RpcPort,
 } from "@brr/rpc";
+import { BAKE_CACHE, type IModelResultsCache } from "@brr/storage";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -342,4 +343,118 @@ it("keeps editor answers for each world state when an operation alternates betwe
   await link.idle();
   expect(read(false)).toEqual([2]);
   expect(state.asked).toBe(3);
+});
+
+it("keeps held requests until a restarted layout worker has read the cache and started", async () => {
+  const workers: Array<{
+    sent: Array<LayoutRequest | LayoutWorkerStart>;
+    fail: (reason: string) => void;
+    ready: () => void;
+  }> = [];
+  let releaseCache: (() => void) | undefined;
+  let reads = 0;
+  const cache: IModelResultsCache = {
+    modelResultsCleared: false,
+    getPrefix: async () => {
+      reads++;
+      if (reads > 1) {
+        await new Promise<void>((resolve) => {
+          releaseCache = resolve;
+        });
+      }
+      return [];
+    },
+    put: async () => undefined,
+  };
+  const worker = (): RpcPort => {
+    const [main, other] = loopbackPorts();
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      other,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    let failure: ((reason: string) => void) | undefined;
+    const record = {
+      sent: [] as Array<LayoutRequest | LayoutWorkerStart>,
+      fail: (reason: string) => failure?.(reason),
+      ready: () =>
+        host.post({
+          kind: "ready",
+          protocol: LAYOUT_PROTOCOL,
+          plugins: [],
+          kinds: {},
+          lattices: {},
+        }),
+    };
+    const first = workers.length === 0;
+    workers.push(record);
+    host.listen((request) => {
+      record.sent.push(request);
+      if (request.kind === "start") {
+        if (first) record.ready();
+      } else if (!record.sent.some((sent) => sent.kind === "start")) {
+        host.post({ kind: "failed", reason: "the layout worker was asked before it started" });
+      }
+    });
+    return {
+      postMessage: (message, transfer) => main.postMessage(message, transfer),
+      addEventListener: (type, listener) => main.addEventListener(type, listener),
+      onFailure: (listener) => {
+        failure = listener;
+      },
+    };
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  container.rebind(BAKE_CACHE).toConstantValue({
+    ...cache,
+    get: async () => undefined,
+    clear: async () => undefined,
+  });
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  link.closure({ op: "clearanceNew", handle: 1 });
+
+  workers[0]?.fail("the layout worker stopped");
+  const second = workers[1];
+  if (!second) throw new Error("the layout worker wasn't restarted");
+  link.hold();
+  link.closure({ op: "drop", job: 2 });
+  link.closure({ op: "drop", job: 3 });
+  link.release();
+  const beforeRead = [...second.sent];
+
+  releaseCache?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  link.hold();
+  link.closure({ op: "drop", job: 4 });
+  link.release();
+  const beforeReady = second.sent.map((request) => request.kind);
+
+  second.ready();
+  const order = second.sent.flatMap((request) => {
+    if (request.kind === "start") return ["start"];
+    if (request.kind === "closure") {
+      return [request.call.op === "drop" ? `drop ${request.call.job}` : request.call.op];
+    }
+    return [];
+  });
+  expect({
+    beforeRead,
+    beforeReady,
+    order,
+    state: link.status.state,
+  }).toEqual({
+    beforeRead: [],
+    beforeReady: ["start"],
+    order: ["start", "clearanceNew", "drop 2", "drop 3", "drop 4"],
+    state: "loaded",
+  });
 });

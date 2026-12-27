@@ -1,15 +1,14 @@
-import { IDBDatabase, IDBFactory } from "fake-indexeddb";
+import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  BAKE_CACHE_DATABASE_NAME,
+  DEFAULT_ASSET_CACHE_BUDGET_BYTES,
+  IndexedDbAssetCache,
+} from "./asset-cache.ts";
 import { storageModule } from "./storage.module.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
-import {
-  ASSET_CACHE,
-  ASSET_CACHE_BUDGET,
-  BAKE_CACHE,
-  INDEXED_DB,
-  STORAGE_ESTIMATE,
-} from "./tokens.ts";
+import { ASSET_CACHE, ASSET_CACHE_BUDGET, INDEXED_DB, STORAGE_ESTIMATE } from "./tokens.ts";
 
 const ASSET_BYTES = 10;
 
@@ -152,32 +151,48 @@ describe("IndexedDB asset cache", () => {
 
   it("stops storing model results for the rest of the session after clearing frees space", async () => {
     const factory = new IDBFactory();
-    const container = new Container();
-    container.load(storageModule);
-    container.rebind(INDEXED_DB).toConstantValue(factory);
-    const cache = container.get(BAKE_CACHE);
-    await cache.put("model-results/2/engine/first", asset(1));
+    const cache = new IndexedDbAssetCache(
+      factory,
+      DEFAULT_ASSET_CACHE_BUDGET_BYTES,
+      null,
+      BAKE_CACHE_DATABASE_NAME,
+    );
+    vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+    try {
+      await cache.put("model-results/2/engine/first", asset(1));
+      const first = await cache.get("model-results/2/engine/first");
+      expect(first && [...first]).toEqual(Array(ASSET_BYTES).fill(1));
+      const prefixed = await cache.getPrefix("model-results/2/engine/");
+      expect(prefixed.map((bytes) => [...bytes])).toEqual([Array(ASSET_BYTES).fill(1)]);
 
-    const writing = cache.put("model-results/2/engine/second", asset(2));
-    await cache.clear();
-    await writing;
-    await cache.put("model-results/2/engine/third", asset(3));
-    expect(
-      await stored(cache, [
-        "model-results/2/engine/first",
-        "model-results/2/engine/second",
-        "model-results/2/engine/third",
-      ]),
-    ).toEqual([]);
+      const otherTab = new IndexedDbAssetCache(
+        factory,
+        DEFAULT_ASSET_CACHE_BUDGET_BYTES,
+        null,
+        BAKE_CACHE_DATABASE_NAME,
+      );
+      expect((await otherTab.getPrefix("model-results/")).length).toBe(1);
 
-    const next = new Container();
-    next.load(storageModule);
-    next.rebind(INDEXED_DB).toConstantValue(factory);
-    const reopened = next.get(BAKE_CACHE);
-    await reopened.put("model-results/2/engine/next", asset(4));
-    expect(await stored(reopened, ["model-results/2/engine/next"])).toEqual([
-      "model-results/2/engine/next",
-    ]);
+      const writing = cache.put("model-results/2/engine/second", asset(2));
+      await cache.clear();
+      await writing;
+      await cache.put("model-results/2/engine/third", asset(3));
+      await otherTab.put("model-results/2/engine/other-tab", asset(5));
+      expect(await cache.getPrefix("model-results/")).toEqual([]);
+
+      const reopened = new IndexedDbAssetCache(
+        factory,
+        DEFAULT_ASSET_CACHE_BUDGET_BYTES,
+        null,
+        BAKE_CACHE_DATABASE_NAME,
+      );
+      await reopened.put("model-results/2/engine/next", asset(4));
+      expect(await stored(reopened, ["model-results/2/engine/next"])).toEqual([
+        "model-results/2/engine/next",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("stores nothing larger than the whole budget and evicts nothing for it", async () => {

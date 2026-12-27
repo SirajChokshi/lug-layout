@@ -1110,6 +1110,7 @@ export class LayoutLink {
 
   release(): void {
     this.holding = false;
+    if (this.recovering) return;
     const endpoint = this.endpoint;
     if (endpoint && this.heldPosts.length > 0) {
       this.sending++;
