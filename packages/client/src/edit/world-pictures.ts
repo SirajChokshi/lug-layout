@@ -2,7 +2,7 @@ import { WORLD_REPOSITORY, type IWorldRepository } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
-import { PLACEABLE_CATALOG, THUMBNAIL_RENDERER } from "../tokens.ts";
+import { PAGE_VISIBILITY, PLACEABLE_CATALOG, THUMBNAIL_RENDERER } from "../tokens.ts";
 import { groupGhost, type GhostMember } from "./group-ghost.ts";
 
 export interface IWorldPictures {
@@ -14,6 +14,8 @@ export interface IWorldPictures {
   forget(id: string): void;
   subscribe(listener: (id: string) => void): () => void;
 }
+
+export type PageVisibility = Pick<Document, "visibilityState" | "addEventListener">;
 
 export type PictureMembers = () => ReadonlyArray<GhostMember> | null;
 
@@ -40,7 +42,8 @@ interface PendingPicture {
 
 const PICTURE_PREFIX = "data:image/png;base64,";
 const STUDS_UP_TO_PARTS = 4_000;
-const PICTURE_SETTLE_MS = 2_000;
+const PICTURE_PAUSE_MS = 30_000;
+const WANTED_PICTURE_PAUSE_MS = 2_000;
 const ORIGIN = { refId: 0, colorId: 0, x: 0, z: 0, yPlates: 0, rot: 0 } as const;
 
 function storedPicture(value: unknown): StoredPicture | null {
@@ -78,7 +81,16 @@ export class WorldPictures implements IWorldPictures {
     @inject(PLACEABLE_CATALOG)
     private readonly catalog: Pick<IPlaceableCatalog, "instancesThumbnail">,
     @inject(THUMBNAIL_RENDERER) private readonly renderer: IThumbnailRenderer,
-  ) {}
+    @inject(PAGE_VISIBILITY) private readonly page: PageVisibility | null,
+  ) {
+    page?.addEventListener("visibilitychange", () => {
+      if (this.hidden()) this.flush();
+    });
+  }
+
+  private hidden(): boolean {
+    return this.page?.visibilityState === "hidden";
+  }
 
   async picture(id: string): Promise<string | null> {
     await this.comparing.get(id);
@@ -118,7 +130,11 @@ export class WorldPictures implements IWorldPictures {
       if (this.pending.get(id) === pending) this.pending.delete(id);
     });
     if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), PICTURE_SETTLE_MS);
+    const wanted = this.hidden() || this.listeners.size > 0;
+    this.timer = setTimeout(
+      () => this.flush(),
+      wanted ? WANTED_PICTURE_PAUSE_MS : PICTURE_PAUSE_MS,
+    );
   }
 
   keepUnlessKept(id: string, source: PictureSource, members: PictureMembers, now = false): void {
@@ -190,6 +206,13 @@ export class WorldPictures implements IWorldPictures {
   private async draw(id: string, pending: PendingPicture): Promise<string | null> {
     const snapshot = pending.snapshot;
     if (pending.cancelled || snapshot === null) return null;
+    const drawn = storedPicture(await this.repository.picture(id).catch(() => null));
+    if (pending.cancelled) return null;
+    if (drawn !== null && shows(drawn, pending.source)) {
+      this.keptFrom.set(id, drawn);
+      for (const listener of this.listeners) listener(id);
+      return drawn.url;
+    }
     try {
       const scene = groupGhost(snapshot, ORIGIN);
       if (scene.count === 0) return null;
