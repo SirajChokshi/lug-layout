@@ -33132,6 +33132,48 @@ it("lays each of four straights where I clicked it down when the layout worker a
   });
 }, 120_000);
 
+it("places every click made with a baseplate while it loads, and holds another baseplate picked after the first click once that click is placed", async () => {
+  const clickedWhileLoading = async (between: (editor: IEditor) => void) => {
+    const { editor, backend } = await startEditor([]);
+    const clickAt = (x: number) => {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    };
+    editor.chooseItem(BASEPLATE);
+    const loading = editor.snapshot().pendingItem === BASEPLATE;
+    clickAt(0);
+    between(editor);
+    clickAt(1280);
+    clickAt(2560);
+    const placedAtOnce = editor.snapshot().placements;
+    await vi.waitFor(() => expect(editor.snapshot().placements).toBe(3), { timeout: 30_000 });
+    return { loading, placedAtOnce, placed: posesOf(editor), held: editor.snapshot().activeItem };
+  };
+
+  expect({
+    sameBaseplate: await clickedWhileLoading(() => undefined),
+    anotherPicked: await clickedWhileLoading((editor) => editor.chooseItem(SMALLER_BASEPLATE)),
+  }).toEqual({
+    sameBaseplate: {
+      loading: true,
+      placedAtOnce: 0,
+      placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 1280,0 y0`, `${BASEPLATE} 2560,0 y0`],
+      held: BASEPLATE,
+    },
+    anotherPicked: {
+      loading: true,
+      placedAtOnce: 0,
+      placed: [
+        `${BASEPLATE} 0,0 y0`,
+        `${SMALLER_BASEPLATE} 1280,0 y0`,
+        `${SMALLER_BASEPLATE} 2560,0 y0`,
+      ],
+      held: SMALLER_BASEPLATE,
+    },
+  });
+}, 90_000);
+
 it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
     await holdingMyModuleWhileTheHoleWorldLoads();
