@@ -258,7 +258,12 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { canvasKey } from "../commands/canvas-key.ts";
-import { checksHeldWarning, toolHints, type ToolHintView } from "../commands/tool-hints.ts";
+import {
+  checksHeldWarning,
+  toolHints,
+  type ToolHintView,
+  type ToolSpeech,
+} from "../commands/tool-hints.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns } from "./notices.ts";
 import { frameOffsetSixteenths } from "./module-update.ts";
@@ -1676,6 +1681,56 @@ it("picking a track piece during a stroke holds that piece and lays nothing, eve
     stroking: true,
     picked: { mode: "track", held: "ldraw:74747", laid, stroking: false },
     afterRelease: laid,
+  });
+}, 120_000);
+
+it("says where track is aimed from the keyboard: every arrow, R and Q on a held piece says where the cursor is, which way the piece faces and whether it fits, attaches or is refused, and with nothing held an arrow says where the cursor is and Q which open end it picked", async () => {
+  const { editor, container } = await startEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const said = (key: string, shiftKey = false): ToolSpeech | null => {
+    pressKey(input, key, LAYOUT_FOCUS, { shiftKey });
+    return toolHints(editor.snapshot()).speech;
+  };
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const straight = ["ArrowUp", "ArrowRight", "r", "q", "Enter"].map((key) => said(key));
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  const curve = ["ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"].map((key) => said(key)).at(-1);
+  editor.chooseItem(TRACK_ITEM_ID);
+  said("ArrowUp");
+  said("ArrowLeft", true);
+  const drawing = [said("ArrowLeft", true), said("q"), said("q")];
+
+  const held = "Holding 74746 Train Track 9V Straight";
+  expect({ straight, curve, drawing }).toEqual({
+    straight: [
+      { verdict: "Cursor at 0, 8 studs. 0°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 0°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 90°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 270°, end 2 of 2. Fits here", turn: held },
+      {
+        verdict: "Cursor at 1, 8 studs. 90°, end 1 of 2, at 1, 24 studs. attaches exactly",
+        turn: held,
+      },
+    ],
+    curve: {
+      verdict:
+        "Cursor at 0, 11 studs. 0°, end 1 of 2. Refused: crosses the Train Track 9V Straight laid there",
+      turn: "Holding 74747 Train Track 9V Curved",
+    },
+    drawing: [
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Drawing track. Click an open end, or press Q or W, to extend it",
+      },
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Next piece: straight, from the end at 1, 8 studs",
+      },
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Next piece: straight, from the end at 1, 24 studs",
+      },
+    ],
   });
 }, 120_000);
 

@@ -1,5 +1,5 @@
 import type { Reason } from "@brr/schema/outcome";
-import { STUD_LDU } from "@brr/math";
+import { STUD_LDU, type PlaneStuds } from "@brr/math";
 import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
@@ -742,6 +742,10 @@ function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string 
   return choice.kind === "piece" ? libraryPieceEndText(choice.piece) : null;
 }
 
+function atText({ x, z }: PlaneStuds): string {
+  return `at ${studsText(x * STUD_LDU)}, ${studsText(z * STUD_LDU)} studs`;
+}
+
 function extendView(
   extend: TrackExtendView,
   released: Omit<HintView, "hints"> | null,
@@ -756,6 +760,7 @@ function extendView(
           tone: blocked ? "warn" : "track",
           title: `${extendTitle(choice)}${blocked ? " (blocked)" : ""}`,
           detail: extendDetail(choice, extend),
+          spot: `from the end ${atText(extend.at)}`,
         },
         track,
       )
@@ -844,7 +849,20 @@ function heldFitText(held: TrackPieceView): string | null {
   return held.snapped ? "attaches exactly" : null;
 }
 
-function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
+function heldAimText({ heldAim }: TrackView, held: TrackPieceView): string | null {
+  if (heldAim === null) return null;
+  const { degrees, attachesAt } = heldAim;
+  const { label, connector: end, connectors: ends } = held;
+  return [
+    `${degrees}°`,
+    ends > 1 ? libraryPieceEndText({ label, end, ends }) : null,
+    attachesAt && atText(attachesAt),
+  ]
+    .filter((said) => said !== null)
+    .join(", ");
+}
+
+function heldPieceView(track: TrackView, snapshot: EditorSnapshot): HintView | null {
   const held = track.held;
   if (!held) return null;
   const blocked = held.onLaid ? null : held.blocked;
@@ -864,8 +882,13 @@ function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
     ),
     blocked || held.onLaid ? 0 : held.hangs,
   );
+  const byKeyboard = snapshot.keyboardCursor !== null;
+  const aim = heldAimText(track, held);
+  const verdict =
+    aim === null ? null : `${aim}. ${blocked ? "Refused: " : ""}${shown.detail ?? "Fits here"}`;
   return {
     ...shown,
+    speech: byKeyboard ? { verdict: withCursor(snapshot, verdict), turn: shown.title } : null,
     hints: [
       ...(byKeyboard
         ? [
@@ -1203,10 +1226,22 @@ function selectionSpot(selection: SelectionView | null): { readonly spot?: strin
   return at ? { spot: `at ${at.x}, ${at.z} studs` } : {};
 }
 
-function withCursor(snapshot: EditorSnapshot, verdict: string | null): string | null {
+function cursorSentence(snapshot: EditorSnapshot): string | null {
   const cursor = cursorText(snapshot);
-  if (verdict === null || cursor === null) return verdict;
-  return `${cursor.charAt(0).toUpperCase()}${cursor.slice(1)}. ${verdict}`;
+  return cursor === null ? null : `${cursor.charAt(0).toUpperCase()}${cursor.slice(1)}`;
+}
+
+function withCursor(snapshot: EditorSnapshot, verdict: string | null): string | null {
+  const cursor = cursorSentence(snapshot);
+  return verdict === null || cursor === null ? verdict : `${cursor}. ${verdict}`;
+}
+
+function spokenAtCursor(snapshot: EditorSnapshot, shown: HintView): HintView {
+  const cursor = cursorSentence(snapshot);
+  if (cursor === null) return shown;
+  const title = [shown.title, shown.spot].filter(Boolean).join(", ");
+  const turn = [title, shown.detail].filter(Boolean).join(". ");
+  return { ...shown, speech: { verdict: cursor, turn } };
 }
 
 function placeView(snapshot: EditorSnapshot, name: string): HintView {
@@ -1363,10 +1398,12 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
               : [key("cancel", "cancel stroke")],
         };
       }
-      const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
+      const holding = track ? heldPieceView(track, snapshot) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track, track.smart);
+      if (track?.extend) {
+        return spokenAtCursor(snapshot, extendView(track.extend, released, track, track.smart));
+      }
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const endsOpen = (track?.openEnds ?? 0) > 0;
       const hints = [
@@ -1384,13 +1421,13 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
             )
           : key("select-tool", "done"),
       ];
-      if (released) return { ...released, hints };
-      return {
+      if (released) return spokenAtCursor(snapshot, { ...released, hints });
+      return spokenAtCursor(snapshot, {
         tone: "track",
         title: "Drawing track",
         detail: endsOpen ? "Click an open end, or press Q or W, to extend it" : null,
         hints,
-      };
+      });
     }
     case "measure":
       return {

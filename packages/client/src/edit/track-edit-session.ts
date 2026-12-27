@@ -28,6 +28,7 @@ import {
   STUD_LDU,
   ZETA16_ORDER,
   zeta16ToStuds,
+  type PlaneStuds,
   type Pose16,
 } from "@brr/math";
 import {
@@ -73,7 +74,7 @@ import type { IRailYard } from "../trains/rail-yard.ts";
 import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import { trackPieceSize } from "./track-piece-size.ts";
+import { DEGREES_PER_SIXTEENTH, trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, PieceCount, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
@@ -166,6 +167,11 @@ export interface TrackPieceView {
   readonly hangs: number;
 }
 
+export interface HeldTrackAim {
+  readonly degrees: number;
+  readonly attachesAt: PlaneStuds | null;
+}
+
 export interface TrackView {
   readonly pieces: number;
   readonly modelPieces: number;
@@ -180,6 +186,7 @@ export interface TrackView {
   readonly gaps: ReadonlyArray<TrackGapView>;
   readonly switches: ReadonlyArray<SwitchLeverView>;
   readonly held: TrackPieceView | null;
+  readonly heldAim: HeldTrackAim | null;
   readonly drag: TrackDragView | null;
   readonly extend: TrackExtendView | null;
   readonly extendMixedRails: ReadonlyArray<RailMismatch>;
@@ -2823,6 +2830,16 @@ export class TrackEditSession implements ITrackEditSession {
     return view;
   }
 
+  private heldAim(track: TrackDrawing): HeldTrackAim | null {
+    const snap = this.held?.snap;
+    if (!snap) return null;
+    const joined = snap.end === null ? undefined : track.endPoses()[snap.end];
+    return {
+      degrees: snap.placement.heading * DEGREES_PER_SIXTEENTH,
+      attachesAt: joined ? zeta16ToStuds(joined.position) : null,
+    };
+  }
+
   private trackView(): TrackView | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
@@ -2889,6 +2906,7 @@ export class TrackEditSession implements ITrackEditSession {
       gaps: track.gaps(),
       switches: track.shownSwitchLevers(),
       held: this.heldView(track),
+      heldAim: this.heldAim(track),
       drag,
       extend,
       extendMixedRails,
