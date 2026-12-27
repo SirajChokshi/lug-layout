@@ -115,6 +115,10 @@ function flag(condition: Node<"bool">): Node<"float"> {
   return select(condition, float(1), float(0));
 }
 
+function bendsBetween(a: Node<"vec3">, b: Node<"vec3">): Node<"bool"> {
+  return dot(a, b).lessThan(CREASE_COS);
+}
+
 export class LookPipeline {
   private readonly pipeline: RenderPipeline;
   private readonly stillPass: StillScenePass | null;
@@ -261,6 +265,8 @@ export class LookPipeline {
     let seam: Node<"float"> = float(0);
     let crease: Node<"float"> = float(0);
     let glint: Node<"float"> = float(0);
+    let mostBends: Node<"float"> = float(1);
+    const normalAt = (uv: Node<"vec2">): Node<"vec3"> => normalOf(gbuffer.normal.sample(uv));
     for (const { x, y } of EDGE_STEPS) {
       const step = vec2(x, y).mul(this.texel);
       const uvN = uvC.add(step);
@@ -273,7 +279,8 @@ export class LookPipeline {
       const detail = min(detailC, tap.detail(facingC));
       const nN = tap.normal;
       seam = max(seam, flag(idDiffers.and(onSurfaceC(tap.position))).mul(detail));
-      const bends = dot(nC, nN).lessThan(CREASE_COS).and(idDiffers.not());
+      const bendsHere = bendsBetween(nC, nN);
+      const bends = bendsHere.and(idDiffers.not());
       const convex = dot(nC, tap.position.sub(pC)).lessThan(0);
       crease = max(crease, flag(bends.and(convex.not())).mul(detail));
       const bevelNormal = normalize(nC.add(nN));
@@ -282,18 +289,26 @@ export class LookPipeline {
         .add(BEVEL_RIM);
       const wideEnough = onSurfaceC(opposite.position);
       glint = max(glint, flag(bends.and(convex).and(wideEnough)).mul(highlight).mul(detail));
+      mostBends = max(
+        mostBends,
+        flag(bendsHere)
+          .add(flag(bendsBetween(nN, normalAt(uvN.add(step)))))
+          .add(flag(bendsBetween(nC, opposite.normal)))
+          .add(flag(bendsBetween(opposite.normal, normalAt(uvOpposite.sub(step))))),
+      );
     }
 
+    const share = float(1).div(mostBends.mul(mostBends));
     let rgb: Node<"vec3"> = color.rgb;
     if (look.outlines) {
       const ink = max(
-        max(silhouette.mul(SILHOUETTE_INK), seam.mul(SEAM_INK)).mul(outlineFade),
-        crease.mul(CREASE_INK).mul(creaseFade),
+        max(silhouette.mul(SILHOUETTE_INK), seam.mul(SEAM_INK).mul(share)).mul(outlineFade),
+        crease.mul(CREASE_INK).mul(creaseFade).mul(share),
       );
       rgb = mix(rgb, edgeC.rgb, ink);
     }
     if (look.bevel) {
-      rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));
+      rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade).mul(share)));
     }
     const untouched = isBackgroundDepth(centre.depth).or(isOverlay(centre.depth, idTexelC));
     return select(untouched, color, vec4(rgb, color.a));
