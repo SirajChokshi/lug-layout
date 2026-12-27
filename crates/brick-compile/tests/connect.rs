@@ -8,7 +8,7 @@ use brick_connect::SPHERE;
 use brick_connect::{
     engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, Mate,
     MatingFace, PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable,
-    BOX, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
+    AXLE, BOX, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
     FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
@@ -3580,6 +3580,105 @@ fn custom_hub(hole: &str) -> String {
         "0 Custom Hub\n0 BFC CERTIFY CCW\n1 16 0 20 0 20 0 0 0 -20 0 0 0 20 box5.dat\n{hole}\n0 BFC INVERTNEXT\n1 16 0 4 0 6 0 0 0 1 0 0 0 6 4-4disc.dat\n1 16 0 20 0 6 0 0 0 1 0 0 0 6 4-4ndis.dat\n{}",
         hub_ring(20, 20, 6)
     )
+}
+
+fn rib_down_from_a_roof(roof_y: i32, foot_y: i32, half_width_at_the_roof: f64) -> String {
+    let mut rib = format!("4 16 1 {foot_y} 4 1 {foot_y} -4 -1 {foot_y} -4 -1 {foot_y} 4\n");
+    for side in [1.0, -1.0] {
+        let [foot, roof, end] = [1.0, half_width_at_the_roof, 4.0].map(|v| v * side);
+        let [other_foot, other_roof, other_end] = [foot, roof, end].map(|v| -v);
+        rib += &format!(
+            "4 16 {foot} {foot_y} {other_end} {foot} {foot_y} {end} {roof} {roof_y} {end} {roof} {roof_y} {other_end}\n\
+             4 16 {foot} {foot_y} {end} {other_foot} {foot_y} {end} {other_roof} {roof_y} {end} {roof} {roof_y} {end}\n"
+        );
+    }
+    rib
+}
+
+const RIB_LEANS: [f64; 3] = [1.0, 0.999999, 1.000001];
+
+#[test]
+fn a_rib_that_leans_by_rounding_dust_leaves_the_stud_hole_it_stands_in_open() {
+    let bricks = RIB_LEANS.map(|half_width_at_the_roof| {
+        (
+            format!("parts/{half_width_at_the_roof}.dat"),
+            format!(
+                "0 Custom Ribbed Brick\n0 BFC CERTIFY CCW\n\
+                 1 16 0 24 0 10 0 0 0 -24 0 0 0 10 box5.dat\n\
+                 0 BFC INVERTNEXT\n\
+                 1 16 0 24 0 6 0 0 0 -20 0 0 0 6 box5.dat\n{}{}",
+                hub_ring(24, 10, 6),
+                rib_down_from_a_roof(4, 20, half_width_at_the_roof)
+            ),
+        )
+    });
+    let library = with_parts(
+        pinned("ldraw"),
+        &bricks
+            .each_ref()
+            .map(|(path, text)| (path.as_str(), text.clone())),
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    for (path, _) in &bricks {
+        assert_eq!(
+            face_keys(&inferred.infer(path).connectors),
+            [round_face(Gender::Female, [0.0, -24.0, 0.0], -1, 6.0, 4.0)],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_rib_that_leans_by_rounding_dust_ends_the_axle_hole_it_stands_in() {
+    let hubs = RIB_LEANS.map(|half_width_at_the_roof| {
+        (
+            format!("parts/{half_width_at_the_roof}.dat"),
+            custom_hub(&format!(
+                "1 16 0 20 0 1 0 0 0 -16 0 0 0 1 axlehole.dat\n{}",
+                rib_down_from_a_roof(4, 6, half_width_at_the_roof)
+            )),
+        )
+    });
+    let library = with_parts(
+        pinned("ldraw"),
+        &hubs
+            .each_ref()
+            .map(|(path, text)| (path.as_str(), text.clone())),
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
+    for (path, _) in &hubs {
+        let holes: Vec<([f64; 3], f64)> = faces_of(&inferred.infer(path).connectors)
+            .iter()
+            .filter(|face| face.sections[0].code == AXLE)
+            .map(|face| (face.origin, face.sections[0].length))
+            .collect();
+        assert_eq!(holes, [([0.0, -20.0, 0.0], 14.0)], "{path}");
+    }
+}
+
+#[test]
+fn a_plate_cut_at_45_degrees_takes_a_stud_all_along_its_cut_edge() {
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow");
+    let plate = pinned_extractor(&library, &shadow).extract("parts/30504.dat");
+    let mut along_the_cut: Vec<FaceKey> = face_keys(&plate.connectors)
+        .into_iter()
+        .filter(|(gender, [x, _, z], ..)| {
+            *gender == Gender::Female && x + z == i64::from(20 * units::SIXTEENTHS_PER_LDU)
+        })
+        .collect();
+    along_the_cut.dedup();
+    let expected: Vec<FaceKey> = [-50.0, -30.0, -10.0, 10.0, 30.0, 50.0, 70.0]
+        .iter()
+        .map(|x| round_face(Gender::Female, [*x, -8.0, 20.0 - x], -1, 6.0, 4.0))
+        .collect();
+    assert_eq!(along_the_cut, expected);
 }
 
 fn custom_cross_stub(notch_depth: f64) -> String {

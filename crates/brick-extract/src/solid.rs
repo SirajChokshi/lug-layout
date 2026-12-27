@@ -275,6 +275,23 @@ struct Facet {
     piece: u16,
 }
 
+impl Facet {
+    fn faces_along(&self, probe: &Probe) -> Option<f64> {
+        self.front
+            .filter(|_| !self.edge_on_to(probe))
+            .map(|front| front[probe.axis] * probe.inward)
+    }
+
+    fn edge_on_to(&self, probe: &Probe) -> bool {
+        let [a, b, c] = self.points.map(|p| probe.local(p));
+        let longest_side = [(a, b), (b, c), (c, a)]
+            .map(|(p, q)| planar_length(q[0] - p[0], q[1] - p[1]))
+            .into_iter()
+            .fold(0.0, f64::max);
+        turn(a, b, [c[0], c[1]]).abs() <= IDENTIFY_LDU * longest_side
+    }
+}
+
 struct SlabPolygon {
     facet: usize,
     reach: PlanBounds,
@@ -1771,7 +1788,7 @@ impl Solid {
             attaining.push(Attainer {
                 inner,
                 rim,
-                along: facet.front.map(|front| front[probe.axis] * probe.inward),
+                along: facet.faces_along(probe),
                 wall_foot,
             });
             Some(inner)
@@ -1864,7 +1881,7 @@ impl Solid {
                 if let Some(d) = inside.iter().map(|p| p[2]).reduce(f64::min) {
                     let d = d.clamp(low, high);
                     shallowest = Some(shallowest.map_or(d, |s| s.min(d)));
-                    attaining.push((d, facet.front.map(|front| front[probe.axis] * probe.inward)));
+                    attaining.push((d, facet.faces_along(probe)));
                 }
             }
             shallowest
@@ -1874,7 +1891,7 @@ impl Solid {
             if d > depth + IDENTIFY_LDU {
                 continue;
             }
-            if let Some(along) = along.filter(|a| *a != 0.0) {
+            if let Some(along) = along {
                 faces_probe = Some(faces_probe.unwrap_or(true) && along < 0.0);
             }
         }
