@@ -269,6 +269,23 @@ it("has each chunk hold the part meshes its tier draws, claiming the new lists b
   expect(listener.take()).toEqual([release(GROWN_FAR)]);
 });
 
+it("holds the detailed meshes of see-through parts at every tier that draws them", () => {
+  const { backend, listener } = tieredBackend();
+  backend.setPalette({
+    ...palette(PARTS),
+    colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(TRANSLUCENT)),
+  });
+  backend.setFarStuds([]);
+  backend.forceTier("mid");
+  backend.setChunk(1, MIXED);
+  expect(listener.take()).toEqual([hold({ detailed: [0, 1, 2, 3], far: [] })]);
+  backend.forceTier("far");
+  expect(listener.take()).toEqual([
+    hold({ detailed: [0, 1], far: [] }),
+    release({ detailed: [0, 1, 2, 3], far: [] }),
+  ]);
+});
+
 it("takes a chunk's tier from the view when it is set and when the eye moves", () => {
   const { backend, listener } = tieredBackend();
   backend.resize(640, 480);
