@@ -10,7 +10,6 @@ import {
   type LibrarySearchView,
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PartColor, SectionColor } from "./color-choice.tsx";
 import { BudgetBadge } from "./library-budget.tsx";
 import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { pickDragProps } from "./palette-drag.ts";

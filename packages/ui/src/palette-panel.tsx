@@ -59,7 +59,6 @@ import {
   defaultColor,
   useLibraryPlacement,
 } from "./library-part-results.tsx";
-import { PartColor, SectionColor } from "./color-choice.tsx";
 import { useSteadySpeech } from "./late-cue.ts";
 import { PartColor, SectionColor } from "./color-choice.tsx";
 import { NumberedCaption } from "./numbered-caption.tsx";
