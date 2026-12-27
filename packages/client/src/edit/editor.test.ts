@@ -48360,7 +48360,7 @@ it("turns a train round, either way, where it stands at the end of a line that e
   };
   const turned = [turnRound(), turnRound()];
   const turnedBack = cornerShift(placed, outline());
-  turned.push(turnRound(), turnRound());
+  turned.push(turnRound(), turnRound(), turnRound());
   const frontFree = outline();
   await chosen(editor, CABOOSE);
   backend.aim(AHEAD_OF_THE_LAST_TRAIN_X, 0);
@@ -48370,9 +48370,9 @@ it("turns a train round, either way, where it stands at the end of a line that e
   editor.chooseItem(null);
   const last = Float64Array.from(yard.standingFootprints().at(-1)?.outline ?? []);
 
-  expect(turned).toEqual([null, null, null, null]);
+  expect(turned).toEqual([null, null, null, null, null]);
   expect(turnedBack).toBeLessThan(ROUNDED_HEADS_LDU);
-  expect(reversals).toEqual([-1, -1, -1, -1]);
+  expect(reversals).toEqual([-1, -1, -1, -1, -1]);
   expect(Math.max(...turnShifts)).toBeLessThan(TURNED_CENTRE_SHIFT_LDU);
   expect({ couples: hover?.couples?.end, refusal: hover?.refusal }).toEqual({
     couples: "front",
