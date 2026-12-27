@@ -3649,20 +3649,28 @@ export class WorldSession implements IWorldSession {
       }
     };
     const failed: string[] = [];
+    const unreadKept: string[] = [];
     const readable = (sha256: string): Promise<StoredImport | undefined> =>
       fileOf(sha256).catch((error: unknown) => {
         const message = unreadModelText(sha256, error);
         unread.set(sha256, `${message} (tried again the next time it opens)`);
-        if (placedImports.has(sha256)) failed.push(message);
+        (placedImports.has(sha256) ? failed : unreadKept).push(message);
         return undefined;
       });
     if (opening === "reloaded") {
-      await this.ensureImports(contents, readable, kept, settle, NO_SOURCES, failed);
+      const unlisted: string[] = [];
+      const settleReread = (sha256: string, refusal: string | null): void => {
+        if (placedImports.has(sha256)) settle(sha256, refusal);
+        else if (refusal !== null) unlisted.push(refusal);
+      };
+      await this.ensureImports(contents, readable, kept, settleReread, NO_SOURCES, failed);
       for (const sha256 of contents.models) if (unread.has(sha256)) kept.add(sha256);
       await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
       if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
       this.keptModels = kept;
       this.reportSkippedModels(manifest.name, opened.refusals, failed);
+      if (unreadKept.length > 0) this.warnWhileOpen(unreadLibraryText(manifest.name, unreadKept));
+      if (unlisted.length > 0) this.warnWhileOpen(unlistedModelsText(manifest.name, unlisted));
       void this.warnOfUnreadConnectors(kept);
       this.keepOpenPicture(id, true);
       await this.restoreUndoHistory(id);
@@ -3829,7 +3837,8 @@ export class WorldSession implements IWorldSession {
           kind === "refused" ? `the imported file ${file.name} can't be placed any more` : null,
         (error: unknown) => {
           if (failed === null) throw error;
-          if (forPlacement) failed.push(errorText(error));
+          if (!forPlacement) return errorText(error);
+          failed.push(errorText(error));
           return `${errorText(error)} (tried again the next time it opens)`;
         },
       );

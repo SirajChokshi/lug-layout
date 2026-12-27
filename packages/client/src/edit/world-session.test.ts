@@ -6679,28 +6679,56 @@ describe("two tabs taking turns editing one world", () => {
     30_000,
   );
 
-  it("follows a save of a world that keeps a user's shed without placing it, and doesn't say the shed is listed as not loaded when its import breaks off in the following tab", async () => {
-    vi.stubGlobal("navigator", { locks: new OriginLocks() });
-    const origin = new IDBFactory();
-    const shed = await customModel("my-shed.ldr", 4);
-    const first = await sessionOnIndexedDb({ origin, edited: new ModelYard() });
-    await first.repository.putImportedFiles([{ ...shed, number: 1 }]);
-    const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
-    const { id } = await first.repository.create(
-      { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
-      [],
-      [],
-    );
-    expect(await first.session.openWorld(id)).toBe(true);
-    const following = new ModelYard();
-    following.reached = () => Promise.reject(new Error("the part library can't be reached"));
-    const second = await sessionOnIndexedDb({ origin, edited: following });
+  it.each<[string, (tab: { edited: ModelYard; repository: IWorldRepository }) => void, string]>([
+    [
+      "import breaks off",
+      ({ edited }) => {
+        edited.reached = () => Promise.reject(new Error("the part library can't be reached"));
+      },
+      `Some models "Show" keeps but doesn't place couldn't be added to Your models: my-shed.ldr: the part library can't be reached.`,
+    ],
+    [
+      "file can't be read",
+      ({ repository }) => {
+        vi.spyOn(repository, "importedFile").mockRejectedValue(new Error("the disk failed"));
+      },
+      `"Show" keeps 1 model it doesn't place that Your models opened without: the file of imported model`,
+    ],
+  ])(
+    "still says which model it couldn't list after following a save of a world that keeps a user's shed without placing it, when the shed's %s in the following tab",
+    async (_cause, fail, warning) => {
+      vi.stubGlobal("navigator", { locks: new OriginLocks() });
+      const origin = new IDBFactory();
+      const shed = await customModel("my-shed.ldr", 4);
+      const first = await sessionOnIndexedDb({ origin, edited: new ModelYard() });
+      await first.repository.putImportedFiles([{ ...shed, number: 1 }]);
+      const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+      const { id } = await first.repository.create(
+        { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
+        [],
+        [],
+      );
+      expect(await first.session.openWorld(id)).toBe(true);
+      const edited = new ModelYard();
+      const storage = (repository: IWorldRepository) => {
+        fail({ edited, repository });
+        return repository;
+      };
+      const second = await sessionOnIndexedDb({ origin, edited, storage });
+      const warnings = () => second.session.view().storageWarnings;
+      await vi.waitFor(() => expect(warnings()).toHaveLength(1));
+      const opened = warnings();
 
-    first.session.placementsEdited(first.edited.place(100));
-    await vi.waitFor(() => expect(second.session.view().world?.placements).toBe(1));
+      first.session.placementsEdited(first.edited.place(100));
+      await vi.waitFor(() => expect(second.session.view().world?.placements).toBe(1));
 
-    expect(second.session.view().storageWarnings).toEqual([]);
-  }, 30_000);
+      expect({ opened, followed: warnings() }).toEqual({
+        opened: [expect.stringContaining(warning)],
+        followed: opened,
+      });
+    },
+    30_000,
+  );
 
   it("gives editing to the following tab when the tab that had it lets the world go", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
