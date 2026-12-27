@@ -575,6 +575,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
       });
       return touches ? this.modelId(item.connectors()) : -1;
     });
+    if (models.every((model) => model < 0)) return items.map((_, index) => index);
     const words = this.link.request();
     words.push(items.length);
     for (let i = 0; i < items.length; i++) {

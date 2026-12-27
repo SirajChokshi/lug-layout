@@ -21562,6 +21562,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.apply(this.planDelta);
     }
     this.pushUnsupported();
+    if (this.deletionChecksAwaitFacts && !this.facts.owes) {
+      this.deletionChecksAwaitFacts = false;
+      this.scheduleDeletionChecks();
+    }
   };
 
   private planEdited(change: PlanChange): void {
@@ -26665,14 +26669,22 @@ export class Editor implements IEditor, IEditedWorld {
     const models = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
     const indices = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
     if (models.length === 0 && indices.length === 0) return;
-    this.askTogether(2, (question) => {
+    if (this.facts.owes || this.deferredWork.has("facts")) this.factsQueued = true;
+    this.flushQueuedFacts();
+    const settled = !this.facts.owes && !this.deferredWork.has("facts");
+    this.deletionChecksAwaitFacts = !settled;
+    this.askTogether(3, (question) => {
       if (question === 0) {
         if (support) this.supportBlock(models, this.pieceMembers(indices), "delete");
-      } else {
+      } else if (question === 1) {
+        this.joinedComponents(models);
+      } else if (settled) {
         this.carriedAlong.with(models, indices, () => false);
       }
     });
   }
+
+  private deletionChecksAwaitFacts = false;
 
   private leavesStanding({ exempt, pieces }: GroupEdit): EditExtra | null {
     this.settleFacts();
