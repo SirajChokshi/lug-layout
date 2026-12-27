@@ -76,6 +76,12 @@ pub struct Clearance {
     scratch: RefCell<Scratch>,
 }
 
+#[derive(Default)]
+pub struct ClearanceTail {
+    points: Vec<f64>,
+    lengths: Vec<usize>,
+}
+
 impl Clearance {
     pub fn with_room() -> Self {
         const ROOM: usize = 1 << 8;
@@ -143,6 +149,31 @@ impl Clearance {
             }
         }
         Ok(id)
+    }
+
+    pub fn detach_tail(&mut self, count: usize, tail: &mut ClearanceTail) {
+        tail.points.clear();
+        tail.lengths.clear();
+        for id in count..self.boxes.len() {
+            let outline = self.outline(id).points;
+            tail.points.extend_from_slice(outline);
+            tail.lengths.push(outline.len());
+        }
+        self.truncate(count);
+    }
+
+    pub fn attach_tail(
+        &mut self,
+        count: usize,
+        tail: &ClearanceTail,
+    ) -> Result<(), ClearanceError> {
+        self.truncate(count);
+        let mut start = 0;
+        for &length in &tail.lengths {
+            self.add(&tail.points[start..start + length])?;
+            start += length;
+        }
+        Ok(())
     }
 
     pub fn truncate(&mut self, count: usize) {

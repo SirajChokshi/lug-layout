@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, planTableCentre } from "./editor-page.ts";
 import { readZip } from "@brr/storage/zip";
 
 const MODULE_FILE = "my-track-module.ldr";
@@ -22,29 +22,6 @@ const USER_MODULE = [
 ].join("\n");
 const SECOND_HALL_LDU = 30_000;
 
-interface TableSurface {
-  readonly minX: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxZ: number;
-}
-
-function onLattice(ldu: number): number {
-  return Math.round(ldu / STUD) * STUD;
-}
-
-async function tableCentre(page: Page, plan: number): Promise<LatticePoint> {
-  const state: {
-    readonly checks: ReadonlyArray<{ readonly tables: ReadonlyArray<{ surface: TableSurface }> }>;
-  } = JSON.parse((await page.locator("#plan-state").textContent()) ?? "");
-  const surface = state.checks[plan]?.tables[0]?.surface;
-  if (!surface) throw new Error(`plan ${plan} has no table`);
-  return {
-    x: onLattice((surface.minX + surface.maxX) / 2),
-    z: onLattice((surface.minZ + surface.maxZ) / 2),
-  };
-}
-
 async function planWithModule(
   editor: EditorPage,
   page: Page,
@@ -54,7 +31,7 @@ async function planWithModule(
 ): Promise<void> {
   await panel.locator('[data-action="new-plan"]').click();
   await panel.locator('[data-action="add-table"]').click();
-  const centre = await tableCentre(page, plan);
+  const centre = await planTableCentre(page, plan);
   await editor.goTo(centre);
   await editor.placeAt(item, centre);
   await editor.escape();

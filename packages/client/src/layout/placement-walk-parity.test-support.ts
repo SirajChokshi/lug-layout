@@ -1,13 +1,14 @@
-import type { LatticePose } from "@brr/domain";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
-  SETTLED_AT_ONCE,
   placementChoice,
-  type PlacementBody,
+  type LatticePose,
+  type WorldBody,
   type PlacementChoice,
   type PlacementWindow,
+  type KernelSearchWorld,
   type SearchStep,
-} from "../connect/placement-search.ts";
+  SETTLED_AT_ONCE,
+} from "@brr/domain";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   PARITY_SCENES,
   TABLE_Y_PLATES,
@@ -18,7 +19,9 @@ import {
   placedScene,
   type PlacedScene,
 } from "./placement-check-parity.test-support.ts";
-import { flushBeside, type Neighbour } from "./flush-oracle.test-support.ts";
+import { flushBeside, oracleBody, type Neighbour } from "./flush-oracle.test-support.ts";
+
+export type Stepper = (search: KernelSearchWorld, ticket: number, budget: number) => SearchStep;
 
 const WHOLE = -1;
 
@@ -157,7 +160,7 @@ function aimsOf(
 function walkAim(
   placed: PlacedScene,
   aim: Aim,
-  editedBody: PlacementBody,
+  editedBody: WorldBody,
   out: PlacementChoice,
   neighbours: ReadonlyArray<Neighbour>,
 ): [unknown, boolean] {
@@ -179,10 +182,10 @@ function walkAim(
     }
   }
   const around = search.has(EDITED_ID)
-    ? [...neighbours, { body: editedBody, pose: EDITED_AT }]
+    ? [...neighbours, { body: oracleBody(editedBody), pose: EDITED_AT }]
     : neighbours;
   const flush = flushBeside(
-    body,
+    oracleBody(body),
     { x: out.x, z: out.z, yPlates: out.yPlates, rot: out.rot },
     around,
   );

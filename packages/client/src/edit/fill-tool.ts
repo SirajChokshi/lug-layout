@@ -276,6 +276,15 @@ export class FillTool {
     this.reframe(footprint, rot, gridLdu);
   }
 
+  reanchor(anchor: FillAnchor): void {
+    this.rawX = anchor.x;
+    this.rawZ = anchor.z;
+    this.anchorX = anchor.x;
+    this.anchorZ = anchor.z;
+    this.anchorCopyYPlates = anchor.copyYPlates;
+    this.relayout();
+  }
+
   reframe(footprint: FillFootprint, rot: number, gridLdu: number): boolean {
     this.frame = tileFrame(footprint, rot, gridLdu);
     this.clear();

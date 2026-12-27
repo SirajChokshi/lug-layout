@@ -100,7 +100,12 @@ export function SectionColor({
             className="palette-colors"
             role="radiogroup"
             aria-label={`${noun} colour`}
-            onKeyDown={stepRadio}
+            onKeyDown={(event) =>
+              stepRadio(event, (next) => {
+                const code = next.dataset["color"];
+                onChoose(code === undefined ? null : Number(code));
+              })
+            }
           >
             <button
               type="button"

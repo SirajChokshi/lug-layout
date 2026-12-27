@@ -589,6 +589,39 @@ impl BodyWorld {
         self.volumes.volumes(placed.body.volumes)
     }
 
+    pub fn posed_cells(&self, owner: i32) -> Option<PosedCells> {
+        let placed = self.placed.get(&owner)?;
+        let local = self.volumes.volumes(placed.body.volumes)?;
+        let mut posed = PosedCells::default();
+        posed.place(local, placed.pose);
+        Some(posed)
+    }
+
+    pub fn resting_under(&self, owner: i32) -> Vec<i32> {
+        let mut passed = vec![owner];
+        let Some(posed) = self.posed_cells(owner) else {
+            return Vec::new();
+        };
+        let mut contact = OverlapHit::default();
+        for c in 0..posed.count() {
+            if posed.top_ldu[c] <= posed.bottom_ldu[c] {
+                continue;
+            }
+            while self.volumes.index.first_contact_below(
+                posed.cell_x[c],
+                posed.cell_z[c],
+                &posed,
+                c,
+                &passed,
+                &mut contact,
+            ) {
+                passed.push(contact.owner);
+            }
+        }
+        passed.remove(0);
+        passed
+    }
+
     pub fn remove(&mut self, owner: i32) -> Result<(), BodyError> {
         self.volumes.remove(owner)?;
         if let Some(placed) = self.placed.remove(&owner) {

@@ -470,6 +470,10 @@ impl RestFaces {
         }
     }
 
+    pub fn placed(&self, placement: PlacementId) -> Option<(PartKey, LatticePose)> {
+        self.placed.get(&placement).copied()
+    }
+
     pub fn rests(
         &mut self,
         part: PartKey,

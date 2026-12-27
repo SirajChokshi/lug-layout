@@ -1,6 +1,8 @@
 use brick_math::units::STUD_LDU;
 
+mod footing;
 mod tops;
+pub use footing::footing;
 pub use tops::TilingTops;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

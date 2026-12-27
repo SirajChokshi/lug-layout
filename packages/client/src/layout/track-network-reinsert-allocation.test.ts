@@ -12,7 +12,7 @@ import { allocationWindows } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { beforeAll, expect, it } from "vitest";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelOf } from "./layout-module.test-support.ts";
 import {
   loadTrackNetworkScene,
   modelWithSomeDoubledEnds,

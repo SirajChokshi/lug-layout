@@ -1,10 +1,11 @@
 use brick_layout::solver::{
-    stud_partner_source, stud_partner_status, ConnectionSolver, FamilyKind, MateRun, Mates, Placed,
-    ProposalProgress, Removal, SnapWindow, SolverConnector, SolverError, Votes, Withdrawing,
+    stud_partner_source, stud_partner_status, ConnectionSolver, Facing, FamilyKind, MateRun, Mates,
+    Placed, ProposalProgress, Removal, SnapWindow, SolverConnector, SolverError, Votes,
+    Withdrawing,
 };
 use brick_layout::sparse::{PartnerFilter, WalkProgress};
 use brick_layout::stud_lattice::MateClasses;
-use brick_layout::{Gender, LatticePose, PartKey};
+use brick_layout::{Gender, LatticePose, PartKey, PlacementId};
 
 use crate::lattice::{BAD_POSE, BAD_STAGING};
 use crate::mate::{gender, partner, unknown_shape};
@@ -27,7 +28,9 @@ const PLACED_WORDS: usize = 7;
 const RANKED_WORDS: usize = 5;
 const PROGRESS_WORDS: usize = 6;
 const STUD_ROW_WORDS: u32 = 5;
-const SPARSE_ROW_WORDS: u32 = 14;
+const SPARSE_ROW_WORDS: u32 = 20;
+const POS_Y_AXIS: u8 = 2;
+const SIXTEENTHS: f64 = 16.0;
 const STATUS_SHIFT: u32 = 8;
 const NO_BUDGET: i32 = -57;
 const NO_STAGED_CANDIDATES: i32 = -58;
@@ -122,7 +125,168 @@ fn provenance(source: u8, status: u8) -> u32 {
     u32::from(source) | u32::from(status) << STATUS_SHIFT
 }
 
-fn write_run(out: &mut Vec<u32>, classes: &MateClasses, family: u32, run: MateRun<'_>) {
+fn shape_length(shapes: &[brick_connect::SnapShape], shape: u32) -> f64 {
+    shapes
+        .get(shape as usize)
+        .map_or(0.0, brick_connect::SnapShape::length)
+        * SIXTEENTHS
+}
+
+fn engagement_span(
+    classes: &MateClasses,
+    shapes: &[brick_connect::SnapShape],
+    row: &brick_layout::sparse::MateRow,
+) -> [u32; 6] {
+    let [own_shape, own_gender] = partner(classes, row.own_class);
+    let own_male = own_gender == brick_layout::Gender::Male.code();
+    let (male, female) = if own_male {
+        (own_shape, u32::from(row.partner_shape))
+    } else {
+        (u32::from(row.partner_shape), own_shape)
+    };
+    let offset = f64::from(row.offset);
+    let from = offset.max(0.0);
+    let to = shape_length(shapes, male).min(offset + shape_length(shapes, female));
+    let widest = shapes
+        .get(male as usize)
+        .map_or(0.0, brick_connect::SnapShape::widest_male)
+        .max(
+            shapes
+                .get(female as usize)
+                .map_or(0.0, brick_connect::SnapShape::widest_female),
+        )
+        * SIXTEENTHS;
+    let male_axis = if own_male { row.axis } else { row.axis ^ 1 };
+    let along = usize::from(male_axis >> 1);
+    let sign = if male_axis & 1 == 0 { 1.0 } else { -1.0 };
+    let root_at = if own_male { row.at } else { row.partner_at };
+    let root = f64::from(root_at[along.min(2)]);
+    let start = root + sign * from;
+    let end = root + sign * to;
+    let across = if along == 0 { root_at[1] } else { root_at[0] };
+    let other = if along == 2 { root_at[1] } else { root_at[2] };
+    [
+        along as u32,
+        across as u32,
+        other as u32,
+        start.min(end) as i32 as u32,
+        start.max(end) as i32 as u32,
+        widest as i32 as u32,
+    ]
+}
+
+fn local_region(region: [i32; 6], pose: LatticePose) -> [i32; 6] {
+    let rot = pose.turn as u8 & 3;
+    let cos = match rot {
+        0 => 1,
+        2 => -1,
+        _ => 0,
+    };
+    let sin = match rot {
+        1 => 1,
+        3 => -1,
+        _ => 0,
+    };
+    let x0 = region[0] - pose.x * 16;
+    let z0 = region[2] - pose.z * 16;
+    let x1 = region[3] - pose.x * 16;
+    let z1 = region[5] - pose.z * 16;
+    let low_x = (cos * x0 - sin * z0).min(cos * x1 - sin * z1);
+    let high_x = (cos * x0 - sin * z0).max(cos * x1 - sin * z1);
+    let low_z = (sin * x0 + cos * z0).min(sin * x1 + cos * z1);
+    let high_z = (sin * x0 + cos * z0).max(sin * x1 + cos * z1);
+    [
+        low_x,
+        region[1] - pose.y_plates * 8 * 16,
+        low_z,
+        high_x,
+        region[4] - pose.y_plates * 8 * 16,
+        high_z,
+    ]
+}
+
+fn reaches(
+    fact: &brick_layout::solver::ConnectorFact,
+    region: [i32; 6],
+    shapes: &[brick_connect::SnapShape],
+) -> bool {
+    let mut low = fact.origin;
+    let mut high = fact.origin;
+    let axis = match fact.facing {
+        Facing::LowestDown => 3,
+        Facing::Toward(axis) => axis as u8,
+        Facing::Free => u8::MAX,
+    };
+    let d = usize::from(axis >> 1);
+    if d <= 2 {
+        let sign = if axis & 1 == 0 { 1 } else { -1 };
+        let reach = shape_length(shapes, u32::from(fact.shape)) as i32
+            * if fact.gender == brick_layout::Gender::Male {
+                sign
+            } else {
+                -sign
+            };
+        if reach < 0 {
+            low[d] += reach;
+        } else {
+            high[d] += reach;
+        }
+    }
+    !(high[0] < region[0]
+        || low[0] > region[3]
+        || high[1] < region[1]
+        || low[1] > region[4]
+        || high[2] < region[2]
+        || low[2] > region[5])
+}
+
+fn partners_of(run: MateRun<'_>, out: &mut Vec<i32>) {
+    match run {
+        MateRun::Studs(studs) => {
+            for stud in studs {
+                out.push(stud.partner.0 as i32);
+            }
+        }
+        MateRun::Sparse(rows) => {
+            for row in rows {
+                out.push(row.partner_owner);
+            }
+        }
+    }
+}
+
+fn before_pose(a: LatticePose, b: LatticePose) -> bool {
+    (a.y_plates, a.x, a.z, a.turn as u8) < (b.y_plates, b.x, b.z, b.turn as u8)
+}
+
+fn write_holding(out: &mut Vec<u32>, solver_axes: &[Option<u8>], run: MateRun<'_>) {
+    match run {
+        MateRun::Studs(studs) => {
+            for stud in studs {
+                if solver_axes.get(stud.connector as usize).copied().flatten() == Some(POS_Y_AXIS) {
+                    continue;
+                }
+                out.push(stud.partner.0);
+            }
+        }
+        MateRun::Sparse(rows) => {
+            for row in rows {
+                if row.axis == POS_Y_AXIS {
+                    continue;
+                }
+                out.push(row.partner_owner as u32);
+            }
+        }
+    }
+}
+
+fn write_run(
+    out: &mut Vec<u32>,
+    classes: &MateClasses,
+    shapes: &[brick_connect::SnapShape],
+    family: u32,
+    run: MateRun<'_>,
+) {
     match run {
         MateRun::Studs(studs) if !studs.is_empty() => {
             out.extend_from_slice(&[family, studs.len() as u32, STUD_ROW_WORDS]);
@@ -159,6 +323,7 @@ fn write_run(out: &mut Vec<u32>, classes: &MateClasses, family: u32, run: MateRu
                     py as u32,
                     pz as u32,
                 ]);
+                out.extend_from_slice(&engagement_span(classes, shapes, row));
             }
         }
         MateRun::Studs(_) | MateRun::Sparse(_) => {}
@@ -463,6 +628,216 @@ impl State {
         }
     }
 
+    pub fn solver_reaching(&mut self, handle: u32, aim: Aim) -> i32 {
+        let Some(pose) = aim.pose else {
+            return BAD_POSE;
+        };
+        let Some(solver) = self.solvers.get(handle) else {
+            return UNKNOWN;
+        };
+        let Some(facts) = solver.facts(aim.part) else {
+            return UNKNOWN;
+        };
+        let word = |k: usize| self.words.get(k).copied().unwrap_or(0) as i32;
+        let region = local_region([word(0), word(1), word(2), word(3), word(4), word(5)], pose);
+        let out = &mut self.out;
+        out.clear();
+        for (index, fact) in facts.iter().enumerate() {
+            if reaches(fact, region, self.shapes.all()) {
+                out.push(index as u32);
+            }
+        }
+        out.len() as i32
+    }
+
+    fn track_partners(&self, owner: i32, partners: &mut Vec<i32>) {
+        #[cfg(feature = "track")]
+        {
+            let mut found = Vec::new();
+            self.network.index.owner_partners(owner as u32, &mut found);
+            partners.extend(found.into_iter().map(|partner| partner as i32));
+        }
+        #[cfg(not(feature = "track"))]
+        let _ = (owner, partners);
+    }
+
+    pub fn solver_stranded(&mut self, solver: u32, volumes: u32, rests: u32, count: usize) -> i32 {
+        let Some(staged) = self.words.get(..count * 2) else {
+            return BAD_STAGING;
+        };
+        let mut removed = Vec::with_capacity(count);
+        let mut on_table = Vec::new();
+        for pair in staged.as_chunks::<2>().0 {
+            removed.push(pair[0] as i32);
+        }
+        let table_count = self.words.get(count * 2).copied().unwrap_or(0) as usize;
+        for k in 0..table_count {
+            on_table.push(self.words.get(count * 2 + 1 + k).copied().unwrap_or(0) as i32);
+        }
+        let Some(placed_owners) = self.solvers.get(solver).map(|s| s.owners()) else {
+            return UNKNOWN;
+        };
+        let mut candidates = Vec::new();
+        for &removed_owner in &removed {
+            let Some((part, pose)) = self
+                .solvers
+                .get(solver)
+                .and_then(|s| s.owner_pose(removed_owner))
+            else {
+                continue;
+            };
+            let mut partners = Vec::new();
+            if let Some(solver) = self.solvers.get(solver) {
+                let _ = solver.mates(part, pose, Mates::All, |_, run, _| {
+                    partners_of(run, &mut partners);
+                });
+            }
+            self.track_partners(removed_owner, &mut partners);
+            for partner in partners {
+                if !removed.contains(&partner) && !candidates.contains(&partner) {
+                    candidates.push(partner);
+                }
+            }
+            for &other in &placed_owners {
+                if removed.contains(&other) || candidates.contains(&other) {
+                    continue;
+                }
+                let meets = self
+                    .volume_world(volumes)
+                    .is_some_and(|world| world.footprints_meet(other, removed_owner));
+                if !meets {
+                    continue;
+                }
+                let mut owners = Vec::new();
+                let rests_on = self.rests_of(rests, other, &mut owners);
+                if rests_on == Some(brick_layout::Rest::Rests)
+                    && owners.iter().any(|owner| owner.0 as i32 == removed_owner)
+                {
+                    candidates.push(other);
+                }
+            }
+        }
+        let mut rests_on_removed = 0;
+        let mut kept = Vec::new();
+        self.out.clear();
+        self.out.push(0);
+        for &other in &candidates {
+            let Some((part, pose)) = self.solvers.get(solver).and_then(|s| s.owner_pose(other))
+            else {
+                continue;
+            };
+            self.out.push(other as u32);
+            self.out[0] += 1;
+            let mut partners = Vec::new();
+            if let Some(solver) = self.solvers.get(solver) {
+                let _ = solver.mates(part, pose, Mates::All, |_, run, _| {
+                    partners_of(run, &mut partners);
+                });
+            }
+            self.track_partners(other, &mut partners);
+            let outside = partners.iter().any(|partner| !removed.contains(partner));
+            if !partners.is_empty() && outside {
+                continue;
+            }
+            let mut owners = Vec::new();
+            let verdict = self.rests_of(rests, other, &mut owners);
+            let resting = verdict == Some(brick_layout::Rest::Rests);
+            if resting
+                && !owners
+                    .iter()
+                    .any(|owner| removed.contains(&(owner.0 as i32)))
+            {
+                continue;
+            }
+            if partners.is_empty() && !resting {
+                continue;
+            }
+            if resting {
+                rests_on_removed += 1;
+            }
+            kept.push(other);
+        }
+        let mut withdrawn_rests = Vec::new();
+        if rests_on_removed > 0 {
+            for &removed_owner in &removed {
+                let id = PlacementId(removed_owner as u32);
+                if let Some(entry) = self
+                    .rests
+                    .index_mut(rests)
+                    .and_then(|index| index.placed(id))
+                {
+                    withdrawn_rests.push((id, entry));
+                }
+                self.rest_remove(rests, removed_owner as u32);
+            }
+        }
+        let mut stranded: Option<i32> = None;
+        for &other in &kept {
+            let Some((_, placed)) = self.solvers.get(solver).and_then(|s| s.owner_pose(other))
+            else {
+                continue;
+            };
+            if let Some(current) = stranded {
+                if let Some((_, held)) =
+                    self.solvers.get(solver).and_then(|s| s.owner_pose(current))
+                {
+                    if !before_pose(placed, held) {
+                        continue;
+                    }
+                }
+            }
+            if on_table.contains(&other) {
+                continue;
+            }
+            if rests_on_removed > 0 {
+                let mut owners = Vec::new();
+                if self.rests_of(rests, other, &mut owners) == Some(brick_layout::Rest::Rests) {
+                    continue;
+                }
+            }
+            stranded = Some(other);
+        }
+        if let Some(index) = self.rests.index_mut(rests) {
+            for (id, (part, pose)) in withdrawn_rests {
+                let _ = index.insert(id, part, pose);
+            }
+        }
+        stranded.map_or(0, |owner| owner.saturating_add(1))
+    }
+
+    fn rests_of(
+        &mut self,
+        rests: u32,
+        owner: i32,
+        owners: &mut Vec<PlacementId>,
+    ) -> Option<brick_layout::Rest> {
+        let index = self.rests.index_mut(rests)?;
+        let id = PlacementId(owner as u32);
+        let (part, pose) = index.placed(id)?;
+        index.rests(part, pose, Some(id), owners).ok()
+    }
+
+    pub fn solver_holding_mates(&mut self, handle: u32, aim: Aim) -> i32 {
+        let Some(pose) = aim.pose else {
+            return BAD_POSE;
+        };
+        let Some(solver) = self.solvers.get(handle) else {
+            return UNKNOWN;
+        };
+        let axes: Vec<Option<u8>> = (0..)
+            .map(|connector| solver.connector_axis(aim.part, connector))
+            .take_while(Option::is_some)
+            .collect();
+        let out = &mut self.out;
+        out.clear();
+        match solver.mates(aim.part, pose, Mates::All, |_, run, _| {
+            write_holding(out, &axes, run);
+        }) {
+            Ok(()) => out.len() as i32,
+            Err(error) => report(out, error),
+        }
+    }
+
     pub fn solver_mates(&mut self, handle: u32, aim: Aim, family: i32, naming: bool) -> i32 {
         let Some(pose) = aim.pose else {
             return BAD_POSE;
@@ -476,9 +851,10 @@ impl State {
             return UNKNOWN;
         };
         let out = &mut self.out;
+        let shapes = self.shapes.all();
         out.clear();
         match solver.mates(aim.part, pose, which, |family, run, classes| {
-            write_run(out, classes, family, run)
+            write_run(out, classes, shapes, family, run)
         }) {
             Ok(()) => out.len() as i32,
             Err(error) => report(out, error),

@@ -1,13 +1,52 @@
-import type { RunFrameInput, RunScene } from "@brr/domain";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import type { LayoutRequest, RunFrameInput, RunScene } from "@brr/domain";
+import type { RpcPort } from "@brr/rpc";
+import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
-import { inProcessPlanWorker, runJudge, type PlanWorkerPort } from "./run-frame-judge.ts";
+import { mainThreadModules } from "../client.module.ts";
+import { layoutEngine, loopbackLayout } from "../layout/layout-module.test-support.ts";
+import { LAYOUT_LINK } from "../tokens.ts";
+import { runJudge } from "./run-frame-judge.ts";
 
-function stoppedPlanWorker(): PlanWorkerPort {
-  const { port1, port2 } = new MessageChannel();
-  port1.addEventListener("message", () => port2.dispatchEvent(new Event("error")));
-  port1.start();
-  return port2;
+async function judgeWith(
+  failures: number,
+): Promise<{ starts: () => number; requests: () => number }> {
+  let requests = 0;
+  const loopback = loopbackLayout();
+  let starts = 0;
+  const startLayoutWorker = (): RpcPort => {
+    const port = loopback.start();
+    const failing = ++starts <= failures;
+    let failure: ((reason: string) => void) | null = null;
+    return {
+      postMessage: (message, transfer) => {
+        const body = (message as { readonly body?: LayoutRequest }).body;
+        if (body?.kind === "engine" && body.call.op === "runFrameJudge") {
+          requests++;
+          if (failing) {
+            queueMicrotask(() => failure?.("the layout worker stopped"));
+            return;
+          }
+        }
+        port.postMessage(message, transfer);
+      },
+      addEventListener: (type, listener) => port.addEventListener(type, listener),
+      onFailure: (listener) => {
+        failure = listener;
+      },
+    };
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker,
+      layoutDrive: loopback.drive,
+    }),
+  );
+  runJudge.prepare(container.get(LAYOUT_LINK));
+  return { starts: () => starts, requests: () => requests };
 }
 
 function question(): () => unknown {
@@ -26,23 +65,28 @@ function question(): () => unknown {
   return () => lookup.verdict(scene, []);
 }
 
-it("stops waiting for a question two plan workers in a row stopped on, and answers the next one once a worker runs", async () => {
-  const layout = engineModuleBytes("layout").then((bytes) => new WebAssembly.Module(bytes));
-  let starts = 0;
-  runJudge.prepare(() => ({
-    port: ++starts <= 3 ? stoppedPlanWorker() : inProcessPlanWorker(),
-    layout,
-  }));
+it("answers a question again with a new layout worker when the first one stops", async () => {
+  const workers = await judgeWith(1);
+  const asked = question();
+  asked();
+  expect(runJudge.busy()).toBe(true);
+  await vi.waitFor(() => expect(runJudge.busy()).toBe(false));
+  expect(asked()).not.toBeNull();
+  expect(workers.starts()).toBe(2);
+});
 
+it("stops waiting for a question two layout workers in a row stopped on, and answers the next one", async () => {
+  const workers = await judgeWith(2);
   const lost = question();
   lost();
   expect(runJudge.busy()).toBe(true);
   await vi.waitFor(() => expect(runJudge.busy()).toBe(false));
+  expect(workers.requests()).toBe(2);
   expect(lost()).toBeNull();
-  expect(starts).toBe(2);
 
   const next = question();
+  next();
   await vi.waitFor(() => expect(next()).not.toBeNull());
   expect(runJudge.busy()).toBe(false);
-  expect(starts).toBe(4);
+  expect(workers.starts()).toBe(3);
 });
