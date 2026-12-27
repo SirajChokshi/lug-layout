@@ -78,7 +78,7 @@ import {
 import { OwnerField } from "./builders.tsx";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
-import { usePlanVersion } from "./use-plan-version.ts";
+import { usePlanVersion, useTableFitVersion } from "./use-plan-version.ts";
 import { usePrintRequest } from "./print-request.ts";
 import { useFocusFirstField } from "./use-focus-first-field.ts";
 import { useSettledText } from "./use-settled-text.ts";
@@ -529,11 +529,16 @@ function FillTablesButton({
   );
 }
 
+const FIT_TABLE_HINT = "Sizes this table round the models on it, on the 8-stud grid";
+const FIT_TABLE_OFF =
+  "Off: this table already fits the models standing mostly on it, none stands on it, or fitting it would run into a table, obstacle, aisle or wall beside it";
+
 const TableRow = memo(function TableRow({
   planId,
   table,
   type,
   studs,
+  fittable,
   plans,
   roster,
 }: {
@@ -541,6 +546,7 @@ const TableRow = memo(function TableRow({
   readonly table: PlanTable;
   readonly type: TableType | undefined;
   readonly studs: string;
+  readonly fittable: boolean;
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
@@ -585,6 +591,17 @@ const TableRow = memo(function TableRow({
       <p className="plan-meta" data-table-studs={table.id}>
         {studs}
       </p>
+      {table.typeId === undefined && (
+        <button
+          type="button"
+          data-action="fit-table"
+          title={fittable ? FIT_TABLE_HINT : FIT_TABLE_OFF}
+          disabled={!fittable}
+          onClick={() => plans.fitTable(planId, table.id)}
+        >
+          Fit to models
+        </button>
+      )}
     </div>
   );
 });
@@ -619,6 +636,7 @@ function TablesEditor({
   readonly roster: IContributorRoster;
 }) {
   const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
+  useTableFitVersion(plans);
   const tables = plan.footprint.tables.length;
   const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
   const addTable = () => {
@@ -658,6 +676,7 @@ function TablesEditor({
             table={table}
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
+            fittable={plans.fittedTable(plan.id, table.id) !== null}
             plans={plans}
             roster={roster}
           />
