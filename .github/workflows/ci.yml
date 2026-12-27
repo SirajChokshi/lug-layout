@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "ci-trial/**"]
+    branches: [main, "ci-trial/**", "land-group/combined-road-2344-117b-full"]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -18,7 +18,7 @@ concurrency:
 
 env:
   SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
-  BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-') }}
+  BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-') && github.ref != 'refs/heads/land-group/combined-road-2344-117b-full' }}
 
 jobs:
   bundle:
