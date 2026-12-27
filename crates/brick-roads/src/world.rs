@@ -553,6 +553,65 @@ mod tests {
             .unwrap();
     }
 
+    fn stand_beside(world: &mut RoadWorld, id: i32, min: [i32; 2]) {
+        let wall = TopBox {
+            min_x: 0.0,
+            min_z: 0.0,
+            max_x: 20.0,
+            max_z: 40.0,
+            rest_top: 24.0,
+        };
+        world.body(id as u64, vec![wall], false).unwrap();
+        let [x, z] = min;
+        let pose = PlacedPose {
+            x,
+            z,
+            y_plates: 0,
+            rot: 0,
+            min_x: f64::from(x),
+            max_x: f64::from(x + 20),
+            min_z: f64::from(z),
+            max_z: f64::from(z + 40),
+        };
+        world.place(id, id as u64, &pose).unwrap();
+        world.network_touch(
+            x.div_euclid(20),
+            z.div_euclid(20),
+            (x + 19).div_euclid(20),
+            (z + 39).div_euclid(20),
+        );
+    }
+
+    #[test]
+    fn sees_the_walls_beside_a_road_laid_half_a_stud_off_the_grid_and_no_wall_past_its_corner() {
+        let tile = SurfaceCells {
+            top: vec![128; 4],
+            stud: vec![NO_STUD; 4],
+            road: vec![1; 4],
+            occupied: vec![1; 4],
+        };
+        let tile = Rc::new(RoadSurface::new(1, 0, 0, 2, 2, tile).unwrap());
+        let half_off = Pose {
+            x: 10,
+            z: 0,
+            y_ldu: 0,
+            rot: 0,
+        };
+        let mut world = RoadWorld::new();
+        stand_beside(&mut world, 1, [-10, 0]);
+        stand_beside(&mut world, 2, [50, 40]);
+        let meeting = world.describe(LIVE_VIEW, &tile, &half_off, true).unwrap();
+        assert_eq!(
+            (meeting.rows, meeting.partner[0], meeting.ends[0]),
+            (1, 1, 2)
+        );
+
+        world.network_add(3, &tile, &half_off).unwrap();
+        assert_eq!(world.network_report().flush_cells, 2);
+        stand_beside(&mut world, 4, [60, 0]);
+        assert_eq!(world.network_report().flush_cells, 4);
+    }
+
     #[test]
     fn grows_the_snap_memo_in_the_search_that_needs_it_and_not_when_roads_are_laid_or_a_view_opens()
     {
