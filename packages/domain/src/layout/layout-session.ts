@@ -23,7 +23,6 @@ import {
   type ClosureAhead,
   type ClosureAheadAnswer,
   COVER_LOAD_SEAMS,
-  COVER_SEAM_MOVES,
   COVER_SEAMS,
   UNKNOWN_COVER_SET,
   CLEAR_QUERY_WORDS,
@@ -3260,7 +3259,7 @@ export class LayoutSession {
     const at = kernel.coverStage(edges.length);
     const floats = kernel.coverFloats();
     for (let i = 0; i < edges.length; i++) floats[at + i] = edges[i] ?? Number.NaN;
-    const load = op === COVER_SEAMS || op === COVER_SEAM_MOVES ? COVER_LOAD_SEAMS : COVER_LOAD;
+    const load = op === COVER_SEAMS ? COVER_LOAD_SEAMS : COVER_LOAD;
     kernel.cover(load, id, edges.length / 4, 0, true);
     this.loadedCovers.add(id);
   }

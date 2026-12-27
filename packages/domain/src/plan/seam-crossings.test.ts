@@ -6,24 +6,9 @@ import { KernelShapesTable } from "../layout/kernel-search-world.ts";
 import type { LayoutReply } from "../layout/layout-protocol.ts";
 import { NO_TRACK_QUESTIONS } from "../layout/track-questions.ts";
 import { LayoutSession } from "../layout/layout-session.ts";
-import {
-  ALONG_X,
-  ALONG_Z,
-  EDGE_AXIS,
-  EDGE_LINE,
-  SEAM_FLOATS,
-  tableSeams,
-  type NamedSurface,
-  type TableSeams,
-} from "./plan-table-edges.ts";
+import { SEAM_FLOATS, tableSeams, type NamedSurface, type TableSeams } from "./plan-table-edges.ts";
 import { RECT_FLOATS } from "./plan-shape.ts";
-import {
-  askedSeams,
-  crossedSeams,
-  crossesAnySeam,
-  movesClearOfSeams,
-  type AskedSeams,
-} from "./seam-crossings.ts";
+import { askedSeams, crossedSeams, crossesAnySeam, type AskedSeams } from "./seam-crossings.ts";
 
 const TABLE_LDU = 640;
 const COLUMNS = 6;
@@ -64,10 +49,8 @@ function footprintAt(next: (below: number) => number): Float64Array {
   return footprint;
 }
 
-function alone(seams: TableSeams, seam: number, move = 0): AskedSeams {
-  const edges = seams.edges.slice(seam, seam + SEAM_FLOATS);
-  edges[EDGE_LINE] = (edges[EDGE_LINE] ?? Number.NaN) - move;
-  return askedSeams({ ...seams, edges }, holder);
+function alone(seams: TableSeams, seam: number): AskedSeams {
+  return askedSeams({ ...seams, edges: seams.edges.slice(seam, seam + SEAM_FLOATS) }, holder);
 }
 
 it("names the seams a footprint crosses, the same ones as when each seam is asked about alone", () => {
@@ -89,31 +72,6 @@ it("names the seams a footprint crosses, the same ones as when each seam is aske
   expect(Math.min(seen.none, seen.one, seen.more)).toBeGreaterThan(FOOTPRINTS / 20);
 });
 
-it("tells which moves clear every seam along an axis, the same ones as with the seams moved instead", () => {
-  const next = lcg(12);
-  const moves = [-960, -640, -320, -40, -20, -0.3, 20, 40, 60, 340, 660];
-  const seen = { clear: 0, across: 0 };
-  for (let k = 0; k < FOOTPRINTS / 20; k++) {
-    const slackLdu = SLACKS[next(SLACKS.length)] ?? 0;
-    const seams = askedSeams({ ...hall, slackLdu }, holder);
-    const footprint = footprintAt(next);
-    const count = footprint.length / RECT_FLOATS;
-    for (const axis of [ALONG_X, ALONG_Z]) {
-      const clears = movesClearOfSeams(seams, axis, moves, footprint);
-      for (const move of moves) {
-        let across = false;
-        for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
-          if (seams.edges[seam + EDGE_AXIS] !== axis) continue;
-          if (crossesAnySeam(alone(seams, seam, move), footprint, count)) across = true;
-        }
-        expect(clears(move)).toBe(!across);
-        seen[across ? "across" : "clear"]++;
-      }
-    }
-  }
-  expect(Math.min(seen.clear, seen.across)).toBeGreaterThan(100);
-});
-
 it("asks nothing about a model without a footprint or a plan without seams", () => {
   const asked = vi.spyOn(kernel, "cover");
   const seams = askedSeams(hall, holder);
@@ -121,10 +79,8 @@ it("asks nothing about a model without a footprint or a plan without seams", () 
   const footprint = Float64Array.of(600, 100, 700, 200);
   expect(crossesAnySeam(seams, footprint, 0)).toBe(false);
   expect(crossedSeams(seams, new Float64Array(0)).size).toBe(0);
-  expect(movesClearOfSeams(seams, ALONG_Z, [20], null)(20)).toBe(true);
   expect(crossesAnySeam(none, footprint, 1)).toBe(false);
   expect(crossedSeams(none, footprint).size).toBe(0);
-  expect(movesClearOfSeams(none, ALONG_Z, [20], footprint)(20)).toBe(true);
   expect(asked).not.toHaveBeenCalled();
 });
 it.each(["direct", "worker"] as const)(

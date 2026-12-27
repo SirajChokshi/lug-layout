@@ -57,26 +57,6 @@ pub fn seams_crossed<'a>(
         .map(|(index, _)| index)
 }
 
-pub fn crosses_after_move(
-    seams: &[Seam],
-    rects: &[FootprintRect],
-    slack: f64,
-    axis: f64,
-    step: f64,
-) -> bool {
-    let along_x = axis == 0.0;
-    seams
-        .iter()
-        .filter(|seam| seam.along_x == along_x)
-        .any(|seam| {
-            Seam {
-                line: seam.line - step,
-                ..*seam
-            }
-            .is_crossed_by(rects, slack)
-        })
-}
-
 fn nan_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -191,19 +171,5 @@ mod tests {
         assert_eq!(crossed([-20.0, -20.0, 20.0, 20.0]), [0, 2]);
         assert_eq!(crossed([60.0, -20.0, 120.0, 20.0]), [0, 1, 3]);
         assert_eq!(crossed([10.0, 10.0, 60.0, 60.0]), []);
-    }
-
-    #[test]
-    fn a_move_is_judged_only_against_seams_along_its_axis() {
-        let seams = [[0.0, 0.0, -100.0, 100.0], [1.0, 0.0, -100.0, 100.0]].map(Seam::of_edge);
-        let rects = [[-20.0, -10.0, 20.0, 30.0]];
-        let crosses =
-            |axis: f64, step: f64| crosses_after_move(&seams, &rects, NO_SLACK, axis, step);
-        assert!(crosses(0.0, 0.0));
-        assert!(!crosses(0.0, 10.0));
-        assert!(crosses(0.0, -20.0));
-        assert!(!crosses(0.0, -30.0));
-        assert!(crosses(1.0, 10.0));
-        assert!(!crosses(1.0, 20.0));
     }
 }
