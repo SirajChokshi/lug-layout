@@ -2740,6 +2740,7 @@ interface GroupEdit extends ModelCheck {
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
+  readonly alone?: boolean;
   readonly riders?: CarriedAlong;
   readonly landing: HeldLanding | null;
   readonly copiedTrains: ReadonlyArray<CopiedTrain>;
@@ -26651,7 +26652,7 @@ export class Editor implements IEditor, IEditedWorld {
     let edit: GroupEdit;
     if (held.kind === "move") {
       edit = {
-        ...this.groupEdit(this.selection.acting, "move"),
+        ...this.groupEdit(this.selection.acting, "move", held.alone),
         models: held.models,
         pieces: held.pieces,
         trains: held.trains,
@@ -28055,6 +28056,7 @@ export class Editor implements IEditor, IEditedWorld {
         (riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
         riding.block ??
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
+      alone,
       trackSkip: this.trackSkip(pieces, exempt),
       riders,
       landing: null,
