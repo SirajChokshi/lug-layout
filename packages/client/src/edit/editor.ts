@@ -5016,6 +5016,17 @@ function digestText(text: string): Promise<string> {
   return contentSha256(stampBytes.subarray(0, bytes.written));
 }
 
+function stampNumber(_key: string, value: unknown): unknown {
+  return typeof value === "bigint" ? `${value}n` : value;
+}
+
+function stampRecord(key: string, value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return stampNumber(key, value);
+  }
+  return Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>): string {
   const name = world.nameIn(chunk);
   const parts: string[] = [String(chunk.key)];
@@ -28029,10 +28040,9 @@ export class Editor implements IEditor, IEditedWorld {
       digests.push(digest);
     }
     digests.sort();
+    const laid = JSON.stringify([digests, this.trackRecords()], stampNumber);
     const rest = JSON.stringify(
       [
-        digests,
-        this.trackRecords(),
         this.consistRecords(),
         this.annotations.records(),
         this.plans.plans(),
@@ -28044,9 +28054,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.stationList,
         this.stationRouteList,
       ],
-      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
+      stampRecord,
     );
-    return digestText(rest);
+    return digestText(laid + rest);
   }
 
   contents(): WorldContents {
