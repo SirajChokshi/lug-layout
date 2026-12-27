@@ -24,6 +24,7 @@ const MIRRORED_CONST = /^(?:export )?const ([A-Z][A-Z0-9_]*) = (-(?:0x[0-9a-f]+|
 const IMPORT =
   /^use (crate|brick_layout)::([a-z_]+)::(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*));$/gmu;
 const INPUT_SENTINEL = /^NO_/u;
+const RUST_TESTS_ONLY = /_cases\.rs$/u;
 const MIRROR_PREFIX_OF_MODULE = new Map([
   ["lattice.rs", "LATTICE_"],
   ["solver.rs", "SOLVER_"],
@@ -69,7 +70,7 @@ function coreConst(module: string, name: string): number | null {
 }
 
 const files = readdirSync(MODULE_SOURCE)
-  .filter((file) => file.endsWith(".rs"))
+  .filter((file) => file.endsWith(".rs") && !RUST_TESTS_ONLY.test(file))
   .toSorted();
 const texts = new Map(files.map((file) => [file, source(MODULE_SOURCE, file)]));
 
