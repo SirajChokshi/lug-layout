@@ -4139,6 +4139,11 @@ function laidPieceKey({ ref, heading, position, yPlates, rise }: TrackRecordV2):
   return JSON.stringify([ref, heading, position, yPlates, rise ?? 0]);
 }
 
+function laidPieceKeyInRun(record: TrackRecordV2): string {
+  const { runFrame } = record;
+  return `${runFrame?.xLdu ?? 0} ${runFrame?.zLdu ?? 0} ${laidPieceKey(record)}`;
+}
+
 function modelView(model: PlacedModel): PlacedModelView {
   const { placeable, handle } = model;
   const { x, z, yPlates, rot } = handle;
@@ -27910,10 +27915,10 @@ export class Editor implements IEditor, IEditedWorld {
   ): boolean {
     if (poses.length + track.length === 0) return false;
     const placed = new Set(this.placed.models().map((model) => placementKey(poseOf(model))));
-    const laid = new Set(this.trackWorld.records().map(laidPieceKey));
+    const laid = new Set(this.trackWorld.records().map(laidPieceKeyInRun));
     return (
       poses.every((pose) => placed.has(placementKey(pose))) &&
-      track.every((record) => laid.has(laidPieceKey(record)))
+      track.every((record) => laid.has(laidPieceKeyInRun(record)))
     );
   }
 

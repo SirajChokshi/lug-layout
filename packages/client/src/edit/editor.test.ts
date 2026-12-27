@@ -12153,6 +12153,32 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(editor.dump().laidTrack).toEqual(track);
   }, 240_000);
 
+  it("isn't called already placed when its plan file is opened over the same siding from an older file, whose track lies off the siding", async () => {
+    const { editor, container } = await mySidingCrossed();
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -2560, minZ: -2560, maxX: 2560, maxZ: 2560 });
+    const saved = await editor.exportPlan(planId);
+    if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+    const repository = container.get(WORLD_REPOSITORY);
+    const plan = await repository.readPlanArchive(saved.bytes);
+    if (!plan.ok) throw new Error(issueText(plan.issues));
+    const olderShards = plan.value.shards.map((shard) => ({
+      ...shard,
+      track: shard.track.map(({ runFrame: _runFrame, ...record }) => record),
+    }));
+    const older = repository.packPlanArchive({ ...plan.value, shards: olderShards });
+    const club = await storingEditor(new IDBFactory());
+    const saidOpening = async (bytes: Uint8Array) => {
+      await club.editor.openPlan({ name: saved.fileName, bytes });
+      return club.editor.snapshot().fileError;
+    };
+
+    expect(await saidOpening(older)).toBeNull();
+    expect(await saidOpening(older)).toContain("is already placed in this world");
+    expect(await saidOpening(saved.bytes)).toContain("my-off-grid-siding: overlaps another");
+  }, 240_000);
+
   it("goes back to where it was drawn when turning it with the siding is undone, and turns again when that's redone", async () => {
     const { editor, backend } = await mySidingCrossed();
     const drawn = trackByMySiding(editor, backend);
