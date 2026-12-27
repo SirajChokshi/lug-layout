@@ -49,11 +49,21 @@ def active_runs():
     return list(runs.values())
 
 
+def coordinated_commit(commit):
+    try:
+        api(f"contents/.github/main-ci.py?ref={commit}")
+        return True
+    except subprocess.CalledProcessError as error:
+        if "HTTP 404" in (error.stderr or ""):
+            return False
+        raise
+
+
 def state(run):
     jobs = list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
     turn = next((job for job in jobs if job.get("name") == TURN), None)
     if turn is None:
-        if not jobs and run.get("status") != "completed":
+        if not jobs and run.get("status") != "completed" and coordinated_commit(run["head_sha"]):
             return "undecided"
         return "legacy"
     if turn.get("conclusion") == "skipped":
