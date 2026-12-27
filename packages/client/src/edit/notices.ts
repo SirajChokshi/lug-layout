@@ -2,11 +2,12 @@ import type { Outcome, Subject } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { OFF_GRID } from "../catalog/placeable-catalog.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import type { IConfirmations } from "../outcomes/confirmations.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import { BLUEBRICK_MAP_FILE } from "./chosen-files.ts";
-import { EDITOR, OUTCOMES } from "../tokens.ts";
+import { CONFIRMATIONS, EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
@@ -17,6 +18,7 @@ import type {
 } from "./editor.ts";
 import type { WorldFileOpeningView } from "./world-session.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { retryingWorldImport } from "./replacing-unsaved-world.ts";
 import { smartTrackTurnedText } from "./smart-track-text.ts";
 import { studsAt } from "./stud-text.ts";
 
@@ -307,6 +309,7 @@ export class NoticeService implements INotices {
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+    @inject(CONFIRMATIONS) private readonly confirmations: IConfirmations,
   ) {
     this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
     this.partsUndrawn = {
@@ -362,12 +365,14 @@ export class NoticeService implements INotices {
   private offeredAction(): Pick<Notice, "action"> {
     const offer = this.outcomeOffer;
     if (offer === null) return {};
-    const { editor } = this;
+    const { editor, confirmations } = this;
     switch (offer) {
       case "retry-import":
         return { action: { label: TRY_AGAIN, run: () => void editor.retryImport() } };
       case "retry-world":
-        return { action: { label: TRY_AGAIN, run: () => void editor.retryWorldImport() } };
+        return {
+          action: { label: TRY_AGAIN, run: () => retryingWorldImport(editor, confirmations) },
+        };
       default: {
         const unhandled: never = offer;
         throw new Error(`unhandled outcome offer ${JSON.stringify(unhandled)}`);

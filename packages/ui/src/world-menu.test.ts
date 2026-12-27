@@ -2,6 +2,7 @@ import {
   CONFIRMATIONS,
   EDITOR,
   mainThreadModules,
+  NOTICES,
   OUTCOMES,
   SHOWCASE,
   type EditorSnapshot,
@@ -10,8 +11,8 @@ import {
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
-import { ConfirmationsContext } from "./confirm-dialog.tsx";
+import { afterEach, expect, it, vi } from "vitest";
+import { ConfirmationsContext, ConfirmHost } from "./confirm-dialog.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 
@@ -33,15 +34,17 @@ function worldMenuServices() {
     editor: container.get(EDITOR),
     outcomes: container.get(OUTCOMES),
     confirmations: container.get(CONFIRMATIONS),
+    notices: container.get(NOTICES),
   };
 }
 
 function worldMenu(services: ReturnType<typeof worldMenuServices>, snapshot: EditorSnapshot) {
-  const { confirmations, ...props } = services;
+  const { confirmations, editor, outcomes } = services;
   return createElement(
     ConfirmationsContext.Provider,
     { value: confirmations },
-    createElement(WorldMenu, { ...props, snapshot }),
+    createElement(WorldMenu, { editor, outcomes, snapshot }),
+    createElement(ConfirmHost),
   );
 }
 
@@ -250,3 +253,61 @@ it("opens the World card by itself for a deleted world and shows that it was del
     discard: screen.queryByRole("button", { name: "Discard unsaved edits" }) !== null,
   }).toEqual({ open: true, message: true, notSaved: false, discard: false });
 });
+
+it.each(["the World card", "the notice"] as const)(
+  "asks before Try again on %s opens a world file over a world this browser can't store",
+  async (place) => {
+    const services = worldMenuServices();
+    const { editor, outcomes, notices } = services;
+    const retry = vi.spyOn(editor, "retryWorldImport").mockResolvedValue(true);
+    const base = editor.snapshot();
+    const serial = (outcomes.latest()?.serial ?? 0) + 1;
+    const snapshot: EditorSnapshot = {
+      ...base,
+      status: "ready",
+      opening: null,
+      storageError: "storage is off",
+      unsavedEdits: true,
+      worldRetry: { file: "club-loop.brr.zip", outcome: serial },
+      world: {
+        id: null,
+        name: "World 1",
+        placements: 3,
+        track: 0,
+        shards: 1,
+        save: "off",
+        pinnedBundleVersion: "test",
+        newerStations: false,
+        openMs: 0,
+      },
+    };
+    vi.spyOn(editor, "snapshot").mockReturnValue(snapshot);
+    outcomes.report(
+      { name: "Import club-loop.brr.zip", done: "Opened" },
+      {
+        status: "refused",
+        changes: [],
+        reasons: [{ code: "lug:failed", subjects: [], detail: "the part library didn't answer" }],
+      },
+      "document",
+    );
+    render(worldMenu(services, snapshot));
+
+    if (place === "the notice") {
+      act(() =>
+        notices
+          .notices()
+          .find(({ action }) => action?.label === "Try again")
+          ?.action?.run(0),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+
+    const asked = screen.queryByRole("alertdialog", { name: 'Replace unsaved "World 1"?' });
+    const retriedUnasked = retry.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+    expect({ asked: asked !== null, retriedUnasked }).toEqual({ asked: true, retriedUnasked: 0 });
+  },
+);
