@@ -229,9 +229,18 @@ test("a stale tab on a browser without Web Locks can't save over the newer copy 
     [STALE_AT.x, STALE_AT.z],
   ]);
 
-  page.once("dialog", (dialog) => void dialog.accept());
+  const browserDialogs: string[] = [];
+  page.on("dialog", (native) => {
+    browserDialogs.push(native.message());
+    void native.dismiss();
+  });
   await page.locator('[data-action="open-newer-save"]').click();
+  const confirmation = page.getByRole("alertdialog", { name: /^Open the newer copy of /u });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Open newer copy" }).click();
+  await expect(confirmation).toHaveCount(0);
   await expect(stale.root).toHaveAttribute("data-save", "saved");
+  expect(browserDialogs).toEqual([]);
   await expect(page.getByText("Not saved: another tab saved newer work")).toHaveCount(0);
   expect(await stale.poses()).toEqual([]);
 
