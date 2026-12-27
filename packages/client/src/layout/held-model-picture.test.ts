@@ -3,6 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const MOST_TRIPS_FOR_SIDES = 4;
+const MOST_TRIPS_FOR_TRACK = 7;
+const ROAD_PLATE = "ldraw:44336p04@72";
+const CURVE = "track-piece:ldraw:74747";
+const SWITCH = "track-piece:ldraw:75541-f1";
 const MY_PINNED_MODULE = [
   "0 FILE my-pinned-module.ldr",
   "0 Name: my-pinned-module.ldr",
@@ -102,5 +106,49 @@ it("draws a set and a user's own module in the hand before the layout worker has
       sides: ["pin at 340, -120", "pin at 340, 120"],
       tripsForSides: "few",
     },
+  });
+}, 120_000);
+
+it("draws a curve and a switch in the hand a few trips to the layout worker after they are first picked up in a world with flat tops, however many antistuds they have", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  editor.chooseItem(ROAD_PLATE);
+  await settle(wires);
+  while (editor.snapshot().pendingItem !== null) await settle(wires);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  editor.chooseItem(null);
+  await settle(wires);
+  const [wire] = wires;
+  if (!wire) throw new Error("no layout worker started");
+  const hand = { drawn: false };
+  vi.spyOn(backend, "setGhost").mockImplementation(((model: ChunkInstances | null) => {
+    if (model !== null) hand.drawn = true;
+  }) as typeof backend.setGhost);
+  const tripsUntilDrawn = async (act: () => void) => {
+    hand.drawn = false;
+    act();
+    let trips = 0;
+    while (!hand.drawn && (await trip(wire))) trips++;
+    await settle(wires);
+    return hand.drawn && trips <= MOST_TRIPS_FOR_TRACK ? "few" : { ...hand, trips };
+  };
+  backend.aim(1200, 0);
+  const pickUp = (item: string) => () => {
+    editor.chooseItem(item);
+    editor.pointerMove(0, 0);
+  };
+
+  expect({
+    placements: editor.snapshot().placements,
+    curve: await tripsUntilDrawn(pickUp(CURVE)),
+    turnout: await tripsUntilDrawn(pickUp(SWITCH)),
+  }).toEqual({
+    placements: 1,
+    curve: "few",
+    turnout: "few",
   });
 }, 120_000);
