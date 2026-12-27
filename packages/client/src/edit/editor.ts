@@ -11179,13 +11179,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.active = placeable;
     this.activeRefId = placeable && refId !== null ? refId : -1;
-    if (placeable) {
-      this.restoreSeatedPose();
-      const held = this.heldPoseSource();
-      if (held !== null && !this.standingItems.has(held.id)) {
-        void this.loadArticulation(held).catch(() => undefined);
-      }
-    }
+    if (placeable) this.restoreSeatedPose();
     this.activeTrain =
       placeable && this.trackWorld.carriedParts(placeable).size === 0
         ? this.catalog.playModel(placeable)
@@ -11806,23 +11800,20 @@ export class Editor implements IEditor, IEditedWorld {
     if (held === null) return null;
     if (this.standingItems.has(held.id)) return "seated";
     const loaded = this.connectorTables.loaded(held);
-    return loaded && this.heldArticulations.get(loaded) ? "standing" : null;
-  }
-
-  private async loadArticulation(held: Placeable): Promise<KernelArticulation | undefined> {
-    const loaded = await this.connectorTables.load(held);
+    if (!loaded) return null;
     if (!this.heldArticulations.has(loaded)) {
       this.heldArticulations.set(loaded, null);
-      try {
-        const found = await this.modelTables.articulation(held, loaded.tables);
-        this.heldArticulations.set(loaded, found ?? null);
-      } catch (error) {
-        this.heldArticulations.delete(loaded);
-        throw error;
-      }
-      if (this.heldPoseSource()?.id === held.id) this.update({});
+      void this.modelTables.articulation(held, loaded.tables).then(
+        (found) => {
+          this.heldArticulations.set(loaded, found ?? null);
+          if (this.heldPoseSource()?.id === held.id) this.update({});
+        },
+        () => {
+          this.heldArticulations.set(loaded, null);
+        },
+      );
     }
-    return this.heldArticulations.get(loaded) ?? undefined;
+    return this.heldArticulations.get(loaded) ? "standing" : null;
   }
 
   private restoreSeatedPose(): void {
@@ -14342,6 +14333,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdChecked(checked: Placeable): void {
     this.active = checked;
+    this.restoreSeatedPose();
     if (!this.ghostOnRails && !this.fillTool?.previewing) this.showHeldGhost(checked);
   }
 
