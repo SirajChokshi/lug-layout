@@ -8212,6 +8212,194 @@ describe("a reopened world whose own models are still importing", () => {
     expect(editor.snapshot().placements).toBe(0);
   }, 240_000);
 
+  it.each([
+    "switch plans and save",
+    "switch plans before saving",
+    "switch plans and reload",
+    "rename",
+    "add a model file",
+    "fail to load a model",
+  ] as const)(
+    "keeps saved undo while unplaced models load: %s",
+    async (action) => {
+      const factory = new IDBFactory();
+      const authoring = await storingEditor(factory);
+      await importUserFile(
+        authoring.editor,
+        "my-cottage.mpd",
+        userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+      );
+      const plans = authoring.container.get(PLAN_SERVICE);
+      const hall = {
+        name: "Hall",
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        originChunkX: 0,
+        originChunkZ: 0,
+      };
+      const first = plans.createPlan(hall);
+      plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+      await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+      await authoring.editor.saveWorld();
+      const { undoDepth } = authoring.editor.snapshot().history;
+
+      const imports = Promise.withResolvers<void>();
+      const { editor, container } = await heldEditor(
+        factory,
+        imports.promise,
+        (name) => name === "my-cottage.mpd",
+        (name) => action === "fail to load a model" && name === "my-cottage.mpd",
+      );
+      await modelsIn(editor);
+      expect(editor.snapshot().history.undoDepth).toBe(0);
+      const id = editor.snapshot().world?.id ?? "";
+      const repository = container.get(WORLD_REPOSITORY);
+      let performed = true;
+      if (action === "rename") {
+        performed = await editor.renameWorld(id, "My square");
+      } else if (action === "add a model file") {
+        performed = await editor.importModelFile({
+          name: "my-shed.mpd",
+          bytes: userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+        });
+      } else {
+        container.get(PLAN_SERVICE).activatePlan(first);
+      }
+      expect(performed).toBe(true);
+      if (action !== "switch plans before saving") await editor.saveWorld();
+
+      const checked =
+        action === "switch plans and reload" ? (await storingEditor(factory)).editor : editor;
+      imports.resolve();
+      await vi.waitFor(() => expect(checked.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+      await checked.saveWorld();
+      await vi.waitFor(async () => {
+        expect(Object(await repository.undoHistory(id)).stamp).toBe(
+          (await (checked as Editor).undoHistory())?.stamp,
+        );
+      });
+      const reloaded = (await storingEditor(factory)).editor;
+      await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+      imports.resolve();
+      reloaded.undo(0);
+      expect(reloaded.snapshot().placements).toBe(0);
+    },
+    240_000,
+  );
+
+  it.each([false, true])(
+    "keeps saved undo when switching plans while placed models load (unplaced model: %s)",
+    async (unplaced) => {
+      const factory = new IDBFactory();
+      const authoring = await storingEditor(factory);
+      const cottage = await importUserFile(
+        authoring.editor,
+        "my-cottage.mpd",
+        userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+      );
+      if (unplaced) {
+        await importUserFile(
+          authoring.editor,
+          "my-shed.mpd",
+          userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+        );
+      }
+      const plans = authoring.container.get(PLAN_SERVICE);
+      const hall = {
+        name: "Hall",
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        originChunkX: 0,
+        originChunkZ: 0,
+      };
+      const first = plans.createPlan(hall);
+      plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+      await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+      await placer(authoring.editor, authoring.backend)(cottage, -200, 1280);
+      await authoring.editor.saveWorld();
+      const { undoDepth } = authoring.editor.snapshot().history;
+
+      const imports = Promise.withResolvers<void>();
+      const { editor, container } = await heldEditor(
+        factory,
+        imports.promise,
+        (name) => name === "my-cottage.mpd",
+      );
+      expect(editor.snapshot().opening).not.toBeNull();
+      container.get(PLAN_SERVICE).activatePlan(first);
+      imports.resolve();
+      await modelsIn(editor);
+      await vi.waitFor(() => expect(editor.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+      await editor.saveWorld();
+      const id = editor.snapshot().world?.id ?? "";
+      const repository = container.get(WORLD_REPOSITORY);
+      await vi.waitFor(async () => {
+        expect(Object(await repository.undoHistory(id)).stamp).toBe(
+          (await (editor as Editor).undoHistory())?.stamp,
+        );
+      });
+      const reloaded = (await storingEditor(factory)).editor;
+      await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+    },
+    240_000,
+  );
+
+  it("keeps each world's undo when another world opens while the first world's undo is being read", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+    await authoring.editor.saveWorld();
+    const first = authoring.editor.snapshot().world?.id ?? "";
+    await authoring.editor.newWorld("Second");
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 1280, 0);
+    await authoring.editor.saveWorld();
+    const second = authoring.editor.snapshot().world?.id ?? "";
+    await authoring.editor.openWorld(first);
+    await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await authoring.editor.saveWorld();
+
+    const imports = Promise.withResolvers<void>();
+    const { editor, container } = await heldEditor(factory, imports.promise);
+    await modelsIn(editor);
+    if (editor.snapshot().world?.id !== first) await editor.openWorld(first);
+    const repository = container.get(WORLD_REPOSITORY);
+    const originalFirst = await repository.undoHistory(first);
+    const originalSecond = await repository.undoHistory(second);
+    const reading = Promise.withResolvers<unknown>();
+    const actual = repository.undoHistory.bind(repository);
+    let held = true;
+    vi.spyOn(repository, "undoHistory").mockImplementation((id) => {
+      if (id === first && held) {
+        held = false;
+        return reading.promise;
+      }
+      return actual(id);
+    });
+    imports.resolve();
+    await vi.waitFor(() => expect(held).toBe(false), { timeout: 60_000 });
+    expect(await editor.openWorld(second)).toBe(true);
+    reading.resolve(originalFirst);
+    await vi.waitFor(() => expect(editor.snapshot().history.undoDepth).toBe(2), {
+      timeout: 60_000,
+    });
+    expect(await repository.undoHistory(first)).toEqual(originalFirst);
+    expect(await repository.undoHistory(second)).toEqual(originalSecond);
+    expect(editor.snapshot().placements).toBe(2);
+  }, 240_000);
+
   it("keeps undo for a model placed, then another active plan chosen, while a model the world keeps but doesn't place is still importing", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
@@ -10630,20 +10818,19 @@ it.each(["save", "edit", "switch"] as const)(
     let holding = true;
     const spy = vi.spyOn(Editor.prototype, "restoreUndoHistory").mockImplementation(async function (
       this: Editor,
-      kept: unknown,
-      restored?: (revision: number) => void,
+      ...args: Parameters<Editor["restoreUndoHistory"]>
     ) {
       if (holding) {
         holding = false;
         reached.resolve();
         await gate.promise;
         try {
-          return await restore.call(this, kept, restored);
+          return await restore.call(this, ...args);
         } finally {
           setTimeout(() => finished.resolve(), 0);
         }
       }
-      return restore.call(this, kept, restored);
+      return restore.call(this, ...args);
     });
     try {
       const opening = open();

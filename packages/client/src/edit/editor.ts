@@ -902,6 +902,7 @@ import type {
   MemberLabels,
   MemberRecords,
   ModelImportCredit,
+  PendingUndoHistory,
   WorldImportCredit,
   ModelFileInput,
   ModelFileOutcome,
@@ -5024,6 +5025,11 @@ function digestText(text: string): Promise<string> {
   }
   return contentSha256(stampBytes.subarray(0, bytes.written));
 }
+
+const pendingHistoryPlans = new WeakMap<
+  PendingUndoHistory,
+  { readonly activePlan: string | null; readonly carried: ReadonlySet<string> }
+>();
 
 interface HistoryStamp {
   readonly sorted: string;
@@ -28279,13 +28285,69 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  async restoreUndoHistory(kept: unknown, restored?: (revision: number) => void): Promise<boolean> {
+  pendingUndoHistory(previous?: PendingUndoHistory): PendingUndoHistory {
+    const history = this.history;
+    const revision = history.revision;
+    const before = previous === undefined ? undefined : pendingHistoryPlans.get(previous);
+    const activePlan = before === undefined ? this.plans.activePlanId() : before.activePlan;
+    const initial =
+      before === undefined || activePlan === this.plans.activePlanId()
+        ? this.historyStamp()
+        : this.historyStamp({ activePlan });
+    void initial.catch(() => undefined);
+    const carried = new Set<string>(before?.carried);
+    const matches = async (kept: KeptUndoHistory, stamp: HistoryStamp): Promise<boolean> => {
+      if (kept.stamp === stamp.sorted || carried.has(kept.stamp)) return true;
+      const opened = await initial;
+      if (kept.stamp === opened.sorted) return true;
+      if (kept.stamp === (await stamp.unsorted())) return true;
+      return opened.sorted !== stamp.sorted && kept.stamp === (await opened.unsorted());
+    };
+    const current = (): boolean => this.history === history && history.revision === revision;
+    const result: PendingUndoHistory = {
+      carry: async (reading) => {
+        const stamping = this.historyStamp();
+        void stamping.catch(() => undefined);
+        const kept = await reading;
+        if (!isKeptUndoHistory(kept) || !current()) return null;
+        const stamp = await stamping;
+        if (!(await matches(kept, stamp)) || !current()) return null;
+        carried.add(stamp.sorted);
+        const changed = kept.stamp !== stamp.sorted && kept.stamp !== (await stamp.unsorted());
+        return {
+          value: changed ? { ...kept, stamp: stamp.sorted } : kept,
+          changed,
+        };
+      },
+      matches: async (value: unknown, stamp: HistoryStamp) => {
+        if (!isKeptUndoHistory(value) || !current()) return false;
+        const valid = await matches(value, stamp);
+        return valid && current();
+      },
+    };
+    pendingHistoryPlans.set(result, { activePlan, carried });
+    return result;
+  }
+
+  async restoreUndoHistory(
+    kept: unknown,
+    restored?: (revision: number, changed: boolean) => void,
+    pending?: PendingUndoHistory,
+  ): Promise<boolean> {
     if (!isKeptUndoHistory(kept)) return false;
     const history = this.history;
     const revision = history.revision;
     const stamp = await this.historyStamp();
-    const matches = kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted());
-    if (!matches || this.history !== history || history.revision !== revision) return false;
+    const valid =
+      pending === undefined
+        ? kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted())
+        : await pending.matches(kept, stamp);
+    if (!valid || this.history !== history || history.revision !== revision) return false;
+    let changed =
+      pending !== undefined &&
+      kept.stamp !== stamp.sorted &&
+      kept.stamp !== (await stamp.unsorted());
+    if (this.history !== history || history.revision !== revision) return false;
     try {
       const pieces = [...kept.history.done, ...kept.history.undone].flatMap((edit) =>
         [
@@ -28310,20 +28372,30 @@ export class Editor implements IEditor, IEditedWorld {
       if (pieces.length > 0) {
         await this.catalog.ensurePieces(pieces);
         const current = await this.historyStamp();
-        const unchanged =
-          kept.stamp === current.sorted || kept.stamp === (await current.unsorted());
-        if (!unchanged || this.history !== history || history.revision !== revision) return false;
+        const stillMatches =
+          pending === undefined
+            ? kept.stamp === current.sorted || kept.stamp === (await current.unsorted())
+            : await pending.matches(kept, current);
+        if (!stillMatches || this.history !== history || history.revision !== revision)
+          return false;
+        changed =
+          pending !== undefined &&
+          kept.stamp !== current.sorted &&
+          kept.stamp !== (await current.unsorted());
+        if (this.history !== history || history.revision !== revision) return false;
       }
     } catch {
       return false;
     }
+    const titles = new Map(kept.titles);
+    const moduleSwaps = Array.isArray(kept.moduleSwaps)
+      ? new Map<number, ModuleSwap>(kept.moduleSwaps)
+      : null;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
       return false;
-    this.stepTitles = new Map(kept.titles);
-    if (Array.isArray(kept.moduleSwaps)) {
-      this.moduleSwaps.set(history, new Map(kept.moduleSwaps));
-    }
-    restored?.(history.revision);
+    restored?.(history.revision, changed);
+    this.stepTitles = titles;
+    if (moduleSwaps !== null) this.moduleSwaps.set(history, moduleSwaps);
     await this.loadKeptPlaceables();
     if (this.history !== history) return false;
     this.update({ history: this.historyView() });
@@ -28382,7 +28454,9 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private async historyStamp(): Promise<HistoryStamp> {
+  private async historyStamp(original?: {
+    readonly activePlan: string | null;
+  }): Promise<HistoryStamp> {
     const world = this.world;
     const refs = this.catalog.refs();
     const known = this.stampRefs;
@@ -28397,25 +28471,31 @@ export class Editor implements IEditor, IEditedWorld {
       this.stampRefs = refs;
     }
     const chunks = world.chunks();
-    const digests: string[] = [];
+    const pending: Array<Promise<string>> = [];
     for (const chunk of chunks) {
       if (chunk.liveCount === 0) continue;
       const cached = this.stampChunks.get(chunk.key);
       if (cached && cached.revision === chunk.revision) {
-        digests.push(cached.digest);
+        pending.push(Promise.resolve(cached.digest));
         continue;
       }
-      const digest = await digestText(chunkStamp(world, chunk, refs));
-      this.stampChunks.set(chunk.key, { revision: chunk.revision, digest });
-      digests.push(digest);
+      const key = chunk.key;
+      const revision = chunk.revision;
+      pending.push(
+        digestText(chunkStamp(world, chunk, refs)).then((digest) => {
+          if (this.stampWorld === world && this.stampRefs === refs) {
+            this.stampChunks.set(key, { revision, digest });
+          }
+          return digest;
+        }),
+      );
     }
-    digests.sort();
-    const laid = [digests, this.trackRecords()];
+    const track = this.trackRecords();
     const rest = [
       this.consistRecords(),
       this.annotations.records(),
       this.plans.plans(),
-      this.plans.activePlanId(),
+      original === undefined ? this.plans.activePlanId() : original.activePlan,
       this.plans.tableTypes(),
       this.layers.table().layers,
       this.groupTable.groups,
@@ -28423,11 +28503,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationList,
       this.stationRouteList,
     ];
+    const trackText = JSON.stringify(track, stampNumber);
+    const restText = JSON.stringify(rest, stampRecord);
+    const legacy = [track, ...rest].map((value) => JSON.stringify(value, stampNumber) ?? "null");
+    const digests = await Promise.all(pending);
+    digests.sort();
     return {
-      sorted: await digestText(
-        JSON.stringify(laid, stampNumber) + JSON.stringify(rest, stampRecord),
-      ),
-      unsorted: () => digestText(JSON.stringify([...laid, ...rest], stampNumber)),
+      sorted: await digestText(`[${JSON.stringify(digests)},${trackText}]${restText}`),
+      unsorted: () => digestText(`[${[JSON.stringify(digests), ...legacy].join(",")}]`),
     };
   }
 

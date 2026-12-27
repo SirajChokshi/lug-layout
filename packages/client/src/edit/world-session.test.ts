@@ -121,6 +121,7 @@ import type {
   ModelFileInput,
   ModelFileOutcome,
   ModelImportNotice,
+  PendingUndoHistory,
   PlanContents,
   PlanOpening,
   StoredContents,
@@ -227,6 +228,13 @@ class BaseplateWorld implements IEditedWorld {
 
   async restoreUndoHistory(): Promise<boolean> {
     return false;
+  }
+
+  pendingUndoHistory(): PendingUndoHistory {
+    return {
+      carry: async () => null,
+      matches: async () => false,
+    };
   }
 
   place(column: number, layer = 0): AppliedEdit {
