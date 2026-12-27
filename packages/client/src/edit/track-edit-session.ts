@@ -1720,6 +1720,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track?.isDragging()) return { kind: "idle" };
     const stayed = (track.dragView()?.pieces ?? 0) === 0;
     const unmoved = press !== null && press.x === latticeX && press.z === latticeZ;
+    const pulledIn = stayed && track.dragLaidAny();
     const outcome = track.endDrag();
     try {
       this.showGhost(null);
@@ -1728,7 +1729,7 @@ export class TrackEditSession implements ITrackEditSession {
       if (!isLayoutPending(error)) throw error;
     }
     const clicked = unmoved || (outcome.refusal === null && outcome.withheld === null);
-    if (hit && stayed && clicked) return { kind: "click" };
+    if (hit && stayed && clicked && !pulledIn) return { kind: "click" };
     if (outcome.refusal) {
       this.lastCommit = `refused-${outcome.refusal}`;
     } else if (outcome.change.lay.length > 0) {
