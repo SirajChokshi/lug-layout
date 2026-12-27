@@ -491,6 +491,30 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
     definitions
 }
 
+pub(crate) fn parsed_subfile_reference(line: &str) -> Option<String> {
+    let mut tokens = line.split_whitespace();
+    if tokens.next()? != "1" {
+        return None;
+    }
+    parse_color(tokens.next()?)?;
+    for _ in 0..SUBFILE_NUMBER_COUNT {
+        tokens.next()?.parse::<f64>().ok()?;
+    }
+    let first = tokens.next()?;
+    let Some(second) = tokens.next() else {
+        return Some(normalize_file_name(first));
+    };
+    let mut reference = String::with_capacity(line.len());
+    reference.push_str(first);
+    reference.push(' ');
+    reference.push_str(second);
+    for token in tokens {
+        reference.push(' ');
+        reference.push_str(token);
+    }
+    Some(normalize_file_name(&reference))
+}
+
 fn parse_subfile(rest: &[&str]) -> Option<Line> {
     let color = parse_color(rest.first()?)?;
     let numbers = parse_numbers::<SUBFILE_NUMBER_COUNT>(&rest[1..])?;
