@@ -2265,6 +2265,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly heldPieceOwners = new OwnerList();
   private readonly heldTurnEnds = new WeakMap<HeldTrackTurn, HeldTurnEnds>();
   private readonly heldOffset = new Float64Array(2);
+  private antiStuds = new Float64Array(0);
+  private antiStudsCovered = new Uint8Array(0);
   private openEndCoefficients: Float64Array | null = null;
   private openEndsInNumbers = new Uint8Array(0);
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
@@ -8286,20 +8288,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return snap;
   }
 
-  jointSnap(arrangement: TrackArrangement, joint: SnapJoint): PieceSnap {
-    if (this.ends[joint.end] === undefined)
-      throw new RangeError(`there is no open end ${joint.end}`);
-    return this.buildSnap(
-      arrangement,
-      joint.connector,
-      { ...joint, atCursor: true },
-      0,
-      0,
-      0,
-      null,
-    );
-  }
-
   endMayJoin(end: number): boolean {
     return this.endJoinable[end] === true;
   }
@@ -8502,20 +8490,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!support) return 0;
     const band = this.bands.laying(yPlates, yPlates);
     if (band.pending) return 0;
-    const { studlessTops } = band.field.support;
-    let resting = 0;
-    let hanging = 0;
+    let floats = 0;
+    for (const { piece } of arrangement.pieces) {
+      floats += support.undersideOrigins(this.pieceByIndex(piece).catalogIndex).length;
+    }
+    if (this.antiStuds.length < floats) {
+      this.antiStuds = new Float64Array(floats);
+      this.antiStudsCovered = new Uint8Array(floats / 2);
+    }
+    const { antiStuds, antiStudsCovered } = this;
+    let written = 0;
     for (const { piece, placement: local } of arrangement.pieces) {
       const { catalogIndex, piece: def } = this.pieceByIndex(piece);
-      const bare = support.antiStudsOverBareGround(
-        catalogIndex,
-        def.partFrame,
-        composePose16(placement, local),
-        band.seats,
-        studlessTops,
-      );
+      const pose = composePose16(placement, local);
+      written = support.writeAntiStuds(catalogIndex, def.partFrame, pose, antiStuds, written);
+    }
+    band.field.support.studlessTops.coversEach(antiStuds, floats / 2, antiStudsCovered);
+    let resting = 0;
+    let hanging = 0;
+    let at = 0;
+    for (const { piece } of arrangement.pieces) {
+      const count = support.undersideOrigins(this.pieceByIndex(piece).catalogIndex).length / 2;
+      let bare = 0;
+      for (const end = at + count; at < end; at++) {
+        if (antiStudsCovered[at] === 1) continue;
+        const cellX = Math.floor((antiStuds[2 * at] ?? 0) / STUD_LDU);
+        const cellZ = Math.floor((antiStuds[2 * at + 1] ?? 0) / STUD_LDU);
+        if (!band.seats.has(cellKey(cellX, cellZ))) bare++;
+      }
       if (bare > 0) hanging++;
-      if (bare < support.undersideOrigins(catalogIndex).length / 2) resting++;
+      if (bare < count) resting++;
     }
     return resting > 0 ? hanging : 0;
   }
