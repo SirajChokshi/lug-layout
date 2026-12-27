@@ -23693,6 +23693,89 @@ it("keeps a world's undo history across a switch and a reload when several place
   });
 }, 240_000);
 
+it.each<{
+  readonly made: string;
+  readonly make: (edited: Awaited<ReturnType<typeof startEditor>>) => void;
+}>([
+  {
+    made: "a label",
+    make: ({ container }) => {
+      const annotations = container.get(ANNOTATION_SERVICE);
+      const layer = container
+        .get(LAYER_SERVICE)
+        .table()
+        .layers.find(({ kind }) => kind === "notes");
+      const added = annotations.add({
+        kind: "text",
+        layer: layer?.id ?? -1,
+        text: "Depot",
+        x: 0,
+        z: 0,
+        rot: 0,
+        heightStuds: 2,
+        color: "#000000",
+      });
+      expect(added.ok).toBe(true);
+    },
+  },
+  {
+    made: "a new plan",
+    make: ({ container }) => {
+      container.get(PLAN_SERVICE).createPlan({
+        name: "Hall",
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        originChunkX: 0,
+        originChunkZ: 0,
+      });
+    },
+  },
+  {
+    made: "the world's first group",
+    make: ({ editor, backend }) => {
+      selectAt(editor, backend, 300, 300);
+      toggleAt(editor, backend, [100, 100]);
+      editor.groupSelection(0);
+    },
+  },
+])(
+  "keeps undo and redo across a reload after $made",
+  async ({ make }) => {
+    const factory = new IDBFactory();
+    const open = () =>
+      startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+        bound.rebind(INDEXED_DB).toConstantValue(factory);
+      });
+    const edited = await open();
+    const { editor, backend } = edited;
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(HELD_BRICK, 300, 300);
+    await place(HELD_BRICK, 100, 100);
+    editor.chooseItem(null);
+    const placed = editor.snapshot().history.undoDepth;
+    make(edited);
+    await editor.saveWorld();
+    const { undoDepth, undoTitle } = editor.snapshot().history;
+    expect(undoDepth).toBe(placed + 1);
+
+    const reloaded = (await open()).editor;
+    await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+      timeout: 10_000,
+    });
+    const titleAfterReload = reloaded.snapshot().history.undoTitle;
+    reloaded.undo(0);
+    reloaded.undo(0);
+
+    expect(titleAfterReload).toBe(undoTitle);
+    expect(reloaded.snapshot()).toMatchObject({
+      placements: 2,
+      history: { undoDepth: placed - 1, redoDepth: 2 },
+    });
+  },
+  120_000,
+);
+
 it("keeps each world's undo and redo with that world across switching worlds and reloading the page, for a model from the builder's own file and laid track", async () => {
   const factory = new IDBFactory();
   const open = () =>
