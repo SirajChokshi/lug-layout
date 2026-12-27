@@ -440,6 +440,7 @@ export interface ISceneBackend {
   renderFrame(out: FrameStats): void;
   needsFrame(): boolean;
   deferredRenderPending?(): boolean;
+  needsFrameAfterMerging?(): boolean;
   waitForGpu(): Promise<void>;
   bufferMemory(): BufferMemory;
   rebaseLog(): ReadonlyArray<RebaseEvent>;

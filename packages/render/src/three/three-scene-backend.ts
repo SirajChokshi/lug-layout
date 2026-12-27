@@ -1862,6 +1862,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private shadowFitSettled = false;
   private viewMoved = false;
   private viewStopped = false;
+  private mergedUndrawn = false;
   private readonly shadowProjection = new Float64Array(MATRIX4_FLOATS);
   private readonly sunAim = new Float64Array(SUN_AIM_FLOATS);
   private sunAimed = false;
@@ -5488,16 +5489,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (!renderer) throw new Error("ThreeSceneBackend.renderFrame called before init");
     this.throwIfFailed();
     this.settleIfDue();
+    if (this.mergedUndrawn) {
+      this.mergedUndrawn = false;
+      this.changed = true;
+    }
     this.viewStopped &&= !this.viewMoved;
     this.readTierStats(out);
     this.mergeRestedRows();
-    if (
-      this.chunkMerging.spare.length > 0 &&
-      !this.meshesWait() &&
-      this.chunkMerging.nextAt === NO_MERGE_WANTED
-    ) {
-      this.chunkMerging.disposeSpare();
-    }
+    this.disposeUnusedSpare();
     this.draw(renderer);
     if (this.releaseRetiredRowsAfterFrame) {
       this.releaseRetiredRowsAfterFrame = false;
@@ -5607,8 +5606,33 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.changed ||
       this.liveChanged ||
       this.settleDue() ||
+      this.mergedUndrawn ||
       this.mergeDue()
     );
+  }
+
+  needsFrameAfterMerging(): boolean {
+    if (this.failure !== undefined || this.changed || this.liveChanged || this.viewStopped) {
+      return this.needsFrame();
+    }
+    if (this.settleDue()) return true;
+    if (this.mergeDue()) {
+      this.mergeRestedRows();
+      this.disposeUnusedSpare();
+      this.mergedUndrawn ||= this.changed;
+      this.changed = false;
+    }
+    return this.mergedUndrawn && !this.mergeDue();
+  }
+
+  private disposeUnusedSpare(): void {
+    if (
+      this.chunkMerging.spare.length > 0 &&
+      !this.meshesWait() &&
+      this.chunkMerging.nextAt === NO_MERGE_WANTED
+    ) {
+      this.chunkMerging.disposeSpare();
+    }
   }
 
   deferredRenderPending(): boolean {
