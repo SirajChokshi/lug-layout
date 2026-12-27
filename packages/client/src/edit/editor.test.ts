@@ -11318,6 +11318,68 @@ it("restores a deleted piece of one copy of a builder's set while another copy's
   expect(placedRefs(editor).find(({ ref }) => ref === item)?.x).toBe(second.x);
 }, 240_000);
 
+it("tells apart the copies of a builder's own set that a detached piece can go back into, with and without a table", async () => {
+  const { editor, item, place, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  const select = (ref: string, x?: number): void => {
+    const copy = editor
+      .placedCopies(new Set([ref]))
+      .find((candidate) => x === undefined || candidate.x === x);
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+  const labels = () => (editor.snapshot().selection?.putBack ?? []).map(({ label }) => label);
+
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  select(piece);
+  editor.moveSelectionBy(0, 40 * STUD, 0);
+
+  await place(item, 60 * STUD, 0);
+  editor.chooseItem(null);
+  const second = placedRefs(editor).find(({ ref }) => ref === item);
+  if (!second) throw new Error("the second copy isn't placed");
+  select(item);
+  const whole = editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  if (figure === undefined) throw new Error("the second copy has no figure");
+  editor.selectInAssembly(figure);
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+
+  select(piece);
+  expect(labels().toSorted()).toEqual([
+    `Put back into ${MY_STATION_PLATFORM} (60 studs right from the layout's starting point)`,
+    `Put back into ${MY_STATION_PLATFORM} (at the layout's starting point)`,
+  ]);
+
+  editor.checkLayout();
+  await vi.waitFor(() => {
+    expect(labels()).toHaveLength(2);
+    for (const label of labels()) expect(label).toMatch(/\(on Table 1, /u);
+  });
+  expect(new Set(labels()).size).toBe(2);
+  for (const label of labels()) expect(label).not.toMatch(/ · \d+$/u);
+
+  editor.undo(0);
+  await vi.waitFor(() => {
+    expect(labels().toSorted()).toEqual([
+      `Put back into ${MY_STATION_PLATFORM} (60 studs right from the layout's starting point)`,
+      `Put back into ${MY_STATION_PLATFORM} (at the layout's starting point)`,
+    ]);
+  });
+  expect(placedRefs(editor).filter(({ ref }) => ref === rest)).toHaveLength(2);
+}, 240_000);
+
 it("leaves a separate nested piece out when restoring a deleted piece of one of several copies", async () => {
   const file = "my-nested-building.mpd";
   const { editor, catalog, item, place } = await placedSet(

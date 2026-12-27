@@ -621,6 +621,7 @@ const MOST_WORDS_FOR_REPEATS = 1 << 23;
 const REPEATS_IN_ROOM = 8;
 const DROPPED_QUESTIONS = 1 << 14;
 const FEWEST_BLOCKERS = 64;
+const MOST_KEPT_BLOCKERS = 1024;
 const NO_BLOCKER_LISTED = -1;
 const EPOCH_TAG = -3;
 const STATELESS = -1;
@@ -3502,7 +3503,11 @@ export class LayoutLink {
   }
 
   request(): LayoutWords {
-    const words = this.requestWords.reset();
+    return this.requestInto(this.requestWords);
+  }
+
+  requestInto(into: LayoutWords): LayoutWords {
+    const words = into.reset();
     this.withdrawnIds.writeTo(words);
     this.laidIds.writeTo(words);
     return words;
@@ -3692,6 +3697,17 @@ export class LayoutLink {
     known.id = walk;
     known.count = 0;
     return walk;
+  }
+
+  get drivesWalks(): boolean {
+    return this.drive !== DRIVEN_ELSEWHERE;
+  }
+
+  finishDrivenWalk(): void {
+    if (!this.drivesWalks || this.owedReplies === 0) return;
+    for (const walk of this.walks) {
+      if (walk.running) this.walkAnswer(walk.id, Number.POSITIVE_INFINITY);
+    }
   }
 
   walkAnswer(walk: number, deadlineMs: number, budget: number = NO_BUDGET): LayoutCursor | null {
@@ -4767,6 +4783,8 @@ export class LayoutTrackEngine {
   private blockerAnswers = new Int32Array(64);
   private blockerAnswered = 0;
   private blockerCursor = 0;
+  private readonly blockerContext = new LayoutWords();
+  private readonly blockerContextNow = new LayoutWords();
   private readonly blockerHashValue = new Float64Array(1);
   private readonly blockerHashBits = new Uint32Array(this.blockerHashValue.buffer);
 
@@ -4774,13 +4792,10 @@ export class LayoutTrackEngine {
     if (this.blockerBatching) return run();
     this.sync();
     this.blockerBatching = true;
-    this.blockerInput.reset();
-    this.blockerCount = 0;
-    this.blockerHeads.fill(NO_BLOCKER_LISTED);
-    this.blockerAnswered = 0;
     const revision = this.revision;
     const generation = this.link.generation;
     const generationB = this.link.generationB;
+    this.keepBlockersFor(revision, generation, generationB);
     try {
       for (;;) {
         this.blockerMissing = false;
@@ -4810,6 +4825,29 @@ export class LayoutTrackEngine {
     } finally {
       this.blockerBatching = false;
     }
+  }
+
+  private keepBlockersFor(revision: number, generation: number, generationB: number): void {
+    const now = this.link.requestInto(this.blockerContextNow);
+    now.push(revision);
+    now.push(generation);
+    now.push(generationB);
+    const kept = this.blockerContext;
+    const reusable =
+      this.link.status.state === "loaded" &&
+      this.blockerAnswered === this.blockerCount &&
+      this.blockerCount <= MOST_KEPT_BLOCKERS &&
+      kept.count === now.count;
+    if (reusable) {
+      let k = 0;
+      while (k < now.count && Object.is(kept.words[k], now.words[k])) k++;
+      if (k === now.count) return;
+    }
+    kept.reset().copy(now.words, 0, now.count);
+    this.blockerInput.reset();
+    this.blockerCount = 0;
+    this.blockerHeads.fill(NO_BLOCKER_LISTED);
+    this.blockerAnswered = 0;
   }
 
   private fetchBlockers(): void {
