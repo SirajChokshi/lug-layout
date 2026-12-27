@@ -3633,17 +3633,6 @@ export class WorldSession implements IWorldSession {
       missingUnderlay = unshownUnderlayText(manifest.name, error);
       return null;
     });
-    if (opening === "reloaded") {
-      const kept = new Set<string>();
-      await this.ensureImports(contents, fileOf, kept);
-      await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
-      if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
-      this.keptModels = kept;
-      void this.warnOfUnreadConnectors(kept);
-      this.keepOpenPicture(id, true);
-      await this.restoreUndoHistory(id);
-      return;
-    }
     const kept = new Set<string>(contents.models);
     const placed = { shards: contents.shards, consists: contents.consists };
     const placedImports = referencedImports(placed.shards, placed.consists);
@@ -3667,6 +3656,18 @@ export class WorldSession implements IWorldSession {
         if (placedImports.has(sha256)) failed.push(message);
         return undefined;
       });
+    if (opening === "reloaded") {
+      await this.ensureImports(contents, readable, kept, settle, NO_SOURCES, failed);
+      for (const sha256 of contents.models) if (unread.has(sha256)) kept.add(sha256);
+      await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
+      if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
+      this.keptModels = kept;
+      this.reportSkippedModels(manifest.name, opened.refusals, failed);
+      void this.warnOfUnreadConnectors(kept);
+      this.keepOpenPicture(id, true);
+      await this.restoreUndoHistory(id);
+      return;
+    }
     const listedAlready = contents.models.filter((sha256) => this.importedFiles.has(sha256));
     const importing = this.ensureImports(
       { ...placed, models: listedAlready },
@@ -3828,7 +3829,7 @@ export class WorldSession implements IWorldSession {
           kind === "refused" ? `the imported file ${file.name} can't be placed any more` : null,
         (error: unknown) => {
           if (failed === null) throw error;
-          failed.push(errorText(error));
+          if (forPlacement) failed.push(errorText(error));
           return `${errorText(error)} (tried again the next time it opens)`;
         },
       );
