@@ -37,6 +37,10 @@ const PLAN_HALF_HEIGHT_LDU = 400;
 const FRAMES_TO_SETTLE = 6;
 const BETWEEN_TWO_CHUNKS_LDU = 3_400;
 const PAST_THE_SECOND_CHUNK_LDU = 8_500;
+const HIGH_UP_LDU = 12_000;
+const LOW_DOWN_LDU = 600;
+const REST_MS = 1_000;
+const RESTS_TO_NEAR = 4;
 
 interface Placed {
   readonly shape: number;
@@ -132,6 +136,7 @@ function chunkDrawnAs(backend: ThreeSceneBackend, key: number): string[] {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -165,6 +170,46 @@ describe("a chunk's see-through parts joined in one mesh", () => {
     expect({ far: seenAt("far"), mid: seenAt("mid"), waits: backend.needsFrame() }).toEqual({
       far: ["joined"],
       mid: ["joined"],
+      waits: false,
+    });
+  });
+
+  it("take in a mesh that arrived for the level the view goes to", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const { backend } = await backendWith([part("a", 20), part("b", 30), part("c", 25)]);
+    const lookFrom = (height: number) => {
+      backend.setView(Float64Array.of(20, height, 81, 20, 0, 80, PERSPECTIVE_VIEW));
+      for (let rest = 0; rest < RESTS_TO_NEAR; rest++) {
+        settle(backend);
+        vi.advanceTimersByTime(REST_MS);
+      }
+      const record = backend["chunks"].get(1);
+      if (!record) throw new Error("the chunk is gone");
+      return {
+        drawn: drawnAs(record.group),
+        glassCorners: record.glass.map(({ mesh }) => mesh.geometry.index?.count),
+      };
+    };
+    const glass = [
+      { shape: 0, z: 0 },
+      { shape: 1, z: 40 },
+      { shape: 2, z: 80 },
+    ];
+    const solid = [
+      { shape: 1, z: 160 },
+      { shape: 2, z: 200 },
+    ];
+    const chunk = clear([...glass, ...solid], { voxelized: Uint8Array.of(1, 0, 0, 0, 0) });
+    chunk.colorIndex.fill(0, glass.length);
+    backend.setPartMeshes([{ index: 0, level: "far", part: part("block", 10) }]);
+    backend.setChunk(1, chunk);
+    const high = lookFrom(HIGH_UP_LDU);
+    backend.setPartMeshes([{ index: 0, level: "detailed", part: heavyPart("a") }]);
+    const low = lookFrom(LOW_DOWN_LDU);
+
+    expect({ high, low, waits: backend.needsFrame() }).toEqual({
+      high: { drawn: ["joined", "joined"], glassCorners: [2 * 3] },
+      low: { drawn: ["joined", "joined"], glassCorners: [3 * HEAVY_TRIANGLES + 2 * 3] },
       waits: false,
     });
   });
