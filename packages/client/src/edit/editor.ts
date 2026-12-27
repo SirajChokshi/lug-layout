@@ -26804,15 +26804,33 @@ export class Editor implements IEditor, IEditedWorld {
     if (queue === this.queuedEdits) this.noteLayoutWaiting();
   }
 
-  private deferSelectDragEvent(action: () => void, moving: boolean): boolean {
+  private deferSelectDragEvent(
+    ndcX: number,
+    ndcY: number,
+    moving: boolean,
+    eventTimeMs = 0,
+  ): boolean {
     const drag = this.selectDragBehindGroup;
     if (drag === null || this.replayingSelectDrag) return false;
     if (drag.cancelled) return true;
     if (this.clickQueued() || this.afterQueuedClick.length > 0 || this.queuedEdits.length > 0) {
-      this.queueSelectDrag(drag, action, moving);
+      this.queueSelectDragEvent(drag, ndcX, ndcY, moving, eventTimeMs);
       return true;
     }
     return false;
+  }
+
+  private queueSelectDragEvent(
+    drag: { cancelled: boolean },
+    ndcX: number,
+    ndcY: number,
+    moving: boolean,
+    eventTimeMs: number,
+  ): void {
+    const action = moving
+      ? () => this.selectDragMove(ndcX, ndcY)
+      : () => this.selectDragEnd(ndcX, ndcY, eventTimeMs);
+    this.queueSelectDrag(drag, action, moving);
   }
 
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null {
@@ -27078,7 +27096,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectDragMove(ndcX: number, ndcY: number): void {
-    if (this.deferSelectDragEvent(() => this.selectDragMove(ndcX, ndcY), true)) return;
+    if (this.selectDragBehindGroup !== null && this.deferSelectDragEvent(ndcX, ndcY, true)) {
+      return;
+    }
     if (this.cancelledQueuedDrag && this.editing === 0) return;
     if (this.queuedSelectDrag && this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueDragMove("selectDragMove", ndcX, ndcY);
@@ -27138,10 +27158,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    const deferred = this.deferSelectDragEvent(
-      () => this.selectDragEnd(ndcX, ndcY, eventTimeMs),
-      false,
-    );
+    const deferred = this.deferSelectDragEvent(ndcX, ndcY, false, eventTimeMs);
     if (!this.replayingSelectDrag) this.selectDragBehindGroup = null;
     if (deferred) return;
     if (this.cancelledQueuedDrag && this.editing === 0) {
