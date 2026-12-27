@@ -3,6 +3,7 @@ import { issueText } from "@brr/schema/decode";
 import { OWNED_PARTS_FILE_VERSION } from "@brr/schema/owned-parts";
 import { OWNED_PARTS_REPOSITORY, type IOwnedPartsRepository } from "@brr/storage";
 import { inject, injectable } from "inversify";
+import { unreadFileText } from "../edit/error-text.ts";
 
 export interface OwnedPartsView {
   readonly loaded: boolean;
@@ -75,7 +76,11 @@ export class OwnedPartsService implements IOwnedParts {
   importFile(file: TextFile): Promise<void> {
     return this.serially(async () => {
       const { name } = file;
-      const text = await file.text();
+      const text = await file.text().catch(() => null);
+      if (text === null) {
+        this.publish({ problem: unreadFileText(name) });
+        return;
+      }
       const read = readOwnedPartsCsv(name, text);
       if (!read.ok) {
         this.publish({ problem: read.problem });
