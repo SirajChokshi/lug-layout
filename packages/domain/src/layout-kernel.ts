@@ -48,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 74;
+export const LAYOUT_PROTOCOL = 86;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -291,6 +291,7 @@ export interface RoadSurfaceCells {
   readonly studSixteenths: ArrayLike<number>;
   readonly road: ArrayLike<number>;
   readonly occupied: ArrayLike<number>;
+  readonly patches?: Float64Array;
 }
 
 export interface RoadCellVolumes {
@@ -1062,6 +1063,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_surface: Call;
   readonly brr_layout_roads_parts: Call;
   readonly brr_layout_roads_surface_unload: Call;
+  readonly brr_layout_roads_surface_patches: Call;
   readonly brr_layout_roads_street_sides: Call;
   readonly brr_layout_roads_body: Call;
   readonly brr_layout_roads_body_unload: Call;
@@ -1264,6 +1266,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_surface",
   "brr_layout_roads_parts",
   "brr_layout_roads_surface_unload",
+  "brr_layout_roads_surface_patches",
   "brr_layout_roads_street_sides",
   "brr_layout_roads_body",
   "brr_layout_roads_body_unload",
@@ -1490,6 +1493,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_surface: take("brr_layout_roads_surface"),
     brr_layout_roads_parts: take("brr_layout_roads_parts"),
     brr_layout_roads_surface_unload: take("brr_layout_roads_surface_unload"),
+    brr_layout_roads_surface_patches: take("brr_layout_roads_surface_patches"),
     brr_layout_roads_street_sides: take("brr_layout_roads_street_sides"),
     brr_layout_roads_body: take("brr_layout_roads_body"),
     brr_layout_roads_body_unload: take("brr_layout_roads_body_unload"),
@@ -6539,6 +6543,14 @@ export class LayoutKernel {
         surface.rows,
       ),
     );
+    const patches = surface.patches;
+    if (patches !== undefined && patches.length > 0) {
+      const patchAt = this.stageFloats(patches.length);
+      this.floatView.set(patches, patchAt);
+      this.roads(
+        this.exports.brr_layout_roads_surface_patches(lowHalf(key), highHalf(key), patches.length),
+      );
+    }
   }
 
   roadsParts(parts: RoadParts): BuiltRoadSurface {
@@ -6567,6 +6579,16 @@ export class LayoutKernel {
       road[c] = flags & ROAD_CELL_MASK;
       occupied[c] = (flags >> ROAD_OCCUPIED_SHIFT) & ROAD_CELL_MASK;
     }
+    const patchStart = from + cells * ROAD_SURFACE_CELL_WORDS;
+    const patchWords = built - ROAD_PARTS_HEADER_WORDS - cells * ROAD_SURFACE_CELL_WORDS;
+    const patches = new Float64Array(patchWords / 2);
+    if (patches.length > 0) {
+      const view = new DataView(patches.buffer);
+      for (let i = 0; i < patches.length; i++) {
+        view.setUint32(i * 8, words[patchStart + i * 2] ?? 0, true);
+        view.setUint32(i * 8 + 4, words[patchStart + i * 2 + 1] ?? 0, true);
+      }
+    }
     const surface: RoadSurface = {
       minX: parts.minX,
       minZ: parts.minZ,
@@ -6576,6 +6598,7 @@ export class LayoutKernel {
       studSixteenths,
       road,
       occupied,
+      ...(patches.length > 0 ? { patches } : {}),
     };
     return { road: surface, skippedRoadParts };
   }
