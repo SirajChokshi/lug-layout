@@ -8827,6 +8827,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.loadTrackSupport();
     }
     this.clearanceDirty = true;
+    this.checkSettledLayout();
+  }
+
+  private checkSettledLayout(): void {
     this.settleOr("layout checks", this.checkLayoutNow);
     if (this.deferredWork.has("layout checks"))
       this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
@@ -14164,7 +14168,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.railsChanged();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
-    this.settleOr("crossings", this.showCrossingsNow);
+    this.checkSettledLayout();
     this.update(this.tracks.view());
   }
 
