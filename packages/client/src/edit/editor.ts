@@ -5025,6 +5025,11 @@ function digestText(text: string): Promise<string> {
   return contentSha256(stampBytes.subarray(0, bytes.written));
 }
 
+interface HistoryStamp {
+  readonly sorted: string;
+  readonly unsorted: () => Promise<string>;
+}
+
 function stampNumber(_key: string, value: unknown): unknown {
   return typeof value === "bigint" ? `${value}n` : value;
 }
@@ -28134,7 +28139,7 @@ export class Editor implements IEditor, IEditedWorld {
       return swap === undefined ? [] : [[serial, swap] as const];
     });
     return {
-      stamp: await stamp,
+      stamp: (await stamp).sorted,
       history,
       ...(moduleSwaps.length === 0 ? {} : { moduleSwaps }),
       titles: [...history.done, ...history.undone].flatMap(({ serial }) => {
@@ -28149,8 +28154,8 @@ export class Editor implements IEditor, IEditedWorld {
     const history = this.history;
     const revision = history.revision;
     const stamp = await this.historyStamp();
-    if (kept.stamp !== stamp || this.history !== history || history.revision !== revision)
-      return false;
+    const matches = kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted());
+    if (!matches || this.history !== history || history.revision !== revision) return false;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
       return false;
     this.stepTitles = new Map(kept.titles);
@@ -28215,7 +28220,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private async historyStamp(): Promise<string> {
+  private async historyStamp(): Promise<HistoryStamp> {
     const world = this.world;
     const refs = this.catalog.refs();
     const known = this.stampRefs;
@@ -28243,23 +28248,25 @@ export class Editor implements IEditor, IEditedWorld {
       digests.push(digest);
     }
     digests.sort();
-    const laid = JSON.stringify([digests, this.trackRecords()], stampNumber);
-    const rest = JSON.stringify(
-      [
-        this.consistRecords(),
-        this.annotations.records(),
-        this.plans.plans(),
-        this.plans.activePlanId(),
-        this.plans.tableTypes(),
-        this.layers.table().layers,
-        this.groupTable.groups,
-        this.events.event(),
-        this.stationList,
-        this.stationRouteList,
-      ],
-      stampRecord,
-    );
-    return digestText(laid + rest);
+    const laid = [digests, this.trackRecords()];
+    const rest = [
+      this.consistRecords(),
+      this.annotations.records(),
+      this.plans.plans(),
+      this.plans.activePlanId(),
+      this.plans.tableTypes(),
+      this.layers.table().layers,
+      this.groupTable.groups,
+      this.events.event(),
+      this.stationList,
+      this.stationRouteList,
+    ];
+    return {
+      sorted: await digestText(
+        JSON.stringify(laid, stampNumber) + JSON.stringify(rest, stampRecord),
+      ),
+      unsorted: () => digestText(JSON.stringify([...laid, ...rest], stampNumber)),
+    };
   }
 
   contents(): WorldContents {

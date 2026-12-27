@@ -8030,6 +8030,37 @@ describe("a reopened world whose own models are still importing", () => {
     }).toEqual({ world: authored, placements: 2, rulers: 1, fileError: null });
   }, 240_000);
 
+  it("keeps undo when the world is renamed while a model it keeps but doesn't place is still importing", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+    await authoring.editor.saveWorld();
+    const { undoDepth } = authoring.editor.snapshot().history;
+    const imports = Promise.withResolvers<void>();
+    const { editor } = await heldEditor(factory, imports.promise);
+    await modelsIn(editor);
+    const whileImporting = editor.snapshot().history.undoDepth;
+    const renamed = await editor.renameWorld(editor.snapshot().world?.id ?? "", "My square");
+    await editor.saveWorld();
+    imports.resolve();
+    await vi.waitFor(() => expect(editor.snapshot().history.undoDepth).toBe(undoDepth), {
+      timeout: 60_000,
+    });
+    editor.undo(0);
+
+    expect({ undoDepth, whileImporting, renamed }).toEqual({
+      undoDepth: 1,
+      whileImporting: 0,
+      renamed: true,
+    });
+    expect(editor.snapshot().placements).toBe(0);
+  }, 240_000);
+
   it("refuses notes and track edits until every model is in, and leaves nothing unsaved", async () => {
     const factory = new IDBFactory();
     await authoredWorld(factory);
@@ -23778,6 +23809,36 @@ it.each<{
   },
   120_000,
 );
+
+const ONE_BASEPLATE_STAMP_BEFORE_SORTED_FIELDS =
+  "95153a597f137a372c5d2bcc4b3179929795add49f68c8926adb10e6c3326c79";
+
+it("takes back the undo history of a world with one baseplate that was stored before its stamp sorted each record's fields", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend, container } = await open();
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await editor.saveWorld();
+  const repository = container.get(WORLD_REPOSITORY);
+  const id = editor.snapshot().world?.id ?? "";
+  const kept = Object(await repository.undoHistory(id));
+  await repository.putUndoHistory(id, {
+    ...kept,
+    stamp: ONE_BASEPLATE_STAMP_BEFORE_SORTED_FIELDS,
+  });
+
+  const reloaded = (await open()).editor;
+  await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(1), {
+    timeout: 10_000,
+  });
+  reloaded.undo(0);
+
+  expect(kept.stamp).not.toBe(ONE_BASEPLATE_STAMP_BEFORE_SORTED_FIELDS);
+  expect(reloaded.snapshot().placements).toBe(0);
+}, 120_000);
 
 it("keeps undo across a reload when choosing another active plan was the last thing done before it", async () => {
   const factory = new IDBFactory();
