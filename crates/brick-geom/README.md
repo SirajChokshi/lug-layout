@@ -4,6 +4,7 @@ The brick engine's plane geometry, built on `brick-math`: bearings and arcs arou
 
 - **Circles.** A `Bearing` is a direction from a circle's centre. It's a `Turn` when the direction identifies to one of 48 equal turns within the 0.0005 LDU identification limit (`brick_math::identify`), and the exact `Direction` otherwise. `span` gives the `ArcSpan` from the first to the last of the bearings an arc passes through, `contains` asks whether an arc holds a bearing, and `covers_circle` whether arcs close the whole circle. `Approximate` and `approximate_span` do the same for float directions with a stated uncertainty.
 - **Homogeneous points.** `Homogeneous` keeps an exact point with a weight, so `relative` gives its direction from a centre without dividing. `clip_between`, `touches_origin` and `ray_crosses` answer, in exact arithmetic, what a polygon of such directions does around the origin.
+- **Polygon unions.** `polygon_union::union_projection` computes the exact union boundary of polygons projected onto a plane, including holes.
 - **Clipping.** `clip_to_box` clips a triangle to an axis-aligned box, keeping at most `MAX_CLIPPED_VERTICES` vertices, and `polygon_area` measures what's left.
 
 ```rust
