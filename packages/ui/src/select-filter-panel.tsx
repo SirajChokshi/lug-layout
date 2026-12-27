@@ -1,18 +1,19 @@
-import type {
-  IEditor,
-  ILayerService,
-  SelectKinds,
-  SelectShape,
-  SelectionFilter,
+import {
+  SELECT_KINDS_LABEL,
+  type IEditor,
+  type ILayerService,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { InspectorSection } from "./inspector-section.tsx";
 import { useId, useSyncExternalStore } from "react";
 
 const KINDS: ReadonlyArray<{ readonly kinds: SelectKinds; readonly label: string }> = [
-  { kinds: "everything", label: "Everything" },
-  { kinds: "track", label: "Track" },
-  { kinds: "models", label: "Models" },
+  { kinds: "everything", label: SELECT_KINDS_LABEL.everything },
+  { kinds: "track", label: SELECT_KINDS_LABEL.track },
+  { kinds: "models", label: SELECT_KINDS_LABEL.models },
 ];
 
 const SHAPES: ReadonlyArray<{ readonly shape: SelectShape; readonly label: string }> = [

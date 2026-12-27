@@ -753,9 +753,11 @@ import {
 import type { KeyboardStep, LatticeCell } from "../input/keyboard-aim.ts";
 import {
   ANY_SELECTION,
+  SELECT_KINDS_LABEL,
   beyondCut,
   cutSideOf,
   filterTakes,
+  kindsTake,
   type BoxRule,
   type CutSide,
   type SelectionFilter,
@@ -5424,9 +5426,10 @@ export class Editor implements IEditor, IEditedWorld {
   private olderNumbers = false;
   private convertedPlacements: ReadonlyArray<{ readonly x: number; readonly z: number }> = [];
   private convertedTrainTexts: ReadonlyArray<string> = [];
+  private pickedLayer: number | null = null;
   private readonly pickedLayers = {
     isHidden: (layer: number): boolean => {
-      const taken = this.state.selectionFilter.layer;
+      const taken = this.pickedLayer;
       return (taken !== null && layer !== taken) || this.layers.table().isHidden(layer);
     },
   };
@@ -17689,7 +17692,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const picked = pick();
-    const refusal = picked ? this.selectionRefusal(picked) : null;
+    const refusal = picked ? this.selectionRefusal(picked) : this.outsideFilterRefusal();
     if (refusal !== null) {
       this.select([]);
       this.update({ selectionRefusal: refusal });
@@ -18028,7 +18031,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.gesture) return;
     this.dismissFailedPick();
     const picked = this.pickAt(ndcX, ndcY);
-    if (!picked) return;
+    if (!picked) {
+      const outside = this.outsideFilterRefusal();
+      if (outside !== null) this.update({ selectionRefusal: outside });
+      return;
+    }
     const refusal = this.selectionRefusal(picked);
     if (refusal !== null) {
       this.update({ selectionRefusal: refusal });
@@ -18153,7 +18160,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.hoverStale = true;
-    this.update({ selectionFilter: { ...requested, layer } });
+    this.update({ selectionFilter: { ...requested, layer }, selectionRefusal: null });
   }
 
   selectedPlacements(): ReadonlyArray<PlacementKey> {
@@ -18230,13 +18237,18 @@ export class Editor implements IEditor, IEditedWorld {
   private reportLeftOut(
     locked: ReadonlyArray<SelectionMember>,
     chosen: ReadonlyArray<SelectionMember>,
-    hidden: ReadonlyArray<SelectionMember> = [],
+    hidden: ReadonlyArray<SelectionMember> = NO_MEMBERS,
+    filteredOut: ReadonlyArray<SelectionMember> = NO_MEMBERS,
   ): void {
     const inBlockedGroups = chosen.filter(
       (member) => this.selectable(member) && !this.selection.has(member),
     );
+    const outsideFilter = filteredOut.filter((member) => !this.selection.has(member));
     const leftOut = [
       ...(hidden.length > 0 ? [`${tallyText(tallyOf(hidden))} on hidden layers left out.`] : []),
+      ...(outsideFilter.length > 0
+        ? [`${tallyText(tallyOf(outsideFilter))} outside the Select filter left out.`]
+        : []),
       ...(locked.length > 0 ? [`${tallyText(tallyOf(locked))} on locked layers left out.`] : []),
       ...(inBlockedGroups.length > 0
         ? [
@@ -18269,9 +18281,14 @@ export class Editor implements IEditor, IEditedWorld {
     return handle !== null && (this.trainLayer(handle) ?? BASE_LAYER_ID) === filter.layer;
   }
 
-  private pickOnRay(ray: Float64Array, out: MemberHit, drill = false): boolean {
+  private pickOnRay(
+    ray: Float64Array,
+    out: MemberHit,
+    drill = false,
+    filter: SelectionFilter = this.state.selectionFilter,
+  ): boolean {
+    this.pickedLayer = filter.layer;
     const layers = this.pickedLayers;
-    const filter = this.state.selectionFilter;
     const models = this.placed.models();
     const holds = this.levelHold();
     let best: PlacedModel | null = null;
@@ -19714,6 +19731,26 @@ export class Editor implements IEditor, IEditedWorld {
           remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
         })
       : null;
+  }
+
+  private outsideFilterRefusal(): string | null {
+    const filter = this.state.selectionFilter;
+    if (filter.kinds === "everything" && filter.layer === null) return null;
+    const hit = this.clickHit;
+    const member = this.pickOnRay(this.ray, hit, false, ANY_SELECTION) ? hit.member() : null;
+    hit.clear();
+    if (member === null) return null;
+    const ownRefusal = this.selectionRefusal(member);
+    if (ownRefusal !== null) return ownRefusal;
+    const byKind = !kindsTake(filter.kinds, member.kind);
+    const layer = byKind && this.memberLayer(member) === filter.layer ? null : filter.layer;
+    return reasonText({
+      code: REASON.outsideSelectFilter,
+      subjects:
+        layer === null ? [] : [layerSubject(layer, this.layers.table().layer(layer)?.name ?? "")],
+      ...(byKind && { detail: SELECT_KINDS_LABEL[filter.kinds] }),
+      remedies: [{ code: REMEDY.changeSelectFilter, subjects: [] }],
+    });
   }
 
   private selectionRefusal(member: SelectionMember): string | null {
@@ -25178,10 +25215,11 @@ export class Editor implements IEditor, IEditedWorld {
     const gesture = this.gesture;
     if (!gesture || gesture.kind === "paste") return;
     if (gesture.kind === "box") {
-      const inside = this.membersInBox(gesture, ndcX, ndcY);
+      const filteredOut: SelectionMember[] = [];
+      const inside = this.membersInBox(gesture, ndcX, ndcY, filteredOut);
       this.endGesture();
       this.select(this.boxSelection(gesture, inside));
-      this.reportLeftOut(this.lockedInBox, inside);
+      this.reportLeftOut(this.lockedInBox, inside, NO_MEMBERS, filteredOut);
       return;
     }
     if (gesture.kind === "train") {
@@ -26426,7 +26464,12 @@ export class Editor implements IEditor, IEditedWorld {
     return modelMoves || pieceMoves;
   }
 
-  private membersInBox(drag: BoxDrag, ndcX: number, ndcY: number): ReadonlyArray<SelectionMember> {
+  private membersInBox(
+    drag: BoxDrag,
+    ndcX: number,
+    ndcY: number,
+    filteredOut: SelectionMember[] | null = null,
+  ): ReadonlyArray<SelectionMember> {
     this.lockedInBox = NO_MEMBERS;
     const contains = drag.cut
       ? this.beyondCutAt(drag, ndcX, ndcY)
@@ -26438,8 +26481,9 @@ export class Editor implements IEditor, IEditedWorld {
     const locked: SelectionMember[] = [];
     const take = (member: SelectionMember): void => {
       const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
-      if (layers.isHidden(layer) || !filterTakes(filter, member.kind, layer)) return;
-      if (layers.isLocked(layer)) locked.push(member);
+      if (layers.isHidden(layer)) return;
+      if (!filterTakes(filter, member.kind, layer)) filteredOut?.push(member);
+      else if (layers.isLocked(layer)) locked.push(member);
       else inside.push(member);
     };
     for (const { handle } of this.railYard.trains()) {
