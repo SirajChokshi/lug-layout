@@ -503,13 +503,17 @@ fn open_ends(outlines: &[Outline], pieces: &[LaidPiece], sides: &[Range<usize>])
                 let past = posed_studs(other)[facing % 2] - at[facing % 2];
                 (if facing < 2 { past } else { -past }) > -TOUCH_LDU
             };
+            let mirrored = if facing.is_multiple_of(2) { 1 } else { -1 };
+            let on_grid =
+                (1..4).all(|turn| end.position[turn] == mirrored * end.position[8 - turn]);
             let leads = ends
                 .iter()
                 .filter(|(other, _)| *other == index)
                 .filter(|(_, other)| ahead(other))
                 .count()
                 == 1;
-            (heading % QUARTER_TURNS == 0 && joints[&end.position] == 1 && leads).then(|| OpenEnd {
+            let open = heading % QUARTER_TURNS == 0 && joints[&end.position] == 1;
+            (open && on_grid && leads).then(|| OpenEnd {
                 at,
                 facing,
                 sides: sides[index].clone(),
@@ -978,6 +982,18 @@ mod tests {
         let upright = laid(&outlines, &[0; 8], at_studs(20, 3, 4));
         let deep = studs_of(&[[0, 0, 40, 128]]);
         assert_eq!(fit(&deep, &outlines, &upright), ROOM_OFF_HERE);
+    }
+
+    #[test]
+    fn an_end_tongue_hangs_past_an_edge_only_where_whole_moves_can_bring_the_end_to_it() {
+        let outlines = [straight_with_tongues(), curve_with_sleepers()];
+        let bent = laid(&outlines, &[1, 0], at_studs(5, 20, 15));
+        assert_eq!(normalize_heading(bent[1].pose.heading), 0);
+        let bound = bent.iter().map(|piece| piece.bounds).reduce(union).unwrap();
+        let wide = bound.max_x - bound.min_x;
+        let table = |wide: f64| region(vec![rect(0.0, 0.0, wide, 1000.0)]);
+        assert_eq!(fit(&table(wide + 1.0), &outlines, &bent), ROOM_OFF_HERE);
+        assert_eq!(fit(&table(wide - 5.0), &outlines, &bent), ROOM_TOO_BIG);
     }
 
     #[test]
