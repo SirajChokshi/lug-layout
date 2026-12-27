@@ -1027,6 +1027,7 @@ it.each([
 ])(
   "asks for a frame when $what changed, redrawing the still scene in it: $stillChanged",
   ({ change, stillChanged }) => {
+    stopClock();
     const backend = laidOut("3D view");
     backend.setVehicle(1, chunkOf(0));
     markedUp(backend);
@@ -3207,6 +3208,7 @@ const MID_EYE_HEIGHT_LDU = 3_000;
 const FAR_TIER_EYE_HEIGHT_LDU = 12_000;
 
 it("draws a chunk's new tier into the shadow map on the first frame the view rests, which it asks for, but at once when the chunk leaves the far tier", () => {
+  stopClock();
   const shadowed = shadowedBackend([[0, 0]]);
   const { backend } = shadowed;
   backend.setFarStuds([]);

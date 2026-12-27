@@ -1,4 +1,4 @@
-import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
+import { isLayoutPending, LAYOUT_PENDING, type LayoutLink } from "../layout/layout-link.ts";
 import type { IPlacementSearch, TableStanding } from "../layout/layout-placement-search.ts";
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
@@ -406,6 +406,7 @@ export class PlanFacts {
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
       for (const model of this.queuedHeld) this.owed.add(model);
+      return 0;
     }
     for (const model of this.dirty) {
       if (!this.placed.contains(model)) continue;
@@ -694,16 +695,23 @@ export class PlanFacts {
       this.asked = new Int32Array(this.queuedHeld.length * 4);
       this.answered = new Int32Array(this.queuedHeld.length * 2);
     }
+    let pending = 0;
     for (let q = 0; q < this.queuedHeld.length; q++) {
       const model = this.queuedHeld[q];
       if (model === undefined) continue;
-      const id = this.measurableIdOf(model);
-      if (id === NOT_PLACED) continue;
-      this.asked[count * 2] = id;
-      this.asked[count * 2 + 1] = this.stands(model, id) ? 1 : 0;
-      this.supportNodes.set(model.id, id);
-      count++;
+      try {
+        const id = this.measurableIdOf(model);
+        if (id === NOT_PLACED) continue;
+        const stands = this.stands(model, id);
+        this.asked[count * 2] = id;
+        this.asked[count * 2 + 1] = stands ? 1 : 0;
+        this.supportNodes.set(model.id, id);
+        count++;
+      } catch (error) {
+        if (!isLayoutPending(error) || ++pending >= 128) throw error;
+      }
     }
+    if (pending > 0) throw LAYOUT_PENDING;
     if (count === 0) return;
     if (this.layout.status.state !== "loaded") return;
     this.search.heldBy(this.asked, count, this.answered);

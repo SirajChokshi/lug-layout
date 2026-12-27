@@ -88,7 +88,12 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { isLayoutPending, LAYOUT_PENDING, type LayoutLink } from "../layout/layout-link.ts";
+import {
+  isLayoutPending,
+  LAYOUT_PENDING,
+  raiseLater,
+  type LayoutLink,
+} from "../layout/layout-link.ts";
 import { LAYOUT_LINK } from "../tokens.ts";
 import { unusedName } from "../edit/numbered-name.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
@@ -1339,13 +1344,22 @@ export class PlanService implements IPlanService {
     this.noteWaitingEdits();
   }
 
+  private dropWaitingEdits(): void {
+    this.waitingEdits.length = 0;
+    this.noteWaitingEdits();
+  }
+
   private readonly resumeEdits = (): void => {
     if (this.layout.waiting) return;
     try {
       while (this.waitingEdits.length > 0) {
         const next = this.waitingEdits[0];
         if (!next) return;
-        if (!this.editNow(next)) return;
+        try {
+          if (!this.editNow(next)) return;
+        } catch (error) {
+          raiseLater(error);
+        }
         this.waitingEdits.shift();
       }
     } finally {
@@ -1423,6 +1437,7 @@ export class PlanService implements IPlanService {
 
   open(state: PlanState): void {
     this.displayed.clear();
+    this.dropWaitingEdits();
     this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
     this.announce(OPENED);
@@ -1430,6 +1445,7 @@ export class PlanService implements IPlanService {
 
   reload(state: PlanState): void {
     this.displayed.clear();
+    this.dropWaitingEdits();
     this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
     this.announce(RELOADED);

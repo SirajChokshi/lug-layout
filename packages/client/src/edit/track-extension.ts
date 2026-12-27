@@ -181,7 +181,17 @@ function choiceCounts(choice: ExtensionChoice): ChoiceCounts {
   };
 }
 
+function sameChoice(a: ExtensionChoice, b: ExtensionChoice): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "join" && b.kind === "join") return a.joins === b.joins;
+  if (a.kind === "piece" && b.kind === "piece") {
+    return a.moves[0].piece.id === b.moves[0].piece.id && a.moves[0].from === b.moves[0].from;
+  }
+  return true;
+}
+
 export class TrackExtension {
+  private retained: { readonly from: number; readonly choice: ExtensionChoice } | null = null;
   private anchor: Pose16 | null = null;
   private anchorEnd: number | null = null;
   private continuing = false;
@@ -205,12 +215,18 @@ export class TrackExtension {
 
   tablesChanged(): void {
     const focus = this.focus;
+    const choice = focus?.options.choices[focus.index];
+    if (focus && choice) this.retained = { from: focus.from, choice };
     this.options.clear();
     if (focus) this.focusWith(focus.from);
     this.changes++;
   }
 
-  endsChanged(): void {
+  endsChanged(keepChoice = false): void {
+    const focus = this.focus;
+    const choice = focus?.options.choices[focus.index];
+    if (!keepChoice) this.retained = null;
+    else if (focus && choice) this.retained = { from: focus.from, choice };
     this.options.clear();
     this.focus = null;
     const lost = this.anchor;
@@ -299,6 +315,7 @@ export class TrackExtension {
     this.anchorEnd = end === null ? null : this.endIndex(end);
     this.anchor = this.anchorEnd === null ? null : end;
     this.focus = null;
+    this.retained = null;
     this.changes++;
   }
 
@@ -311,6 +328,7 @@ export class TrackExtension {
 
   drop(): boolean {
     const anchored = this.anchor !== null;
+    this.retained = null;
     this.anchor = null;
     this.anchorEnd = null;
     this.continuing = false;
@@ -325,6 +343,7 @@ export class TrackExtension {
     this.changes++;
     if (from === null) {
       this.focus = null;
+      this.retained = null;
       return;
     }
     this.focusWith(from);
@@ -381,6 +400,7 @@ export class TrackExtension {
     if (!focus || index < 0 || index >= focus.options.choices.length) return false;
     if (focus.index !== index) this.changes++;
     focus.index = index;
+    this.retained = null;
     return true;
   }
 
@@ -409,6 +429,7 @@ export class TrackExtension {
   }
 
   private remember(move: TrackMove, from: number): void {
+    this.retained = null;
     this.piece = move;
     this.preferred = "piece";
     this.options.clear();
@@ -418,7 +439,14 @@ export class TrackExtension {
 
   private focusWith(from: number): void {
     const options = this.optionsFrom(from);
-    this.focus = { from, options, index: this.suggested(options.choices, from) };
+    const retained = this.retained;
+    const kept =
+      retained !== null && retained.from === from
+        ? options.choices.findIndex((choice) => sameChoice(choice, retained.choice))
+        : -1;
+    const index = kept >= 0 ? kept : this.suggested(options.choices, from);
+    this.focus = { from, options, index };
+    this.retained = null;
   }
 
   private findChosen(): ExtensionRun | null {

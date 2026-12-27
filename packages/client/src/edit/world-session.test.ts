@@ -203,12 +203,18 @@ class BaseplateWorld implements IEditedWorld {
   private placed: PlacementRef[] = [];
   groups = GroupTable.empty;
   allowThirdParty = false;
+  onceSwapped: () => void = () => undefined;
+  private loads = 0;
   readonly heldKits: Array<{ name: string; shards: ReadonlyArray<WorldShardV2> }> = [];
 
   prefetchImportedModels(): void {}
 
   get placements(): number {
     return this.world.size;
+  }
+
+  contentsLoaded(): number {
+    return this.loads;
   }
 
   undoHistoryRevision(): number {
@@ -327,10 +333,12 @@ class BaseplateWorld implements IEditedWorld {
     const world = new World();
     const handles = addShards(world, shards, baseplateTarget);
     if (!handles.ok) return handles.issues;
+    this.loads += 1;
     this.world = world;
     this.history = new EditHistory(world);
     this.placed = handles.value.map((handle) => this.history.adopt(handle));
     this.groups = groups;
+    this.onceSwapped();
     return [];
   }
 
@@ -366,6 +374,10 @@ class BaseplateWorld implements IEditedWorld {
 
   async addPlan(): Promise<PlanOpening> {
     return { kind: "refused", issues: [{ path: "plan", message: "is not opened in this test" }] };
+  }
+
+  async kitSelectionContents(): Promise<Decoded<KitContents>> {
+    return this.selectionContents();
   }
 
   selectionContents(): Decoded<KitContents> {
@@ -3386,6 +3398,7 @@ describe("the watch on the open world's stored copy", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     const onItsOwn = restores.mock.calls.length;
     await tab.session.keepStoredWorld();
+    await vi.waitFor(() => expect(restores.mock.calls.length).toBeGreaterThanOrEqual(7));
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     expect({ onItsOwn, afterTheCheck: restores.mock.calls.length }).toEqual({
@@ -7940,5 +7953,74 @@ describe("saving", () => {
       ],
     });
     expect((await repository.read(id)).ok).toBe(true);
+  });
+});
+
+async function yardAndDepot() {
+  const tab = await sessionOnIndexedDb();
+  const { session, edited } = tab;
+  await session.newWorld("Depot");
+  const depot = session.view().world?.id ?? "";
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  await session.newWorld("Yard");
+  const yard = session.view().world?.id ?? "";
+  session.placementsEdited(edited.place(1));
+  session.placementsEdited(edited.place(2));
+  await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  const columns = async (id: string): Promise<ReadonlyArray<number>> => {
+    const stored = await tab.repository.read(id);
+    if (!stored.ok) throw new Error("the world isn't stored");
+    return placementXs(stored.value.shards).map((x) => x / BASEPLATE_LDU);
+  };
+  return { ...tab, depot, yard, columns };
+}
+
+const breaksOff = (): never => {
+  throw new Error("the layout worker hasn't answered yet");
+};
+
+describe("a world whose opening breaks off once its contents are in the editor", () => {
+  it("shows the world that was open again, and goes on saving that world's own contents", async () => {
+    const { session, edited, depot, yard, columns } = await yardAndDepot();
+    edited.onceSwapped = () => {
+      edited.onceSwapped = () => undefined;
+      breaksOff();
+    };
+
+    const opened = await session.openWorld(depot);
+    const { world, readOnly, fileError } = session.view();
+    session.placementsEdited(edited.place(3));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({ opened, open: world?.id, readOnly, fileError }).toEqual({
+      opened: false,
+      open: yard,
+      readOnly: false,
+      fileError: "open failed: the layout worker hasn't answered yet",
+    });
+    expect(await columns(yard)).toEqual([1, 2, 3]);
+    expect(await columns(depot)).toEqual([0]);
+  });
+
+  it("saves and exports nothing under the name of the world that was open when that world can't be shown again either", async () => {
+    const { session, edited, repository, depot, yard, columns } = await yardAndDepot();
+    edited.onceSwapped = breaksOff;
+
+    expect(await session.openWorld(depot)).toBe(false);
+    const saves = vi.spyOn(repository, "save");
+    session.placementsEdited(edited.place(3));
+    await session.saveWorld();
+
+    expect(session.view()).toMatchObject({
+      readOnly: true,
+      storageWarnings: [
+        `"Yard" couldn't be shown again after the world you opened stopped half way (the layout worker hasn't answered yet). It's stored as you left it. Reload the page to open it.`,
+      ],
+    });
+    await expect(session.exportWorld()).rejects.toThrow("reload the page to open it again");
+    expect(saves).not.toHaveBeenCalled();
+    expect(await columns(yard)).toEqual([1, 2]);
+    expect(await columns(depot)).toEqual([0]);
   });
 });

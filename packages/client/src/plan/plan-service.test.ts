@@ -8,7 +8,7 @@ import {
 } from "@brr/render";
 import { lduFromMm } from "@brr/math";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   emptyFacts,
   FACT_FLAGS,
@@ -29,12 +29,13 @@ import {
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
+import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
 import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
-import type { IPlanService } from "./plan-service.ts";
+import { PlanService, type IPlanService } from "./plan-service.ts";
 import { describeRealElements, elementCounts } from "./real-elements-text.ts";
 
 class IssueBoxBackend implements ISceneBackend {
@@ -1232,4 +1233,54 @@ it("reads a plan as buildable as planned when an official set's own file is draw
       buildable: false,
     },
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function plansWithWaitingEdits() {
+  const { plans } = planService();
+  if (!(plans instanceof PlanService)) throw new Error("the plan service is another class");
+  const engine = { answers: false };
+  const later = (run: () => void): void =>
+    plans["edit"](() => {
+      if (!engine.answers) throw LAYOUT_PENDING;
+      run();
+    });
+  const answer = (): void => {
+    engine.answers = true;
+    plans["resumeEdits"]();
+  };
+  return { plans, later, answer };
+}
+
+it("applies none of a closed world's waiting plan edits to the world opened after it", () => {
+  for (const opening of ["open", "reload"] as const) {
+    const { plans, later, answer } = plansWithWaitingEdits();
+    const empty = plans["planState"]();
+    const applied: string[] = [];
+    later(() => applied.push("closed world"));
+    expect(plans.editsWaiting()).toBe(true);
+    plans[opening](empty);
+    expect(plans.editsWaiting()).toBe(false);
+    answer();
+    expect(applied).toEqual([]);
+  }
+});
+
+it("drops a waiting plan edit that fails, says so, and still applies the ones behind it", () => {
+  const raised: Array<() => void> = [];
+  vi.stubGlobal("queueMicrotask", (run: () => void) => raised.push(run));
+  const { plans, later, answer } = plansWithWaitingEdits();
+  const applied: string[] = [];
+  later(() => {
+    throw new Error("the table is gone");
+  });
+  later(() => applied.push("second"));
+  answer();
+  expect(applied).toEqual(["second"]);
+  expect(plans.editsWaiting()).toBe(false);
+  expect(raised).toHaveLength(1);
+  expect(raised[0]).toThrow("the table is gone");
 });

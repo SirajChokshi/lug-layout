@@ -242,7 +242,7 @@ export interface ITrackWorld extends PlanTrackSource {
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   loadModelTrack(placeable: Placeable): Promise<void>;
-  keepStagedTracksOf(ids: ReadonlySet<string>): void;
+  releaseStagedTracks(spent: (id: string) => boolean): void;
   groupTrackEnds(
     models: ReadonlyArray<GroupModelTrack>,
     pieces: ReadonlyArray<GroupPieceTrack>,
@@ -1015,8 +1015,8 @@ export class TrackWorld implements ITrackWorld {
     return imported && (imported.pieces.length > 0 || imported.placed.length > 0) ? imported : null;
   }
 
-  keepStagedTracksOf(ids: ReadonlySet<string>): void {
-    for (const id of this.stagedTracks.keys()) if (!ids.has(id)) this.stagedTracks.delete(id);
+  releaseStagedTracks(spent: (id: string) => boolean): void {
+    for (const id of this.stagedTracks.keys()) if (spent(id)) this.stagedTracks.delete(id);
   }
 
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null {

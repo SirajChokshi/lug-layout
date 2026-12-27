@@ -433,6 +433,10 @@ export function readOnlyReason(
   return view.savedElsewhere ? REASON.savedElsewhere : REASON.readOnly;
 }
 
+function brokenOffText(name: string, error: unknown): string {
+  return `"${name}" couldn't be shown again after the world you opened stopped half way (${errorText(error)}). It's stored as you left it. Reload the page to open it.`;
+}
+
 function savedElsewhereText(name: string): string {
   return `Another tab saved a newer copy of "${name}", so this tab stopped saving and left that copy as it is. Export this tab's edits to keep them, or open the newer copy.`;
 }
@@ -551,6 +555,7 @@ export interface UnloadedCounts {
 
 export interface WorldLoadReport {
   readonly moved: Reason | null;
+  readonly converted?: ReadonlyArray<{ readonly x: number; readonly z: number }>;
   readonly unloaded: { readonly counts: UnloadedCounts; readonly reason: Reason } | null;
 }
 
@@ -583,6 +588,7 @@ const LEAVES_REFUSED_OUT: (sha256: string, refusal: string | null) => void = () 
 
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
+  contentsLoaded(): number;
   undoHistoryRevision(): number;
   undoHistory(): Promise<unknown>;
   restoreUndoHistory(kept: unknown): Promise<boolean>;
@@ -616,7 +622,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
-  selectionContents(): Decoded<KitContents>;
+  kitSelectionContents(): Promise<Decoded<KitContents>>;
   holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>>;
   holdMemberFile(name: string, carried: CarriedMemberFile): Promise<HeldMemberFile>;
   trainLabels(
@@ -1578,6 +1584,7 @@ export class WorldSession implements IWorldSession {
   private lastSaveError: string | null = null;
   private errorBeingRetried: string | null = null;
   private copyLost = false;
+  private contentsOpen = 0;
   private copyLostText: string | null = null;
   private unstoredModels: ReadonlyArray<string> = [];
   private readonly exportedModels = new Map<string, Set<string>>();
@@ -1711,6 +1718,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private async saveBeforeExport(): Promise<void> {
+    if (this.current !== null && this.openBrokeOff()) {
+      throw new Error("the open world isn't shown whole; reload the page to open it again");
+    }
     await this.savePendingEditsNow();
     if (this.planEditsWaiting()) {
       throw new Error(`Can't export yet: ${this.pendingEditsDetail()}`);
@@ -2252,8 +2262,13 @@ export class WorldSession implements IWorldSession {
       this.current.id !== null &&
       this.state.storageError === null &&
       !this.state.readOnly &&
-      this.state.opening === null
+      this.state.opening === null &&
+      !this.openBrokeOff()
     );
+  }
+
+  private openBrokeOff(): boolean {
+    return this.contentsOpen !== this.editedWorld().contentsLoaded();
   }
 
   private async saveNow(): Promise<void> {
@@ -2264,6 +2279,8 @@ export class WorldSession implements IWorldSession {
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
     if (this.documentDirty) this.dirty.forgetStored();
+    this.touchConvertedTrains();
+    const conversions = this.editedWorld().loadReport().converted ?? null;
     this.contentSaving = this.unsavedContent();
     const mended = this.contentSaving ? this.ungrouped : [];
     this.dirty.touchShards(mended);
@@ -2320,6 +2337,7 @@ export class WorldSession implements IWorldSession {
           this.contentSaving = false;
         });
       this.dirty.accept(change);
+      if (this.current?.id === current.id) this.storedConversions = conversions;
       if (!restored) this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       if (restored) this.undoHistoryKept = null;
@@ -3192,7 +3210,19 @@ export class WorldSession implements IWorldSession {
         next.stopFollowing();
         next.lease.release();
       }
+      await this.showAgain();
       throw error;
+    }
+  }
+
+  private async showAgain(): Promise<void> {
+    const left = this.current;
+    if (left === null || left.id === null || !this.openBrokeOff()) return;
+    try {
+      await this.loadWorld(left.id, "opened");
+    } catch (error) {
+      this.update({ readOnly: true });
+      this.warnWhileOpen(brokenOffText(left.name, error));
     }
   }
 
@@ -3281,12 +3311,14 @@ export class WorldSession implements IWorldSession {
     const sameWorld = current.id !== null && this.current?.id === current.id;
     this.events.restore(event);
     this.current = current;
+    this.contentsOpen = this.editedWorld().contentsLoaded();
     this.undoHistoryKept = null;
     this.plans = plans;
     if (held !== null && current.id !== null) this.holdOpen(current.id, held);
     this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
     this.sheetSets.showWorld(this.openSheetSets);
     this.dirty.clear();
+    this.storedConversions = null;
     this.savedNotes.reset(notes);
     this.cameraDirty = false;
     this.consistsDirty = false;
@@ -3565,6 +3597,19 @@ export class WorldSession implements IWorldSession {
       this.consistsDirty = true;
       this.scheduleSave();
     }
+    if (this.canSave() && this.touchConvertedTrains()) this.scheduleSave();
+  }
+
+  private storedConversions: ReadonlyArray<{ readonly x: number; readonly z: number }> | null =
+    null;
+
+  private touchConvertedTrains(): boolean {
+    const converted = this.editedWorld().loadReport().converted;
+    if (converted === undefined || converted.length === 0 || converted === this.storedConversions)
+      return false;
+    for (const { x, z } of converted) this.dirty.touch(x, z);
+    this.consistsDirty = true;
+    return true;
   }
 
   private async loadWorld(
@@ -3691,6 +3736,7 @@ export class WorldSession implements IWorldSession {
     if (placedLate) {
       const issues = await this.editedWorld().addArrived(manifest.name);
       if (issues.length > 0) throw new Error(issueText(issues));
+      this.touchConvertedTrains();
     }
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;
@@ -5186,13 +5232,15 @@ export class WorldSession implements IWorldSession {
 
   async saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {
     let saved: ExportedWorld | null = null;
+    const contents = this.edited?.kitSelectionContents();
+    void contents?.catch(() => undefined);
     await this.fileAction(
       "saving the kit",
       async () => {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         const kitName = decode(WorldName, name.trim(), "kit name");
         if (!kitName.ok) throw new Error(issueText(kitName.issues));
-        const read = this.editedWorld().selectionContents();
+        const read = await (contents ?? this.editedWorld().kitSelectionContents());
         if (!read.ok) throw new Error(issueText(read.issues));
         const { placements, track, placed, laysThirdParty, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
@@ -5601,6 +5649,7 @@ export class WorldSession implements IWorldSession {
   private async renameOpened(name: string): Promise<string | null> {
     const current = this.current;
     if (!current?.id || current.name === name) return null;
+    if (this.touchConvertedTrains()) await this.saveNow();
     try {
       await this.repository.save(current.id, {
         header: { ...this.header(current), name },

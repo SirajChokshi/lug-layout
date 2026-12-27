@@ -3947,7 +3947,7 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   return item;
 }
 
-it("drops a model's worker-built tables when a world closes with the model neither placed nor held", async () => {
+it("drops a model's worker-built studs, boxes and track when a world closes with the model neither placed nor held, and keeps the cells it stands on", async () => {
   const { editor, container } = await startImportingEditor();
   const prebuilt = container.get(MODEL_TABLES).prebuilt;
   const sign = await importUserFile(
@@ -3970,8 +3970,8 @@ it("drops a model's worker-built tables when a world closes with the model neith
   expect(prebuilt.of({ id: bed })).toBeDefined();
 
   expect(await editor.newWorld("Second")).toBe(true);
-  expect(prebuilt.of({ id: sign })).toBeUndefined();
-  expect(prebuilt.of({ id: bed })).toBeUndefined();
+  expect(prebuilt.of({ id: sign })).toEqual({ volumes: expect.anything() });
+  expect(prebuilt.of({ id: bed })).toEqual({ volumes: expect.anything() });
 }, 120_000);
 
 const GLOW_IN_DARK_OPAQUE = 21;
@@ -40926,6 +40926,38 @@ it("fills tables that aren't a whole number of the held baseplate edge to edge, 
   expect(editor.snapshot().placements).toBe(0);
 }, 120_000);
 
+const SMALLER_BASEPLATE = "ldraw:3857@2";
+
+it("fills the next world's table edge to edge with the smaller plates it loaded while a baseplate was held in the last world", async () => {
+  const { editor, catalog, container } = await startImportingEditor();
+  const table = { minX: -1280, minZ: -480, maxX: 0, maxZ: 480 };
+  await chosen(editor, BASEPLATE);
+  const connectors = container.get(CONNECTOR_TABLES);
+  await vi.waitFor(
+    () => {
+      const smaller = catalog.placeables().find((placeable) => placeable?.id === SMALLER_BASEPLATE);
+      expect(smaller && connectors.loaded(smaller)).toBeTruthy();
+    },
+    { timeout: 60_000 },
+  );
+  editor.chooseItem(null);
+  expect(await editor.newWorld("Second")).toBe(true);
+  container.get(PLAN_SERVICE).drawTable(table);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(tableCover(editor, catalog, [table])).toEqual({
+    bare: 0,
+    doubled: 0,
+    outside: 0,
+    heights: [0],
+    colors: [2],
+    refs: [BASEPLATE, SMALLER_BASEPLATE].toSorted(),
+  });
+}, 120_000);
+
 it("fills what smaller plates and an earlier offset plate leave on a table, and covers them the same for a user's own baseplate", async () => {
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -41127,7 +41159,7 @@ it("says Nothing filled when no plate fits a table too small for any baseplate",
 }, 120_000);
 
 it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"] as const)(
-  "runs a Fill tables held back while plates load only for the same item and plan: %s",
+  "runs a Fill tables held back while plates load before later actions, unless cancelled or on another plan: %s",
   async (after) => {
     let holding = false;
     const gate = new HeldText(
@@ -41181,24 +41213,49 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
         throw new Error(`unhandled case ${String(unhandled)}`);
       }
     }
+    expect(posesOf(editor)).toEqual(after === "undone" ? ["ldraw:3811@2 -640,0 y0"] : []);
     gate.open();
+    await new Promise<void>((resolve) => editor.inOrder(resolve));
     await settledChoice(editor);
-    await new Promise((resolve) => setTimeout(resolve, 300));
 
-    const deadline = Date.now() + (after === "kept" ? 5000 : 0);
-    while (editor.snapshot().placements === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    const filled = editor.snapshot().placements > 0;
+    const filled = after === "kept" || after === "redone" || after === "another item";
     expect({
-      filled,
+      poses: posesOf(editor).toSorted(),
       reported: editor.snapshot().lastFill !== null,
       held: editor.snapshot().activeItem,
+      redo: after === "undone" ? editor.snapshot().history.redo : "fill",
     }).toEqual({
-      filled: after === "kept",
+      poses: filled
+        ? ["ldraw:3811@2 320,320 y0", "ldraw:3811@2 960,320 y0"]
+        : after === "undone"
+          ? ["ldraw:3811@2 -640,0 y0"]
+          : [],
       reported: after === "kept",
       held: after === "another item" ? "ldraw:3857@2" : BASEPLATE,
+      redo: "fill",
     });
+    const beforeRedo = {
+      poses: posesOf(editor).toSorted(),
+      undo: editor.snapshot().history.undo,
+      redo: editor.snapshot().history.redo,
+    };
+    if (after === "undone") {
+      editor.redo(0);
+      await new Promise<void>((resolve) => editor.inOrder(resolve));
+    }
+    expect({
+      poses: posesOf(editor).toSorted(),
+      undo: editor.snapshot().history.undo,
+      redo: editor.snapshot().history.redo,
+    }).toEqual(
+      after === "undone"
+        ? {
+            poses: ["ldraw:3811@2 -640,0 y0", "ldraw:3811@2 320,320 y0", "ldraw:3811@2 960,320 y0"],
+            undo: "fill",
+            redo: null,
+          }
+        : beforeRedo,
+    );
   },
   120_000,
 );
@@ -41374,6 +41431,63 @@ it("fills joined tables with a user's model on a fixed grid and out to the allow
 
   expect({ separate, joined, overhanging }).toEqual({ separate: 0, joined: 1, overhanging: 2 });
 }, 120_000);
+
+it.each(["plates", "extended plates", "grid", "extended grid"] as const)(
+  "refuses a table fill of 1,025 tiles and places a fill of 1,024 tiles: %s",
+  async (mode) => {
+    const userModel = "brick-2x4";
+    const grid = mode === "grid" || mode === "extended grid";
+    const { editor, catalog, container } = grid
+      ? await startEditor([], new BundleDirectoryFetcher(), [userModel])
+      : await startImportingEditor();
+    const plans = container.get(PLAN_SERVICE);
+    let item = `omr:${userModel}`;
+    if (grid) await loadCatalogItem(catalog, item);
+    else
+      item = await importUserFile(
+        editor,
+        "my-small-plate.ldr",
+        usersBricks("my-small-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]),
+      );
+    await chosen(editor, item);
+    const refId = catalog.itemRefId(item) ?? -1;
+    const placeable = catalog.placeables()[refId];
+    if (!placeable) throw new Error(`${item} isn't loaded`);
+    const wide = placeable.cells.width * STUD_LDU;
+    const deep = placeable.cells.depth * STUD_LDU;
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 32 * wide, maxZ: 32 * deep });
+    if (mode === "extended plates" || mode === "extended grid")
+      plans.updatePlan(planId, { maxOverhangMm: 1 });
+    const extraX = 40 * wide;
+    plans.drawTable({ minX: extraX, minZ: 0, maxX: extraX + wide, maxZ: deep });
+    await chosen(editor, item);
+    const before = editor.snapshot().history.undoDepth;
+
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull(), {
+      timeout: 60_000,
+    });
+    expect(editor.snapshot().placements).toBe(0);
+    expect(editor.snapshot().history.undoDepth).toBe(before);
+    expect(editor.snapshot().lastFill).toMatchObject({
+      placed: 0,
+      reason: expect.stringMatching(/1,024/),
+    });
+
+    editor.undo(0);
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill?.placed).toBe(1024), {
+      timeout: 120_000,
+    });
+    const poses = placedPoses(editor, refId);
+    expect(poses).toHaveLength(1024);
+    expect(new Set(poses.map(([x, z]) => `${x},${z}`)).size).toBe(1024);
+    expect(editor.snapshot().history.undoDepth).toBe(before);
+    editor.undo(0);
+    expect(editor.snapshot().placements).toBe(0);
+  },
+  240_000,
+);
 
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
   const userModel = "brick-2x4";

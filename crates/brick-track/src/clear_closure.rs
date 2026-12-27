@@ -396,7 +396,7 @@ struct Node {
     priority: f64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct NodeHeap {
     items: Vec<(f64, u32)>,
 }
@@ -451,6 +451,7 @@ impl NodeHeap {
     }
 }
 
+#[derive(Clone)]
 struct Candidate {
     moves: Vec<u8>,
     cost: f64,
@@ -462,6 +463,7 @@ struct Link {
     laid_box: [f64; 4],
 }
 
+#[derive(Clone)]
 struct Search {
     table: FxHashMap<Key, u32>,
     nodes: Vec<Node>,
@@ -780,18 +782,21 @@ impl Search {
     }
 }
 
+#[derive(Clone)]
 struct Prepared {
     blocker: i32,
     saw_blocked_join: bool,
     incumbent: Option<Candidate>,
 }
 
+#[derive(Clone)]
 enum Stage {
     Run,
     Ends,
     Candidates,
 }
 
+#[derive(Clone)]
 struct Preparing {
     stage: Stage,
     blocker: i32,
@@ -801,12 +806,14 @@ struct Preparing {
     incumbent: Option<Candidate>,
 }
 
+#[derive(Clone)]
 enum Prepare {
     Pending,
     Ready(Prepared),
     Done(Outcome),
 }
 
+#[derive(Clone)]
 enum Phase {
     Prepare(Box<Preparing>),
     Searching(Prepared, Box<Search>),
@@ -819,6 +826,7 @@ enum Asked {
     Clearing(ClearQuery),
 }
 
+#[derive(Clone)]
 pub struct ClearClosure {
     ends: ClosureEnds,
     algebraic: Algebraic,

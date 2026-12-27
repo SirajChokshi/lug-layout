@@ -165,8 +165,10 @@ export class PrebuiltModelTables implements PrebuiltSource {
     return this.byId.get(placeable.id);
   }
 
-  keepOnly(ids: ReadonlySet<string>): void {
-    for (const id of this.byId.keys()) if (!ids.has(id)) this.byId.delete(id);
+  release(spent: (id: string) => boolean): void {
+    for (const [id, { volumes }] of this.byId) {
+      if (spent(id)) this.byId.set(id, volumes ? { volumes } : {});
+    }
   }
 }
 
