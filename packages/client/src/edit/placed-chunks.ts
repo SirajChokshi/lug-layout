@@ -153,7 +153,7 @@ const PART_MAX_Y = 4;
 const PART_MAX_Z = 5;
 const TOP_BOX_FLOATS = 5;
 
-export function topBoxesOf(placeable: Placeable): Float64Array {
+export function topBoxesOf(placeable: Pick<Placeable, "partBoxes" | "restDipLdu">): Float64Array {
   const boxes = placeable.partBoxes;
   const count = boxes.length / BOX_FLOATS;
   const tops = new Float64Array(count * TOP_BOX_FLOATS);

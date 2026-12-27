@@ -59,6 +59,7 @@ import {
   type CellVolumes,
   type LayoutAskOp,
   type LayoutEditOp,
+  type LayoutFacts,
   type LayoutPluginInfo,
   type LayoutReply,
   type LayoutRequest,
@@ -219,8 +220,23 @@ interface RegisteredDefinition {
   readonly model: number;
   readonly body: number;
   readonly item: string;
-  staged: ModelDefinition["staged"];
-  stagedBody: BodyDefinition["staged"] | null;
+  connectors: ModelConnectors;
+  matrices: Float64Array;
+  source: PlacementBody | null;
+}
+
+const NO_SLANTED: PackedSlanted = {
+  instances: 0,
+  connectors: 0,
+  matrices: null,
+  templates: new Float64Array(0),
+  starts: new Uint32Array(0),
+  parts: new Int32Array(0),
+};
+const NO_ROAD_BOXES = new Float64Array(0);
+
+function roadRebuild(rebuild: () => RoadCall): () => LayoutRequest {
+  return () => ({ kind: "roads", call: rebuild() });
 }
 
 function stagedHash(value: unknown, seed = 2166136261): number {
@@ -1276,7 +1292,7 @@ export class LayoutLink {
       if (!endpoint) return;
       for (const request of this.journal) {
         if (replayOwes(request)) this.owedReplies++;
-        endpoint.post(request);
+        endpoint.post(this.restaged.get(request)?.() ?? request);
       }
       for (const request of this.owedEnvelopes.values()) {
         this.owedReplies++;
@@ -1687,29 +1703,70 @@ export class LayoutLink {
     }
   }
 
+  private readonly restaged = new WeakMap<LayoutRequest, () => LayoutRequest>();
+  private readonly restageable = new WeakMap<object, () => LayoutRequest>();
+
+  private keepRestaged(stub: LayoutRequest, rebuild: () => LayoutRequest): void {
+    this.restaged.set(stub, rebuild);
+    this.journal.push(stub);
+  }
+
+  private keepFacts({ firstShape, shapes, models, bodies, primitives, solids }: LayoutFacts): void {
+    const kept = structuredClone({ firstShape, shapes, primitives, solids });
+    const stub: LayoutRequest = { kind: "facts", facts: { ...kept, models: [], bodies: [] } };
+    if (models.length === 0 && bodies.length === 0) {
+      this.journal.push(stub);
+      return;
+    }
+    this.keepRestaged(
+      stub,
+      this.factsRebuild(
+        kept,
+        models.map(({ model }) => model),
+        bodies.map(({ model }) => model),
+      ),
+    );
+  }
+
+  private factsRebuild(
+    kept: Omit<LayoutFacts, "models" | "bodies">,
+    modelIds: ReadonlyArray<number>,
+    bodyIds: ReadonlyArray<number>,
+  ): () => LayoutRequest {
+    return () => ({
+      kind: "facts",
+      facts: {
+        ...kept,
+        models: modelIds.map((id) => this.modelDefinition(id)),
+        bodies: bodyIds.map((id) => this.bodyDefinition(id)),
+      },
+    });
+  }
+
+  private keepRoad(request: RoadRequest): void {
+    const call = request.call;
+    if (call.op === "surface") {
+      this.journal.push({ kind: "roads", call: { ...call } });
+      return;
+    }
+    const rebuild = this.restageable.get(call);
+    if (rebuild && call.op === "body") {
+      this.keepRestaged({ kind: "roads", call: { ...call, boxes: NO_ROAD_BOXES } }, rebuild);
+      return;
+    }
+    this.journal.push(structuredClone(request));
+  }
+
   private journalRequest(request: LayoutRequest): void {
     switch (request.kind) {
-      case "facts": {
-        const kept = structuredClone(request);
-        this.journal.push(kept);
-        if (kept.kind === "facts") {
-          for (const model of kept.facts.models) {
-            const entry = this.registeredByModel.get(model.model);
-            if (entry) entry.staged = model.staged;
-          }
-          for (const body of kept.facts.bodies) {
-            const entry = this.registeredByModel.get(body.model);
-            if (entry) {
-              entry.staged = body.stagedModel;
-              entry.stagedBody = body.staged;
-            }
-          }
-        }
+      case "facts":
+        this.keepFacts(request.facts);
         return;
-      }
+      case "roads":
+        this.keepRoad(request);
+        return;
       case "laid":
       case "connectors":
-      case "roads":
         this.journal.push(structuredClone(request));
         return;
       case "closure":
@@ -1758,7 +1815,10 @@ export class LayoutLink {
             this.journal[to++] = kept;
           }
           this.journal.length = to;
-          if (call.op !== "slantedRelease") this.journal.push(structuredClone(request));
+          const rebuild = this.restageable.get(call);
+          if (rebuild && call.op === "slantedHold") {
+            this.keepRestaged({ kind: "engine", call: { ...call, raw: NO_SLANTED } }, rebuild);
+          } else if (call.op !== "slantedRelease") this.journal.push(structuredClone(request));
         }
         return;
       case "pins":
@@ -1867,15 +1927,20 @@ export class LayoutLink {
 
   registerBody(item: string, facts: BodyFacts, body: PlacementBody): void {
     const staged = stagedBody(body);
-    const modelData = stagedModel(body.model, facts.instances.matrices);
+    const matrices = facts.instances.matrices;
+    const modelData = stagedModel(body.model, matrices);
     const hash = stagedHash(modelData, stagedHash(staged, stagedHash(item, 2166136261)));
     const known = this.registeredBodies.get(hash);
     for (const entry of known ?? []) {
       if (
         entry.item === item &&
-        sameStaged(entry.stagedBody, staged) &&
-        sameStaged(entry.staged, modelData)
+        entry.source !== null &&
+        sameStaged(stagedBody(entry.source), staged) &&
+        sameStaged(stagedModel(entry.connectors, entry.matrices), modelData)
       ) {
+        entry.source = body;
+        entry.connectors = body.model;
+        entry.matrices = matrices;
         this.bodyIds.set(body, entry.body);
         this.volumesIds.set(body.volumes, entry.body);
         this.modelIds.set(body.model, entry.model);
@@ -1898,8 +1963,9 @@ export class LayoutLink {
       model,
       body: id,
       item,
-      staged: modelData,
-      stagedBody: staged,
+      connectors: body.model,
+      matrices,
+      source: body,
     };
     if (known) known.push(entry);
     else this.registeredBodies.set(hash, [entry]);
@@ -1911,7 +1977,9 @@ export class LayoutLink {
     const hash = stagedHash(staged);
     const known = this.registeredModels.get(hash);
     for (const entry of known ?? []) {
-      if (sameStaged(entry.staged, staged)) {
+      if (sameStaged(stagedModel(entry.connectors, entry.matrices), staged)) {
+        entry.connectors = model;
+        entry.matrices = matrices;
         this.modelIds.set(model, entry.model);
         return;
       }
@@ -1919,10 +1987,40 @@ export class LayoutLink {
     const id = this.nextId++;
     this.modelIds.set(model, id);
     this.models.push({ model: id, staged });
-    const entry: RegisteredDefinition = { model: id, body: -1, item: "", staged, stagedBody: null };
+    const entry: RegisteredDefinition = {
+      model: id,
+      body: -1,
+      item: "",
+      connectors: model,
+      matrices,
+      source: null,
+    };
     if (known) known.push(entry);
     else this.registeredModels.set(hash, [entry]);
     this.registeredByModel.set(id, entry);
+  }
+
+  private registered(model: number): RegisteredDefinition {
+    const entry = this.registeredByModel.get(model);
+    if (!entry) throw new RangeError(`layout model ${model} was never registered`);
+    return entry;
+  }
+
+  private modelDefinition(model: number): ModelDefinition {
+    const entry = this.registered(model);
+    return { model, staged: stagedModel(entry.connectors, entry.matrices) };
+  }
+
+  private bodyDefinition(model: number): BodyDefinition {
+    const entry = this.registered(model);
+    if (entry.source === null) throw new RangeError(`layout model ${model} has no body`);
+    return {
+      body: entry.body,
+      model,
+      item: entry.item,
+      staged: stagedBody(entry.source),
+      stagedModel: stagedModel(entry.connectors, entry.matrices),
+    };
   }
 
   private readonly registeredBodies = new Map<number, RegisteredDefinition[]>();
@@ -2106,9 +2204,10 @@ export class LayoutLink {
     this.post(endpoint, { kind: "envelopes", call });
   }
 
-  roads(call: RoadCall): void {
+  roads(call: RoadCall, rebuild?: () => RoadCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
+    if (rebuild) this.restageable.set(call, roadRebuild(rebuild));
     this.post(endpoint, { kind: "roads", call });
   }
 
@@ -2212,11 +2311,36 @@ export class LayoutLink {
     return answer.op === "recheckNeighbours" ? answer.neighbours : new Int32Array(0);
   }
 
-  slantedHold(body: PlacementBody, raw: PackedSlanted, slanted: boolean): void {
+  slantedHold(
+    body: PlacementBody,
+    raw: PackedSlanted,
+    slanted: boolean,
+    rebuild?: () => PackedSlanted,
+  ): void {
     const id = this.bodyId(body);
     const model = this.modelIds.get(body.model);
+    const call = this.slantedCall(id, model, raw, slanted);
+    if (rebuild) this.restageable.set(call, this.slantedRebuild(id, model, slanted, rebuild));
+    this.editorEdit(call);
+  }
+
+  private slantedRebuild(
+    id: number,
+    model: number | undefined,
+    slanted: boolean,
+    rebuild: () => PackedSlanted,
+  ): () => LayoutRequest {
+    return () => ({ kind: "engine", call: this.slantedCall(id, model, rebuild(), slanted) });
+  }
+
+  private slantedCall(
+    id: number,
+    model: number | undefined,
+    raw: PackedSlanted,
+    slanted: boolean,
+  ): EngineCall {
     const entry = model === undefined ? undefined : this.registeredByModel.get(model);
-    const registered = entry?.body === id ? entry.staged.matrices : undefined;
+    const registered = entry?.body === id ? entry.matrices : undefined;
     const length = raw.instances * SLANTED_MATRIX_FLOATS;
     const shared =
       raw.matrices !== null &&
@@ -2231,7 +2355,7 @@ export class LayoutLink {
       starts: raw.starts.slice(),
       parts: raw.parts.slice(),
     };
-    this.editorEdit({ op: "slantedHold", body: id, raw: packed, slanted });
+    return { op: "slantedHold", body: id, raw: packed, slanted };
   }
 
   slantedRelease(body: PlacementBody): void {
