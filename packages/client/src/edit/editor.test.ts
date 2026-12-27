@@ -16904,7 +16904,7 @@ it("counts each pair of loose rails in an imported model as one track piece, bes
     (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)).retainingCompiler());
     },
   );
   const place = placer(editor, backend);
@@ -16933,6 +16933,30 @@ it("counts each pair of loose rails in an imported model as one track piece, bes
     ],
     total: 8,
     inModels: 8,
+    unknown: 0,
+  });
+  const mixed = await importUserFile(
+    editor,
+    "my-mixed-rails.ldr",
+    userRoadFile("my-mixed-rails.ldr", [
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 0 0 1 0 0 0 1 0 0 0 1 3228bc01.dat",
+      "1 16 1600 0 0 1 0 0 0 1 0 0 0 1 3229bc01.dat",
+      "1 16 2400 0 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(mixed, 0, 8_000);
+  const combined = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  expect(combined.shopping?.trackNeeded).toEqual({
+    kinds: [
+      { kind: "straight", quantity: 6 },
+      { kind: "curve", quantity: 5 },
+      { kind: "switch", quantity: 0 },
+      { kind: "crossing", quantity: 0 },
+    ],
+    total: 11,
+    inModels: 11,
     unknown: 0,
   });
 }, 120_000);
