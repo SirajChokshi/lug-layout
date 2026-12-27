@@ -9,6 +9,7 @@ import {
 import type { PlacementKey } from "@brr/domain";
 import {
   closesOverlay,
+  commandActive,
   commandBlocker,
   commandEnabled,
   commandForKey,
@@ -31,7 +32,13 @@ import {
 } from "../commands/editor-commands.ts";
 import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
-import type { DeferredPointerGesture, IEditor, LayoutEditIntent } from "../edit/editor.ts";
+import type {
+  DeferredPointerGesture,
+  EditorSnapshot,
+  IEditor,
+  LayoutEditIntent,
+  PlacementCommand,
+} from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
@@ -505,10 +512,15 @@ export class InputController implements IInputController {
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "save") this.shell?.commitFocusedField?.();
-    this.editor.inOrder(
-      () => this.runMatchNow(match, eventTimeMs),
-      WORLD_SWITCH_COMMANDS.has(match.id),
-    );
+    const command = placementCommand(match.id, this.editor.snapshot());
+    if (command === undefined) {
+      this.editor.inOrder(
+        () => this.runMatchNow(match, eventTimeMs),
+        WORLD_SWITCH_COMMANDS.has(match.id),
+      );
+      return;
+    }
+    this.editor.inOrder(() => this.runMatchNow(match, eventTimeMs), false, command);
   }
 
   private runMatchNow(match: CommandMatch, eventTimeMs: number): void {
@@ -832,5 +844,28 @@ export class InputController implements IInputController {
     const { ndcX, ndcY, shiftKey } = pointer;
     const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
     if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
+  }
+}
+
+function placementCommand(id: CommandId, snapshot: EditorSnapshot): PlacementCommand | undefined {
+  switch (id) {
+    case "cancel":
+    case "select-tool":
+      return "cancel";
+    case "undo":
+    case "redo":
+      return "history";
+    case "draw-track":
+    case "measure":
+    case "draw-tables":
+    case "zone-tool":
+    case "label-tool":
+    case "ruler-tool":
+    case "legend-tool":
+      return id === "draw-track" || !commandActive(id, snapshot) ? "tool" : undefined;
+    case "cursor-commit":
+      return "click";
+    default:
+      return undefined;
   }
 }
