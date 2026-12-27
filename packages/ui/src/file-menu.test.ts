@@ -261,7 +261,10 @@ it.each([
   },
 );
 
-it("shows an unnamed version under the name it will be saved with once an older version is deleted", () => {
+function openVersionsDialog(
+  versions: ReadonlyArray<WorldVersionEntry>,
+  comparison: IEditor["comparison"] = null,
+): void {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -270,13 +273,9 @@ it("shows an unnamed version under the name it will be saved with once an older 
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  const versions: WorldVersionEntry[] = [2, 3].map((version) => ({
-    version,
-    name: `Version ${version}`,
-    savedAt: 0,
-  }));
   const editor: IEditor = Object.create(container.get(EDITOR), {
     versions: { value: versions },
+    comparison: { value: comparison },
   });
   const starters = container.get(STARTER_WORLDS);
   const picker: ModelFilePicker = {
@@ -304,6 +303,31 @@ it("shows an unnamed version under the name it will be saved with once an older 
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "Open versions" }));
+}
+
+function savedVersion(version: number, name: string): WorldVersionEntry {
+  return { version, name, savedAt: 0 };
+}
+
+it("names each version's buttons after it, so two Compare buttons don't read the same", () => {
+  openVersionsDialog([savedVersion(1, "Friday"), savedVersion(2, "Saturday")], {
+    version: 1,
+    name: "Friday",
+    added: 0,
+    removed: 0,
+    moved: 0,
+  });
+
+  const rows = within(screen.getByRole("list", { name: "Saved versions" }));
+  expect(
+    ["Compare with Saturday", "Stop comparing with Friday"].map(
+      (name) => rows.getByRole("button", { name }).textContent,
+    ),
+  ).toEqual(["Compare", "Stop comparing"]);
+});
+
+it("shows an unnamed version under the name it will be saved with once an older version is deleted", () => {
+  openVersionsDialog([savedVersion(2, "Version 2"), savedVersion(3, "Version 3")]);
 
   expect(screen.getByLabelText("Save this layout as").getAttribute("placeholder")).toBe(
     "Version 4",
