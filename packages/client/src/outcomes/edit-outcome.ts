@@ -13,6 +13,7 @@ import {
   type TrackPieceAt,
 } from "@brr/domain";
 import type { Change, Subject } from "@brr/schema/outcome";
+import { countedNoun, placedNoun } from "./count-nouns.ts";
 import { CHANGE, SUBJECT, type ChangeCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 
@@ -246,7 +247,18 @@ function quoted(names: ReadonlyArray<string>): string {
   return names.map((name) => `"${name}"`).join(", ");
 }
 
-export function editAction(summary: EditSummary): OutcomeAction {
+function openedPlan(
+  { plan, placements, pieces }: Extract<EditSummary, { readonly kind: "open-plan" }>,
+  looseParts: number,
+): string {
+  const held = [
+    ...(placements === 0 ? [] : [countedNoun(placements, placedNoun(placements, looseParts))]),
+    ...(pieces === 0 ? [] : [counted(pieces, "track piece", "track pieces")]),
+  ];
+  return [quoted([plan]), ...(held.length === 0 ? [] : ["with", held.join(" and ")])].join(" ");
+}
+
+export function editAction(summary: EditSummary, looseParts = 0): OutcomeAction {
   switch (summary.kind) {
     case "place":
       return { name: "Place", done: "Placed" };
@@ -297,9 +309,9 @@ export function editAction(summary: EditSummary): OutcomeAction {
         : { name: "Set the name and owner of", done: "Set the name and owner of" };
     case "open-plan":
       return {
-        name: "Open a plan with",
-        done: "Opened a plan with",
-        object: `${counted(summary.placements, "model", "models")} and ${counted(summary.pieces, "track piece", "track pieces")}`,
+        name: "Open plan",
+        done: "Opened plan",
+        object: openedPlan(summary, looseParts),
       };
     case "layer": {
       const [name, done] = LAYER_ACTIONS[summary.action];

@@ -154,7 +154,12 @@ export type EditSummary =
   | { readonly kind: "fill"; readonly placements: number }
   | { readonly kind: "replace"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
-  | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
+  | {
+      readonly kind: "open-plan";
+      readonly plan: string;
+      readonly placements: number;
+      readonly pieces: number;
+    }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
   | { readonly kind: "move-to-layer"; readonly members: number }
   | { readonly kind: "ruler"; readonly laid: number; readonly removed: number }
@@ -380,8 +385,16 @@ function summary(edit: Edit): EditSummary {
       return { kind: edit.kind, placements: edit.changes.length, pieces: edit.track.lay.length };
     case "lay-track":
       return { kind: edit.kind, pieces: edit.track.lay.length, lifted: edit.track.lift.length };
-    case "open-plan":
-      return { kind: edit.kind, placements: edit.changes.length, pieces: edit.track.lay.length };
+    case "open-plan": {
+      const opened = edit.plan?.after;
+      const plan = opened?.regions.find(({ id }) => id === opened.activePlanId)?.name ?? "";
+      return {
+        kind: edit.kind,
+        plan,
+        placements: edit.changes.length,
+        pieces: edit.track.lay.length,
+      };
+    }
     case "layer": {
       const change = edit.layers;
       if (!change) throw new Error("a layer edit carries no layer change");
