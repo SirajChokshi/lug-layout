@@ -11877,6 +11877,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
           let holding = true;
+          let firstPending: boolean | null = null;
           this.settleEdit(() => {
             if (holding) {
               const pending = this.state.pendingItem;
@@ -11887,8 +11888,13 @@ export class Editor implements IEditor, IEditedWorld {
               if (pending === id) this.continueHold(id);
               holding = false;
             }
-            if (queued?.item === id) this.replayClick(queued);
-            this.settleQueuedClick();
+            firstPending ??= queued?.item === id;
+            const before = this.queuedEdits.slice();
+            if (firstPending && queued !== null) {
+              this.replayClick(queued);
+              firstPending = false;
+            }
+            if (!this.holdActionsBehindEdits(before)) this.settleQueuedClick();
           });
         },
         (error: unknown) => {
@@ -13694,7 +13700,8 @@ export class Editor implements IEditor, IEditedWorld {
   private queueContinuation(run: () => void): void {
     const input = this.failedInput;
     if (input && !this.actionInputs.has(run)) this.actionInputs.set(run, input);
-    const at = this.activeEdit !== null ? this.queuedEdits.indexOf(this.activeEdit) : -1;
+    const current = this.replayedEdit ?? this.activeEdit;
+    const at = current !== null ? this.queuedEdits.indexOf(current) : -1;
     if (at < 0) this.queuedEdits.push(run);
     else {
       let next = at + 1;
@@ -16567,12 +16574,67 @@ export class Editor implements IEditor, IEditedWorld {
     queueMicrotask(() => this.settleQueuedClick());
   }
 
+  private followingActions: (() => void) | null = null;
+  private readonly releasedEdits = new WeakSet<() => void>();
+
   private settleQueuedClick(): void {
+    if (this.followingActions !== null) {
+      if (this.queuedEdits.includes(this.followingActions)) return;
+      this.followingActions = null;
+    }
     while (!this.clickQueued()) {
       const next = this.afterQueuedClick.shift();
       if (next === undefined) return;
-      next();
+      const before = this.queuedEdits.slice();
+      const world = this.world;
+      const nested = this.nestedPending.length;
+      try {
+        next();
+      } catch (error) {
+        if (!isLayoutPending(error) || this.world !== world || this.nestedPending.length === nested)
+          throw error;
+        for (const retry of this.nestedPending.splice(nested)) this.queueContinuation(retry);
+        this.resumeQueuedEdits();
+      }
+      if (this.world !== world || this.holdActionsBehindEdits(before)) return;
     }
+  }
+
+  private holdActionsBehindEdits(before: ReadonlyArray<() => void>): boolean {
+    const previous = new Set(before);
+    const added = this.queuedEdits.filter(
+      (edit) => !previous.has(edit) && !this.kitReads.has(edit),
+    );
+    const last = added[added.length - 1];
+    if (last === undefined) return false;
+    const current = this.replayedEdit ?? (this.editing > 0 ? this.activeEdit : null);
+    if (current !== null && !added.includes(current) && this.queuedEdits.includes(current)) {
+      const moved = new Set(added);
+      const remaining = this.queuedEdits.filter((edit) => !moved.has(edit));
+      let at = remaining.indexOf(current) + 1;
+      while (at < remaining.length) {
+        const following = remaining[at];
+        if (
+          following === undefined ||
+          !(this.continuations.has(following) || this.releasedEdits.has(following))
+        )
+          break;
+        at++;
+      }
+      remaining.splice(at, 0, ...added);
+      this.queuedEdits.splice(0, this.queuedEdits.length, ...remaining);
+    }
+    for (const edit of added) this.releasedEdits.add(edit);
+    if (this.clickQueued() || this.afterQueuedClick.length === 0) return false;
+    const resume = (): void => {
+      this.followingActions = null;
+      this.settleQueuedClick();
+    };
+    this.followingActions = resume;
+    this.queuedEdits.splice(this.queuedEdits.indexOf(last) + 1, 0, resume);
+    this.noteLayoutWaiting();
+    this.resumeQueuedEdits();
+    return true;
   }
 
   private replayClick(queued: QueuedClick): void {
@@ -17340,11 +17402,8 @@ export class Editor implements IEditor, IEditedWorld {
     const retry = (): void => this.replayClick(pick);
     const input = pick.input ?? this.saveActionInput();
     this.actionInputs.set(retry, input);
-    if (
-      this.editing > 0 &&
-      this.activeEdit !== null &&
-      this.queuedEdits.includes(this.activeEdit)
-    ) {
+    const current = this.replayedEdit ?? this.activeEdit;
+    if (this.editing > 0 && current !== null && this.queuedEdits.includes(current)) {
       this.queueContinuation(retry);
     } else {
       this.queuedEdits.push(retry);
@@ -29706,6 +29765,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.deferredWork.clear();
     this.trackJoinSoundBefore = null;
     this.queuedClick = null;
+    this.afterQueuedClick.length = 0;
+    this.followingActions = null;
     this.layoutLink.resetJournal();
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
