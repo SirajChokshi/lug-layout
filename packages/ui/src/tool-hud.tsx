@@ -365,7 +365,7 @@ export function ToolStatus({
           </span>
         )}
         {view.hints.length > 0 && (
-          <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
+          <ul className="tool-hints">
             {view.hints.map((hint) => (
               <li key={hintKey(hint)} data-hint={hintKey(hint)}>
                 <HintInput hint={hint} />

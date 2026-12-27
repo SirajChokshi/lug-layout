@@ -1,4 +1,4 @@
-import type { INotices, Notice } from "@brr/client";
+import type { INotices, Notice, NoticeTone } from "@brr/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 const NOTE_SHOWN_MS = 8000;
@@ -19,10 +19,22 @@ function useElapsedSeconds(counting: boolean): number {
   return seconds;
 }
 
+function interrupts(tone: NoticeTone): boolean {
+  return tone === "warn" || tone === "error";
+}
+
+function spokenNotice({ tone, text, action }: Notice): string {
+  return tone === "note" && action ? `${text} ${action.label}` : text;
+}
+
+function NoticeSpeech({ notice }: { readonly notice: Notice }) {
+  const [announced] = useState(spokenNotice(notice));
+  return <p>{announced}</p>;
+}
+
 function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly notices: INotices }) {
   const { id, text, tone, action } = notice;
   const inProgress = tone === "progress";
-  const [announced] = useState(text);
   const elapsed = useElapsedSeconds(inProgress);
   const offered = action !== undefined;
   const [pointed, setPointed] = useState(false);
@@ -43,15 +55,10 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
       }
       className="toast"
       data-tone={tone}
-      role={inProgress ? undefined : tone === "warn" || tone === "error" ? "alert" : "status"}
+      role={interrupts(tone) ? "alert" : undefined}
     >
       <p>
-        {inProgress && (
-          <span role="status" className={text === announced ? undefined : "visually-hidden"}>
-            {announced}
-          </span>
-        )}
-        {(!inProgress || text !== announced) && text}
+        {text}
         {elapsed >= ELAPSED_SHOWN_AFTER_S && <span className="toast-elapsed"> {elapsed} s</span>}
       </p>
       {action && (
@@ -82,12 +89,22 @@ export function Toasts({ notices }: { readonly notices: INotices }) {
     (listener) => notices.subscribe(listener),
     () => notices.notices(),
   );
-  if (shown.length === 0) return null;
   return (
-    <section className="toasts" aria-label="Notices">
-      {shown.map((notice) => (
-        <NoticeToast key={notice.id} notice={notice} notices={notices} />
-      ))}
-    </section>
+    <>
+      <div className="visually-hidden" role="status" aria-atomic="false">
+        {shown
+          .filter(({ tone }) => !interrupts(tone))
+          .map((notice) => (
+            <NoticeSpeech key={notice.id} notice={notice} />
+          ))}
+      </div>
+      {shown.length > 0 && (
+        <section className="toasts" aria-label="Notices">
+          {shown.map((notice) => (
+            <NoticeToast key={notice.id} notice={notice} notices={notices} />
+          ))}
+        </section>
+      )}
+    </>
   );
 }
