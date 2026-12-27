@@ -1,3 +1,5 @@
+import { WORLD_FILE_REASON } from "@brr/schema/world";
+
 export const SUBJECT = {
   placement: "core:placement",
   loosePart: "lug:loose-part",
@@ -125,8 +127,10 @@ export const REASON = {
   alreadyThere: "lug:already-there",
   importRefused: "lug:import-refused",
   notAModelFile: "lug:not-a-model-file",
-  worldFile: "lug:world-file",
-  planFile: "lug:plan-file",
+  worldFile: WORLD_FILE_REASON.world,
+  planFile: WORLD_FILE_REASON.plan,
+  zipFile: "lug:zip-file",
+  mapFile: "lug:map-file",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",

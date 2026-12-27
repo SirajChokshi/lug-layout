@@ -6,6 +6,7 @@ import {
   LeftOutPieceV2,
   EventRecordV2,
   MANIFEST_FILE,
+  PLAN_FORMAT,
   PlacementRecordV1,
   PlacementRecordV2,
   PlanRecordV2,
@@ -14,6 +15,8 @@ import {
   ShardListV1,
   TrackRecordV1,
   TrackRecordV2,
+  WORLD_FILE_REASON,
+  WORLD_FORMAT,
   canonicalJson,
   tableAreasListed,
   compareSuperChunks,
@@ -21,6 +24,7 @@ import {
   manifestJson,
   readShardFiles,
   shardPath,
+  statedFormat,
   strictMessage,
   unexpectedFiles,
   type ArchiveText,
@@ -34,7 +38,6 @@ import { decodePlanShard, type PlanShardV1 } from "./shard.ts";
 export { PlanRecordV2 } from "../world/index.ts";
 export { planShards, worldShardOfPlan, type PlanShardV1, type PlanTrackRecordV1 } from "./shard.ts";
 
-const PLAN_FORMAT = "brr.plan";
 export const PLAN_SCHEMA_VERSION = 5;
 const PLAN_SCHEMA_VERSIONS = [1, 2, 3, 4, PLAN_SCHEMA_VERSION] as const;
 const EVENT_AND_SHEETS_SCHEMA = 4;
@@ -264,7 +267,14 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   const json = manifestJson(files);
   if (!json.ok) return json;
   const format = decode(PlanFormatField, json.value, MANIFEST_FILE);
-  if (!format.ok) return format;
+  if (!format.ok) {
+    return statedFormat(json.value) === WORLD_FORMAT
+      ? {
+          ok: false,
+          issues: format.issues.map((issue) => ({ ...issue, code: WORLD_FILE_REASON.world })),
+        }
+      : format;
+  }
   const version = decode(PlanVersionField, json.value, MANIFEST_FILE);
   if (!version.ok) return version;
   const decoded = decode(PlanManifestV3, json.value, MANIFEST_FILE);
