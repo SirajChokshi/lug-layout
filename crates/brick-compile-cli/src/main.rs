@@ -1370,8 +1370,8 @@ fn run(args: &Args) -> Result<(), String> {
             part_transforms.extend(instance.matrix.m);
         }
         let (vehicles, vehicle_issue): (Vec<Vehicle>, Option<String>) =
-            match baker.vehicles(&drawn, &drawn_faces, &rails) {
-                Ok(detected) => (detected, None),
+            match baker.reported_vehicles(&drawn, &drawn_faces, &rails) {
+                Ok((detected, issue)) => (detected, issue),
                 Err(VehiclesError::Detection(refusal)) => {
                     eprintln!("brick-compile: {file}: its vehicles are refused: {refusal}");
                     (Vec::new(), Some(refusal.to_string()))

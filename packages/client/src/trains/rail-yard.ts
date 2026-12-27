@@ -22,7 +22,9 @@ import {
   writeRigidFrame,
   type ConsistAnchor,
   type LayerTable,
+  type ConsistPose,
   type RailNetwork,
+  type VehicleGeometry,
 } from "@brr/domain";
 import type { PartVehicle } from "@brr/catalog";
 import { PLATE_LDU, STUD_LDU, UNROUNDED_TOLERANCE_LDU } from "@brr/math";
@@ -66,6 +68,69 @@ import {
 } from "./part-clash.ts";
 import { RailTrack, type RailCarrier, type RailHead, type SwitchChoice } from "./rail-track.ts";
 import type { IVehicleIds } from "./vehicle-ids.ts";
+
+interface SavedSpan {
+  readonly geometry: VehicleGeometry;
+  readonly origin: readonly [number, number];
+  readonly yaw: number;
+  readonly reversed: boolean;
+  readonly railTopY: number;
+}
+
+export interface SavedMember {
+  readonly x: number;
+  readonly z: number;
+  readonly modelYaw: number;
+  readonly front: ConsistAnchor;
+  readonly yPlates: number;
+}
+
+function endGuide(x: number): VehicleGeometry["front"] {
+  return {
+    pivotXLdu: x,
+    pivotZLdu: 0,
+    leadAxleXLdu: x,
+    trailAxleXLdu: x,
+    axleZLdu: 0,
+    pivots: false,
+  };
+}
+
+function refusedSpan(model: PlayModel, reversed: boolean): SavedSpan {
+  const boxes = model.gear.instanceBoxes;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < model.model.instanceCount; i++) {
+    const b = i * BOX_FLOATS;
+    const x0 = boxes[b] ?? Number.POSITIVE_INFINITY;
+    const x1 = boxes[b + 3] ?? Number.NEGATIVE_INFINITY;
+    if (!(x1 >= x0)) continue;
+    minX = Math.min(minX, x0);
+    maxX = Math.max(maxX, x1);
+    minY = Math.min(minY, boxes[b + 1] ?? minY);
+    minZ = Math.min(minZ, boxes[b + 2] ?? minZ);
+    maxZ = Math.max(maxZ, boxes[b + 5] ?? maxZ);
+  }
+  const alongX = maxX - minX >= maxZ - minZ;
+  const yaw = alongX ? 0 : -Math.PI / 2;
+  const origin: [number, number] = [(minX + maxX) / 2, (minZ + maxZ) / 2];
+  const half = Math.max(maxX - minX, maxZ - minZ) / 2;
+  return {
+    geometry: {
+      front: endGuide(half),
+      rear: endGuide(-half),
+      frontCoupler: { xLdu: half, zLdu: 0, mount: "body" },
+      rearCoupler: { xLdu: -half, zLdu: 0, mount: "body" },
+    },
+    origin,
+    yaw,
+    reversed,
+    railTopY: minY,
+  };
+}
 
 export interface CarriedTrain {
   readonly carriedBy: PlacedModel;
@@ -221,6 +286,7 @@ export interface IRailYard {
     holds?: ((bottomLdu: number) => boolean) | null,
   ): RailAim;
   seatOf(handle: ConsistHandle): RailSeat | null;
+  savedMembers(pose: ConsistPose, members: ReadonlyArray<TrainMember>): SavedMember[] | null;
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null;
   runsAgainstLine(seat: RailSeat): boolean;
   ghost(seat: RailSeat): RailGhost;
@@ -473,7 +539,7 @@ export function vehicleBoxes(
   const boxes = new Float64Array(vehicles.length * BOX_FLOATS);
   const source = model.gear.instanceBoxes;
   vehicles.forEach((consistVehicle, v) => {
-    const vehicle = model.model.vehicles[consistVehicle.vehicle];
+    const vehicle = consistVehicle.part ?? model.model.vehicles[consistVehicle.vehicle];
     const o = v * BOX_FLOATS;
     boxes.fill(Number.POSITIVE_INFINITY, o, o + 3);
     boxes.fill(Number.NEGATIVE_INFINITY, o + 3, o + BOX_FLOATS);
@@ -737,6 +803,109 @@ export class RailYard implements IRailYard {
       if (candidate?.handle === handle) return candidate.seat;
     }
     return null;
+  }
+
+  savedMembers(pose: ConsistPose, members: ReadonlyArray<TrainMember>): SavedMember[] | null {
+    const rails = this.track;
+    const run = this.run;
+    if (!rails || !run) return null;
+    const head = rails.headOf(pose.anchor);
+    if (!head) return null;
+    const spans: SavedSpan[] = [];
+    for (const { model, reversed, only } of members) {
+      const gear = this.gearOf(model);
+      if (gear.length > 0) {
+        for (const vehicle of memberVehicles(
+          model.model,
+          model.name,
+          reversed,
+          rails.railPart,
+          gear,
+          only,
+        )) {
+          const geometry = vehicle.spec.geometry;
+          if (!geometry) {
+            spans.push(refusedSpan(model, reversed));
+            continue;
+          }
+          spans.push({
+            geometry,
+            origin: vehicle.part?.origin ?? model.model.vehicles[vehicle.vehicle]?.origin ?? [0, 0],
+            yaw: vehicle.part?.yaw ?? model.model.vehicles[vehicle.vehicle]?.yaw ?? 0,
+            reversed,
+            railTopY: vehicle.railTopY,
+          });
+        }
+        continue;
+      }
+      spans.push(refusedSpan(model, reversed));
+    }
+    if (spans.length === 0) return null;
+    const geometry = new Float64Array(spans.length * GEOMETRY_FIELDS);
+    const geometryAt = new Int32Array(spans.length);
+    let straight = 0;
+    spans.forEach((span, v) => {
+      packGeometry(span.geometry, geometry, v * GEOMETRY_FIELDS);
+      geometryAt[v] = v * GEOMETRY_FIELDS;
+      straight += span.geometry.frontCoupler.xLdu - span.geometry.rearCoupler.xLdu;
+    });
+    const network = rails.network;
+    const reach = network.reachBehind(head.edge, head.offsetLdu, straight);
+    if (!run.standAt(head.edge, head.offsetLdu, Math.min(reach, straight))) return null;
+    const poses = new Float64Array(spans.length * VEHICLE_POSE_FLOATS);
+    const leadArcs = new Float64Array(spans.length);
+    this.poser.writeTrain(
+      run,
+      geometry,
+      geometryAt,
+      0,
+      spans.length,
+      false,
+      null,
+      0,
+      poses,
+      0,
+      this.lengths,
+      0,
+      leadArcs,
+      0,
+    );
+    const saved: SavedMember[] = [];
+    let v = 0;
+    for (const { model } of members) {
+      const count = Math.max(1, this.gearOf(model).length);
+      const span = spans[v];
+      if (!span) return null;
+      const at = v * VEHICLE_POSE_FLOATS;
+      const yaw = poses[at + 2] ?? 0;
+      const modelYaw = yaw - (span.reversed ? -span.yaw : span.yaw) + (span.reversed ? Math.PI : 0);
+      const mc = Math.cos(modelYaw);
+      const ms = Math.sin(modelYaw);
+      const [ox, oz] = span.origin;
+      const x = (poses[at] ?? 0) - (ox * mc - oz * ms);
+      const z = (poses[at + 1] ?? 0) - (ox * ms + oz * mc);
+      const front = this.anchorAlong(head, leadArcs[v] ?? 0, rails) ?? pose.anchor;
+      const placement = rails.placementOf(head.edge);
+      saved.push({
+        x,
+        z,
+        modelYaw,
+        front,
+        yPlates: placement < 0 ? 0 : rails.play.layout.yPlates(placement),
+      });
+      v += count;
+    }
+    return saved;
+  }
+
+  private anchorAlong(head: RailHead, distance: number, rails: RailTrack): ConsistAnchor | null {
+    const { network } = rails;
+    const back = head.edge ^ 1;
+    network.advance(back, network.edgeLength(head.edge) - head.offsetLdu, distance, this.spot);
+    const reached = this.spot[SPOT_EDGE] ?? back;
+    const length = network.edgeLength(reached);
+    const at = Math.min(length, Math.max(0, this.spot[SPOT_OFFSET] ?? 0));
+    return rails.anchorOf({ edge: reached ^ 1, offsetLdu: length - at });
   }
 
   private seatAt(
@@ -1686,7 +1855,12 @@ export class RailYard implements IRailYard {
         boxes.push(vehicleBoxes(model, own));
         const remainder = only
           ? null
-          : standingRemainder(model.model, own, gear, model.gear.instanceBoxes);
+          : standingRemainder(
+              model.model,
+              own,
+              own.flatMap((vehicle) => (vehicle.part ? [vehicle.part] : [])),
+              model.gear.instanceBoxes,
+            );
         if (remainder) remainders.push({ ...remainder, vehicle: first + remainder.vehicle });
       }
       const geometry = new Float64Array(vehicles.length * GEOMETRY_FIELDS);

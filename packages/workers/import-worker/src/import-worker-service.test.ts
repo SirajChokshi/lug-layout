@@ -72,9 +72,10 @@ const HTTP_NOT_FOUND = 404;
 const LOD = "standard";
 const TECHNIC_PART = "ldraw:52031";
 const UNBUNDLED_PART = "ldraw:3023b";
-const INFERRED_ONLY_PART = "ldraw:45708";
-const INFERRED_ONLY_FILE = "parts/45708.dat";
-const INFERRED_ONLY_FACES = 2;
+const INFERRED_PART = "ldraw:45708";
+const INFERRED_FILE = "parts/45708.dat";
+const INFERRED_FACES = 2;
+const PATCHED_FACES = 6;
 const OUTSIDE_PINNED_LIBRARY = "brr-renamed-45708.dat";
 const ROTATED_REFERENCE = "26047.dat";
 const ROTATED_PART = "brr-rotated-26047.dat";
@@ -622,19 +623,19 @@ async function inferredAtImport(
 
 it("infers tier 4 at import for a part outside the pinned library with the bundle's section vocabulary, face for face what the bundle bake published for the same geometry", async () => {
   const context = await (await bundleLoader()).importContext(LOD);
-  const geometry = await pinnedFile(INFERRED_ONLY_FILE);
-  if (geometry === null) throw new Error(`${INFERRED_ONLY_FILE} is not in the pinned library`);
+  const geometry = await pinnedFile(INFERRED_FILE);
+  if (geometry === null) throw new Error(`${INFERRED_FILE} is not in the pinned library`);
   const outcome = await inferredAtImport(
     OUTSIDE_PINNED_LIBRARY,
     new Map([[`parts/${OUTSIDE_PINNED_LIBRARY}`, geometry]]),
   );
 
-  const records = await publishedRecords(INFERRED_ONLY_PART);
-  expect(records).toHaveLength(1);
-  const [bundled] = records;
-  expect(bundled?.faces.source).toEqual(
-    Array.from({ length: INFERRED_ONLY_FACES }, () => CONNECTOR_SOURCE.inferred),
-  );
+  const records = await publishedRecords(INFERRED_PART);
+  expect(records.map((record) => record.faces.source)).toEqual([
+    Array.from({ length: PATCHED_FACES }, () => CONNECTOR_SOURCE.patch),
+    Array.from({ length: INFERRED_FACES }, () => CONNECTOR_SOURCE.inferred),
+  ]);
+  const [, bundled] = records;
   expect(bundled?.sectionVocabulary).toBe(context.sectionVocabulary.sha256);
   expect(outcome?.status === "compiled" ? outcome.connectors : outcome).toEqual({
     connectivity: null,
