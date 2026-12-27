@@ -10,10 +10,11 @@ use brick_math::units::{PLATE_LDU, STUD_LDU};
 
 pub const CELL_LDU: [i64; 3] = [STUD_LDU as i64, PLATE_LDU as i64, STUD_LDU as i64];
 pub const CELL_MARGIN_LDU: f64 = 2.0 * WELD_EPSILON_LDU;
-pub const VOXEL_NOTE: &str = "model far meshes voxelize the standard-detail body triangles (studs excluded) of every drawn part onto 20 x 8 x 20 LDU cells on the model's stud lattice, colour each cell by its largest clipped area, and greedy-mesh the cell faces that are exposed or sit behind a see-through cell into one primitive per colour";
+pub const VOXEL_NOTE: &str = "model far meshes voxelize the standard-detail body triangles (studs excluded) of every drawn part onto 20 x 8 x 20 LDU cells on the model's stud lattice, colour each cell by the largest clipped area of the faces it lies behind, downward ones only where it has no other, and greedy-mesh the cell faces that are exposed or sit behind a see-through cell into one primitive per colour";
 const STUD_CENTRE_TO_CELL_EDGE_LDU: i64 = STUD_LDU as i64 / 2;
 const EMPTY: u32 = u32::MAX;
 const AREA_TIE_LDU2: f64 = 1e-6;
+const LEVEL_NORMAL: f64 = 1e-6;
 
 pub struct VoxelPart<'a> {
     pub mesh: &'a Mesh,
@@ -64,6 +65,7 @@ impl VoxelGrid {
 }
 
 type CellKey = (i64, i64, i64);
+type CellAreas = HashMap<CellKey, BTreeMap<u32, f64>>;
 
 pub fn grid_phase(lattice: &ModelLattice) -> Result<[i64; 3], VoxelError> {
     let layer = lattice.phase_layer_y;
@@ -90,12 +92,7 @@ fn cell_range(min: f64, max: f64, phase: i64, size: i64) -> (i64, i64) {
     )
 }
 
-fn accumulate_triangle(
-    triangle: &[Vec3; 3],
-    color: u32,
-    phase: [i64; 3],
-    areas: &mut HashMap<CellKey, BTreeMap<u32, f64>>,
-) {
+fn accumulate_triangle(triangle: &[Vec3; 3], color: u32, phase: [i64; 3], areas: &mut CellAreas) {
     let mut ranges = [(0, 0); 3];
     for (axis, range) in ranges.iter_mut().enumerate() {
         let lo = triangle
@@ -136,20 +133,54 @@ fn is_see_through(color: u32, translucent: &HashSet<u32>) -> bool {
     translucent.contains(&color) || is_translucent_file_colour(color)
 }
 
-fn dominant_color(areas: &BTreeMap<u32, f64>, translucent: &HashSet<u32>) -> u32 {
-    let pick = |opaque_only: bool| {
-        let mut best: Option<(u32, f64)> = None;
-        for (&color, &area) in areas {
-            if opaque_only && is_see_through(color, translucent) {
-                continue;
-            }
-            if best.is_none_or(|(_, top)| area > top + AREA_TIE_LDU2) {
-                best = Some((color, area));
-            }
+fn moved_behind_its_face(triangle: &[Vec3; 3], mirrored: bool) -> Option<[Vec3; 3]> {
+    let [a, b, c] = *triangle;
+    let edge = |to: Vec3| [0, 1, 2].map(|axis| to[axis] - a[axis]);
+    let (u, v) = (edge(b), edge(c));
+    let cross = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let length = cross.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if length == 0.0 {
+        return None;
+    }
+    let outward = cross.map(|value| value / if mirrored { -length } else { length });
+    if outward[1] < -LEVEL_NORMAL {
+        return None;
+    }
+    Some(
+        triangle
+            .map(|point| [0, 1, 2].map(|axis| point[axis] - outward[axis] * 2.0 * CELL_MARGIN_LDU)),
+    )
+}
+
+fn largest_area(areas: &BTreeMap<u32, f64>, drawn_as: impl Fn(u32) -> bool) -> Option<u32> {
+    let mut best: Option<(u32, f64)> = None;
+    for (&color, &area) in areas {
+        if drawn_as(color) && best.is_none_or(|(_, top)| area > top + AREA_TIE_LDU2) {
+            best = Some((color, area));
         }
-        best.map(|(color, _)| color)
+    }
+    best.map(|(color, _)| color)
+}
+
+fn cell_color(
+    seen: Option<&BTreeMap<u32, f64>>,
+    all: &BTreeMap<u32, f64>,
+    translucent: &HashSet<u32>,
+) -> u32 {
+    let from_seen_first = |see_through: bool| {
+        seen.into_iter().chain([all]).find_map(|areas| {
+            largest_area(areas, |color| {
+                is_see_through(color, translucent) == see_through
+            })
+        })
     };
-    pick(true).or_else(|| pick(false)).unwrap_or(INHERIT_COLOR)
+    from_seen_first(false)
+        .or_else(|| from_seen_first(true))
+        .unwrap_or(INHERIT_COLOR)
 }
 
 pub fn voxelize(
@@ -158,8 +189,10 @@ pub fn voxelize(
     translucent: &HashSet<u32>,
 ) -> Result<VoxelGrid, VoxelError> {
     let phase = grid_phase(lattice)?;
-    let mut areas: HashMap<CellKey, BTreeMap<u32, f64>> = HashMap::new();
+    let mut areas = CellAreas::new();
+    let mut seen_areas = CellAreas::new();
     for part in parts {
+        let mirrored = part.matrix.determinant() < 0.0;
         let positions = part.mesh.positions.as_chunks::<3>().0;
         for group in &part.mesh.groups {
             let color = if group.color == INHERIT_COLOR {
@@ -174,6 +207,9 @@ pub fn voxelize(
                         .apply([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
                 });
                 accumulate_triangle(&triangle, color, phase, &mut areas);
+                if let Some(behind) = moved_behind_its_face(&triangle, mirrored) {
+                    accumulate_triangle(&behind, color, phase, &mut seen_areas);
+                }
             }
         }
     }
@@ -191,12 +227,13 @@ pub fn voxelize(
     let dims = [0, 1, 2].map(|axis| (max[axis] - min[axis] + 1) as usize);
     let mut cells: Vec<(u32, u32)> = areas
         .iter()
-        .map(|(&(i, j, k), colors)| {
+        .map(|(&(i, j, k), all)| {
             let x = (i - min[0]) as usize;
             let y = (j - min[1]) as usize;
             let z = (k - min[2]) as usize;
             let linear = x + dims[0] * (y + dims[1] * z);
-            (linear as u32, dominant_color(colors, translucent))
+            let seen = seen_areas.get(&(i, j, k));
+            (linear as u32, cell_color(seen, all, translucent))
         })
         .collect();
     brick_math::sort(&mut cells);
@@ -375,7 +412,7 @@ mod tests {
         for [a, b, c, d] in faces {
             mesh.groups[0]
                 .indices
-                .extend([a, b, c, a, c, d].map(|k| first + k));
+                .extend([a, c, b, a, d, c].map(|k| first + k));
         }
     }
 
@@ -417,6 +454,56 @@ mod tests {
         assert_eq!(grid.dims, [1, 3, 1]);
         assert_eq!(grid.colors, [4, 4, 4]);
         assert_eq!(greedy_mesh(&grid).triangle_count(), 12);
+    }
+
+    const FLAT_LATTICE: ModelLattice = ModelLattice {
+        phase: [0, 0],
+        phase_layer_y: 0.0,
+        phase_layer_votes: 1,
+        phase_layer_agreeing: 1,
+        aabb_min: [-10.0, -4.0, -10.0],
+        aabb_max: [10.0, 0.0, 10.0],
+        framed: false,
+        seat_offset: [0.0, 0.0],
+        base_studs: None,
+        seats_at_underside: false,
+    };
+
+    fn plate_with_a_printed_top(print: u32) -> Mesh {
+        let mut mesh = Mesh {
+            groups: [INHERIT_COLOR, print]
+                .map(|color| ColorGroup {
+                    color,
+                    indices: Vec::new(),
+                })
+                .into(),
+            ..Mesh::default()
+        };
+        push_box(&mut mesh, FLAT_LATTICE.aabb_min, FLAT_LATTICE.aabb_max);
+        let top = 6 * 3..6 * 4;
+        mesh.groups[1].indices = mesh.groups[0].indices.drain(top).collect();
+        mesh
+    }
+
+    #[test]
+    fn a_plate_whose_top_lies_on_a_cell_plane_takes_the_colour_of_its_print_mirrored_or_not() {
+        const GREEN: u32 = 2;
+        const DARK_GREY: u32 = 8;
+        let mesh = plate_with_a_printed_top(DARK_GREY);
+        let mirrored = Affine {
+            m: [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        };
+        let colors = [Affine::IDENTITY, mirrored].map(|matrix| {
+            let part = VoxelPart {
+                mesh: &mesh,
+                color: GREEN,
+                matrix: &matrix,
+            };
+            voxelize(&[part], &FLAT_LATTICE, &HashSet::new())
+                .expect("voxelizes")
+                .colors
+        });
+        assert_eq!(colors, [[DARK_GREY], [DARK_GREY]]);
     }
 
     #[test]
