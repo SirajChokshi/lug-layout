@@ -29356,13 +29356,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...(riders.pieces.length > 0 && { ridesAlong: new Set(riders.pieces) }),
     };
     const consists = this.ridingRequests(edit, placement);
-    this.groupJoins =
-      pins.length > 0 ||
-      this.matedJoints(
-        edit,
-        edit.models.map((_, index) => index),
-        modelPoses,
-      ) > 0;
+    this.groupJoins = pins.length > 0 || this.landingJoins(edit, modelPoses);
     const applied = this.history.commit(
       kind,
       requests,
@@ -29389,6 +29383,20 @@ export class Editor implements IEditor, IEditedWorld {
       selected && ref.handle ? [ref.handle] : [],
     );
     this.select(restoredMembers(members, change, selectedTrains), pivot);
+  }
+
+  private landingJoins(edit: GroupEdit, poses: ReadonlyArray<TaggedPose>): boolean {
+    let joints = 0;
+    this.search.withdrawn(this.heldSearchIds(edit.exempt), () =>
+      this.eachTogether(edit.models.length, (index) => {
+        const member = edit.models[index];
+        const pose = poses[index];
+        if (!member || !pose) return;
+        this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.snapMates);
+        joints += this.snapMates.jointCount;
+      }),
+    );
+    return joints > 0;
   }
 
   private landedDocument(

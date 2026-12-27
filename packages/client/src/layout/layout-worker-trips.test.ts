@@ -11,6 +11,7 @@ const STUD_LDU = 20;
 const COLUMNS = 5;
 const OWED_ELSEWHERE = 512;
 const NDC_SPAN_LDU = 4000;
+const FREE_SPOT_LDU = 6400;
 const BLOCKED_TEXT =
   "Can't move: 3811 Baseplate 32 × 32, Green: overlaps 3867 Baseplate 16 × 16, Green";
 
@@ -70,6 +71,15 @@ function shifted(spots: ReadonlyArray<string>, dz: number): ReadonlyArray<string
     const [x, z] = spot.split(" ");
     return `${x} ${Number(z) + dz}`;
   });
+}
+
+function shiftsBetween(from: ReadonlyArray<string>, to: ReadonlyArray<string>): Set<string> {
+  const shifts = to.map((spot, k) => {
+    const [x, z] = spot.split(" ").map(Number);
+    const [fromX, fromZ] = (from[k] ?? "").split(" ").map(Number);
+    return `${(x ?? 0) - (fromX ?? 0)} ${(z ?? 0) - (fromZ ?? 0)}`;
+  });
+  return new Set(shifts);
 }
 
 afterEach(() => {
@@ -145,6 +155,40 @@ it("moves twenty selected models in as many round trips to the layout worker as 
 
   expect({ moved, few: five <= 6, more: Math.max(0, twenty - five - 1) }).toEqual({
     moved: [true, true],
+    few: true,
+    more: 0,
+  });
+}, 240_000);
+
+it("puts twenty pasted models down in as many round trips to the layout worker as five", async () => {
+  const trips: number[] = [];
+  const landed: boolean[] = [];
+  for (const count of [5, 20]) {
+    const wires: Wire[] = [];
+    const opened = await editorOn(wires);
+    const { editor, backend } = opened;
+    await put(opened, wires, BASEPLATE, floor(count));
+    const before = standing(opened);
+    editor.selectAll();
+    await settle(wires);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(0, FREE_SPOT_LDU);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    editor["frameWork"](performance.now());
+    await settle(wires);
+    const down = () => standing(opened).length === 2 * count;
+    trips.push(await tripsUntil(wires, down, () => editor.click(0, 0, 0)));
+    const after = standing(opened);
+    landed.push(shiftsBetween(before, after.slice(count)).size === 1 && down());
+  }
+  const [five = 0, twenty = 0] = trips;
+
+  expect({ landed, few: five <= 3, more: twenty - five }).toEqual({
+    landed: [true, true],
     few: true,
     more: 0,
   });
