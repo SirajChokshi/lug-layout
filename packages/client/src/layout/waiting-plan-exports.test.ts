@@ -6,6 +6,7 @@ import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetRequest } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
+import { LAYOUT_ENGINE_STOPPED } from "./layout-link.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const TIMEOUT_MS = 120_000;
@@ -134,6 +135,7 @@ async function plannedWorld() {
     editor,
     sheets,
     planId,
+    wire,
     frames,
     finished,
     drawTable,
@@ -180,6 +182,42 @@ it(
       all: sheetOf(await whileSwitching(() => sheets.downloadAll(editor, planId, [SHEET], "svg"))),
       plan: await planFileOf(whileSwitching(() => editor.exportPlan(planId))),
     }).toEqual({ sheet, all, plan });
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  ["sheet download", ["sheet"]],
+  ["plan save", ["plan"]],
+  ["sheet download and the plan save behind it", ["sheet", "plan"]],
+] as const)(
+  "ends a waiting %s with an error when the layout engine stops",
+  async (_name, kinds) => {
+    const { editor, sheets, planId, wire, finished, holdEdit, held } = await plannedWorld();
+    await holdEdit();
+    const exports = kinds.map((kind) =>
+      kind === "sheet"
+        ? sheets.download(editor, planId, SHEET).then(
+            () => "exported",
+            (error: unknown) => String(error),
+          )
+        : editor
+            .exportPlan(planId)
+            .then((saved) => (saved ? "exported" : editor.snapshot().fileError)),
+    );
+    expect(await held(Promise.all(exports))).toBe(true);
+
+    wire.fail(LAYOUT_ENGINE_STOPPED);
+
+    expect({
+      outcomes: await finished(Promise.all(exports)),
+      status: editor.snapshot().status,
+    }).toEqual({
+      outcomes: kinds.map((_, k) =>
+        expect.stringContaining(k === 0 ? LAYOUT_ENGINE_STOPPED : "saving the plan failed"),
+      ),
+      status: "stopped",
+    });
   },
   TIMEOUT_MS,
 );
