@@ -13,8 +13,11 @@ RELEASE_STEP = "Release main CI turn"
 DEFER_STEP = "Defer this main commit to the next CI run"
 ACTIVE = ("queued", "in_progress", "pending", "waiting", "requested")
 RUNS = "actions/workflows/ci.yml/runs"
+GATED = "bundle"
 SETTLE_SECONDS = 5
 SETTLE_READS = 7
+RECHECK_SECONDS = 15
+READ_ATTEMPTS = 3
 
 
 def api(path, method="GET", data=None):
@@ -73,30 +76,33 @@ def jobs_of(run):
     return list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
 
 
-def turn_of(jobs):
-    return next((job for job in jobs if job.get("name") == TURN), None)
+def job_named(jobs, name):
+    return next((job for job in jobs if job.get("name") == name), None)
+
+
+def succeeded(job, name):
+    return job is not None and any(
+        step["name"] == name and step.get("conclusion") == "success" for step in job.get("steps") or []
+    )
 
 
 def state(run, jobs=None):
     jobs = jobs_of(run) if jobs is None else jobs
-    turn = turn_of(jobs)
+    turn = job_named(jobs, TURN)
     if turn is None:
         if not jobs and run.get("status") != "completed" and coordinated_commit(run["head_sha"]):
             return "undecided"
         return "legacy"
     if turn.get("conclusion") == "skipped":
         return "legacy"
-    steps = {step["name"]: step.get("conclusion") for step in turn.get("steps") or []}
-    if steps.get(DEFER_STEP) == "success":
+    gated = job_named(jobs, GATED)
+    if succeeded(turn, DEFER_STEP):
         return "deferred"
-    if steps.get(RUN_STEP) == "success":
-        for job in jobs:
-            if job.get("name") == CONTINUE:
-                for step in job.get("steps") or []:
-                    if step.get("name") == RELEASE_STEP and step.get("conclusion") == "success":
-                        return "released"
-        return "full"
-    if turn.get("status") == "completed" or run.get("status") == "completed":
+    if succeeded(turn, RUN_STEP) or (gated is not None and gated.get("conclusion") != "skipped"):
+        return "released" if succeeded(job_named(jobs, CONTINUE), RELEASE_STEP) else "full"
+    if gated is not None and turn.get("conclusion") == "success":
+        return "deferred"
+    if run.get("status") == "completed" or turn.get("conclusion") not in {None, "success"}:
         return "failed"
     return "undecided"
 
@@ -105,9 +111,9 @@ def decided_state(run):
     for read in range(SETTLE_READS):
         jobs = jobs_of(run)
         found = state(run, jobs)
-        turn = turn_of(jobs)
+        turn = job_named(jobs, TURN)
         started = turn is not None and (turn.get("status") == "in_progress" or turn.get("conclusion") == "success")
-        if found not in {"undecided", "failed"} or not started:
+        if found != "undecided" or not started:
             return found
         if read + 1 < SETTLE_READS:
             time.sleep(SETTLE_SECONDS)
@@ -120,16 +126,21 @@ def running_full(current):
 
 def admit():
     current = int(os.environ["GITHUB_RUN_ID"])
-    try:
-        run = running_full(current)
-        if run is None:
-            time.sleep(SETTLE_SECONDS)
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
             run = running_full(current)
-        if run is not None:
-            print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
-            return False
-    except (subprocess.CalledProcessError, KeyError, ValueError) as error:
-        print(f"::warning::Could not read other main CI runs; running full CI: {error}")
+            if run is None:
+                time.sleep(RECHECK_SECONDS)
+                run = running_full(current)
+            break
+        except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+            if attempt == READ_ATTEMPTS:
+                print(f"::warning::Could not read other main CI runs; running full CI: {error}")
+                return True
+            time.sleep(SETTLE_SECONDS)
+    if run is not None:
+        print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
+        return False
     return True
 
 

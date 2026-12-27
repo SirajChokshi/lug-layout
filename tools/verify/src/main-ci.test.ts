@@ -33,11 +33,13 @@ interface Run {
   readonly jobs: readonly (readonly Job[])[];
   readonly hiddenFromStatusLists?: boolean;
   readonly hiddenFromFirstScan?: boolean;
+  readonly finishedSinceListed?: boolean;
 }
 
 interface World {
   readonly tip: string;
   readonly runs: readonly Run[];
+  readonly failures?: number;
   readonly dispatched?: readonly unknown[];
 }
 
@@ -53,12 +55,16 @@ runs = world["runs"]
 reads = world.setdefault("reads", {})
 
 def public(run):
-    return {key: value for key, value in run.items() if key not in ("jobs", "hiddenFromStatusLists", "hiddenFromFirstScan")}
+    return {key: value for key, value in run.items() if key not in ("jobs", "hiddenFromStatusLists", "hiddenFromFirstScan", "finishedSinceListed")}
 
 def by_id(run_id):
     return next(run for run in runs if run["id"] == int(run_id))
 
-if method == "POST":
+if world.get("failures", 0) > 0:
+    world["failures"] -= 1
+    json.dump(world, open(path, "w"))
+    sys.exit("HTTP 502")
+elif method == "POST":
     world.setdefault("dispatched", []).append(json.load(sys.stdin))
     reply = None
 elif route == "git/ref/heads/main":
@@ -81,7 +87,10 @@ elif route.endswith("/jobs"):
     reads[key] = seen + 1
     reply = {"jobs": run["jobs"][min(seen, len(run["jobs"]) - 1)]}
 elif route.startswith("actions/runs/"):
-    reply = public(by_id(route.split("/")[2]))
+    run = by_id(route.split("/")[2])
+    reply = public(run)
+    if run.get("finishedSinceListed"):
+        reply["status"] = "completed"
 elif route == "contents/.github/main-ci.py":
     reply = {"path": ".github/main-ci.py"}
 else:
@@ -104,6 +113,13 @@ const decided = (step: string): Job => ({
   steps: [{ name: step, conclusion: "success" }],
 });
 const undecided = (status: string): Job => ({ name: TURN, status, conclusion: null, steps: [] });
+const unrecorded: Job = { ...undecided("completed"), conclusion: "success" };
+const bundle = (conclusion: string | null): Job => ({
+  name: "bundle",
+  status: conclusion === null ? "queued" : "completed",
+  conclusion,
+  steps: [],
+});
 
 const run = (id: number, jobs: readonly (readonly Job[])[], extra: Partial<Run> = {}): Run => ({
   id,
@@ -130,7 +146,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const schedule = (command: "admit" | "follow", world: World, current = newer.id): World => {
+const schedule = (command: "admit" | "follow", world: World): World => {
   const state = join(root, "github.json");
   writeFileSync(state, JSON.stringify(world));
   execFileSync("python3", ["-c", driver, script, command], {
@@ -139,7 +155,7 @@ const schedule = (command: "admit" | "follow", world: World, current = newer.id)
       PATH: `${root}:${process.env["PATH"] ?? ""}`,
       FAKE_GITHUB: state,
       GITHUB_REPOSITORY: "example/repository",
-      GITHUB_RUN_ID: String(current),
+      GITHUB_RUN_ID: String(newer.id),
       GITHUB_JOB: command === "admit" ? "main-turn" : "follow-up",
       GITHUB_OUTPUT: join(root, "output"),
     },
@@ -148,49 +164,66 @@ const schedule = (command: "admit" | "follow", world: World, current = newer.id)
   return JSON.parse(readFileSync(state, "utf8")) as World;
 };
 
-const admits = (runs: readonly Run[]): boolean => {
-  schedule("admit", { tip: newer.head_sha, runs });
-  return readFileSync(join(root, "output"), "utf8") === "run=true\n";
+const admission = (runs: readonly Run[], failures = 0): string => {
+  schedule("admit", { tip: newer.head_sha, runs, failures });
+  return readFileSync(join(root, "output"), "utf8").trim();
 };
 
 describe("main CI admission", () => {
   it("defers to an admitted run that the status-filtered run lists leave out", () => {
-    expect(admits([older({ hiddenFromStatusLists: true }), newer])).toBe(false);
+    expect(admission([older({ hiddenFromStatusLists: true }), newer])).toBe("run=false");
   });
 
   it("defers to an admitted run that GitHub lists only on a second look", () => {
-    expect(admits([older({ hiddenFromFirstScan: true }), newer])).toBe(false);
+    expect(admission([older({ hiddenFromFirstScan: true }), newer])).toBe("run=false");
+  });
+
+  it("defers to a run whose tests have started while its admission still shows queued", () => {
+    expect(admission([older({ jobs: [[undecided("queued"), bundle(null)]] }), newer])).toBe(
+      "run=false",
+    );
   });
 
   it("waits for the decision of an admission that GitHub still shows unfinished", () => {
-    const lagging = older({ jobs: [[undecided("in_progress")], [decided(RUN_STEP)]] });
-    expect(admits([lagging, newer])).toBe(false);
+    const lagging = older({ jobs: [[undecided("in_progress")], [decided(DEFER_STEP)]] });
+    expect(admission([lagging, newer])).toBe("run=true");
+  });
+
+  it("waits for the decision of an admission that GitHub shows without its steps", () => {
+    expect(admission([older({ jobs: [[unrecorded], [decided(RUN_STEP)]] }), newer])).toBe(
+      "run=false",
+    );
   });
 
   it("defers to an admission whose decision never shows", () => {
-    expect(admits([older({ jobs: [[undecided("in_progress")]] }), newer])).toBe(false);
+    expect(admission([older({ jobs: [[undecided("in_progress")]] }), newer])).toBe("run=false");
+  });
+
+  it("reads the other runs again after a failed read", () => {
+    expect(admission([older(), newer], 1)).toBe("run=false");
   });
 
   it("runs when the other main runs are waiting, deferred or finished", () => {
     expect(
-      admits([
+      admission([
         run(3, [[undecided("queued")]]),
         run(4, [[decided(DEFER_STEP)]]),
-        run(5, [[decided(RUN_STEP)]], { status: "completed" }),
+        run(5, [[unrecorded, bundle("skipped")]]),
+        run(6, [[decided(RUN_STEP)]], { status: "completed" }),
+        run(7, [[decided(RUN_STEP)]], { finishedSinceListed: true }),
         newer,
       ]),
-    ).toBe(true);
+    ).toBe("run=true");
   });
 });
 
 describe("main CI follow-up", () => {
+  const deferred: Run = { ...newer, status: "completed", jobs: [[decided(DEFER_STEP)]] };
+
   it("starts CI for the latest deferred main commit once the admitted run finishes", () => {
     const world = schedule("follow", {
       tip: newer.head_sha,
-      runs: [
-        older({ status: "completed" }),
-        { ...newer, status: "completed", jobs: [[decided(DEFER_STEP)]] },
-      ],
+      runs: [older({ status: "completed" }), deferred],
     });
     expect(world.dispatched).toEqual([{ ref: "main", inputs: { follow_up: true } }]);
   });
@@ -198,10 +231,15 @@ describe("main CI follow-up", () => {
   it("leaves the latest commit to an admitted run that the status-filtered run lists leave out", () => {
     const world = schedule("follow", {
       tip: newer.head_sha,
-      runs: [
-        older({ hiddenFromStatusLists: true }),
-        { ...newer, status: "completed", jobs: [[decided(DEFER_STEP)]] },
-      ],
+      runs: [older({ hiddenFromStatusLists: true }), deferred],
+    });
+    expect(world.dispatched).toBeUndefined();
+  });
+
+  it("leaves the latest commit to a run whose admission shows no decision yet", () => {
+    const world = schedule("follow", {
+      tip: newer.head_sha,
+      runs: [older({ jobs: [[unrecorded]] }), deferred],
     });
     expect(world.dispatched).toBeUndefined();
   });
