@@ -1,4 +1,3 @@
-import { STUD_LDU } from "@brr/math";
 import {
   type CoverageContext,
   type PlanIssue,
@@ -7,7 +6,15 @@ import {
   type RunsGate,
 } from "./plan-rules.ts";
 import { RECT_FLOATS } from "./plan-shape.ts";
-import { ALONG_X, EDGE_FLOATS, SEAM_FLOATS, SEAM_PAIR } from "./plan-table-edges.ts";
+import {
+  ALONG_X,
+  EDGE_AXIS,
+  EDGE_FLOATS,
+  SEAM_FLOATS,
+  SEAM_PAIR,
+  type SeamSides,
+} from "./plan-table-edges.ts";
+import { besideOf, seamMovesText } from "./seam-move-text.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 export const RUN_CLEAR = 0;
@@ -185,10 +192,6 @@ function placementRunVerdict(ctx: PlanRegionContext, placement: PlanPlacement): 
   return runs.lookup?.verdict(runScene(ctx), NONE) ?? null;
 }
 
-function studs(count: number): string {
-  return `${count} ${count === 1 ? "stud" : "studs"}`;
-}
-
 function offTableMessage(ctx: PlanRegionContext, subject: string, verdict: RunVerdict): string {
   if (verdict.offTables === RUN_UNDECIDED) {
     return `${subject} is within its run frame's identification residual of a table edge; whether it overhangs can't be decided.`;
@@ -197,25 +200,20 @@ function offTableMessage(ctx: PlanRegionContext, subject: string, verdict: RunVe
   return verdict.entirelyOff ? `${reach} It is entirely off the tables.` : reach;
 }
 
-function moveClause(seam: KeptMoves, low: string, high: string): string {
+function moveClause(
+  seam: KeptMoves,
+  sides: SeamSides,
+  axis: number,
+  placement: PlanPlacement,
+): string {
   if (seam.verdict === RUN_UNDECIDED) {
     return "It is within its run frame's identification residual of the seam, so whether it crosses can't be decided.";
   }
-  const offers = [
-    { count: -seam.towardLow / STUD_LDU, table: low },
-    { count: seam.towardHigh / STUD_LDU, table: high },
-  ]
-    .filter((offer) => Number.isFinite(offer.count))
-    .toSorted((a, b) => a.count - b.count);
-  const [nearest, other] = offers;
-  if (nearest === undefined) {
-    return seam.disconnects
-      ? "No move of the model alone keeps its connections."
-      : "No move keeps track on the tables.";
-  }
-  const first = `Move it ${studs(nearest.count)} toward "${nearest.table}"`;
-  if (other === undefined) return `${first}.`;
-  return `${first} or ${other.count === 1 ? studs(1) : other.count} toward "${other.table}".`;
+  const text = seamMovesText("Move it", seam, sides, axis, besideOf([placement], "it"));
+  if (text !== null) return `${text}.`;
+  return seam.disconnects
+    ? "No move of the model alone keeps its connections."
+    : "No move keeps track on the tables.";
 }
 
 export function addRunIssues(
@@ -269,7 +267,8 @@ export function addRunIssues(
     if (reported.some((issue) => issue.message.includes(pair))) continue;
     crossed.push(pair);
     undecided &&= seam.verdict === RUN_UNDECIDED;
-    clauses.push(moveClause(keptMoves(placement, edges[k] ?? 0, seam), side.low, side.high));
+    const axis = edges[k + EDGE_AXIS] ?? ALONG_X;
+    clauses.push(moveClause(keptMoves(placement, axis, seam), side, axis, placement));
   }
   if (crossed.length === 0) return;
   const moves =
