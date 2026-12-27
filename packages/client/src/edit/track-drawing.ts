@@ -295,6 +295,7 @@ import {
   STUD_SECTION_TO,
   placedStudsInto,
   type SeatAt,
+  type TrackStuds,
   type TrackSupport,
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
@@ -807,6 +808,10 @@ const RECT_OUTLINE_FLOATS = 8;
 const TRACK_BLOCK: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
 const DESCENT_LOOPS_BLOCK: TrackBlock = { code: TRACK_REASON.crossesRun, subjects: [] };
 const NO_STUD_SHAPE = -1;
+const HELD_PIECE_WORDS = 13;
+const UNIT_X = Float64Array.of(1, 0);
+const NO_OFFSET = new Float64Array(2);
+const NO_ORIGINS = new Float64Array(0);
 const NO_RINGS: ReadonlyArray<Float64Array> = [];
 const PLACEMENT_OWNERS: Pick<DragField, "pieceOwner"> = {
   pieceOwner: (placement) => placement ?? NO_OBSTACLE,
@@ -5892,6 +5897,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const words = input.reset();
     const layers: SolidLayer[] = [];
     const studs: StudLayer[] = [];
+    const laid = this.combined.count;
+    words.push(laid);
+    for (let p = 0; p < laid; p++) this.writeHeldPiece(link, words, p);
     words.push(this.pieceBands.length);
     for (const [low, high] of this.pieceBands) {
       const solid = this.bands.solidLayers(low, high);
@@ -5901,35 +5909,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         input.clearance(layer.field.clearance.engineHandle());
         words.push(layer.bottomLdu);
         words.push(layer.topLdu);
-        words.push(layer.exact === EXACT_NONE ? 0 : 1);
-        words.push(layer.placementOf.length);
-        for (const placement of layer.placementOf) {
-          words.push(placement);
-          if (layer.exact === EXACT_NONE) continue;
-          const rings = this.exactRings(layer, placement);
-          words.push(rings.length);
-          for (const ring of rings) {
-            words.push(ring.length / 2);
-            words.copy(ring, 0, ring.length);
-          }
-        }
+        words.push(layer.exact);
+        words.list(layer.placementOf);
       }
       const studLayers = this.studLayers(low, high);
       words.push(studLayers.length);
       for (const layer of studLayers) {
         studs.push(layer);
-        input.clearance(layer.clearance.engineHandle());
         words.push(layer.bottomLdu);
         words.push(layer.topLdu);
-        words.push(layer.placement.length);
+        const countAt = words.count;
+        words.push(0);
+        let last = NO_OBSTACLE;
         for (let s = 0; s < layer.placement.length; s++) {
-          words.push(layer.placement[s] ?? NO_OBSTACLE);
-          words.push(layer.x16[s] ?? 0);
-          words.push(layer.z16[s] ?? 0);
-          words.push(layer.shape[s] ?? NO_STUD_SHAPE);
-          words.push(layer.code[s] ?? 0);
-          words.push(layer.size[s] ?? 0);
+          const placement = layer.placement[s] ?? NO_OBSTACLE;
+          if (placement === last) continue;
+          words.push(placement);
+          last = placement;
         }
+        words.words[countAt] = words.count - countAt - 1;
       }
     }
     link.setScene(input);
@@ -5945,6 +5943,66 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return scene;
   }
 
+  private readonly heldPieceInput = new HeldModelsInput();
+  private readonly heldTurn = new Float64Array(2);
+
+  private writeHeldPiece(link: HeldModelsLink, words: LayoutWords, p: number): void {
+    const entry = this.placements.at(p);
+    const surface = this.framedSurfaces[p] ? this.surfaces.get(entry.piece) : undefined;
+    const studs = this.support?.surfaceStuds(entry.piece);
+    const piece = this.pieces[entry.piece];
+    if (!surface || !studs || !piece) {
+      words.push(NO_OBSTACLE);
+      for (let k = 1; k < HELD_PIECE_WORDS; k++) words.push(0);
+      return;
+    }
+    words.push(link.pieceId(surface, studs) ?? this.addHeldPiece(link, surface, studs));
+    const at = poseLdu(entry.pose);
+    const turn = rotateOutlineOffsetInto(UNIT_X, entry.pose.heading, NO_OFFSET, 0, this.heldTurn);
+    words.push(at.x);
+    words.push(at.z);
+    words.push(turn[0] ?? 0);
+    words.push(turn[1] ?? 0);
+    words.push(entry.frame.xLdu);
+    words.push(entry.frame.zLdu);
+    const part = placedStudsInto(piece.partFrame, entry.pose, entry.frame, NO_ORIGINS, turn);
+    words.push(part.x);
+    words.push(part.z);
+    words.push(part.cos);
+    words.push(part.sin);
+    words.push(part.exact ? 1 : 0);
+    words.push(this.spanSurface[p] ?? Number.NaN);
+  }
+
+  private addHeldPiece(link: HeldModelsLink, surface: PieceSurface, studs: TrackStuds): number {
+    const words = this.heldPieceInput.reset();
+    words.push(0);
+    for (const rings of [surface.body, surface.raised]) {
+      words.push(rings.length);
+      for (const ring of rings) {
+        words.push(ring.length / 2);
+        words.copy(ring, 0, ring.length);
+      }
+    }
+    words.push(studs.shape.length);
+    for (let s = 0; s < studs.shape.length; s++) {
+      words.push(studs.origins[2 * s] ?? 0);
+      words.push(studs.origins[2 * s + 1] ?? 0);
+      words.push(studs.shape[s] ?? NO_STUD_SHAPE);
+      const first = studs.sectionStart[s] ?? 0;
+      const last = studs.sectionStart[s + 1] ?? 0;
+      words.push(last - first);
+      for (let k = first; k < last; k++) {
+        const o = k * STUD_SECTION_FLOATS;
+        words.push(studs.sections[o + STUD_SECTION_CODE] ?? 0);
+        words.push(studs.sections[o + STUD_SECTION_SIZE] ?? 0);
+        words.push(studs.sections[o + STUD_SECTION_FROM] ?? 0);
+        words.push(studs.sections[o + STUD_SECTION_TO] ?? 0);
+      }
+    }
+    return link.addPiece(surface, studs, this.heldPieceInput);
+  }
+
   beginHeldModels(
     link: HeldModelsLink,
     input: HeldModelsInput,
@@ -5952,10 +6010,71 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     count: number,
   ): LayoutWords {
     this.servedHeldScene(link);
+    this.heldReachCount = 0;
     const words = input.reset();
     words.ids(moving);
     words.push(count);
     return words;
+  }
+
+  private heldReach = new Float64Array(OUTLINE_BOX_FLOATS * 16);
+  private heldReachHeights = new Float64Array(16);
+  private heldReachCount = 0;
+  private readonly heldReachSquares = new Map<number, Float64Array>();
+
+  reachHeldModel(held: Readonly<HeldTrackPose>): void {
+    const turn = held.turn;
+    if (turn === null) return;
+    for (let p = 0; p < turn.pieces; p++) {
+      const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
+      if (!pieceOutline) continue;
+      const outline = this.heldOutlineInto(
+        pieceOutline,
+        turn,
+        p,
+        held,
+        this.framedScratchFor(pieceOutline.length),
+      );
+      if (this.heldReachCount === this.heldReachHeights.length) {
+        const reach = new Float64Array(this.heldReach.length * 2);
+        reach.set(this.heldReach);
+        this.heldReach = reach;
+        const heights = new Float64Array(this.heldReachHeights.length * 2);
+        heights.set(this.heldReachHeights);
+        this.heldReachHeights = heights;
+      }
+      const k = this.heldReachCount++;
+      outlineBox(outline, this.heldReach, k * OUTLINE_BOX_FLOATS);
+      this.heldReachHeights[k] = held.yPlates + (turn.yPlates[p] ?? 0);
+    }
+  }
+
+  reachHeldModels(): void {
+    const heights = this.heldReachHeights;
+    for (let k = 0; k < this.heldReachCount; k++) {
+      const yPlates = heights[k] ?? 0;
+      if (Number.isNaN(yPlates)) continue;
+      let count = 0;
+      for (let j = k; j < this.heldReachCount; j++) {
+        if (heights[j] === yPlates) count++;
+      }
+      const length = count * OUTLINE_BOX_FLOATS;
+      let squares = this.heldReachSquares.get(yPlates);
+      if (squares?.length !== length) {
+        squares = new Float64Array(length);
+        this.heldReachSquares.set(yPlates, squares);
+      }
+      let at = 0;
+      for (let j = k; j < this.heldReachCount; j++) {
+        if (heights[j] !== yPlates) continue;
+        heights[j] = Number.NaN;
+        for (let e = 0; e < OUTLINE_BOX_FLOATS; e++) {
+          squares[at++] = this.heldReach[j * OUTLINE_BOX_FLOATS + e] ?? 0;
+        }
+      }
+      this.bands.reaching(yPlates, yPlates, writeChunkSquares(squares, squares));
+    }
+    this.heldReachCount = 0;
   }
 
   writeHeldModel(

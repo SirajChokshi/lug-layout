@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use rustc_hash::FxHashMap;
 
 use crate::clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE};
@@ -13,6 +15,8 @@ pub const END: f64 = -1.0;
 const SIXTEENTHS_PER_LDU: f64 = 16.0;
 const NO_SHAPE: f64 = -1.0;
 const BOX_FLOATS: usize = 6;
+const EXACT_NONE: f64 = 0.0;
+const EXACT_BODY: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HeldModelsError {
@@ -52,10 +56,6 @@ impl<'a> Input<'a> {
         Ok(value as usize)
     }
 
-    fn id(&mut self) -> Result<i32, HeldModelsError> {
-        Ok(self.next()? as i32)
-    }
-
     fn take(&mut self, count: usize) -> Result<&'a [f64], HeldModelsError> {
         let end = self.at.checked_add(count).ok_or(HeldModelsError::Staging)?;
         let taken = self
@@ -79,13 +79,86 @@ impl<'a> Input<'a> {
     }
 }
 
+struct Turn {
+    x: f64,
+    z: f64,
+    cos: f64,
+    sin: f64,
+}
+
+impl Turn {
+    fn read(input: &mut Input<'_>) -> Result<Self, HeldModelsError> {
+        let &[x, z, cos, sin] = input.take(4)? else {
+            return Err(HeldModelsError::Staging);
+        };
+        Ok(Self { x, z, cos, sin })
+    }
+
+    fn place(&self, x: f64, z: f64) -> [f64; 2] {
+        [
+            self.x + self.cos * x - self.sin * z,
+            self.z + self.sin * x + self.cos * z,
+        ]
+    }
+}
+
+struct Section {
+    square: bool,
+    size: f64,
+    from: f64,
+    to: f64,
+}
+
+struct PieceStud {
+    x: f64,
+    z: f64,
+    shaped: bool,
+    sections: Vec<Section>,
+}
+
+struct Piece {
+    body: Vec<Vec<f64>>,
+    raised: Vec<Vec<f64>>,
+    studs: Vec<PieceStud>,
+}
+
+struct Laid {
+    piece: Option<Rc<Piece>>,
+    outline: Turn,
+    frame: [f64; 2],
+    part: Turn,
+    exact: bool,
+    surface: f64,
+}
+
+impl Laid {
+    fn rings(&self, raised: bool) -> Vec<Vec<f64>> {
+        let Some(piece) = &self.piece else {
+            return Vec::new();
+        };
+        let rings = if raised { &piece.raised } else { &piece.body };
+        rings
+            .iter()
+            .map(|ring| {
+                let mut placed = Vec::with_capacity(ring.len());
+                for &[x, z] in ring.as_chunks::<2>().0 {
+                    let [x, z] = self.outline.place(x, z);
+                    placed.extend([x + self.frame[0], z + self.frame[1]]);
+                }
+                placed
+            })
+            .collect()
+    }
+}
+
 struct Layer {
     clearance: u32,
     bottom: f64,
     top: f64,
     exact: bool,
+    raised: bool,
     placements: Vec<i32>,
-    rings: Vec<Vec<Vec<f64>>>,
+    rings: Vec<Option<Vec<Vec<f64>>>>,
     skipped: Vec<bool>,
     open: bool,
 }
@@ -100,7 +173,7 @@ struct Stud {
 }
 
 struct StudLayer {
-    clearance: u32,
+    clearance: Clearance,
     bottom: f64,
     top: f64,
     studs: Vec<Stud>,
@@ -115,6 +188,8 @@ struct Band {
 
 #[derive(Default)]
 pub struct HeldModels {
+    pieces: FxHashMap<u32, Rc<Piece>>,
+    laid: Vec<Laid>,
     bands: Vec<Band>,
     models: FxHashMap<u32, Vec<f64>>,
     moving: Vec<i32>,
@@ -222,30 +297,68 @@ fn clearance_of(
         .ok_or(HeldModelsError::UnknownClearance)
 }
 
+fn read_rings(input: &mut Input<'_>) -> Result<Vec<Vec<f64>>, HeldModelsError> {
+    let count = input.count()?;
+    let mut rings = Vec::with_capacity(count);
+    for _ in 0..count {
+        rings.push(input.list(2)?.to_vec());
+    }
+    Ok(rings)
+}
+
+fn read_piece(input: &mut Input<'_>, square_code: f64) -> Result<Piece, HeldModelsError> {
+    let body = read_rings(input)?;
+    let raised = read_rings(input)?;
+    let count = input.count()?;
+    let mut studs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let x = input.next()?;
+        let z = input.next()?;
+        let shaped = input.next()? != NO_SHAPE;
+        let sections = input
+            .list(4)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[code, size, from, to]| Section {
+                square: code == square_code,
+                size,
+                from,
+                to,
+            })
+            .collect();
+        studs.push(PieceStud {
+            x,
+            z,
+            shaped,
+            sections,
+        });
+    }
+    Ok(Piece {
+        body,
+        raised,
+        studs,
+    })
+}
+
 fn read_layer(input: &mut Input<'_>) -> Result<Layer, HeldModelsError> {
     let clearance = input.next()? as u32;
     let bottom = input.next()?;
     let top = input.next()?;
-    let exact = input.next()? != 0.0;
-    let count = input.count()?;
-    let mut placements = Vec::with_capacity(count);
-    let mut rings = Vec::with_capacity(if exact { count } else { 0 });
-    for _ in 0..count {
-        placements.push(input.id()?);
-        if exact {
-            let ring_count = input.count()?;
-            let mut own = Vec::with_capacity(ring_count);
-            for _ in 0..ring_count {
-                own.push(input.list(2)?.to_vec());
-            }
-            rings.push(own);
-        }
-    }
+    let exact = input.next()?;
+    let mut placements = Vec::new();
+    input.ids(&mut placements)?;
+    let rings = if exact == EXACT_NONE {
+        Vec::new()
+    } else {
+        vec![None; placements.len()]
+    };
     Ok(Layer {
         clearance,
         bottom,
         top,
-        exact,
+        exact: exact != EXACT_NONE,
+        raised: exact != EXACT_BODY,
         placements,
         rings,
         skipped: Vec::new(),
@@ -253,24 +366,50 @@ fn read_layer(input: &mut Input<'_>) -> Result<Layer, HeldModelsError> {
     })
 }
 
-fn read_studs(input: &mut Input<'_>, square_code: f64) -> Result<StudLayer, HeldModelsError> {
-    let clearance = input.next()? as u32;
+fn whole(value: f64) -> bool {
+    value.is_finite() && value.fract() == 0.0
+}
+
+fn read_studs(input: &mut Input<'_>, laid: &[Laid]) -> Result<StudLayer, HeldModelsError> {
     let bottom = input.next()?;
     let top = input.next()?;
-    let studs = input
-        .list(6)?
-        .as_chunks::<6>()
-        .0
-        .iter()
-        .map(|&[placement, x16, z16, shape, code, size]| Stud {
-            placement: placement as i32,
-            x: x16 / SIXTEENTHS_PER_LDU,
-            z: z16 / SIXTEENTHS_PER_LDU,
-            shaped: shape != NO_SHAPE,
-            square: code == square_code,
-            size,
-        })
-        .collect();
+    let mut clearance = Clearance::default();
+    let mut studs = Vec::new();
+    for &placement in input.list(1)? {
+        let placement = placement as i32;
+        let at = laid
+            .get(placement as usize)
+            .ok_or(HeldModelsError::Staging)?;
+        let piece = at.piece.as_ref().ok_or(HeldModelsError::Staging)?;
+        for stud in &piece.studs {
+            let [x16, z16] = at.part.place(stud.x, stud.z);
+            let (x, z) = (x16 / SIXTEENTHS_PER_LDU, z16 / SIXTEENTHS_PER_LDU);
+            for section in &stud.sections {
+                if at.surface + section.from != bottom || at.surface + section.to != top {
+                    continue;
+                }
+                let size = section.size;
+                clearance.add(&[
+                    x - size,
+                    z - size,
+                    x + size,
+                    z - size,
+                    x + size,
+                    z + size,
+                    x - size,
+                    z + size,
+                ])?;
+                studs.push(Stud {
+                    placement,
+                    x,
+                    z,
+                    shaped: stud.shaped && at.exact && whole(x16) && whole(z16),
+                    square: section.square,
+                    size,
+                });
+            }
+        }
+    }
     Ok(StudLayer {
         clearance,
         bottom,
@@ -329,8 +468,43 @@ fn event(out: &mut Vec<f64>, kind: f64, at: usize, id: i32) {
 }
 
 impl HeldModels {
-    pub fn set_scene(&mut self, floats: &[f64], square_code: f64) -> Result<(), HeldModelsError> {
+    pub fn set_piece(&mut self, floats: &[f64], square_code: f64) -> Result<(), HeldModelsError> {
         let mut input = Input::new(floats);
+        let id = input.next()? as u32;
+        let piece = read_piece(&mut input, square_code)?;
+        self.pieces.insert(id, Rc::new(piece));
+        Ok(())
+    }
+
+    pub fn set_scene(&mut self, floats: &[f64]) -> Result<(), HeldModelsError> {
+        let mut input = Input::new(floats);
+        let count = input.count()?;
+        let mut laid = Vec::with_capacity(count);
+        for _ in 0..count {
+            let piece = input.next()?;
+            let piece = if piece < 0.0 {
+                None
+            } else {
+                Some(Rc::clone(
+                    self.pieces
+                        .get(&(piece as u32))
+                        .ok_or(HeldModelsError::UnknownModel)?,
+                ))
+            };
+            let outline = Turn::read(&mut input)?;
+            let frame = [input.next()?, input.next()?];
+            let part = Turn::read(&mut input)?;
+            let exact = input.next()? != 0.0;
+            let surface = input.next()?;
+            laid.push(Laid {
+                piece,
+                outline,
+                frame,
+                part,
+                exact,
+                surface,
+            });
+        }
         let count = input.count()?;
         let mut bands = Vec::with_capacity(count);
         for _ in 0..count {
@@ -342,10 +516,11 @@ impl HeldModels {
             let stud_count = input.count()?;
             let mut studs = Vec::with_capacity(stud_count);
             for _ in 0..stud_count {
-                studs.push(read_studs(&mut input, square_code)?);
+                studs.push(read_studs(&mut input, &laid)?);
             }
             bands.push(Band { layers, studs });
         }
+        self.laid = laid;
         self.bands = bands;
         Ok(())
     }
@@ -359,6 +534,8 @@ impl HeldModels {
     }
 
     pub fn clear(&mut self) {
+        self.pieces.clear();
+        self.laid.clear();
         self.bands.clear();
         self.models.clear();
     }
@@ -468,8 +645,8 @@ impl HeldModels {
     ) -> Result<bool, HeldModelsError> {
         let mut layer_at = 0;
         let mut stud_at = 0;
-        for band in &self.bands {
-            for layer in &band.layers {
+        for band in &mut self.bands {
+            for layer in &mut band.layers {
                 let at = layer_at;
                 layer_at += 1;
                 if !layer.open {
@@ -490,8 +667,16 @@ impl HeldModels {
                         if layer.skipped[id] {
                             continue;
                         }
-                        if layer.exact && !rect_meets_rings(&rect.raw, &layer.rings[id]) {
-                            continue;
+                        if layer.exact {
+                            let raised = layer.raised;
+                            let rings = layer.rings[id].get_or_insert_with(|| {
+                                self.laid
+                                    .get(placement as usize)
+                                    .map_or_else(Vec::new, |laid| laid.rings(raised))
+                            });
+                            if !rect_meets_rings(&rect.raw, rings) {
+                                continue;
+                            }
                         }
                         if self.joined.contains(&placement) {
                             event(out, JOINED, at, hit);
@@ -508,13 +693,14 @@ impl HeldModels {
                 if !layer.open {
                     continue;
                 }
-                let field = clearance_of(clearances, layer.clearance)?;
                 for posed in &self.posed {
                     if !spans(posed, layer.bottom, layer.top) {
                         continue;
                     }
                     rect.set(posed);
-                    field.overlaps_into(rect.placed(), &mut self.hits)?;
+                    layer
+                        .clearance
+                        .overlaps_into(rect.placed(), &mut self.hits)?;
                     for &hit in &self.hits {
                         let id = hit as usize;
                         let Some(stud) = layer.studs.get(id) else {

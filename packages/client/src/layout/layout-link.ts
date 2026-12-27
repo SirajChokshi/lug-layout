@@ -4094,6 +4094,10 @@ export class LayoutTrackEngine {
     return this.outlines.lists.count(id);
   }
 
+  clearanceOutlines(id: number): ReadonlyArray<SharedOutline> {
+    return this.outlines.lists.of(id);
+  }
+
   clearanceAdd(id: number, outlines: ReadonlyArray<Float64Array>): number {
     this.sync();
     this.sendOutlines(id, outlines.length, (words, index) => {
