@@ -433,6 +433,7 @@ import {
   blueprintId,
   replacedKindsOf,
   trackToolId,
+  type TrackPieceView,
 } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -68230,6 +68231,12 @@ function withoutMixedRails<Shown extends { readonly mixedRails: unknown } | null
   return kept as Shown;
 }
 
+function asRecordedHeld(held: TrackPieceView | null | undefined) {
+  if (!held) return null;
+  const { mixedRails: _mixedRails, degrees: _degrees, attachesAt: _attachesAt, ...kept } = held;
+  return kept;
+}
+
 async function recordedTrackRun(seed: number): Promise<RecordedTrackRun> {
   const gz = await readFile(TRACK_PARITY_ANSWERS);
   const runs: ReadonlyArray<RecordedTrackRun> = JSON.parse(gunzipSync(gz).toString("utf8"));
@@ -68324,7 +68331,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           for (let t = 0; t < turns; t++) editor.rotate(0);
           backend.aim(...at);
           editor.pointerMove(0, 0);
-          const held = withoutMixedRails(editor.snapshot().track?.held ?? null);
+          const held = asRecordedHeld(editor.snapshot().track?.held);
           editor.click(0, 0, 0);
           did = { lay: piece, turns, at, held };
         } else if (roll < 0.45) {
@@ -68375,7 +68382,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
           backend.aim(...at);
           editor.pointerMove(0, 0);
-          did = { hover: at, held: withoutMixedRails(editor.snapshot().track?.held ?? null) };
+          did = { hover: at, held: asRecordedHeld(editor.snapshot().track?.held) };
         }
         const { laidTrack, trackEnds } = editor.dump();
         const { pieces, openEnds, joins } = editor.snapshot().track ?? {};
