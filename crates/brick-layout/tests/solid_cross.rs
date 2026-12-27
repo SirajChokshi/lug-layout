@@ -2,6 +2,8 @@ use brick_layout::solid_contact::{
     Bounds, Engagement, Matrix, PartSolid, SolidTable, StudSolid, Triangle, PROBE_RAYS,
     TRIANGLE_FLOATS,
 };
+use brick_math::trig::{cos, sin};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 type Point = [f64; 3];
 
@@ -186,6 +188,30 @@ fn cubes_cross_only_where_their_insides_meet_along_every_axis_and_in_every_frame
                     &frame(&rows, shifted),
                 );
                 assert_eq!(found, crosses, "offset {offset} on axis {axis} in {rows:?}");
+            }
+        }
+    }
+}
+
+fn yawed(yaw: f64, [x, y, z]: Point) -> Matrix {
+    let (c, s) = (cos(yaw), sin(yaw));
+    let at = [c * x - s * z, y, s * x + c * z];
+    frame(&[c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0], at)
+}
+
+#[test]
+fn a_wagon_is_clear_of_a_wall_flush_with_either_side_of_it_whichever_way_its_track_runs() {
+    let wagon = solid([-190.0, 20.0, -80.0], [190.0, 44.0, 80.0], None);
+    let wall = solid([-40.0, 0.0, -20.0], [40.0, 72.0, 20.0], None);
+    let mut table = table_of(vec![wagon, wall]);
+    for yaw in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
+        for side in [-1.0, 1.0] {
+            for (beside, crosses) in [(100.0, false), (99.99, true)] {
+                let standing = yawed(yaw, [640.0, 1.0, 320.0]);
+                let place = yawed(yaw, [660.0, 0.0, 320.0 + side * beside]);
+                let snapped = place.map(|v| (v * 100.0).round() / 100.0);
+                let found = cross(&mut table, 0, &standing, 1, &snapped);
+                assert_eq!(found, crosses, "{beside} on side {side} at yaw {yaw}");
             }
         }
     }
