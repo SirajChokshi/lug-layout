@@ -2666,8 +2666,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.closer = new LoopCloser(this);
   }
 
-  private endsChanged(): void {
-    this.extension.endsChanged();
+  private endsChanged(keepChoice = false): void {
+    this.extension.endsChanged(keepChoice);
     this.closer.endsChanged();
   }
 
@@ -2904,7 +2904,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
     this.drag?.reroute();
-    this.endsChanged();
+    this.endsChanged(true);
   }
 
   setTallestTrain(train: TallestTrain | null): void {
@@ -4575,7 +4575,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.bands.setSource(source);
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
-    this.endsChanged();
+    this.endsChanged(true);
   }
 
   private readonly supportedOn = (seats: StudSeats): SupportedPiece => {
@@ -4600,7 +4600,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.bands.clear();
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
-    this.endsChanged();
+    this.endsChanged(true);
   }
 
   supportVerdicts(): TrackSupportVerdicts {
