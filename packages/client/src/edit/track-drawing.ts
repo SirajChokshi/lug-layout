@@ -470,6 +470,7 @@ function connectorFaceWidths(piece: TrackPiece): ReadonlyArray<number | null> {
   );
 }
 export const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
+const JOINED_END_SLACK_LDU = STUD_LDU;
 const ENTRY_SPAN_LDU = 4 * STUD_LDU;
 const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
@@ -3993,6 +3994,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     zLdu: number,
     except: number | null,
     aheadReachLdu = this.endReachLdu,
+    joined: number | null = null,
   ): number | null {
     const studs = this.endStuds();
     const holds = this.levelHold;
@@ -4006,7 +4008,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
       const distance = planeHypot(dx, dz);
       const reach = reachToward(this.ends[index]?.heading ?? 0, dx, dz, aheadReachLdu);
-      if (distance > bestDistance || distance > reach) continue;
+      const slack = index === joined ? JOINED_END_SLACK_LDU : 0;
+      if (distance > bestDistance || distance > reach + slack) continue;
       bestDistance = distance;
       best = index;
     }
@@ -4032,15 +4035,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     smart: SmartDragOptions = ANY_PIECE_LIFTS,
   ): void {
     const ends: DragEnds = {
-      near: (x, z, except) => this.endNear(x, z, except, END_PICK_FLOOR_LDU),
+      near: (x, z, except, joined) => this.endNear(x, z, except, END_PICK_FLOOR_LDU, joined),
       entered: (stroke, except) => this.entered(stroke, except),
       retraced: (stroke, start, reachLdu) => this.retraced(stroke, start, reachLdu),
       level: (end) => this.endHeight(end) === this.dragPlates,
-      catches: (end, x, z) => {
+      catches: (end, x, z, joined) => {
         const at = zeta16ToStuds(end.position);
         const dx = x - at.x * STUD_LDU;
         const dz = z - at.z * STUD_LDU;
-        return planeHypot(dx, dz) <= reachToward(end.heading, dx, dz, END_PICK_FLOOR_LDU);
+        const reach = reachToward(end.heading, dx, dz, END_PICK_FLOOR_LDU);
+        return planeHypot(dx, dz) <= reach + (joined ? JOINED_END_SLACK_LDU : 0);
       },
       pose: (end) => {
         const pose = this.ends[end];

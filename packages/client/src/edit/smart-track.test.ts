@@ -3784,3 +3784,52 @@ it(
   },
   TIMEOUT_MS,
 );
+
+function halfCircle(x: number, z: number, from: number): StudPoint[] {
+  return Array.from({ length: 91 }, (_v, k): StudPoint => {
+    const turned = from + (k * Math.PI) / 90;
+    return [x + 40 * Math.sin(turned), z + 40 * Math.cos(turned)];
+  });
+}
+
+it(
+  "a loop that has joined stays joined while the pointer slips up to a stud past the reach that caught the end, on open ground and round a line",
+  () => {
+    const loops: ReadonlyArray<readonly [string, number, StudPoint[]]> = [
+      ["open ground", 0, [...halfCircle(0, -40, 0), ...halfCircle(0, -40, Math.PI).slice(0, -9)]],
+      [
+        "round a line",
+        48,
+        [...halfCircle(0, -40, 0), ...halfCircle(-48, -40, Math.PI).slice(0, -9)],
+      ],
+    ];
+    for (const [name, line, points] of loops) {
+      const drawn = (rest: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        if (line > 0) layLine(layout, [-line, 0], 0, line / 16);
+        const { laid } = stroke(layout, [
+          ...points,
+          ...rest.map(([x, z]): StudPoint => [x - line, z]),
+        ]);
+        return { laid, openEnds: layout.openEnds().length };
+      };
+      for (const [near, slipped] of [
+        [
+          [-2.9, 0],
+          [-3.7, 0],
+        ],
+        [
+          [-2, 2],
+          [-2.2, 2.9],
+        ],
+      ] satisfies ReadonlyArray<readonly [StudPoint, StudPoint]>) {
+        const joined = drawn([near]);
+        expect(joined.openEnds, `${name}, joined`).toBe(0);
+        expect(drawn([near, slipped]), `${name}, slipped`).toEqual(joined);
+        expect(drawn([slipped]).openEnds, `${name}, never within reach`).toBe(2);
+        expect(drawn([near, [-12, 0]]).openEnds, `${name}, pulled away`).toBe(2);
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
