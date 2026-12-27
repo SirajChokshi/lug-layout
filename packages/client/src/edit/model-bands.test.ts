@@ -1,4 +1,4 @@
-import { NO_TRACK_CHANGE } from "@brr/domain";
+import { NO_TRACK_CHANGE, SnapShapes } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { TrackCatalog } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
@@ -25,9 +25,9 @@ import {
   type StudSeats,
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutLinkForTests, layoutVolumesOn } from "../layout/layout-module.test-support.ts";
 
-const kernel = await layoutKernelForTests();
+const link = await layoutLinkForTests();
 
 const SEEDS = [21, 22, 23, 24];
 const STEPS = 90;
@@ -84,7 +84,7 @@ interface ModelPair {
 
 async function modelPair(name: string): Promise<ModelPair> {
   const { pending, checked, bundle } = await fixtureModelChecks(name);
-  const track = modelTrackEnds(kernel, checked.partTransforms, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(link, checked.partTransforms, bundle.parts, bundle.trackCatalog);
   const carried = new Set(
     [...track.pieces, ...track.runs.flatMap((run) => run.pieces)].map((piece) => piece.instance),
   );
@@ -96,7 +96,7 @@ class GeneratedWorld {
     new RecordingBackend(),
     new RecordingPlanScene(),
     undefined,
-    kernel,
+    layoutVolumesOn(link, new SnapShapes()),
   );
   readonly live: LiveHandle[] = [];
 

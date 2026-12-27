@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 82;
+pub const PROTOCOL: u32 = 87;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -608,6 +608,25 @@ impl State {
 
     #[cfg(not(feature = "track"))]
     pub fn curve_outline_crosses_seam(&mut self, _words: usize, _floats: usize) -> i32 {
+        NO_SUCH_PLUGIN
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_stroke_lines(&mut self, length: usize) -> i32 {
+        let Some(answer) = self
+            .floats
+            .get(..length)
+            .and_then(|input| self.tracks.stroke_lines.find(input))
+        else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn track_stroke_lines(&mut self, _length: usize) -> i32 {
         NO_SUCH_PLUGIN
     }
 
@@ -2475,6 +2494,10 @@ pub(crate) mod tests {
             frame: 0,
             y_plates: 0,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
         }
     }
 

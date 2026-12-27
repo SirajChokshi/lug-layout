@@ -137,9 +137,9 @@ import {
 } from "../scene/file-colors.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
-import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
-import type { RoadSurfaces } from "../layout/kernel-roads.ts";
-import { LAYOUT_KERNEL_INSTALLER, MODEL_IMPORTER } from "../tokens.ts";
+import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
+import type { RoadSurfaces } from "../layout/road-index.ts";
+import { LAYOUT_LINK, MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importGaps, type ImportGap } from "../bom/import-gaps.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
@@ -1269,15 +1269,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
     @inject(BUNDLE_BASE_URL) private readonly bundleBaseUrl: string,
     @inject(MODEL_IMPORTER) private readonly importer: IModelImporter,
-    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layout: ILayoutKernelInstaller,
+    @inject(LAYOUT_LINK) private readonly layout: LayoutLink,
     @inject(ASSET_CACHE) private readonly assets: IAssetCache,
   ) {}
 
   private get roads(): RoadSurfaces {
-    const kernel = this.layout.kernel;
-    if (kernel === null)
-      throw new Error("the layout module isn't loaded, so a model's road surface can't be read");
-    return kernel;
+    return this.layout;
   }
 
   async readStartFiles(index: BundleIndex): Promise<CatalogStartFiles> {
@@ -1289,7 +1286,23 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async start(index: BundleIndex, files?: CatalogStartFiles): Promise<StartedCatalog> {
-    await this.layout.install();
+    await this.layout.start();
+    return this.settledLayout(() => this.startNow(index, files));
+  }
+
+  private async settledLayout<T>(compute: () => T | Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        return await compute();
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        this.layout.flush();
+        await this.layout.idle();
+      }
+    }
+  }
+
+  private async startNow(index: BundleIndex, files?: CatalogStartFiles): Promise<StartedCatalog> {
     this.lod = index.lod;
     this.bundleVersion = index.bundleVersion;
     this.bundleColors = index.colors;
@@ -1505,25 +1518,27 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model === undefined || model === null) {
       return Promise.reject(new Error(`no catalog item has ref id ${refId}`));
     }
-    const loading = this.requests.adopt(this.loader.loadModelRecord(this.lod, model), (record) => {
-      const ready = this.undrawnReady.get(refId);
-      const placeable =
-        this.placeablesByRefId[refId] ??
-        (ready === undefined
-          ? record.undrawn === null
-            ? this.modelPlaceableFrom(record)
-            : this.modelPlaceableFrom(
-                { ...record, model: wholeFramedModel(record.model, record.undrawn) },
-                [],
-                this.wholeRestFrame(record, record.undrawn),
-              )
-          : this.undrawnSetPlaceable(ready));
-      this.placeablesByRefId[refId] = placeable;
-      if (ready === undefined && record.undrawnSource !== null && record.undrawn !== null) {
-        this.mergeUndrawn(refId, record, record.undrawnSource, record.undrawn);
-      }
-      return placeable;
-    });
+    const loading = this.requests.adopt(this.loader.loadModelRecord(this.lod, model), (record) =>
+      this.settledLayout(() => {
+        const ready = this.undrawnReady.get(refId);
+        const placeable =
+          this.placeablesByRefId[refId] ??
+          (ready === undefined
+            ? record.undrawn === null
+              ? this.modelPlaceableFrom(record)
+              : this.modelPlaceableFrom(
+                  { ...record, model: wholeFramedModel(record.model, record.undrawn) },
+                  [],
+                  this.wholeRestFrame(record, record.undrawn),
+                )
+            : this.undrawnSetPlaceable(ready));
+        this.placeablesByRefId[refId] = placeable;
+        if (ready === undefined && record.undrawnSource !== null && record.undrawn !== null) {
+          this.mergeUndrawn(refId, record, record.undrawnSource, record.undrawn);
+        }
+        return placeable;
+      }),
+    );
     this.loads.set(refId, loading);
     loading.then(
       () => this.loads.delete(refId),
@@ -1586,7 +1601,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (!previous) return;
       const heldBake = this.bakes.get(previous.id);
       this.assembly(previous);
-      const next = this.undrawnSetPlaceable(set);
+      const next = await this.settledLayout(() => this.undrawnSetPlaceable(set));
       const swap = () =>
         Promise.all([...this.swapListeners].map((listener) => listener(previous, next)));
       try {
@@ -2194,7 +2209,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return checked;
     };
     return imported.then(
-      (result) => noted(this.checkStuds(placeable, model, result)),
+      (result) => this.settledLayout(() => this.checkStuds(placeable, model, result)).then(noted),
       (error: unknown) =>
         noted({
           kind: "failed",
@@ -2281,7 +2296,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ),
       ([set, realSets]) => {
         adoption.check();
-        return this.adoptPlaceable(file, model, parts, set, naming, realSets);
+        return this.settledLayout(() =>
+          this.adoptPlaceable(file, model, parts, set, naming, realSets),
+        );
       },
     );
   }
@@ -2748,10 +2765,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const pending = this.pieces.get(ref);
     if (pending) return pending;
-    const loading = this.loadPiece(whole, spec, ref, cut).catch((error: unknown): PieceOutcome => ({
-      kind: "refused",
-      reason: errorText(error),
-    }));
+    const loading = this.settledLayout(() => this.loadPiece(whole, spec, ref, cut)).catch(
+      (error: unknown): PieceOutcome => ({
+        kind: "refused",
+        reason: errorText(error),
+      }),
+    );
     this.pieces.set(ref, loading);
     void loading.then((outcome) => {
       if (outcome.kind === "refused") this.pieces.delete(ref);

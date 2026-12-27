@@ -497,20 +497,24 @@ export class TrainPlay implements ITrainPlay {
 
   private editorReady(): boolean {
     const { status, studChecks } = this.editor.snapshot();
-    return status === "ready" && studChecks === 0;
+    return status === "ready" && studChecks === 0 && !this.editor.layoutWaiting();
   }
 
   private startWhenReady(session: number): Promise<void> {
     if (this.editorReady()) return this.run(session);
     return new Promise((resolve) => {
-      const unsubscribe = this.editor.subscribe(() => {
+      const ready = (): void => {
         if (!this.editorReady()) return;
-        unsubscribe();
         this.stopWaiting = null;
+        unsubscribe();
+        unsubscribeWaiting();
         resolve(this.run(session));
-      });
+      };
+      const unsubscribe = this.editor.subscribe(ready);
+      const unsubscribeWaiting = this.editor.subscribeLayoutWaiting(ready);
       this.stopWaiting = () => {
         unsubscribe();
+        unsubscribeWaiting();
         resolve();
       };
     });

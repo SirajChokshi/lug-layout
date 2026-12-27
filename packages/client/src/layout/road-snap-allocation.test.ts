@@ -1,7 +1,7 @@
 import { allocationWindows } from "@brr/config/allocation";
 import { KernelRoadWorld, RoadSnaps, type RoadHeight, type RoadPlacement } from "@brr/domain";
 import { expect, it } from "vitest";
-import { ANY_TURN, HELD_TURN, PlacedRoads } from "./kernel-roads.ts";
+import { ANY_TURN, HELD_TURN, PlacedRoads } from "./road-index.ts";
 import { layoutKernelForTests } from "./layout-module.test-support.ts";
 import { roadBaseplate } from "./road-surfaces.test-support.ts";
 

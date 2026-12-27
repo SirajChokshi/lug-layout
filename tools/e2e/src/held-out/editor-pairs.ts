@@ -196,12 +196,15 @@ export class EditorPath {
     private readonly backend: AimedBackend,
     private readonly frame: () => Promise<void>,
     private readonly clock: SliceClock,
+    private readonly answered: () => Promise<void>,
   ) {}
 
-  drag(fromX: number, fromZ: number, toX: number, toZ: number): void {
+  async drag(fromX: number, fromZ: number, toX: number, toZ: number): Promise<void> {
     this.backend.aim(fromX, fromZ);
     this.editor.pointerMove(0, 0);
+    await this.answered();
     this.editor.dragStart(0, 0);
+    await this.answered();
     const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toZ - fromZ) / DRAG_STEP_LDU));
     for (let step = 1; step <= steps; step++) {
       this.backend.aim(
@@ -209,8 +212,14 @@ export class EditorPath {
         fromZ + ((toZ - fromZ) * step) / steps,
       );
       this.editor.dragMove(0, 0);
+      await this.answered();
     }
     this.editor.dragEnd(0, 0, NO_TIME);
+    await this.answered();
+  }
+
+  settled(): Promise<void> {
+    return this.answered();
   }
 
   async waitFor(done: () => boolean, what: string): Promise<void> {
@@ -262,12 +271,14 @@ export class EditorPath {
         throw new Error(`${item} didn't load within ${LOAD_TIMEOUT_MS} ms`);
       await new Promise((resolve) => setTimeout(resolve, LOAD_POLL_MS));
     }
+    await this.answered();
     for (
       let press = 0;
       press < QUARTER_TURNS && this.editor.snapshot().ghostRot !== turns;
       press++
     ) {
       this.editor.rotate(NO_TIME);
+      await this.answered();
     }
   }
 
@@ -321,6 +332,7 @@ export class EditorPath {
       const handlerStartMs = this.clock.realMs();
       this.editor.pointerMove(0, 0);
       const handlerMs = this.clock.realMs() - handlerStartMs;
+      await this.answered();
       const firstFrame = this.placementFlags();
       const settleReads = firstFrame?.settled ? this.clock.readsToFirstPublish() : null;
       await this.settle(x, z);
@@ -373,8 +385,9 @@ export class EditorPath {
     };
   }
 
-  undoLast(): void {
+  async undoLast(): Promise<void> {
     this.editor.undo(NO_TIME);
+    await this.answered();
   }
 
   private async clickSettled(x: number, z: number): Promise<void> {
@@ -731,7 +744,7 @@ class StepLog {
     this.path.setMode(mode);
     const cursor = cursorAt(this.seam, at);
     const step = await this.path.step(cursor.x, cursor.z, commit);
-    if (step.committed) this.path.undoLast();
+    if (step.committed) await this.path.undoLast();
     const turned = turns === 0 ? "" : `, turned ${turns} quarter turns`;
     this.steps.push({
       label: `${mode} ${describeOffset(at)}${turned}${commit ? ", clicked" : ""}`,
@@ -1025,65 +1038,6 @@ function outcome(step: Step): string {
   return `cursor ${describePose(step.cursor)}; hover ${describeHover(step.hover)}${clicked}`;
 }
 
-function lowestParts(assembly: PosedAssembly): Assembly {
-  const lowest = Math.max(...assembly.parts.map((part) => part.max[1]));
-  return assembly.parts.filter((part) => part.max[1] === lowest);
-}
-
-function flushWithoutMates(
-  { assist, precise }: Compared,
-  poses: PairPoses,
-  placed: Assembly,
-  held: Assembly,
-): boolean {
-  const { hover, cursor } = assist;
-  if (
-    hover === null ||
-    cursor === null ||
-    precise.hover?.accepted !== true ||
-    !atCursor(precise, "precise") ||
-    !unmatedOnTheLattice(assist) ||
-    hover.mates.length !== 0
-  ) {
-    return false;
-  }
-  const dx = hover.pose.x - cursor.x;
-  const dz = hover.pose.z - cursor.z;
-  const reach = hover.assistNeighbourhood.ldu;
-  const across = (pose: Pose): number =>
-    ((pose.x - poses.flush.x) * poses.toward[0] + (pose.z - poses.flush.z) * poses.toward[2]) /
-    STUD_LDU;
-  if (
-    (dx === 0 && dz === 0) ||
-    dx % STUD_LDU !== 0 ||
-    dz % STUD_LDU !== 0 ||
-    dx * dx + dz * dz > reach * reach ||
-    hover.pose.yPlates !== cursor.yPlates ||
-    hover.pose.rot !== cursor.rot ||
-    hover.pose.rot !== 0 ||
-    across(cursor) >= 0 ||
-    across(hover.pose) !== 0
-  ) {
-    return false;
-  }
-  const a = posed(placed, poses.placed, poses.placedShift);
-  const b = posed(held, hover.pose, poses.heldShift);
-  const axis = poses.toward[0] !== 0 ? 0 : 2;
-  const side = axis === 0 ? 2 : 0;
-  return lowestParts(a).some((left) =>
-    lowestParts(b).some((right) => {
-      const a0 = a.origin[axis] + left.min[axis];
-      const a1 = a.origin[axis] + left.max[axis];
-      const b0 = b.origin[axis] + right.min[axis];
-      const b1 = b.origin[axis] + right.max[axis];
-      const overlap =
-        Math.min(a.origin[side] + left.max[side], b.origin[side] + right.max[side]) -
-        Math.max(a.origin[side] + left.min[side], b.origin[side] + right.min[side]);
-      return (a0 === b1 || a1 === b0) && overlap > 0;
-    }),
-  );
-}
-
 export async function pinnedPairChecks(
   path: EditorPath,
   poses: PairPoses,
@@ -1220,16 +1174,15 @@ export async function pinnedPairChecks(
     ),
     liftedSweep,
     sweepCheck(
-      "Assist sweep: beyond the neighbourhood of every predicted mate, on the aimed level or above it, assist gives exactly the precise result at the same cursor pose (pose, verdict, hit and mates; the turn hint is assist's own) or settles flush edge to edge within reach with no mates, and every refusal names a part and cell where the two models overlap",
+      "Assist sweep: beyond the neighbourhood of every predicted mate, on the aimed level or above it, assist gives exactly the precise result at the same cursor pose (pose, verdict, hit and mates; the turn hint is assist's own), and every refusal names a part and cell where the two models overlap",
       beyond,
-      (item) =>
-        (stepVerdict(item.assist) === stepVerdict(item.precise) ||
-          flushWithoutMates(item, poses, pair.subject.assembly, pair.partner.assembly)) &&
-        atCursor(item.precise, "precise") &&
-        (item.precise.hover?.accepted === true || realHit(item.precise)),
+      ({ assist, precise }) =>
+        stepVerdict(assist) === stepVerdict(precise) &&
+        atCursor(precise, "precise") &&
+        (precise.hover?.accepted === true || realHit(precise)),
       ({ at, assist, precise }) =>
         `${describeOffset(at)}: assist ${outcome(assist)}; precise ${outcome(precise)}`,
-      `${beyond.length} offsets: ${refusedBeyond} refused with a real hit, ${beyond.length - refusedBeyond} accepted, each at the cursor pose or flush edge to edge in assist`,
+      `${beyond.length} offsets: ${refusedBeyond} refused with a real hit, ${beyond.length - refusedBeyond} accepted at the cursor pose, assist identical to precise at each`,
     ),
     {
       label: "Both modes report the same assist neighbourhood",
@@ -1567,16 +1520,15 @@ export async function solidEdgeChecks(
   );
   const checks: EditorCheck[] = [
     sweepCheck(
-      "Pins against a solid edge: at every cursor offset assist gives exactly the precise result at the cursor pose or settles flush edge to edge within reach with no mates, and every refusal names a part and cell where the models overlap",
+      "Pins against a solid edge: at every cursor offset assist gives exactly the precise result at the cursor pose, so it never relocates to an unmated free pose, and every refusal names a part and cell where the models overlap",
       compared,
       (item) =>
-        ((stepVerdict(item.assist) === stepVerdict(item.precise) &&
-          atCursor(item.assist, "assist")) ||
-          flushWithoutMates(item, poses, solidParts, heldParts)) &&
+        stepVerdict(item.assist) === stepVerdict(item.precise) &&
+        atCursor(item.assist, "assist") &&
         atCursor(item.precise, "precise") &&
         (item.precise.hover?.accepted === true || realHit(item.precise, solidParts, heldParts)),
       describe,
-      `${compared.length} offsets, assist identical to precise or flush edge to edge at each`,
+      `${compared.length} offsets, assist identical to precise at each`,
     ),
     sweepCheck(
       "Pins against a solid edge, flush: refused in both modes, naming a hole-free part of the solid module and the pin cell it hits, with no pin/hole joint, and the click places nothing",

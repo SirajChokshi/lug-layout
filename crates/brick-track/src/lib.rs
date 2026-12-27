@@ -36,10 +36,12 @@ pub mod seams;
 #[cfg(feature = "layout")]
 pub mod seat;
 pub mod stroke;
+pub mod stroke_lines;
 pub mod studded_top;
 #[cfg(feature = "joints")]
 pub mod subplacements;
 pub mod swap;
+pub mod table_drag;
 pub mod wide;
 
 #[cfg(feature = "layout")]
@@ -53,7 +55,7 @@ pub use branch_end::{branch_end, BranchAim, BranchEnd};
 pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
 };
-pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use clearance::{Clearance, ClearanceError, ClearanceTail, Placed, NO_OBSTACLE, RUN_CROSSING};
 pub use descent::{
     descent_count, plan_descent, DescentCandidate, DescentError, DescentPlan, DescentStart,
     DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,
