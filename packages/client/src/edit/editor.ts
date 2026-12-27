@@ -14399,13 +14399,18 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistFrame(startMs: number): void {
+    if (this.assistAwaitsAnswer()) return;
     this.showAssist(this.query.frame(startMs));
     if (this.query.searching) this.betweenFrames.continueIfSlow();
   }
 
   private assistBetweenFrames(): boolean {
     this.showAssist(this.query.between(performance.now()));
-    return this.query.searching;
+    return this.query.searching && !this.assistAwaitsAnswer();
+  }
+
+  private assistAwaitsAnswer(): boolean {
+    return this.query.stoppedForAnswer && this.layoutLink.waiting;
   }
 
   private assistUntilLayoutWaits(): boolean {

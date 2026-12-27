@@ -421,6 +421,7 @@ export class PlacementQuery<Group> {
     const subject = this.subject;
     if (!subject) return false;
     this.publishedInSlice = false;
+    this.stopped = false;
     try {
       if (this.phase === "aiming") {
         const ticket = this.begin(subject, this.choice);
@@ -436,6 +437,7 @@ export class PlacementQuery<Group> {
       return false;
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
+      this.stopped = true;
       return this.publishedInSlice;
     }
   }
@@ -463,6 +465,11 @@ export class PlacementQuery<Group> {
 
   private forgotten = false;
   private waitingForPublish = false;
+  private stopped = false;
+
+  get stoppedForAnswer(): boolean {
+    return this.stopped;
+  }
 
   forget(): void {
     this.forgotten = true;
@@ -635,6 +642,7 @@ export class PlacementQuery<Group> {
     this.phase = "idle";
     this.subject = null;
     this.provisionalDue = false;
+    this.stopped = false;
   }
 
   private turnMates(connected: Connected): TurnMates {
