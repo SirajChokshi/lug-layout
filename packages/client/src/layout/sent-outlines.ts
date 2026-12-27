@@ -36,12 +36,12 @@ export class SentOutlines {
     this.lists.add(clearance, outline);
   }
 
-  writeAgain(words: LayoutWords, clearance: number, told: Set<SharedOutline>): void {
-    for (const outline of this.lists.of(clearance)) {
-      if (told.has(outline)) this.writeKnown(words, outline);
-      else this.writeNew(words, outline);
-      told.add(outline);
-    }
+  writeAgain(words: LayoutWords, clearance: number, index: number, told: Set<SharedOutline>): void {
+    const outline = this.lists.of(clearance)[index];
+    if (!outline) throw new RangeError(`clearance ${clearance} has no outline ${index}`);
+    if (told.has(outline)) this.writeKnown(words, outline);
+    else this.writeNew(words, outline);
+    told.add(outline);
   }
 
   private writeKnown(words: LayoutWords, { number }: SharedOutline): void {

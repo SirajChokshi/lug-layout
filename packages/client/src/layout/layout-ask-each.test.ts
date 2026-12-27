@@ -18,6 +18,7 @@ const TURNED_AWAY: KernelZetaPose = { position: [16n, 0n, 0n, 0n, 3n, 0n, 0n, 0n
 const SHORT_LIST = 40;
 const LONG_LIST = 600;
 const BLOCKS = 24;
+const STUD_CELL = Float64Array.of(0, 0, 20, 0, 20, 20, 0, 20);
 
 async function deferredLink() {
   const posted = { count: 0 };
@@ -57,6 +58,51 @@ function blocksAskedOf(link: LayoutLink) {
   outlineBox(probe, box, 0);
   return (x: number) => blocks.blocker(probe, box, 0, x, 0, NO_OBSTACLE, NO_OBSTACLE);
 }
+
+it("sends the shapes a track change adds and the question after them in one message", async () => {
+  const { link, posted } = await deferredLink();
+  const askFirst = blocksAskedOf(link);
+  await answered(link, () => askFirst(0));
+  const before = posted.count;
+  const askAt = blocksAskedOf(link);
+  const lastBlock = (BLOCKS - 1) * 40 + 10;
+  expect(() => askAt(lastBlock)).toThrow("hasn't answered yet");
+  const messages = posted.count - before;
+
+  const alone = blocksAskedOf(await layoutLinkForTests())(lastBlock);
+  expect({ messages, found: await answered(link, () => askAt(lastBlock)) }).toEqual({
+    messages: 1,
+    found: alone,
+  });
+});
+
+it("sends a track change made inside a held list before the check that needs it", async () => {
+  const { link } = await deferredLink();
+  const askFirst = blocksAskedOf(link);
+  await answered(link, () => askFirst(0));
+  const engine = link.trackEngine();
+  const restsOn = (tops: number) =>
+    link.engineAnswer(`rest ${tops}`, (ticket) => ({
+      op: "studdedRest",
+      ticket,
+      tops,
+      outline: STUD_CELL,
+      cells: Uint32Array.of(0, 0),
+    }));
+  const studded = engine.clearanceNew();
+  let bare = -1;
+  link.askEach(1, () => {
+    bare = engine.clearanceNew();
+    engine.trackClearanceAppend(bare, STUD_CELL);
+    expect(() => restsOn(bare)).toThrow("hasn't answered yet");
+  });
+
+  expect({
+    studded: await answered(link, () => restsOn(studded)),
+    bare: await answered(link, () => restsOn(bare)),
+    restarts: link.restarts,
+  }).toMatchObject({ studded: { rests: true }, bare: { rests: false }, restarts: 1 });
+});
 
 it("asks hundreds of different track checks, each more than once and in another order, in one message and gives each its own answer", async () => {
   const { link, posted } = await deferredLink();
