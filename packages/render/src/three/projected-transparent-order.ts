@@ -18,6 +18,9 @@ const FAR_PLANE = 4;
 const NEAR_PLANE = 5;
 const FRUSTUM_PLANES = 6;
 const PLANE_FLOATS = 4;
+const CACHED_FLOATS = 5;
+const CACHED_W = 3;
+const CACHED_RADIUS = 4;
 
 export class ProjectedTransparentOrder {
   private clipZ = new Float64Array(0);
@@ -28,6 +31,8 @@ export class ProjectedTransparentOrder {
   private readonly world = new Matrix4();
   private readonly bounds = new Sphere();
   private readonly clip = new Vector4();
+  private readonly instance = new Matrix4();
+  private cached = new Float64Array(0);
 
   get visibleItems(): Uint32Array {
     return this.visible;
@@ -48,8 +53,7 @@ export class ProjectedTransparentOrder {
   ): number {
     if (camera instanceof ArrayCamera) throw new Error("array cameras aren't reproduced");
     this.reserve(items);
-    this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.setPlanes(camera.coordinateSystem, camera.reversedDepth);
+    this.setCamera(camera);
     const depthSign = camera.reversedDepth ? -1 : 1;
     const parts = partSpheres.length;
     let visibleCount = 0;
@@ -70,6 +74,67 @@ export class ProjectedTransparentOrder {
     }
     this.sortVisible(visibleCount);
     return visibleCount;
+  }
+
+  cacheInstances(
+    source: Float32Array,
+    from: number,
+    parent: Matrix4,
+    part: Sphere,
+    items: number,
+  ): void {
+    this.reserve(items);
+    if (this.cached.length < items * CACHED_FLOATS) {
+      this.cached = new Float64Array(this.visible.length * CACHED_FLOATS);
+    }
+    const cached = this.cached;
+    const centre = part.center;
+    for (let item = 0; item < items; item++) {
+      this.instance.fromArray(source, (from + item) * MATRIX4_FLOATS);
+      this.world.multiplyMatrices(parent, this.instance);
+      const clip = this.clip.set(centre.x, centre.y, centre.z, 1).applyMatrix4(this.world);
+      const o = item * CACHED_FLOATS;
+      cached[o] = clip.x;
+      cached[o + 1] = clip.y;
+      cached[o + 2] = clip.z;
+      cached[o + CACHED_W] = clip.w;
+      cached[o + CACHED_RADIUS] = part.radius * this.world.getMaxScaleOnAxis();
+    }
+  }
+
+  projectCached(camera: Camera, items: number): number {
+    if (camera instanceof ArrayCamera) throw new Error("array cameras aren't reproduced");
+    this.setCamera(camera);
+    const depthSign = camera.reversedDepth ? -1 : 1;
+    const cached = this.cached;
+    const bounds = this.bounds;
+    const centre = bounds.center;
+    const projection = this.projScreen.elements;
+    const px = projection[2] ?? 0;
+    const py = projection[6] ?? 0;
+    const pz = projection[10] ?? 0;
+    const pw = projection[14] ?? 0;
+    let visibleCount = 0;
+    for (let item = 0; item < items; item++) {
+      const o = item * CACHED_FLOATS;
+      const x = cached[o] ?? 0;
+      const y = cached[o + 1] ?? 0;
+      const z = cached[o + 2] ?? 0;
+      const w = cached[o + CACHED_W] ?? 0;
+      const inverse = 1 / w;
+      centre.set(x * inverse, y * inverse, z * inverse);
+      bounds.radius = cached[o + CACHED_RADIUS] ?? 0;
+      if (!this.inFrustum(bounds)) continue;
+      this.clipZ[item] = depthSign * (px * x + py * y + pz * z + pw * w);
+      this.visible[visibleCount++] = item;
+    }
+    this.sortVisible(visibleCount);
+    return visibleCount;
+  }
+
+  private setCamera(camera: Camera): void {
+    this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.setPlanes(camera.coordinateSystem, camera.reversedDepth);
   }
 
   private setPlanes(coordinateSystem: CoordinateSystem, reversedDepth: boolean): void {

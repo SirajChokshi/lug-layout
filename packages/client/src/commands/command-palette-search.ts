@@ -89,6 +89,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
       index,
       rowOfPart,
       assemblies,
+      otherWordSources: [this.library, this.omrSets],
       recent: this.memory.snapshot().recents,
       remote: this.catalogSearch.view(),
       library: this.library.view(),

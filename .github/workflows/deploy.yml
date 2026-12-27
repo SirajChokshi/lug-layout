@@ -1,21 +1,78 @@
 name: Deploy
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit tested by a follow-up CI run; leave blank to deploy the tip of main
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
+env:
+  DEPLOY_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || (github.event_name == 'workflow_dispatch' && github.event.inputs.commit) || github.sha }}
+  AUTOMATIC_DEPLOY: ${{ (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.event.inputs.commit)) && 'true' || 'false' }}
+
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: deploy-${{ github.event.workflow_run.conclusion == 'cancelled' && github.run_id || github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
+  order:
+    name: Check whether this commit can deploy after Production
+    if: >-
+      ${{ github.ref == 'refs/heads/main' &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.conclusion != 'cancelled' &&
+            github.event.workflow_run.head_branch == 'main' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+            !(github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.actor.login == 'github-actions[bot]'))) }}
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    outputs:
+      allowed: ${{ steps.order.outputs.allowed }}
+      legacy_version: ${{ steps.order.outputs.legacy_version }}
+      legacy_commit: ${{ steps.order.outputs.legacy_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
+      - name: Compare this commit with Production
+        id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 .github/deploy-order.py start
+      - name: Cancel this run, which has nothing to deploy
+        if: steps.order.outputs.allowed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/cancel"
+          sleep 300
+          echo "::error::This run has nothing to deploy and couldn't be cancelled."
+          exit 1
+
   status:
     name: Check the public bundle
-    if: github.ref == 'refs/heads/main'
+    needs: order
+    if: github.ref == 'refs/heads/main' && needs.order.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
@@ -23,6 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -47,7 +105,7 @@ jobs:
 
   publish:
     name: Publish part bundle
-    needs: status
+    needs: [order, status]
     if: needs.status.outputs.served != 'true'
     runs-on: ubuntu-latest
     environment: production
@@ -57,7 +115,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
+      - name: Check this commit against Production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
+        run: python3 .github/deploy-order.py before
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -118,7 +185,8 @@ jobs:
 
   library-bake-status:
     name: Check the public library bake records
-    if: github.ref == 'refs/heads/main'
+    needs: order
+    if: github.ref == 'refs/heads/main' && needs.order.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
@@ -126,6 +194,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -147,15 +216,27 @@ jobs:
 
   library-bake-publish:
     name: Publish library bake records and prune old ones
-    needs: library-bake-status
-    if: ${{ needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true' || github.event_name == 'workflow_dispatch' }}
+    needs: [order, library-bake-status]
+    if: ${{ needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true' || (github.event_name == 'workflow_dispatch' && !github.event.inputs.commit) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: production
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
+      - name: Check this commit against Production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
+        run: python3 .github/deploy-order.py before
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -234,7 +315,8 @@ jobs:
 
   library-connectors-status:
     name: Check the public library connector records
-    if: github.ref == 'refs/heads/main'
+    needs: order
+    if: github.ref == 'refs/heads/main' && needs.order.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
@@ -242,6 +324,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -263,15 +346,27 @@ jobs:
 
   library-connectors-publish:
     name: Publish library connector records and prune old ones
-    needs: library-connectors-status
-    if: ${{ needs.library-connectors-status.outputs.served != 'true' || needs.library-connectors-status.outputs.current != 'true' || github.event_name == 'workflow_dispatch' }}
+    needs: [order, library-connectors-status]
+    if: ${{ needs.library-connectors-status.outputs.served != 'true' || needs.library-connectors-status.outputs.current != 'true' || (github.event_name == 'workflow_dispatch' && !github.event.inputs.commit) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: production
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
+      - name: Check this commit against Production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
+        run: python3 .github/deploy-order.py before
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -358,6 +453,7 @@ jobs:
         library-bake-publish,
         library-connectors-status,
         library-connectors-publish,
+        order,
       ]
     if: ${{ !cancelled() && needs.status.result == 'success' && needs.library-bake-status.result == 'success' && needs.library-connectors-status.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-bake-publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-connectors-publish.result) }}
     runs-on: ubuntu-latest
@@ -366,6 +462,7 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
     outputs:
       pointed: ${{ steps.point.outputs.pointed }}
     env:
@@ -373,6 +470,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -388,6 +486,8 @@ jobs:
       - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/web..." --filter "@brr/asset-pipeline..." --filter "@brr/e2e..."
       - uses: ./.github/actions/web-checks-cache
+        with:
+          commit: ${{ env.DEPLOY_SHA }}
       - name: Build the app, pinned to this commit's bundle
         working-directory: apps/web
         run: sh production-build.sh
@@ -400,22 +500,18 @@ jobs:
         env:
           E2E_APP_DIR: ${{ github.workspace }}/apps/web/dist
         run: pnpm --filter @brr/e2e exec playwright test tests/bundle-models.spec.ts tests/starter-worlds.spec.ts
-      - name: Wait until this commit's check is green or main has moved on
+      - name: Wait until this commit's check is green
         id: green
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           stop() {
-            echo "::notice::Not deployed: $1"
+            echo "::error::Not deployed: $1"
             echo "green=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           }
           for attempt in $(seq 1 360); do
-            tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1) || tip=""
-            if [ -n "$tip" ] && [ "$tip" != "$GITHUB_SHA" ]; then
-              stop "main has moved on to $tip, whose own run deploys it."
-            fi
-            check=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?check_name=check&per_page=100" \
+            check=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${DEPLOY_SHA}/check-runs?check_name=check&per_page=100" \
               --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last | .conclusion // "unfinished"') || check=unread
             case "$check" in
               success)
@@ -423,27 +519,30 @@ jobs:
                 exit 0
                 ;;
               unfinished | unread) sleep 30 ;;
-              *) stop "check ended $check on $GITHUB_SHA." ;;
+              *) stop "check ended $check on $DEPLOY_SHA." ;;
             esac
           done
-          stop "check hasn't finished on $GITHUB_SHA in three hours. Run workflow on main deploys its tip once it is green."
-      - name: Upload the build output while this commit is main's tip
+          stop "check hasn't finished on $DEPLOY_SHA in three hours. Run workflow on main deploys its tip once it is green."
+      - name: Upload the build output if this commit is not older than Production
         id: deploy
         if: steps.green.outputs.green == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
         run: |
-          tip=$(git ls-remote --exit-code origin refs/heads/main)
-          tip=${tip%%[[:space:]]*}
-          if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "::notice::Not deployed: main has moved on to $tip, so deploying $GITHUB_SHA would roll Production back. Run workflow on main deploys its tip."
-            echo "deployed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          python3 .github/deploy-order.py before
+          check=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${DEPLOY_SHA}/check-runs?check_name=check&per_page=100" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last | .conclusion // "unfinished"')
+          if [ "$check" != success ]; then
+            echo "::error::Not deployed: check is $check on $DEPLOY_SHA."
+            exit 1
           fi
-          pnpm --filter @brr/web exec wrangler deploy
+          pnpm --filter @brr/web exec wrangler deploy --message "$DEPLOY_SHA"
           echo "deployed=true" >> "$GITHUB_OUTPUT"
-          echo "Deployed $GITHUB_SHA to $PRODUCTION_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed $DEPLOY_SHA to $PRODUCTION_URL" >> "$GITHUB_STEP_SUMMARY"
       - name: Wait until Production serves this build
         if: steps.deploy.outputs.deployed == 'true'
         run: |
@@ -454,6 +553,15 @@ jobs:
           done
           echo "::error::$PRODUCTION_URL still doesn't serve this build after 5 minutes."
           exit 1
+      - name: Check this commit against Production
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
+        run: python3 .github/deploy-order.py live
       - name: Move current/app.json to the bundle Production now pins, keeping the one it replaces as previous
         id: point
         if: steps.deploy.outputs.deployed == 'true'
@@ -485,14 +593,26 @@ jobs:
 
   prune:
     name: Prune bundles no live app pins
-    needs: [status, app]
-    if: ${{ !cancelled() && needs.app.outputs.pointed == 'true' && (needs.status.outputs.pointer_current != 'true' || github.event_name == 'workflow_dispatch') }}
+    needs: [order, status, app]
+    if: ${{ !cancelled() && needs.app.outputs.pointed == 'true' && (needs.status.outputs.pointer_current != 'true' || (github.event_name == 'workflow_dispatch' && !github.event.inputs.commit)) }}
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
+      - name: Check this commit against Production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
+        run: python3 .github/deploy-order.py live
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -519,13 +639,15 @@ jobs:
 
   library-status:
     name: Check the public LDraw library
-    if: github.ref == 'refs/heads/main'
+    needs: order
+    if: github.ref == 'refs/heads/main' && needs.order.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     outputs:
       needed: ${{ steps.needed.outputs.needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -548,7 +670,7 @@ jobs:
         id: needed
         env:
           LDRAW_LIBRARY_BASE_URL: ${{ vars.LDRAW_LIBRARY_BASE_URL }}
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ env.AUTOMATIC_DEPLOY == 'true' && 'workflow_run' || github.event_name }}
           SERVED: ${{ steps.served.outputs.served }}
           CURRENT: ${{ steps.current.outputs.current }}
         run: |
@@ -567,14 +689,26 @@ jobs:
 
   library-publish:
     name: Publish the LDraw library and prune old commits
-    needs: [library-status, prune]
+    needs: [order, library-status, prune]
     if: ${{ !cancelled() && needs.library-status.result == 'success' && needs.library-status.outputs.needed == 'true' }}
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
+      - name: Check this commit against Production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEGACY_VERSION: ${{ needs.order.outputs.legacy_version }}
+          LEGACY_COMMIT: ${{ needs.order.outputs.legacy_commit }}
+        run: python3 .github/deploy-order.py before
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:

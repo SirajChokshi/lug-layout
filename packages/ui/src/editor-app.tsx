@@ -49,6 +49,7 @@ import {
   type ShellCommandId,
   type ShellMode,
   type ShowcaseCommandId,
+  boxInContext,
 } from "@brr/client";
 import {
   useCallback,
@@ -88,6 +89,7 @@ import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { ShowcaseBar, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
+import { SignalMarks } from "./signal-marks.tsx";
 import { StationMarks, SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
 import { TrainTags } from "./train-tags.tsx";
@@ -114,7 +116,7 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
-import { EditMenu, FileMenu, HelpMenu } from "./command-menus.tsx";
+import { EditMenu, FileMenu, HelpMenu, ViewMenu } from "./command-menus.tsx";
 import { useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
@@ -735,6 +737,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <StationMarks play={play} />
+      <SignalMarks play={play} />
       <HotbarDock
         editor={editor}
         snapshot={snapshot}
@@ -771,6 +774,7 @@ function EditorShell({
           {!narrow && (
             <>
               <EditMenu editor={editor} play={playSnapshot} input={input} />
+              <ViewMenu editor={editor} play={playSnapshot} input={input} />
               <HelpMenu editor={editor} play={playSnapshot} input={input} />
             </>
           )}
@@ -869,7 +873,7 @@ function EditorShell({
               />
             )}
           </ChromeSnapshot>
-          <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
+          <RoadsPanel editor={editor} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
           {deferred.status === "loaded" ? (
@@ -968,6 +972,13 @@ function EditorShell({
                 plans={plans}
                 thumbnails={palette.thumbnails}
                 defaultOpen={mode === "plan"}
+                onShow={(scope, key, setsAsParts) => {
+                  const box = editor.selectShoppingLine(scope, key, setsAsParts);
+                  if (box) {
+                    camera.focus(boxInContext(box));
+                    if (narrow) setDrawer(null);
+                  }
+                }}
               />
             ) : (
               <DeferredPanelsFallback

@@ -4,7 +4,8 @@ import { EditorPage } from "./editor-page.ts";
 
 const GROCER = "omr:10185-1";
 const TREE = "3470";
-const TREE_SWATCH = `.palette-ranked [data-library-item="${TREE}@2"]`;
+const TREE_ROW = `.palette-ranked [data-library-part="${TREE}"]`;
+const TREE_SWATCH = `${TREE_ROW} [data-library-item="${TREE}@2"]`;
 const TREE_NAME = "3470 Plant Tree Oval 4 x 4 x 6 in Green";
 const LIBRARY_SOURCE = /\/library-bake\/records\/|githubusercontent\.com/u;
 const MODEL_RECORD = /\/standard\/model-[^/]+\.json$/u;
@@ -74,6 +75,7 @@ test("a library part picked from search says at the cursor that it is loading un
   await editor.zoom(400);
   const point = await editor.screenOf({ x: -640, z: 0 });
   await editor.searchPalette(TREE);
+  await page.locator(`${TREE_ROW} .part-color .color-choice-button`).click();
   const swatch = page.locator(TREE_SWATCH);
   await swatch.waitFor();
   const release = await heldRequests(page, LIBRARY_SOURCE, "pass");
@@ -136,6 +138,7 @@ test("a pick whose load fails says at the cursor that it can't be loaded, until 
   await expect(chip).toBeHidden();
 
   await editor.searchPalette(TREE);
+  await page.locator(`${TREE_ROW} .part-color .color-choice-button`).click();
   const swatch = page.locator(TREE_SWATCH);
   await swatch.waitFor();
   const failPart = await heldRequests(page, LIBRARY_SOURCE, "fail");

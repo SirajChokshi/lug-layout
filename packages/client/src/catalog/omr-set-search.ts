@@ -30,6 +30,7 @@ export interface OmrSetSearchView {
 
 export interface IOmrSetSearch {
   view(): OmrSetSearchView;
+  hasWord(word: string): boolean;
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, inCatalog: ReadonlySet<string>, filter?: OmrSetFilter): void;
   open(): void;
@@ -70,6 +71,10 @@ export class OmrSetSearch implements IOmrSetSearch {
 
   view(): OmrSetSearchView {
     return this.state;
+  }
+
+  hasWord(word: string): boolean {
+    return this.index?.hasWord(word) ?? false;
   }
 
   subscribe(listener: () => void): () => void {
