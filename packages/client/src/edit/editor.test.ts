@@ -18419,6 +18419,29 @@ it("marks a placed road end flush once a user's cottage stands beside it and ope
     besideADualCarriageway: expect.objectContaining({ first: "mismatch" }),
   });
   expect(besideADualCarriageway.mismatchedCells).toBeGreaterThan(0);
+
+  const street = await importUserFile(
+    editor,
+    "my-street.ldr",
+    userRoadFile("my-street.ldr", PLATE_ON_BASEPLATE),
+  );
+  const beforeStreets = editor.snapshot().roads.toLookAtCount;
+  await place(street, 1280, -2560);
+  const perStreet = editor.snapshot().roads.toLookAtCount - beforeStreets;
+  expect(perStreet).toBeGreaterThan(0);
+  const copies = Math.ceil(13 / perStreet);
+  for (let i = 2; i <= copies; i++) await place(street, i * 1280, -2560);
+  const many = editor.snapshot().roads;
+  editor.undo(0);
+  expect({
+    total: many.toLookAtCount,
+    listed: many.toLookAt.length,
+    afterUndo: editor.snapshot().roads.toLookAtCount,
+  }).toEqual({
+    total: beforeStreets + copies * perStreet,
+    listed: 12,
+    afterUndo: beforeStreets + (copies - 1) * perStreet,
+  });
 }, 120_000);
 
 const PLATE_ON_BASEPLATE = [
@@ -58239,7 +58262,12 @@ function parityRandom(seed: number): () => number {
   };
 }
 
-const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set(["streetFacing", "turnOnR", "turnRot"]);
+const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set([
+  "toLookAtCount",
+  "streetFacing",
+  "turnOnR",
+  "turnRot",
+]);
 
 function parityText(value: unknown): string {
   const plain: unknown = JSON.parse(

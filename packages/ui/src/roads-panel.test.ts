@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
-import { RoadsPanel } from "./roads-panel.tsx";
+import { RoadChecks } from "./roads-panel.tsx";
 
 afterEach(cleanup);
 
@@ -46,7 +46,7 @@ function roadsPanel(): (
   const camera = container.get(EDITOR_CAMERA);
   const snapshot = editor.snapshot();
   return (toLookAt) =>
-    createElement(RoadsPanel, {
+    createElement(RoadChecks, {
       editor,
       camera,
       snapshot: { ...snapshot, roads: { ...snapshot.roads, placements: 1, toLookAt } },

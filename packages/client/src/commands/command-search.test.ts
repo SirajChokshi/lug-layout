@@ -296,13 +296,21 @@ describe("palette search", () => {
   });
 
   it("ranks a command whose title has the word with the parts named by it, not below them", () => {
-    const kinds = search("road").map((result) => result.kind);
+    const kinds = search("straight").map((result) => result.kind);
+    expect(kinds).toContain("item");
     expect(kinds.lastIndexOf("command")).toBeLessThan(kinds.indexOf("item"));
     expect(
-      search("road")
+      search("straight")
         .filter((result) => result.kind === "command")
         .map(name),
-    ).toEqual(expect.arrayContaining(["toggle-joins"]));
+    ).toEqual(expect.arrayContaining(["extend-straight"]));
+    for (const query of ["road", "Show road joins", "Show edges on the table"]) {
+      expect(
+        search(query)
+          .filter((result) => result.kind === "command")
+          .map(name),
+      ).toContain("toggle-joins");
+    }
   });
 
   it("lists the server's hits on parts the catalog has after every local result, in the server's order, each part once", () => {
