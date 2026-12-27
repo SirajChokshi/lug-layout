@@ -5118,8 +5118,10 @@ class ActionInput {
   selectionPivot: LatticePoint | null = null;
   copied: Copied | null = null;
   drag: "start" | "move" | "end" | null = null;
+  madeAt = 0;
 
   copy(input: ActionInput): void {
+    this.madeAt = input.madeAt;
     this.pointerNdcX = input.pointerNdcX;
     this.pointerNdcY = input.pointerNdcY;
     this.hitX = input.hitX;
@@ -10838,7 +10840,7 @@ export class Editor implements IEditor, IEditedWorld {
       const saved = input ?? this.saveActionInput();
       saved.drag = drag;
       if (this.afterQueuedClick.length > 0) {
-        this.afterQueuedClick.push(() => {
+        this.runBehindClick(saved, () => {
           this.actionInputs.set(execute, this.inputBehindClick(saved));
           if (this.queuedEdits.length > 0) this.queuedEdits.push(execute);
           else if (!this.editSettled(execute)) {
@@ -11946,6 +11948,12 @@ export class Editor implements IEditor, IEditedWorld {
     return this.turnedFrames.familyOf(this.frameVariants.sourceOf(item))?.sourceRot ?? 0;
   }
 
+  private tipOf(item: string): string {
+    const framed = this.frameVariants.sourceOf(item);
+    const source = this.turnedFrames.familyOf(framed)?.source;
+    return source === undefined ? framed : this.frameVariants.sourceOf(source);
+  }
+
   private sameModel(a: string, b: string): boolean {
     return a === b || this.tippedModelSource(a) === this.tippedModelSource(b);
   }
@@ -12651,8 +12659,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdTurned(item: string, rot: number): void {
-    this.heldTurns.set(item, rot);
+    this.heldTurns.set(this.frameVariants.sourceOf(item), rot);
     this.holdItem(item, true);
+    if ((this.active?.id ?? this.state.pendingItem) !== item) return;
     this.ghostRot = rot;
     this.placeRot = rot;
     this.update({ ghostRot: rot });
@@ -13122,7 +13131,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private actionInputsMade = 0;
+
   private readActionInput(input: ActionInput): ActionInput {
+    input.madeAt = this.replayingInput?.madeAt ?? ++this.actionInputsMade;
     input.pointerNdcX = this.pointerNdcX;
     input.pointerNdcY = this.pointerNdcY;
     input.hitX = this.hitX;
@@ -13190,7 +13202,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.selection = this.selection.members;
     input.selectionPivot = this.selection.rememberedPivot;
     input.copied = this.copied;
-    if (ownItem !== null && heldItem !== null && this.sameModel(ownItem, heldItem)) {
+    if (ownItem !== null && heldItem !== null && this.tipOf(ownItem) === this.tipOf(heldItem)) {
       input.ghostRot = this.turnOnCopy(own.ghostRot, ownItem, heldItem);
       input.placeRot = this.turnOnCopy(own.placeRot, ownItem, heldItem);
       return input;
@@ -13352,6 +13364,9 @@ export class Editor implements IEditor, IEditedWorld {
         merged.pendingTurnsAtZ = live.pendingTurnsAtZ;
         merged.snapTurnTaken = live.snapTurnTaken;
         merged.keptRoadSnap = live.keptRoadSnap;
+        this.rememberTurn(live);
+      } else if (this.onlyCopySwapped(installed, result)) {
+        this.keepTurnMadeMeanwhile(merged, live);
       }
       if (result.keyboardCursor === installed.keyboardCursor)
         merged.keyboardCursor = live.keyboardCursor;
@@ -13381,6 +13396,39 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private onlyCopySwapped(before: ActionInput, after: ActionInput): boolean {
+    const from = before.active?.id ?? before.pendingItem;
+    const to = after.active?.id ?? after.pendingItem;
+    return (
+      from !== null &&
+      to !== null &&
+      from !== to &&
+      this.tipOf(from) === this.tipOf(to) &&
+      this.turnOnCopy(before.ghostRot, from, to) === after.ghostRot
+    );
+  }
+
+  private keepTurnMadeMeanwhile(input: ActionInput, live: ActionInput): void {
+    const from = live.active?.id ?? live.pendingItem;
+    const to = input.active?.id ?? input.pendingItem;
+    if (from === null || to === null || this.tipOf(from) !== this.tipOf(to)) return;
+    const turn = this.turnOnCopy(live.ghostRot, from, to);
+    if (turn === input.ghostRot) return;
+    input.ghostRot = turn;
+    input.placeRot = this.turnOnCopy(live.placeRot, from, to);
+    input.pendingTurns = live.pendingTurns;
+    input.pendingTurnsAtX = live.pendingTurnsAtX;
+    input.pendingTurnsAtZ = live.pendingTurnsAtZ;
+    input.snapTurnTaken = live.snapTurnTaken;
+    input.keptRoadSnap = live.keptRoadSnap;
+    this.rememberTurn(input);
+  }
+
+  private rememberTurn(input: ActionInput): void {
+    const item = input.active?.id ?? input.pendingItem;
+    if (item !== null) this.heldTurns.set(this.frameVariants.sourceOf(item), input.ghostRot);
+  }
+
   private laterActionInputs(input: ActionInput | null): Set<ActionInput> {
     const later = new Set<ActionInput>();
     const at = this.activeEdit !== null ? this.queuedEdits.indexOf(this.activeEdit) : -1;
@@ -13388,6 +13436,10 @@ export class Editor implements IEditor, IEditedWorld {
       const run = this.queuedEdits[i];
       const saved = run !== undefined ? this.actionInputs.get(run) : undefined;
       if (saved !== undefined && saved !== input) later.add(saved);
+    }
+    for (const run of this.afterQueuedClick) {
+      const saved = this.actionInputs.get(run);
+      if (saved !== undefined && input !== null && saved.madeAt > input.madeAt) later.add(saved);
     }
     if (this.selectPress !== null && this.selectPress.input !== input) {
       later.add(this.selectPress.input);
@@ -13406,22 +13458,30 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private forwardActionChanges(input: ActionInput, before: ActionInput, after: ActionInput): void {
-    if (this.queuedEdits.length === 0 && this.selectPress === null) return;
+    if (
+      this.queuedEdits.length === 0 &&
+      this.afterQueuedClick.length === 0 &&
+      this.selectPress === null
+    )
+      return;
+    const swapped = this.onlyCopySwapped(before, after);
     const tool =
-      before.active !== after.active ||
-      before.activeRefId !== after.activeRefId ||
-      before.activeTrain !== after.activeTrain ||
-      before.mode !== after.mode ||
-      before.activeItem !== after.activeItem ||
-      before.pendingItem !== after.pendingItem;
+      !swapped &&
+      (before.active !== after.active ||
+        before.activeRefId !== after.activeRefId ||
+        before.activeTrain !== after.activeTrain ||
+        before.mode !== after.mode ||
+        before.activeItem !== after.activeItem ||
+        before.pendingItem !== after.pendingItem);
     const turn =
-      before.ghostRot !== after.ghostRot ||
-      before.placeRot !== after.placeRot ||
-      before.pendingTurns !== after.pendingTurns ||
-      before.pendingTurnsAtX !== after.pendingTurnsAtX ||
-      before.pendingTurnsAtZ !== after.pendingTurnsAtZ ||
-      before.snapTurnTaken !== after.snapTurnTaken ||
-      before.keptRoadSnap !== after.keptRoadSnap;
+      !swapped &&
+      (before.ghostRot !== after.ghostRot ||
+        before.placeRot !== after.placeRot ||
+        before.pendingTurns !== after.pendingTurns ||
+        before.pendingTurnsAtX !== after.pendingTurnsAtX ||
+        before.pendingTurnsAtZ !== after.pendingTurnsAtZ ||
+        before.snapTurnTaken !== after.snapTurnTaken ||
+        before.keptRoadSnap !== after.keptRoadSnap);
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
@@ -16469,6 +16529,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(run);
   }
 
+  private runBehindClick(input: ActionInput, run: () => void): void {
+    this.actionInputs.set(run, input);
+    this.afterQueuedClick.push(run);
+  }
+
   private clickQueued(): boolean {
     return this.queuedClick !== null || this.queuedGroup !== null;
   }
@@ -17642,7 +17707,7 @@ export class Editor implements IEditor, IEditedWorld {
       return true;
     };
     const input = this.saveActionInput();
-    this.afterQueuedClick.push(() => {
+    this.runBehindClick(input, () => {
       const run = (): void => {
         const live = this.liveActionInput;
         const pointer = {
