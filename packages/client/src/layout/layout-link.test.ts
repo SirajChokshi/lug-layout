@@ -18,11 +18,11 @@ import {
   type RpcPort,
 } from "@brr/rpc";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { LAID_TRACK, LAYOUT_LINK, LAYOUT_MODULE, LAYOUT_ROADS } from "../tokens.ts";
-import { isLayoutPending, LAYOUT_PENDING } from "./layout-link.ts";
+import { isLayoutPending, LAYOUT_PENDING, type LayoutLink } from "./layout-link.ts";
 import {
   layoutEngine,
   layoutKernelForTests,
@@ -30,6 +30,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "./layout-module.test-support.ts";
+import type { ILaidTrack } from "./layout-track-network.ts";
 
 const AT_ORIGIN: KernelZetaPose = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
 const TURNED_AWAY: KernelZetaPose = { position: [16n, 0n, 0n, 0n, 3n, 0n, 0n, 0n], heading: 9 };
@@ -37,6 +38,8 @@ const STRAIGHT_STUDS = 1;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const RESTART_TRIES = 100;
+const FULL_STACK = "Maximum call stack size exceeded";
+const TABLE_BOUNDS = Float64Array.of(0, 640, 0, 640, 0, 640, 0, 640, 320);
 const CHAINED_QUESTIONS = 700;
 const MORE_ROAD_VIEWS_THAN_KEPT = 12;
 const NO_TRACK_PIECES = { frames: [], maxStepLdu: 1, minLengthLdu: 1, basisX: [], basisZ: [] };
@@ -587,6 +590,108 @@ it("asks a question again when the layout worker is replaced before it answers",
     state: "loaded",
   });
 });
+
+it.each([
+  {
+    message: "a held question",
+    stackIsFull: false,
+    send: (link: LayoutLink) => {
+      link.hold();
+      expect(() => link.boundsGrow(TABLE_BOUNDS)).toThrow(LAYOUT_PENDING);
+      link.release();
+    },
+  },
+  {
+    message: "a held question on a full call stack",
+    stackIsFull: true,
+    send: (link: LayoutLink) => {
+      link.hold();
+      expect(() => link.boundsGrow(TABLE_BOUNDS)).toThrow(LAYOUT_PENDING);
+      link.release();
+    },
+  },
+  {
+    message: "a question sent at once",
+    stackIsFull: false,
+    send: (link: LayoutLink) => void link.boundsGrow(TABLE_BOUNDS),
+  },
+  {
+    message: "a batch of questions",
+    stackIsFull: false,
+    send: (link: LayoutLink, laid: ILaidTrack) => {
+      link.hold();
+      expect(() => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, STRAIGHT_STUDS)).toThrow(
+        LAYOUT_PENDING,
+      );
+      link.release();
+    },
+  },
+])(
+  "starts the layout worker again when $message couldn't be sent, and gets every answer",
+  async ({ send, stackIsFull }) => {
+    const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+    let started = 0;
+    let refuses = false;
+    const container = new Container();
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "unused",
+        engine: await layoutEngine(),
+        startLayoutWorker: () => {
+          started++;
+          const port = worker.start();
+          return {
+            postMessage: (message, transfer) => {
+              if (!refuses) return port.postMessage(message, transfer);
+              refuses = false;
+              throw new Error("the message can't be copied");
+            },
+            addEventListener: (type, listener) => port.addEventListener(type, listener),
+            onFailure: () => undefined,
+          };
+        },
+        layoutDrive: worker.drive,
+      }),
+    );
+    await container.get(LAYOUT_MODULE).install();
+    const laid = container.get(LAID_TRACK);
+    const link = container.get(LAYOUT_LINK);
+    const answers = () => [
+      link.boundsGrow(TABLE_BOUNDS),
+      laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, STRAIGHT_STUDS),
+    ];
+    refuses = true;
+    if (stackIsFull) {
+      vi.stubGlobal("queueMicrotask", () => {
+        throw new Error(FULL_STACK);
+      });
+    }
+    let refusal: unknown = null;
+    try {
+      send(link, laid);
+    } catch (error) {
+      refusal = error;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    if (stackIsFull) {
+      link.hold();
+      link.release();
+    }
+    const answered = await Promise.race([
+      link.settle(answers).then((all) => all.length),
+      new Promise((resolve) => setTimeout(() => resolve("never"), 2_000)),
+    ]);
+
+    expect({ refusal, answered, started, state: link.status.state }).toEqual({
+      refusal: new Error(stackIsFull ? FULL_STACK : "the message can't be copied"),
+      answered: 2,
+      started: 2,
+      state: "loaded",
+    });
+  },
+);
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
   const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
