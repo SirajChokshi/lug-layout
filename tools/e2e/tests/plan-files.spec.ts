@@ -120,7 +120,7 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await page.screenshot({ path: test.info().outputPath("plan-saved.png") });
 
   const download = page.waitForEvent("download");
-  await page.locator('[data-action="save-plan"]').click();
+  await chooseFromFileMenu(page, "save-plan");
   const file = await download;
   expect(file.suggestedFilename()).toBe("World-1.plan-1.brrplan.zip");
   const partsList = page.getByRole("region", { name: "Parts list" });
