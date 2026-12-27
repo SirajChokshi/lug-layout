@@ -1,5 +1,6 @@
 import {
   Color,
+  FrontSide,
   InstancedMesh,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
@@ -347,6 +348,7 @@ function sharedParameters(vertexColors: boolean, opacity: number, finish: Finish
     transparent,
     opacity,
     depthWrite: !transparent,
+    shadowSide: FrontSide,
   };
 }
 
