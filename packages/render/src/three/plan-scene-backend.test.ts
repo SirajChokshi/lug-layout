@@ -10,6 +10,9 @@ import {
   LineSegments,
   Mesh,
   SRGBColorSpace,
+  Sphere,
+  Vector3,
+  type BufferGeometry,
   type InstancedBufferGeometry,
   type Object3D,
   type WebGPURenderer,
@@ -38,7 +41,12 @@ import {
   type Renderable,
 } from "./dispose-watch.test-support.ts";
 import { drawOrder } from "./draw-order.test-support.ts";
-import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import {
+  PLAN_LDU_PER_PX,
+  PLAN_REACH,
+  PLAN_SCALE_FLOATS,
+  PLAN_STUD_PITCH_PX,
+} from "./plan-scale.ts";
 import { part } from "./part-asset.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -60,6 +68,15 @@ function raisedTo(y: number): ReadonlyArray<number> {
 
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
+const FAR_AREA_LDU = 4 * BATCH_LDU;
+const TRANSLATION_X = 3;
+const OVERHANG_LDU = 300;
+const WIDE_VIEW_WIDTH_PX = 1_600;
+const WIDE_VIEW_HEIGHT_PX = 400;
+const STUDS_SHOW_HALF_HEIGHT_LDU = 600;
+const WIDE_VIEW_HALF_WIDTH_LDU =
+  STUDS_SHOW_HALF_HEIGHT_LDU * (WIDE_VIEW_WIDTH_PX / WIDE_VIEW_HEIGHT_PX);
+const ROUNDING_LDU = 0.01;
 const REBUILDS = 5;
 const RED_PALETTE_INDEX = 0;
 const BLUE_PALETTE_INDEX = 1;
@@ -109,6 +126,7 @@ function planScale(studPitchPx: number, lduPerPx: number): Float64Array {
   const scale = new Float64Array(PLAN_SCALE_FLOATS);
   scale[PLAN_STUD_PITCH_PX] = studPitchPx;
   scale[PLAN_LDU_PER_PX] = lduPerPx;
+  scale[PLAN_REACH] = Number.POSITIVE_INFINITY;
   return scale;
 }
 
@@ -245,11 +263,20 @@ const MODEL_ON_ITS_BASEPLATE: WorldBox = {
 
 const PLAN_VIEW = new Float64Array(VIEW_FLOATS);
 
+function lookDownAt(
+  backend: ThreeSceneBackend,
+  atX: number,
+  atZ: number,
+  halfHeight: number,
+): void {
+  writePerspectiveView(PLAN_VIEW, atX, PLAN_EYE_HEIGHT_LDU, atZ, atX, 0, atZ + 1);
+  PLAN_VIEW[VIEW_PLAN_HALF_HEIGHT] = halfHeight;
+  backend.setView(PLAN_VIEW);
+}
+
 function showThePlan(backend: ThreeSceneBackend): void {
   backend.resize(PLAN_VIEW_WIDTH_PX, PLAN_VIEW_HEIGHT_PX);
-  writePerspectiveView(PLAN_VIEW, 0, PLAN_EYE_HEIGHT_LDU, 0, 0, 0, 1);
-  PLAN_VIEW[VIEW_PLAN_HALF_HEIGHT] = PLAN_HALF_HEIGHT_LDU;
-  backend.setView(PLAN_VIEW);
+  lookDownAt(backend, 0, 0, PLAN_HALF_HEIGHT_LDU);
 }
 
 function showPlanLayers(backend: ThreeSceneBackend): void {
@@ -280,6 +307,27 @@ function meshesOf(backend: ThreeSceneBackend): ReadonlyArray<Mesh | LineSegments
   return backend.plan.root.children.flatMap((batch) =>
     batch.children.filter((child) => child instanceof Mesh || child instanceof LineSegments),
   );
+}
+
+function isDots(object: Object3D): boolean {
+  return object instanceof Mesh && object.geometry.hasAttribute("dotCentre");
+}
+
+function dotsPerChunk(backend: ThreeSceneBackend): number[] {
+  return meshesOf(backend)
+    .filter(isDots)
+    .map(({ geometry }) => geometry.getAttribute("dotCentre").count);
+}
+
+function pointsDrawn(geometry: BufferGeometry): ReadonlyArray<Vector3> {
+  const dots = geometry.getAttribute("dotCentre");
+  const points = dots ?? geometry.getAttribute("position");
+  return Array.from({ length: points.count }, (_, p) => {
+    const at = new Vector3().fromBufferAttribute(points, p);
+    if (!dots) return [at];
+    const radius = dots.getW(p);
+    return [-radius, radius].map((side) => at.clone().add(new Vector3(side, 0, side)));
+  }).flat();
 }
 
 function transparent(mesh: Mesh | LineSegments): boolean {
@@ -469,7 +517,7 @@ describe("the plan scene", () => {
     backend.setChunk(0, chunkWithStuds(0, upright));
     backend.setChunk(3, chunkWithStuds(3 * CHUNK_LDU, upright));
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
-    const dots = meshesOf(backend).filter((mesh) => mesh.geometry.hasAttribute("dotCentre"));
+    const dots = meshesOf(backend).filter(isDots);
 
     expect(
       dots.map((mesh) => {
@@ -495,22 +543,89 @@ describe("the plan scene", () => {
     upright[11] = 50;
     backend.setChunk(3, chunkWithStuds(CHUNK_LDU, [...upright, ...ON_ITS_SIDE]));
     backend.plan.prepare(planScale(1, 1));
-    const hiddenWhileSmall = meshesOf(backend).map((mesh) => mesh.visible);
+    const shownWhileSmall = meshesOf(backend).some((mesh) => mesh.visible);
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const [dots] = meshesOf(backend);
+    const shown = dots?.visible;
     const geometry = dots?.geometry as InstancedBufferGeometry | undefined;
+    backend.plan.prepare(planScale(1, 1));
 
     expect({
-      hiddenWhileSmall,
-      shown: dots?.visible,
+      shownWhileSmall,
+      shown,
+      shownWhileSmallAgain: dots?.visible,
       count: geometry?.instanceCount,
       centre: Array.from(geometry?.getAttribute("dotCentre").array ?? []),
     }).toEqual({
-      hiddenWhileSmall: [false],
+      shownWhileSmall: false,
       shown: true,
+      shownWhileSmallAgain: false,
       count: 1,
       centre: [CHUNK_LDU + 30, 8 + STUD_TOP_LDU, 50, STUD_RADIUS_LDU],
     });
+  });
+
+  it("builds an area's dots once the view is close enough to show them and shows any of it, however wide the view", () => {
+    const backend = backendWithPalette();
+    backend.resize(WIDE_VIEW_WIDTH_PX, WIDE_VIEW_HEIGHT_PX);
+    const overhanging = [...UPRIGHT];
+    overhanging[TRANSLATION_X] = -OVERHANG_LDU;
+    backend.setChunk(0, chunkWithStuds(0, UPRIGHT));
+    backend.setChunk(1, chunkWithStuds(FAR_AREA_LDU, [...overhanging, ...overhanging]));
+    backend.setChunk(2, {
+      ...chunkWithStuds(0, [...UPRIGHT, ...UPRIGHT, ...UPRIGHT]),
+      originZ: FAR_AREA_LDU,
+    });
+    const dotsFrom = (atX: number, atZ: number, halfHeight: number) => {
+      lookDownAt(backend, atX, atZ, halfHeight);
+      showPlanLayers(backend);
+      return dotsPerChunk(backend);
+    };
+
+    expect({
+      whole: dotsFrom(0, 0, PLAN_HALF_HEIGHT_LDU),
+      first: dotsFrom(CHUNK_LDU, CHUNK_LDU, STUDS_SHOW_HALF_HEIGHT_LDU),
+      studAtTheEdge: dotsFrom(
+        FAR_AREA_LDU - OVERHANG_LDU - WIDE_VIEW_HALF_WIDTH_LDU,
+        CHUNK_LDU,
+        STUDS_SHOW_HALF_HEIGHT_LDU,
+      ),
+      last: dotsFrom(CHUNK_LDU, FAR_AREA_LDU, STUDS_SHOW_HALF_HEIGHT_LDU),
+    }).toEqual({
+      whole: [],
+      first: [1],
+      studAtTheEdge: [1, 2],
+      last: [1, 2, 3],
+    });
+  });
+
+  it("keeps an area's dots through an edit there", () => {
+    const backend = backendWithPalette();
+    const dotsAfter = (chunk: number) => {
+      backend.setChunk(chunk, chunkWithStuds(chunk * CHUNK_LDU, UPRIGHT));
+      backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+      return dotsPerChunk(backend);
+    };
+
+    expect([dotsAfter(0), dotsAfter(1)]).toEqual([[1], [1, 1]]);
+  });
+
+  it("bounds the whole of every line and dot, so none is culled while part of it is in view", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, raisedTestLines());
+    backend.setChunk(1, {
+      ...chunkWithStuds(0, UPRIGHT),
+      matrices: Float32Array.from(placedAt(HIGH_DECK_LDU, 300)),
+    });
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const culled = meshesOf(backend).filter((mesh) => mesh.frustumCulled);
+    const outside = culled.filter(({ geometry }) => {
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      const { center, radius } = geometry.boundingSphere ?? new Sphere();
+      return pointsDrawn(geometry).some((at) => at.distanceTo(center) > radius + ROUNDING_LDU);
+    });
+
+    expect({ culled: culled.length, outside }).toEqual({ culled: 3, outside: [] });
   });
 
   it("keeps edge markers of distant chunks in their own draws and rebuilds only the chunk whose markers changed", () => {
