@@ -2489,6 +2489,112 @@ it(
   TIMEOUT_MS,
 );
 
+const ROUND_CORNER_STUDS = 42;
+
+function standing(layout: TrackDrawing): ReadonlyArray<StudPoint> {
+  return allPieces(layout).map((piece): StudPoint => {
+    const { xLdu, zLdu } = layout.laidPieceView(piece);
+    return [xLdu / STUD_LDU, zLdu / STUD_LDU];
+  });
+}
+
+function roundedCorners(corners: ReadonlyArray<StudPoint>): StudPoint[] {
+  const path: StudPoint[] = [];
+  let from = corners[0];
+  for (let i = 1; i < corners.length; i++) {
+    const [before, corner, after] = [corners[i - 1], corners[i], corners[i + 1]];
+    if (!from || !before || !corner) throw new Error("a path runs from corner to corner");
+    if (!after) {
+      path.push(...linePoints(from, corner));
+      break;
+    }
+    const inX = Math.sign(corner[0] - before[0]);
+    const inZ = Math.sign(corner[1] - before[1]);
+    const outX = Math.sign(after[0] - corner[0]);
+    const outZ = Math.sign(after[1] - corner[1]);
+    const centreX = corner[0] + ROUND_CORNER_STUDS * (outX - inX);
+    const centreZ = corner[1] + ROUND_CORNER_STUDS * (outZ - inZ);
+    const bend = Array.from({ length: 16 }, (_v, k): StudPoint => {
+      const turned = ((k + 1) * Math.PI) / 32;
+      const [across, along] = [Math.cos(turned), Math.sin(turned)];
+      return [
+        centreX + ROUND_CORNER_STUDS * (inX * along - outX * across),
+        centreZ + ROUND_CORNER_STUDS * (inZ * along - outZ * across),
+      ];
+    });
+    path.push(
+      ...linePoints(from, [
+        corner[0] - inX * ROUND_CORNER_STUDS,
+        corner[1] - inZ * ROUND_CORNER_STUDS,
+      ]),
+      ...bend,
+    );
+    from = bend.at(-1);
+  }
+  return path;
+}
+
+it(
+  "a stroke drawn from a line's end round and back over that line, round and over another line, or round to just short of the line's other end keeps every piece within one straight of the drawing: it crosses where it was drawn across and lays no crossing where it wasn't, on generated 9V and 6-wide lines and a user's own long main",
+  async () => {
+    const lines = [
+      (layout: TrackDrawing) => layLine(layout, [0, 0], 0, 5, 0, STRAIGHT),
+      (layout: TrackDrawing) => layLine(layout, [0, 0], 0, 5, 0, SIX_WIDE_STRAIGHT),
+      (layout: TrackDrawing) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+    ];
+    for (const [i, line] of lines.entries()) {
+      for (const side of [-1, 1]) {
+        for (const drawn of ["over its line", "over another line", "short of its other end"]) {
+          const layout = drawing(true);
+          await line(layout);
+          const ends = layout.openEnds().map((end) => end.xLdu / STUD_LDU);
+          const [west, east] = [Math.min(...ends), Math.max(...ends)];
+          if (drawn === "over another line") layLine(layout, [east - 160, side * 160], 0, 12);
+          const round: StudPoint[] = [
+            [east, 0],
+            [east + 80, 0],
+            [east + 80, side * 104],
+          ];
+          const rest: Record<string, StudPoint[]> = {
+            "over its line": [
+              [east - 40, side * 104],
+              [east - 40, side * -60],
+            ],
+            "over another line": [
+              [east - 40, side * 104],
+              [east - 40, side * 220],
+            ],
+            "short of its other end": [
+              [west - 70, side * 104],
+              [west - 70, 0],
+              [west - 6, 0],
+            ],
+          };
+          const lineAt = new Set(standing(layout).map(([x, z]) => `${x},${z}`));
+          const points = roundedCorners([...round, ...(rest[drawn] ?? [])]);
+          const { view, laid, lifted } = stroke(layout, points);
+          const furthest = Math.max(
+            ...standing(layout)
+              .filter(([x, z]) => !lineAt.has(`${x},${z}`))
+              .map(([x, z]) =>
+                Math.min(...points.map((point) => planeHypot(point[0] - x, point[1] - z))),
+              ),
+          );
+          const said = `line ${i}, side ${side}, ${drawn}`;
+          const crossings = drawn === "short of its other end" ? 0 : 1;
+
+          expect(view, `${said}`).toMatchObject({ noFit: null, fromOpenEnd: true });
+          expect(laid.filter(isCrossing), `${said}`).toHaveLength(crossings);
+          expect(lifted, `${said}`).toHaveLength(crossings);
+          expect(furthest, `${said}`).toBeLessThanOrEqual(NEXT_STRAIGHT_STUDS);
+          expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
 async function oneBranchDrawn(
   lay: (layout: TrackDrawing) => unknown,
   corners: ReadonlyArray<StudPoint>,
