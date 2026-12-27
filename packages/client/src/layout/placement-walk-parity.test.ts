@@ -8,7 +8,7 @@ const RECORDED = new URL(
   import.meta.url,
 );
 const PARITY_TIMEOUT_MS = 600_000;
-const FLUSHED_WALKS = 4;
+const FLUSHED_WALKS = 6;
 
 interface Window {
   readonly x: number;
