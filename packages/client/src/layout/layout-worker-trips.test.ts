@@ -1,8 +1,75 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { trackToolId } from "../edit/track-edit-session.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
+import { LAYER_SERVICE, LAYOUT_LINK, OUTCOMES } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const MOST_TRIPS_PER_MOVE = 15;
+const BASEPLATE = "ldraw:3811@2";
+const BASEPLATE_LDU = 640;
+const STUD_LDU = 20;
+const COLUMNS = 5;
+const OWED_ELSEWHERE = 512;
+const BLOCKED_TEXT =
+  "Can't move: 3811 Baseplate 32 × 32, Green: overlaps 3867 Baseplate 16 × 16, Green";
+
+type Opened = Awaited<ReturnType<typeof editorOn>>;
+
+async function put(
+  { editor, backend }: Opened,
+  wires: Wire[],
+  item: string,
+  spots: ReadonlyArray<readonly [number, number]>,
+): Promise<void> {
+  editor.chooseItem(item);
+  await settle(wires);
+  while (editor.snapshot().pendingItem !== null) await settle(wires);
+  for (const [x, z] of spots) {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    editor.click(0, 0, 0);
+    await settle(wires);
+  }
+  editor.chooseItem(null);
+  editor["frameWork"](performance.now());
+  await settle(wires);
+}
+
+function floor(count: number): Array<readonly [number, number]> {
+  return Array.from({ length: count }, (_, k) => [
+    (k % COLUMNS) * BASEPLATE_LDU,
+    Math.floor(k / COLUMNS) * BASEPLATE_LDU,
+  ]);
+}
+
+async function tripsUntil(wires: Wire[], done: () => boolean, act: () => void): Promise<number> {
+  const [current] = wires;
+  if (!current) throw new Error("no layout worker started");
+  let trips = 0;
+  act();
+  for (let traffic = -1; traffic !== current.traffic && !done();) {
+    traffic = current.traffic;
+    current.deliverToWorker();
+    current.deliverToMain();
+    await new Promise((resolve) => setImmediate(resolve));
+    if (traffic !== current.traffic) trips++;
+  }
+  await settle(wires);
+  return trips;
+}
+
+function standing({ editor }: Opened): ReadonlyArray<string> {
+  const { x, z } = editor.dump().placements;
+  return Array.from(x, (at, k) => `${at} ${z[k]}`);
+}
+
+function shifted(spots: ReadonlyArray<string>, dz: number): ReadonlyArray<string> {
+  return spots.map((spot) => {
+    const [x, z] = spot.split(" ");
+    return `${x} ${Number(z) + dz}`;
+  });
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -24,6 +91,7 @@ it("moves a selected model beside track in a few round trips to the layout worke
   await settle(wires);
   editor.chooseItem("omr:2150-1");
   await settle(wires);
+  while (editor.snapshot().pendingItem !== null) await settle(wires);
   backend.aim(0, 600);
   editor.pointerMove(0, 0);
   await settle(wires);
@@ -54,3 +122,148 @@ it("moves a selected model beside track in a few round trips to the layout worke
     trips: trips <= MOST_TRIPS_PER_MOVE ? "few" : trips,
   }).toEqual({ before: [600], after: [620], trips: "few" });
 }, 120_000);
+
+it("moves twenty selected models in as many round trips to the layout worker as five, but for one that asks about the first few models alone", async () => {
+  const trips: number[] = [];
+  const moved: boolean[] = [];
+  for (const count of [5, 20]) {
+    const wires: Wire[] = [];
+    const opened = await editorOn(wires);
+    await put(opened, wires, BASEPLATE, floor(count));
+    const before = standing(opened);
+    opened.editor.selectAll();
+    await settle(wires);
+    const target = shifted(before, STUD_LDU).join();
+    const arrived = () => standing(opened).join() === target;
+    trips.push(
+      await tripsUntil(wires, arrived, () => opened.editor.moveSelectionBy(0, STUD_LDU, 0)),
+    );
+    moved.push(before.length === count && arrived());
+  }
+  const [five = 0, twenty = 0] = trips;
+
+  expect({ moved, few: five <= 6, more: Math.max(0, twenty - five - 1) }).toEqual({
+    moved: [true, true],
+    few: true,
+    more: 0,
+  });
+}, 240_000);
+
+it("names the blocked model of a selection and moves nothing, and says so again at once while hundreds of other answers from the layout worker are owed", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, container } = opened;
+  await put(opened, wires, BASEPLATE, floor(12));
+  const chosen = Array.from(editor["placed"].models(), ({ handle }) => handle);
+  await put(opened, wires, "ldraw:3867@2", [[BASEPLATE_LDU, 3 * BASEPLATE_LDU - 160]]);
+  editor.selectPlacements(chosen);
+  await settle(wires);
+  const before = standing(opened);
+  const selected = editor.selectedPlacements().length;
+  const outcomes = container.get(OUTCOMES);
+  editor.moveSelectionBy(0, STUD_LDU, 0);
+  await settle(wires);
+  const first = outcomes.latest();
+  const link = container.get(LAYOUT_LINK);
+  link["owedReplies"] += OWED_ELSEWHERE;
+  editor.moveSelectionBy(0, STUD_LDU, 0);
+  const second = outcomes.latest();
+  link["owedReplies"] -= OWED_ELSEWHERE;
+  await settle(wires);
+
+  expect({
+    selected,
+    after: standing(opened),
+    said: [first, second].map((outcome) => (outcome === null ? null : spokenText(outcome.text))),
+    again: (second?.serial ?? 0) - (first?.serial ?? 0),
+  }).toEqual({ selected: 12, after: before, said: [BLOCKED_TEXT, BLOCKED_TEXT], again: 1 });
+}, 240_000);
+
+it("moves models, track and the train on it together, and an undo pressed before the layout worker answers takes it all back", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend } = opened;
+  await put(opened, wires, BASEPLATE, floor(10));
+  await put(opened, wires, "omr:2150-1", [[BASEPLATE_LDU, BASEPLATE_LDU]]);
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-800, -1200);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, -1200);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  await put(opened, wires, "omr:10133-1", [[0, -1200]]);
+  const all = () => ({
+    models: standing(opened),
+    track: editor.dump().laidTrack.map(({ position }) => position.join(" ")),
+    trains: editor.snapshot().trains.length,
+  });
+  const before = all();
+  const target = shifted(before.models, STUD_LDU).join();
+  editor.selectAll();
+  await settle(wires);
+  const trips = await tripsUntil(
+    wires,
+    () => standing(opened).join() === target,
+    () => editor.moveSelectionBy(0, STUD_LDU, 0),
+  );
+  const after = all();
+  editor.undo(0);
+  await settle(wires);
+  const undone = all();
+  editor.selectAll();
+  await settle(wires);
+  editor.moveSelectionBy(0, STUD_LDU, 0);
+  editor.undo(0);
+  await settle(wires);
+
+  expect({
+    models: before.models.length,
+    pieces: before.track.length,
+    trains: before.trains,
+    trips: trips <= MOST_TRIPS_PER_MOVE ? "few" : trips,
+    moved: after.models.join() === target,
+    piecesMoved: after.track.every((position, k) => position !== before.track[k]),
+    trainsAfter: after.trains,
+    undone,
+    undoneAtOnce: all(),
+  }).toEqual({
+    models: 11,
+    pieces: 5,
+    trains: 1,
+    trips: "few",
+    moved: true,
+    piecesMoved: true,
+    trainsAfter: 1,
+    undone: before,
+    undoneAtOnce: before,
+  });
+}, 240_000);
+
+it("leaves a model on a locked layer where it stands when everything is selected and moved", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, container } = opened;
+  await put(opened, wires, BASEPLATE, floor(10));
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Scenery", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  await put(opened, wires, BASEPLATE, [[0, -2 * BASEPLATE_LDU]]);
+  layers.setLocked(created.value, true);
+  await settle(wires);
+  const before = standing(opened);
+  editor.selectAll();
+  await settle(wires);
+  const selected = editor.selectedPlacements().length;
+  editor.moveSelectionBy(0, STUD_LDU, 0);
+  await settle(wires);
+
+  expect({ selected, stayed: standing(opened).filter((spot) => before.includes(spot)) }).toEqual({
+    selected: 10,
+    stayed: [`0 ${-2 * BASEPLATE_LDU}`],
+  });
+}, 240_000);
