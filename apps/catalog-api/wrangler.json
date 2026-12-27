@@ -3,7 +3,7 @@
   "name": "brr-catalog-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  "workers_dev": true,
+  "workers_dev": false,
   "send_metrics": false,
   "vars": {
     "PART_BUNDLE_BASE_URL": "https://brickrailroad-parts.chokshi.org/"
