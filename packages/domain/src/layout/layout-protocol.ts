@@ -30,6 +30,7 @@ import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./kernel-search-world.ts";
 import type { LayoutCursor, LayoutWords } from "./layout-words.ts";
 import type { PackedSlanted } from "./slanted-data.ts";
+import type { TrackQuestions } from "./track-questions.ts";
 import type { KernelVolumesShape } from "../layout-kernel.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
@@ -881,10 +882,7 @@ export type EngineCall =
       readonly setEdges: Float64Array;
       readonly setStarts: Uint32Array;
       readonly covers: Float64Array;
-      readonly trackWords: Uint32Array;
-      readonly trackWordStarts: Uint32Array;
-      readonly trackFloats: Float64Array;
-      readonly trackFloatStarts: Uint32Array;
+      readonly tracks: TrackQuestions;
     }
   | {
       readonly op: "runFrameJudge";
