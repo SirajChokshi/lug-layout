@@ -853,6 +853,15 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
     (names, sections)
 }
 
+pub(crate) fn part_names(source: &str) -> BTreeSet<String> {
+    let (_, sections) = parsed_sections(source);
+    sections
+        .into_iter()
+        .filter(|section| section.is_part() || section.ldcad_path.is_some())
+        .map(|section| section.name)
+        .collect()
+}
+
 pub(crate) fn inferred_models(source: &str) -> BTreeSet<String> {
     let (_, sections) = parsed_sections(source);
     inferred_in(&sections)

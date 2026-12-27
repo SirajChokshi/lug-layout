@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use brick_math::affine::{Affine, Vec3};
@@ -10,7 +11,7 @@ use crate::ldcad_path::{cap_places, donor_key, placed_part, same_place, CapPlace
 use crate::ldraw::{
     normalize_file_name, normalize_reference, parse, parse_color, rereferenced_subfile_line, Line,
 };
-use crate::model::declared_as_model;
+use crate::model::{declared_as_model, part_names};
 
 const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
 const FIRST_HEX_COLOUR: u32 = 0x0100_0000;
@@ -601,6 +602,7 @@ struct Section {
     name: String,
     lines: Vec<String>,
     unnamed: bool,
+    part: bool,
 }
 
 fn split(text: &str, fallback: &str) -> Vec<Section> {
@@ -611,6 +613,7 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
                 name,
                 lines: Vec::new(),
                 unnamed: false,
+                part: false,
             });
             continue;
         }
@@ -622,6 +625,7 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
                 name: fallback.to_owned(),
                 lines: Vec::new(),
                 unnamed: true,
+                part: false,
             });
         }
         if let Some(section) = sections.last_mut() {
@@ -668,8 +672,8 @@ fn is_set_prefixed(name: &str) -> bool {
     })
 }
 
-fn clash_free_name(name: &str, tag: &str, n: usize) -> String {
-    if !is_part_section(name) {
+fn clash_free_name(name: &str, tag: Option<&str>, n: usize) -> String {
+    if let Some(tag) = tag {
         return if n == 1 {
             format!("{tag}-{name}")
         } else {
@@ -697,19 +701,19 @@ impl Names {
         self.taken.insert(normalize_file_name(&flat_name(name)));
     }
 
-    fn claim_isolated(&mut self, name: &str, tag: &str) -> String {
+    fn claim_isolated(&mut self, name: &str) -> String {
         let base = flat_name(name);
         let mut n = 1;
-        let mut claimed = clash_free_name(&base, tag, n);
+        let mut claimed = clash_free_name(&base, None, n);
         while self.taken.contains(&normalize_file_name(&claimed)) {
             n += 1;
-            claimed = clash_free_name(&base, tag, n);
+            claimed = clash_free_name(&base, None, n);
         }
         self.reserve(&claimed);
         claimed
     }
 
-    fn claim(&mut self, name: &str, tag: &str) -> String {
+    fn claim(&mut self, name: &str, tag: Option<&str>) -> String {
         let base = flat_name(name);
         let mut claimed = base.clone();
         let mut n = 1;
@@ -744,12 +748,22 @@ fn model_tag(key: &str) -> String {
 
 fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
-    let mut sections = split(&declared_as_model(text, &name), &name);
+    let declared = declared_as_model(text, &name);
+    let mut sections = split(&declared, &name);
     if sections.is_empty() {
         return Err(format!("{name} has no LDraw lines"));
     }
-    let inferred = crate::model::inferred_models(text);
+    let inferred = match declared {
+        Cow::Borrowed(_) => BTreeSet::new(),
+        Cow::Owned(_) => crate::model::inferred_models(text),
+    };
+    let parts = part_names(&declared);
     for section in &mut sections {
+        section.part = parts.contains(&if section.unnamed {
+            String::new()
+        } else {
+            normalize_file_name(&section.name)
+        });
         if inferred.contains(&normalize_file_name(&section.name)) {
             let end = section
                 .lines
@@ -817,7 +831,10 @@ fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section
         );
     }
     kept.into_iter()
-        .map(|index| sections[index].clone())
+        .map(|index| Section {
+            part: true,
+            ..sections[index].clone()
+        })
         .collect()
 }
 
@@ -927,6 +944,7 @@ fn embedded_drawn(
         name,
         lines,
         unnamed: true,
+        part: false,
     }];
     sections.extend(carried);
     Ok(classify(model, sections))
@@ -1285,11 +1303,11 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
         }
     }
 
-    let main = names.claim(&ensure_extension(&layout.name, "World"), LAYOUT_TAG);
+    let main = names.claim(&ensure_extension(&layout.name, "World"), Some(LAYOUT_TAG));
     let groups = layout
         .groups
         .iter()
-        .map(|group| names.claim(&ensure_extension(&group.name, "Layout"), LAYOUT_TAG))
+        .map(|group| names.claim(&ensure_extension(&group.name, "Layout"), Some(LAYOUT_TAG)))
         .collect::<Vec<_>>();
 
     let mut mains: HashMap<&str, String> = HashMap::new();
@@ -1301,9 +1319,9 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             .map(|section| {
                 let name = ensure_extension(&section.name, "model");
                 if is_part_section(&name) {
-                    names.claim_isolated(&name, &model.tag)
+                    names.claim_isolated(&name)
                 } else {
-                    names.claim(&name, &model.tag)
+                    names.claim(&name, (!section.part).then_some(model.tag.as_str()))
                 }
             })
             .collect::<Vec<_>>();
@@ -1666,6 +1684,39 @@ mod tests {
             .map(|m| laid.then(&Affine { m }).m)
             .collect();
         assert_eq!(poses(&write_layout(&layout, &[]).unwrap()), expected);
+    }
+
+    #[test]
+    fn a_part_of_two_models_with_one_name_keeps_that_name_in_both() {
+        let hose = |shape: &str| {
+            format!("0 !LDRAW_ORG Model\n{HOSE}\n0 !LDCAD PATH_SKIN [donPart=seg.dat]\n0 !LDCAD GENERATED\n{shape}")
+        };
+        let car = |shape: &str| {
+            format!("0 FILE car.ldr\n{BRICK}\n1 4 0 0 40 1 0 0 0 1 0 0 0 1 bonnet.ldr\n0 FILE bonnet.ldr\n{shape}")
+        };
+        for (first, second, part) in [
+            (car(TILE), car(SEGMENT), "bonnet.ldr"),
+            (car(&hose(TILE)), car(&hose(SEGMENT)), "bonnet.ldr"),
+            (hose(TILE), hose(SEGMENT), "mine.ldr"),
+        ] {
+            let models = [("a", &first), ("b", &second)].map(|(key, text)| Model {
+                key: key.to_owned(),
+                ..original("mine.ldr", text)
+            });
+            let text = exported_with(models.into());
+            let customs: Vec<String> = bake_model(&text)
+                .unwrap()
+                .instances
+                .into_iter()
+                .filter(|instance| instance.inline.is_some())
+                .map(|instance| instance.part)
+                .collect();
+            assert_eq!(customs, [part, part]);
+            assert_eq!(
+                drawn_by(&text),
+                [drawn_by(&first), drawn_by(&second)].concat()
+            );
+        }
     }
 
     #[test]
