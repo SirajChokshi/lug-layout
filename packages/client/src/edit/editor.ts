@@ -16626,8 +16626,17 @@ export class Editor implements IEditor, IEditedWorld {
     this.fillReplaces = true;
     const { cause } = this.settleFill(fill, placeable);
     this.showGuides();
+    const support = fill.overLimit ? {} : fillSupportRefusal(cause);
     this.update({
-      fillDraft: { ...fill.view(), ...(fill.overLimit ? {} : fillSupportRefusal(cause)) },
+      fillDraft: {
+        ...fill.view(),
+        ...support,
+        ...(support.supportRefusal === undefined
+          ? {}
+          : {
+              supportRefusalText: reasonText(support.supportRefusal, { location: this.location }),
+            }),
+      },
     });
   }
 

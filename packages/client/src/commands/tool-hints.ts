@@ -880,9 +880,9 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
     tone: placing > 0 || fill.refused === 0 ? "place" : "warn",
     title: `Filling ${fill.wanted} × ${name}`,
     detail:
-      fill.supportRefusal === undefined
+      fill.supportRefusalText === undefined
         ? detail
-        : [reasonText(fill.supportRefusal), detail].filter((part) => part !== null).join(" · "),
+        : [fill.supportRefusalText, detail].filter((part) => part !== null).join(" · "),
   };
 }
 

@@ -27513,7 +27513,7 @@ it.each([
       await place(HELD_BRICK, 480, 320);
     },
     refusal:
-      "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move that model off it first",
+      "Can't replace 3811 Baseplate 32 × 32, Green (16 studs right and 16 studs forward from the layout's starting point) under it: it holds up brick-2x4. To place this, move that model off it first",
   },
   {
     what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
@@ -27522,7 +27522,7 @@ it.each([
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
     refusal:
-      "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+      "Can't replace 3811 Baseplate 32 × 32, Green (16 studs right and 16 studs forward from the layout's starting point) under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   },
   {
     what: "a brick stands on one of them where the module's own bricks would go",
@@ -28123,10 +28123,10 @@ it.each([
       [1920, 2560],
     ],
     refusal: expect.stringContaining(
-      "can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+      "can't replace 3811 Baseplate 32 × 32, Green (112 studs right and 16 studs forward from the layout's starting point) under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
     ),
     hint: expect.stringContaining(
-      "can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first · track joins at 2 of 2 ends",
+      "can't replace 3811 Baseplate 32 × 32, Green (112 studs right and 16 studs forward from the layout's starting point) under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first · track joins at 2 of 2 ends",
     ),
   },
   {
@@ -36761,7 +36761,7 @@ it("a drag fill of my own road plates keeps supported track, names the plate sup
       placed: 1,
       refused: 1,
       reason:
-        "my-road: can't replace my-ground at stud 40, 8 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+        "my-road: can't replace my-ground (40 studs right and 8 studs forward from the layout's starting point) under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
       keptGround: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
       unsupported: 0,
     },
@@ -36957,7 +36957,9 @@ it.each([
           {
             dragging: outlined,
             afterTouch: {
-              reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+              reason: expect.stringContaining(
+                "can't replace my-ground (40 studs right and 8 studs forward from the layout's starting point)",
+              ),
               outlines: outlined,
             },
             cleared: [],
@@ -36966,11 +36968,15 @@ it.each([
         ]),
       ),
       preview: {
-        detail: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+        detail: expect.stringContaining(
+          "can't replace my-ground (40 studs right and 8 studs forward from the layout's starting point)",
+        ),
         outlines: outlined,
       },
       released: {
-        reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+        reason: expect.stringContaining(
+          "can't replace my-ground (40 studs right and 8 studs forward from the layout's starting point)",
+        ),
         outlines: outlined,
       },
       kept: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
@@ -58265,7 +58271,7 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     brickHangs: {
       lifts: [],
       refusal:
-        "Can't replace my-pinned-brick at stud 32, 16 under it: it holds up my-technic-brick. To place this, move that model off it first",
+        "Can't replace my-pinned-brick (on terrain-module, 32 studs from the left and 16 studs from the back) under it: it holds up my-technic-brick. To place this, move that model off it first",
     },
   });
 }, 180_000);
