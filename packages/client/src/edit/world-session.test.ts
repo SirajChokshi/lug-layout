@@ -6159,6 +6159,84 @@ describe("two tabs taking turns editing one world", () => {
     });
   }, 30_000);
 
+  it("keeps editing in the tab that took over when that tab's own request arrives late, and hands editing back when the other tab asks", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const listeners: { channel: BroadcastChannel; listener: EventListenerOrEventListenerObject }[] =
+      [];
+    class ObservedChannel extends BroadcastChannel {
+      override addEventListener(
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+      ): void {
+        if (listener === null) return;
+        super.addEventListener(type, listener, options);
+        if (type === "message" && this.name.startsWith("brr-world-notice-")) {
+          listeners.push({ channel: this, listener });
+        }
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", ObservedChannel);
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
+    const firstListeners = listeners.length;
+    const second = await sessionOnIndexedDb({ origin });
+    const id = first.session.view().world?.id ?? "";
+    const channel = new BroadcastChannel(`brr-world-notice-${id}`);
+
+    try {
+      const requested = new Promise<unknown>((resolve) => {
+        channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+          const data = event.data;
+          if (
+            typeof data === "object" &&
+            data !== null &&
+            "notice" in data &&
+            data.notice === "edit-wanted"
+          ) {
+            resolve(data);
+          }
+        });
+      });
+      const taken = await second.session.takeEditing();
+      const lateRequest = new MessageEvent("message", { data: await requested });
+      for (const { channel: receiver, listener } of listeners.slice(firstListeners)) {
+        if (typeof listener === "function") listener.call(receiver, lateRequest);
+        else listener.handleEvent(lateRequest);
+      }
+      const saved = await second.session.saveWorld();
+      const afterLateRequest = {
+        first: first.session.view().readOnly,
+        second: second.session.view().readOnly,
+        saved,
+      };
+      await expectWhenNotified(second.session, () =>
+        expect(second.session.view().readOnly).toBe(false),
+      );
+      const back = await first.session.takeEditing();
+
+      expect({
+        taken,
+        afterLateRequest,
+        back,
+        first: first.session.view().readOnly,
+        second: second.session.view().readOnly,
+      }).toEqual({
+        taken: true,
+        afterLateRequest: { first: true, second: false, saved: true },
+        back: true,
+        first: false,
+        second: true,
+      });
+    } finally {
+      channel.close();
+    }
+  }, 30_000);
+
   it("leaves editing where it is, and says so, when the editing tab can't save its edits", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();
