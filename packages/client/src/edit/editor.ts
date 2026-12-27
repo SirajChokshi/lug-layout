@@ -11579,6 +11579,7 @@ export class Editor implements IEditor, IEditedWorld {
   private chooseItemNow(id: string | null): void {
     const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
     if (this.waitsBehindClick(() => this.chooseItemKept(id, fromKeyboard))) return;
+    this.keepsPickedFrame = this.placementMode() === "precise";
     this.update({ lastFill: null });
     if (id !== null && id !== this.state.activeItem) this.dropRefusal();
     this.holdItem(id);
@@ -12850,6 +12851,7 @@ export class Editor implements IEditor, IEditedWorld {
     seeksConnectors: boolean,
   ): FrameRefusal | null {
     const { frameOffset, frameSeat } = this;
+    if (seeksConnectors) this.keepsPickedFrame = false;
     const boxSeated =
       seeksConnectors &&
       this.layoutLink.boxSeat(
@@ -12873,7 +12875,7 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     if (!seated) {
-      if (!this.leavingSeat && this.leftItsSeat(placeable)) {
+      if (!this.keepsPickedFrame && !this.leavingSeat && this.leftItsSeat(placeable)) {
         this.leavingSeat = true;
         try {
           this.holdFrameVariant(this.frameVariants.sourceOf(placeable.id));
@@ -12889,6 +12891,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private leavingSeat = false;
+  private keepsPickedFrame = false;
   private readonly awayFromRest = new Map<string, boolean>();
 
   private leftItsSeat(held: Placeable): boolean {
