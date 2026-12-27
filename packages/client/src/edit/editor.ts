@@ -28594,36 +28594,50 @@ export class Editor implements IEditor, IEditedWorld {
             : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
       } catch (error) {
         if (!isLayoutPending(error)) throw error;
-        this.queuePreviewRefresh(() => {
-          if (this.queuedGroup === queued) this.replayQueuedGroup();
-        });
+        this.replayWhenAnswered(queued);
         return;
       }
       if (pins.waiting) {
         this.pinDrop = this.replayDeferredGroup;
         return;
       }
+      const drop = this.pinDrop;
+      const shown = this.shownEdits;
       this.releaseDeferredGroup();
       this.queuedGroup = null;
-      if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
-        this.withSelectionPinned(() =>
-          this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
-        );
-      } else {
-        this.commitGroup(
-          kind,
-          edit,
-          placement,
-          eventTimeMs,
-          refused,
-          pivot,
-          kitName,
-          leftOut,
-          pinFrame,
-        );
+      try {
+        if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
+          this.withSelectionPinned(() =>
+            this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
+          );
+        } else {
+          this.commitGroup(
+            kind,
+            edit,
+            placement,
+            eventTimeMs,
+            refused,
+            pivot,
+            kitName,
+            leftOut,
+            pinFrame,
+          );
+        }
+      } catch (error) {
+        if (!isLayoutPending(error) || this.shownEdits !== shown) throw error;
+        this.queuedGroup = queued;
+        this.pinDrop = drop;
+        this.replayWhenAnswered(queued);
+        return;
       }
     }
     this.settleQueuedClick();
+  }
+
+  private replayWhenAnswered(queued: QueuedGroupCommit): void {
+    this.queuePreviewRefresh(() => {
+      if (this.queuedGroup === queued) this.replayQueuedGroup();
+    });
   }
 
   private keepsJoints(edit: GroupEdit, targets: GroupTargets, snapped: GroupTargets): boolean {
