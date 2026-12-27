@@ -612,6 +612,7 @@ impl Segment {
 
 struct Placed {
     part: usize,
+    bounds: Bounds,
     inverse: Affine,
     translation: Vec3,
     rotation: [u64; 9],
@@ -685,6 +686,7 @@ impl<'a> ModelSolids<'a> {
                     .push(i);
                 Some(Placed {
                     part: instance.part,
+                    bounds: Bounds { min, max }.padded(WELD_EPSILON_LDU),
                     inverse,
                     translation,
                     rotation: rotation_bits(instance.matrix),
@@ -731,6 +733,24 @@ impl<'a> ModelSolids<'a> {
         let local = placed.local(segment)?;
         let hit = self.tree(placed).first_hit(&local, self.counts(placed))?;
         Some(Blocker { instance, hit })
+    }
+
+    fn blocked_by(&self, blocker: Blocker, segment: &Segment) -> Option<Blocker> {
+        let placed = self.placed[blocker.instance].as_ref()?;
+        placed.bounds.entry(&segment.ray)?;
+        if !placed.blocks || !placed.cells.shares_cell(&segment.cells) {
+            return None;
+        }
+        let local = placed.local(segment)?;
+        let tree = self.tree(placed);
+        if tree.confirms(&local, blocker.hit, self.counts(placed)) {
+            return Some(blocker);
+        }
+        let hit = tree.first_hit(&local, self.counts(placed))?;
+        Some(Blocker {
+            instance: blocker.instance,
+            hit,
+        })
     }
 
     fn search(&self, segment: &Segment) -> Option<Blocker> {

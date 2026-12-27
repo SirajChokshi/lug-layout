@@ -362,21 +362,25 @@ impl Tile {
         };
         for sz in span.z0..=span.z1 {
             let cz = sample_centre(sz);
-            let first = sample_centre(span.x0);
-            let mut weights = edges.each_ref().map(|edge| edge.at(first, cz));
-            for sx in span.x0..=span.x1 {
-                if weights.iter().all(|&weight| weight >= 0) {
-                    top.offer(
-                        Tile::index(&rect, sx, sz),
-                        plane.scaled_height(sample_centre(sx), cz),
-                        plane.normal[Y],
-                        triangle.color,
-                        face,
-                    );
+            let (mut low, mut high) = (span.x0, span.x1);
+            for (edge, step) in edges.iter().zip(steps) {
+                let weight = edge.at(sample_centre(span.x0), cz);
+                if step > 0 {
+                    low = low.max(span.x0 - weight.div_euclid(step));
+                } else if step < 0 {
+                    high = high.min(span.x0 + weight.div_euclid(-step));
+                } else if weight < 0 {
+                    high = low - 1;
                 }
-                for (weight, step) in weights.iter_mut().zip(steps) {
-                    *weight += step;
-                }
+            }
+            for sx in low..=high {
+                top.offer(
+                    Tile::index(&rect, sx, sz),
+                    plane.scaled_height(sample_centre(sx), cz),
+                    plane.normal[Y],
+                    triangle.color,
+                    face,
+                );
             }
         }
     }
