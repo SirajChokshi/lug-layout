@@ -15446,6 +15446,47 @@ function framedModule(name: string, author: string, base: number, built: Readonl
 const RED_TOWER = [1, 2].map((k) => `1 4 100 ${-24 * k} 100 1 0 0 0 1 0 0 0 1 3001.dat`);
 const BLUE_SHED = [1, 2].map((k) => `1 1 -100 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
 
+const SHED_SET_FILE = "my-shed-set.mpd";
+
+function shedSet(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${SHED_SET_FILE}`,
+      "0 My shed set",
+      "0 Author: Alice Example",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-shed.ldr",
+      "1 16 0 0 200 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+      "0 FILE my-shed.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE my-wall.ldr",
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function moduleRemovedSinceAVersion(origin: IDBFactory, piece = false) {
+  const { editor, backend, container } = await storingEditor(origin);
+  const module = piece
+    ? shedSet()
+    : membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]);
+  const item = await importUserFile(editor, piece ? SHED_SET_FILE : MODULE_FILE, module);
+  const picked = piece ? await editor.pickSetPiece(item, "my-shed.ldr") : { kind: "added", item };
+  if (picked.kind !== "added") throw new Error("the piece wasn't picked");
+  const saved = () =>
+    vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+  await placer(editor, backend)(picked.item, 0, 0);
+  await saved();
+  expect(await editor.saveVersion("Before the show")).toBe(true);
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  editor.removeFromLibrary(item);
+  await saved();
+  return { editor, container, module, item };
+}
+
 describe("a member's own module in the library", () => {
   it("offers a file with its own name and title as an update only when every part of the placed module is still in it and no two authors are named, not for another module on the same frame", async () => {
     const { editor, backend } = await startModuleEditor();
@@ -15635,7 +15676,7 @@ describe("a member's own module in the library", () => {
   }, 240_000);
 
   it("keeps a model removed from one world in the other worlds that keep it, on this device and in the open session", async () => {
-    const { editor } = await startModuleEditor();
+    const { editor, container } = await startModuleEditor();
     const item = await importUserFile(
       editor,
       MODULE_FILE,
@@ -15650,10 +15691,126 @@ describe("a member's own module in the library", () => {
     editor.chooseItem(null);
     editor.removeFromLibrary(item);
     const inSecond = listed();
+    const second = editor.snapshot().world?.id ?? "";
     expect(await editor.openWorld(first)).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
 
+    const left = await container.get(WORLD_REPOSITORY).read(second);
+
     expect({ inSecond, inFirst: listed() }).toEqual({ inSecond: false, inFirst: true });
+    expect(left.ok && (left.value.manifest.models ?? [])).toEqual([]);
+  }, 240_000);
+
+  it.each(["in the same visit", "after a reload"])(
+    "leaves a member's module removed from Your models out of the library and the world's exports when the world is compared, %s, with a version that places it",
+    async (visit) => {
+      const origin = new IDBFactory();
+      const first = await moduleRemovedSinceAVersion(origin);
+      const { module, item } = first;
+      const { editor, container } =
+        visit === "after a reload" ? await storingEditor(origin) : first;
+
+      const compared = await editor.compareWithVersion(editor.versions[0]?.version ?? null);
+      await vi.waitFor(() => expect(editor.comparison).not.toBeNull());
+      const { comparison } = editor;
+      const inLibrary = () => editor.snapshot().catalog.some(({ id }) => id === item);
+      const listed = inLibrary();
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      await importUserFile(editor, MODULE_FILE, module);
+      const again = saidLast(container.get(OUTCOMES))?.headline;
+
+      expect({ compared, comparison }).toMatchObject({
+        compared: true,
+        comparison: { name: "Before the show", added: 0, removed: 1, moved: 0 },
+      });
+      expect({
+        listed,
+        kept: archive.value.manifest.models ?? [],
+        carried: archive.value.imports.map(({ name }) => name),
+      }).toEqual({ listed: false, kept: [], carried: [] });
+      expect({ again, listed: inLibrary() }).toEqual({
+        again: `${MODULE_FILE} added`,
+        listed: true,
+      });
+    },
+    240_000,
+  );
+
+  it.each(["whole", "as one of its pieces"])(
+    "lists a member's removed module again when undo puts it back %s after a reload, a comparison with a version that places it and a visit to another world",
+    async (placed) => {
+      const origin = new IDBFactory();
+      const { item } = await moduleRemovedSinceAVersion(origin, placed !== "whole");
+      const { editor } = await storingEditor(origin);
+      const world = editor.snapshot().world?.id ?? "";
+      expect(await editor.compareWithVersion(editor.versions[0]?.version ?? null)).toBe(true);
+      expect(await editor.newWorld("Another")).toBe(true);
+      expect(await editor.openWorld(world)).toBe(true);
+      const shown = () => ({
+        placed: editor.snapshot().placements,
+        listed: editor.snapshot().catalog.some(({ id }) => id === item),
+      });
+      const before = shown();
+
+      editor.undo(0);
+
+      expect({ before, undone: shown() }).toEqual({
+        before: { placed: 0, listed: false },
+        undone: { placed: 1, listed: true },
+      });
+    },
+    240_000,
+  );
+
+  it("lists a member's removed module when a kit brings in its seated copy after a reload and a comparison with a version that places it", async () => {
+    const origin = new IDBFactory();
+    const first = await storingEditor(origin);
+    const item = await importUserFile(
+      first.editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const seated = await first.container.get(WORLD_SESSION).addFrameVariant(item, [8, 0, 0], null);
+    if (seated.kind !== "added") throw new Error("the seated copy of the module wasn't made");
+    first.editor.setPlacementMode("precise");
+    await placer(first.editor, first.backend)(seated.item, 0, 0);
+    first.editor.chooseItem(null);
+    expect(await first.editor.saveVersion("Before the show")).toBe(true);
+    selectAt(first.editor, first.backend, 0, 0);
+    expect(await first.editor.saveKit("Seated module", "personal")).not.toBeNull();
+    first.editor.deleteSelection(0);
+    first.editor.removeFromLibrary(item);
+    await vi.waitFor(() =>
+      expect(first.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved" },
+      }),
+    );
+    const { editor, container } = await storingEditor(origin);
+    expect(await editor.compareWithVersion(editor.versions[0]?.version ?? null)).toBe(true);
+    const [kit] = editor.snapshot().kits;
+    if (!kit) throw new Error("the kit wasn't listed");
+
+    expect(await editor.placeKit(kit.id)).toBe(true);
+
+    const archive = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const imported = editor.snapshot().catalog.filter(({ id }) => id.startsWith("import:"));
+    expect({
+      listed: imported.map(({ id, listing }) => ({ id, listing: listing?.kind ?? null })),
+      kept: archive.value.manifest.models ?? [],
+    }).toEqual({
+      listed: [
+        { id: item, listing: null },
+        { id: seated.item, listing: "variant" },
+      ],
+      kept: [importedSha256(item), importedSha256(seated.item)].toSorted(),
+    });
   }, 240_000);
 });
 
