@@ -112,6 +112,30 @@ function meets(held: Box, placed: Box): boolean {
   );
 }
 
+function cornersOf(boxes: ReadonlyArray<Box>, towardX: 1 | -1, towardZ: 1 | -1): Box[] {
+  const x = Math.max(...boxes.map((b) => towardX * (towardX > 0 ? b.x1 : b.x0)));
+  const z = Math.max(...boxes.map((b) => towardZ * (towardZ > 0 ? b.z1 : b.z0)));
+  return boxes.filter(
+    (b) =>
+      towardX * (towardX > 0 ? b.x1 : b.x0) === x && towardZ * (towardZ > 0 ? b.z1 : b.z0) === z,
+  );
+}
+
+function meetsCornerToCorner(own: ReadonlyArray<Box>, theirs: ReadonlyArray<Box>): boolean {
+  return ([1, -1] as const).some((x) =>
+    ([1, -1] as const).some((z) =>
+      cornersOf(own, x, z).some((h) =>
+        cornersOf(theirs, x > 0 ? -1 : 1, z > 0 ? -1 : 1).some(
+          (t) =>
+            span(h.bottom, h.top, t.bottom, t.top) > 0 &&
+            (x > 0 ? h.x1 === t.x0 : h.x0 === t.x1) &&
+            (z > 0 ? h.z1 === t.z0 : h.z0 === t.z1),
+        ),
+      ),
+    ),
+  );
+}
+
 function crosses(held: Box, placed: Box): boolean {
   return (
     span(held.bottom, held.top, placed.bottom, placed.top) > 0 &&
@@ -135,6 +159,7 @@ export function flushBeside(
         if (meets(h, t)) touching = true;
       }
     }
+    if (meetsCornerToCorner(own, theirs)) touching = true;
   }
   return touching && pose.yPlates * PLATE_LDU === 0;
 }
