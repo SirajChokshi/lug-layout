@@ -2,6 +2,7 @@ import { INDEXED_DB } from "@brr/storage";
 import type { Container } from "inversify";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
+import { PaletteDrag } from "../catalog/palette-drag.ts";
 import {
   layoutKernelOf,
   loopbackLayout,
@@ -233,4 +234,73 @@ it("opens a new world with nothing held after a delayed turn and click", async (
     activeItem: null,
     pendingItem: null,
   });
+}, 120_000);
+
+it.each([false, true])(
+  "places a model dragged from the library when nothing was held (delayed: %s)",
+  async (delayed) => {
+    const s = await prepared();
+    s.editor.chooseItem(null);
+    await s.settled();
+    const drag = new PaletteDrag(s.editor);
+    if (delayed) s.hold();
+    drag.start(s.item);
+    s.aim(320, 0);
+    drag.drop(0, 0, 0);
+    drag.end();
+    s.release();
+    await s.settled();
+    expect(poses(s.editor).map(([x]) => x)).toEqual([320]);
+    expect(s.editor.snapshot().activeItem).toBeNull();
+  },
+  120_000,
+);
+
+it.each(["cancel", "select-tool", "measure", "undo", "redo"] as const)(
+  "cancels a click made while a paste is still waiting on %s",
+  async (action) => {
+    const s = await prepared();
+    s.editor.redo(0);
+    await s.settled();
+    await placeAt(s.editor, s.backend, s.item, 640, 0);
+    await s.settled();
+    s.editor.chooseItem(null);
+    s.editor.selectAll();
+    s.editor.copySelection();
+    await s.settled();
+    s.editor.undo(0);
+    await s.settled();
+    s.editor.selectAll();
+    await s.settled();
+    const initial = poses(s.editor);
+    const history = s.editor.snapshot().history;
+    s.hold();
+    s.editor.moveSelectionBy(1, 0, 0);
+    s.editor.pasteClipboard();
+    s.click(320, 0);
+    s.input.run(action, 0);
+    s.release();
+    await s.settled();
+    expect(poses(s.editor)).toEqual(initial.map(([x, z, rot]) => [(x ?? 0) + 1, z, rot]));
+    expect(s.editor.snapshot().history.redo).toEqual(history.redo);
+  },
+  120_000,
+);
+
+it("undoes the previous edit after a waiting selection click", async () => {
+  const s = await prepared();
+  s.editor.redo(0);
+  await s.settled();
+  s.editor.selectAll();
+  await s.settled();
+  s.editor.chooseItem(null);
+  s.editor.selectAll();
+  await s.settled();
+  s.hold();
+  s.editor.moveSelectionBy(1, 0, 0);
+  s.click(640, 640);
+  s.input.run("undo", 0);
+  s.release();
+  await s.settled();
+  expect(poses(s.editor)).toEqual([[-640, 0, 0]]);
 }, 120_000);
