@@ -3305,6 +3305,7 @@ export class LayoutTrackEngine {
   trackKitDrop(id: number): void {
     if (!this.kits.delete(id)) return;
     this.seamKits.delete(id);
+    this.ramps = this.ramps.filter((ramp) => ramp.kit !== id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.kitDrop).push(id);
     this.sent();
@@ -3320,6 +3321,7 @@ export class LayoutTrackEngine {
 
   clearanceDrop(id: number): void {
     if (!this.clearances.delete(id)) return;
+    this.ramps = this.ramps.filter((ramp) => ramp.clearance !== id && ramp.tops !== id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
     this.sent();

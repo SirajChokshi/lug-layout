@@ -48,6 +48,8 @@ const EMPTY_TABLE: RunScene = {
   reachLdu: 0,
   seams: new Float64Array(0),
 };
+setFlagsFromString("--expose-gc");
+const collectGarbage: () => void = runInNewContext("gc");
 const PLATE = "ldraw:3811@2";
 const STRAIGHT = "ldraw:74746";
 const ROAD_PLATE = "ldraw:44336p04@72";
@@ -234,10 +236,8 @@ function questionsIn(requests: ReadonlyArray<LayoutRequest>): Float64Array[] {
 }
 
 async function viewsLetGo(journal: LayoutJournal): Promise<void> {
-  setFlagsFromString("--expose-gc");
-  const collect = runInNewContext("gc") as () => void;
   await vi.waitFor(() => {
-    collect();
+    collectGarbage();
     expect([...kindsOf([...journal.requests()])]).not.toContain("roads view");
   });
 }
@@ -517,6 +517,26 @@ it("keeps the editor working when the layout worker is replaced in a world opene
     waiting: false,
     status: "ready",
   });
+}, 120_000);
+
+it("draws track after the layout worker is replaced, though the track drawn before was in a world since closed", async () => {
+  const rig = await rigged();
+  const { editor, wires } = rig;
+  await rig.stroke([-40 * STUD_LDU, 0], [40 * STUD_LDU, 0]);
+  expect(await rig.finished(editor.newWorld("Second"))).toBe(true);
+  const track = rig.container.get(LAYOUT_LINK).trackEngine();
+  await vi.waitFor(() => {
+    collectGarbage();
+    expect(track["kits"].size).toBe(0);
+  });
+  await rig.crash();
+  await rig.stroke([-40 * STUD_LDU, 1200], [40 * STUD_LDU, 1200]);
+
+  expect({
+    status: editor.snapshot().status,
+    laid: editor.dump().laidTrack.length > 0,
+    workers: wires.length,
+  }).toEqual({ status: "ready", laid: true, workers: 2 });
 }, 120_000);
 
 it("keeps the editor working when the layout worker is replaced after track was drawn across track", async () => {
