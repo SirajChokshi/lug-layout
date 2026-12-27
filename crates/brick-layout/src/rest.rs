@@ -503,6 +503,14 @@ impl RestFaces {
         rest == Ok(Rest::Rests)
     }
 
+    pub fn stands_on(&mut self, placement: PlacementId) -> &[PlacementId] {
+        if self.rests_among(placement, |_| true) {
+            &self.under
+        } else {
+            &[]
+        }
+    }
+
     pub fn resting_on(&mut self, owner: PlacementId, out: &mut Vec<PlacementId>) {
         out.clear();
         self.standing_on(owner, out);
