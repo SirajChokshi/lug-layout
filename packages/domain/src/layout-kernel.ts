@@ -15,6 +15,11 @@ const MODEL_TRANSFORM_FLOATS = 12;
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { LayoutExports } from "./layout-exports.ts";
+import {
+  slantedSourceLength,
+  writeSlantedSource,
+  type SlantedSource,
+} from "./layout/slanted-data.ts";
 import type { RoadSurface } from "./road-joins.ts";
 import { useSeamEngine } from "./plan/plan-table-edges.ts";
 import {
@@ -2959,7 +2964,7 @@ export class LayoutKernel {
   modelPrimitivesKey: object | null = null;
   private mirrored: KernelShapes | null = null;
   private followed: TwinProfiles | null = null;
-  private readonly slantedRaw = new WeakMap<object, Float64Array>();
+  private readonly slantedRaw = new WeakMap<object, SlantedSource>();
   private readonly slantedModels: object[] = [];
   private readonly slantedParts = new WeakMap<object, Float64Array>();
   private anySlanted = false;
@@ -5851,7 +5856,7 @@ export class LayoutKernel {
     if (this.mirrored !== null) this.loadSlanted(model);
   }
 
-  holdSlanted(model: object, raw: Float64Array, slanted: boolean): void {
+  holdSlanted(model: object, raw: SlantedSource, slanted: boolean): void {
     const released = this.releasedSlantedBodies.get(model);
     if (released !== undefined) {
       this.slantedBodies.set(model, released);
@@ -5897,7 +5902,7 @@ export class LayoutKernel {
     }
     const raw = this.slantedRaw.get(model);
     if (raw === undefined) return null;
-    this.slantedFloats(raw.length).set(raw);
+    writeSlantedSource(raw, this.slantedFloats(slantedSourceLength(raw)));
     const count = this.volumes(this.exports.brr_layout_slanted_model());
     const open = this.slantedFloats(count * SLANTED_CONNECTOR_FLOATS).slice(
       0,
