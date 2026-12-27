@@ -898,6 +898,10 @@ impl State {
 }
 
 #[cfg(test)]
+#[path = "drag_cases.rs"]
+mod cases;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::track::{ENTRY_FLOATS, FRAME_FLOATS, KIT_HEADER_FLOATS};
