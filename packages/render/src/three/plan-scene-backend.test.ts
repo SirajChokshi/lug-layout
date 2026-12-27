@@ -152,6 +152,12 @@ function carriagePart(): PartAsset {
   };
 }
 
+function paintedCarriage(ldrawColor: number): PartAsset {
+  const { mesh, ...carriage } = carriagePart();
+  const indices = Uint32Array.of(0, 1, 2);
+  return { ...carriage, mesh: { ...mesh, groups: [{ ldrawColor, indices }] } };
+}
+
 function trainModel(): ChunkInstances {
   return { ...chunkWithStuds(0, []), partIndex: Uint16Array.of(CARRIAGE_PART) };
 }
@@ -226,6 +232,8 @@ const PLAN_VIEW_HEIGHT_PX = 960;
 const NOTE_RGB = 0x2d6cdf;
 const TRAIN = 1;
 const CARRIAGE_PART = 1;
+const CLOSE_STUD_PITCH_HALF_HEIGHT_LDU = 400;
+const DISTANT_STUD_PITCH_HALF_HEIGHT_LDU = 1_600;
 const MODEL_ON_ITS_BASEPLATE: WorldBox = {
   minX: -320,
   minY: 0,
@@ -780,6 +788,40 @@ describe("the plan scene", () => {
       in3d: true,
     });
   });
+
+  it.each([
+    ["detailed", CLOSE_STUD_PITCH_HALF_HEIGHT_LDU, RED, CLEAR_BLUE],
+    ["far", DISTANT_STUD_PITCH_HALF_HEIGHT_LDU, CLEAR_BLUE, RED],
+  ] as const)(
+    "in the 2D plan, draws a carriage over the track's lines where only its %s mesh is painted opaque and its other one clear",
+    (_, halfHeight, detailed, far) => {
+      const backend = backendWithPalette();
+      backend.setFarStuds([studPrimitive()]);
+      backend.setPartMeshes([
+        { index: CARRIAGE_PART, level: "detailed", part: paintedCarriage(detailed) },
+        { index: CARRIAGE_PART, level: "far", part: paintedCarriage(far) },
+      ]);
+      showThePlan(backend);
+      PLAN_VIEW[VIEW_PLAN_HALF_HEIGHT] = halfHeight;
+      backend.setView(PLAN_VIEW);
+      backend.plan.setPartLines(0, centredTrackLines());
+      backend.setChunk(5, chunkWithStuds(0, []));
+      backend.setVehicle(TRAIN, trainModel());
+      backend.setVehiclePose(TRAIN, 0, 8, 0, 0);
+      showPlanLayers(backend);
+      const train = trainMeshes(backend);
+      const order = drawOrder(backend["scene"], backend["camera"]);
+      const trackLines = drawnAt(
+        order,
+        meshesOf(backend).filter((mesh) => mesh instanceof LineSegments),
+      );
+
+      expect({
+        opaque: train.map((mesh) => !transparent(mesh)),
+        overTrackLines: Math.min(...drawnAt(order, train)) > Math.max(...trackLines),
+      }).toEqual({ opaque: [true], overTrackLines: true });
+    },
+  );
 
   it("lets the renderer release every sprite, laid glyph, dot and line draw an area's rebuilds drop, and leaves another area, and the materials both draw with, drawing", () => {
     const backend = backendWithPalette();

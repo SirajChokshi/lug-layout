@@ -20,6 +20,7 @@ import {
   STILL_OPAQUE,
   type DrawnParts,
 } from "./drawn-parts.ts";
+import { PLAN_VEHICLE_GLASS_RENDER_ORDER, PLAN_VEHICLE_RENDER_ORDER } from "./render-orders.ts";
 
 const OUTSIDE = 0;
 const CROSSING = 1;
@@ -66,6 +67,12 @@ function translatedOnly({ elements: e }: Matrix4): boolean {
   );
 }
 
+function isInPlanVehicle({ renderOrder }: Object3D): boolean {
+  return (
+    renderOrder === PLAN_VEHICLE_RENDER_ORDER || renderOrder === PLAN_VEHICLE_GLASS_RENDER_ORDER
+  );
+}
+
 function placeInFrustum(frustum: Frustum, box: Box3): number {
   let inside = true;
   const { min, max } = box;
@@ -88,6 +95,21 @@ function placeInFrustum(frustum: Frustum, box: Box3): number {
     if (nearest <= 0) inside = false;
   }
   return inside ? INSIDE : CROSSING;
+}
+
+interface SortedItems {
+  readonly opaque: unknown[];
+  readonly transparent: unknown[];
+}
+
+function holdsSortedItems(list: unknown): list is SortedItems {
+  return typeof list === "object" && list !== null && "opaque" in list && "transparent" in list;
+}
+
+function sortAmongTransparent(list: unknown): void {
+  if (!holdsSortedItems(list)) throw new Error("this three.js render list keeps no opaque items");
+  const item = list.opaque.pop();
+  if (item !== undefined) list.transparent.push(item);
 }
 
 type ClippingContext = Parameters<StandardDrawingPipeline["project"]>[4];
@@ -174,6 +196,9 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
       group,
       clippingContext,
     );
+    if (isInPlanVehicle(object) && !material.transparent) {
+      sortAmongTransparent(renderList);
+    }
   }
 
   private leavesOutMaterial(material: Material): boolean {
