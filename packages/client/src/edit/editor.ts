@@ -16363,12 +16363,14 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private failLater(run: () => void): void {
+  private failLater(run: () => void): boolean {
     try {
       run();
+      return true;
     } catch (error) {
       if (isLayoutPending(error)) throw error;
       raiseLater(error);
+      return false;
     }
   }
 
@@ -20774,7 +20776,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private queueFillEnd(run: () => void): void {
     const end = (): void => {
-      run();
+      if (!this.failLater(run)) {
+        this.failLater(() => {
+          this.cancelFill();
+          this.fillTool?.end();
+        });
+      }
       this.settleQueuedClick();
     };
     this.actionInputs.set(end, this.saveActionInput());

@@ -203,7 +203,9 @@ export class Builder {
     return raised;
   }
 
-  failNext(broken: "clickHeld" | "groupRefusal" | "commitGroup"): ReadonlyArray<unknown> {
+  failNext(
+    broken: "clickHeld" | "groupRefusal" | "commitGroup" | "commitFill",
+  ): ReadonlyArray<unknown> {
     const { editor } = this;
     Object.defineProperty(editor, broken, {
       configurable: true,

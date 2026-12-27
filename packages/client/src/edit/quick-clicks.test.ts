@@ -382,6 +382,49 @@ it.each(WAITING_ROWS)(
 );
 
 it(
+  "places the axle I clicked after a row that waited for its copy and then fails",
+  async () => {
+    const builder = await builderWith(AXLES);
+    builder.hold();
+    builder.act(pick(0));
+    builder.act(dragAcross(320, 480));
+    await builder.giveUntilRowWaits();
+    builder.act(clickAt(0, 640));
+    const raised = builder.failNext("commitFill");
+    await builder.give();
+
+    expect(raised).toHaveLength(1);
+    expect(builder.layout()).toEqual([
+      "part 0 at 0,640 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "takes down the row that waited for its copy and then fails, and fills a table after it",
+  async () => {
+    const builder = await builderWith(AXLES);
+    builder.hold();
+    builder.act(pick(0));
+    builder.act(dragAcross(320, 480));
+    await builder.giveUntilRowWaits();
+    builder.failNext("commitFill");
+    await builder.give();
+    const { fillDraft } = builder.editor.snapshot();
+    builder.plan.drawTable({ minX: 320, minZ: 320, maxX: 480, maxZ: 400 });
+    await builder.settled();
+    builder.act(FILL);
+    await builder.settled();
+
+    expect(fillDraft).toBeNull();
+    expect(builder.layout()).toContain("part 0 at 440,380 up 0 turned 0");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
   "places my next brick after the part of a row I dragged out can't be loaded",
   async () => {
     const builder = await builderWith(KIT_AXLES);
