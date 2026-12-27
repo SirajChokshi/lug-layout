@@ -600,6 +600,175 @@ fn a_pin_pushed_home_between_two_plain_beams_seats_in_both() {
     );
 }
 
+const EARS: [(i32, i32); 2] = [(-40, -20), (20, 40)];
+
+fn plain_fork(ears: [(i32, i32); 2], between_the_ears: &str) -> String {
+    let ears = ears
+        .map(|(near, far)| plain_mouth(near, 1) + &plain_mouth(far, -1) + &plain_bore(near, far));
+    PLAIN_BEAM.to_string() + &ears.concat() + between_the_ears
+}
+
+#[test]
+fn a_fork_with_plain_holes_reads_a_hole_in_each_ear() {
+    let bridge = "1 16 0 20 0 10 0 0 0 4 0 0 0 40 box.dat\n";
+    let pads_beside_the_inner_mouths = [(12, -18.5), (-12, -18.5), (12, 18.5), (-12, 18.5)]
+        .map(|(y, z)| format!("1 16 0 {y} {z} 6 0 0 0 4 0 0 0 1.5 box.dat\n"))
+        .concat();
+    let ear_holes: Vec<FaceKey> = [(40, 1), (20, -1), (-20, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 20)], 0))
+        .into();
+    for between in [bridge, &pads_beside_the_inner_mouths] {
+        let fork = extract(plain_fork(EARS, between));
+        assert_eq!(face_keys(&fork.connectors), ear_holes, "{between}");
+    }
+}
+
+#[test]
+fn an_ear_whose_hole_the_curated_data_already_covers_gets_no_second_hole() {
+    let curated = |middle: i64, length: i64| {
+        format!(
+            "0 !LDCAD SNAP_CYL [group=hip] [gender=F] [caps=none] [secs=R 6 {length}] \
+             [center=true] [slide=true] [pos=0 0 {middle}] [ori=1 0 0 0 0 -1 0 1 0]\n"
+        )
+    };
+    let ends = |near: i64, far: i64| {
+        [(far, 1), (near, -1)]
+            .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, far - near)], 0))
+    };
+    let mut files = fixture_library().0;
+    files.insert("parts/fork.dat".to_string(), plain_fork(EARS, ""));
+    let library = MemoryLibrary(files);
+    for (snap, holes) in [
+        (curated(0, 84), ends(-42, 42).to_vec()),
+        (curated(31, 26), [ends(18, 44), ends(-40, -20)].concat()),
+    ] {
+        let mut shadow = restored_library("ldcad-shadow-bundle").0;
+        shadow.insert("parts/fork.dat".to_string(), snap.clone());
+        let shadow = MemoryLibrary(shadow);
+        let fork = extractor(&library, &shadow).extract("parts/fork.dat");
+        assert_eq!(face_keys(&fork.connectors), holes, "{snap}");
+    }
+}
+
+#[test]
+fn forks_side_by_side_each_keep_their_own_holes() {
+    let mut files = fixture_library().0;
+    let mut row = PLAIN_BEAM.to_string();
+    let forks = [
+        [(-40, -20), (20, 40)],
+        [(-28, -12), (12, 28)],
+        [(-40, -20), (20, 40)],
+        [(-30, -6), (6, 30)],
+    ];
+    let mut holes = Vec::new();
+    for (index, ears) in (0..).zip(forks) {
+        files.insert(format!("parts/fork-{index}.dat"), plain_fork(ears, ""));
+        let x = 40 * index;
+        row += &format!("1 16 {x} 0 0 1 0 0 0 1 0 0 0 1 fork-{index}.dat\n");
+        let [(outer, near), (far, last)] = ears.map(|(from, to)| (i64::from(from), i64::from(to)));
+        let bores = if far - near > 12 {
+            vec![(outer, near), (far, last)]
+        } else {
+            vec![(outer, last)]
+        };
+        for (from, to) in bores {
+            for (z, facing) in [(from, -1), (to, 1)] {
+                let (mut at, axis, sections, caps) =
+                    mouth_on_the_axis(z, facing, &[(6, to - from)], 0);
+                at[0] = Some(16 * i64::from(x));
+                holes.push((at, axis, sections, caps));
+            }
+        }
+    }
+    files.insert("parts/row.dat".to_string(), row);
+    let library = MemoryLibrary(files);
+    let shadow = restored_library("ldcad-shadow-bundle");
+    let found = extractor(&library, &shadow).extract("parts/row.dat");
+    let sorted = |mut keys: Vec<FaceKey>| {
+        keys.sort();
+        keys
+    };
+    assert_eq!(sorted(face_keys(&found.connectors)), sorted(holes));
+}
+
+fn counterbored_fork() -> String {
+    let ears = EARS.map(|(near, far)| {
+        plain_counterbore(near, 1) + &plain_counterbore(far, -1) + &plain_bore(near + 2, far - 2)
+    });
+    PLAIN_BEAM.to_string() + &ears.concat()
+}
+
+#[test]
+fn a_fork_with_plain_counterbored_holes_reads_a_hole_in_each_ear() {
+    let ear_holes: Vec<FaceKey> = [(40, 1), (20, -1), (-20, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(8, 2), (6, 16), (8, 2)], 0))
+        .into();
+    assert_eq!(
+        face_keys(&extract(counterbored_fork()).connectors),
+        ear_holes
+    );
+}
+
+#[test]
+fn a_hole_that_widens_into_a_chamber_inside_a_wall_stays_one_hole() {
+    let chamber = "1 16 0 0 -20 6 0 0 0 0 -6 0 1 0 4-4ring1.dat\n\
+                   1 16 0 0 20 6 0 0 0 0 6 0 -1 0 4-4ring1.dat\n\
+                   0 BFC INVERTNEXT\n1 16 0 0 -20 12 0 0 0 0 -12 0 40 0 4-4cyli.dat\n";
+    let ends: Vec<FaceKey> = [(40, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 80)], 0))
+        .into();
+    assert_eq!(
+        face_keys(&extract(plain_fork(EARS, chamber)).connectors),
+        ends
+    );
+}
+
+#[test]
+fn a_hole_cut_by_a_groove_or_by_a_crossing_hole_no_wider_than_itself_stays_one_hole() {
+    let ends: Vec<FaceKey> = [(40, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 80)], 0))
+        .into();
+    for edge in [2, 6] {
+        let cut = extract(plain_fork([(-40, -edge), (edge, 40)], ""));
+        assert_eq!(face_keys(&cut.connectors), ends, "{edge}");
+    }
+}
+
+#[test]
+fn a_frame_whose_walls_have_no_known_thickness_keeps_the_holes_in_its_outer_faces() {
+    let walls = [(-40.0, 1), (40.0, -1)].map(|(outer, inward)| {
+        let [wide, inner] = [-6.0, 9.6].map(|measure| measure * f64::from(inward));
+        format!(
+            "1 16 0 0 {outer} 6 0 0 0 0 {wide} 0 {inward} 0 4-4ndis.dat\n\
+             1 16 0 0 {} 6 0 0 0 0 {} 0 {} 0 4-4ndis.dat\n\
+             0 BFC INVERTNEXT\n\
+             1 16 0 0 {outer} 6 0 0 0 0 {wide} 0 {inner} 0 4-4cyli.dat\n",
+            outer + inner,
+            -wide,
+            -inward
+        )
+    });
+    let outer_faces: Vec<FaceKey> = [(40, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 80)], 0))
+        .into();
+    let frame = extract(PLAIN_BEAM.to_string() + &walls.concat());
+    assert_eq!(face_keys(&frame.connectors), outer_faces);
+}
+
+#[test]
+fn a_pin_pushed_into_a_forks_ear_from_between_the_ears_seats() {
+    let mut files = fixture_library().0;
+    files.insert("parts/fork.dat".to_string(), counterbored_fork());
+    let model = format!(
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 fork.dat\n\
+         1 0 0 0 20 {PIN_ALONG_Z} 2780.dat\n"
+    );
+    assert_eq!(
+        seated_pairs_with(MemoryLibrary(files), &model),
+        [(1, 0)].into()
+    );
+}
+
 #[test]
 fn a_users_bore_drawn_as_raw_quads_is_a_round_pin_hole() {
     let part = format!(
