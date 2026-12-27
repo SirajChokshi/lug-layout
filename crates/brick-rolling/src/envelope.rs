@@ -94,6 +94,7 @@ impl Outline {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
     sections: Vec<Section>,
+    section_origins: Vec<Vec<u32>>,
     reached: Vec<u32>,
     routes: BTreeMap<u32, Centreline>,
     runs: Vec<Run>,
@@ -178,8 +179,13 @@ impl Envelope {
                 .entry(route)
                 .or_insert_with(|| Centreline::of(&guideway.edges()[edge & !1].elements));
         }
+        let section_origins = members
+            .iter()
+            .map(|list| list.iter().map(|(origin, _)| *origin).collect())
+            .collect();
         Envelope {
             sections,
+            section_origins,
             reached,
             routes,
             runs,
@@ -199,6 +205,16 @@ impl Envelope {
 
     pub fn sections(&self) -> &[Section] {
         &self.sections
+    }
+
+    pub fn origins(&self, sections: &[u32]) -> Vec<u32> {
+        let mut origins: Vec<u32> = sections
+            .iter()
+            .flat_map(|&section| self.section_origins[section as usize].iter().copied())
+            .collect();
+        origins.sort_unstable();
+        origins.dedup();
+        origins
     }
 
     pub fn runs(&self) -> &[Run] {

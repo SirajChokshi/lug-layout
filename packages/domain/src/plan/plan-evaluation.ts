@@ -747,7 +747,7 @@ export class PlanEvaluation {
 
   issueVersion(region: number): number {
     const state = this.state(region);
-    return state.issueVersion + state.seamVersion;
+    return state.issueVersion + state.seamVersion + this.parallelVersion;
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
@@ -779,9 +779,10 @@ export class PlanEvaluation {
 
   private parallelCount(region: number, state: RegionState): number {
     if (this.parallelTracks.kind !== "checked" || this.parallelTracks.groups.length === 0) return 0;
-    if (state.parallelCountAt !== state.issueVersion) {
+    const at = state.issueVersion + this.parallelVersion;
+    if (state.parallelCountAt !== at) {
       state.parallelCount = this.parallelIssues(region).length;
-      state.parallelCountAt = state.issueVersion;
+      state.parallelCountAt = at;
     }
     return state.parallelCount;
   }
@@ -808,7 +809,6 @@ export class PlanEvaluation {
 
   private invalidateParallelTracks(): void {
     this.parallelVersion++;
-    for (const state of this.regions) state.issueVersion++;
   }
 
   unloadedCount(region: number): number {

@@ -844,14 +844,15 @@ impl State {
         }
         out_floats.clear();
         for group in job.groups(track) {
+            let origins = envelope.origins(&group.sections);
             out_floats.extend_from_slice(&[
                 group.owners.len() as f64,
-                group.sections.len() as f64,
+                origins.len() as f64,
                 group.distance,
                 if group.proved { 1.0 } else { 0.0 },
             ]);
             out_floats.extend(group.owners.iter().map(|&owner| f64::from(owner)));
-            out_floats.extend(group.sections.iter().map(|&section| f64::from(section)));
+            out_floats.extend(origins.iter().map(|&origin| f64::from(origin)));
         }
         *entry = None;
         i32::try_from(out_floats.len()).unwrap_or(BAD_ENVELOPE_STAGING)

@@ -8815,6 +8815,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (revision !== this.parallelRevision || names !== this.parallelNames) {
+      const renamedOnly = revision === this.parallelRevision;
       this.parallelRevision = revision;
       this.parallelNames = names;
       this.parallelDone = false;
@@ -8836,7 +8837,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.parallelDone = true;
           return;
         case "ready":
-          this.plans.setParallelTracks(PARALLEL_CHECKING);
+          if (!renamedOnly) this.plans.setParallelTracks(PARALLEL_CHECKING);
           break;
         default: {
           const unhandled: never = state;

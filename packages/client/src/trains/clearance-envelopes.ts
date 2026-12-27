@@ -308,8 +308,11 @@ export class ClearanceEnvelopes {
   private seenTrains = -1;
   private drawn: DrawnOutline | null = null;
   private seenNames = -1;
-  private passed: { readonly built: Built; readonly result: ReadonlyArray<PassingGroup> } | null =
-    null;
+  private passed: {
+    readonly built: Built;
+    readonly out: Float64Array;
+    readonly result: ReadonlyArray<PassingGroup>;
+  } | null = null;
 
   constructor(private readonly sources: ClearanceSources) {}
 
@@ -438,12 +441,18 @@ export class ClearanceEnvelopes {
       return NO_PASSING;
     }
     if (this.passed?.built === built) return this.passed.result;
-    const out = built.kernel.envelopePassing(
-      built.envelope,
-      built.guideway,
-      CLEARANCE_BUDGET,
-      PASSING_UNITS_PER_CALL,
-    );
+    const out =
+      this.passed &&
+      this.passed.built.kernel === built.kernel &&
+      this.passed.built.envelope === built.envelope &&
+      this.passed.built.guideway === built.guideway
+        ? this.passed.out
+        : built.kernel.envelopePassing(
+            built.envelope,
+            built.guideway,
+            CLEARANCE_BUDGET,
+            PASSING_UNITS_PER_CALL,
+          );
     if (out === null) return null;
     const groups: PassingGroup[] = [];
     let at = 0;
@@ -464,7 +473,7 @@ export class ClearanceEnvelopes {
         proved,
       });
     }
-    this.passed = { built, result: groups };
+    this.passed = { built, out, result: groups };
     return groups;
   }
 
