@@ -36468,7 +36468,7 @@ it.each([
     },
   },
 ])(
-  "a drag fill of imported plates that would remove the support of $rider names and outlines the supporting plate until the next edit",
+  "a drag fill of imported plates that would remove the support of $rider names and outlines the supporting plate until the builder moves on or cancels",
   async ({ stand }) => {
     const { editor, backend } = await startImportingEditor();
     const place = placer(editor, backend);
@@ -36506,8 +36506,6 @@ it.each([
     begin();
     const preview = { detail: toolHints(editor.snapshot()).detail, outlines: outlines() };
     editor.dragEnd(0, 0, 0);
-    backend.aim(640, -320);
-    editor.pointerMove(0, 0);
     const released = {
       reason: editor.snapshot().lastFill?.reason,
       outlines: outlines(),
@@ -36515,20 +36513,75 @@ it.each([
     const kept = posesOf(editor)
       .filter((pose) => pose.startsWith(`${ground} `))
       .map((pose) => pose.slice(ground.length + 1));
+    editor.pointerMove(0, 0);
+    const stationary = outlines();
+    backend.aim(640, -320);
+    editor.pointerMove(0, 0);
+    const moved = outlines();
     editor.undo(0);
-    const undone = outlines();
 
-    expect({ preview, released, kept, undone }).toEqual({
+    const dismissals: ReadonlyArray<readonly [string, () => void]> = [
+      ["leave", () => editor.pointerLeave()],
+      ["cancel", () => editor.cancelGesture()],
+      ["select", () => editor.chooseItem(null)],
+      ["track", () => editor.chooseItem(TRACK_ITEM_ID)],
+      ["measure", () => editor.setMeasuring(true)],
+      [
+        "new drag",
+        () => {
+          editor.dragStart(0, 0);
+        },
+      ],
+      ["undo", () => editor.undo(0)],
+    ];
+    const dismissed: Record<string, unknown> = {};
+    for (const [name, dismiss] of dismissals) {
+      editor.setMeasuring(false);
+      await chosen(editor, road);
+      const depth = editor.snapshot().history.undoDepth;
+      begin();
+      editor.dragEnd(0, 0, 0);
+      const shown = outlines();
+      dismiss();
+      const cleared = outlines();
+      if (name !== "new drag") {
+        editor.setMeasuring(false);
+        await chosen(editor, road);
+        editor.dragStart(0, 0);
+      }
+      backend.aim(640, -320);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+      editor.dragCancel();
+      editor.dragEnd(0, 0, 0);
+      dismissed[name] = { shown, cleared, afterCanceledDrag: outlines() };
+      while (editor.snapshot().history.undoDepth > depth) editor.undo(0);
+    }
+
+    editor.setMeasuring(false);
+    await chosen(editor, road);
+    begin();
+    editor.cancelGesture();
+    const canceledPreview = outlines();
+    editor.dragEnd(0, 0, 0);
+
+    const outlined = [[640, 0, 960, 320]];
+    expect({ preview, released, kept, stationary, moved, dismissed, canceledPreview }).toEqual({
       preview: {
         detail: expect.stringContaining("can't replace my-ground at stud 40, 8"),
-        outlines: [[640, 0, 960, 320]],
+        outlines: outlined,
       },
       released: {
         reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
-        outlines: [[640, 0, 960, 320]],
+        outlines: outlined,
       },
       kept: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
-      undone: [],
+      stationary: outlined,
+      moved: [],
+      dismissed: Object.fromEntries(
+        dismissals.map(([name]) => [name, { shown: outlined, cleared: [], afterCanceledDrag: [] }]),
+      ),
+      canceledPreview: [],
     });
   },
   240_000,

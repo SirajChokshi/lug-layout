@@ -5349,6 +5349,8 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private tableLayout: TableLayoutMove | null = null;
   private fillTool: FillTool | null = null;
+  private releasedFillX = 0;
+  private releasedFillZ = 0;
   private reportedPlans: PlanState;
   private guideY = 0;
   private compared: {
@@ -5818,8 +5820,18 @@ export class Editor implements IEditor, IEditedWorld {
   private update(unjoined: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
     const before = this.state;
     const joins = this.selectionJoinsOf(before.selectionJoins);
-    const patch =
-      joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    let patch = joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    const released = before.lastFill;
+    if (
+      released?.supportRefusal !== undefined &&
+      patch.lastFill === undefined &&
+      ((patch.mode !== undefined && patch.mode !== before.mode) ||
+        (patch.activeItem !== undefined && patch.activeItem !== before.activeItem) ||
+        (patch.placementMode !== undefined && patch.placementMode !== before.placementMode))
+    ) {
+      const { supportRefusal: _dismissed, ...remaining } = released;
+      patch = { ...patch, lastFill: remaining };
+    }
     if (
       !changesAny(before, patch) &&
       (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
@@ -12807,10 +12819,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptAim = false;
     }
     this.hovering = this.groundHit(ndcX, ndcY);
+    if (!this.hovering || this.hitX !== this.releasedFillX || this.hitZ !== this.releasedFillZ) {
+      this.dismissFillSupport();
+    }
     this.aimed();
   }
 
   aimKeyboard(step: KeyboardStep): void {
+    this.dismissFillSupport();
     this.keptAim = false;
     this.hovering = this.cellHit(step.cell.x, step.cell.z);
     this.update({ keyboardCursor: step.cell });
@@ -12979,6 +12995,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   pointerLeave(): void {
+    this.dismissFillSupport();
     this.keptAim = false;
     this.hovering = false;
     this.hoverStale = true;
@@ -16765,6 +16782,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.dropFill(requests, eventTimeMs, extra);
       this.keepPlacedChain(placeable.id);
     } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
+    this.releasedFillX = this.hitX;
+    this.releasedFillZ = this.hitZ;
     this.update({ fillDraft: null, lastFill: result });
   }
 
@@ -16784,7 +16803,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private dismissFillSupport(): void {
+    const fill = this.state.lastFill;
+    if (fill === null || fill.supportRefusal === undefined) return;
+    const { supportRefusal: _dismissed, ...remaining } = fill;
+    this.update({ lastFill: remaining });
+  }
+
   private cancelFill(): void {
+    this.dismissFillSupport();
     if (!this.fillTool?.drafting || this.fillTool.cancelled) return;
     this.fillTool.cancel();
     const active = this.active;
