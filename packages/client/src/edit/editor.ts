@@ -6703,6 +6703,7 @@ export class Editor implements IEditor, IEditedWorld {
         return touching;
       },
       isLocked: this.layerLocks.isLocked,
+      together: (count, each) => this.eachTogether(count, each),
     });
     this.facts = new PlanFacts(
       this.placed,
