@@ -4,6 +4,8 @@ import {
   loadSession,
   type LoadedSession,
   type SimCommand,
+  type SimRegroupCommand,
+  type SimRegrouped,
   type SimFrameLayout,
   type SimFrameMessage,
   type SimLoad,
@@ -34,6 +36,18 @@ export class InThreadSim implements ISimClient {
     const accepted = this.session().apply(command);
     this.publish();
     return accepted;
+  }
+
+  async regroup(command: SimRegroupCommand): Promise<SimRegrouped | null> {
+    const session = this.session();
+    const accepted = session.apply(command);
+    this.publish();
+    if (!accepted) return null;
+    return {
+      layout: session.layout,
+      vehicleOrder: session.simulation.vehicleOrder(),
+      routes: session.simulation.routes?.offered ?? [],
+    };
   }
 
   latestFrame(): SimFrameMessage | null {

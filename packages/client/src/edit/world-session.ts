@@ -58,6 +58,7 @@ import {
   type UnderlayRecordV2,
   type LeftOutPieceV2,
   stationsFile,
+  type SignalRecordV1,
   type StationRecordV1,
   type StationRouteV1,
   isNewerStations,
@@ -435,6 +436,7 @@ export interface WorldContents {
   readonly stations: ReadonlyArray<StationRecordV1>;
   readonly stationRoutes: ReadonlyArray<StationRouteV1>;
   readonly stationNextId: number;
+  readonly signals?: ReadonlyArray<SignalRecordV1>;
 }
 
 export interface StoredContents {
@@ -446,6 +448,7 @@ export interface StoredContents {
   readonly stations: ReadonlyArray<StationRecordV1>;
   readonly stationRoutes: ReadonlyArray<StationRouteV1>;
   readonly stationNextId: number;
+  readonly signals?: ReadonlyArray<SignalRecordV1>;
   readonly newerStations: NewerStationsFile | null;
   readonly document: WorldDocument;
   readonly plans: PlanState;
@@ -1022,6 +1025,7 @@ function storedContents(
       notes: worldNotes(notes),
       stations: kept?.stations ?? [],
       stationRoutes: kept?.routes ?? [],
+      signals: kept?.signals ?? [],
       stationNextId: kept === null ? 0 : (kept.nextId ?? nextStationIdOf(kept.stations)),
       newerStations: newer,
       document: worldDocument(manifest),
@@ -3409,7 +3413,12 @@ export class WorldSession implements IWorldSession {
   private keptStations(contents: WorldContents): StoredStations | null {
     return (
       this.current?.newerStations ??
-      stationsFile(contents.stations, contents.stationRoutes, contents.stationNextId)
+      stationsFile(
+        contents.stations,
+        contents.stationRoutes,
+        contents.stationNextId,
+        contents.signals,
+      )
     );
   }
 
@@ -4571,7 +4580,10 @@ export class WorldSession implements IWorldSession {
       throw new Error("the file holds no parts or track");
     }
     const stations = archive.value.stations ?? null;
-    const holdsStations = isNewerStations(stations) || (stations?.stations.length ?? 0) > 0;
+    const holdsStations =
+      isNewerStations(stations) ||
+      (stations?.stations.length ?? 0) > 0 ||
+      (stations?.signals?.length ?? 0) > 0;
     if (consists.length > 0 || notes.length > 0 || holdsStations) {
       const trains = this.editedWorld().trainLabels(consists, imports);
       throw new Error(
