@@ -14,6 +14,24 @@ describe("zip", () => {
     expect(crc32(utf8.encode("123456789"))).toBe(0xcbf43926);
   });
 
+  it("computes CRC-32 for aligned and unaligned views of every length", () => {
+    const backing = new Uint8Array(48);
+    for (let i = 0; i < backing.length; i++) backing[i] = (i * 37 + 11) & 0xff;
+    for (let offset = 0; offset < 4; offset++) {
+      for (let length = 0; length <= 40; length++) {
+        const view = backing.subarray(offset, offset + length);
+        let expected = 0xffffffff;
+        for (const byte of view) {
+          expected ^= byte;
+          for (let bit = 0; bit < 8; bit++) {
+            expected = expected & 1 ? 0xedb88320 ^ (expected >>> 1) : expected >>> 1;
+          }
+        }
+        expect(crc32(view)).toBe((expected ^ 0xffffffff) >>> 0);
+      }
+    }
+  });
+
   it("reads back what it writes, and writes the same bytes for the same entries", async () => {
     const entries = [
       { name: "manifest.json", bytes: utf8.encode('{"name":"Ville ®"}\n') },

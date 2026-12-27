@@ -168,6 +168,7 @@ function search(
     recent,
     remote,
     library,
+    otherWordSources: [],
     ...sets,
     enabled: (id: CommandId) => id !== "delete",
     placed: (items, named) =>
@@ -303,13 +304,21 @@ describe("palette search", () => {
   });
 
   it("ranks a command whose title has the word with the parts named by it, not below them", () => {
-    const kinds = search("road").map((result) => result.kind);
+    const kinds = search("straight").map((result) => result.kind);
+    expect(kinds).toContain("item");
     expect(kinds.lastIndexOf("command")).toBeLessThan(kinds.indexOf("item"));
     expect(
-      search("road")
+      search("straight")
         .filter((result) => result.kind === "command")
         .map(name),
-    ).toEqual(expect.arrayContaining(["toggle-joins"]));
+    ).toEqual(expect.arrayContaining(["extend-straight"]));
+    for (const query of ["road", "Show road joins", "Show edges on the table"]) {
+      expect(
+        search(query)
+          .filter((result) => result.kind === "command")
+          .map(name),
+      ).toContain("toggle-joins");
+    }
   });
 
   it("lists the server's hits on parts the catalog has after every local result, in the server's order, each part once", () => {
@@ -409,6 +418,7 @@ describe("palette search", () => {
     const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
     const sources = {
       ...NO_SETS,
+      otherWordSources: [],
       catalog: withTree,
       index: new PaletteIndex([...catalog, tree]),
       recent: [],

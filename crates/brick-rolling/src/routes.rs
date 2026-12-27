@@ -19,6 +19,15 @@ pub struct TrainRoute {
     pub length: f64,
 }
 
+impl TrainRoute {
+    fn under(&self, front: u32) -> Option<usize> {
+        self.edges
+            .iter()
+            .position(|&e| e == front)
+            .or_else(|| self.edges.iter().position(|&e| e == reverse(front)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Follow {
     Next(u32),
@@ -238,12 +247,21 @@ pub fn routes_for(graph: &TrackGraph, start: u32) -> Vec<TrainRoute> {
     routes
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Leaving {
+    #[default]
+    No,
+    Turned,
+    Moving,
+}
+
 #[derive(Clone, Debug, Default)]
 struct Runner {
     routes: Vec<TrainRoute>,
     chosen: Option<usize>,
     cursor: usize,
     turning: bool,
+    leaving: Leaving,
 }
 
 struct Marks {
@@ -303,15 +321,11 @@ impl Router {
                 let Some(chosen) = runner.routes.get(index) else {
                     return false;
                 };
-                let Some(cursor) = chosen
-                    .edges
-                    .iter()
-                    .position(|&e| e == front)
-                    .or_else(|| chosen.edges.iter().position(|&e| e == reverse(front)))
-                else {
+                let Some(cursor) = chosen.under(front) else {
                     return false;
                 };
                 runner.turning = chosen.edges[cursor] != front;
+                runner.leaving = Leaving::No;
                 runner.cursor = cursor;
                 runner.chosen = Some(index);
                 true
@@ -368,6 +382,9 @@ impl Router {
             }
             let mut best: Option<(usize, (usize, usize, bool, bool))> = None;
             for (index, route) in self.runners[train].routes.iter().enumerate() {
+                if route.under(front).is_none() {
+                    continue;
+                }
                 let (shared, opposed) = self.overlap(route, &marks);
                 let key = (
                     opposed,
@@ -435,19 +452,20 @@ impl Router {
         if self.runners[train].turning {
             return if stopped { Motion::Turn } else { Motion::Hold };
         }
-        match self.follow(train, front) {
-            Follow::Turn => {
-                let left = self.graph.length[front as usize] - offset;
-                if left > TURN_REACH_LDU {
-                    Motion::Run
-                } else if stopped {
-                    Motion::Turn
-                } else {
-                    Motion::Hold
-                }
-            }
-            Follow::Next(_) => Motion::Run,
+        let follow = self.follow(train, front);
+        let runner = &mut self.runners[train];
+        let at_turn =
+            follow == Follow::Turn && self.graph.length[front as usize] - offset <= TURN_REACH_LDU;
+        runner.leaving = match runner.leaving {
+            Leaving::Turned if at_turn && stopped => Leaving::Turned,
+            Leaving::Turned | Leaving::Moving if at_turn && !stopped => Leaving::Moving,
+            _ => Leaving::No,
+        };
+        match follow {
             Follow::Off => Motion::Lost,
+            _ if !at_turn || runner.leaving != Leaving::No => Motion::Run,
+            _ if stopped => Motion::Turn,
+            _ => Motion::Hold,
         }
     }
 
@@ -456,6 +474,7 @@ impl Router {
             return;
         }
         self.runners[train].turning = false;
+        self.runners[train].leaving = Leaving::Turned;
         if self.locate(train, front).is_none() {
             self.runners[train].chosen = None;
         }

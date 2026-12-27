@@ -63,6 +63,7 @@ export {
   type PlacementRef,
   type PlacementRequest,
   type PoseChange,
+  type StationsChange,
   type TaggedPose,
   type TrackChange,
   type TrackPieceAt,

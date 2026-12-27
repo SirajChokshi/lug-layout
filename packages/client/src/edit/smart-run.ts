@@ -150,6 +150,7 @@ export interface SmartRoute {
   readonly noFit: NoFit | null;
   readonly fitMiss: ReadonlyArray<Reason>;
   readonly fitGhost?: SmartFit | null;
+  readonly reachable?: ReadonlyArray<TrackMove>;
   readonly goal: Pose16 | null;
   readonly fitted: boolean;
   readonly frame?: TrackFrame;
@@ -406,6 +407,7 @@ function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
   return (
     pose16Equals(a.start, b.start) &&
     sameMoves(a.moves, b.moves) &&
+    sameMoves(a.reachable ?? NO_MOVES, b.reachable ?? NO_MOVES) &&
     a.blockedMove === b.blockedMove &&
     a.blocker === b.blocker &&
     a.closure === b.closure &&
@@ -795,6 +797,10 @@ export class SmartRun {
         }
         return route(NO_MOVES, null, join.blocker, "blocked", null);
       case "impossible":
+        return {
+          ...route(NO_MOVES, null, NO_OBSTACLE, join.kind, null),
+          reachable: [...moves, ...segment.moves],
+        };
       case "limit":
         return route(NO_MOVES, null, NO_OBSTACLE, join.kind, null);
       default: {

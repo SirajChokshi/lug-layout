@@ -7,6 +7,10 @@
     {
       "world": "train-loop",
       "summary": "A 9V oval with a freight train, trees and an ice cream cart"
+    },
+    {
+      "world": "switch-lesson",
+      "summary": "A station, an empty passing siding and instructions for switching your train"
     }
   ]
 }

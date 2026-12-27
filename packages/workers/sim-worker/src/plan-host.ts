@@ -18,10 +18,18 @@ export function servePlan(port: RpcPort): void {
         );
         return;
       case "judge":
+      case "fitSurfaces":
         (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
           .then((loaded) => {
-            const output = loaded.runFrame(message.input);
-            endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
+            const output =
+              message.kind === "fitSurfaces"
+                ? loaded.fitSurfaces(message.input)
+                : loaded.runFrame(message.input);
+            endpoint.reply(
+              id,
+              { kind: message.kind === "fitSurfaces" ? "fitted" : "judged", output },
+              [output.buffer],
+            );
           })
           .catch((error: unknown) =>
             endpoint.reply(id, {
