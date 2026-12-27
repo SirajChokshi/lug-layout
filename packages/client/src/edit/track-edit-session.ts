@@ -407,7 +407,8 @@ export interface ITrackEditSession {
   selectDescent(): boolean;
   dropExtension(): boolean;
   armNear(xLdu: number, zLdu: number): boolean;
-  scanLoops(deadlineMs: number, publishProgress?: boolean): TrackEditView | null;
+  scanLoops(deadlineMs: number): TrackEditView | null;
+  advanceLoops(deadlineMs: number): void;
   previewLoop(key: string | null): TrackEditView | null;
   closeLoop(key: string | null): TrackLayRequest | null;
   placeHeld(latticeX: number, latticeZ: number): HeldPlacement;
@@ -1845,14 +1846,24 @@ export class TrackEditSession implements ITrackEditSession {
 
   private loopScanUnpublished = false;
 
-  scanLoops(deadlineMs: number, publishProgress = true): TrackEditView | null {
+  advanceLoops(deadlineMs: number): void {
     const track = this.trackWorld.drawing();
-    if (!track) return null;
-    if (track.closer.scanning && !track.isDragging() && !worldReadOnly(this.worldSession.view())) {
+    if (
+      track?.closer.scanning &&
+      !track.graphSettling &&
+      !track.isDragging() &&
+      !worldReadOnly(this.worldSession.view())
+    ) {
       this.trackWorld.ensureObstacles();
       if (track.closer.advance(deadlineMs)) this.loopScanUnpublished = true;
     }
-    if (!this.loopScanUnpublished || (!publishProgress && track.closer.scanning)) return null;
+  }
+
+  scanLoops(deadlineMs: number): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track) return null;
+    this.advanceLoops(deadlineMs);
+    if (!this.loopScanUnpublished) return null;
     const view = this.paint(track) ?? this.view();
     this.loopScanUnpublished = false;
     return view;

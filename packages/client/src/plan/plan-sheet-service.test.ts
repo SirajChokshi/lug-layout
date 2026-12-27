@@ -126,6 +126,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     worldName: () => "Show",
     exportName: () => "Show",
     planSheetNotes: () => notes,
+    settlePlanChecks: () => undefined,
     planSheetShapes: () => ({
       partsOf: () => 1,
       roadwayOf: () => [],

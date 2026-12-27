@@ -687,6 +687,7 @@ export type EnvelopeCall =
       readonly job: number;
       readonly boxes: Float64Array;
       readonly count: number;
+      readonly counts?: Int32Array;
       readonly budget: number;
       readonly units: number;
     }
@@ -713,7 +714,14 @@ export type EnvelopeReply =
       readonly made: boolean;
       readonly failed: string | null;
     }
-  | { readonly kind: "clearance"; readonly job: number; readonly verdict: KernelClearance }
+  | {
+      readonly kind: "clearance";
+      readonly job: number;
+      readonly verdict: KernelClearance;
+      readonly verdicts?: ReadonlyArray<KernelClearance>;
+      readonly from?: number;
+      readonly more?: boolean;
+    }
   | {
       readonly kind: "outline";
       readonly job: number;

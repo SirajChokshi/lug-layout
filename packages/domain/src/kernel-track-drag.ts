@@ -75,6 +75,10 @@ export class TrackDrag {
     this.kernel.clearanceTruncate(handle, count);
   }
 
+  clearanceFill(handle: number, outlines: ReadonlyArray<Float64Array>): void {
+    this.kernel.clearanceAdd(handle, outlines);
+  }
+
   clearanceAdd(handle: number, outline: Float64Array): void {
     const kernel = this.kernel;
     if ("trackClearanceAppend" in kernel) kernel.trackClearanceAppend(handle, outline);
@@ -399,9 +403,9 @@ export class ClearanceMirror {
   handle(limit = this.outlines.length): number {
     const engine = this.current();
     const end = Math.min(limit, this.outlines.length);
-    for (; this.mirrored < end; this.mirrored++) {
-      const outline = this.outlines[this.mirrored];
-      if (outline) engine.clearanceAdd(this.bound, outline);
+    if (this.mirrored < end) {
+      engine.clearanceFill(this.bound, this.outlines.slice(this.mirrored, end));
+      this.mirrored = end;
     }
     return this.bound;
   }

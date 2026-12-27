@@ -33,6 +33,14 @@ export interface EnvelopeKernel {
     units: number,
   ): KernelClearance | null;
   envelopeCheckResume(handle: number, units: number): KernelClearance | null;
+  envelopeChecksStart(
+    handle: number,
+    boxes: Float64Array,
+    counts: Int32Array,
+    budget: number,
+    units: number,
+  ): ReadonlyArray<KernelClearance> | null;
+  envelopeChecksResume(handle: number): ReadonlyArray<KernelClearance> | null;
   envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null;
   envelopeOutlineRoutes(count: number): Uint32Array;
 }
@@ -46,6 +54,8 @@ interface Job<T> {
   readonly job: number;
   readonly stepLdu: number;
   answer: T | null;
+  verdicts?: KernelClearance[];
+  received?: number;
 }
 
 @injectable()
@@ -76,7 +86,14 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
       case "clearance":
         if (reply.verdict.kind === "cancelled") return;
         for (const job of this.checks.values()) {
-          if (job.job === reply.job) job.answer = reply.verdict;
+          if (job.job !== reply.job) continue;
+          if (!reply.more) job.answer = reply.verdict;
+          if (reply.verdicts === undefined) continue;
+          const received = job.received ?? 0;
+          const from = reply.from ?? 0;
+          const fresh = reply.verdicts.slice(Math.max(0, received - from));
+          (job.verdicts ??= []).push(...fresh);
+          job.received = received + fresh.length;
         }
         return;
       case "outline":
@@ -144,6 +161,32 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
     if (!check || check.answer === null) return null;
     this.checks.delete(handle);
     return check.answer;
+  }
+
+  envelopeChecksStart(
+    handle: number,
+    boxes: Float64Array,
+    counts: Int32Array,
+    budget: number,
+    units: number,
+  ): ReadonlyArray<KernelClearance> | null {
+    const job = this.nextHandle++;
+    this.checks.set(handle, { job, stepLdu: 0, answer: null });
+    this.link.envelopes({ op: "check", handle, job, boxes, count: 0, counts, budget, units });
+    return this.envelopeChecksResume(handle);
+  }
+
+  envelopeChecksResume(handle: number): ReadonlyArray<KernelClearance> | null {
+    const check = this.checks.get(handle);
+    if (check === undefined) return null;
+    const verdicts = check.verdicts ?? [];
+    if (check.answer === null) {
+      if (verdicts.length === 0) return null;
+      check.verdicts = [];
+      return verdicts;
+    }
+    this.checks.delete(handle);
+    return verdicts;
   }
 
   envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null {
