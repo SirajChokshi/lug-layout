@@ -521,9 +521,6 @@ impl EditChecks {
             self.nodes.clear();
             if !rooted {
                 for &holder in &holders {
-                    if holder == owner as u32 {
-                        continue;
-                    }
                     if !worlds.bodies.holds(holder as i32) {
                         rooted = true;
                     }
