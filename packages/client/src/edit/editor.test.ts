@@ -13876,6 +13876,7 @@ const BRICK_EAST = "1 4 80 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 function membersModule(name: string, author: string | null, parts: ReadonlyArray<string>) {
   return new TextEncoder().encode(
     [
+      ...(parts.some((line) => line.startsWith("0 FILE ")) ? [`0 FILE ${name}`] : []),
       `0 ${name}, a club member's own module`,
       `0 Name: ${name}`,
       ...(author === null ? [] : [`0 Author: ${author}`]),
@@ -14538,6 +14539,73 @@ describe("a member's own module in the library", () => {
     expect(removed).toEqual({ ...newEverywhere, library: [`new: ${plain}`] });
     expect(restored).toEqual({ ...oldEverywhere, library: [`new: ${second}`, `old: ${plain}`] });
     expect(shown()).toEqual({ ...newEverywhere, library: [`new: ${plain}`, `old: ${second}`] });
+  }, 240_000);
+
+  it("renames a copy with a piece taken out, and that piece, along with their module when its update takes the plain name, in the selection and the plan's warnings, keeps those names when the world is opened again, and gives the old ones back on undo", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const plans = container.get(PLAN_SERVICE);
+    const inPieces = (...added: ReadonlyArray<string>) =>
+      membersModule(MODULE_FILE, "Alice Example", [
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 south-shed.ldr",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 north-shed.ldr",
+        ...added,
+        "0 FILE south-shed.ldr",
+        BRICK_SOUTH,
+        "0 FILE north-shed.ldr",
+        BRICK_NORTH,
+      ]);
+    const old = await importUserFile(editor, MODULE_FILE, inPieces());
+    const place = placer(editor, backend);
+    await place(old, 0, 0);
+    await place(old, 400, 0);
+    editor.chooseItem(null);
+    backend.aim(400, 0);
+    editor.click(0, 0, 0);
+    const primary = editor.snapshot().selection?.primary;
+    const [piece] = primary?.kind === "model" ? (primary.assembly?.children ?? []) : [];
+    editor.selectInAssembly(piece?.node ?? -1);
+    expect(await editor.takeOutSelected(0)).toBe(true);
+    const { planId } = plans.drawTable({ minX: -320, minZ: -640, maxX: 960, maxZ: 20 });
+    const shown = () => {
+      editor.selectAll();
+      const labels = editor.snapshot().selection?.members.map(({ label }) => label) ?? [];
+      return {
+        labels: labels.toSorted(),
+        warned: plans
+          .issues(planId)
+          .flatMap(({ rule, message }) => (rule === "fit" ? [message.split(" at stud ")[0]] : []))
+          .toSorted(),
+      };
+    };
+    const before = shown();
+    editor.selectPlacements([]);
+    const updated = await importUserFile(editor, MODULE_FILE, inPieces(BRICK_ON_SOUTH));
+    editor.replacePlacedCopies(updated, 0);
+    const after = shown();
+    const world = editor.snapshot().world?.id ?? "";
+    expect(await editor.saveWorld()).toBe(true);
+    expect(await editor.newWorld("Second")).toBe(true);
+    expect(await editor.openWorld(world)).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
+    const reopened = shown();
+    editor.undo(0);
+    const undone = shown();
+
+    const second = `${MODULE_FILE} (2) · Alice Example`;
+    const plain = {
+      labels: [`South-shed (${MODULE_FILE})`, MODULE_FILE, MODULE_FILE],
+      warned: [`South-shed (${MODULE_FILE})`, MODULE_FILE],
+    };
+    const renamed = {
+      labels: [`South-shed (${second})`, MODULE_FILE, second],
+      warned: [`South-shed (${second})`, MODULE_FILE],
+    };
+    expect({ before, after, reopened, undone }).toEqual({
+      before: plain,
+      after: renamed,
+      reopened: renamed,
+      undone: plain,
+    });
   }, 240_000);
 
   it("keeps a model removed from one world in the other worlds that keep it, on this device and in the open session", async () => {
