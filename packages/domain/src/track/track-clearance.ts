@@ -462,10 +462,6 @@ export class TrackClearance {
     );
   }
 
-  covers(x: number, z: number): boolean {
-    return this.mirror.covers(x, z);
-  }
-
   coversEach(points: Float64Array, count: number, out: Uint8Array): void {
     this.mirror.coversEach(points, count, out);
   }

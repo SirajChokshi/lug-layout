@@ -306,6 +306,9 @@ function worldSeats(seats: ConnectorTable, part: PartPose, y16: number): Connect
 }
 
 export class TrackSupport {
+  private asked = new Float64Array(0);
+  private covered = new Uint8Array(0);
+
   constructor(
     private readonly undersides: ReadonlyMap<number, TrackUnderside>,
     private readonly studs: ReadonlyMap<number, TrackStuds> = new Map(),
@@ -429,54 +432,50 @@ export class TrackSupport {
     return Float64Array.from(points);
   }
 
-  endRests(
+  rests(
     catalogIndex: number,
     frame: TrackPartFrame,
     placement: Pose16,
     runFrame: PlacementFrame,
-    end: TrackEndAt,
+    end: TrackEndAt | null,
     seats: StudSeats,
     studlessTops: TrackClearance,
-    onTable: boolean,
-    flatTops: TrackClearance = NO_FLAT_TOPS,
-  ): boolean {
-    const origins = this.undersides.get(catalogIndex)?.origins;
-    if (!origins) return false;
-    const part = framedPartPose(frame, placement, runFrame);
-    const nearest = nearestAlong(origins, part, end);
-    for (let i = 0; i < origins.length; i += 2) {
-      const ox = origins[i] ?? 0;
-      const oz = origins[i + 1] ?? 0;
-      if (part.exact && !onLattice(part, ox, oz)) continue;
-      if (alongEnd(part, ox, oz, end) >= nearest + ROW_SIXTEENTHS) continue;
-      const x = part.x + part.cos * ox - part.sin * oz;
-      const z = part.z + part.sin * ox + part.cos * oz;
-      if (part.exact && onStud(x, z, seats)) return true;
-      if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
-    }
-    return false;
-  }
-
-  supported(
-    catalogIndex: number,
-    frame: TrackPartFrame,
-    placement: Pose16,
-    seats: StudSeats,
-    studlessTops: TrackClearance,
-    runFrame: PlacementFrame = WORLD_TRACK_FRAME,
     onTable = true,
     flatTops: TrackClearance = NO_FLAT_TOPS,
   ): boolean {
-    const origins = this.undersides.get(catalogIndex)?.origins;
-    if (!origins) return false;
+    const origins = this.undersideOrigins(catalogIndex);
     const part = framedPartPose(frame, placement, runFrame);
+    const beyond = end === null ? 0 : nearestAlong(origins, part, end) + ROW_SIXTEENTHS;
+    if (this.asked.length < origins.length) {
+      this.asked = new Float64Array(origins.length);
+      this.covered = new Uint8Array(origins.length / 2);
+    }
+    const { asked, covered } = this;
+    let count = 0;
     for (let i = 0; i < origins.length; i += 2) {
       const ox = origins[i] ?? 0;
       const oz = origins[i + 1] ?? 0;
+      if (end !== null) {
+        if (part.exact && !onLattice(part, ox, oz)) continue;
+        if (alongEnd(part, ox, oz, end) >= beyond) continue;
+      }
       const x = part.x + part.cos * ox - part.sin * oz;
       const z = part.z + part.sin * ox + part.cos * oz;
       if (part.exact && onStud(x, z, seats)) return true;
-      if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
+      asked[2 * count] = x / SIXTEENTHS_PER_LDU;
+      asked[2 * count + 1] = z / SIXTEENTHS_PER_LDU;
+      count++;
+    }
+    if (!onTable && part.exact) return false;
+    (onTable ? studlessTops : flatTops).coversEach(asked, count, covered);
+    for (let k = 0; k < count; k++) {
+      if (!onTable) {
+        if (covered[k] === 1) return true;
+      } else if (covered[k] === 0) {
+        const cellX = Math.floor((asked[2 * k] ?? 0) / STUD_LDU);
+        const cellZ = Math.floor((asked[2 * k + 1] ?? 0) / STUD_LDU);
+        if (!seats.has(cellKey(cellX, cellZ))) return true;
+      }
     }
     return false;
   }
@@ -501,21 +500,6 @@ export class TrackSupport {
   }
 }
 
-function restsAt(
-  x: number,
-  z: number,
-  onLatticePose: boolean,
-  seats: StudSeats,
-  studlessTops: TrackClearance,
-  flatTops: TrackClearance,
-  onTable: boolean,
-): boolean {
-  const xLdu = x / SIXTEENTHS_PER_LDU;
-  const zLdu = z / SIXTEENTHS_PER_LDU;
-  if (onTable) return overBareGround(xLdu, zLdu, seats, studlessTops);
-  return !onLatticePose && flatTops.covers(xLdu, zLdu);
-}
-
 function studCell(sixteenths: number): number {
   return (sixteenths - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
 }
@@ -524,14 +508,4 @@ function onStud(x: number, z: number, seats: StudSeats): boolean {
   const cellX = studCell(x);
   const cellZ = studCell(z);
   return Number.isInteger(cellX) && Number.isInteger(cellZ) && seats.has(cellKey(cellX, cellZ));
-}
-
-function overBareGround(
-  xLdu: number,
-  zLdu: number,
-  seats: StudSeats,
-  studlessTops: TrackClearance,
-): boolean {
-  if (studlessTops.covers(xLdu, zLdu)) return false;
-  return !seats.has(cellKey(Math.floor(xLdu / STUD_LDU), Math.floor(zLdu / STUD_LDU)));
 }
