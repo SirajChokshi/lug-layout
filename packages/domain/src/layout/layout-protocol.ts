@@ -877,6 +877,7 @@ export type EngineCall =
       readonly offset: number;
     }
   | { readonly op: "boundsGrow"; readonly ticket: number; readonly bounds: Float64Array }
+  | { readonly op: "verticalGaps"; readonly ticket: number; readonly input: Float64Array }
   | {
       readonly op: "guidewayRiding";
       readonly ticket: number;
@@ -958,4 +959,5 @@ export type EditorAnswer =
       readonly boxes: number;
     }
   | { readonly op: "boundsGrow"; readonly growth: BoundsGrowth }
+  | { readonly op: "verticalGaps"; readonly gaps: Float64Array }
   | { readonly op: "guidewayRiding"; readonly riding: KernelRiding };

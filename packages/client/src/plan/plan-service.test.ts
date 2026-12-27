@@ -308,7 +308,7 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
     viaductReported: {
       kind: "notChecked",
       notChecked: { count: 3, text: "3 raised track pieces" },
-      why: "until a train is measured",
+      why: "until the catalog's trains and the space under raised track are measured",
     },
     measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
   });

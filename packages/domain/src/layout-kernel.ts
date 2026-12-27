@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 87;
+export const LAYOUT_PROTOCOL = 94;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -6597,6 +6597,15 @@ export class LayoutKernel {
       lowStepsZ: out[at + 2] ?? 0,
       farPastZ: out[at + 3] === 1,
     };
+  }
+
+  verticalGaps(input: Float64Array): Float64Array {
+    const at = this.stageFloats(input.length);
+    this.floatView.set(input, at);
+    const status = this.exports.brr_layout_vertical_gaps(input.length);
+    if (status < 0) throw this.failure(status);
+    const start = this.stageFloats(status);
+    return this.floatView.slice(start, start + status);
   }
 
   private stageFloats(length: number): number {

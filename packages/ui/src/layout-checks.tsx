@@ -1,3 +1,4 @@
+import { BridgeHeadroom } from "./bridge-headroom.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import {
   checksHeldWarning,
@@ -214,6 +215,12 @@ export function LayoutChecks({
             );
           })}
         </ul>
+      )}
+      {plans.headroom(null) !== null && (
+        <section className="plan-section" aria-label="Headroom under raised track">
+          <p>Headroom under raised track{regions.length > 0 ? " outside any plan" : ""}</p>
+          <BridgeHeadroom view={plans.headroom(null)} onShow={show} />
+        </section>
       )}
       <OutsideChecks
         issues={outside}

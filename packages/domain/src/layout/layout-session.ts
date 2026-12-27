@@ -168,6 +168,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "runFrameJudge",
   "modelBuild",
   "boundsGrow",
+  "verticalGaps",
 ]);
 
 function hoverCacheKey(op: number, args: Float64Array, count: number): string {
@@ -3407,6 +3408,13 @@ export class LayoutSession {
         kernel.mirror(this.search.shapes);
         this.editorReply(call.ticket, { op: "modelBuild", out: kernel.modelTable(call.staged) });
         return;
+      case "verticalGaps": {
+        this.editorReply(call.ticket, {
+          op: "verticalGaps",
+          gaps: kernel.verticalGaps(call.input),
+        });
+        return;
+      }
       case "boundsGrow": {
         const b = call.bounds;
         const growth: BoundsGrowth = kernel.boundsGrow(

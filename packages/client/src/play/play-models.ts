@@ -14,12 +14,14 @@ export interface PlayModel {
   readonly colorIndex: Uint16Array;
   readonly gear: GearModelSource;
   readonly vehicleTops: Float64Array;
+  readonly catalog?: boolean;
 }
 
 export interface RollingStockIdentity {
   readonly name: string;
   readonly label: string;
   readonly sha256: string;
+  readonly catalog?: boolean;
 }
 
 export function playModel(
@@ -39,6 +41,7 @@ export function playModel(
   return {
     name: identity.name,
     label: identity.label,
+    catalog: identity.catalog === true,
     model: remapped,
     colorIndex,
     vehicleTops: Float64Array.from(model.vehicles, (vehicle) => vehicleTop(studded, vehicle)),

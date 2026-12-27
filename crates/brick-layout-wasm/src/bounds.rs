@@ -35,3 +35,35 @@ impl State {
 pub extern "C" fn brr_layout_bounds_grow(step: f64) -> i32 {
     STATE.with_borrow_mut(|state| state.bounds_grow(step))
 }
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_vertical_gaps(length: usize) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        let Some(input) = state.floats.get(..length) else {
+            return BAD_STAGING;
+        };
+        let Some(out) = brick_layout::vertical_gaps::vertical_gaps(input, missing_surface()) else {
+            return BAD_STAGING;
+        };
+        let Ok(size) = i32::try_from(out.len()) else {
+            return BAD_STAGING;
+        };
+        if state.floats.len() < out.len() {
+            state.floats.resize(out.len(), 0.0);
+        }
+        state.floats[..out.len()].copy_from_slice(&out);
+        size
+    })
+}
+
+fn missing_surface() -> f64 {
+    #[cfg(feature = "roads")]
+    {
+        f64::from(lug_engine::roads::NO_TOP)
+    }
+    #[cfg(not(feature = "roads"))]
+    {
+        f64::NAN
+    }
+}

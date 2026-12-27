@@ -6,20 +6,39 @@ import { PLACEABLE_CATALOG } from "../tokens.ts";
 export interface TallestTrain {
   readonly heightLdu: number;
   readonly model: string;
+  readonly label?: string;
+  readonly unverified?: ReadonlyArray<string>;
 }
 
 function tallestTrain(models: ReadonlyArray<PlayModel>, railPart: string): TallestTrain | null {
-  let tallest: TallestTrain | null = null;
-  for (const { name, model, vehicleTops } of models) {
+  const measured: { tallest: TallestTrain | null } = { tallest: null };
+  const unverified = new Set<string>();
+  for (const { name, label, model, vehicleTops, catalog } of models) {
+    const shown = label || name;
     model.vehicles.forEach((vehicle, v) => {
       const contact = vehicle.railContacts.find((c) => c.railPart === railPart);
+      const contacts = contact ? [contact] : vehicle.railContacts;
       const top = vehicleTops[v] ?? Number.NEGATIVE_INFINITY;
-      if (!contact || !Number.isFinite(top)) return;
-      const heightLdu = top - contact.railTopY;
-      if (!tallest || heightLdu > tallest.heightLdu) tallest = { heightLdu, model: name };
+      if (contacts.length === 0 || !Number.isFinite(top)) {
+        unverified.add(`${shown} (height unavailable)`);
+        return;
+      }
+      for (const { railTopY } of contacts) {
+        const heightLdu = top - railTopY;
+        if (!Number.isFinite(heightLdu)) {
+          unverified.add(`${shown} (height unavailable)`);
+          continue;
+        }
+        if (catalog !== true) unverified.add(`${shown} (imported model)`);
+        else if (!contact) unverified.add(`${shown} (not measured on this track)`);
+        if (!measured.tallest || heightLdu > measured.tallest.heightLdu) {
+          measured.tallest = { heightLdu, model: name, label: shown };
+        }
+      }
     });
   }
-  return tallest;
+  const { tallest } = measured;
+  return tallest && unverified.size > 0 ? { ...tallest, unverified: [...unverified] } : tallest;
 }
 
 export interface ITallestTrain {

@@ -17,6 +17,7 @@ import {
 } from "../layout/layout-module-installer.ts";
 import type { EnvelopeKernel } from "../layout/layout-envelope-kernel.ts";
 import { LAYOUT_PENDING, isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
+import { NO_HEADROOM, type HeadroomReport } from "../plan/bridge-headroom.ts";
 import {
   INHERIT_COLOR,
   LINK_PROGRESS,
@@ -4774,6 +4775,7 @@ function sameHover(a: HoverView | null, b: HoverView | null): boolean {
 }
 
 const NO_LOW_CLEARANCE: ReadonlyMap<number, PlateHeights> = new Map();
+const PENDING_HEADROOM: HeadroomReport = { train: null, sections: [], pending: true };
 const NO_RAISED_TRACK: ReadonlyMap<number, number> = new Map();
 const NO_PLACEMENT_POSES: ReadonlyArray<PlacementPose> = [];
 const AT_ORIGIN: Pose16 = pose16(ZETA16_ZERO, 0);
@@ -8469,6 +8471,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
       this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
+      this.plans.setHeadroom(NO_HEADROOM);
     }
     this.settleOr("crossings", this.showCrossingsNow);
   }
@@ -8797,9 +8800,22 @@ export class Editor implements IEditor, IEditedWorld {
     const low = this.trackWorld.measureClearance();
     if (!low) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
+      this.reportHeadroom();
       return;
     }
     this.plans.setLowClearance(low.laid, low.carriers, track.tallestTrain?.model ?? "");
+    this.reportHeadroom();
+  }
+
+  private reportHeadroom(): void {
+    try {
+      this.plans.setHeadroom(this.trackWorld.headroom());
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        this.plans.setHeadroom(PENDING_HEADROOM);
+      }
+      throw error;
+    }
   }
 
   private measureTallestTrain(): void {
@@ -18305,6 +18321,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.roadFollowUpsOwed) {
       this.trackWorld.setRoads(this.liveRoads.placements);
       this.placedRoads = this.liveRoads.placedRoads;
+      if ((this.trackWorld.drawing()?.raisedCount() ?? 0) > 0) {
+        this.settleOr("headroom", () => this.reportHeadroom());
+      }
       this.facts.noteRoads(this.liveRoads.report, roadModels);
       this.roadFollowUpsOwed = false;
     }

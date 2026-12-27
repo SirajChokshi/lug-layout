@@ -2041,6 +2041,16 @@ export class LayoutLink {
     return answer.riding;
   }
 
+  verticalGaps(input: Float64Array): Float64Array {
+    const answer = this.editorQuery(`verticalGaps:${input.join(",")}`, (ticket) => ({
+      op: "verticalGaps",
+      ticket,
+      input: input.slice(),
+    }));
+    if (answer.op !== "verticalGaps") throw LAYOUT_PENDING;
+    return answer.gaps;
+  }
+
   boundsGrow(bounds: Float64Array): BoundsGrowth {
     const answer = this.editorQuery(`boundsGrow:${bounds.join(",")}`, (ticket) => ({
       op: "boundsGrow",

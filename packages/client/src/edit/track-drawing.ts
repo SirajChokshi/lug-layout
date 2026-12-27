@@ -1197,6 +1197,15 @@ export interface LowClearance {
   readonly train: TallestTrain;
 }
 
+export interface HeadroomSpans {
+  readonly outlines: ReadonlyArray<Float64Array | null>;
+  readonly raised: Int32Array;
+  readonly bottom: Float64Array;
+  readonly top: Float64Array;
+  readonly railTop: Float64Array;
+  readonly unverified: ReadonlyArray<boolean>;
+}
+
 interface OverUnderCrossing {
   readonly upper: number;
   readonly lower: number;
@@ -2409,6 +2418,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private labelLayers: Pick<LayerTable, "isHidden"> | null = null;
   private hiddenHeld: Uint8Array = new Uint8Array(0);
   private crossingCache: ReadonlyArray<OverUnderCrossing> | null = null;
+  private headroomCache: HeadroomSpans | null = null;
   private spanBottom = new Float64Array(0);
   private spanTop = new Float64Array(0);
   private spanRailTop = new Float64Array(0);
@@ -9943,6 +9953,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (outlinesOverlap(outline, 0, 0, framed, 0, 0)) return true;
     }
     return false;
+  }
+
+  headroomSpans(): HeadroomSpans {
+    if (this.headroomCache?.outlines !== this.framed) {
+      const count = this.combined.count;
+      const unverified: boolean[] = [];
+      for (let p = 0; p < count; p++) {
+        const entry = this.placements.at(p);
+        const piece = this.pieces[this.combined.piece(p)];
+        unverified.push(
+          entry.rise !== 0 ||
+            piece?.status !== "certified" ||
+            piece.thirdParty !== undefined ||
+            (piece.railTopY === undefined && this.kitOfSystem(piece.system) === undefined),
+        );
+      }
+      this.headroomCache = {
+        outlines: this.framed,
+        raised: this.raisedAt,
+        bottom: this.spanBottom,
+        top: this.spanTop,
+        railTop: this.spanRailTop,
+        unverified,
+      };
+    }
+    return this.headroomCache;
   }
 
   lowClearances(): ReadonlyArray<LowClearance> | null {
