@@ -2215,6 +2215,19 @@ describe("the render origin", () => {
     });
   });
 
+  it("keeps the render origin at the point in view while switching between 3D and the 2D plan", () => {
+    const { backend, rebasedChunks } = settlingBackend();
+    const target = 20 * CHUNK_LDU + CHUNK_LDU / 2;
+    for (const plan of [PERSPECTIVE_VIEW, TABLE_PLAN_HALF_HEIGHT_LDU, PERSPECTIVE_VIEW]) {
+      const eyeZ = plan === PERSPECTIVE_VIEW ? target + 30 * CHUNK_LDU : target + 1;
+      showView(backend, target, VIEW_EYE_HEIGHT_LDU, eyeZ, target, 0, target, plan);
+      vi.advanceTimersByTime(WELL_PAST_SETTLE_MS);
+      backend["settleIfDue"]();
+    }
+
+    expect(rebasedChunks()).toEqual([[20, 20]]);
+  });
+
   it("asks for no frame when the eye is back in the origin's chunk by the settle time", () => {
     const { backend, viewFrom, rebasedChunks } = settlingBackend();
     viewFrom(CHUNK_LDU / 2);
@@ -2803,7 +2816,7 @@ it("redraws the shadow map only when what casts, a tier, the render origin or th
   const vehicle = shadowMapRedrawn(shadowed);
   backend.setVehiclePose(0, 640, 0, 320, 0);
   const vehicleStill = shadowMapRedrawn(shadowed);
-  showView(backend, 1_600, 60_000, 90_000, 1_600, 0, 640);
+  showView(backend, 1_600, 60_000, 90_000, 1_600 + 9 * CHUNK_LDU, 0, 640);
   const zoomedOut = shadowMapRedrawn(shadowed);
   const zoomedOutAtRest = shadowMapRedrawn(shadowed);
   backend.setShadows(false);
@@ -3072,6 +3085,7 @@ function shadowArea({ sun }: ShadowedBackend): ReadonlyArray<number> {
 }
 
 it("draws the shadow map once when shadows come back on after the view moved, over the same area as if they had stayed on", () => {
+  stopClock();
   const [keptOn, turnedBackOn] = [shadowedBackend(TOWN_CHUNKS), shadowedBackend(TOWN_CHUNKS)];
   for (const { backend } of [keptOn, turnedBackOn]) {
     showView(backend, ...TOWN_VIEW);
@@ -3081,6 +3095,8 @@ it("draws the shadow map once when shadows come back on after the view moved, ov
   turnedBackOn.backend.setShadows(false);
   for (const { backend } of [keptOn, turnedBackOn]) {
     showView(backend, ...STREET_VIEW);
+    drawUntilRest(backend);
+    vi.advanceTimersByTime(WELL_PAST_SETTLE_MS);
     drawUntilRest(backend);
   }
   turnedBackOn.sun.shadow.needsUpdate = false;
