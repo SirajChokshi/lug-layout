@@ -1,7 +1,6 @@
 import {
-  RAIL_SPOT_FLOATS,
+  RAIL_AIM_FLOATS,
   rigidLift,
-  SPOT_DISTANCE,
   SPOT_EDGE,
   SPOT_OFFSET,
   type ConsistHandle,
@@ -424,7 +423,7 @@ export class TrainPlay implements ITrainPlay {
   private readonly riding = new RidingCamera();
   private readonly framing = new TrainFraming();
   private readonly headPoint = new Float64Array(2);
-  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly spot = new Float64Array(RAIL_AIM_FLOATS);
   private followedStations: ReadonlyArray<StationRecordV1> | null = null;
   private startHeads: number[] = [];
   private readonly pieceRefs: PieceRefs = {
@@ -774,8 +773,9 @@ export class TrainPlay implements ITrainPlay {
       rails.pointAt(head.edge, head.offsetLdu, this.headPoint);
       const x = this.headPoint[0] ?? 0;
       const z = this.headPoint[1] ?? 0;
+      const y = rails.railHeight(head.edge, head.offsetLdu);
       const side = station.stopSide === "left" ? 1 : station.stopSide === "right" ? -1 : 0;
-      if (side === 0) return { index, id: station.id, gone: false, x, y: rails.railTopY, z };
+      if (side === 0) return { index, id: station.id, gone: false, x, y, z };
       const length = rails.network.edgeLength(head.edge);
       const ahead = Math.min(head.offsetLdu + 1, length);
       const behind = Math.max(head.offsetLdu - 1, 0);
@@ -793,7 +793,7 @@ export class TrainPlay implements ITrainPlay {
         id: station.id,
         gone: false,
         x: x + nx * side * STATION_SIDE_LDU,
-        y: rails.railTopY,
+        y,
         z: z + nz * side * STATION_SIDE_LDU,
       };
     });
@@ -858,10 +858,9 @@ export class TrainPlay implements ITrainPlay {
     return edge & ~1;
   }
 
-  private toggleStation(x: number, z: number): boolean {
-    const rails = this.rails;
-    if (!rails || !rails.network.nearest(x, z, this.spot)) return false;
-    if ((this.spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) > STATION_PICK_RADIUS_LDU) {
+  private toggleStation(rails: RailTrack): boolean {
+    const { network, railTopY } = rails;
+    if (!network.nearestUnderRay(this.ray, railTopY, STATION_PICK_RADIUS_LDU, this.spot)) {
       return false;
     }
     const picked = this.spot[SPOT_EDGE] ?? 0;
@@ -1251,12 +1250,7 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "running" || !rails) return false;
     this.backend.rayThrough(ndcX, ndcY, this.ray);
     if (this.state.markingStations) {
-      const directionY = this.ray[4] ?? 0;
-      if (directionY >= 0) return false;
-      const t = (rails.railTopY - (this.ray[1] ?? 0)) / directionY;
-      const x = (this.ray[0] ?? 0) + (this.ray[3] ?? 0) * t;
-      const z = (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t;
-      return this.toggleStation(x, z);
+      return this.toggleStation(rails);
     }
     const hit = this.trainUnderRay(rails.railTopY);
     const site = this.switchUnderRay(rails, hit.distance);
