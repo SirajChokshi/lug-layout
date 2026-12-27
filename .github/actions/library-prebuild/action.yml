@@ -1,5 +1,5 @@
 name: Library prebuild
-description: Builds the library connector records and the whole library bake once for this run's later jobs, each whenever its pin-keyed Actions cache entry is missing, whatever the run's scope, so a job that restores them never computes them and never finds neither the cache nor an artifact. The records are computed and checked against library-connectors.json alone, without the library-connectors job's end-face and moves surveys; the bake runs library-bake --check. Each goes up as one zstd tar in this run's artifact named by its cache key, which the library-connector-records and library-bake actions download and unpack, and runs on main also save it to the cache.
+description: Builds the library connector records and the whole library bake once for this run's later jobs, each whenever its pin-keyed Actions cache entry is missing, whatever the run's scope, so a job that restores them never computes them and never finds neither the cache nor an artifact. On a cache miss it reuses an earlier trusted run's artifact with the same key after verifying every file against the pin, and otherwise builds it. The records are computed and checked against library-connectors.json alone, without the library-connectors job's end-face and moves surveys; the bake runs library-bake --check. Each goes up as one zstd tar in this run's artifact named by its cache key, which the library-connector-records and library-bake actions download and unpack, and runs on main also save it to the cache.
 runs:
   using: composite
   steps:
@@ -15,14 +15,48 @@ runs:
         path: .cache/library-bake
         key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
         lookup-only: true
-    - if: ${{ steps.records.outputs.cache-hit != 'true' || steps.bake.outputs.cache-hit != 'true' }}
-      uses: ./.github/actions/asset-pipeline-tools
-    - if: ${{ steps.records.outputs.cache-hit != 'true' }}
-      name: Compute the library connector records and check them against library-connectors.json
+    - id: reuse
+      if: ${{ steps.records.outputs.cache-hit != 'true' || steps.bake.outputs.cache-hit != 'true' }}
+      name: Reuse verified library outputs from earlier trusted runs
       shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RECORDS_KEY: ${{ steps.records.outputs.cache-hit != 'true' && steps.records.outputs.cache-primary-key || '' }}
+        BAKE_KEY: ${{ steps.bake.outputs.cache-hit != 'true' && steps.bake.outputs.cache-primary-key || '' }}
+      run: python3 "$GITHUB_ACTION_PATH/reuse.py"
+    - if: ${{ (steps.records.outputs.cache-hit != 'true' && steps.reuse.outputs.records != 'true') || (steps.bake.outputs.cache-hit != 'true' && steps.reuse.outputs.bake != 'true') }}
+      uses: ./.github/actions/asset-pipeline-tools
+    - if: ${{ (steps.records.outputs.cache-hit != 'true' && steps.reuse.outputs.records != 'true') || (steps.bake.outputs.cache-hit != 'true' && steps.reuse.outputs.bake != 'true') }}
+      name: Compute missing library outputs in parallel and check them against their pins
+      shell: bash
+      env:
+        BUILD_RECORDS: ${{ steps.records.outputs.cache-hit != 'true' && steps.reuse.outputs.records != 'true' }}
+        BUILD_BAKE: ${{ steps.bake.outputs.cache-hit != 'true' && steps.reuse.outputs.bake != 'true' }}
       run: |
-        pnpm --filter @brr/asset-pipeline library-connectors:records
-        tar -C tools/asset-pipeline/dist -cf - library-connectors | zstd -T0 -q -o "$RUNNER_TEMP/library-connectors.tar.zst"
+        set -euo pipefail
+        pids=()
+        if [ "$BUILD_RECORDS" = true ]; then
+          (
+            set -euo pipefail
+            pnpm --filter @brr/asset-pipeline library-connectors:records
+            tar -C tools/asset-pipeline/dist -cf - library-connectors | zstd -T0 -q -o "$RUNNER_TEMP/library-connectors.tar.zst"
+          ) &
+          pids+=("$!")
+        fi
+        if [ "$BUILD_BAKE" = true ]; then
+          (
+            set -euo pipefail
+            pnpm --filter @brr/asset-pipeline library-bake --check
+            tar -C .cache -cf - library-bake | zstd -T0 -q -o "$RUNNER_TEMP/library-bake.tar.zst"
+          ) &
+          pids+=("$!")
+        fi
+        trap 'kill "${pids[@]}" 2>/dev/null || true; exit 143' INT TERM
+        status=0
+        for pid in "${pids[@]}"; do
+          wait "$pid" || status=1
+        done
+        exit "$status"
     - if: ${{ steps.records.outputs.cache-hit != 'true' }}
       uses: actions/upload-artifact@v4
       with:
@@ -37,12 +71,6 @@ runs:
       with:
         path: tools/asset-pipeline/dist/library-connectors
         key: ${{ steps.records.outputs.cache-primary-key }}
-    - if: ${{ steps.bake.outputs.cache-hit != 'true' }}
-      name: Compute the whole library bake and check it against library-bake.json
-      shell: bash
-      run: |
-        pnpm --filter @brr/asset-pipeline library-bake --check
-        tar -C .cache -cf - library-bake | zstd -T0 -q -o "$RUNNER_TEMP/library-bake.tar.zst"
     - if: ${{ steps.bake.outputs.cache-hit != 'true' }}
       uses: actions/upload-artifact@v4
       with:

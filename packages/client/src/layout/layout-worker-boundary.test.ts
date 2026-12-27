@@ -1,4 +1,4 @@
-import { type LayoutRequest } from "@brr/domain";
+import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
@@ -18,6 +18,8 @@ import {
 
 const SILENCE_MS = 16_000;
 const CHECKING = "Checking where it lands";
+const SET_WITH_TRACK = "omr:7936-1";
+const CHECKED_WITHIN_FRAMES = 20;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -208,6 +210,45 @@ it("leaves a busy worker alone while nothing is owed, and restarts one that stay
     terminated: first.terminated,
     status: editor.snapshot().status === "error",
   }).toEqual({ idleWorkers: 1, silentWorkers: 2, terminated: 1, status: false });
+}, 120_000);
+
+it("finishes checking a set that has its own track, so a move and an undo after placing it go through", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  for (const wire of wires) wire.quiet = true;
+  const picked = { done: false };
+  void chosen(editor, SET_WITH_TRACK).then(() => {
+    picked.done = true;
+  });
+  while (!picked.done) await settle(wires);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  const checked = async (): Promise<number> => {
+    let frames = 0;
+    while (editor.layoutWaiting() && frames < CHECKED_WITHIN_FRAMES) {
+      await settle(wires);
+      frames++;
+    }
+    return frames;
+  };
+  const placed = (await checked()) < CHECKED_WITHIN_FRAMES;
+  editor.chooseItem(null);
+  editor.selectAll();
+  editor.moveSelectionBy(STUD_LDU, 0, 1000);
+  const moved = (await checked()) < CHECKED_WITHIN_FRAMES;
+  const away = Array.from(editor.dump().placements.x);
+  editor.undo(2000);
+  const undone = (await checked()) < CHECKED_WITHIN_FRAMES;
+
+  expect({ placed, moved, undone, away, back: Array.from(editor.dump().placements.x) }).toEqual({
+    placed: true,
+    moved: true,
+    undone: true,
+    away: [STUD_LDU],
+    back: [0],
+  });
 }, 120_000);
 
 it("shows Checking where it lands after the held model moves to another cell, until the worker answers", async () => {
@@ -579,3 +620,113 @@ it("snaps a held MILS straight without its pins flush beside a placed copy throu
     bridges: [{ pinned: true, holes: PIN_HOLES, waiting: false }],
   });
 }, 240_000);
+
+const LONG_HOLED_EDGES = "my-long-holed-edges.ldr";
+const EDGE_BRICKS_Z = Array.from({ length: 8 }, (_, k) => k * 80 - 280);
+const EDGE_ROWS_Y = [-24, -48, -72];
+const HOLES_A_BRICK = 3;
+
+it("settles where a held module lands beside a placed copy, and the pins its click adds, though each of the 72 Technic holes where they meet asks the layout worker about its pin", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const item = await importedOn(
+    wires,
+    opened.editor,
+    LONG_HOLED_EDGES,
+    new TextEncoder().encode(
+      [
+        "0 My module with three rows of Technic holes along two edges",
+        `0 Name: ${LONG_HOLED_EDGES}`,
+        "0 Author: Brick Railroad tests",
+        "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+        ...[-310, 310].flatMap((x) =>
+          EDGE_ROWS_Y.flatMap((y) =>
+            EDGE_BRICKS_Z.map((z) => `1 0 ${x} ${y} ${z} 0 0 1 0 1 0 -1 0 0 3701.dat`),
+          ),
+        ),
+        "",
+      ].join("\n"),
+    ),
+  );
+  const { placed, placement } = await heldInAssistBeside(
+    wires,
+    opened,
+    item,
+    item,
+    MODULE_LDU + 2 * STUD_LDU,
+    0,
+  );
+
+  expect({
+    placed,
+    settled: placement?.settled,
+    pose: placement?.pose,
+    bridges: placement?.bridges.map((bridge) => ({
+      pinned: bridge.pin !== null,
+      holes: bridge.holes,
+      waiting: bridge.waiting,
+    })),
+  }).toEqual({
+    placed: 1,
+    settled: true,
+    pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
+    bridges: [
+      {
+        pinned: true,
+        holes: EDGE_ROWS_Y.length * EDGE_BRICKS_Z.length * HOLES_A_BRICK,
+        waiting: false,
+      },
+    ],
+  });
+}, 240_000);
+function builtAndLaid(requests: ReadonlyArray<LayoutRequest>): string[] {
+  const steps: string[] = [];
+  for (const request of requests) {
+    if (request.kind === "engine" && request.call.op === "modelBuild") steps.push("build");
+    if (request.kind !== "batch") continue;
+    const words = request.words;
+    for (let at = 0; at < request.count;) {
+      const asking = words[at] === LAYOUT_BATCH.ask;
+      const head = asking ? 4 : 3;
+      if (!asking && words[at + 1] === LAYOUT_EDIT.insertFixed) steps.push("lay");
+      at += head + (words[at + head - 1] ?? 0);
+    }
+  }
+  return steps;
+}
+
+it("lays a whole run of track in the layout worker after one round of questions, and every answer brings only its own words", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  await settle(wires);
+  const worker = wires[0];
+  if (!worker) throw new Error("no layout worker started");
+  worker.sent.length = 0;
+  worker.received.length = 0;
+  backend.aim(-800, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, 0);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  const pieces = editor["trackWorld"].pieceCount;
+  const steps = builtAndLaid(worker.sent);
+  const answers = worker.received.filter((reply) => reply.kind === "answer");
+
+  expect(pieces).toBeGreaterThan(4);
+  expect(steps).toEqual([
+    ...Array.from({ length: pieces }, () => "build"),
+    ...Array.from({ length: pieces }, () => "lay"),
+  ]);
+  expect(answers.length).toBeGreaterThan(0);
+  expect(
+    answers.filter(
+      ({ args, argCount, answer, answerCount }) =>
+        args.length !== argCount || answer.length !== answerCount,
+    ),
+  ).toEqual([]);
+}, 120_000);

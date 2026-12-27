@@ -701,11 +701,12 @@ button.world-flag {
   background: var(--surface-panel-solid);
 }
 
-.side-panel:has(.selection-panel, .track-tool-section)
-  .shell-section
-  > :not(.selection-panel, .track-tool-section)
-  :focus-visible {
-  scroll-margin-bottom: 50dvh;
+.side-panel:has(.selection-panel, .track-tool-section) {
+  --side-panel-focus-margin: 50dvh;
+}
+
+.side-panel .shell-section > :not(.selection-panel, .track-tool-section) :focus-visible {
+  scroll-margin-bottom: var(--side-panel-focus-margin, 0px);
 }
 
 .inspector-section-actions {

@@ -549,6 +549,7 @@ function commitFocusedField(): void {
     document.removeEventListener("pointerdown", stop, true);
     document.removeEventListener("select", rememberSelection, true);
     field.removeEventListener("keyup", rememberSelection);
+    field.removeEventListener("keydown", left);
     if (cancelFieldRestore === stop) cancelFieldRestore = null;
   };
   const rememberSelection = (): void => {
@@ -560,6 +561,11 @@ function commitFocusedField(): void {
   };
   const moved = (event: FocusEvent): void => {
     if (event.target !== field) stop();
+  };
+  const left = (event: Event): void => {
+    if (!(event instanceof KeyboardEvent)) return;
+    const submits = event.key === ENTER_KEY && field instanceof HTMLInputElement;
+    if (submits || event.key === "Escape") stop();
   };
   const restoreReplacement = (): void => {
     if (field.isConnected) return;
@@ -593,6 +599,7 @@ function commitFocusedField(): void {
   document.addEventListener("pointerdown", stop, true);
   document.addEventListener("select", rememberSelection, true);
   field.addEventListener("keyup", rememberSelection);
+  field.addEventListener("keydown", left);
   cancelFieldRestore = stop;
   restoreReplacement();
 }

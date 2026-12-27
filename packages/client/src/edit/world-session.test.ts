@@ -121,6 +121,7 @@ import type {
   ModelFileInput,
   ModelFileOutcome,
   ModelImportNotice,
+  PendingUndoHistory,
   PlanContents,
   PlanOpening,
   StoredContents,
@@ -227,6 +228,13 @@ class BaseplateWorld implements IEditedWorld {
 
   async restoreUndoHistory(): Promise<boolean> {
     return false;
+  }
+
+  pendingUndoHistory(): PendingUndoHistory {
+    return {
+      carry: async () => null,
+      matches: async () => false,
+    };
   }
 
   place(column: number, layer = 0): AppliedEdit {
@@ -1194,7 +1202,7 @@ describe("unsaved edits after a failed save", () => {
     const { session } = await sessionOnIndexedDb();
     for (let i = 0; i < 3; i++) await session.saveVersion("");
     const first = session.versions.find((saved) => saved.name === "Version 1");
-    await session.removeVersion(first?.version ?? 0);
+    await session.removeVersion(session.view().world?.id ?? "", first?.version ?? 0);
     const offered = unusedVersionName(session.versions);
     await session.saveVersion("");
 
@@ -1518,6 +1526,7 @@ function worldWritesOnFullDisk(
 class HeldSheetSetRepository extends FailingSaveRepository {
   failSheetSets = false;
   holdSaves = false;
+  undoHistoryHeldBy: Promise<void> | null = null;
   private readonly held: Array<() => void> = [];
   private readonly heldSaves: Array<() => void> = [];
 
@@ -1534,6 +1543,11 @@ class HeldSheetSetRepository extends FailingSaveRepository {
 
   finishSaves(): void {
     for (const save of this.heldSaves.splice(0)) save();
+  }
+
+  override async putUndoHistory(id: string, history: unknown): Promise<void> {
+    await this.undoHistoryHeldBy;
+    return super.putUndoHistory(id, history);
   }
 
   override putSheetSets(id: string, sets: unknown): Promise<void> {
@@ -2199,6 +2213,36 @@ describe("print sheet sets", () => {
       saved: 1,
       stored: 1,
       save: "saved",
+    });
+  });
+
+  it("land without clearing the unsaved mark of a placement whose undo history is still being written", async () => {
+    const { session, repository, sheetSets, edited } = await sessionWithHeldSheetSets();
+    const undoHistory = Promise.withResolvers<void>();
+    repository.undoHistoryHeldBy = undoHistory.promise;
+    const seen = () => ({
+      unsavedEdits: session.view().unsavedEdits,
+      placements: session.view().world?.placements,
+      save: session.view().world?.save,
+    });
+
+    session.placementsEdited(edited.place(0));
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+    repository.settle();
+    await vi.waitFor(async () =>
+      expect(await repository.sheetSets("world-1")).toMatchObject({
+        plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWritingUndoHistory = seen();
+    undoHistory.resolve();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({ whileWritingUndoHistory, once: seen() }).toEqual({
+      whileWritingUndoHistory: { unsavedEdits: true, placements: 0, save: "saving" },
+      once: { unsavedEdits: false, placements: 1, save: "saved" },
     });
   });
 
@@ -6541,7 +6585,7 @@ describe("two tabs taking turns editing one world", () => {
     await second.session.keepStoredWorld();
     const afterSave = versionNames();
     const compared = await second.session.compareWithVersion(1);
-    const deleted = await first.session.removeVersion(1);
+    const deleted = await first.session.removeVersion(first.session.view().world?.id ?? "", 1);
     await second.session.keepStoredWorld();
 
     expect({
@@ -8078,5 +8122,39 @@ describe("a world whose opening breaks off once its contents are in the editor",
     expect(saves).not.toHaveBeenCalled();
     expect(await columns(yard)).toEqual([1, 2]);
     expect(await columns(depot)).toEqual([0]);
+  });
+});
+
+describe("saved versions", () => {
+  it("stay when another world opens between asking to delete one of them and deleting it", async () => {
+    const { session, edited, repository } = await sessionOnIndexedDb();
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveVersion("Before the show")).toBe(true);
+    const id = session.view().world?.id ?? "";
+    await session.newWorld("Other");
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveVersion("Other's only copy")).toBe(true);
+    const other = session.view().world?.id ?? "";
+    expect(await session.openWorld(id)).toBe(true);
+
+    const opening = session.openWorld(other);
+    const removed = await session.removeVersion(id, 1);
+    await opening;
+
+    expect({
+      removed,
+      said: session.view().fileError,
+      kept: (await repository.versions(id)).map(({ name }) => name),
+      others: (await repository.versions(other)).map(({ name }) => name),
+    }).toEqual({
+      removed: false,
+      said: "deleting the version failed: another world opened meanwhile, so it was kept",
+      kept: ["Before the show"],
+      others: ["Other's only copy"],
+    });
+
+    expect(await session.removeVersion(other, 1)).toBe(true);
+    expect(await repository.versions(other)).toEqual([]);
+    expect((await repository.versions(id)).map(({ name }) => name)).toEqual(["Before the show"]);
   });
 });

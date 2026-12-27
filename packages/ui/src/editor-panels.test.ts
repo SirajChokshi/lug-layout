@@ -14,6 +14,7 @@ import {
   type ModelSelectionView,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -301,6 +302,44 @@ it("offers the selection panel's position, rotation and grouping only when the a
       grouping: [],
     },
   });
+});
+
+it("goes on to Owner when Tab leaves a name that was just typed", async () => {
+  const { editor, play, roster, layers } = services();
+  const snapshot = { ...editableSnapshot(editor), mode: "select" as const };
+  const named = (name: string | null) =>
+    createElement(SelectionPanel, {
+      editor,
+      snapshot: {
+        ...snapshot,
+        selection: snapshot.selection && {
+          ...snapshot.selection,
+          labels: {
+            target: "model",
+            name,
+            unnamed: "3811 Baseplate 32 x 32",
+            owner: null,
+            mixedOwners: false,
+          },
+        },
+      },
+      play,
+      roster,
+      layers,
+      onEditorAction: () => {},
+    });
+  const { rerender } = render(named(null));
+  vi.spyOn(editor, "labelSelection").mockImplementation(({ name }) =>
+    rerender(named(name ?? null)),
+  );
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("textbox", { name: "Name" }));
+  await user.keyboard("Front yard");
+  await user.tab();
+
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Front yard");
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Owner" }));
 });
 
 function renderKitForm() {

@@ -24,7 +24,6 @@ export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
-const STATS_SETTLE_MS = 1_500;
 const LAYOUT_IDLE_MS = 60_000;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
 const SAMPLE_STEPS_PX = [140, 70] as const;
@@ -82,7 +81,18 @@ async function extractFullLibrary(): Promise<URL> {
   return pathToFileURL(`${FULL_LIBRARY}/`);
 }
 
-async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+const pinnedFiles = new Map<string, Promise<Buffer<ArrayBuffer> | null>>();
+
+function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+  let file = pinnedFiles.get(path);
+  if (!file) {
+    file = readPinnedFile(path);
+    pinnedFiles.set(path, file);
+  }
+  return file;
+}
+
+async function readPinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
   for (const root of PINNED_LDRAW) {
     const bytes = await readFile(new URL(path, root)).catch(() => null);
     if (bytes !== null) return bytes;
@@ -94,6 +104,26 @@ async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
 
 interface EditStateElement extends HTMLElement {
   json?: () => string;
+}
+
+interface CameraStateElement extends HTMLElement {
+  waitForCompletion?: (
+    scope: "interaction" | "camera" | "render",
+    timeoutMs: number,
+  ) => Promise<string>;
+}
+
+export function waitForEditor(
+  page: Page,
+  scope: "interaction" | "camera" | "render" = "interaction",
+): Promise<string> {
+  return page.locator("#camera-state").evaluate(
+    async (element: CameraStateElement, args) => {
+      if (!element.waitForCompletion) throw new Error("the editor completion signal is missing");
+      return element.waitForCompletion(args.scope, args.timeoutMs);
+    },
+    { scope, timeoutMs: READY_TIMEOUT_MS },
+  );
 }
 
 export function editStateText(page: Page): Promise<string> {
@@ -573,6 +603,7 @@ export class EditorPage {
     const bake = await ServedBake.install(page.context());
     await page.goto(
       `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
+      { waitUntil: "domcontentloaded" },
     );
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
@@ -594,13 +625,8 @@ export class EditorPage {
   }
 
   private async settle(): Promise<void> {
-    await this.page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }),
-    );
     await this.layoutIdle();
+    await waitForEditor(this.page);
   }
 
   async layoutIdle(): Promise<void> {
@@ -613,7 +639,7 @@ export class EditorPage {
   }
 
   async reload(): Promise<void> {
-    await this.page.reload();
+    await this.page.reload({ waitUntil: "domcontentloaded" });
     await this.reopened();
   }
 
@@ -648,20 +674,32 @@ export class EditorPage {
   }
 
   async steadyTriangles(): Promise<number> {
-    for (;;) {
-      const triangles = Number((await this.steadyHud("Drawn triangles")).replaceAll(",", ""));
-      if (triangles > 0) return triangles;
-    }
+    let triangles = 0;
+    await expect
+      .poll(
+        async () => {
+          triangles = Number((await this.steadyHud("Drawn triangles")).replaceAll(",", ""));
+          return triangles;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBeGreaterThan(0);
+    return triangles;
   }
 
   async steadyHud(label: string): Promise<string> {
-    let previous = "";
-    for (;;) {
-      await this.page.waitForTimeout(STATS_SETTLE_MS);
-      const value = await this.hud(label);
-      if (value !== "" && value === previous) return value;
-      previous = value;
-    }
+    let value = "";
+    await expect
+      .poll(
+        async () => {
+          await waitForEditor(this.page, "render");
+          value = await this.hud(label);
+          return value;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .not.toBe("");
+    return value;
   }
 
   async canvasCentre(): Promise<ScreenPoint> {
@@ -811,31 +849,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
-    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
-    let resting = "";
-    await expect
-      .poll(
-        async () => {
-          resting = await this.page.evaluate(
-            () =>
-              new Promise<string>((resolve) => {
-                const dump = document.getElementById("camera-state");
-                const before = dump?.textContent ?? "";
-                requestAnimationFrame(() =>
-                  requestAnimationFrame(() =>
-                    requestAnimationFrame(() =>
-                      resolve(dump?.textContent === before ? before : ""),
-                    ),
-                  ),
-                );
-              }),
-          );
-          return resting !== "";
-        },
-        { message: "the camera's view holds still across consecutive frames" },
-      )
-      .toBe(true);
-    return resting;
+    return waitForEditor(this.page, "camera");
   }
 
   async openStats(): Promise<Locator> {
@@ -1326,10 +1340,18 @@ export class EditorPage {
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };
+    let state: EditState | undefined;
     await expect
-      .poll(async () => (await read()).world.studChecks, { timeout: MODEL_IMPORT_TIMEOUT_MS })
+      .poll(
+        async () => {
+          state = await read();
+          return state.world.studChecks;
+        },
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
       .toBe(0);
-    return read();
+    if (!state) throw new Error("the editor state dump is missing; open the editor with state=1");
+    return state;
   }
 
   serveLdrawLibrary(): Promise<RawLibrary> {

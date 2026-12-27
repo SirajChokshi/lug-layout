@@ -1,7 +1,7 @@
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   chooseFromFileMenu,
@@ -9,6 +9,7 @@ import {
   editStateText,
   layoutIdle,
   serveLdrawLibrary,
+  waitForEditor,
 } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
@@ -82,26 +83,8 @@ async function openedWorld(page: Page): Promise<StarterContents> {
 }
 
 async function restingView(page: Page): Promise<string> {
-  let view = "";
-  await expect
-    .poll(
-      async () => {
-        const before = view;
-        view = await page.evaluate(
-          () =>
-            new Promise<string>((resolve) => {
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() =>
-                  resolve(document.getElementById("camera-state")?.textContent ?? ""),
-                ),
-              );
-            }),
-        );
-        return before !== "" && view === before;
-      },
-      { message: "the camera's view holds still across consecutive frames" },
-    )
-    .toBe(true);
+  const view = await waitForEditor(page, "camera");
+  expect(view).not.toBe("");
   return view;
 }
 
@@ -124,10 +107,13 @@ async function runATrain(page: Page): Promise<PlayOffer> {
   return { ran: true, reason: "" };
 }
 
-export async function walkEveryStarter(page: Page): Promise<void> {
+export async function walkEveryStarter(
+  page: Page,
+  library: (context: BrowserContext) => Promise<unknown> = serveLdrawLibrary,
+): Promise<void> {
   const shipped = await shippedStarters();
-  await serveLdrawLibrary(page.context());
-  await page.goto("/?api=webgl2&state=1&dev=1");
+  await library(page.context());
+  await page.goto("/?api=webgl2&state=1&dev=1", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });
@@ -152,7 +138,6 @@ export async function walkEveryStarter(page: Page): Promise<void> {
   const play: PlayOffer[] = [];
   for (const starter of shipped) {
     if ((await welcome.count()) === 0) await showStarters(page);
-    await serveLdrawLibrary(page.context());
     await welcome.locator(`[data-starter="${starter.id}"]`).click();
     const worldName = page.locator(".world-title-name");
     const refusal = welcome.locator(".error");
@@ -162,6 +147,9 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     expect(await refusal.allTextContents(), `opening ${starter.id}`).toEqual([]);
     await expect(worldName).toHaveText(starter.name);
     await expect(welcome).toHaveCount(0, { timeout: OPEN_TIMEOUT_MS });
+    await expect(page.locator(".editor")).toHaveAttribute("data-opening", "", {
+      timeout: OPEN_TIMEOUT_MS,
+    });
     const world = await openedWorld(page);
     process.stdout.write(`opened starter ${starter.id}: ${JSON.stringify(world)}\n`);
     opened.push(world);

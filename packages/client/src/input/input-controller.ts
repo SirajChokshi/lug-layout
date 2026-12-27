@@ -147,6 +147,15 @@ const LEFT_BUTTON = 0;
 const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
 
+const WORLD_SWITCH_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "new-world",
+  "open-world",
+  "show-starters",
+  "import-bluebrick",
+  "import-world",
+  "world-versions",
+]);
+
 interface Drag {
   kind: DragKind;
   pending: boolean;
@@ -396,12 +405,17 @@ export class InputController implements IInputController {
       });
       return "editor";
     }
-    const block = commandBlocker(
+    const blocked = commandBlocker(
       match.id,
       this.editor.snapshot(),
       this.play.snapshot(),
       this.viewing(),
     );
+    const deferHistory =
+      blocked?.status === "no-change" &&
+      (match.id === "undo" || match.id === "redo") &&
+      this.editor.queuedEditsWaiting?.() === true;
+    const block = deferHistory ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
@@ -491,7 +505,10 @@ export class InputController implements IInputController {
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "save") this.shell?.commitFocusedField?.();
-    this.editor.inOrder(() => this.runMatchNow(match, eventTimeMs));
+    this.editor.inOrder(
+      () => this.runMatchNow(match, eventTimeMs),
+      WORLD_SWITCH_COMMANDS.has(match.id),
+    );
   }
 
   private runMatchNow(match: CommandMatch, eventTimeMs: number): void {

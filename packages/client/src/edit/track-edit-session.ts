@@ -401,10 +401,10 @@ export interface ITrackEditSession {
   onExtension(hitX: number, hitZ: number): boolean;
   extend(turn: ExtensionTurn | null): ExtensionAttempt;
   appendPiece(id: string): ExtensionAttempt;
-  nextPreviewEnd(): TrackEditView | null;
-  cycleChoice(step: 1 | -1): TrackEditView | null;
+  nextPreviewEnd(): boolean;
+  cycleChoice(step: 1 | -1): boolean;
   selectChoice(index: number): TrackEditView | null;
-  selectDescent(): TrackEditView | null;
+  selectDescent(): boolean;
   dropExtension(): boolean;
   armNear(xLdu: number, zLdu: number): boolean;
   scanLoops(deadlineMs: number): TrackEditView | null;
@@ -1788,11 +1788,13 @@ export class TrackEditSession implements ITrackEditSession {
     return attempt;
   }
 
-  nextPreviewEnd(): TrackEditView | null {
+  nextPreviewEnd(): boolean {
     const track = this.trackWorld.drawing();
-    if (!track || this.held || track.isDragging()) return null;
+    if (!track || this.held || track.isDragging()) return false;
     const { extension } = track;
-    return extension.nextEntry() || extension.nextEnd() ? this.showChoice(track) : null;
+    if (!extension.nextEntry() && !extension.nextEnd()) return false;
+    this.clearLayOutcome();
+    return true;
   }
 
   armNear(xLdu: number, zLdu: number): boolean {
@@ -1803,27 +1805,25 @@ export class TrackEditSession implements ITrackEditSession {
     return track.extension.armNear(xLdu, zLdu);
   }
 
-  cycleChoice(step: 1 | -1): TrackEditView | null {
+  cycleChoice(step: 1 | -1): boolean {
     const track = this.trackWorld.drawing();
-    if (!track || this.held || track.isDragging()) return null;
-    return track.extension.cycle(step) ? this.showChoice(track) : null;
+    if (!track || this.held || track.isDragging() || !track.extension.cycle(step)) return false;
+    this.clearLayOutcome();
+    return true;
   }
 
   selectChoice(index: number): TrackEditView | null {
     const track = this.trackWorld.drawing();
     if (!track || this.held || track.isDragging()) return null;
-    return track.extension.select(index) ? this.showChoice(track) : null;
-  }
-
-  private showChoice(track: TrackDrawing): TrackEditView | null {
+    if (!track.extension.select(index)) return null;
     this.clearLayOutcome();
     return this.paint(track) ?? this.view();
   }
 
-  selectDescent(): TrackEditView | null {
+  selectDescent(): boolean {
     const track = this.trackWorld.drawing();
-    if (!track || this.held || track.isDragging()) return null;
-    return track.extension.chooseDescent() ? this.paint(track) : null;
+    if (!track || this.held || track.isDragging()) return false;
+    return track.extension.chooseDescent();
   }
 
   dropExtension(): boolean {
