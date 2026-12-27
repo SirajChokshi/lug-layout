@@ -1,6 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputFiles } from "./bundle-key.ts";
@@ -78,4 +80,82 @@ describe("bundle inputs", () => {
       expect(tracked.filter((file) => !inputs.has(file))).toEqual([]);
     },
   );
+  it("hash every Rust source the bundle compiler and its dependencies build", () => {
+    const metadata = v.parse(
+      v.object({
+        packages: v.array(
+          v.object({
+            name: v.string(),
+            manifest_path: v.string(),
+            dependencies: v.array(
+              v.object({
+                name: v.string(),
+                path: v.optional(v.string()),
+                kind: v.nullable(v.string()),
+              }),
+            ),
+          }),
+        ),
+      }),
+      JSON.parse(
+        execFileSync("cargo", ["metadata", "--offline", "--no-deps", "--format-version", "1"], {
+          cwd: repoRoot,
+          encoding: "utf8",
+        }),
+      ),
+    );
+    const packages = new Map(metadata.packages.map((pkg) => [pkg.name, pkg]));
+    const reached = new Set<string>();
+    const pending = ["brick-compile-cli"];
+    for (const name of pending) {
+      if (reached.has(name)) continue;
+      reached.add(name);
+      const pkg = packages.get(name);
+      if (pkg === undefined) throw new Error(`cargo lists no package ${name}`);
+      for (const dependency of pkg.dependencies) {
+        if (dependency.path !== undefined && dependency.kind !== "dev") {
+          pending.push(dependency.name);
+        }
+      }
+    }
+    const inputs = new Set(bundleInputFiles(repoRoot));
+    const tracked = new Set(
+      execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8" }).split("\0"),
+    );
+    const required = new Set<string>();
+    for (const name of reached) {
+      const pkg = packages.get(name);
+      if (pkg === undefined) throw new Error(`cargo lists no package ${name}`);
+      const directory = repoPath(dirname(pkg.manifest_path));
+      for (const file of tracked) {
+        if (!file.startsWith(`${directory}/`)) continue;
+        const inside = file.slice(directory.length + 1);
+        if (/^(tests|examples|benches)\//.test(inside) || inside === "README.md") continue;
+        required.add(file);
+      }
+    }
+    const includedFiles = new Set<string>();
+    for (const file of required) {
+      if (!file.endsWith(".rs")) continue;
+      const source = readFileSync(join(repoRoot, file), "utf8").replace(
+        /^#!\[doc = include_str!\("\.\.\/README\.md"\)\]/m,
+        "",
+      );
+      for (const match of source.matchAll(
+        /(?:include(?:_str|_bytes)?!\s*\(|#\[path\s*=)\s*"([^"]+)"/g,
+      )) {
+        const included = match[1];
+        if (included !== undefined) {
+          includedFiles.add(repoPath(join(repoRoot, dirname(file), included)));
+        }
+      }
+    }
+    for (const file of includedFiles) required.add(file);
+    expect(required.size).toBeGreaterThan(0);
+    expect(
+      [...required].filter((file) => tracked.has(file) && !inputs.has(file)).toSorted(),
+    ).toEqual([]);
+    const excluded = [...tracked].filter((file) => file.startsWith("crates/") && !inputs.has(file));
+    expect(excluded).toContain("crates/brick-compile/tests/compile.rs");
+  });
 });

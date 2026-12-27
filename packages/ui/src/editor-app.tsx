@@ -259,6 +259,26 @@ function NoteState({ annotations }: { readonly annotations: IAnnotationService }
   );
 }
 
+type CompletionScope = "interaction" | "camera" | "render";
+const COMPLETION_INPUTS = [
+  "pointerdown",
+  "pointerup",
+  "pointermove",
+  "click",
+  "dblclick",
+  "keydown",
+  "keyup",
+  "wheel",
+  "input",
+  "change",
+  "drop",
+  "resize",
+] as const;
+
+interface CameraStateElement extends HTMLPreElement {
+  waitForCompletion?: (scope: CompletionScope, timeoutMs: number) => Promise<string>;
+}
+
 function CameraState({
   camera,
   editor,
@@ -266,7 +286,7 @@ function CameraState({
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
 }) {
-  const dump = useRef<HTMLPreElement>(null);
+  const dump = useRef<CameraStateElement>(null);
   useEffect(() => {
     const element = dump.current;
     if (!element) return;
@@ -303,10 +323,90 @@ function CameraState({
       }
       frame = requestAnimationFrame(publish);
     };
+    let inputProcessed = false;
+    let inputSinceFrameStart = true;
+    const inputArrived = (): void => {
+      inputProcessed = false;
+      inputSinceFrameStart = true;
+    };
+    for (const event of COMPLETION_INPUTS)
+      window.addEventListener(event, inputArrived, { capture: true, passive: true });
+    const stopTracking = editor.subscribeFrames((completed) => {
+      if (completed) inputProcessed = !inputSinceFrameStart;
+      else inputSinceFrameStart = false;
+    });
+    const cancelWaits = new Set<() => void>();
+    element.waitForCompletion = (scope, timeoutMs) =>
+      new Promise<string>((resolve, reject) => {
+        const channel = new MessageChannel();
+        let scheduled = false;
+        let published: number | null = null;
+        let settledFrame = false;
+        const pending = (): string => {
+          if (!inputProcessed) return "input awaiting an editor frame";
+          const reason = editor.pendingCompletion(scope);
+          return reason === "playing" && settledFrame ? "" : reason;
+        };
+        const finish = (): void => {
+          unsubscribe();
+          window.clearTimeout(timer);
+          channel.port1.close();
+          channel.port2.close();
+          cancelWaits.delete(cancel);
+        };
+        const cancel = (): void => {
+          finish();
+          reject(new Error("the editor closed while waiting for it to finish"));
+        };
+        const schedule = (): void => {
+          if (scheduled) return;
+          scheduled = true;
+          channel.port2.postMessage(null);
+        };
+        channel.port1.addEventListener("message", () => {
+          scheduled = false;
+          if (pending() !== "") {
+            published = null;
+            return;
+          }
+          if (scope === "render" && published !== editor.renderedFrames()) {
+            editor.publishFrameStats();
+            published = editor.renderedFrames();
+            schedule();
+            return;
+          }
+          if (!camera.matchesView(view)) {
+            camera.copyView(view);
+            element.textContent = JSON.stringify(view);
+          }
+          glideSettled = camera.glideSettled();
+          element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+          finish();
+          resolve(element.textContent ?? "");
+        });
+        channel.port1.start();
+        const unsubscribe = editor.subscribeFrames((completed) => {
+          if (!completed) return;
+          settledFrame = editor.pendingCompletion(scope) === "";
+          schedule();
+        });
+        const timer = window.setTimeout(() => {
+          const reason = pending() || "editor frames";
+          finish();
+          reject(new Error(`the editor did not finish ${scope}: ${reason}`));
+        }, timeoutMs);
+        cancelWaits.add(cancel);
+        schedule();
+      });
     frame = requestAnimationFrame(publish);
     return () => {
       cancelAnimationFrame(frame);
       camera.onGlideStart(null);
+      delete element.waitForCompletion;
+      stopTracking();
+      for (const event of COMPLETION_INPUTS)
+        window.removeEventListener(event, inputArrived, { capture: true });
+      for (const cancel of cancelWaits) cancel();
     };
   }, [camera, editor]);
   return <pre id="camera-state" ref={dump} />;

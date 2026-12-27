@@ -9,6 +9,7 @@ import {
   editStateText,
   layoutIdle,
   serveLdrawLibrary,
+  waitForEditor,
 } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
@@ -82,26 +83,8 @@ async function openedWorld(page: Page): Promise<StarterContents> {
 }
 
 async function restingView(page: Page): Promise<string> {
-  let view = "";
-  await expect
-    .poll(
-      async () => {
-        const before = view;
-        view = await page.evaluate(
-          () =>
-            new Promise<string>((resolve) => {
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() =>
-                  resolve(document.getElementById("camera-state")?.textContent ?? ""),
-                ),
-              );
-            }),
-        );
-        return before !== "" && view === before;
-      },
-      { message: "the camera's view holds still across consecutive frames" },
-    )
-    .toBe(true);
+  const view = await waitForEditor(page, "camera");
+  expect(view).not.toBe("");
   return view;
 }
 
@@ -130,7 +113,7 @@ export async function walkEveryStarter(
 ): Promise<void> {
   const shipped = await shippedStarters();
   await library(page.context());
-  await page.goto("/?api=webgl2&state=1&dev=1");
+  await page.goto("/?api=webgl2&state=1&dev=1", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });
@@ -155,7 +138,6 @@ export async function walkEveryStarter(
   const play: PlayOffer[] = [];
   for (const starter of shipped) {
     if ((await welcome.count()) === 0) await showStarters(page);
-    await library(page.context());
     await welcome.locator(`[data-starter="${starter.id}"]`).click();
     const worldName = page.locator(".world-title-name");
     const refusal = welcome.locator(".error");
@@ -165,6 +147,9 @@ export async function walkEveryStarter(
     expect(await refusal.allTextContents(), `opening ${starter.id}`).toEqual([]);
     await expect(worldName).toHaveText(starter.name);
     await expect(welcome).toHaveCount(0, { timeout: OPEN_TIMEOUT_MS });
+    await expect(page.locator(".editor")).toHaveAttribute("data-opening", "", {
+      timeout: OPEN_TIMEOUT_MS,
+    });
     const world = await openedWorld(page);
     process.stdout.write(`opened starter ${starter.id}: ${JSON.stringify(world)}\n`);
     opened.push(world);

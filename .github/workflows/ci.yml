@@ -35,9 +35,8 @@ jobs:
       verify-rust: ${{ steps.scope.outputs.verify-rust }}
       verify-pipeline: ${{ steps.scope.outputs.verify-pipeline }}
       e2e: ${{ steps.scope.outputs.e2e }}
-      library-connectors: ${{ steps.scope.outputs.library-connectors }}
-      library-bake: ${{ steps.scope.outputs.library-bake }}
       run: ${{ steps.head.outputs.run }}
+      e2e-test-seconds: ${{ steps.e2e-test-seconds.outputs.seconds }}
     steps:
       - id: head
         name: Skip this push run when its open pull request's run tests the same head
@@ -72,6 +71,17 @@ jobs:
       - if: ${{ steps.head.outputs.run == 'true' }}
         id: scope
         uses: ./.github/actions/run-scope
+      - if: ${{ steps.head.outputs.run == 'true' && steps.scope.outputs.e2e != 'false' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/e2e-test-seconds.json
+          key: e2e-test-seconds-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: e2e-test-seconds-
+      - if: ${{ steps.head.outputs.run == 'true' && steps.scope.outputs.e2e != 'false' }}
+        id: e2e-test-seconds
+        continue-on-error: true
+        run: node tools/e2e/src/test-seconds-cache.ts select .cache/e2e-test-seconds.json
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
@@ -310,6 +320,7 @@ jobs:
         run: pnpm turbo run e2e
         env:
           E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          E2E_TEST_SECONDS: ${{ needs.bundle.outputs.e2e-test-seconds }}
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
@@ -393,9 +404,10 @@ jobs:
           retention-days: 90
 
   library-connectors:
-    needs: bundle
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-connectors != 'false' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -417,7 +429,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-connectors }}
+          scope: library-connectors
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -498,9 +510,10 @@ jobs:
         run: pnpm glyph-parity
 
   library-bake:
-    needs: bundle
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -509,7 +522,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-bake }}
+          scope: library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -609,9 +622,12 @@ jobs:
           key: ${{ steps.wasm-parity.outputs.key }}
 
   compile-parity:
-    needs: [bundle, library-prebuild]
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
+    needs: library-prebuild
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -624,7 +640,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-bake }}
+          scope: library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -700,9 +716,12 @@ jobs:
           key: ${{ steps.wasm-parity.outputs.key }}
 
   track-geometry-parity:
-    needs: [bundle, library-prebuild]
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
+    needs: library-prebuild
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -715,7 +734,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-bake }}
+          scope: library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -859,7 +878,7 @@ jobs:
       - compile-parity
       - track-geometry-parity
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
@@ -877,3 +896,36 @@ jobs:
           case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE $COMPILE_PARITY $TRACK_GEOMETRY_PARITY " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
+        id: timings-checkout
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - if: ${{ !cancelled() && steps.timings-checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: ${{ !cancelled() && steps.timings-checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-timings-*
+          path: ${{ runner.temp }}/e2e-timings
+      - if: ${{ !cancelled() && steps.timings-checkout.outcome == 'success' }}
+        id: timings
+        continue-on-error: true
+        env:
+          E2E_TEST_SECONDS: ${{ needs.bundle.outputs.e2e-test-seconds }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          node tools/e2e/src/test-seconds-cache.ts save "$RUNNER_TEMP/e2e-timings" .cache/e2e-test-seconds.json
+          if [ -f .cache/e2e-test-seconds.json ]; then
+            hash=$(printf '%s-%s' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | sha256sum | cut -d ' ' -f 1)
+            echo "key=e2e-test-seconds-$hash" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && steps.timings.outcome == 'success' && steps.timings.outputs.key != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/e2e-test-seconds.json
+          key: ${{ steps.timings.outputs.key }}
