@@ -454,6 +454,7 @@ export type {
   PlayRouteView,
   PlayRouteLines,
 } from "./play/train-play.ts";
+export type { PlaySignalState, PlaySignalView } from "./play/play-signals.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
