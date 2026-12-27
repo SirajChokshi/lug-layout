@@ -23,9 +23,13 @@ const SAMPLES_PER_SPAN: usize = 32;
 const SKEW_STEPS: usize = 24;
 const CAP_MATCH: f64 = 1e-3;
 const AUTHORED_MESH_PROVENANCE: &str = "drawn as the builder's own mesh";
+const CAPS_AS_SAVED: &str = "only the end caps the file holds shapes for are drawn";
 const SAME_POINT: f64 = 1e-9;
 const DEFAULT_CONTROL: f64 = 25.0;
 const TAU: f64 = std::f64::consts::TAU;
+pub const MAX_PATH_PIECES: usize = 50_000;
+pub const MAX_FILE_PATH_PIECES: usize = 200_000;
+pub const MAX_PATH_CAPS: usize = 1_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DonorPiece {
@@ -336,6 +340,30 @@ pub struct PathRebuild {
     pub authored_mesh: bool,
     pub unverified: bool,
     pub provenance: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathRefusal {
+    TooManyPieces,
+    TooManyPiecesInFile,
+    TooManyCaps,
+}
+
+impl std::fmt::Display for PathRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PathRefusal::TooManyPieces => {
+                write!(f, "its path takes more than {MAX_PATH_PIECES} pieces")
+            }
+            PathRefusal::TooManyPiecesInFile => write!(
+                f,
+                "the file's paths take more than {MAX_FILE_PATH_PIECES} pieces together"
+            ),
+            PathRefusal::TooManyCaps => {
+                write!(f, "its path has more than {MAX_PATH_CAPS} end caps")
+            }
+        }
+    }
 }
 
 fn meta_words(line: &str) -> Option<(&str, &str)> {
@@ -997,7 +1025,8 @@ impl LdcadPath {
         embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
         fallback_section: &dyn Fn(&str) -> bool,
         mesh_section: &dyn Fn(&str) -> bool,
-    ) -> Option<PathRebuild> {
+        pieces_left: usize,
+    ) -> Result<Option<PathRebuild>, PathRefusal> {
         let authored_mesh =
             content.loose || content.references.iter().any(|r| mesh_section(r.reference));
         if authored_mesh {
@@ -1006,10 +1035,23 @@ impl LdcadPath {
                 provenance: vec![AUTHORED_MESH_PROVENANCE.to_owned()],
                 ..PathRebuild::default()
             };
-            self.lift_caps(content, donors, embedded, &mut rebuild);
-            return Some(rebuild);
+            if self.caps.len() > MAX_PATH_CAPS {
+                let told = format!("{CAPS_AS_SAVED}: {}", PathRefusal::TooManyCaps);
+                rebuild.note(Some(&told));
+            } else {
+                self.lift_caps(content, donors, embedded, &mut rebuild);
+            }
+            return Ok(Some(rebuild));
         }
-        let mut line = centreline(self)?;
+        if self.caps.len() > MAX_PATH_CAPS {
+            return Err(PathRefusal::TooManyCaps);
+        }
+        if self.points.len().max(self.skins.len()) > MAX_PATH_PIECES {
+            return Err(PathRefusal::TooManyPieces);
+        }
+        let Some(mut line) = centreline(self) else {
+            return Ok(None);
+        };
         if !self.looped {
             let before = self
                 .caps
@@ -1049,7 +1091,7 @@ impl LdcadPath {
         let generated = self.generated_at.is_some();
         let body_placed = placed.iter().any(|key| !cap_keys.contains(key));
         if generated && !fallback && body_placed {
-            return None;
+            return Ok(None);
         }
         let mut rebuild = PathRebuild {
             dropped_lines: dropped,
@@ -1084,8 +1126,11 @@ impl LdcadPath {
         let run_pitch = |run: &SkinRun| -> f64 {
             run.members.iter().map(|&m| nominal[m]).sum::<f64>() / run.members.len() as f64
         };
-        let run_count =
-            |run: &SkinRun| -> usize { run.members.iter().map(|&m| self.skins[m].count).sum() };
+        let run_count = |run: &SkinRun| -> usize {
+            run.members
+                .iter()
+                .fold(0, |count, &m| count.saturating_add(self.skins[m].count))
+        };
         let fixed: f64 = runs
             .iter()
             .filter(|run| run_count(run) > 0)
@@ -1108,6 +1153,8 @@ impl LdcadPath {
             .map(run_pitch)
             .sum();
         let mut cursor = 0.0;
+        let mut spans = Vec::with_capacity(runs.len());
+        let mut pieces = 0usize;
         for run in &runs {
             let count_fixed = run_count(run);
             let pitch = run_pitch(run);
@@ -1132,7 +1179,23 @@ impl LdcadPath {
             } else {
                 (span / pitch.max(SAME_POINT)).round().max(1.0) as usize
             };
-            let order: Vec<usize> = if count_fixed > 0 {
+            let most_donor_pieces = run
+                .members
+                .iter()
+                .filter_map(|&m| resolved[m].as_ref())
+                .map(|found| found.donor.pieces.len())
+                .fold(1, usize::max);
+            pieces = pieces.saturating_add(count.saturating_mul(most_donor_pieces));
+            spans.push((run, start, span, count));
+        }
+        if pieces > MAX_PATH_PIECES {
+            return Err(PathRefusal::TooManyPieces);
+        }
+        if pieces > pieces_left {
+            return Err(PathRefusal::TooManyPiecesInFile);
+        }
+        for (run, start, span, count) in spans {
+            let order: Vec<usize> = if run_count(run) > 0 {
                 run.members
                     .iter()
                     .flat_map(|&m| std::iter::repeat_n(m, self.skins[m].count))
@@ -1149,7 +1212,9 @@ impl LdcadPath {
                 let s0 = s;
                 let s1 = s + span * nominal[m] / weights.max(SAME_POINT);
                 s = s1;
-                let found = resolved[m].as_ref()?;
+                let Some(found) = resolved[m].as_ref() else {
+                    return Ok(None);
+                };
                 if standing[m] {
                     continue;
                 }
@@ -1167,7 +1232,7 @@ impl LdcadPath {
             }
         }
         self.lift_caps(content, donors, embedded, &mut rebuild);
-        (!rebuild.pieces.is_empty() || !rebuild.caps.is_empty()).then_some(rebuild)
+        Ok((!rebuild.pieces.is_empty() || !rebuild.caps.is_empty()).then_some(rebuild))
     }
 
     fn lift_caps(

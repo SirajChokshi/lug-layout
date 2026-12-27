@@ -135,6 +135,11 @@ impl LsynthWalk {
         self.assign(element, reference);
     }
 
+    pub(crate) fn unbuilt_path(&mut self, label: &str, color: u32, notice: &str) {
+        let element = self.element(label, color);
+        self.provenance[element].push(notice.to_string());
+    }
+
     pub(crate) fn finish(self, description: impl Fn(&str) -> Option<String>) -> LsynthGroups {
         let labels = self
             .labels

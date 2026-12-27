@@ -1,4 +1,6 @@
-use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
+use brick_ldraw::ldcad_path::{
+    DonorPiece, FlexibleDonor, FlexibleDonors, MAX_FILE_PATH_PIECES, MAX_PATH_CAPS, MAX_PATH_PIECES,
+};
 use brick_ldraw::model::{path_sources, BakeOptions, BakedModel, ModelSource, PATH_PART_META};
 use brick_math::affine::Affine;
 
@@ -359,4 +361,131 @@ fn a_path_with_hundreds_of_caps_drops_thousands_of_fallback_lines_without_reread
     assert_eq!(placed("3005.dat"), 900);
     assert_eq!(placed("my-path.ldr"), 1);
     assert_eq!(model.instances.len(), 901);
+}
+
+const AS_IS: &str = "1 0 0 0 1 0 0 0 1";
+
+fn told(model: &BakedModel) -> Vec<(&str, &str)> {
+    model
+        .lsynth
+        .labels
+        .iter()
+        .zip(&model.lsynth.provenance)
+        .map(|(label, notes)| (label.as_str(), notes[0].as_str()))
+        .collect()
+}
+
+fn beside_a_brick(text: &str) -> String {
+    text.replacen(
+        "0 Yard\n",
+        &format!("0 Yard\n1 4 0 0 0 {AS_IS} 3001.dat\n"),
+        1,
+    )
+}
+
+const SKIN: &str = "[donPart=ldcRigid3mmHoseSeg.dat]";
+
+#[test]
+fn a_path_of_endless_pieces_is_left_as_saved_and_the_report_says_so() {
+    let hose = beside_a_brick(&path_model(STRAIGHT, ""));
+    let second = format!("0 !LDCAD PATH_SKIN {SKIN} [segsGrp=1] [segsCnt=1e19]\n");
+    let too_many = format!("its path takes more than {MAX_PATH_PIECES} pieces");
+    for endless in [
+        hose.replace(SKIN, &format!("{SKIN} [segsCnt=1e9]")),
+        hose.replace(SKIN, &format!("{SKIN} [segsCnt=1e19]")),
+        hose.replace(SKIN, &format!("{SKIN} [segsGrp=1] [segsCnt=1e19]")) + &second,
+        hose.replace(SKIN, &format!("{SKIN} [segSize=0.001]")),
+        hose.replace(SKIN, &format!("{SKIN} [donYSize=0.001]")),
+        hose.replace("posOri=100 0 0", "posOri=60000 0 0"),
+        hose.replace(STRAIGHT, &STRAIGHT.repeat(MAX_PATH_PIECES)),
+    ] {
+        let model = bake(&endless, &donors());
+        assert_eq!(
+            told(&model),
+            [("My path", format!("left out: {too_many}").as_str())]
+        );
+        assert_eq!(model.instances.len(), 1);
+        assert!(path_sources(&endless, &donors()).is_empty());
+
+        let saved = format!(
+            "{endless}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n1 16 0 0 0 {AS_IS} 4-4cyli.dat\n"
+        );
+        let model = bake(&saved, &donors());
+        assert_eq!(
+            told(&model),
+            [(
+                "My path",
+                format!("drawn as saved in the file: {too_many}").as_str()
+            )]
+        );
+        assert_eq!(model.instances[1].part, "4-4cyli.dat");
+    }
+    let longest = hose.replace(SKIN, &format!("{SKIN} [segsCnt={MAX_PATH_PIECES}]"));
+    let sources = path_sources(&longest, &donors());
+    assert_eq!(pieces(&sources["my-path.ldr"]).len(), MAX_PATH_PIECES);
+}
+
+#[test]
+fn a_path_of_more_caps_than_ends_is_left_as_saved_and_the_report_says_so() {
+    let cap = "0 !LDCAD PATH_CAP [part=3005.dat] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]\n";
+    let capped = beside_a_brick(&path_model(STRAIGHT, &cap.repeat(MAX_PATH_CAPS + 1)));
+    let too_many = format!("its path has more than {MAX_PATH_CAPS} end caps");
+    let model = bake(&capped, &donors());
+    assert_eq!(
+        told(&model),
+        [("My path", format!("left out: {too_many}").as_str())]
+    );
+
+    let mesh = "0 !LDCAD GENERATED [generator=LDCad 1.6c]\n4 16 0 -2 0 0 2 0 100 2 0 100 -2 0\n";
+    let model = bake(&format!("{capped}{mesh}"), &donors());
+    assert_eq!(model.instances.len(), 2);
+    assert_eq!(
+        model.lsynth.provenance,
+        [[
+            "drawn as the builder's own mesh".to_string(),
+            format!("only the end caps the file holds shapes for are drawn: {too_many}"),
+        ]]
+    );
+}
+
+#[test]
+fn a_file_of_long_paths_keeps_the_ones_that_fit_its_limit() {
+    let section = |name: &str, count: usize| {
+        path_model(STRAIGHT, "")
+            .split_once("0 FILE my-path.ldr\n0 My path\n")
+            .map(|(_, path)| {
+                let path = path.replace(SKIN, &format!("{SKIN} [segsCnt={count}]"));
+                format!("0 FILE {name}.ldr\n0 {name}\n{path}")
+            })
+            .expect("a path section")
+    };
+    let mut paths = vec![("long", MAX_PATH_PIECES); MAX_FILE_PATH_PIECES / MAX_PATH_PIECES + 1];
+    paths[1] = ("short", 5);
+    paths.push(("short", 5));
+    let names: Vec<String> = (0..)
+        .zip(&paths)
+        .map(|(at, (name, _))| format!("{name}{at}"))
+        .collect();
+    let placed: String = names
+        .iter()
+        .map(|name| format!("1 16 0 0 0 {AS_IS} {name}.ldr\n"))
+        .collect();
+    let sections: String = names
+        .iter()
+        .zip(&paths)
+        .map(|(name, (_, count))| section(name, *count))
+        .collect();
+    let model = bake(
+        &format!("0 FILE yard.ldr\n0 Yard\n{placed}{sections}"),
+        &donors(),
+    );
+    let over =
+        format!("left out: the file's paths take more than {MAX_FILE_PATH_PIECES} pieces together");
+    let left_out: Vec<(&str, &str)> = told(&model)
+        .into_iter()
+        .filter(|(_, note)| note.starts_with("left out"))
+        .collect();
+    let last = format!("long{}", MAX_FILE_PATH_PIECES / MAX_PATH_PIECES);
+    assert_eq!(left_out, [(last.as_str(), over.as_str())]);
+    assert_eq!(model.instances.len(), paths.len() - 1);
 }

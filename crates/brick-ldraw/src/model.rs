@@ -7,6 +7,7 @@ use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::{INHERIT_COLOR, MAX_TRIANGLES};
 use crate::ldcad_path::{
     DonorIndex, FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
+    PathRefusal, MAX_FILE_PATH_PIECES,
 };
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
@@ -560,6 +561,7 @@ struct Section {
     category_lines: Vec<String>,
     flexible: bool,
     path_paint: Option<Paint>,
+    path_notice: Option<String>,
 }
 
 impl Section {
@@ -838,6 +840,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                     .collect(),
                 flexible: false,
                 path_paint: None,
+                path_notice: None,
             }
         })
         .collect();
@@ -1122,6 +1125,7 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
             .get(&ldraw::normalize_reference(reference))
             .is_some_and(|&at| generated[at] && sections[at].has_geometry())
     };
+    let mut pieces_left = MAX_FILE_PATH_PIECES;
     let mut rebuilds = Vec::new();
     for (at, section) in sections.iter().enumerate() {
         let Some(path) = &section.ldcad_path else {
@@ -1152,18 +1156,34 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
             })
             .collect();
         let content = PathContent { loose, references };
-        if let Some(rebuild) = path.rebuild(
+        let rebuilt = path.rebuild(
             &content,
             donors,
             &embedded,
             &fallback_section,
             &mesh_section,
-        ) {
-            rebuilds.push((at, rebuild));
+            pieces_left,
+        );
+        if let Some(rebuilt) = rebuilt.transpose() {
+            let taken = rebuilt.as_ref().map_or(0, |path| path.pieces.len());
+            pieces_left = pieces_left.saturating_sub(taken);
+            rebuilds.push((at, rebuilt));
         }
     }
-    for (at, rebuild) in rebuilds {
+    for (at, rebuilt) in rebuilds {
         let section = &mut sections[at];
+        let rebuild = match rebuilt {
+            Ok(rebuild) => rebuild,
+            Err(refusal) => {
+                let kept = if section.draws_anything() {
+                    "drawn as saved in the file"
+                } else {
+                    "left out"
+                };
+                section.path_notice = Some(format!("{kept}: {refusal}"));
+                continue;
+            }
+        };
         let source_lines = std::mem::take(&mut section.source_lines);
         let mut kept = Vec::with_capacity(section.lines.len() + rebuild.pieces.len());
         let mut kept_sources = Vec::with_capacity(kept.capacity());
@@ -1915,6 +1935,13 @@ fn path_paint(at: usize, section: &Section, path: &PathRebuild) -> Option<Paint>
         })
 }
 
+fn note_unbuilt_path(section: &Section, paint: Paint, out: &mut WalkOutput) {
+    if let Some(notice) = &section.path_notice {
+        out.lsynth
+            .unbuilt_path(&section.header.title, paint.code, notice);
+    }
+}
+
 fn place_caps(
     model: &Walk,
     path: &PathRebuild,
@@ -1989,6 +2016,7 @@ fn walk(
         place_caps(model, path, matrix, inherited, holder, out);
         return Ok(());
     }
+    note_unbuilt_path(current, inherited, out);
     if current.has_geometry() {
         *out.loose.entry(section).or_default() += 1;
     }
@@ -2086,6 +2114,7 @@ fn walk(
                     );
                     place_caps(model, path, &child_matrix, placement, holder, out);
                 } else {
+                    note_unbuilt_path(&model.sections[child], paint, out);
                     let lsynth_part = model.sections[child].lsynth.keyword;
                     synth.classify(&mut out.lsynth, &part_instance(lsynth_part));
                 }
