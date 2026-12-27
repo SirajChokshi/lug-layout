@@ -108,10 +108,9 @@ const TRY_AGAIN = "Try again";
 type OutcomeOffer = "retry-import" | "retry-world";
 
 function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
-  const { modelImport, importRetry, worldRetry } = snapshot;
+  const { importRetry, importRetryOutcome, worldRetry } = snapshot;
   if (worldRetry !== null && worldRetry.outcome === serial) return "retry-world";
-  if (modelImport?.outcome?.serial !== serial) return null;
-  if (importRetry !== null) return "retry-import";
+  if (importRetry !== null && importRetryOutcome === serial) return "retry-import";
   return null;
 }
 

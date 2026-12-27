@@ -1,9 +1,9 @@
 import {
   EDITOR,
+  PALETTE,
   mainThreadModules,
   type CatalogColorView,
   type EditorSnapshot,
-  type IEditor,
   type TrackBrushChoice,
 } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -50,7 +50,7 @@ const BRUSHES: ReadonlyArray<TrackBrushChoice> = [
   },
 ];
 
-function editor(): IEditor {
+function editor(): Container {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -59,19 +59,27 @@ function editor(): IEditor {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  return container.get(EDITOR);
+  return container;
 }
 
 function renderSection(trackBrushes: ReadonlyArray<TrackBrushChoice>): void {
-  const editing = editor();
+  const container = editor();
+  const editing = container.get(EDITOR);
   const snapshot: EditorSnapshot = {
     ...editing.snapshot(),
     status: "ready",
     readOnly: false,
     mode: "track",
     trackBrushes,
+    allowThirdParty: true,
   };
-  render(createElement(TrackToolSection, { editor: editing, snapshot }));
+  render(
+    createElement(TrackToolSection, {
+      editor: editing,
+      snapshot,
+      search: container.get(PALETTE).search,
+    }),
+  );
 }
 
 it("names a brush's colour once in each Track system choice's tooltip, whether or not its label already names it", () => {
@@ -81,6 +89,7 @@ it("names a brush's colour once in each Track system choice's tooltip, whether o
     "9V · Dark Bluish Grey: 7 pieces",
     "9V · Dark Grey: 6 pieces",
     "RC / Powered Up, Dark Bluish Grey: 2 pieces",
+    "Fx Bricks (third-party: Fx Bricks), Dark Bluish Grey: 2 pieces, no straight and curve to draw with",
   ]);
 });
 
