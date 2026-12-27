@@ -82,9 +82,12 @@ test("a named version compared in the 2D plan marks a user's own model moved, a 
   await legend.getByRole("button", { name: "Stop" }).click();
   await expect(legend).toHaveCount(0);
 
-  page.once("dialog", (confirm) => void confirm.accept());
   await chooseFromFileMenu(page, "world-versions");
   await dialog.getByRole("button", { name: "Delete version BW 2027 v1" }).click();
+  const confirmation = page.getByRole("alertdialog", { name: 'Delete version "BW 2027 v1"?' });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toHaveCount(0);
   await expect(dialog.locator("[data-version]")).toHaveCount(0);
 });
 

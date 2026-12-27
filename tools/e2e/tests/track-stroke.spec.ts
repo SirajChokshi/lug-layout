@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
+import { readFile, writeFile } from "node:fs/promises";
+import { EditorPage, TRACK_ITEM, type LatticePoint, type TrackEnd } from "./editor-page.ts";
 
 const POINT_SPACING_LDU = 40;
 const HAND_WOBBLE_LDU = 24;
@@ -11,6 +11,14 @@ const BEND_RADIUS_LDU = 800;
 const COTTAGE_NAME = "custom-cottage.ldr";
 const COTTAGE_AT: LatticePoint = { x: 0, z: 0 };
 const WALL_HALF_LDU = 80;
+const STUD_LDU = 20;
+const HALF_TURN = 8;
+const SIDING_ASIDE_LDU = 2 * STUD_LDU;
+const USERS_YARD = new URL(
+  "../../../packages/import/test-data/my-twin-line-yard.ldr",
+  import.meta.url,
+);
+const YARD_NAME = "my-twin-line-yard.ldr";
 
 function line(from: LatticePoint, to: LatticePoint): LatticePoint[] {
   const steps = Math.max(
@@ -199,4 +207,79 @@ test("Esc during a track stroke clears the stroke and keeps the track tool, so t
   await expect(editor.root).toHaveAttribute("data-mode", "track");
   await editor.escape();
   await expect(editor.root).toHaveAttribute("data-mode", "select");
+});
+
+test("a stroke from a siding's end toward a user's yard's open end that no track can join says how far off it is and where the stroke could join", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const file = test.info().outputPath(YARD_NAME);
+  await writeFile(file, await readFile(USERS_YARD));
+  await editor.serveLdrawLibrary();
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(300);
+  await editor.placeAt(imported.item, { x: 800, z: 0 });
+  await editor.escape();
+  const moduleEnd = (await editor.trackEnds())
+    .filter((end: TrackEnd) => end.heading === HALF_TURN)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!moduleEnd) throw new Error("the user's yard has no open end facing west");
+  await editor.choose(TRACK_ITEM);
+  const sidingZ = moduleEnd.zLdu + SIDING_ASIDE_LDU;
+  const siding = await editor.dragTrack(
+    { x: moduleEnd.xLdu - 64 * STUD_LDU, z: sidingZ },
+    { x: moduleEnd.xLdu - 32 * STUD_LDU, z: sidingZ },
+  );
+  expect(siding.lastCommit).toBe("laid");
+  const sidingEnd = (await editor.trackEnds()).find(
+    (end: TrackEnd) => end.heading === 0 && end.zLdu === sidingZ && end.xLdu < moduleEnd.xLdu,
+  );
+  if (!sidingEnd) throw new Error("the siding has no open end facing the yard");
+  const from = await editor.screenOf({ x: sidingEnd.xLdu, z: sidingEnd.zLdu });
+  const to = await editor.screenOf({ x: moduleEnd.xLdu, z: moduleEnd.zLdu });
+  await page.mouse.move(from.sx, from.sy);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(
+      from.sx + ((to.sx - from.sx) * step) / 8,
+      from.sy + ((to.sy - from.sy) * step) / 8,
+    );
+  }
+  await expect.poll(() => editor.toolHint()).toContain("no exact join");
+  const held = await editor.toolHint();
+  await page.screenshot({ path: test.info().outputPath("stroke-join-miss.png") });
+  await page.mouse.up();
+  const released = await editor.trackCounts();
+  await expect.poll(() => editor.toolHint()).toContain("Nothing laid");
+  const after = await editor.toolHint();
+
+  expect(held).toMatch(/target \d+ studs ahead/u);
+  expect(held).toContain("this run would join exactly at the ghost's end");
+  expect(held).toContain("move the module");
+  expect(released.lastCommit).toBe("refused-impossible");
+  expect(released.pieces).toBe(siding.pieces);
+  expect(after).toMatch(/target \d+ studs ahead/u);
+
+  const curved = (await editor.trackEnds()).find((end: TrackEnd) => end.heading % 4 !== 0);
+  if (!curved) throw new Error("the user's yard has no skewed open end");
+  const skewedTo = await editor.screenOf({
+    x: Math.round(curved.xLdu / STUD_LDU) * STUD_LDU,
+    z: Math.round(curved.zLdu / STUD_LDU) * STUD_LDU,
+  });
+  await page.mouse.move(from.sx, from.sy);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(
+      from.sx + ((skewedTo.sx - from.sx) * step) / 8,
+      from.sy + ((skewedTo.sy - from.sy) * step) / 8,
+    );
+  }
+  await expect.poll(() => editor.toolHint()).toContain("target off this run's line");
+  const skewedHeld = await editor.toolHint();
+  await page.mouse.up();
+  expect(skewedHeld).toContain("no exact join");
+  expect(skewedHeld).not.toMatch(/about \d+ studs/u);
+  expect((await editor.trackCounts()).pieces).toBe(siding.pieces);
 });

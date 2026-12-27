@@ -16,6 +16,7 @@ import {
   type ChangeEvent,
   type MouseEvent,
 } from "react";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 
 const MM_PER_UNIT = { m: 1000, cm: 10, mm: 1, ft: 304.8, in: 25.4 } as const;
 type DistanceUnit = keyof typeof MM_PER_UNIT;
@@ -104,8 +105,15 @@ function UnderlayCalibrator({
   );
   const [unit, setUnit] = useState<DistanceUnit>("m");
   useEffect(() => dialog.current?.showModal(), []);
-  const ready = calibration(points, distance, unit);
+  useDialogFocus(dialog);
   const [from, to] = points;
+  const topCorners: ReadonlyArray<PixelPoint> = size
+    ? [
+        [0, 0],
+        [size.width, 0],
+      ]
+    : [];
+  const ready = calibration(from ? points : topCorners, distance, unit);
   const apply = (): void => {
     if (ready) onApply(ready);
   };
@@ -154,11 +162,13 @@ function UnderlayCalibrator({
       </div>
       <div className="underlay-distance">
         <span>
-          {from ? `First point ${from[0]}, ${from[1]} px` : "Click the first point"}
+          {from
+            ? `First point ${from[0]}, ${from[1]} px`
+            : "Click the first point, or type the picture's width"}
           {from && (to ? ` · second ${to[0]}, ${to[1]} px` : " · click the second point")}
         </span>
         <label>
-          Distance between them
+          {from ? "Distance between them" : "Width of the whole picture"}
           <input
             type="number"
             min="0"
@@ -166,7 +176,11 @@ function UnderlayCalibrator({
             name="underlay-distance"
             value={distance}
             onChange={(event) => setDistance(event.target.value)}
-            onKeyDown={(event) => event.key === "Enter" && apply()}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              apply();
+            }}
           />
         </label>
         <select
@@ -229,6 +243,22 @@ function PositionField({
   );
 }
 
+function useUnsettled<T>(
+  stored: T,
+  onChange: (next: T) => Promise<void>,
+): readonly [T, (next: T) => void] {
+  const latestChange = useRef(0);
+  const [unsettled, setUnsettled] = useState<T | null>(null);
+  const change = (next: T): void => {
+    const turn = ++latestChange.current;
+    setUnsettled(next);
+    void onChange(next).finally(() => {
+      if (turn === latestChange.current) setUnsettled(null);
+    });
+  };
+  return [unsettled ?? stored, change];
+}
+
 function OpacityField({
   opacity,
   onChange,
@@ -236,9 +266,7 @@ function OpacityField({
   readonly opacity: number;
   readonly onChange: (opacity: number) => Promise<void>;
 }) {
-  const latestChange = useRef(0);
-  const [unsettled, setUnsettled] = useState<number | null>(null);
-  const shown = unsettled ?? opacity;
+  const [shown, change] = useUnsettled(opacity, onChange);
   return (
     <label className="underlay-opacity">
       Opacity
@@ -249,14 +277,7 @@ function OpacityField({
         max="100"
         step="5"
         value={shown}
-        onChange={(event) => {
-          const change = ++latestChange.current;
-          const next = Number(event.target.value);
-          setUnsettled(next);
-          void onChange(next).finally(() => {
-            if (change === latestChange.current) setUnsettled(null);
-          });
-        }}
+        onChange={(event) => change(Number(event.target.value))}
       />
       {shown}%
     </label>
@@ -266,10 +287,14 @@ function OpacityField({
 function UnderlayFields({
   view,
   readOnly,
+  locked,
+  onLock,
   edit,
 }: {
   readonly view: UnderlayView;
   readonly readOnly: boolean;
+  readonly locked: boolean;
+  readonly onLock: (locked: boolean) => void;
   readonly edit: (patch: UnderlayPatch) => Promise<void>;
 }) {
   const { record } = view;
@@ -279,7 +304,7 @@ function UnderlayFields({
         {view.name} · 1 px = {Number(view.mmPerPixel.toPrecision(3))} mm. The first point you picked
         sits at the position below.
       </p>
-      <fieldset className="underlay-position" disabled={record.locked}>
+      <fieldset className="underlay-position" disabled={locked}>
         <PositionField
           label="First point x"
           name="underlay-x"
@@ -298,8 +323,8 @@ function UnderlayFields({
         <input
           type="checkbox"
           name="underlay-locked"
-          checked={record.locked}
-          onChange={(event) => void edit({ locked: event.target.checked })}
+          checked={locked}
+          onChange={(event) => onLock(event.target.checked)}
         />
         Locked: it can't be moved, rescaled, replaced or removed
       </label>
@@ -356,7 +381,10 @@ export function UnderlaySection({
         field.value = "";
       });
   };
-  const locked = readOnly || (view?.record.locked ?? false);
+  const [locked, setLocked] = useUnsettled(view?.record.locked ?? false, (next) =>
+    edit({ locked: next }),
+  );
+  const held = readOnly || (view !== null && locked);
   return (
     <section
       className="plan-section"
@@ -365,7 +393,13 @@ export function UnderlaySection({
     >
       <h3>Floor plan underlay</h3>
       {view ? (
-        <UnderlayFields view={view} readOnly={readOnly} edit={edit} />
+        <UnderlayFields
+          view={view}
+          readOnly={readOnly}
+          locked={locked}
+          onLock={setLocked}
+          edit={edit}
+        />
       ) : (
         <p className="plan-meta">
           Trace the hall from a PNG or JPEG floor plan: pick two points on it and type the distance
@@ -376,7 +410,7 @@ export function UnderlaySection({
         <button
           type="button"
           data-action="choose-underlay"
-          disabled={locked}
+          disabled={held}
           onClick={() => input.current?.click()}
         >
           {view ? "Replace image" : "Choose floor plan"}
@@ -385,7 +419,7 @@ export function UnderlaySection({
           <button
             type="button"
             data-action="rescale-underlay"
-            disabled={locked}
+            disabled={held}
             onClick={() => {
               latestPick.current++;
               setPicked({ imageUrl: URL.createObjectURL(view.image) });
@@ -398,7 +432,7 @@ export function UnderlaySection({
           <button
             type="button"
             data-action="remove-underlay"
-            disabled={locked}
+            disabled={held}
             onClick={() => void underlay.remove().then(report)}
           >
             Remove

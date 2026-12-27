@@ -51,6 +51,8 @@ test("a held oval, siding, a drawn run and a user's own oval say their size and 
 
   await hold(SIDING, MIDDLE);
   await expect(hud).toContainText(/Passing siding · \d+ studs long · \d+ × \d+ studs/u);
+  await expect(hud).toContainText(`fits on ${TABLE} if you move it in`);
+  await page.keyboard.press(".");
   await expect(hud).toContainText(`too big for ${TABLE}`);
 
   await editor.escape();

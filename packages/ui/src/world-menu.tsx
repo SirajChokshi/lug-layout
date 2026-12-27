@@ -11,6 +11,7 @@ import {
   type WorldFileOpeningView,
 } from "@brr/client";
 import { useState } from "react";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
@@ -102,11 +103,18 @@ function UnloadedList({
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly readOnly: boolean;
 }) {
+  const confirmations = useConfirmations();
   if (unloaded.length === 0) return null;
   const onDelete = (item: UnloadedView): void => {
-    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
-      editor.removeUnloaded(item.id);
-    }
+    void confirmations
+      .ask({
+        title: `Delete ${item.label} from this world?`,
+        detail: "This can't be undone.",
+        action: "Delete",
+      })
+      .then((confirmed) => {
+        if (confirmed) editor.removeUnloaded(item.id);
+      });
   };
   return (
     <details className="world-unloaded">
@@ -195,6 +203,7 @@ function openingText({ file, model }: WorldFileOpeningView): string {
 }
 
 export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
+  const confirmations = useConfirmations();
   const [open, setOpen] = useState(false);
   const { world, storageError, storageWarnings, readOnly } = snapshot;
   const modelImport = snapshot.modelImport;
@@ -209,6 +218,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   const needsAttention =
     storageWarnings.length > 0 ||
     failedSave ||
+    world?.save === "deleted" ||
     snapshot.importRetry !== null ||
     openingFile !== null ||
     retriesWorld;
@@ -222,12 +232,24 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   if (!reports) return null;
 
   const onDiscard = (): void => {
-    const question = snapshot.savedElsewhere
-      ? `Open the newer copy of "${world?.name ?? ""}"? The edits this tab couldn't save will be dropped.`
-      : `Discard the edits made since "${world?.name ?? ""}" was last saved?`;
-    if (window.confirm(question)) {
-      void editor.discardUnsavedEdits();
-    }
+    const name = world?.name ?? "";
+    void confirmations
+      .ask(
+        snapshot.savedElsewhere
+          ? {
+              title: `Open the newer copy of "${name}"?`,
+              detail: "The edits this tab couldn't save will be dropped.",
+              action: "Open newer copy",
+            }
+          : {
+              title: `Discard the edits made since "${name}" was last saved?`,
+              detail: "The world goes back to its last save.",
+              action: "Discard",
+            },
+      )
+      .then((confirmed) => {
+        if (confirmed) void editor.discardUnsavedEdits();
+      });
   };
 
   return (

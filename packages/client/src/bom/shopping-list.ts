@@ -1,5 +1,5 @@
 import type { PartShapeAsset } from "@brr/catalog";
-import { isCustomPartId, type BundleColor, type PartRole } from "@brr/schema/bundle";
+import { PieceKind, isCustomPartId, type BundleColor, type PartRole } from "@brr/schema/bundle";
 import { importedSha256 } from "@brr/schema/world";
 import {
   CATEGORY_LABEL,
@@ -64,10 +64,25 @@ export interface ShoppingGroup {
   readonly lines: ReadonlyArray<ShoppingLine>;
 }
 
+export const TRACK_KIND_LABEL: Readonly<Record<PieceKind, string>> = {
+  straight: "Straights",
+  curve: "Curves",
+  switch: "Switches",
+  crossing: "Crossings",
+};
+
+export interface TrackNeeded {
+  readonly kinds: ReadonlyArray<{ readonly kind: PieceKind; readonly quantity: number }>;
+  readonly total: number;
+  readonly inModels: number;
+  readonly unknown: number;
+}
+
 export interface ShoppingList {
   readonly asSets: ReadonlyArray<ShoppingGroup>;
   readonly asParts: ReadonlyArray<ShoppingGroup>;
   readonly splitsSets: boolean;
+  readonly trackNeeded: TrackNeeded | null;
 }
 
 type SectionLine = readonly [ShoppingSection, ShoppingLine];
@@ -96,6 +111,14 @@ class LineTally {
     this.lines.set(line.key, [section, { ...first, quantity: first.quantity + line.quantity }]);
   }
 
+  clear(): void {
+    this.lines.clear();
+  }
+
+  has(key: string): boolean {
+    return this.lines.has(key);
+  }
+
   groups(): ReadonlyArray<ShoppingGroup> {
     const entries = [...this.lines.values()];
     return SHOPPING_SECTIONS.flatMap((section) => {
@@ -109,6 +132,10 @@ export class ShoppingListBuilder {
   private readonly asSets = new LineTally();
   private readonly asParts = new LineTally();
   private splitsSets = false;
+  private readonly trackKinds = new Map<PieceKind, number>();
+  private trackTotal = 0;
+  private trackInModels = 0;
+  private trackUnknown = 0;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
   private readonly officialSets: ReadonlySet<string>;
   private readonly colorName: (ldrawColor: number) => string;
@@ -137,11 +164,44 @@ export class ShoppingListBuilder {
     this.addToBoth(this.partLine(partIndex, colorIndex, quantity, piece));
   }
 
+  holds(add: (builder: ShoppingListBuilder) => void, key: string, setsAsParts: boolean): boolean {
+    this.asSets.clear();
+    this.asParts.clear();
+    add(this);
+    return (setsAsParts ? this.asParts : this.asSets).has(key);
+  }
+
+  addLaidTrackKind(kind: PieceKind, quantity: number): void {
+    this.trackKinds.set(kind, (this.trackKinds.get(kind) ?? 0) + quantity);
+    this.trackTotal += quantity;
+  }
+
+  addModelTrackKind(kind: PieceKind | "unknown", quantity: number): void {
+    if (kind === "unknown") {
+      this.trackUnknown += quantity;
+      return;
+    }
+    this.addLaidTrackKind(kind, quantity);
+    this.trackInModels += quantity;
+  }
+
   list(): ShoppingList {
+    const tracked = this.trackTotal > 0 || this.trackUnknown > 0;
     return {
       asSets: this.asSets.groups(),
       asParts: this.asParts.groups(),
       splitsSets: this.splitsSets,
+      trackNeeded: tracked
+        ? {
+            kinds: PieceKind.options.map((kind) => ({
+              kind,
+              quantity: this.trackKinds.get(kind) ?? 0,
+            })),
+            total: this.trackTotal,
+            inModels: this.trackInModels,
+            unknown: this.trackUnknown,
+          }
+        : null,
     };
   }
 

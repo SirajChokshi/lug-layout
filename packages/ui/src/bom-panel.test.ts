@@ -47,6 +47,7 @@ it("counts the parts list only after the next frame has been shown", async () =>
       selectionLabel: null,
       plans: container.get(PLAN_SERVICE),
       thumbnails: null,
+      onShow: () => {},
       roster: container.get(CONTRIBUTOR_ROSTER),
     }),
   );
@@ -77,6 +78,7 @@ it("groups the parts list's scope choices under one name", () => {
       selectionLabel: null,
       plans,
       thumbnails: null,
+      onShow: () => {},
     }),
   );
 

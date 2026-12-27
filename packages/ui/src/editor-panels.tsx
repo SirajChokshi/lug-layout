@@ -42,6 +42,7 @@ import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { SelectionJoins } from "./selection-joins.tsx";
+import { SelectionColour } from "./selection-colour.tsx";
 import {
   useEffect,
   useId,
@@ -923,6 +924,15 @@ export function SelectionPanel({
               </div>
             </>
           )}
+          <SelectionColour
+            editor={editor}
+            disabled={
+              snapshot.readOnly ||
+              snapshot.status !== "ready" ||
+              snapshot.gesture !== null ||
+              snapshot.mode !== "select"
+            }
+          />
           {selection.layer && (
             <SelectionLayerField
               editor={editor}

@@ -49,6 +49,7 @@ interface BomPanelProps {
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
   readonly thumbnails: IPaletteThumbnails | null;
+  readonly onShow: (scope: BomScope, key: string, setsAsParts: boolean) => void;
   readonly defaultOpen?: boolean;
 }
 
@@ -413,6 +414,7 @@ export function BomPanel({
   selectionLabel,
   plans,
   thumbnails,
+  onShow,
   defaultOpen = true,
 }: BomPanelProps) {
   const plan = useActivePlan(plans);
@@ -439,7 +441,7 @@ export function BomPanel({
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
   const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? `${planVersion} ${builders.map((found) => `${found.id}:${found.name}`).join(",")}` : ""}`;
-  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
+  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0} ${source.exportName()}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(
     () => scopeOf(scopeKind, draft, planId, builder),
@@ -612,7 +614,13 @@ export function BomPanel({
         {error && <p className="error">{error}</p>}
         {bom && <UnloadedLines lines={bom.unloaded} />}
         {bom && <LeftOutLines lines={bom.leftOut} />}
-        {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+        {bom?.shopping && (
+          <ShoppingLines
+            list={bom.shopping}
+            thumbnails={thumbnails}
+            onShow={(lineKey, setsAsParts) => onShow(bom.scope, lineKey, setsAsParts)}
+          />
+        )}
         <div role="status">
           {bom && (
             <dl>

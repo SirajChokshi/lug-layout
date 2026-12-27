@@ -33,6 +33,10 @@ const SHARD_LIST = /^ {8}shard: \[([^\]]*)\]$/m;
 const NAMED_PART = /matrix\.part == '([\w-]+)'/g;
 const ONE_PART_AND_ITS_GUARD = /^\$\{\{ matrix\.part == '[\w-]+'(?: && (.+))? \}\}$/;
 const PNPM_SCRIPT = /^pnpm\s+([\w:-]+)\s*$/;
+const QUOTED = /'[^']*'/g;
+const PARENTHESIZED = /\([^()]*\)/g;
+const ADMITTED_MAIN_RUN =
+  "!cancelled() && github.ref == 'refs/heads/main' && (needs.main-turn.result == 'skipped' || (needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'true'))";
 const MISSED = "steps.cache.outputs.cache-hit != 'true'";
 
 interface Step {
@@ -81,11 +85,16 @@ function isSetup(step: Step): boolean {
   );
 }
 
+function topLevelOf(expression: string): string {
+  const outer = expression.replace(PARENTHESIZED, "");
+  return outer === expression ? outer : topLevelOf(outer);
+}
+
 function runsInOnePartOnly({ condition }: Step): boolean {
   const guard = condition === undefined ? null : ONE_PART_AND_ITS_GUARD.exec(condition);
   if (!guard) return false;
-  const [, rest] = guard;
-  return rest === undefined || !rest.includes("||") || (rest.startsWith("(") && rest.endsWith(")"));
+  const outer = topLevelOf((guard[1] ?? "").replace(QUOTED, ""));
+  return !outer.includes("||") && !/[()']/.test(outer);
 }
 
 function buildsRust(command: string): boolean {
@@ -143,10 +152,10 @@ describe("the rust-cache job", () => {
   const cache = steps.filter((step) => step.work === RUST_CACHE_ACTION);
   const builds = steps.filter((step) => step.kind === "run");
 
-  it("fills the key verify's parts read, on main alone, and keeps what it built when a check fails", () => {
+  it("fills the key verify's parts read, on admitted main runs alone, and keeps what it built when a check fails", () => {
     expect({
-      mainOnly: jobBlock("rust-cache").includes(
-        "\n    if: ${{ github.ref == 'refs/heads/main' }}\n",
+      admittedMainOnly: jobBlock("rust-cache").startsWith(
+        `  rust-cache:\n    needs: main-turn\n    if: \${{ ${ADMITTED_MAIN_RUN} }}\n`,
       ),
       caches: cache.map((step) => ({
         named: step.text.includes("- id: cache\n"),
@@ -155,7 +164,7 @@ describe("the rust-cache job", () => {
         saves: !step.text.includes("save-if"),
       })),
     }).toEqual({
-      mainOnly: true,
+      admittedMainOnly: true,
       caches: [{ named: true, shared: true, onFailure: true, saves: true }],
     });
   });
