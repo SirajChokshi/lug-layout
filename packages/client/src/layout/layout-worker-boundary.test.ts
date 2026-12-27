@@ -1,8 +1,10 @@
 import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
+import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import type { AimedBackend } from "../edit/aimed-backend.test-support.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
@@ -29,6 +31,58 @@ afterEach(() => {
 function engineState(container: Container): string {
   return container.get(LAYOUT_MODULE).status.state;
 }
+
+async function layStraightRun(editor: IEditor, backend: AimedBackend, wires: Wire[]) {
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-800, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, 0);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+}
+
+function drawnGhost(scene: ISceneBackend): () => { x: number; z: number } | null {
+  let held = false;
+  let drawn: { x: number; z: number } | null = null;
+  vi.spyOn(scene, "setGhost").mockImplementation((ghost) => {
+    held = ghost !== null;
+    drawn = null;
+  });
+  vi.spyOn(scene, "placeGhost").mockImplementation((x, _yLdu, z) => {
+    if (held) drawn = { x, z };
+  });
+  return () => drawn;
+}
+
+it.each([
+  { where: "on the table", item: "omr:10185-1", x: 200, z: 120, onRails: false },
+  { where: "on laid track", item: "omr:10133-1", x: 0, z: 0, onRails: true },
+])(
+  "draws a set picked for the first time where the pointer rests $where, once the worker has answered",
+  async ({ item, x, z, onRails }) => {
+    const wires: Wire[] = [];
+    const { editor, backend } = await editorOn(wires);
+    if (onRails) await layStraightRun(editor, backend, wires);
+    editor.chooseItem(null);
+    const drawn = drawnGhost(backend);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.chooseItem(item);
+    do await settle(wires);
+    while (editor.snapshot().pendingItem !== null);
+    await settle(wires);
+
+    expect({ onRails: editor.snapshot().hover?.onRails, drawn: drawn() }).toEqual({
+      onRails,
+      drawn: { x: expect.closeTo(x), z: expect.closeTo(z) },
+    });
+  },
+  120_000,
+);
 
 it("restarts a failed layout worker, ends the old one, and replays the world the builder made", async () => {
   const wires: Wire[] = [];
@@ -73,16 +127,7 @@ it("restarts a failed layout worker, ends the old one, and replays the world the
 it("restarts a failed layout worker on a world with trains without stopping the editor", async () => {
   const wires: Wire[] = [];
   const { editor, backend, container } = await editorOn(wires);
-  editor.chooseItem(trackToolId("ldraw:74746"));
-  backend.aim(-800, 0);
-  editor.pointerMove(0, 0);
-  editor.dragStart(0, 0);
-  for (let step = 1; step <= 8; step++) {
-    backend.aim(-800 + step * 200, 0);
-    editor.dragMove(0, 0);
-  }
-  editor.dragEnd(0, 0, 0);
-  await settle(wires);
+  await layStraightRun(editor, backend, wires);
   editor.chooseItem("omr:10133-1");
   await settle(wires);
   backend.aim(0, 0);
