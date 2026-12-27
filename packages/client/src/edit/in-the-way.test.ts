@@ -266,3 +266,58 @@ it(
   },
   TIMEOUT_MS,
 );
+
+const MY_SIDING = [
+  "1 0 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+];
+
+it(
+  "says that a track module would cross another module's own track when a click tries to stand it there",
+  async () => {
+    const { editor, backend } = await startFramedEditor();
+    const siding = await importUsersBricks(editor, "my-siding.ldr", MY_SIDING);
+    editor.setPlacementMode("precise");
+    await placeAt(editor, backend, siding, 0, 0);
+    await placeAt(editor, backend, siding, 2 * STUD_LDU, 7 * STUD_LDU);
+    expect(editor["outcomes"].latest()?.text).toEqual({
+      tone: "refused",
+      headline: "Can't place",
+      detail: "crosses the Train Track 9V Straight laid there",
+    });
+    expect(editor["searchModels"].size).toBe(1);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "takes the place of either of two track modules, whichever of them it was held over before",
+  async () => {
+    const { editor, backend } = await startFramedEditor();
+    const yard = await importUsersBricks(editor, "my-yard.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]);
+    const cappedBrick = await importUsersBricks(editor, "my-capped-brick.ldr", [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]);
+    editor.setPlacementMode("precise");
+    const yards = [0, POST_AWAY_X];
+    for (const x of yards) await placeAt(editor, backend, yard, x, 0);
+    await chosen(editor, cappedBrick);
+    const offered = [];
+    for (const x of [...yards, ...yards]) {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      await settled();
+      const hover = editor.snapshot().hover;
+      offered.push({
+        replaces: hover?.placement?.lifts.map(({ pose }) => pose.x),
+        refusal: hover?.refusal,
+      });
+    }
+    expect(offered).toEqual([...yards, ...yards].map((x) => ({ replaces: [x], refusal: null })));
+  },
+  TIMEOUT_MS,
+);
