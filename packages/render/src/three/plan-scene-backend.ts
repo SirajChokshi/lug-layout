@@ -649,13 +649,13 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly outlines = new LineBasicNodeMaterial({
     color: OUTLINE_COLOR,
     transparent: true,
-    depthFunc: AlwaysDepth,
+    depthWrite: false,
   });
   private readonly dimmedOutlines = new LineBasicNodeMaterial({
     color: OUTLINE_COLOR,
     transparent: true,
     opacity: DIMMED_LEVEL_OPACITY,
-    depthFunc: AlwaysDepth,
+    depthWrite: false,
   });
   private readonly centrelines = new LineBasicNodeMaterial({
     color: GROUND_CENTRELINE_SRGB,

@@ -754,7 +754,7 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws track lines after a model's glyph and over it whatever its height, so track laid on a model's own plate stays in the plan", () => {
+  it("draws track lines after a model's glyph, the centreline over it whatever its height and the outline only where nothing stands higher, so a train on the track covers its sleepers' lines", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());
     const roofHigh = placements(0, 0, 0);
@@ -787,7 +787,7 @@ describe("the plan scene", () => {
     }).toEqual({
       glyphAboveTheLines: true,
       linesAfterGlyphsInTheirPass: true,
-      linesIgnoreGlyphDepth: [true, true],
+      linesIgnoreGlyphDepth: [false, true],
     });
   });
 
