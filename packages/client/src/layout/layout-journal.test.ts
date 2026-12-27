@@ -702,3 +702,100 @@ it("keeps one entry for each thing that stands in the world, however often it is
 
   expect(kept()).toEqual(once);
 }, 120_000);
+
+const ENGINE_COPIES = [
+  ["solverLoad", "solverUnload"],
+  ["volumesLoad", "volumesUnload"],
+  ["volumesBody", "volumesBodyUnload"],
+  ["restLoad", "restUnload"],
+] as const;
+
+function engineCopies(wires: ReadonlyArray<Wire>): () => Readonly<Record<string, number>> {
+  const engine = wires[0]?.session?.["kernel"];
+  if (!engine) throw new Error("the layout worker has no engine");
+  const watch = (name: string, seen: (key: unknown) => void): void => {
+    const call: unknown = Reflect.get(engine, name);
+    if (typeof call !== "function") throw new Error(`the engine has no ${name}`);
+    Reflect.set(engine, name, (...args: ReadonlyArray<unknown>): unknown => {
+      seen(args[1]);
+      return Reflect.apply(call, engine, args);
+    });
+  };
+  const kept = ENGINE_COPIES.map(([load, unload]) => {
+    const keys = new Set<unknown>();
+    watch(load, (key) => keys.add(key));
+    watch(unload, (key) => keys.delete(key));
+    return [load, keys] as const;
+  });
+  return () => Object.fromEntries(kept.map(([load, keys]) => [load, keys.size]));
+}
+
+it("lets go of the models nothing uses any more, however often track is moved", async () => {
+  const rig = await rigged();
+  const { editor, wires } = rig;
+  const inEngine = engineCopies(wires);
+  await rig.stroke([-48 * STUD_LDU, 40 * STUD_LDU], [48 * STUD_LDU, 40 * STUD_LDU]);
+  const link = rig.container.get(LAYOUT_LINK);
+  const moved = async (dx: number): Promise<void> => {
+    editor.selectAll();
+    editor.moveSelectionBy(dx, 0, 0);
+    await rig.frames(2);
+  };
+  const known = async () => {
+    collectGarbage();
+    await rig.frames(1);
+    await moved(8 * STUD_LDU);
+    collectGarbage();
+    await rig.frames(1);
+    return {
+      page: link["journal"]["defined"].size,
+      worker: wires[0]?.session?.["models"].size ?? 0,
+      engine: inEngine(),
+    };
+  };
+  const atFirst = await known();
+  const made = link["nextId"];
+  for (let k = 0; k < 10; k++) await moved(8 * STUD_LDU);
+
+  const later = await known();
+
+  expect({ later, made: link["nextId"] - made > atFirst.page * 2 }).toEqual({
+    later: atFirst,
+    made: true,
+  });
+}, 120_000);
+
+it("lets go of the bodies nothing uses any more, once they stood in the world and were taken away", async () => {
+  const { wires, container, frames } = await rigged();
+  const link = container.get(LAYOUT_LINK);
+  const search = container.get(PLACEMENT_SEARCH);
+  const inEngine = engineCopies(wires);
+  const placedOnce = async (placement: number): Promise<void> => {
+    const item = `body-${placement}`;
+    const facts = tiltedBody(container.get(SNAP_SHAPES), GENDER_MALE);
+    const body = await answered(wires, () => search.body(item, facts));
+    search.add(placement, body, { x: 0, z: 0, yPlates: 0, rot: 0 }, item);
+    link.flush();
+    await settle(wires);
+    search.remove(placement);
+    link.flush();
+    await settle(wires);
+  };
+  const known = async (placement: number) => {
+    collectGarbage();
+    await frames(1);
+    await placedOnce(placement);
+    collectGarbage();
+    await frames(1);
+    return {
+      page: link["journal"]["defined"].size,
+      worker: wires[0]?.session?.["bodies"].size ?? 0,
+      engine: inEngine(),
+    };
+  };
+  await placedOnce(0);
+  const atFirst = await known(1);
+  for (let placement = 2; placement < 12; placement++) await placedOnce(placement);
+
+  expect(await known(12)).toEqual(atFirst);
+}, 120_000);
