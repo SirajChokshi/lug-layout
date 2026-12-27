@@ -1595,6 +1595,2266 @@
       }
     },
     {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 262,
+      "from": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT",
+      "to": "1 0 130 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 263,
+      "from": "1 0 79 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT",
+      "to": "1 0 80 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 264,
+      "from": "1 0 109 -62 0 -1 0 0 0 1 0 0 0 -1 3795.DAT",
+      "to": "1 0 110 -62 0 -1 0 0 0 1 0 0 0 -1 3795.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 265,
+      "from": "1 0 159 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT",
+      "to": "1 0 160 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 266,
+      "from": "1 0 179 -62 0 0 0 -1 0 1 0 1 0 0 3023.DAT",
+      "to": "1 0 180 -62 0 0 0 -1 0 1 0 1 0 0 3023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 267,
+      "from": "1 0 149 -70 0 -1 0 0 0 1 0 0 0 -1 3020.DAT",
+      "to": "1 0 150 -70 0 -1 0 0 0 1 0 0 0 -1 3020.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 268,
+      "from": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT",
+      "to": "1 0 70 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 269,
+      "from": "1 0 119 -54 0 0 0 -1 0 1 0 1 0 0 3666.DAT",
+      "to": "1 0 120 -54 0 0 0 -1 0 1 0 1 0 0 3666.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 270,
+      "from": "1 0 119 -46 0 -1 0 0 0 1 0 0 0 -1 3002.DAT",
+      "to": "1 0 120 -46 0 -1 0 0 0 1 0 0 0 -1 3002.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 271,
+      "from": "1 0 119 -62 -40 0 0 -1 0 1 0 1 0 0 3069B.DAT",
+      "to": "1 0 120 -62 -40 0 0 -1 0 1 0 1 0 0 3069B.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 272,
+      "from": "1 0 119 -62 40 0 0 -1 0 1 0 1 0 0 3069B.DAT",
+      "to": "1 0 120 -62 40 0 0 -1 0 1 0 1 0 0 3069B.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 273,
+      "from": "1 0 159 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "to": "1 0 160 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 274,
+      "from": "1 0 79 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "to": "1 0 80 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 262,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT"
+        },
+        "seat": {
+          "line": 125,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
+        },
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 585,
+      "from": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT",
+      "to": "1 0 -120 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 586,
+      "from": "1 0 -69 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT",
+      "to": "1 0 -70 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 587,
+      "from": "1 0 -99 -62 0 1 0 0 0 1 0 0 0 1 3795.DAT",
+      "to": "1 0 -100 -62 0 1 0 0 0 1 0 0 0 1 3795.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 588,
+      "from": "1 0 -149 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT",
+      "to": "1 0 -150 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 589,
+      "from": "1 0 -169 -62 0 0 0 1 0 1 0 -1 0 0 3023.DAT",
+      "to": "1 0 -170 -62 0 0 0 1 0 1 0 -1 0 0 3023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 590,
+      "from": "1 0 -139 -70 0 1 0 0 0 1 0 0 0 1 3020.DAT",
+      "to": "1 0 -140 -70 0 1 0 0 0 1 0 0 0 1 3020.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 591,
+      "from": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT",
+      "to": "1 0 -60 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 592,
+      "from": "1 0 -109 -54 0 0 0 1 0 1 0 -1 0 0 3666.DAT",
+      "to": "1 0 -110 -54 0 0 0 1 0 1 0 -1 0 0 3666.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 593,
+      "from": "1 0 -109 -46 0 1 0 0 0 1 0 0 0 1 3002.DAT",
+      "to": "1 0 -110 -46 0 1 0 0 0 1 0 0 0 1 3002.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 594,
+      "from": "1 0 -109 -62 40 0 0 1 0 1 0 -1 0 0 3069B.DAT",
+      "to": "1 0 -110 -62 40 0 0 1 0 1 0 -1 0 0 3069B.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 595,
+      "from": "1 0 -109 -62 -40 0 0 1 0 1 0 -1 0 0 3069B.DAT",
+      "to": "1 0 -110 -62 -40 0 0 1 0 1 0 -1 0 0 3069B.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 596,
+      "from": "1 0 -149 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 -150 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 597,
+      "from": "1 0 -69 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 -70 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 585,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 359,
+      "from": "1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "to": "1 0 40 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 359,
+          "text": "1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 268,
+          "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 362,
+      "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 362,
+          "text": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.DAT"
+        },
+        "seat": {
+          "line": 268,
+          "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 363,
+      "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 363,
+          "text": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.DAT"
+        },
+        "seat": {
+          "line": 268,
+          "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 598,
+      "from": "1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.DAT",
+      "to": "1 0 -30 -54 0 0 0 -1 0 1 0 1 0 0 2920.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 598,
+          "text": "1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 591,
+          "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
+        },
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 599,
+      "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.DAT",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 599,
+          "text": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.DAT"
+        },
+        "seat": {
+          "line": 591,
+          "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
+        },
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 600,
+      "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.DAT",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 600,
+          "text": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.DAT"
+        },
+        "seat": {
+          "line": 591,
+          "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
+        },
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 564,
+      "from": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "to": "1 0 30 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 564,
+          "text": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 414,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 565,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 565,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.DAT"
+        },
+        "seat": {
+          "line": 414,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 566,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 566,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.DAT"
+        },
+        "seat": {
+          "line": 414,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 616,
+      "from": "1 0 -480.571014 -78 -1 0 0 -1 0 1 0 1 0 0 70358.DAT",
+      "to": "1 0 -480 -78 0 0 0 -1 0 1 0 1 0 0 70358.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 616,
+          "text": "1 0 -480.571014 -78 -1 0 0 -1 0 1 0 1 0 0 70358.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 617,
+      "from": "1 0 -480.571014 -70 29 0 0 -1 0 1 0 1 0 0 2871A.DAT",
+      "to": "1 0 -480 -70 30 0 0 -1 0 1 0 1 0 0 2871A.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 617,
+          "text": "1 0 -480.571014 -70 29 0 0 -1 0 1 0 1 0 0 2871A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 618,
+      "from": "1 0 -480.571991 -70 -31 0 0 1 0 1 0 -1 0 0 2871A.DAT",
+      "to": "1 0 -480 -70 -30 0 0 1 0 1 0 -1 0 0 2871A.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 618,
+          "text": "1 0 -480.571991 -70 -31 0 0 1 0 1 0 -1 0 0 2871A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 619,
+      "from": "1 0 -560.570984 -70 -1 0 0 1 0 1 0 -1 0 0 4022.DAT",
+      "to": "1 0 -560 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 619,
+          "text": "1 0 -560.570984 -70 -1 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 620,
+      "from": "1 0 -625.570984 -50 -1 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
+      "to": "1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 620,
+          "text": "1 0 -625.570984 -50 -1 0 0 1 0 1 0 -1 0 0 2959C01.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 621,
+      "from": "1 0 -590.570984 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "to": "1 0 -590 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 621,
+          "text": "1 0 -590.570984 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 622,
+      "from": "1 0 -400.571014 -78 -1 1 0 0 0 1 0 0 0 1 5306.DAT",
+      "to": "1 0 -400 -78 0 1 0 0 0 1 0 0 0 1 5306.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 622,
+          "text": "1 0 -400.571014 -78 -1 1 0 0 0 1 0 0 0 1 5306.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 256,
+      "from": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat ",
+      "to": "1 0 130 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 257,
+      "from": "1 0 79 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ",
+      "to": "1 0 80 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 258,
+      "from": "1 0 109 -62 0 -1 0 0 0 1 0 0 0 -1 3795.dat ",
+      "to": "1 0 110 -62 0 -1 0 0 0 1 0 0 0 -1 3795.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 259,
+      "from": "1 0 159 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ",
+      "to": "1 0 160 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 260,
+      "from": "1 0 179 -62 0 0 0 -1 0 1 0 1 0 0 3023.dat ",
+      "to": "1 0 180 -62 0 0 0 -1 0 1 0 1 0 0 3023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 261,
+      "from": "1 0 149 -70 0 -1 0 0 0 1 0 0 0 -1 3020.dat ",
+      "to": "1 0 150 -70 0 -1 0 0 0 1 0 0 0 -1 3020.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 262,
+      "from": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ",
+      "to": "1 0 70 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 263,
+      "from": "1 0 119 -54 0 0 0 -1 0 1 0 1 0 0 3666.dat ",
+      "to": "1 0 120 -54 0 0 0 -1 0 1 0 1 0 0 3666.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 264,
+      "from": "1 0 119 -46 0 -1 0 0 0 1 0 0 0 -1 3002.dat ",
+      "to": "1 0 120 -46 0 -1 0 0 0 1 0 0 0 -1 3002.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 265,
+      "from": "1 0 119 -62 -40 0 0 -1 0 1 0 1 0 0 3069b.dat ",
+      "to": "1 0 120 -62 -40 0 0 -1 0 1 0 1 0 0 3069b.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 266,
+      "from": "1 0 119 -62 40 0 0 -1 0 1 0 1 0 0 3069b.dat ",
+      "to": "1 0 120 -62 40 0 0 -1 0 1 0 1 0 0 3069b.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 267,
+      "from": "1 0 159 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "to": "1 0 160 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 268,
+      "from": "1 0 79 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "to": "1 0 80 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 256,
+          "text": "1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat "
+        },
+        "seat": {
+          "line": 119,
+          "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
+        },
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 573,
+      "from": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat ",
+      "to": "1 0 -120 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 574,
+      "from": "1 0 -69 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ",
+      "to": "1 0 -70 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 575,
+      "from": "1 0 -99 -62 0 1 0 0 0 1 0 0 0 1 3795.dat ",
+      "to": "1 0 -100 -62 0 1 0 0 0 1 0 0 0 1 3795.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 576,
+      "from": "1 0 -149 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ",
+      "to": "1 0 -150 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 577,
+      "from": "1 0 -169 -62 0 0 0 1 0 1 0 -1 0 0 3023.dat ",
+      "to": "1 0 -170 -62 0 0 0 1 0 1 0 -1 0 0 3023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 578,
+      "from": "1 0 -139 -70 0 1 0 0 0 1 0 0 0 1 3020.dat ",
+      "to": "1 0 -140 -70 0 1 0 0 0 1 0 0 0 1 3020.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 579,
+      "from": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat ",
+      "to": "1 0 -60 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 580,
+      "from": "1 0 -109 -54 0 0 0 1 0 1 0 -1 0 0 3666.dat ",
+      "to": "1 0 -110 -54 0 0 0 1 0 1 0 -1 0 0 3666.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 581,
+      "from": "1 0 -109 -46 0 1 0 0 0 1 0 0 0 1 3002.dat ",
+      "to": "1 0 -110 -46 0 1 0 0 0 1 0 0 0 1 3002.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 582,
+      "from": "1 0 -109 -62 40 0 0 1 0 1 0 -1 0 0 3069b.dat ",
+      "to": "1 0 -110 -62 40 0 0 1 0 1 0 -1 0 0 3069b.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 583,
+      "from": "1 0 -109 -62 -40 0 0 1 0 1 0 -1 0 0 3069b.dat ",
+      "to": "1 0 -110 -62 -40 0 0 1 0 1 0 -1 0 0 3069b.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 584,
+      "from": "1 0 -149 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 -150 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 585,
+      "from": "1 0 -69 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 -70 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 573,
+          "text": "1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 353,
+      "from": "1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "to": "1 0 40 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 353,
+          "text": "1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.dat "
+        },
+        "seat": {
+          "line": 262,
+          "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 356,
+      "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 356,
+          "text": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.dat "
+        },
+        "seat": {
+          "line": 262,
+          "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 357,
+      "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 357,
+          "text": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.dat "
+        },
+        "seat": {
+          "line": 262,
+          "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 586,
+      "from": "1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.dat ",
+      "to": "1 0 -30 -54 0 0 0 -1 0 1 0 1 0 0 2920.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 586,
+          "text": "1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.dat "
+        },
+        "seat": {
+          "line": 579,
+          "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
+        },
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 587,
+      "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.dat ",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 587,
+          "text": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.dat "
+        },
+        "seat": {
+          "line": 579,
+          "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
+        },
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 588,
+      "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.dat ",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 588,
+          "text": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.dat "
+        },
+        "seat": {
+          "line": 579,
+          "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
+        },
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 555,
+      "from": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "to": "1 0 30 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 555,
+          "text": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat "
+        },
+        "seat": {
+          "line": 405,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 556,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 556,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.dat "
+        },
+        "seat": {
+          "line": 405,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 557,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 557,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.dat "
+        },
+        "seat": {
+          "line": 405,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 604,
+      "from": "1 0 -480.571 -78 -1 0 0 -1 0 1 0 1 0 0 70358.dat ",
+      "to": "1 0 -480 -78 0 0 0 -1 0 1 0 1 0 0 70358.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 604,
+          "text": "1 0 -480.571 -78 -1 0 0 -1 0 1 0 1 0 0 70358.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 605,
+      "from": "1 0 -480.571 -70 29 0 0 -1 0 1 0 1 0 0 2871a.dat ",
+      "to": "1 0 -480 -70 30 0 0 -1 0 1 0 1 0 0 2871a.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 605,
+          "text": "1 0 -480.571 -70 29 0 0 -1 0 1 0 1 0 0 2871a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 606,
+      "from": "1 0 -480.572 -70 -31 0 0 1 0 1 0 -1 0 0 2871a.dat ",
+      "to": "1 0 -480 -70 -30 0 0 1 0 1 0 -1 0 0 2871a.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 606,
+          "text": "1 0 -480.572 -70 -31 0 0 1 0 1 0 -1 0 0 2871a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 607,
+      "from": "1 0 -560.571 -70 -1 0 0 1 0 1 0 -1 0 0 4022.dat ",
+      "to": "1 0 -560 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 607,
+          "text": "1 0 -560.571 -70 -1 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 608,
+      "from": "1 0 -625.571 -50 -1 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
+      "to": "1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 608,
+          "text": "1 0 -625.571 -50 -1 0 0 1 0 1 0 -1 0 0 2959c01.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 609,
+      "from": "1 0 -590.571 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "to": "1 0 -590 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 609,
+          "text": "1 0 -590.571 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 610,
+      "from": "1 0 -400.571 -78 -1 1 0 0 0 1 0 0 0 1 5306.dat ",
+      "to": "1 0 -400 -78 0 1 0 0 0 1 0 0 0 1 5306.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 610,
+          "text": "1 0 -400.571 -78 -1 1 0 0 0 1 0 0 0 1 5306.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 194,
+      "from": "1 0 260 -64 0 1 0 0 0 1 0 0 0 1 10002 - train car - wheels.ldr",
+      "to": "1 0 260 -63 0 1 0 0 0 1 0 0 0 1 10002 - train car - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 325,
+          "text": "1 16 0 0 0.01 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The car's 2972 base (line 174) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 194 and 313, sit at y = -64, so each bogie's 4092A pin (line 325) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 313,
+      "from": "1 0 -260 -64 0 -1 0 0 0 1 0 0 0 -1 10002 - train car - wheels.ldr",
+      "to": "1 0 -260 -63 0 -1 0 0 0 1 0 0 0 -1 10002 - train car - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 325,
+          "text": "1 16 0 0 0.01 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The car's 2972 base (line 174) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 194 and 313, sit at y = -64, so each bogie's 4092A pin (line 325) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 188,
+      "from": "1 0 260 -64 0 1 0 0 0 1 0 0 0 1 4547 - train car - wheels.ldr",
+      "to": "1 0 260 -63 0 1 0 0 0 1 0 0 0 1 4547 - train car - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 318,
+          "text": "1 16 0 0 0.01 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The car's 2972 base (line 168) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 188 and 307, sit at y = -64, so each bogie's 4092A pin (line 318) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 307,
+      "from": "1 0 -260 -64 0 -1 0 0 0 1 0 0 0 -1 4547 - train car - wheels.ldr",
+      "to": "1 0 -260 -63 0 -1 0 0 0 1 0 0 0 -1 4547 - train car - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 318,
+          "text": "1 16 0 0 0.01 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The car's 2972 base (line 168) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 188 and 307, sit at y = -64, so each bogie's 4092A pin (line 318) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes."
+      }
+    },
+    {
+      "model": "4543-1",
+      "file": "4543-1.mpd",
+      "sha256": "18638cc480badcff817eab83e3c089d6d05c4630946e4ae61cfe20d6d22433b8",
+      "line": 23,
+      "from": "1 0 180 -72 0.015 1 0 0 0 1 0 0 0 1 4543 - train car - wheels.ldr",
+      "to": "1 0 180 -71 0.015 1 0 0 0 1 0 0 0 1 4543 - train car - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 102,
+          "text": "1 16 0 0 -0.03 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 74,
+          "text": "1 7 0 -87 -0.015 -1 0 0 0 1 0 0 0 -1 4093B.DAT"
+        },
+        "summary": "The car's 4093B base (line 74) holds its bogie holes at y = -87 + 8. Its two wheel-submodel placements, lines 23 and 80, sit at y = -72, so each bogie's 4092A pin (line 102) stands 1 LDU below its base hole. Both placements move 1 LDU up to y = -71, where the pins seat in the base's holes."
+      }
+    },
+    {
+      "model": "4543-1",
+      "file": "4543-1.mpd",
+      "sha256": "18638cc480badcff817eab83e3c089d6d05c4630946e4ae61cfe20d6d22433b8",
+      "line": 80,
+      "from": "1 0 -180 -72 0.015 -1 0 0 0 1 0 0 0 -1 4543 - train car - wheels.ldr",
+      "to": "1 0 -180 -71 0.015 -1 0 0 0 1 0 0 0 -1 4543 - train car - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 102,
+          "text": "1 16 0 0 -0.03 -1 0 0 0 1 0 0 0 -1 4092A.DAT"
+        },
+        "seat": {
+          "line": 74,
+          "text": "1 7 0 -87 -0.015 -1 0 0 0 1 0 0 0 -1 4093B.DAT"
+        },
+        "summary": "The car's 4093B base (line 74) holds its bogie holes at y = -87 + 8. Its two wheel-submodel placements, lines 23 and 80, sit at y = -72, so each bogie's 4092A pin (line 102) stands 1 LDU below its base hole. Both placements move 1 LDU up to y = -71, where the pins seat in the base's holes."
+      }
+    },
+    {
+      "model": "10183-1_Flatcar-with-container",
+      "file": "10183-1_Flatcar-with-container.mpd",
+      "sha256": "7772944361c7ede65cfdda7f1c79faa938a6524c6e94a4ee421dbb919c53a587",
+      "line": 79,
+      "from": "1 0 310 -25 0 0 0 -1 0 1 0 1 0 0 10183 - 7 - wheels.ldr",
+      "to": "1 0 310 -24 0 0 0 -1 0 1 0 1 0 0 10183 - 7 - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 107,
+          "text": "1 0 0 -8 10 0 0 -1 0 1 0 1 0 0 4092b.dat"
+        },
+        "seat": {
+          "line": 29,
+          "text": "1 0 260 -40 0 -1 0 0 0 1 0 0 0 -1 3738.dat"
+        },
+        "summary": "The flatcar's 3738 Technic plates (lines 29 and 30) lie at y = -40. Its two wheel-submodel placements, lines 79 and 80, sit at y = -25, so each bogie's 4092b pin (line 107) is 1 LDU up in its plate's hole, more than the hole takes. Both placements move 1 LDU down to y = -24, where the pins seat in the plates' holes."
+      }
+    },
+    {
+      "model": "10183-1_Flatcar-with-container",
+      "file": "10183-1_Flatcar-with-container.mpd",
+      "sha256": "7772944361c7ede65cfdda7f1c79faa938a6524c6e94a4ee421dbb919c53a587",
+      "line": 80,
+      "from": "1 0 -310 -25 0 0 0 1 0 1 0 -1 0 0 10183 - 7 - wheels.ldr",
+      "to": "1 0 -310 -24 0 0 0 1 0 1 0 -1 0 0 10183 - 7 - wheels.ldr",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 107,
+          "text": "1 0 0 -8 10 0 0 -1 0 1 0 1 0 0 4092b.dat"
+        },
+        "seat": {
+          "line": 29,
+          "text": "1 0 260 -40 0 -1 0 0 0 1 0 0 0 -1 3738.dat"
+        },
+        "summary": "The flatcar's 3738 Technic plates (lines 29 and 30) lie at y = -40. Its two wheel-submodel placements, lines 79 and 80, sit at y = -25, so each bogie's 4092b pin (line 107) is 1 LDU up in its plate's hole, more than the hole takes. Both placements move 1 LDU down to y = -24, where the pins seat in the plates' holes."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 416,
+      "from": "1 0 0 -48 18 0 0 1 0 1 0 -1 0 0 4092b.dat",
+      "to": "1 0 0 -48 0 0 0 1 0 1 0 -1 0 0 4092b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 416,
+          "text": "1 0 0 -48 18 0 0 1 0 1 0 -1 0 0 4092b.dat"
+        },
+        "seat": {
+          "line": 406,
+          "text": "1 0 0 -32 0 0 0 -1 0 1 0 1 0 0 3034.dat"
+        },
+        "summary": "Each bogie's 4092b plate (lines 416 and 459) is printed at z = 18 in its wheel submodel, 18 LDU along the car from the 3034 it stands on (line 406, at z = 0), and so from the 4093c base's (line 7) bogie hole at x = ±180 that the submodels' placements mark. Both plates move to z = 0, onto their 3034 and into the base's holes."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 459,
+      "from": "1 0 0 -48 18 0 0 1 0 1 0 -1 0 0 4092b.dat",
+      "to": "1 0 0 -48 0 0 0 1 0 1 0 -1 0 0 4092b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 416,
+          "text": "1 0 0 -48 18 0 0 1 0 1 0 -1 0 0 4092b.dat"
+        },
+        "seat": {
+          "line": 406,
+          "text": "1 0 0 -32 0 0 0 -1 0 1 0 1 0 0 3034.dat"
+        },
+        "summary": "Each bogie's 4092b plate (lines 416 and 459) is printed at z = 18 in its wheel submodel, 18 LDU along the car from the 3034 it stands on (line 406, at z = 0), and so from the 4093c base's (line 7) bogie hole at x = ±180 that the submodels' placements mark. Both plates move to z = 0, onto their 3034 and into the base's holes."
+      }
+    },
+    {
+      "model": "10183-1_Tram",
+      "file": "10183-1_Tram.mpd",
+      "sha256": "f6ffba90294cb70071b5600570a46e387e67e705e94b9d49fcd350f036610bc2",
+      "line": 278,
+      "from": "1 0 0 -24 -2 0 0 1 0 1 0 -1 0 0 4092b.dat",
+      "to": "1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 4092b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 278,
+          "text": "1 0 0 -24 -2 0 0 1 0 1 0 -1 0 0 4092b.dat"
+        },
+        "seat": {
+          "line": 268,
+          "text": "1 0 0 -8 0 0 0 -1 0 1 0 1 0 0 3738.dat"
+        },
+        "summary": "The front bogie's 4092b plate (line 278) is printed at z = -2 in its wheel submodel, 2 LDU along the tram from the 3738 it stands on (line 268, at z = 0). It moves to z = 0, onto its 3738 and into the 4093c base's (line 7) bogie hole."
+      }
+    },
+    {
+      "model": "10183-1_Tram",
+      "file": "10183-1_Tram.mpd",
+      "sha256": "f6ffba90294cb70071b5600570a46e387e67e705e94b9d49fcd350f036610bc2",
+      "line": 319,
+      "from": "1 0 0 -48 -12 0 0 -1 0 1 0 1 0 0 4092b.dat",
+      "to": "1 0 0 -48 -10 0 0 -1 0 1 0 1 0 0 4092b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 319,
+          "text": "1 0 0 -48 -12 0 0 -1 0 1 0 1 0 0 4092b.dat"
+        },
+        "seat": {
+          "line": 309,
+          "text": "1 0 0 -32 -10 0 0 1 0 1 0 -1 0 0 3738.dat"
+        },
+        "summary": "The back bogie's 4092b plate (line 319) is printed at z = -12 in its wheel submodel, 2 LDU along the tram from the 3738 it stands on (line 309, at z = -10). It moves to z = -10, onto its 3738 and into the 4093c base's (line 7) bogie hole."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 149,
+      "from": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat",
+      "to": "1 0 0 -62 0 0 0 1 0 1 0 -1 0 0 3832.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 156,
+      "from": "1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "to": "1 0 0 -54 -80 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 157,
+      "from": "1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "to": "1 0 0 -54 80 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 223,
+      "from": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat",
+      "to": "1 0 0 -62 0 0 0 1 0 1 0 -1 0 0 3832.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 229,
+      "from": "1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "to": "1 0 0 -54 -80 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 230,
+      "from": "1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "to": "1 0 0 -54 80 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 324,
+      "from": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat",
+      "to": "1 0 0 -62 0 0 0 1 0 1 0 -1 0 0 3832.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 326,
+      "from": "1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "to": "1 0 0 -54 -80 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 327,
+      "from": "1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "to": "1 0 0 -54 80 0 0 -1 0 1 0 1 0 0 3795.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 149,
+          "text": "1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat"
+        },
+        "seat": {
+          "line": 148,
+          "text": "1 0 0 -70 0 0 0 1 0 1 0 -1 0 0 3027.dat"
+        },
+        "summary": "Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 197,
+      "from": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat",
+      "to": "1 4 -62 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 198,
+      "from": "1 4 -63 -74 100 -1 0 0 0 -1 0 0 0 1 3856.dat",
+      "to": "1 4 -62 -74 100 -1 0 0 0 -1 0 0 0 1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 200,
+      "from": "1 4 63 -142 100 1 0 0 0 1 0 0 0 1 3856.dat",
+      "to": "1 4 62 -142 100 1 0 0 0 1 0 0 0 1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 201,
+      "from": "1 4 63 -74 20 1 0 0 0 -1 0 0 0 -1 3856.dat",
+      "to": "1 4 62 -74 20 1 0 0 0 -1 0 0 0 -1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 205,
+      "from": "1 4 63 -142 -20 1 0 0 0 1 0 0 0 1 3856.dat",
+      "to": "1 4 62 -142 -20 1 0 0 0 1 0 0 0 1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 206,
+      "from": "1 4 63 -74 -100 1 0 0 0 -1 0 0 0 -1 3856.dat",
+      "to": "1 4 62 -74 -100 1 0 0 0 -1 0 0 0 -1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 208,
+      "from": "1 4 -63 -142 -100 -1 0 0 0 1 0 0 0 -1 3856.dat",
+      "to": "1 4 -62 -142 -100 -1 0 0 0 1 0 0 0 -1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 209,
+      "from": "1 4 -63 -74 -20 -1 0 0 0 -1 0 0 0 1 3856.dat",
+      "to": "1 4 -62 -74 -20 -1 0 0 0 -1 0 0 0 1 3856.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 197,
+          "text": "1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat"
+        },
+        "seat": {
+          "line": 196,
+          "text": "1 4 -50 -142 60 0 0 1 0 1 0 -1 0 0 3853.dat"
+        },
+        "summary": "Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges."
+      }
+    },
+    {
       "model": "10264-1",
       "file": "10264-1.mpd",
       "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
