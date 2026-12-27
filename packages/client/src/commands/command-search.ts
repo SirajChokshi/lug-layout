@@ -10,8 +10,7 @@ import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
 import type { LibrarySearchView } from "../catalog/library-part-search.ts";
-import { LibraryQuery } from "../catalog/library-query.ts";
-import { withCatalogWords, type WordLookupSource } from "../catalog/catalog-words.ts";
+import { LibraryQuery, type WordLookupSource } from "../catalog/library-query.ts";
 import type { OmrSetHit } from "../catalog/omr-set-index.ts";
 import type { OmrSetSearchView } from "../catalog/omr-set-search.ts";
 import type { PaletteHit, PaletteIndex } from "../catalog/palette-index.ts";
@@ -485,7 +484,7 @@ export function searchPalette(
     .filter((word) => word !== "");
   if (words.length === 0) return browse(sources);
   const { library, rowOfPart, index } = sources;
-  const parsed = withCatalogWords(LibraryQuery.parse(query), [
+  const parsed = LibraryQuery.parse(query).withCatalogWords([
     index,
     sources.assemblies,
     ...sources.otherWordSources,

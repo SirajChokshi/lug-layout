@@ -64,6 +64,10 @@ function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   return terms;
 }
 
+export interface WordLookupSource {
+  hasWord(word: string): boolean;
+}
+
 export class LibraryQuery {
   readonly constraints: ReadonlyArray<QueryTerm>;
   readonly positiveWords: ReadonlyArray<string>;
@@ -96,11 +100,20 @@ export class LibraryQuery {
     return new LibraryQuery(trimmed, parsedTerms(trimmed));
   }
 
-  withKnownWords(
-    words: ReadonlySet<string>,
-    catalogHasWord: (word: string) => boolean,
-  ): LibraryQuery {
-    return new LibraryQuery(this.text, this.typed, words, catalogHasWord);
+  withCatalogWords(sources: ReadonlyArray<WordLookupSource>): LibraryQuery {
+    const hasWord = (word: string): boolean => sources.some((source) => source.hasWord(word));
+    const words = new Set(
+      [this.terms, ...this.compounds].flatMap((terms) =>
+        terms.flatMap((term) => (term.kind === "word" && !term.negated ? [term.word] : [])),
+      ),
+    );
+    if (words.size === 0) return this;
+    return new LibraryQuery(
+      this.text,
+      this.typed,
+      new Set([...words].filter(hasWord)),
+      (word) => LETTERS.test(word) && hasWord(word),
+    );
   }
 
   get isEmpty(): boolean {

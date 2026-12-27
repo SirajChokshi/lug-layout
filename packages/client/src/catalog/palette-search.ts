@@ -17,7 +17,6 @@ import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
-import { withCatalogWords } from "./catalog-words.ts";
 import { ANY_OMR_SET, type OmrSetFilter } from "./omr-set-index.ts";
 import type { IOmrSetSearch, OmrSetSearchView } from "./omr-set-search.ts";
 import type { IPaletteCatalog, PaletteCatalogSnapshot } from "./palette-catalog.ts";
@@ -386,7 +385,7 @@ export class PaletteSearch implements IPaletteSearch {
     const { tab } = this.filters;
     const { query, color } = this.filters.current();
     const catalog = this.catalog.snapshot();
-    const parsed = withCatalogWords(LibraryQuery.parse(query), [
+    const parsed = LibraryQuery.parse(query).withCatalogWords([
       catalog.index,
       catalog.assemblies,
       this.library,

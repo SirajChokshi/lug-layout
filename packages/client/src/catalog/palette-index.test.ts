@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import { PaletteIndex, itemInColor } from "./palette-index.ts";
-import { withCatalogWords } from "./catalog-words.ts";
 
 function studField(wide: number, deep: number): ItemSize {
   return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
@@ -231,7 +230,7 @@ it("leaves out words that only contain a known search word, and keeps approximat
   ]);
   const found = (query: string) =>
     filed
-      .search(withCatalogWords(LibraryQuery.parse(query), [filed, wider]), "all")
+      .search(LibraryQuery.parse(query).withCatalogWords([filed, wider]), "all")
       .map((hit) => hit.entry.key);
 
   expect(found("tree")).toEqual(["import:tree"]);
