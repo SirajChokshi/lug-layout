@@ -6197,6 +6197,28 @@ describe("kits", () => {
     });
   });
 
+  it("refuses a kit file that lacks the file of a model it places, even while the open world holds that model", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ edited: new OfferYard() });
+    const { shed } = await shedArchive(repository);
+    const shards = worldShards([{ ...PLATE, ref: importRef(shed.sha256) }], []);
+    const lacking = repository.packArchive({
+      manifest: worldManifest(SHOW, shards.map(shardEntry)),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [],
+    });
+    await session.addModelFile({ name: shed.name, bytes: shed.bytes }, "quiet");
+
+    const added = await session.addKitFiles(oneKitFile(lacking));
+
+    expect({ added, kits: session.view().kits, error: session.view().fileError }).toEqual({
+      added: false,
+      kits: [],
+      error: `adding the kit failed: it places an imported file (sha256 ${shed.sha256}) that isn't stored here`,
+    });
+  });
+
   it("refuses to place a kit whose stored copy was damaged, saying the file is damaged and to copy it again, and holds nothing", async () => {
     const { session, repository, edited, container } = await sessionOnIndexedDb();
     edited.place(0);
