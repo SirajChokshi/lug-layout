@@ -26,9 +26,51 @@ env:
   BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-') }}
 
 jobs:
+  main-newest:
+    name: Check that main has not moved on
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.follow_up)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        continue-on-error: true
+        with:
+          sparse-checkout: .github/main-ci.py
+          sparse-checkout-cone-mode: false
+      - id: decide
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/main-ci.py newest
+      - name: Defer this main commit to the next CI run
+        if: ${{ steps.decide.outputs.run == 'false' }}
+        run: echo "Main has moved on. Its latest commit has a CI run of its own."
+      - name: Start CI for main's latest commit if no other run will
+        if: ${{ steps.decide.outputs.run == 'false' && github.event_name == 'workflow_dispatch' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/main-ci.py hand-over
+      - name: Cancel this run, which tests nothing
+        if: ${{ steps.decide.outputs.run == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/cancel"
+          sleep 300
+          echo "::error::This run tests nothing and couldn't be cancelled."
+          exit 1
+
   main-turn:
     name: Choose main CI run
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.follow_up)) }}
+    needs: main-newest
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.follow_up)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -37,7 +79,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-      actions: read
+      actions: write
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
@@ -55,6 +97,22 @@ jobs:
       - name: Defer this main commit to the next CI run
         if: ${{ steps.decide.outputs.run == 'false' }}
         run: echo "Another main CI run is active. The latest main commit will be tested after it finishes."
+      - name: Start CI for main's latest commit if no other run will
+        if: ${{ steps.decide.outputs.run == 'false' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/main-ci.py hand-over
+      - name: Cancel this run, which tests nothing
+        if: ${{ steps.decide.outputs.run == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/cancel"
+          sleep 300
+          echo "::error::This run tests nothing and couldn't be cancelled."
+          exit 1
 
   bundle:
     needs: main-turn

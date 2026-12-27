@@ -47013,7 +47013,6 @@ class SharedWorldLocks implements IWorldLocks {
       state = "holding";
       this.holders.set(id, stolen);
       grant();
-      armGrant();
     };
     const turn = (): boolean => {
       if (state !== "waiting") return false;
@@ -47180,14 +47179,19 @@ async function yardWorldToLeave(shared: IWorldLocks | null = null) {
         damaged.mockRestore();
       }
     },
-    reopen: async () => {
-      const reopened = await editor.openWorld(id);
+    reopen: async (worldId = id) => {
+      const reopened = await editor.openWorld(worldId);
       await settled();
       return reopened;
     },
     stored: (worldId: string) => repository.sheetSets(worldId),
     shown: () => sheetSets.sets(planId).map((set) => set.name),
     planIds: () => plans.plans().map((plan) => plan.id),
+    tablesFrom: () =>
+      plans
+        .plans()
+        .flatMap((plan) => plans.regionView(plan.id).tables.map((table) => table.surface.minX)),
+    drawTable: (area: Parameters<IPlanService["drawTable"]>[0]) => plans.drawTable(area),
   };
 }
 
@@ -47454,6 +47458,41 @@ it("follows the saves of another tab that holds the world being opened from when
       sheets: ["Main plan", "Table setup sheets", "Table plan", SAVED_BY_THE_HOLDER],
     }),
   );
+}, 120_000);
+
+it("rereads a world before it may be edited when the tab that held it saves and closes while it's still opening here, so an edit made here is stored with that save", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const holder = await anotherTab(yard.origin, locks);
+  await holder.editor.openWorld(yard.away);
+  let saved = false;
+  const read = yard.repository.read.bind(yard.repository);
+  const whileLoading = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    const snapshot = await read(id);
+    if (id !== yard.away || saved) return snapshot;
+    saved = true;
+    holder.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
+    holder.editor.dispose();
+    return snapshot;
+  });
+
+  const opened = await yard.editor.openWorld(yard.away);
+  await vi.waitFor(() => expect(yard.readOnly()).toBe(false));
+  whileLoading.mockRestore();
+  const shown = yard.tablesFrom();
+  yard.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+  await yard.settled();
+  const reopened = await yard.reopen(yard.away);
+
+  expect({ opened, shown, reopened, stored: yard.tablesFrom() }).toEqual({
+    opened: true,
+    shown: [-640],
+    reopened: true,
+    stored: [-640, 1280],
+  });
 }, 120_000);
 
 it("follows the saves of another tab that holds the world a tab opens as it starts, so a save made while that world loads is shown, read-only, once the tab has started", async () => {
