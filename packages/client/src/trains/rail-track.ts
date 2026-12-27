@@ -265,6 +265,12 @@ export class RailTrack {
     return (this.graph.outStart[points + 1] ?? 0) - (this.graph.outStart[points] ?? 0);
   }
 
+  railHeight(edge: number, offsetLdu: number): number {
+    const lift = new Float64Array([offsetLdu]);
+    this.network.lift(edge, lift, 0);
+    return this.railTopY + (lift[0] ?? 0);
+  }
+
   branchOf(switchIndex: number, state: number): SwitchBranch | null {
     const points = this.graph.switchEnd[switchIndex] ?? 0;
     const leg = Math.min(state, this.legCount(switchIndex) - 1);
@@ -362,15 +368,14 @@ export class RailTrack {
 
   edgeLine(edge: number, samples: number, out: Float64Array, at: number): void {
     const length = this.simTrack.edgeLength[edge] ?? 0;
-    const placement = this.graph.edgePlacement[edge] ?? 0;
-    const y = this.play.railTopY + this.play.layout.yPlates(placement) * PLATE_LDU;
     const point = new Float64Array(2);
     for (let k = 0; k < samples; k++) {
-      point[0] = (length * k) / (samples - 1);
+      const offset = (length * k) / (samples - 1);
+      point[0] = offset;
       trackPoint(this.simTrack, edge, point, 0);
       const o = at + k * SWITCH_LEG_POINT_FLOATS;
       out[o] = point[0] ?? 0;
-      out[o + 1] = y;
+      out[o + 1] = this.railHeight(edge, offset);
       out[o + 2] = point[1] ?? 0;
     }
   }
