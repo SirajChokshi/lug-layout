@@ -139,7 +139,7 @@ export async function sampleGround(
   points: ReadonlyArray<{ readonly sx: number; readonly sy: number }>,
 ): Promise<ReadonlyArray<GroundSample>> {
   const result = await page.evaluate(
-    (candidates) => {
+    async (candidates) => {
       const current: SamplingDocument = document;
       const input = current.groundPointerInput;
       if (!input) throw new Error("the ground sampling input tracker is missing");
@@ -164,6 +164,22 @@ export async function sampleGround(
           }),
         );
         last = { sx, sy };
+        if (root?.getAttribute("data-layout-worker") === "waiting") {
+          await new Promise<void>((resolve, reject) => {
+            const observer = new MutationObserver(() => {
+              if (root.getAttribute("data-layout-worker") !== "waiting") {
+                observer.disconnect();
+                window.clearTimeout(timer);
+                resolve();
+              }
+            });
+            const timer = window.setTimeout(() => {
+              observer.disconnect();
+              reject(new Error("the layout worker did not finish sampling the ground"));
+            }, 60_000);
+            observer.observe(root, { attributes: true, attributeFilter: ["data-layout-worker"] });
+          });
+        }
         const value = root?.getAttribute("data-hover");
         if (!value) continue;
         const [x, z] = value.split(",").map(Number);
