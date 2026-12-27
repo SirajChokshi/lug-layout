@@ -3872,6 +3872,32 @@ it("warns without blocking when the pinned sets' inventories show a never-produc
     rereadUnchanged: true,
     afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
   });
+
+  const otherPlan = plans.createPlan({
+    name: "Other stations",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(otherPlan, {
+    name: "Other board",
+    rect: { x: 0, z: 0, width: 4000, depth: 4000 },
+    heightMm: 750,
+  });
+  const firstSets = plans.realSets(planId);
+  const otherSets = plans.realSets(otherPlan);
+  expect(firstSets).toHaveLength(1);
+  expect(otherSets).toEqual(firstSets);
+  expect(plans.realSets(planId)).toBe(firstSets);
+  expect(plans.realSets(otherPlan)).toBe(otherSets);
+
+  plans.realSetsWith(null);
+  expect(plans.realSets(planId)).toEqual([]);
+  expect(plans.realSets(otherPlan)).toEqual([]);
+  plans.realSetsWith(() => null);
+  expect(plans.realSets(planId)).toEqual([]);
+  expect(plans.realSets(otherPlan)).toEqual([]);
 }, 120_000);
 
 const NOTES_LAYER: LayerRecordV2 = {

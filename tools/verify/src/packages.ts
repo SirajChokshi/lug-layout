@@ -1,7 +1,34 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import measured from "../package-seconds.json" with { type: "json" };
-import { REPO_ROOT } from "./git.ts";
+import { output, REPO_ROOT } from "./git.ts";
+
+interface DryRun {
+  readonly tasks: ReadonlyArray<{
+    readonly task: string;
+    readonly package: string;
+    readonly command: string;
+  }>;
+}
+
+const NO_SCRIPT = "<NONEXISTENT>";
+
+export function testedPackages(base: string): ReadonlyArray<string> {
+  const plan = JSON.parse(
+    output("pnpm", [
+      "exec",
+      "turbo",
+      "run",
+      "test",
+      `--filter=...[${base}]`,
+      `--filter=!${CLIENT_PACKAGE}`,
+      "--dry=json",
+    ]),
+  ) as DryRun;
+  return plan.tasks
+    .filter(({ task, command }) => task === "test" && command !== NO_SCRIPT)
+    .map((task) => task.package);
+}
 
 export interface WorkspacePackage {
   readonly name: string;

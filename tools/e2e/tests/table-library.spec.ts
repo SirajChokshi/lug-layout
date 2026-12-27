@@ -43,10 +43,12 @@ const FOLDING_CURSORS: ReadonlyArray<LatticePoint> = [
 const HUT_ON_TABLE_ONE: LatticePoint = { x: 1600, z: 800 };
 
 async function addTableType(page: Page, fields: Readonly<Record<string, string>>): Promise<void> {
+  await page.locator('[data-action="new-table-type"]').click();
   for (const [key, value] of Object.entries(fields)) {
     await page.locator(`input[name="new-table-type-${key}"]`).fill(value);
   }
   await page.locator('[data-action="add-table-type"]').click();
+  await expect(page.locator(".table-type-new")).toHaveCount(0);
 }
 
 async function placeType(page: Page, typeId: number): Promise<void> {
@@ -106,7 +108,7 @@ test("a club's table types from the library are placed on the canvas a quarter t
   await editor.placeAt(hut.item, HUT_ON_TABLE_ONE);
   await editor.escape();
   await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  await expect(page.locator(".layout-checks [data-unmeasured]")).toHaveCount(0);
 
   const placed = {
     tables: await tablesOf(editor),
@@ -141,6 +143,20 @@ test("a club's table types from the library are placed on the canvas a quarter t
   await expect(editor.root).toHaveAttribute("data-mode", "table");
   await page.screenshot({ path: test.info().outputPath("library-tables-numbered.png") });
   await editor.press("b");
+
+  const readerTab = await page.context().newPage();
+  const reader = await EditorPage.open(readerTab);
+  await expect(readerTab.getByText("Following another tab")).toHaveCount(1);
+  await reader.chooseMode("plan");
+  for (const type of [CLUB_6FT, FOLDING_4FT]) {
+    const row = readerTab.getByRole("group", { name: type.name, exact: true });
+    await expect(
+      row.getByText(`${type.widthMm} × ${type.depthMm} mm · ${type.heightMm} mm high`),
+    ).toBeVisible();
+    await expect(row.locator('[data-action="edit-table-type"]')).toBeDisabled();
+    await expect(row.locator('[data-action="place-table-type"]')).toBeDisabled();
+  }
+  await readerTab.close();
 
   await editor.reload();
   await expect(page.locator(".welcome")).toHaveCount(0);

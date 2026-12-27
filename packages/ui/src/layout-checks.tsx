@@ -1,6 +1,7 @@
 import {
   checksHeldWarning,
   issueTallyText,
+  planTally,
   planVerdict,
   planVerdictText,
   type IEditor,
@@ -11,7 +12,7 @@ import {
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
+import { IssueRows, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
 import { RoadChecks } from "./roads-panel.tsx";
 import { useShellSnapshot } from "./use-editor.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -75,8 +76,8 @@ function glanceText(
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
-  } else if (!active && (placed === 0 || (roadIssues === 0 && crossings === 0))) {
-    parts.push(placed === 0 ? "nothing placed" : "no warnings");
+  } else if (!active && placed > 0 && roadIssues === 0 && crossings === 0) {
+    parts.push("no warnings");
   }
   if (roadIssues > 0) parts.push(`${counted(roadIssues, "road edge", "road edges")} to look at`);
   if (crossings > 0) parts.push(counted(crossings, "level crossing", "level crossings"));
@@ -99,20 +100,9 @@ function OutsideChecks({
   readonly onShow: ShowPlacements;
 }) {
   const title = anyPlan ? "Outside any plan" : "Layout rules";
-  if (placed === 0) return null;
-  if (issues.length === 0) {
-    return (
-      <p className="plan-note" data-sandbox-warnings={0}>
-        {title}: no warnings
-      </p>
-    );
-  }
+  if (placed === 0 || issues.length === 0) return null;
   return (
-    <details
-      className="layout-checks-outside"
-      open={issues.length <= FOLDED_PAST}
-      data-sandbox-warnings={issues.length}
-    >
+    <details className="layout-checks-outside" open={issues.length <= FOLDED_PAST}>
       <summary className="plan-warnings">
         {title}: {counted(issues.length, "warning", "warnings")}
       </summary>
@@ -171,7 +161,10 @@ export function LayoutChecks({
     >
       <summary>
         <h2>Checks</h2>
-        <span className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}>
+        <span
+          data-sandbox-warnings={outside.length}
+          className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
+        >
           {glanceText(plans, outside.length, placed, heldWarning, roadIssues, crossings)}
         </span>
       </summary>
@@ -198,14 +191,31 @@ export function LayoutChecks({
         <ul className="layout-checks-plans">
           {regions.map((plan) => {
             const verdict = planVerdict(plans, plan.id);
+            const tally = planTally(plans, plan.id);
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
-                <span className={verdictClass(verdict)}>
-                  {plan.name}: {planVerdictText(verdict)}
-                </span>{" "}
-                <button type="button" onClick={() => onShowPlan(plan.id)}>
-                  Show
-                </button>
+                <div className="layout-checks-plan-head">
+                  <span
+                    className={verdictClass(verdict)}
+                    data-plan-verdict={verdict.kind}
+                    data-plan-errors={tally.errors}
+                    data-plan-warnings={tally.warnings}
+                  >
+                    <span data-plan-name>{plan.name}</span>:{" "}
+                    <span data-plan-verdict-text>{planVerdictText(verdict)}</span>
+                  </span>
+                  <button type="button" onClick={() => onShowPlan(plan.id)}>
+                    Show
+                  </button>
+                </div>
+                <PlanChecks
+                  camera={camera}
+                  editor={editor}
+                  plans={plans}
+                  plan={plan}
+                  readOnly={readOnly}
+                  onShowPlan={onShowPlan}
+                />
               </li>
             );
           })}
