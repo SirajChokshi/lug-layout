@@ -137,7 +137,7 @@ jobs:
 
   verify:
     needs: [bundle, library-prebuild]
-    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.library-prebuild.result == 'success' && needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -297,7 +297,7 @@ jobs:
 
   client-tests:
     needs: [bundle, library-prebuild]
-    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' && needs.bundle.outputs.verify-code != 'false' }}
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.library-prebuild.result == 'success' && needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' && needs.bundle.outputs.verify-code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -326,7 +326,7 @@ jobs:
 
   e2e:
     needs: [bundle, library-prebuild]
-    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.library-prebuild.result == 'success' && needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -390,7 +390,7 @@ jobs:
 
   held-out:
     needs: [bundle, library-prebuild]
-    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.library-prebuild.result == 'success' && needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -911,6 +911,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - env:
+          BUNDLE_RUN: ${{ needs.bundle.outputs.run }}
+          SCOPE_VERIFY: ${{ needs.bundle.outputs.verify }}
+          SCOPE_VERIFY_CODE: ${{ needs.bundle.outputs.verify-code }}
+          SCOPE_E2E: ${{ needs.bundle.outputs.e2e }}
           MAIN_TURN: ${{ needs.main-turn.result }}
           MAIN_TURN_RUN: ${{ needs.main-turn.outputs.run }}
           BUNDLE: ${{ needs.bundle.result }}
@@ -926,6 +930,27 @@ jobs:
         run: |
           if [ "$MAIN_TURN" != "skipped" ] && { [ "$MAIN_TURN" != "success" ] || [ "$MAIN_TURN_RUN" != "true" ]; }; then
             echo "::error::Main CI admission did not allow this run: $MAIN_TURN $MAIN_TURN_RUN"
+            exit 1
+          fi
+          require_test() {
+            if [ "$2" != "success" ]; then
+              echo "::error::$1 was required but ended $2"
+              exit 1
+            fi
+          }
+          if [ "$BUNDLE_RUN" = "true" ]; then
+            if [ "$SCOPE_VERIFY" != "false" ]; then
+              require_test verify "$VERIFY"
+              if [ "$SCOPE_VERIFY_CODE" != "false" ]; then
+                require_test client-tests "$CLIENT_TESTS"
+              fi
+            fi
+            if [ "$SCOPE_E2E" != "false" ]; then
+              require_test e2e "$E2E"
+              require_test held-out "$HELD_OUT"
+            fi
+          elif [ "$BUNDLE" = "success" ] && [ "$BRANCH_PUSH" != "true" ]; then
+            echo "::error::The bundle job did not enable tests for this run"
             exit 1
           fi
           echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, compile parity: $COMPILE_PARITY, track geometry parity: $TRACK_GEOMETRY_PARITY"
