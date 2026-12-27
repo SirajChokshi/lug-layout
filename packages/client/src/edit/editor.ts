@@ -14171,6 +14171,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.holdsActionPreview() &&
           (key === "aim" ||
             key === "held ghost" ||
+            key === "held piece" ||
             key === "ghost" ||
             key === "turn" ||
             key === SELECT_DRAG_MOVE)

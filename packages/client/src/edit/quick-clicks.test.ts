@@ -346,6 +346,16 @@ const CASES: ReadonlyArray<Case> = [
       "ldraw:74746 at 16,0,0,0,32,0,0,0 up 0 heading 0",
     ],
   },
+  {
+    name: "a track switch turned round to join the one laid just before it",
+    parts: TRACK,
+    held: [pick(2)],
+    quick: [clickAt(640, 640), TURN, clickAt(640, 640), clickAt(960, 640)],
+    layout: [
+      "ldraw:53400 at 32,0,0,-40,72,0,0,0 up 0 heading 15",
+      "ldraw:53400 at 32,0,0,0,32,0,0,0 up 0 heading 0",
+    ],
+  },
 ];
 
 it.each(CASES.map((each) => [each.name, each] as const))(
