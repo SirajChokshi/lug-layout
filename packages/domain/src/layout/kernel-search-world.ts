@@ -1654,17 +1654,10 @@ export class KernelSearchWorld {
       if (entry?.[1].body) this.kernel.restRemove(this.rests, entry[0]);
     }
     try {
-      const afresh = this.kernel.solverWithdraw(
-        this.solverHandle,
-        entries,
-        count,
-        this.withdrawKeys,
-      );
-      if (afresh) {
-        for (let k = 0; k < count; k++) {
-          const entry = entries[k];
-          if (entry) this.kernel.networkRemoveOwner(entry[0]);
-        }
+      this.kernel.solverWithdraw(this.solverHandle, entries, count, this.withdrawKeys);
+      for (let k = 0; k < count; k++) {
+        const entry = entries[k];
+        if (entry) this.kernel.networkRemoveOwner(entry[0]);
       }
       try {
         return during();
