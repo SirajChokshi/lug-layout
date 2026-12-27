@@ -7577,8 +7577,8 @@ const DOWNLOADS: ReadonlyArray<
     "an exported world's credits download",
     ({ session, container, landing }) => {
       const credits = container.get(CREDITS);
-      const load = credits.load.bind(credits);
-      vi.spyOn(credits, "load").mockImplementation(() => landing.promise.then(load));
+      const load = credits.loadReachable.bind(credits);
+      vi.spyOn(credits, "loadReachable").mockImplementation(() => landing.promise.then(load));
       return session.exportWorld().then(({ fileName }) => fileName === "World-1.brr.zip");
     },
   ],

@@ -5033,6 +5033,7 @@ export class Editor implements IEditor, IEditedWorld {
     activeItem: null,
     importRetry: null,
     openingFile: null,
+    creditsAwaited: false,
     worldRetry: null,
     ghostRot: 0,
     hover: null,

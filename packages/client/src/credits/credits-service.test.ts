@@ -8,7 +8,7 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { CREDITS } from "../tokens.ts";
 
@@ -40,6 +40,10 @@ class UnreachableFetcher extends BundleDirectoryFetcher {
     return super.text(path);
   }
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 async function bundleJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(path, bundleRoot), "utf8"));
@@ -150,6 +154,7 @@ it.each([
     reached: "the standard level's index alone",
     reachable: (path: string) => path === "manifest.json" || path.startsWith("standard/manifest."),
     missing: [
+      "corrections to More sets",
       "far LDraw files",
       "far connector data",
       "far section vocabulary",
@@ -181,3 +186,86 @@ it.each([
     expect(text).toContain(missing.join(", "));
   },
 );
+
+class AskedFetcher extends BundleDirectoryFetcher {
+  readonly asked: string[] = [];
+  reading = 0;
+
+  constructor(private readonly answer: (path: string) => Promise<void>) {
+    super();
+  }
+
+  private async read<T>(path: string, file: () => Promise<T>): Promise<T> {
+    this.asked.push(path);
+    await this.answer(path);
+    this.reading++;
+    try {
+      return await file();
+    } finally {
+      this.reading--;
+    }
+  }
+
+  override bytes(path: string): Promise<ArrayBuffer> {
+    return this.read(path, () => super.bytes(path));
+  }
+
+  override text(path: string): Promise<string> {
+    return this.read(path, () => super.text(path));
+  }
+}
+
+function creditsReading(fetcher: IAssetFetcher) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
+  return container.get(CREDITS);
+}
+
+const LOW = /^low\//u;
+
+it("asks for a level that can't be reached once, and gives the same credits as the page once everything can be", async () => {
+  let reachable = false;
+  const fetcher = new AskedFetcher((path) =>
+    reachable || !LOW.test(path)
+      ? Promise.resolve()
+      : Promise.reject(new TypeError("Failed to fetch")),
+  );
+  const credits = creditsReading(fetcher);
+
+  const partial = await credits.loadReachable();
+  const askedOfLow = fetcher.asked.filter((path) => LOW.test(path)).length;
+  reachable = true;
+  const whole = await credits.loadReachable();
+
+  expect({ askedOfLow, partial: partial.missing, whole: whole.missing }).toEqual({
+    askedOfLow: 1,
+    partial: ["low LDraw files", "low connector data", "low section vocabulary"],
+    whole: [],
+  });
+  expect(whole).toEqual(await credits.load());
+});
+
+it("goes on without a level nobody answers for once the link has been silent for 10 s", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const fetcher = new AskedFetcher((path) =>
+    LOW.test(path) ? new Promise(() => undefined) : Promise.resolve(),
+  );
+  const credits = creditsReading(fetcher);
+  let settled = false;
+
+  const loading = credits.loadReachable().finally(() => {
+    settled = true;
+  });
+  for (let idle = 0; idle < 20; idle = fetcher.reading === 0 ? idle + 1 : 0) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await vi.advanceTimersByTimeAsync(9_900);
+  const settledEarly = settled;
+  await vi.advanceTimersByTimeAsync(200);
+  const view = await loading;
+
+  expect(settledEarly).toBe(false);
+  expect(view.missing).toEqual(["low LDraw files", "low connector data", "low section vocabulary"]);
+  expect(view.licenses.length).toBeGreaterThan(0);
+});
