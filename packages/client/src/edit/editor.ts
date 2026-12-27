@@ -4917,6 +4917,16 @@ interface ReachBox {
   maxZ: number;
 }
 
+const PARTS_REACH_SLACK_LDU = 1;
+const EVERYWHERE: WorldBox = {
+  minX: Number.NEGATIVE_INFINITY,
+  minY: Number.NEGATIVE_INFINITY,
+  minZ: Number.NEGATIVE_INFINITY,
+  maxX: Number.POSITIVE_INFINITY,
+  maxY: Number.POSITIVE_INFINITY,
+  maxZ: Number.POSITIVE_INFINITY,
+};
+
 function footprintMeetsBox(vehicle: VehicleFootprint, box: WorldBox): boolean {
   if (vehicle.topLdu <= box.minY || box.maxY <= vehicle.railTopLdu) return false;
   const rect = Float64Array.of(
@@ -6324,6 +6334,11 @@ export class Editor implements IEditor, IEditedWorld {
     topLdu: 0,
   };
   private readonly posedModel = new PosedPlaceable();
+  private readonly turnedPartBounds = new WeakMap<
+    Placeable["partTransforms"],
+    Array<Float64Array | undefined>
+  >();
+  private readonly heldPartsReach: ReachBox = { ...EVERYWHERE };
   private readonly clash = clashOut();
   private readonly copiedTrainClash = clashOut();
   private readonly checkedTrains = new Set<ConsistHandle>();
@@ -16669,11 +16684,37 @@ export class Editor implements IEditor, IEditedWorld {
     return named;
   }
 
+  private partsReach(placeable: Placeable, { x, z, yPlates, rot }: LatticePose): WorldBox {
+    const { partTransforms } = placeable;
+    let turns = this.turnedPartBounds.get(partTransforms);
+    if (!turns) {
+      turns = [];
+      this.turnedPartBounds.set(partTransforms, turns);
+    }
+    let bounds = turns[rot];
+    if (!bounds) {
+      this.posedModel.place(placeable, 0, 0, 0, rot, this.catalog.partSolids());
+      bounds = this.posedModel.bounds.slice();
+      turns[rot] = bounds;
+    }
+    const reach = this.heldPartsReach;
+    const y = yPlates * PLATE_LDU;
+    reach.minX = (bounds[0] ?? 0) + x - PARTS_REACH_SLACK_LDU;
+    reach.minY = (bounds[1] ?? 0) + y - PARTS_REACH_SLACK_LDU;
+    reach.minZ = (bounds[2] ?? 0) + z - PARTS_REACH_SLACK_LDU;
+    reach.maxX = (bounds[3] ?? 0) + x + PARTS_REACH_SLACK_LDU;
+    reach.maxY = (bounds[4] ?? 0) + y + PARTS_REACH_SLACK_LDU;
+    reach.maxZ = (bounds[5] ?? 0) + z + PARTS_REACH_SLACK_LDU;
+    return reach;
+  }
+
   private standingTrainCut(
     placeable: Placeable,
     pose: LatticePose,
     riding: ReadonlySet<ConsistHandle> = NO_RIDING_TRAINS,
   ): Reason | null {
+    if (!this.railYard.trainWithin(EVERYWHERE, riding)) return null;
+    if (!this.railYard.trainWithin(this.partsReach(placeable, pose), riding)) return null;
     const solids = this.catalog.partSolids();
     this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
     const skip = this.trackWorld.carriedParts(placeable);
