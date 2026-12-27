@@ -8,7 +8,7 @@ import {
 } from "@brr/render";
 import { lduFromMm } from "@brr/math";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   emptyFacts,
   FACT_FLAGS,
@@ -25,6 +25,7 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { serveRunFramesInTests } from "../edit/run-frame-judge.test-support.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
@@ -1077,5 +1078,41 @@ it("reads a plan as buildable as planned when an official set's own file is draw
       counted: 1,
       buildable: false,
     },
+  });
+});
+
+it("fits a drawn table to a user's module through the plan worker and discards an answer made before the module moved", async () => {
+  serveRunFramesInTests();
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1920, maxZ: 1280 });
+  const place = (minX: number): void => {
+    const delta = new PlanDelta();
+    writeFullRebuild(delta, [myModule(1, minX)], null);
+    plans.apply(delta);
+  };
+  place(0);
+  expect(plans.fittedTable(planId, tableId)).toBeNull();
+  place(640);
+  plans.fitTable(planId, tableId);
+  expect(plans.regionView(planId).tables[0]?.surface).toEqual({
+    minX: 0,
+    minZ: 0,
+    maxX: 1920,
+    maxZ: 1280,
+  });
+  await vi.waitFor(() =>
+    expect(plans.fittedTable(planId, tableId)).toEqual({
+      minX: 640,
+      minZ: 0,
+      maxX: 1280,
+      maxZ: 640,
+    }),
+  );
+  plans.fitTable(planId, tableId);
+  expect(plans.regionView(planId).tables[0]?.surface).toEqual({
+    minX: 640,
+    minZ: 0,
+    maxX: 1280,
+    maxZ: 640,
   });
 });
