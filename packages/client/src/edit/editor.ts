@@ -11046,9 +11046,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.cancelledQueuedDrag && this.editing === 0) return;
     if (this.queuedToolDrag && this.editing === 0) {
       if (this.queuedEdits.length > 0) {
-        const saved = this.saveActionInput();
-        saved.drag = "move";
-        this.queueDrag(() => this.dragMove(ndcX, ndcY), saved);
+        this.queueDragMove("dragMove", ndcX, ndcY);
         return;
       }
     }
@@ -13494,6 +13492,12 @@ export class Editor implements IEditor, IEditedWorld {
     } finally {
       this.inputDepth = depth;
     }
+  }
+
+  private queueDragMove(move: "dragMove" | "selectDragMove", ndcX: number, ndcY: number): void {
+    const saved = this.saveActionInput();
+    saved.drag = "move";
+    this.queueDrag(() => this[move](ndcX, ndcY), saved);
   }
 
   private queueDrag(run: () => void, saved: ActionInput): void {
@@ -24551,9 +24555,7 @@ export class Editor implements IEditor, IEditedWorld {
   selectDragMove(ndcX: number, ndcY: number): void {
     if (this.cancelledQueuedDrag && this.editing === 0) return;
     if (this.queuedSelectDrag && this.editing === 0 && this.queuedEdits.length > 0) {
-      const saved = this.saveActionInput();
-      saved.drag = "move";
-      this.queueDrag(() => this.selectDragMove(ndcX, ndcY), saved);
+      this.queueDragMove("selectDragMove", ndcX, ndcY);
       return;
     }
     if (
