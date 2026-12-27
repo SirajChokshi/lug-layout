@@ -36921,7 +36921,115 @@ type FillRiderTable = {
   readonly place: ReturnType<typeof placer>;
 };
 
-it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
+it("fills a user's own plates around a user's raised model, and fills the raised model when the drag starts on it", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    importsInThread,
+  );
+  const platform = await importUserFile(
+    editor,
+    "my-raised-platform.ldr",
+    usersBricks("my-raised-platform.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 80 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -8 20 1 0 0 0 1 0 0 0 1 3031.dat",
+      "1 1 80 -8 20 1 0 0 0 1 0 0 0 1 3031.dat",
+    ]),
+  );
+  const tile = await importUserFile(
+    editor,
+    "my-small-baseplate.ldr",
+    usersBricks("my-small-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat"]),
+  );
+  const tileRef = catalog.itemRefId(tile) ?? -1;
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(platform, 200, 0);
+  const before = posesOf(editor);
+  await chosen(editor, tile);
+
+  dragFill(editor, backend, [0, 0], [320, 0]);
+  const around = placedPoses(editor, tileRef);
+  const aroundFill = editor.snapshot().lastFill;
+  editor.undo(0);
+  const undone = posesOf(editor);
+
+  await chosen(editor, tile);
+  dragFill(editor, backend, [160, 0], [240, 0]);
+  const raised = placedPoses(editor, tileRef);
+
+  expect({ around, refused: aroundFill?.refused, undone }).toEqual({
+    around: [
+      [0, 0, 0],
+      [80, 0, 0],
+      [320, 0, 0],
+    ],
+    refused: 2,
+    undone: before,
+  });
+  expect(raised.length).toBe(2);
+  expect(raised.every(([, , y]) => y === 4)).toBe(true);
+
+  editor.undo(0);
+  await placer(editor, backend)(platform, 680, 0);
+  await chosen(editor, tile);
+  dragFill(editor, backend, [280, 20], [900, 20]);
+  expect(placedPoses(editor, tileRef)).toEqual([
+    [320, 0, 0],
+    [400, 0, 0],
+    [480, 0, 0],
+    [560, 0, 0],
+    [800, 0, 0],
+    [880, 0, 0],
+  ]);
+  expect(editor.snapshot().lastFill?.refused).toBe(2);
+  editor.undo(0);
+
+  await chosen(editor, tile);
+  dragFill(editor, backend, [280, 20], [-160, 20]);
+  const across = placedPoses(editor, tileRef);
+  expect(across.length).toBeGreaterThan(0);
+  expect(across.every(([, , y]) => y === 0)).toBe(true);
+  editor.undo(0);
+
+  const internals = editor as unknown as {
+    alignFill(...args: unknown[]): boolean;
+    backend: ISceneBackend;
+  };
+  await chosen(editor, tile);
+  backend.aim(280, 20);
+  editor.pointerMove(0, 0);
+  const spy = vi.spyOn(internals, "alignFill").mockReturnValue(false);
+  const sky = vi.spyOn(internals.backend, "rayThrough");
+  try {
+    editor.dragStart(0, 0);
+    backend.aim(900, 20);
+    editor.pointerMove(0, 0);
+    editor.dragMove(0, 0);
+    spy.mockRestore();
+    sky.mockImplementation((_x, _y, out) => {
+      out.set([900, 1000, 20, 0, 1, 0]);
+    });
+    editor.dragEnd(0, 0, 0);
+  } finally {
+    spy.mockRestore();
+    sky.mockRestore();
+  }
+  expect(placedPoses(editor, tileRef)).toEqual([
+    [320, 0, 0],
+    [400, 0, 0],
+    [480, 0, 0],
+    [560, 0, 0],
+    [800, 0, 0],
+    [880, 0, 0],
+  ]);
+  editor.undo(0);
+}, 120_000);
+
+it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, skipping a model already in the row", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     userModel,
@@ -36954,12 +37062,12 @@ it("fills a dragged row with a user's model at its own size, or rounded up to th
     Array(2).fill(640),
   ]);
   expect(row[0]).toEqual([0, 0, 0]);
-  expect(placedPoses(editor, refId).filter(([, , y]) => y > 0)).toEqual([[under[0], under[1], 3]]);
+  expect(placedPoses(editor, refId).filter(([, , y]) => y > 0)).toEqual([]);
   expect(editor.snapshot().lastFill).toEqual({
     item: brick,
-    placed: row.length,
+    placed: row.length - 1,
     refused: 0,
-    alreadyThere: 0,
+    alreadyThere: 1,
     reason: null,
   });
 }, 120_000);
