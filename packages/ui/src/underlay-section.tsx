@@ -17,6 +17,7 @@ import {
   type ChangeEvent,
   type MouseEvent,
 } from "react";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 
 const MM_PER_UNIT = { m: 1000, cm: 10, mm: 1, ft: 304.8, in: 25.4 } as const;
 type DistanceUnit = keyof typeof MM_PER_UNIT;
@@ -117,8 +118,15 @@ function UnderlayCalibrator({
   );
   const [unit, setUnit] = useState<DistanceUnit>("m");
   useEffect(() => dialog.current?.showModal(), []);
-  const ready = calibration(points, distance, unit);
+  useDialogFocus(dialog);
   const [from, to] = points;
+  const topCorners: ReadonlyArray<PixelPoint> = size
+    ? [
+        [0, 0],
+        [size.width, 0],
+      ]
+    : [];
+  const ready = calibration(from ? points : topCorners, distance, unit);
   const apply = (): void => {
     if (ready) onApply(ready);
   };
@@ -164,11 +172,13 @@ function UnderlayCalibrator({
       </div>
       <div className="underlay-distance">
         <span>
-          {from ? `First point ${from[0]}, ${from[1]} px` : "Click the first point"}
+          {from
+            ? `First point ${from[0]}, ${from[1]} px`
+            : "Click the first point, or type the picture's width"}
           {from && (to ? ` · second ${to[0]}, ${to[1]} px` : " · click the second point")}
         </span>
         <label>
-          Distance between them
+          {from ? "Distance between them" : "Width of the whole picture"}
           <input
             type="number"
             min="0"
