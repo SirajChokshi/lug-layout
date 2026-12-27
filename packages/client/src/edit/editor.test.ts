@@ -27982,6 +27982,61 @@ it("joins a user's track-container module to a user's module beside it at a tabl
   });
 }, 120_000);
 
+it("counts a user's two tiled paths that meet at a table seam as joined once the baseplate that kept one of them off the table is deleted, and not while it is there", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const path = await importUserFile(
+    editor,
+    "my-path.ldr",
+    moduleFile(
+      "my-path.ldr",
+      [-280, -200, -120, -40, 40, 120, 200, 280].map(
+        (x) => `1 4 ${x} -8 0 1 0 0 0 1 0 0 0 1 87079.dat`,
+      ),
+    ),
+  );
+  const baseplate = await importMyBaseplate(editor);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [table, rect] of [
+    { x: 0, z: 0, width: 256, depth: 256 },
+    { x: 256, z: 0, width: 320, depth: 256 },
+  ].entries()) {
+    plans.addTable(planId, { name: `Table ${table + 1}`, rect, heightMm: 750 });
+  }
+  const place = placer(editor, backend);
+  const seams = async () => {
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans.seamTally(planId);
+  };
+
+  await place(baseplate, 480, 320);
+  await place(baseplate, 1120, 320);
+  await place(path, 320, 320);
+  await place(path, 960, 320);
+  const placed = await seams();
+  selectAt(editor, backend, 1360, 320);
+  editor.deleteSelection(0);
+  const farBaseplateDeleted = await seams();
+  editor.undo(0);
+  const deleteUndone = await seams();
+  editor.redo(0);
+  const deleteRedone = await seams();
+
+  expect({ placed, farBaseplateDeleted, deleteUndone, deleteRedone }).toEqual({
+    placed: { joined: 0, butted: 0 },
+    farBaseplateDeleted: { joined: 1, butted: 0 },
+    deleteUndone: { joined: 0, butted: 0 },
+    deleteRedone: { joined: 1, butted: 0 },
+  });
+}, 120_000);
+
 const BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT = 600;
 const OUTSIDE_THE_RAILS_Z = 80;
 
