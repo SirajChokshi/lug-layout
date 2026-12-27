@@ -1078,6 +1078,10 @@ it(
   TIMEOUT_MS,
 );
 
+function framesIn(layout: TrackDrawing): ReadonlyArray<number | undefined> {
+  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPiece(p).frame?.id);
+}
+
 function restoredIn(
   records: ReturnType<TrackDrawing["records"]>,
   pieces: ReadonlyArray<FramedTrackPiece>,
@@ -1088,13 +1092,12 @@ function restoredIn(
   if (!restored.ok) return false;
   const carrier = carrierAtOrigin(pieces.length);
   layout.syncHeld(pieces, [carrier]);
-  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPiece(p)).every(
-    (at) => at.frame?.id === frame.id,
-  );
+  return framesIn(layout).every((id) => id === frame.id);
 }
 
 const USERS_OFF_GRID_FILE = "my-off-grid-siding.ldr";
 const USERS_OFF_GRID = new URL(`../../../import/test-data/${USERS_OFF_GRID_FILE}`, import.meta.url);
+const SIDING_ON_TABLE_PLATES = 1;
 
 it(
   "with Smart track on, a stroke pressed on or across a user's off-grid siding placed as a model lays a switch or crossing in that siding's own run frame, joined exactly to it",
@@ -1179,6 +1182,46 @@ it(
         restored: true,
       })),
     );
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "track drawn across the second of two copies of a user's off-grid siding joins that copy again when the world is reopened",
+  async () => {
+    const track = modelTrackEnds(
+      link,
+      await importedInstances(USERS_OFF_GRID_FILE, await readFile(USERS_OFF_GRID, "utf8")),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
+    const first = latticeFrame(-6400, 0, 0);
+    const second = latticeFrame(0, 0, 0);
+    if (!first || !second) throw new Error("both copies stand on the stud grid");
+    const runs = [
+      heldRuns(track, first, SIDING_ON_TABLE_PLATES, 1),
+      heldRuns(track, second, SIDING_ON_TABLE_PLATES, 2),
+    ];
+    const carriers = runs.map((run) => carrierAtOrigin(run.length));
+    const drawn = drawing(true);
+    drawn.syncHeld(runs.flat(), carriers);
+    const { outcome } = stroke(
+      drawn,
+      polyline([
+        [40.5, 24.5],
+        [41.1, -7.5],
+        [40.5, -55.5],
+      ]),
+    );
+    const reopened = drawing(true);
+    const restored = reopened.restore(drawn.records());
+    reopened.syncHeld(runs.flat(), carriers);
+
+    const onSecond = outcome.change.lay.map(() => 2);
+    expect(onSecond.length).toBeGreaterThan(1);
+    expect(restored.ok).toBe(true);
+    expect(framesIn(drawn)).toEqual(onSecond);
+    expect(framesIn(reopened)).toEqual(onSecond);
   },
   TIMEOUT_MS,
 );
