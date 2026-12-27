@@ -1906,9 +1906,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly mirroredGeometries = new MirroredGeometries();
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
-  private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
-  private vehicleMaterials = new PlasticMaterials(false, 1, this.studLookups);
-  private vehicleShellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private shellMaterials = this.materials.sharingShaders();
+  private vehicleMaterials = this.materials.sharingShaders();
+  private vehicleShellMaterials = this.materials.sharingShaders();
   private vehiclesInPlan = false;
   private readonly ghostHatch = uniform(SOLID);
   private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
@@ -2819,9 +2819,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
     this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
-    this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
-    this.vehicleMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
-    this.vehicleShellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
+    this.shellMaterials = this.materials.sharingShaders();
+    this.vehicleMaterials = this.materials.sharingShaders();
+    this.vehicleShellMaterials = this.materials.sharingShaders();
     const ghostTint = this.ghostMaterials.tint;
     this.ghostMaterials = new PlasticMaterials(
       config.look.plastic,
