@@ -430,6 +430,9 @@ function shareShader(material: LookMaterial, alike: MeshStandardNodeMaterial): v
   material.opacityNode = alike.opacityNode;
   material.mrtNode = alike.mrtNode;
   material.lookOutputs = alike.mrtNode;
+  if (material instanceof LookPhysicalMaterial && alike instanceof LookPhysicalMaterial) {
+    material.clearcoatNode = alike.clearcoatNode;
+  }
 }
 
 export interface MaterialTint {
