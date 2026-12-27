@@ -3,13 +3,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
-use brick_compile::glyph::{GlyphBaker, StudMeshes};
+use brick_compile::compile::{
+    compile_stud_meshes, rolling_mode_from_studs, stud_primitives_from_table,
+};
 use brick_compile::record::BakeRecord;
 use brick_compile::vehicle::part_bounds;
 use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::{library_parts, strings, DirectoryLibrary, PART_EXTENSION};
 use brick_extract::TechnicPrimitives;
+use brick_glyph::GlyphBaker;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::Lod;
 use brick_solid::cover::PartSolid;
@@ -145,7 +147,7 @@ fn run(args: &Args) -> Result<usize, String> {
         technic: TechnicPrimitives::from_table(&primitive_table)?,
         ..CompileOptions::default()
     };
-    let studs = StudMeshes::compile(
+    let studs = compile_stud_meshes(
         &library,
         &options.stud_primitives,
         &options.unofficial_allowlist,

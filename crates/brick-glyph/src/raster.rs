@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use super::outline::{trace, SampleMask};
-use super::{
+use crate::outline::{trace, SampleMask};
+use crate::{
     resolve_color, Glyph, GlyphError, MAX_COLORS, MAX_PIXELS, MAX_SIDE_PIXELS, PIXELS_PER_STUD,
     SAMPLES_PER_PIXEL_SIDE,
 };

@@ -4,14 +4,12 @@ mod raster;
 
 use std::collections::HashMap;
 
-use crate::compile::{compile_part, CompileError, CompileOptions};
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::{StudReference, INHERIT_COLOR};
-use brick_ldraw::library::Library;
 use brick_math::affine::Affine;
 use brick_solid::mesh::Mesh;
 
-use self::raster::{rasterize, PlanTriangles};
+use raster::{rasterize, PlanTriangles};
 
 pub const GLYPH_MAGIC: &[u8; 8] = b"BRRGLYF1";
 pub const PIXELS_PER_STUD: u32 = 8;
@@ -75,19 +73,14 @@ pub struct StudMeshes {
 }
 
 impl StudMeshes {
-    pub fn compile<L: Library>(
-        library: &L,
+    pub fn compile<E>(
         primitives: &[String],
-        unofficial_allowlist: &[String],
-    ) -> Result<Self, CompileError> {
-        let bare = CompileOptions {
-            unofficial_allowlist: unofficial_allowlist.to_vec(),
-            ..CompileOptions::default()
-        };
+        mesh_of: impl Fn(&str) -> Result<Mesh, E>,
+    ) -> Result<Self, E> {
         let mut meshes = HashMap::new();
         for name in primitives {
             if !meshes.contains_key(name) {
-                meshes.insert(name.clone(), compile_part(library, name, &bare)?.mesh);
+                meshes.insert(name.clone(), mesh_of(name)?);
             }
         }
         Ok(StudMeshes { meshes })

@@ -490,7 +490,7 @@ The same commands run by hand: `pnpm --filter @brr/asset-pipeline library-bake p
 
 ## Plan glyphs
 
-A plan glyph is what the 2D plan draws for a part or a model: its top view as a coverage-and-colour raster plus an outline (`brick_compile::glyph`, `decodePlanGlyph` in `@brr/schema/bundle`). It is baked from the item's own standard-LOD triangles, so every LDraw part and every user's file gets one, and it reads no part number, role, category or profile. It is presentation only: placing, joining and checking never read it.
+A plan glyph is what the 2D plan draws for a part or a model: its top view as a coverage-and-colour raster plus an outline (`brick_glyph`, `decodePlanGlyph` in `@brr/schema/bundle`). It is baked from the item's own standard-LOD triangles, so every LDraw part and every user's file gets one, and it reads no part number, role, category or profile. It is presentation only: placing, joining and checking never read it.
 
 **What it shows.** The view looks straight down the item's own −Y-up-converted +Y axis, x to the right and z down the rows.
 - **Grid:** 8 pixels a stud, so a pixel is 2.5 LDU, anchored at the item's origin; each pixel holds 4 × 4 samples, one every 0.625 LDU, centred in their cells. A quarter turn about y and any move by whole pixels map the grid onto itself, so a model placed at a quarter turn on whole studs draws the same pixels turned.

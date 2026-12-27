@@ -8,9 +8,8 @@ use brick_compile::bake::{
 };
 use brick_compile::bluebrick::read_bbm;
 use brick_compile::bluebrick::relay::relay;
-use brick_compile::compile::rolling_mode_from_studs;
+use brick_compile::compile::{compile_stud_meshes, rolling_mode_from_studs};
 use brick_compile::file_reasons::{model_reason, seating_reason};
-use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::keep_authored_joints;
 use brick_compile::layout_frames::layout_frames;
@@ -21,6 +20,7 @@ use brick_compile::vehicle::{
 };
 use brick_compile::{compile_part, CompileError, CompileOptions, CompiledPart};
 use brick_extract::TechnicPrimitives;
+use brick_glyph::{GlyphBaker, StudMeshes};
 use brick_ldraw::authored::Rational;
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
@@ -161,7 +161,7 @@ impl PartGlyphs {
         colours: ColourTable,
     ) -> Result<Self, CompileError> {
         Ok(PartGlyphs {
-            studs: StudMeshes::compile(library, stud_primitives, unofficial_allowlist)?,
+            studs: compile_stud_meshes(library, stud_primitives, unofficial_allowlist)?,
             colours,
         })
     }

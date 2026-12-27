@@ -4,9 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::ModelBaker;
-use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::glyph::{Glyph, GlyphBaker, GlyphInstance, StudMeshes};
+use brick_compile::compile::{compile_stud_meshes, stud_primitives_from_table};
 use brick_compile::{compile_part, CompileOptions};
+use brick_glyph::{Glyph, GlyphBaker, GlyphInstance, StudMeshes};
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
@@ -83,7 +83,7 @@ impl<L: Library> Glyphs<L> {
             stud_primitives: stud_primitives(),
             ..CompileOptions::default()
         };
-        let studs = StudMeshes::compile(&library, &options.stud_primitives, &[])
+        let studs = compile_stud_meshes(&library, &options.stud_primitives, &[])
             .expect("the stud primitives compile");
         Glyphs {
             library,
