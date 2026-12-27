@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use brick_geom::rings::{by_angle, edge_key, fitted_centre, offset, turn_cosine, UnionFind};
 use brick_ldraw::flatten::{ExactTriangle, Triangle};
 use brick_math::affine::Vec3;
+use brick_math::exact::{Exact, ExactRational};
 use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -121,66 +122,12 @@ impl UnreadRow {
     }
 }
 
-const FRACTION_BITS: u32 = 52;
-const EXPONENT_MASK: u64 = 0x7ff;
-const EXPONENT_OFFSET: i32 = 1075;
-const DECIMAL_LIMB: u64 = 1_000_000_000;
-
 fn exact_rational(value: f64) -> Value {
-    let bits = (value + 0.0).to_bits();
-    let biased = i32::try_from((bits >> FRACTION_BITS) & EXPONENT_MASK).unwrap_or(0);
-    let fraction = bits & ((1u64 << FRACTION_BITS) - 1);
-    let significand = if biased == 0 {
-        fraction
-    } else {
-        fraction | (1u64 << FRACTION_BITS)
-    };
-    if significand == 0 {
-        return json!({ "numerator": "0", "denominator": "1" });
-    }
-    let trailing = significand.trailing_zeros();
-    let odd = significand >> trailing;
-    let exponent = biased.max(1) - EXPONENT_OFFSET + i32::try_from(trailing).unwrap_or(0);
-    let sign = if bits >> 63 == 1 { "-" } else { "" };
-    let (numerator, denominator) = if exponent >= 0 {
-        (
-            decimal_times_power_of_two(odd, exponent.unsigned_abs()),
-            "1".to_string(),
-        )
-    } else {
-        (
-            odd.to_string(),
-            decimal_times_power_of_two(1, exponent.unsigned_abs()),
-        )
-    };
-    json!({ "numerator": format!("{sign}{numerator}"), "denominator": denominator })
-}
-
-fn decimal_times_power_of_two(value: u64, power: u32) -> String {
-    let mut limbs = vec![
-        value % DECIMAL_LIMB,
-        value / DECIMAL_LIMB % DECIMAL_LIMB,
-        value / DECIMAL_LIMB / DECIMAL_LIMB,
-    ];
-    for _ in 0..power {
-        let mut carry = 0;
-        for limb in &mut limbs {
-            let doubled = *limb * 2 + carry;
-            *limb = doubled % DECIMAL_LIMB;
-            carry = doubled / DECIMAL_LIMB;
-        }
-        if carry > 0 {
-            limbs.push(carry);
-        }
-    }
-    while limbs.len() > 1 && limbs.last() == Some(&0) {
-        limbs.pop();
-    }
-    let mut text = limbs.last().map_or(String::new(), u64::to_string);
-    for limb in limbs.iter().rev().skip(1) {
-        text.push_str(&format!("{limb:09}"));
-    }
-    text
+    let exact = ExactRational::from_exact(&Exact::from_f64(value + 0.0));
+    json!({
+        "numerator": exact.numerator().to_string(),
+        "denominator": exact.denominator().to_string(),
+    })
 }
 
 impl UnreadEnds {

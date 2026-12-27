@@ -91,7 +91,6 @@ import type {
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
-  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
@@ -540,9 +539,19 @@ class CountingImporter implements IModelImporter {
 
   constructor(private readonly importer: IModelImporter) {}
 
-  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+  importText(
+    name: string,
+    text: string,
+    ...rest: [
+      lod?: BundleLod,
+      onPlaced?: Parameters<IModelImporter["importText"]>[3],
+      onProgress?: Parameters<IModelImporter["importText"]>[4],
+      onBundleParts?: Parameters<IModelImporter["importText"]>[5],
+      sourceSha256?: string,
+    ]
+  ): Promise<ImportResult> {
     this.files.push({ name, text });
-    return this.importer.importText(name, text, lod);
+    return this.importer.importText(name, text, ...rest);
   }
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
@@ -562,8 +571,12 @@ class CountingImporter implements IModelImporter {
     return this.importer.rollingDiagnostics([]);
   }
 
-  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.importer.layoutParts(name, text);
+  layoutParts(
+    name: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text, sourceSha256);
   }
 
   layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
@@ -2284,7 +2297,6 @@ async function pinnedSetFile(
   );
   const model = palette.models.find((entry) => `omr:${entry.name}` === set);
   if (!model) throw new Error(`the palette pins no ${set}`);
-  declarePinnedSetParts(model.name);
   return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
 }
 
@@ -2593,25 +2605,27 @@ describe("one search for the library and Find", () => {
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
     });
-    const bytes = await myWagons();
-    expect(await editor.importModelFile({ name: MY_WAGONS_FILE, bytes })).toBe(true);
-    const wagons = editor.snapshot().modelImport?.item ?? "";
-    await chosen(editor, wagons);
+    const bytes = await readFile(
+      new URL("../../../import/test-data/my-goods-shed.ldr", import.meta.url),
+    );
+    expect(await editor.importModelFile({ name: "my-goods-shed.ldr", bytes })).toBe(true);
+    const model = editor.snapshot().modelImport?.item ?? "";
+    await chosen(editor, model);
     const drag = container.get(PALETTE_DRAG);
     backend.aim(0, 0);
-    drag.start(wagons);
+    drag.start(model);
     drag.drop(0, 0, 0);
     drag.end();
-    await vi.waitFor(() => expect(placedItems(editor)).toEqual([wagons]));
+    await vi.waitFor(() => expect(placedItems(editor)).toEqual([model]));
     editor.chooseItem(null);
-    const [copy] = editor.placedCopies(new Set([wagons]));
-    if (copy === undefined) throw new Error("the wagons weren't placed");
+    const [copy] = editor.placedCopies(new Set([model]));
+    if (copy === undefined) throw new Error("the model wasn't placed");
     editor.selectPlacements([copy.key]);
     editor.labelSelection({ name: "Harbour freight" }, 0);
 
     expect(foundKeys(container.get(COMMAND_PALETTE_SEARCH), "harbour")).toEqual([
       expect.stringMatching(
-        /^placed:Harbour freight \(32.3 studs left and 3 studs back from the layout's starting point\)$/u,
+        /^placed:Harbour freight \(56 studs left and 4 studs back from the layout's starting point\)$/u,
       ),
     ]);
   }, 120_000);

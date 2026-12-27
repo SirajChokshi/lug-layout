@@ -1,0 +1,81 @@
+{
+  "reply": {
+    "optional": ["2878c01.dat","p/2878c01.dat","parts/2878c01.dat"],
+    "paths": [
+      "2878c01.dat",
+      "p/2878c01.dat",
+      "p/8/stud.dat",
+      "p/8/stud10.dat",
+      "p/8/stud15.dat",
+      "p/8/stud2.dat",
+      "p/8/stud2a.dat",
+      "p/8/stud9.dat",
+      "p/stud.dat",
+      "p/stud10.dat",
+      "p/stud15.dat",
+      "p/stud2.dat",
+      "p/stud2a.dat",
+      "p/stud9.dat",
+      "parts/2878c01.dat",
+      "parts/stud.dat",
+      "parts/stud10.dat",
+      "parts/stud15.dat",
+      "parts/stud2.dat",
+      "parts/stud2a.dat",
+      "parts/stud9.dat",
+      "stud.dat",
+      "stud10.dat",
+      "stud15.dat",
+      "stud2.dat",
+      "stud2a.dat",
+      "stud9.dat"
+    ],
+    "status": "need"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "records": {
+      "files": [
+        {"bytes":[17711,87366],"reference":"2878c01.dat"},
+        {"bytes":[105077,44107],"reference":"4092a.dat"},
+        {"bytes":[149184,233236],"reference":"4093b.dat"}
+      ],
+      "key": "compiler-wire-corpus-records",
+      "references": ["2878c01.dat","4092a.dat","4093b.dat"]
+    },
+    "request": {
+      "op": "bakeNeeds",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "vehicles": {
+        "railHeads": [
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746","tightestCurveLdu":800},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2","tightestCurveLdu":null},
+          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401","tightestCurveLdu":800},
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01","tightestCurveLdu":null}
+        ]
+      }
+    },
+    "segments": {
+      "drawn": [317,6],
+      "faceCaps": [5991,402],
+      "faceDirections": [5187,402],
+      "faceGenders": [5589,402],
+      "faceGroups": [6795,1207],
+      "faceParts": [323,24],
+      "facePieces": [16907,804],
+      "faceSectionCodes": [9614,429],
+      "faceSectionLengths": [13475,3432],
+      "faceSectionSizes": [10043,3432],
+      "faceSectionStarts": [8002,1612],
+      "faceSixteenths": [363,4824],
+      "faceSlides": [6393,402],
+      "faceStarts": [347,16],
+      "source": [0,317]
+    }
+  }
+}
