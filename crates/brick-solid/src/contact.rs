@@ -1,6 +1,6 @@
 use crate::coaxial::Assembly;
 use crate::cover::PartSolid;
-use crate::pose::{component, enclose, shared_box};
+use crate::pose::{component, enclose, enclosing, overlap_along, plan_overlap_area, shared_box};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::vec3::{cross, dot, lerp, sub};
 
@@ -344,6 +344,91 @@ pub fn link_assemblies(neighbours: &mut [Vec<usize>], assemblies: &[Option<Assem
         for pair in assembly.members.windows(2) {
             neighbours[pair[0].instance].push(pair[1].instance);
             neighbours[pair[1].instance].push(pair[0].instance);
+        }
+    }
+}
+
+const CONTACT_OVERLAP_LDU: f64 = 2.0;
+
+fn rests_on(part: &[Vec3; 2], under: &[Vec3; 2]) -> bool {
+    part[0][1] == under[1][1]
+        && [0, 2]
+            .iter()
+            .all(|&axis| overlap_along(part, under, axis) > CONTACT_OVERLAP_LDU)
+}
+
+pub fn take_resting(
+    carriers: &mut [Vec<usize>],
+    loose: &mut Vec<Vec<usize>>,
+    bounds: &[[Vec3; 2]],
+) {
+    loop {
+        let before = loose.len();
+        loose.retain(|group| {
+            let carrier = carriers
+                .iter()
+                .enumerate()
+                .filter(|(_, members)| {
+                    group
+                        .iter()
+                        .any(|&part| members.iter().any(|&m| rests_on(&bounds[part], &bounds[m])))
+                })
+                .map(|(v, members)| {
+                    let area =
+                        plan_overlap_area(&enclosing(group, bounds), &enclosing(members, bounds));
+                    (v, area)
+                })
+                .reduce(|best, next| if next.1 > best.1 { next } else { best });
+            match carrier {
+                Some((v, _)) => {
+                    carriers[v].extend(group);
+                    false
+                }
+                None => true,
+            }
+        });
+        if loose.len() == before {
+            return;
+        }
+    }
+}
+
+pub fn attach_loose_parts(
+    parts: &[&PartSurface],
+    matrices: &[&Affine],
+    bounds: &[[Vec3; 2]],
+    loose: &[usize],
+    neighbours: &mut [Vec<usize>],
+    seated: &mut Vec<(usize, usize)>,
+    rolling: impl Fn(usize) -> bool,
+) {
+    let n = matrices.len();
+    for &part in loose {
+        loop {
+            let group = component(part, neighbours, |_| true, &mut vec![false; n]);
+            if group.iter().any(|&i| rolling(i)) {
+                break;
+            }
+            let carrier = (0..n)
+                .filter(|body| !loose.contains(body) && !rolling(*body) && !group.contains(body))
+                .find_map(|body| {
+                    group
+                        .iter()
+                        .copied()
+                        .find(|&member| {
+                            let within = shared_box(&bounds[member], &bounds[body]);
+                            boxes_meet(&bounds[member], &bounds[body])
+                                && parts[member].within(matrices[member], within)
+                                && parts[body].within(matrices[body], within)
+                        })
+                        .map(|member| (member, body))
+                });
+            let Some((member, body)) = carrier else {
+                break;
+            };
+            neighbours[member].push(body);
+            neighbours[body].push(member);
+            seated.push((member, body));
         }
     }
 }

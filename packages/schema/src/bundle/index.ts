@@ -2940,6 +2940,8 @@ export const CompilerBaked = v.strictObject({
   }),
   vehicles: v.exactOptional(v.array(CompilerVehicle)),
   vehicleIssue: v.exactOptional(v.string()),
+  savedVehicles: v.exactOptional(v.array(CompilerVehicle)),
+  savedVehicleIssue: v.exactOptional(v.string()),
   glyph: v.exactOptional(ByteRange),
   glyphIssue: v.exactOptional(v.string()),
   keptAuthored: v.exactOptional(KeptAuthored),

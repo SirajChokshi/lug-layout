@@ -63,6 +63,9 @@ export interface IEditorFrameLoop {
   subscribeStats(listener: () => void): () => void;
   renderedFrames(): number;
   frameOwed(): boolean;
+  resizePending(): boolean;
+  subscribeFrames(listener: (completed: boolean) => void): () => void;
+  publishStats(): void;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(
@@ -90,6 +93,14 @@ function callListener(listener: () => void): void {
   listener();
 }
 
+function callFrameStart(listener: (completed: boolean) => void): void {
+  listener(false);
+}
+
+function callFrameEnd(listener: (completed: boolean) => void): void {
+  listener(true);
+}
+
 function quantileOfSorted(sorted: Float64Array, fraction: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)] ?? Number.NaN;
 }
@@ -98,6 +109,7 @@ function quantileOfSorted(sorted: Float64Array, fraction: number): number {
 export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly listeners = new Set<() => void>();
   private readonly statsListeners = new Set<() => void>();
+  private readonly completedFrameListeners = new Set<(completed: boolean) => void>();
   private latestStats: EditorStats | null = null;
   private state: FrameLoopView = {
     tier: null,
@@ -172,6 +184,40 @@ export class EditorFrameLoop implements IEditorFrameLoop {
 
   frameOwed(): boolean {
     return this.awaitingGpu || this.awaitsGpu() || this.backend.needsFrame();
+  }
+
+  resizePending(): boolean {
+    const canvas = this.canvas;
+    return (
+      canvas !== null &&
+      (canvas.clientWidth !== this.cssWidth ||
+        canvas.clientHeight !== this.cssHeight ||
+        this.screen?.pixelRatio !== this.pixelRatio)
+    );
+  }
+
+  subscribeFrames(listener: (completed: boolean) => void): () => void {
+    this.completedFrameListeners.add(listener);
+    return () => {
+      this.completedFrameListeners.delete(listener);
+    };
+  }
+
+  publishStats(): void {
+    const stats = this.frameStats;
+    this.latestStats = {
+      fps: this.latestStats?.fps ?? 0,
+      drawCalls: stats.drawCalls,
+      triangles: stats.triangles,
+      renderOriginChunkX: stats.renderOriginChunkX,
+      renderOriginChunkZ: stats.renderOriginChunkZ,
+      rebases: stats.rebaseCount,
+      nearChunks: stats.nearChunks,
+      midChunks: stats.midChunks,
+      farChunks: stats.farChunks,
+      nearestStudPitchPx: stats.nearestStudPitchPx,
+    };
+    this.statsListeners.forEach(callListener);
   }
 
   private awaitsGpu(): boolean {
@@ -254,6 +300,8 @@ export class EditorFrameLoop implements IEditorFrameLoop {
 
   private readonly step = (): void => {
     try {
+      if (this.completedFrameListeners.size > 0)
+        this.completedFrameListeners.forEach(callFrameStart);
       this.resizeToCanvas();
       const startMs = performance.now();
       this.camera.frame(startMs);
@@ -276,6 +324,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       }
       this.tallyStats(startMs);
       requestAnimationFrame(this.step);
+      if (this.completedFrameListeners.size > 0) this.completedFrameListeners.forEach(callFrameEnd);
     } catch (error) {
       this.fail(error);
     }
@@ -304,6 +353,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.tallyStats(startMs);
       this.awaitingGpu = false;
       requestAnimationFrame(this.step);
+      if (this.completedFrameListeners.size > 0) this.completedFrameListeners.forEach(callFrameEnd);
     } catch (error) {
       this.fail(error);
     }

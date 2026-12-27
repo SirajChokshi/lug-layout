@@ -25,7 +25,7 @@ import {
   type SearchStep,
   type SnapMating,
   type Stranding,
-  type TableCellCovered,
+  type TableCover,
   type TrackEnd,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
@@ -34,11 +34,8 @@ import { LAYOUT_LINK, SNAP_MATING } from "../tokens.ts";
 import { HOVER_PLAN, type HoverPlan, type LayoutLink } from "./layout-link.ts";
 
 export type { PlacementBody, PlacementChoice, PlacementWindow, SearchStep, Stranding };
-export type { TableCellCovered };
 
 const SETTLED_AT_ONCE = 0;
-
-export const BARE_TABLE: TableCellCovered = () => false;
 
 export type StrandingOverrides = ReadonlyMap<number, boolean>;
 
@@ -124,7 +121,7 @@ export interface IPlacementSearch {
   standsOnTable(
     placement: number,
     tableYPlates: number,
-    covered: TableCellCovered,
+    cover: TableCover | null,
     out: TableStanding,
   ): boolean;
 }
@@ -180,8 +177,6 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private carriedAnchor: CarriedModel | null = null;
   private carriedMembers: ReadonlyArray<CarriedModel> = [];
   private readonly owners: number[] = [];
-  private readonly asked: number[] = [];
-  private readonly coverage: number[] = [];
 
   constructor(
     @inject(LAYOUT_LINK) private readonly link: LayoutLink,
@@ -679,33 +674,24 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   standsOnTable(
     placement: number,
     tableYPlates: number,
-    covered: TableCellCovered,
+    cover: TableCover | null,
     out: TableStanding,
   ): boolean {
-    let words = this.link.request();
+    const revision = cover === null ? 0 : this.link.trackEngine().currentRevision();
+    const words = this.link.request();
     words.push(placement);
     words.push(tableYPlates);
-    words.push(ABSENT);
-    const cells = this.link.ask(LAYOUT_ASK.standsOnTable);
-    cells.next();
-    const asked = cells.list(this.asked);
-    const coverage = this.coverage;
-    this.link.trackEngine().withBatchedBlockers(() => {
-      coverage.length = 0;
-      for (let k = 0; k < asked.length; k += 2) {
-        coverage.push(covered(asked[k] ?? 0, asked[k + 1] ?? 0) ? 1 : 0);
-      }
-    });
-    words = this.link.request();
-    words.push(placement);
-    words.push(tableYPlates);
-    words.push(1);
-    words.list(coverage);
+    if (cover === null) {
+      words.push(ABSENT);
+    } else {
+      words.push(cover.clearance);
+      words.push(cover.tracks);
+      words.push(revision);
+      words.list(cover.skipped);
+    }
     const answer = this.link.ask(LAYOUT_ASK.standsOnTable);
     out.stands = answer.next() === 1;
-    const seen = answer.next();
-    out.coveredSeen = false;
-    for (let k = 0; k < seen; k++) if (coverage[k] === 1) out.coveredSeen = true;
+    out.coveredSeen = answer.next() === 1;
     return out.stands;
   }
 }

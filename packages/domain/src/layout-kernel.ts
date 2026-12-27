@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 99;
+export const LAYOUT_PROTOCOL = 125;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1958,6 +1958,12 @@ export class KernelSeam {
     this.missAsideLdu = new Int32Array(capacity);
     this.missPlates = new Int32Array(capacity);
   }
+}
+
+export interface TableCover {
+  clearance: number;
+  tracks: number;
+  skipped: ArrayLike<number>;
 }
 
 export interface KernelPose {
@@ -5995,6 +6001,46 @@ export class LayoutKernel {
       from,
     );
     return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
+  }
+
+  volumesStanding(
+    world: number,
+    key: number,
+    pose: KernelPose,
+    standing: number,
+    tableLdu: number,
+    cover: TableCover | null,
+  ): number {
+    const skipped = cover?.skipped ?? null;
+    const count = skipped?.length ?? 0;
+    const at = this.exports.brr_layout_words(3 + count) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = standing;
+    memory[at + 1] = cover === null ? -1 : cover.clearance;
+    memory[at + 2] = cover === null ? 0 : cover.tracks;
+    for (let k = 0; k < count; k++) memory[at + 3 + k] = skipped?.[k] ?? 0;
+    const status = this.exports.brr_layout_volumes_standing(
+      world,
+      lowHalf(key),
+      highHalf(key),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      tableLdu,
+      3 + count,
+    );
+    if (status < 0) {
+      if (
+        status === UNKNOWN_CLEARANCE ||
+        status === CELL_OUT_OF_RANGE ||
+        status === BAD_TRACK_STAGING
+      ) {
+        throw this.failure(status);
+      }
+      return this.volumes(status);
+    }
+    return status;
   }
 
   rows(ints: number): Int32Array {

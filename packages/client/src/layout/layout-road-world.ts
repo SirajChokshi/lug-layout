@@ -219,7 +219,7 @@ export class LayoutRoadWorld implements RoadWorld {
 
   dropView(view: number): void {
     for (const shared of this.views) if (shared.view === view) shared.users--;
-    this.retireViews();
+    if (this.link.status.state !== "failed") this.retireViews();
   }
 
   private takeView(exempt: ArrayLike<number>, count: number, carryLdu: number): SharedView | null {

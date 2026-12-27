@@ -1079,7 +1079,14 @@ export class TrainPlay implements ITrainPlay {
     }
     this.frameTrain(frame.data, layout, this.state.driven, train, rails);
     if (mode === "cab") this.editorCamera.placeView(this.riding.cab(this.framing));
-    else this.editorCamera.placeViewInSafeArea(this.riding.chase(this.framing));
+    else {
+      const length = train.bodies.writeCorners();
+      this.editorCamera.placeChasedTrain(
+        this.riding.chase(this.framing),
+        train.bodies.corners,
+        length,
+      );
+    }
   }
 
   private frameTrain(

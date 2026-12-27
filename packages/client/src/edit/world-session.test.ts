@@ -121,6 +121,7 @@ import type {
   ModelFileInput,
   ModelFileOutcome,
   ModelImportNotice,
+  PendingUndoHistory,
   PlanContents,
   PlanOpening,
   StoredContents,
@@ -227,6 +228,13 @@ class BaseplateWorld implements IEditedWorld {
 
   async restoreUndoHistory(): Promise<boolean> {
     return false;
+  }
+
+  pendingUndoHistory(): PendingUndoHistory {
+    return {
+      carry: async () => null,
+      matches: async () => false,
+    };
   }
 
   place(column: number, layer = 0): AppliedEdit {
@@ -1194,7 +1202,7 @@ describe("unsaved edits after a failed save", () => {
     const { session } = await sessionOnIndexedDb();
     for (let i = 0; i < 3; i++) await session.saveVersion("");
     const first = session.versions.find((saved) => saved.name === "Version 1");
-    await session.removeVersion(first?.version ?? 0);
+    await session.removeVersion(session.view().world?.id ?? "", first?.version ?? 0);
     const offered = unusedVersionName(session.versions);
     await session.saveVersion("");
 
@@ -8058,5 +8066,39 @@ describe("a world whose opening breaks off once its contents are in the editor",
     expect(saves).not.toHaveBeenCalled();
     expect(await columns(yard)).toEqual([1, 2]);
     expect(await columns(depot)).toEqual([0]);
+  });
+});
+
+describe("saved versions", () => {
+  it("stay when another world opens between asking to delete one of them and deleting it", async () => {
+    const { session, edited, repository } = await sessionOnIndexedDb();
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveVersion("Before the show")).toBe(true);
+    const id = session.view().world?.id ?? "";
+    await session.newWorld("Other");
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveVersion("Other's only copy")).toBe(true);
+    const other = session.view().world?.id ?? "";
+    expect(await session.openWorld(id)).toBe(true);
+
+    const opening = session.openWorld(other);
+    const removed = await session.removeVersion(id, 1);
+    await opening;
+
+    expect({
+      removed,
+      said: session.view().fileError,
+      kept: (await repository.versions(id)).map(({ name }) => name),
+      others: (await repository.versions(other)).map(({ name }) => name),
+    }).toEqual({
+      removed: false,
+      said: "deleting the version failed: another world opened meanwhile, so it was kept",
+      kept: ["Before the show"],
+      others: ["Other's only copy"],
+    });
+
+    expect(await session.removeVersion(other, 1)).toBe(true);
+    expect(await repository.versions(other)).toEqual([]);
+    expect((await repository.versions(id)).map(({ name }) => name)).toEqual(["Before the show"]);
   });
 });

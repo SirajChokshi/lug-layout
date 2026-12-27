@@ -2,7 +2,8 @@ use brick_ldraw::authored::identified_quarter_turn;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::identified;
-use brick_math::vec3::{axis_unit, dot, ldraw_point_to_y_up, lerp, rotate};
+use brick_math::trig::planar_length;
+use brick_math::vec3::{axis_unit, dot, ldraw_point_to_y_up, lerp, midpoint, rotate, sub};
 use std::collections::VecDeque;
 
 type Bounds = [Vec3; 2];
@@ -185,4 +186,33 @@ pub fn clip_slab(polygon: Vec<Vec3>, along: impl Fn(Vec3) -> f64, keep_above: f6
         }
     }
     out
+}
+
+pub struct PlanFrame {
+    pub origin: [f64; 2],
+    pub cos: f64,
+    pub sin: f64,
+}
+
+impl PlanFrame {
+    pub fn local(&self, p: Vec3) -> Vec3 {
+        let dx = p[0] - self.origin[0];
+        let dz = p[2] - self.origin[1];
+        [
+            dx * self.cos + dz * self.sin,
+            p[1],
+            -dx * self.sin + dz * self.cos,
+        ]
+    }
+}
+
+pub fn guide_frame(front: Vec3, rear: Vec3) -> PlanFrame {
+    let forward = sub(front, rear);
+    let plan_length = planar_length(forward[0], forward[2]);
+    let centre = midpoint(front, rear);
+    PlanFrame {
+        origin: [centre[0], centre[2]],
+        cos: forward[0] / plan_length,
+        sin: forward[2] / plan_length,
+    }
 }

@@ -6,9 +6,11 @@ import {
 import { extname } from "node:path";
 import {
   decodeJsonFile,
+  publicationIndexKey,
   type IndexListing,
   type Publication,
 } from "../publication/pinned-publication.ts";
+import { adaptiveReader, listedStore } from "./transfer.ts";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".json": "application/json",
@@ -40,6 +42,12 @@ export const shadowLibraryPublication: Publication<ShadowLibraryPin> = {
   indexFile: SHADOW_LIBRARY_INDEX_FILE,
   leafNoun: "files",
   rebuildCommand: "shadow-library --check",
+  transfers: {
+    concurrency: 64,
+    uploadStore: (store, pin) =>
+      listedStore(store, "shadow-library/", publicationIndexKey(shadowLibraryPublication, pin)),
+    read: adaptiveReader,
+  },
   pinnedIndex: (pin) => pin.index,
   list: listed,
   contentType,
