@@ -1,4 +1,4 @@
-import { IDBDatabase, IDBFactory } from "fake-indexeddb";
+import { forceCloseDatabase, IDBDatabase, IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
@@ -149,5 +149,25 @@ describe("IndexedDB asset cache", () => {
     await cache.put("a", asset(1));
     await cache.put("huge", asset(2, 3 * ASSET_BYTES + 1));
     expect(await stored(cache, ["a", "huge"])).toEqual(["a"]);
+  });
+
+  it("reads and stores again after the browser drops the storage link", async () => {
+    const factory = new IDBFactory();
+    const opened: IDBDatabase[] = [];
+    const open = factory.open.bind(factory);
+    vi.spyOn(factory, "open").mockImplementation((...asked) => {
+      const request = open(...asked);
+      request.addEventListener("success", () => opened.push(request.result));
+      return request;
+    });
+    const cache = session(factory);
+    await cache.put("a", asset(1));
+
+    for (const link of opened) Reflect.apply(forceCloseDatabase, undefined, [link]);
+    const read = await cache.get("a");
+    await cache.put("b", asset(2));
+
+    expect(read && [...read]).toEqual(Array(ASSET_BYTES).fill(1));
+    expect(await stored(session(factory), ["a", "b"])).toEqual(["a", "b"]);
   });
 });
