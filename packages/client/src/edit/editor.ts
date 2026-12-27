@@ -19836,7 +19836,10 @@ export class Editor implements IEditor, IEditedWorld {
         ? choice
         : {
             ...choice,
-            label: locatedLabel(choice.label, this.location(other.handle.x, other.handle.z)),
+            label: locatedLabel(
+              choice.label,
+              this.location(other.handle.x, other.handle.z, modelSubject(other)),
+            ),
           };
     });
     const locatedCounts = new Map<string, number>();
@@ -24792,6 +24795,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (unloaded !== before || queuedPlacement !== this.state.queuedPlacement) {
       this.update({ unloaded, queuedPlacement });
     }
+    if (this.state.selection?.putBack?.length) this.refreshPutBack();
     if (!this.mappingRequested && this.plans.plans().length > 0) void this.mapParts();
     this.reportPlans();
     this.settleOr("plan guides", () => {
