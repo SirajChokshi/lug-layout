@@ -6144,6 +6144,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.trackSeatPending.delete(held);
         this.trackSeatVariants.set(variant, pending);
       }
+      this.awayFromRest.delete(variant);
       this.resumeModuleUpdate();
       if (this.fillTakesCopy()) return;
       if (this.active?.id !== held) {
@@ -12872,10 +12873,44 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     if (!seated) {
+      if (!this.leavingSeat && this.leftItsSeat(placeable)) {
+        this.leavingSeat = true;
+        try {
+          this.holdFrameVariant(this.frameVariants.sourceOf(placeable.id));
+        } finally {
+          this.leavingSeat = false;
+        }
+        return null;
+      }
       frameOffset.set(this.restOffsetFor(placeable));
       if (isZeroOffset(frameOffset)) return null;
     }
     return this.holdVariantAt(placeable, frameOffset, seated);
+  }
+
+  private leavingSeat = false;
+  private readonly awayFromRest = new Map<string, boolean>();
+
+  private leftItsSeat(held: Placeable): boolean {
+    const known = this.awayFromRest.get(held.id);
+    if (known !== undefined) return known;
+    if (this.frameVariants.sourceOf(held.id) === held.id) this.recallFrameSource(held);
+    const sourceId = this.frameVariants.sourceOf(held.id);
+    const refId = this.catalog.itemRefId(sourceId);
+    const source = refId === null ? null : (this.catalog.placeables()[refId] ?? null);
+    const away =
+      sourceId !== held.id &&
+      source !== null &&
+      !this.frameVariants.standsAt(held.id, this.restOffsetFor(source));
+    this.awayFromRest.set(held.id, away);
+    return away;
+  }
+
+  private recallFrameSource(copy: Placeable): void {
+    const source = this.frameSourceOf(copy);
+    const offset = frameOffsetSixteenths(copy.credit);
+    if (source === null || source === copy.id || offset === null) return;
+    this.frameVariants.recall(copy.id, source, offset);
   }
 
   private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {

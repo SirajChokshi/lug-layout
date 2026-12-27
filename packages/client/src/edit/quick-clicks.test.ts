@@ -319,6 +319,71 @@ it.each([
   TEST_TIMEOUT_MS,
 );
 
+it.each([
+  ["assist", []],
+  ["precise", [{ kind: "mode" }]],
+] satisfies ReadonlyArray<readonly [string, ReadonlyArray<Step>]>)(
+  "leaves no gap in a row of my turned axles dragged out in %s mode after one passed a hole",
+  async (_placement, before) => {
+    const builder = await builderWith(AXLES);
+    const steps: ReadonlyArray<Step> = [
+      pick(0),
+      TURN,
+      { kind: "point", x: 20, z: 0 },
+      ...before,
+      { kind: "point", x: 320, z: 320 },
+      { kind: "drag", x: 320, z: 320, toX: 320, toZ: 480, turned: false },
+    ];
+    for (const step of steps) {
+      builder.act(step);
+      await builder.settled();
+    }
+
+    expect(builder.layout()).toEqual([
+      "part 0 at 320,320 up 0 turned 1",
+      "part 0 at 320,400 up 0 turned 1",
+      "part 0 at 320,480 up 0 turned 1",
+      "placed at 0,0 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "leaves no gap in a row like the axle in a hole of the world I reopened",
+  async () => {
+    const before = await builderWith(AXLES);
+    for (const step of [pick(0), TURN, clickAt(20), ESCAPE]) {
+      before.act(step);
+      await before.settled();
+    }
+    const { bytes } = await before.editor.exportWorld();
+    const after = await builderWith({ bricks: [BRICK] });
+    expect(await after.editor.importWorld(bytes)).toBe(true);
+    await after.settled();
+    const steps: ReadonlyArray<Step> = [
+      clickAt(20, -50),
+      { kind: "place more" },
+      { kind: "point", x: 320, z: 320 },
+      { kind: "drag", x: 320, z: 320, toX: 320, toZ: 480, turned: false },
+    ];
+    for (const step of steps) {
+      after.act(step);
+      await after.settled();
+    }
+
+    const spots = after.layout().map((placed) => placed.slice(placed.indexOf("at ")));
+    expect(spots).toEqual([
+      "at 0,0 up 0 turned 0",
+      "at 20,-20 up 4 turned 1",
+      "at 320,320 up 0 turned 1",
+      "at 320,400 up 0 turned 1",
+      "at 320,480 up 0 turned 1",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
 it(
   "shows the brick turned when I press R with the mouse button still down on it",
   async () => {
@@ -520,7 +585,7 @@ const SELECTING: ReadonlyArray<Step["kind"]> = [
   "group",
   "undo",
 ];
-const WITHOUT_MODE = ACTS.filter((act) => act !== "mode");
+const DRAGGING: ReadonlyArray<Step["kind"]> = [...ACTS, "drag", "drag"];
 const WHILE_LOADING: ReadonlyArray<Step["kind"]> = [
   "click",
   "click",
@@ -641,16 +706,16 @@ const WALKS: ReadonlyArray<Walk> = [
     },
     xs: [12, 12, -12, 200, 400],
     zs: [0],
-    acts: WITHOUT_MODE,
-    seeds: [1, 2, 3, 4],
+    acts: DRAGGING,
+    seeds: Array.from({ length: 24 }, (_, k) => k + 1),
   },
   {
     of: "an axle beside a brick with holes",
     parts: AXLES,
     xs: [0, 20, 40, 320],
     zs: [10, 0, 100],
-    acts: WITHOUT_MODE,
-    seeds: [1, 2, 3, 4],
+    acts: DRAGGING,
+    seeds: Array.from({ length: 24 }, (_, k) => k + 1),
   },
 ];
 
