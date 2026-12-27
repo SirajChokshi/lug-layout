@@ -11474,18 +11474,17 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
       if (this.tracks.dragging() || this.tracks.piering()) return;
+      if (
+        this.replayingInput !== null ||
+        this.deferredWork.has("track preview") ||
+        this.deferredWork.has("aim") ||
+        this.layoutLink.waiting
+      ) {
+        this.refreshTrackPreview();
+      }
       if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
         this.repaintTrackPreview();
         return;
-      }
-      if (
-        turn === null &&
-        (this.replayingInput !== null ||
-          this.deferredWork.has("track preview") ||
-          this.deferredWork.has("aim") ||
-          this.layoutLink.waiting)
-      ) {
-        this.refreshTrackPreview();
       }
       this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
     });
