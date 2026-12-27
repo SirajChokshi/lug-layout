@@ -18,7 +18,7 @@ import {
   type UnknownOwnedPart,
 } from "@brr/client";
 import type { ContributorRecordV2 } from "@brr/schema/world";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { tablesToGetText } from "./bom-tables.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { useOwnedParts } from "./use-owned-parts.ts";
@@ -230,26 +230,78 @@ function rebrickableText({ rebrickable, inOtherMoulds }: OwnBuyLine): string {
   ].join(" · ");
 }
 
-function PerLine({
+const LineRow = memo(function LineRow({
+  part,
+  colour,
+  mapped,
+  need,
+  own,
+  buy,
+}: {
+  readonly part: string;
+  readonly colour: string;
+  readonly mapped: string;
+  readonly need: number;
+  readonly own: number;
+  readonly buy: number;
+}) {
+  return (
+    <tr data-buy={buy}>
+      <td>
+        {part}
+        <span className="bom-meta">{mapped}</span>
+      </td>
+      <td>{colour}</td>
+      <td>{integer.format(need)}</td>
+      <td>{integer.format(own)}</td>
+      <td>{integer.format(buy)}</td>
+    </tr>
+  );
+});
+
+interface KeyedLine extends NamedLine {
+  readonly key: string;
+}
+
+function keyedLines(lines: ReadonlyArray<OwnBuyLine>, names: PartNames): ReadonlyArray<KeyedLine> {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const id = `${line.part} ${line.ldrawColor}`;
+    const nth = seen.get(id) ?? 0;
+    seen.set(id, nth + 1);
+    return {
+      key: `${id} ${nth}`,
+      line,
+      part: partLabel(names, line.part),
+      colour: colourLabel(names, line.ldrawColor),
+    };
+  });
+}
+
+const PerLine = memo(function PerLine({
   lines,
   names,
+  shown,
 }: {
   readonly lines: ReadonlyArray<OwnBuyLine>;
   readonly names: PartNames;
+  readonly shown: boolean;
 }) {
   const [toBuyOnly, setToBuyOnly] = useState(false);
   const [order, setOrder] = useState<LineOrder>("buy");
-  const named = lines.map((line): NamedLine => ({
-    line,
-    part: partLabel(names, line.part),
-    colour: colourLabel(names, line.ldrawColor),
-  }));
-  const shown = named
-    .filter(({ line }) => !toBuyOnly || line.buy > 0)
-    .toSorted(compareLines(order));
+  const [open, setOpen] = useState(false);
+  const rowsShown = shown && open;
+  const named = useMemo(() => keyedLines(lines, names), [lines, names]);
+  const rows = useMemo(
+    () =>
+      rowsShown
+        ? named.filter(({ line }) => !toBuyOnly || line.buy > 0).toSorted(compareLines(order))
+        : [],
+    [rowsShown, named, toBuyOnly, order],
+  );
   return (
-    <details className="own-buy-details">
-      <summary>Per line ({integer.format(lines.length)})</summary>
+    <details className="own-buy-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary onClick={() => setOpen(true)}>Per line ({integer.format(lines.length)})</summary>
       <div className="own-buy-controls">
         <label>
           <input
@@ -290,35 +342,36 @@ function PerLine({
             </tr>
           </thead>
           <tbody>
-            {shown.map(({ line, part, colour }, i) => (
-              <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
-                <td>
-                  {part}
-                  <span className="bom-meta">{rebrickableText(line)}</span>
-                </td>
-                <td>{colour}</td>
-                <td>{integer.format(line.quantity)}</td>
-                <td>{integer.format(line.own)}</td>
-                <td>{integer.format(line.buy)}</td>
-              </tr>
+            {rows.map(({ key, line, part, colour }) => (
+              <LineRow
+                key={key}
+                part={part}
+                colour={colour}
+                mapped={rebrickableText(line)}
+                need={line.quantity}
+                own={line.own}
+                buy={line.buy}
+              />
             ))}
           </tbody>
         </table>
       </div>
     </details>
   );
-}
+});
 
 function Report({
   report,
   tables,
   stem,
   names,
+  shown,
 }: {
   readonly report: OwnVsBuyReport;
   readonly tables: TableNeeds | null;
   readonly stem: string;
   readonly names: PartNames;
+  readonly shown: boolean;
 }) {
   const needed = report.own + report.buy;
   return (
@@ -354,7 +407,7 @@ function Report({
           </ul>
         </details>
       )}
-      <PerLine lines={report.lines} names={names} />
+      <PerLine lines={report.lines} names={names} shown={shown} />
       {report.buy > 0 && (
         <PartsListDownloads title="To buy" files={report.shortfall} stem={`${stem}.to-buy`} />
       )}
@@ -391,13 +444,14 @@ function chosenOwned(
   return [...inventoryViews([builder]).values()][0]?.owned ?? budget;
 }
 
-export function OwnVsBuy({
+export const OwnVsBuy = memo(function OwnVsBuy({
   service,
   ownedParts,
   roster,
   bom,
   context,
   stem,
+  shown,
 }: {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
@@ -405,6 +459,7 @@ export function OwnVsBuy({
   readonly bom: BillOfMaterials | null;
   readonly context: string;
   readonly stem: string;
+  readonly shown: boolean;
 }) {
   const view = useOwnedParts(ownedParts);
   const { builders, budget } = useBudget(roster);
@@ -480,8 +535,9 @@ export function OwnVsBuy({
           tables={comparison.bom.tables}
           stem={stem}
           names={comparison.bom.names}
+          shown={shown}
         />
       )}
     </div>
   );
-}
+});
