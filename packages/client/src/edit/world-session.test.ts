@@ -7358,7 +7358,7 @@ describe("worlds and models left unreachable", () => {
     );
   });
 
-  it("refuses another member's file from the moment one is picked, and a shelf kit while it's read, so the first member's layout stays on its way to the cursor, and takes the next one after it", async () => {
+  it("refuses another member's file and a shelf kit from the moment one file is picked, so the first member's layout stays on its way to the cursor, and takes the next one after it", async () => {
     const edited = new ModelYard();
     const { session, repository, container } = await sessionOnIndexedDb({ edited });
     const { bytes } = await shedArchive(repository);
@@ -7374,7 +7374,7 @@ describe("worlds and models left unreachable", () => {
     const ada = { name: "adas-shed.brr.zip", bytes };
     const bob = { name: "bobs-shed.brr.zip", bytes };
 
-    const picked = [session.addToWorld(ada), session.addToWorld(bob)];
+    const picked = [session.addToWorld(ada), session.addToWorld(bob), session.placeKit(shelfKit)];
     await waiting.promise;
     picked.push(session.addToWorld(bob), session.placeKit(shelfKit));
     landing.resolve();
@@ -7389,10 +7389,11 @@ describe("worlds and models left unreachable", () => {
     const kitAfterKit = await Promise.all([session.placeKit(shelfKit), session.placeKit(shelfKit)]);
 
     expect({ taken, held, refusals, next, kitAfterKit }).toEqual({
-      taken: [true, false, false, false],
+      taken: [true, false, false, false, false],
       held: 1,
       refusals: [
         "Add to this world: an import is still running",
+        "Place the kit: an import is still running",
         "Add to this world: an import is still running",
         "Place the kit: an import is still running",
       ],

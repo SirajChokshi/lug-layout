@@ -5070,9 +5070,7 @@ export class WorldSession implements IWorldSession {
   }
 
   async addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
-    if (this.addingToWorld || this.state.openingFile !== null) {
-      return this.refusedWhileReading("adding to this world");
-    }
+    if (this.fileOnItsWay()) return this.refusedWhileReading("adding to this world");
     this.addingToWorld = true;
     return this.fileAction(
       "adding to this world",
@@ -5107,6 +5105,10 @@ export class WorldSession implements IWorldSession {
     ).finally(() => {
       this.addingToWorld = false;
     });
+  }
+
+  private fileOnItsWay(): boolean {
+    return this.addingToWorld || this.state.openingFile !== null;
   }
 
   private refusedWhileReading(action: FileActionName): false {
@@ -5315,7 +5317,7 @@ export class WorldSession implements IWorldSession {
   }
 
   async placeKit(id: string): Promise<boolean> {
-    if (this.state.openingFile !== null) return this.refusedWhileReading("placing the kit");
+    if (this.fileOnItsWay()) return this.refusedWhileReading("placing the kit");
     return this.fileAction(
       "placing the kit",
       async () => {
