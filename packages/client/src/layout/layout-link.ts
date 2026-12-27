@@ -79,59 +79,7 @@ import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
 import { LayoutCoverage } from "./layout-coverage.ts";
-
-function journaled(request: LayoutRequest): boolean {
-  switch (request.kind) {
-    case "facts":
-    case "laid":
-    case "connectors":
-    case "roads":
-    case "pins":
-      return true;
-    case "closure":
-      return (
-        request.call.op === "clearanceNew" ||
-        request.call.op === "clearanceTruncate" ||
-        request.call.op === "clearanceAdd" ||
-        request.call.op === "clearanceDrop" ||
-        request.call.op === "kitNew" ||
-        request.call.op === "kitDrop"
-      );
-    case "envelopes":
-      return true;
-    case "engine":
-      switch (request.call.op) {
-        case "supportSet":
-        case "supportRemove":
-        case "supportClear":
-        case "supportReplace":
-        case "heldBy":
-        case "slantedHold":
-        case "slantedRelease":
-        case "slantedParts":
-        case "unseatableWarm":
-        case "holdFootprints":
-        case "releaseFootprints":
-          return true;
-        default:
-          return false;
-      }
-    case "batch":
-    case "recycle":
-      return false;
-    default: {
-      const unhandled: never = request;
-      return unhandled;
-    }
-  }
-}
-
-function replayOwes(request: LayoutRequest): boolean {
-  if (request.kind === "pins") return true;
-  if (request.kind !== "envelopes") return false;
-  const op = request.call.op;
-  return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
-}
+import { LayoutJournal } from "./layout-journal.ts";
 
 function stagedBody(body: PlacementBody): BodyDefinition["staged"] {
   const volumes = body.volumes;
@@ -296,6 +244,9 @@ export type LayoutWorkerFactory = () => RpcPort;
 const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
+const STARTING_WORKER_MS = 60_000;
+const RESTARTS = 4;
+const RESTARTS_WITHIN_MS = 120_000;
 const BATCH_WORDS = 256;
 const SPARE_BATCHES_KEPT = 16;
 const NO_HOVER = new Float64Array(0);
@@ -418,13 +369,14 @@ class AnswerStore {
     return this.dropped[question & (DROPPED_QUESTIONS - 1)] === question;
   }
 
-  forgetUnanswered(): void {
-    for (const slot of this.slots) if (slot.kept && !slot.answered) this.unlist(slot);
+  forget(): void {
+    for (const slot of this.slots) if (slot.kept) this.unlist(slot);
+    this.restart();
   }
 
   shrink(): void {
     if (this.room === this.leastRoom) return;
-    for (const slot of this.slots) if (slot.kept) this.unlist(slot);
+    this.forget();
     this.setRoom(this.leastRoom);
     this.slots = [];
     this.free = null;
@@ -904,8 +856,9 @@ export class LayoutLink {
   private module: WebAssembly.Module | null = null;
   private workerEpoch = 0;
   private recovering = false;
-  private readonly journal: LayoutRequest[] = [];
-  private readonly owedEnvelopes = new Map<number, LayoutRequest>();
+  private readonly journal = new LayoutJournal();
+  private readonly queued: LayoutRequest[] = [];
+  private readonly failedAt: number[] = [];
 
   private open(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
     if (this.endpoint) return this.endpoint;
@@ -938,13 +891,22 @@ export class LayoutLink {
 
   private watchAlive(): void {
     if (!this.watched) return;
-    this.heardAt = performance.now();
-    if (this.owedReplies <= 0) {
-      if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
-      this.aliveTimer = null;
+    if (!this.waiting) {
+      this.stopWatching();
       return;
     }
-    if (this.aliveTimer === null) this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS);
+    if (this.aliveTimer !== null) return;
+    this.heardAt = performance.now();
+    this.aliveTimer = setTimeout(this.checkAlive, this.longestSilence);
+  }
+
+  private stopWatching(): void {
+    if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
+    this.aliveTimer = null;
+  }
+
+  private get longestSilence(): number {
+    return this.recovering ? STARTING_WORKER_MS : SILENT_WORKER_MS;
   }
 
   private crashed = false;
@@ -957,158 +919,152 @@ export class LayoutLink {
   private heardAt = 0;
   private readonly checkAlive = (): void => {
     this.aliveTimer = null;
-    if (this.owedReplies <= 0) return;
+    if (!this.waiting) return;
     const quiet = performance.now() - this.heardAt;
-    if (quiet >= SILENT_WORKER_MS) this.workerFailed("the layout worker stopped answering");
-    else this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS - quiet);
+    const left = this.longestSilence - quiet;
+    if (left <= 0) this.workerFailed("the layout worker stopped answering");
+    else this.aliveTimer = setTimeout(this.checkAlive, left);
   };
 
   private readonly workerFailed = (reason: string): void => {
-    if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
-    this.aliveTimer = null;
+    this.stopWatching();
     this.port?.terminate?.();
     this.port = null;
     this.endpoint = null;
     this.workerEpoch++;
-    const failed: LayoutReply = { kind: "failed", reason };
     const settle = this.settleStart;
     this.settleStart = null;
     this.owedReplies = 0;
     this.backgroundJobs.clear();
-    this.heldPosts.length = 0;
     this.holding = false;
     if (settle) {
-      this.current = { state: "failed", reason };
-      this.batchWords.reset();
-      this.abandonCoverage();
-      this.rejectWaiters(reason);
-      settle(failed);
+      this.halt(reason);
+      settle({ kind: "failed", reason });
       return;
     }
-    if (reason === LAYOUT_ENGINE_STOPPED) {
-      this.crashed = true;
-      this.current = { state: "failed", reason };
-      this.batchWords.reset();
-      this.abandonCoverage();
-      this.rejectWaiters(reason);
-      this.failureListener?.(reason);
+    const stopped = reason === LAYOUT_ENGINE_STOPPED || this.failsTooOften();
+    if (this.module !== null && !stopped) {
+      this.restart(this.module);
       return;
     }
-    if (this.module !== null && !this.recovering) {
-      this.restart(this.module, reason);
-      return;
-    }
-    this.current = { state: "failed", reason };
-    this.batchWords.reset();
-    this.abandonCoverage();
-    this.rejectWaiters(reason);
-    this.failureListener?.(reason);
+    this.crashed = stopped;
+    this.halt(reason);
+    this.failureListener?.(stopped ? LAYOUT_ENGINE_STOPPED : reason);
   };
 
-  private rejectWaiters(reason: string): void {
+  private failsTooOften(): boolean {
+    const now = performance.now();
+    const failedAt = this.failedAt;
+    failedAt.push(now);
+    while ((failedAt[0] ?? now) < now - RESTARTS_WITHIN_MS) failedAt.shift();
+    return failedAt.length > RESTARTS;
+  }
+
+  private halt(reason: string): void {
+    this.recovering = false;
+    this.current = { state: "failed", reason };
+    this.queued.length = 0;
+    this.batchWords.reset();
+    this.coverage.forget();
+    for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
+    this.runFrameWaits.clear();
     const error = new Error(reason);
     const waiters = this.waiters.splice(0);
     for (const waiter of waiters) waiter(error);
   }
 
-  private abandonCoverage(): void {
-    this.coverage.forget();
-    for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
-    this.runFrameWaits.clear();
-  }
-
-  private restart(module: WebAssembly.Module, reason: string): void {
+  private restart(module: WebAssembly.Module): void {
     this.recovering = true;
-    this.current = { state: "loading" };
     this.settleStart = (reply) => {
-      this.recovering = false;
       if (reply.kind !== "ready") {
-        const stopped = reply.kind === "failed" ? reply.reason : reason;
-        this.current = { state: "failed", reason: stopped };
-        this.batchWords.reset();
-        this.abandonCoverage();
-        this.rejectWaiters(stopped);
-        this.failureListener?.(stopped);
+        this.failureListener?.(reply.kind === "failed" ? reply.reason : reply.kind);
         return;
       }
+      this.recovering = false;
+      this.stopWatching();
       this.useWorkerSeams();
       this.current = { state: "loaded", protocol: reply.protocol, plugins: reply.plugins };
       const endpoint = this.endpoint;
       if (!endpoint) return;
-      for (const request of this.journal) {
-        if (replayOwes(request)) this.owedReplies++;
-        endpoint.post(request);
-      }
-      for (const request of this.owedEnvelopes.values()) {
-        this.owedReplies++;
+      for (const request of this.journal.requests()) {
+        this.expectReply(request);
         endpoint.post(request);
       }
       this.watchAlive();
-      const runFrames = new Map(this.runFrameWaits);
-      this.runFrameWaits.clear();
-      this.forgetAnswers();
-      this.holdBatch();
-      const held = this.heldPosts.splice(0);
-      this.flushFacts(endpoint);
-      const unsent = new Set<number>();
-      for (const request of held) {
-        if (request.kind === "engine" && request.call.op === "runFrameJudge") {
-          unsent.add(request.call.ticket);
-          continue;
-        }
-        if (request.kind === "batch") this.rememberBatch(request.words, request.count);
-        if (!journaled(request)) endpoint.post(request);
-      }
-      for (const [ticket, waiting] of runFrames) {
-        if (waiting.retried && !unsent.has(ticket)) {
-          waiting.settle(null);
-          continue;
-        }
-        waiting.retried = !unsent.has(ticket);
-        this.runFrameWaits.set(ticket, waiting);
-        this.owedReplies++;
-        try {
-          this.engine({ op: "runFrameJudge", ticket, input: waiting.input });
-        } catch {
-          this.runFrameWaits.delete(ticket);
-          this.owedReplies--;
-          waiting.settle(null);
-        }
-      }
       this.flush();
       this.coverage.settle();
       this.arriveNow();
     };
+    const unsent = this.noteUnsent();
+    const supportOwed = this.supportSettling || this.supportAnswer !== null || this.supportChanged;
     this.open().post({ kind: "start", module });
+    this.forgetAnswers();
+    if (supportOwed) this.requestSupportSettle();
+    this.retryRunFrames(unsent);
+    this.coverage.forget();
+    this.watchAlive();
+  }
+
+  private noteUnsent(): ReadonlySet<number> {
+    this.sealBatch();
+    const runFrames = new Set<number>();
+    for (const request of this.queued.splice(0)) {
+      this.journal.note(request);
+      if (request.kind === "engine" && request.call.op === "runFrameJudge") {
+        runFrames.add(request.call.ticket);
+      }
+    }
+    return runFrames;
+  }
+
+  private retryRunFrames(unsent: ReadonlySet<number>): void {
+    for (const [ticket, waiting] of this.runFrameWaits) {
+      if (waiting.retried && !unsent.has(ticket)) {
+        this.runFrameWaits.delete(ticket);
+        waiting.settle(null);
+        continue;
+      }
+      waiting.retried = !unsent.has(ticket);
+      this.owedReplies++;
+      this.engine({ op: "runFrameJudge", ticket, input: waiting.input });
+    }
   }
 
   private forgetAnswers(): void {
-    this.coverage.forget();
-    for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
-    this.runFrameWaits.clear();
-    this.answers.forgetUnanswered();
-    if (!this.aimSlot.answered) this.aimSlot.kept = false;
+    this.answers.forget();
+    this.aimSlot.kept = false;
+    this.lastAsked = null;
     this.flightIds.fill(NO_FLIGHT);
     this.hoverPending = null;
     this.hoverAimCount = 0;
     this.turnFollowUp = false;
     this.mainShapeOfWorker.length = 0;
     this.engineTickets.clear();
+    this.engineAnswers.clear();
     this.editorTickets.clear();
     this.editorAnswers.clear();
     this.editorUsed.clear();
     this.editorPruneAt = EDITOR_TICKETS;
     this.editorEpoch++;
-    this.engineAnswers.clear();
     this.supportAnswer = null;
     this.supportSettling = false;
-    this.worldA ^= 1;
     for (const walk of this.walks) walk.running = false;
+    this.nextEpoch();
+  }
+
+  private expectReply(request: LayoutRequest): void {
+    if (request.kind === "pins") this.owedReplies++;
+    else if (request.kind === "engine") {
+      if (request.call.op === "heldBy") this.owedReplies++;
+    } else if (request.kind === "envelopes") {
+      const { call } = request;
+      if (call.op === "check" || call.op === "outline") this.backgroundJobs.add(call.job);
+      else if (call.op === "guideway" || call.op === "envelope") this.owedReplies++;
+    }
   }
 
   private loaded(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
-    if (this.recovering && this.endpoint) return this.endpoint;
-    if (this.current.state === "failed" || this.recovering) throw LAYOUT_PENDING;
+    if (this.current.state === "failed") throw LAYOUT_PENDING;
     if (this.current.state !== "loaded" || !this.endpoint) {
       throw new Error("the layout engine isn't installed, so nothing can be placed or checked");
     }
@@ -1120,6 +1076,7 @@ export class LayoutLink {
   }
 
   private readonly receive = (reply: LayoutReply): void => {
+    if (this.watched) this.heardAt = performance.now();
     this.heard(reply);
     if (reply.kind !== "failed") this.watchAlive();
   };
@@ -1192,7 +1149,7 @@ export class LayoutLink {
         return;
       case "clearance":
       case "outline":
-        this.owedEnvelopes.delete(reply.job);
+        this.journal.answered(reply.job);
         if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
         this.envelopeListener?.(reply);
         this.arrive();
@@ -1271,18 +1228,6 @@ export class LayoutLink {
 
   release(): void {
     this.holding = false;
-    if (this.recovering) return;
-    const endpoint = this.endpoint;
-    if (endpoint && this.heldPosts.length > 0) {
-      this.sending++;
-      try {
-        for (const request of this.heldPosts) endpoint.post(request);
-      } finally {
-        this.sending--;
-        this.heldPosts.length = 0;
-      }
-      this.watchAlive();
-    }
     this.flush();
   }
 
@@ -1355,7 +1300,8 @@ export class LayoutLink {
 
   flush(): void {
     const endpoint = this.endpoint;
-    if (!endpoint || this.current.state !== "loaded" || this.batchWords.count === 0) return;
+    if (!endpoint || this.recovering || this.current.state !== "loaded") return;
+    if (this.batchWords.count === 0 && this.queued.length === 0) return;
     this.sending++;
     try {
       this.sendBatch(endpoint);
@@ -1365,130 +1311,54 @@ export class LayoutLink {
   }
 
   private sendBatch(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
-    if (this.heldPosts.length > 0) {
-      const held = this.heldPosts.splice(0);
-      for (const request of held) endpoint.post(request);
+    if (this.queued.length > 0) {
+      for (const request of this.queued.splice(0)) {
+        const sealed = request.kind === "batch";
+        this.deliver(
+          endpoint,
+          request,
+          sealed ? this.batchTransferOf(request.words) : NO_TRANSFERS,
+        );
+      }
     }
     const batch = this.batchWords;
-    if (batch.count === 0) return;
-    const request = this.batchRequest;
-    if (this.editsQueued) {
-      this.editsQueued = false;
-      this.rememberBatch(batch.words, batch.count);
-    }
-    if (!this.asynchronous) {
-      request.words = batch.words;
+    if (batch.count > 0) {
+      const request = this.batchRequest;
+      request.words = this.asynchronous ? this.spareCopyOf(batch) : batch.words;
       request.count = batch.count;
-      endpoint.post(request, NO_TRANSFERS);
+      this.deliver(endpoint, request, this.batchTransferOf(request.words));
       batch.reset();
-      this.watchAlive();
-      return;
     }
-    const words = this.spareBatch(batch.count);
-    const source = batch.words;
-    for (let k = 0; k < batch.count; k++) words[k] = source[k] ?? 0;
-    request.words = words;
-    request.count = batch.count;
-    batch.reset();
-    endpoint.post(request, this.batchTransferOf(words));
     this.watchAlive();
   }
 
-  private editsQueued = false;
-  private journalEdits: { readonly kind: "batch"; words: Float64Array; count: number } = {
-    kind: "batch",
-    words: new Float64Array(BATCH_WORDS),
-    count: 0,
-  };
-
-  private rememberBatch(words: Float64Array, count: number): void {
-    const journal = this.journalEdits;
-    if (journal.words.length < journal.count + count) {
-      const grown = new Float64Array((journal.count + count) * 2);
-      grown.set(journal.words.subarray(0, journal.count));
-      journal.words = grown;
-    }
-    const kept = journal.words;
-    let to = journal.count;
-    for (let at = 0; at < count;) {
-      const asking = words[at] === LAYOUT_BATCH.ask ? 1 : 0;
-      const head = 3 + asking;
-      const length = (head + (words[at + head - 1] ?? 0)) | 0;
-      if (asking === 0 && words[at + 1] !== LAYOUT_EDIT.cancelWalk) {
-        for (let k = 0; k < length; k++) kept[to++] = words[at + k] ?? 0;
-      }
-      at += length;
-    }
-    journal.count = to;
-    if (this.journal[this.journal.length - 1] !== journal) this.journal.push(journal);
+  private deliver(
+    endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
+    request: LayoutRequest,
+    transfer: Transferable[] = NO_TRANSFERS,
+  ): void {
+    this.journal.note(request);
+    endpoint.post(request, transfer);
   }
 
-  resetJournal(): void {
+  shrinkAnswers(): void {
     this.answers.shrink();
-    this.laidJournaled = false;
-    const kept = this.journal.filter((request) => request.kind === "facts");
-    this.journal.length = 0;
-    for (const request of kept) this.journal.push(request);
-    this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
-    this.owedEnvelopes.clear();
   }
 
-  private remember(request: LayoutRequest): void {
-    const before = this.journal.length;
-    this.journalRequest(request);
-    if (this.journal.length > before && this.journal[before - 1] === this.journalEdits) {
-      this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
-    }
+  private spareCopyOf(batch: LayoutWords): Float64Array<ArrayBuffer> {
+    const { count, words: source } = batch;
+    const words = this.spareBatch(count);
+    for (let k = 0; k < count; k++) words[k] = source[k] ?? 0;
+    return words;
   }
 
-  private journalRequest(request: LayoutRequest): void {
-    switch (request.kind) {
-      case "facts":
-      case "laid":
-      case "connectors":
-      case "roads":
-        this.journal.push(structuredClone(request));
-        return;
-      case "closure":
-        if (
-          request.call.op === "clearanceNew" ||
-          request.call.op === "clearanceTruncate" ||
-          request.call.op === "clearanceAdd" ||
-          request.call.op === "clearanceDrop" ||
-          request.call.op === "kitNew" ||
-          request.call.op === "kitDrop"
-        ) {
-          this.journal.push(structuredClone(request));
-        }
-        return;
-      case "envelopes":
-        if (request.call.op === "check" || request.call.op === "outline") {
-          this.owedEnvelopes.set(request.call.job, structuredClone(request));
-        } else {
-          this.journal.push(structuredClone(request));
-        }
-        return;
-      case "engine":
-        if (
-          request.call.op === "supportSet" ||
-          request.call.op === "supportRemove" ||
-          request.call.op === "supportClear" ||
-          request.call.op === "supportReplace"
-        ) {
-          this.journal.push(structuredClone(request));
-        }
-        return;
-      case "pins":
-        this.journal.push(structuredClone(request));
-        return;
-      case "batch":
-      case "recycle":
-        return;
-      default: {
-        const unhandled: never = request;
-        throw new Error(`unhandled layout request ${String(unhandled)}`);
-      }
-    }
+  private sealBatch(): void {
+    const batch = this.batchWords;
+    const { count } = batch;
+    if (count === 0) return;
+    const words = this.asynchronous ? this.spareCopyOf(batch) : batch.words.slice(0, count);
+    this.queued.push({ kind: "batch", words, count });
+    batch.reset();
   }
 
   private readonly batchTransfer: Transferable[] = [];
@@ -1732,34 +1602,22 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
-    if (this.editsQueued && !this.recovering) this.flush();
-    this.remember(request);
-    if (this.recovering) this.holdBatch();
-    else if (this.holding && this.editsQueued) this.flush();
     if (this.recovering || this.holding) {
-      this.heldPosts.push(
-        request.kind === "closure" ? { kind: "closure", call: request.call } : request,
+      this.sealBatch();
+      this.queued.push(
+        request.kind === "closure" ? { kind: "closure", call: { ...request.call } } : request,
       );
       return;
     }
     this.sending++;
     try {
       this.sendBatch(endpoint);
-      endpoint.post(request);
+      this.deliver(endpoint, request);
     } finally {
       this.sending--;
     }
     this.watchAlive();
   }
-
-  private holdBatch(): void {
-    const { words, count } = this.batchWords;
-    if (count === 0) return;
-    this.heldPosts.push({ kind: "batch", words: words.slice(0, count), count });
-    this.batchWords.reset();
-  }
-
-  private readonly heldPosts: LayoutRequest[] = [];
 
   onClosureStep(listener: (step: ClosureStepped) => void): void {
     this.closureListener = listener;
@@ -1772,9 +1630,9 @@ export class LayoutLink {
   envelopes(call: EnvelopeCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    if (call.op === "check" || call.op === "outline") this.backgroundJobs.add(call.job);
-    else if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
-    this.post(endpoint, { kind: "envelopes", call });
+    const request: LayoutRequest = { kind: "envelopes", call };
+    this.expectReply(request);
+    this.post(endpoint, request);
   }
 
   roads(call: RoadCall): void {
@@ -1799,7 +1657,7 @@ export class LayoutLink {
   }
 
   supportEdit(call: EngineCall): void {
-    if (this.current.state !== "loaded" && !this.recovering) return;
+    if (this.current.state !== "loaded") return;
     this.supportChanged = true;
     this.editorEpoch++;
     this.engine(call);
@@ -2336,16 +2194,12 @@ export class LayoutLink {
     this.laidListeners.push(listener);
   }
 
-  private laidJournaled = false;
-
   syncLaid(members: ReadonlyArray<NetworkMember>, changed: boolean): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    if (!changed && this.laidJournaled) return;
-    if (changed) this.nextEpoch();
-    this.post(endpoint, { kind: "laid", members });
-    this.laidJournaled = true;
     if (!changed) return;
+    this.nextEpoch();
+    this.post(endpoint, { kind: "laid", members });
     for (const listener of this.laidListeners) listener();
   }
 
@@ -2750,8 +2604,9 @@ export class LayoutLink {
     this.nextEpoch();
     return new Promise((resolve) => {
       this.settlePins = resolve;
-      this.owedReplies++;
-      this.post(endpoint, { kind: "pins", tables });
+      const request: LayoutRequest = { kind: "pins", tables };
+      this.expectReply(request);
+      this.post(endpoint, request);
     });
   }
 
@@ -2806,10 +2661,9 @@ export class LayoutLink {
   }
 
   edit(op: LayoutEditOp): void {
-    if (!this.recovering) this.flushFacts(this.loaded());
+    this.flushFacts(this.loaded());
     const words = this.editWordsBuffer;
     const batch = this.batchWords;
-    this.editsQueued = true;
     batch.push(LAYOUT_BATCH.edit);
     batch.push(op);
     batch.push(words.count);
@@ -2943,7 +2797,7 @@ export class LayoutLink {
   };
 
   get waiting(): boolean {
-    return this.owedReplies > 0;
+    return this.recovering || this.owedReplies > 0;
   }
 
   idle(): Promise<void> {
@@ -2951,7 +2805,7 @@ export class LayoutLink {
       const check = (error?: Error): void => {
         if (error !== undefined) reject(error);
         else if (this.current.state === "failed") reject(new Error(this.current.reason));
-        else if (this.owedReplies === 0 && !this.recovering) resolve();
+        else if (!this.waiting) resolve();
         else this.waiters.push(check);
       };
       check();
@@ -3215,6 +3069,7 @@ export class LayoutTrackEngine {
     }
     for (const ramp of this.ramps) this.sendRamp(ramp);
     this.jobs.clear();
+    this.parkedJobs.length = 0;
   }
 
   private sentOp = 0;
@@ -3423,6 +3278,7 @@ export class LayoutTrackEngine {
   trackKitDrop(id: number): void {
     if (!this.kits.delete(id)) return;
     this.seamKits.delete(id);
+    this.ramps = this.ramps.filter((ramp) => ramp.kit !== id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.kitDrop).push(id);
     this.sent();
@@ -3438,6 +3294,7 @@ export class LayoutTrackEngine {
 
   clearanceDrop(id: number): void {
     if (!this.clearances.delete(id)) return;
+    this.ramps = this.ramps.filter((ramp) => ramp.clearance !== id && ramp.tops !== id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
     this.sent();
@@ -3456,8 +3313,8 @@ export class LayoutTrackEngine {
 
   trackClearanceAppend(id: number, outline: Float64Array): void {
     const copy = outline.slice();
-    this.clearances.get(id)?.push(copy);
     const words = this.mutate(TRACK_ENGINE.clearanceAdd);
+    this.clearances.get(id)?.push(copy);
     words.push(id);
     writeValue(words, copy);
     this.sentClearanceAppend(id, copy);

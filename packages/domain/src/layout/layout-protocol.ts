@@ -17,7 +17,6 @@ import type {
   KernelClosureStatus,
   EnvelopeParts,
   KernelGuideway,
-  KernelKit,
   KernelLadder,
   KernelLaidPiece,
   KernelTrainSection,
@@ -589,16 +588,6 @@ export interface LayoutFacts {
 }
 
 export type ClosureCall =
-  | { readonly op: "clearanceNew"; readonly handle: number }
-  | { readonly op: "clearanceTruncate"; readonly handle: number; readonly count: number }
-  | {
-      readonly op: "clearanceAdd";
-      readonly handle: number;
-      readonly outlines: ReadonlyArray<Float64Array>;
-    }
-  | { readonly op: "clearanceDrop"; readonly handle: number }
-  | { readonly op: "kitNew"; readonly handle: number; readonly kit: KernelKit }
-  | { readonly op: "kitDrop"; readonly handle: number }
   | { readonly op: "begin"; readonly job: number; readonly begin: KernelClosureBegin }
   | { readonly op: "advance"; readonly job: number; readonly budget: number }
   | {
@@ -786,12 +775,6 @@ export interface Hovered {
 }
 
 export type EngineCall =
-  | {
-      readonly op: "supportSet";
-      readonly node: number;
-      readonly anchored: boolean;
-      readonly holders: Uint32Array;
-    }
   | { readonly op: "supportRemove"; readonly node: number }
   | { readonly op: "supportClear" }
   | { readonly op: "supportReplace"; readonly node: number }

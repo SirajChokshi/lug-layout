@@ -896,8 +896,6 @@ export class LayoutSession {
   private readonly boxSeatRay = new Float64Array(6);
   private readonly boxSeatAnswer = new Int32Array(BOX_SEAT_ANSWER_WORDS);
   private readonly mainShapeView = new KernelShapesTable();
-  private readonly clearances = new Map<number, number>();
-  private readonly kits = new Map<number, number>();
   private readonly jobs = new Map<number, number>();
   private readonly closurePrefetch = new Map<number, ClosurePrefetch>();
   private readonly query = new Int32Array(Math.max(SUPPORT_QUERY_WORDS, CLEAR_QUERY_WORDS));
@@ -3223,9 +3221,6 @@ export class LayoutSession {
   private engine(call: EngineCall): void {
     const kernel = this.kernel;
     switch (call.op) {
-      case "supportSet":
-        kernel.supportSet(call.node, call.anchored, call.holders, call.holders.length);
-        return;
       case "supportRemove":
         kernel.supportRemove(call.node);
         return;
@@ -3461,26 +3456,6 @@ export class LayoutSession {
   private closure(call: ClosureCall): void {
     const kernel = this.kernel;
     switch (call.op) {
-      case "clearanceNew":
-        this.clearances.set(call.handle, kernel.clearanceNew());
-        return;
-      case "clearanceTruncate":
-        kernel.clearanceTruncate(handleOf(this.clearances, call.handle), call.count);
-        return;
-      case "clearanceAdd":
-        kernel.clearanceAdd(handleOf(this.clearances, call.handle), call.outlines);
-        return;
-      case "clearanceDrop":
-        kernel.clearanceDrop(handleOf(this.clearances, call.handle));
-        this.clearances.delete(call.handle);
-        return;
-      case "kitNew":
-        this.kits.set(call.handle, kernel.trackKitNew(call.kit));
-        return;
-      case "kitDrop":
-        kernel.trackKitDrop(handleOf(this.kits, call.handle));
-        this.kits.delete(call.handle);
-        return;
       case "begin": {
         const { begin } = call;
         const track = this.trackEngine();
