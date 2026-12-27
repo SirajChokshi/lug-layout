@@ -421,7 +421,7 @@ export class Simulation {
       return;
     }
     this.trainAutopilot[train] = AUTOPILOT_OFF;
-    keeper.followLine(train);
+    keeper.followLine(train, this);
     this.engine.pushSwitches(this.switchStates);
     this.engine.unblock(train);
     this.pull();
@@ -449,8 +449,8 @@ export class Simulation {
     } else if (motion === ROUTE_MOTION_TURN) {
       this.throttleShare(train, 0);
       if (this.reverse(train)) {
-        routes.turned(train, this.trainEdge[train] ?? 0);
-        this.keeper?.followLine(train);
+        if (routes.turned(train, this.trainEdge[train] ?? 0)) this.keeper?.followLine(train, this);
+        else this.keeper?.drive(train);
       }
     }
   }
@@ -544,6 +544,7 @@ export class Simulation {
     this.trainServedRoute[train] =
       ahead <= STATION_ARRIVED_LDU ? (this.stationIds[this.stationSlot] ?? NO_EDGE) : NO_EDGE;
     this.trainAutopilot[train] = AUTOPILOT_RUNNING;
+    this.trainAtEnd[train] = 0;
     this.trainDwell[train] = 0;
     this.throttleShare(train, STATION_CRUISE_SHARE);
     return true;

@@ -142,3 +142,25 @@ it("reads a library file it has kept without asking the library again, by its co
 
   expect({ texts, requests }).toEqual({ texts: ["0 Stud\n", "0 Stud\n", "0 Stud\n"], requests: 3 });
 });
+
+it.each([
+  "parts/../../../../another/repo/main/3001.dat",
+  "../3001.dat",
+  "parts/./3001.dat",
+  "parts//3001.dat",
+  "/parts/3001.dat",
+])(
+  "finds %s absent without asking, because a library file's path never leaves the pinned library",
+  async (path) => {
+    const requested: string[] = [];
+    const fetchUrl: FetchFunction = async (url) => {
+      requested.push(url);
+      return new Response("0 A file from somewhere else\n");
+    };
+    const mirror = new LdrawMirror(SOURCE, fetchUrl);
+
+    expect(await mirror.file(path)).toBeUndefined();
+    expect(await mirror.probe([path], 1)).toEqual({ found: new Map(), absent: [path] });
+    expect(requested).toEqual([]);
+  },
+);

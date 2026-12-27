@@ -6159,6 +6159,38 @@ describe("two tabs taking turns editing one world", () => {
     });
   }, 30_000);
 
+  it("keeps editing in the tab that took it over when that tab's own request arrives late", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
+    const second = await sessionOnIndexedDb({ origin });
+    const id = second.session.view().world?.id ?? "";
+    const notices = first.container.get(WORLD_SAVES);
+    const asked: string[] = [];
+    const stop = notices.hear(id, (notice, tab) => {
+      if (notice === "edit-wanted") asked.push(tab);
+    });
+    const taken = await second.session.takeEditing();
+    const [tab = ""] = asked;
+    const before = asked.length;
+
+    notices.tell(id, "edit-wanted", tab);
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    const saved = await second.session.saveWorld();
+    stop();
+
+    expect({
+      taken,
+      saved,
+      first: first.session.view().readOnly,
+      second: second.session.view().readOnly,
+    }).toEqual({ taken: true, saved: true, first: true, second: false });
+  }, 30_000);
+
   it("leaves editing where it is, and says so, when the editing tab can't save its edits", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();
