@@ -29,6 +29,14 @@ const EACH = 8;
 const BOXES = 9;
 const BULK_LIMIT = 1 << 18;
 
+function spreadHash(hash: number): number {
+  let spread = hash ^ (hash >>> 16);
+  spread = Math.imul(spread, 0x85ebca6b);
+  spread ^= spread >>> 13;
+  spread = Math.imul(spread, 0xc2b2ae35);
+  return spread ^ (spread >>> 16);
+}
+
 export class LayoutCoverage implements CoverageRemote {
   private slots = new Int32Array(INITIAL_SLOTS).fill(-1);
   private nextEntry = new Int32Array(INITIAL_SLOTS);
@@ -297,12 +305,7 @@ export class LayoutCoverage implements CoverageRemote {
     let hash = 0x811c9dc5 | 0;
     const bits = this.bulkKeyBits;
     for (let i = 0; i < bits.length; i++) hash = Math.imul(hash ^ (bits[i] ?? 0), 0x01000193);
-    hash ^= hash >>> 16;
-    hash = Math.imul(hash, 0x85ebca6b);
-    hash ^= hash >>> 13;
-    hash = Math.imul(hash, 0xc2b2ae35);
-    hash ^= hash >>> 16;
-    return hash;
+    return spreadHash(hash);
   }
 
   private clearBulk(): void {
@@ -393,7 +396,7 @@ export class LayoutCoverage implements CoverageRemote {
     let hash = 0x811c9dc5 | 0;
     const bits = this.probeBits;
     for (let i = 0; i < size * 2; i++) hash = Math.imul(hash ^ (bits[i] ?? 0), 0x01000193);
-    return hash;
+    return spreadHash(hash);
   }
 
   private find(size: number): number {

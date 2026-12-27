@@ -14285,8 +14285,8 @@ export class Editor implements IEditor, IEditedWorld {
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
-        this.hoverOwed = false;
         this.update({ hover: this.hoverView(), snap, ghostRot: this.placeRot });
+        this.hoverOwed = false;
         this.noteLayoutWaiting();
         return;
       }
