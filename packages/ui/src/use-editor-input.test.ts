@@ -13,6 +13,7 @@ import {
   PLAN_SERVICE,
   CLUB_LIBRARY,
   SHOWCASE,
+  TRAIN_PLAY,
   type EditorOptions,
   type InputShell,
   type IOutcomes,
@@ -27,6 +28,7 @@ import { BuildersPanel } from "./builders.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
 import { Menu } from "./menu.tsx";
+import { ShellModeSwitch } from "./shell-mode.tsx";
 import { LAYOUT_ID } from "./skip-links.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
@@ -67,6 +69,7 @@ function services() {
     plans: container.get(PLAN_SERVICE),
     outcomes: container.get(OUTCOMES),
     club: container.get(CLUB_LIBRARY),
+    play: container.get(TRAIN_PLAY),
   };
 }
 
@@ -377,6 +380,27 @@ describe("editor keys and focused controls", () => {
       spaceToLayout: press(zoom, " "),
       enterRefusals: refusalsFrom(made.outcomes, zoom, "Enter"),
     }).toEqual({ picked: ["zoom-in"], focusBack: true, spaceToLayout: true, enterRefusals: 1 });
+  });
+
+  it("gives Space to the layout after Play is pressed from the keyboard", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    render(
+      createElement(
+        Layout,
+        { made },
+        createElement(ShellModeSwitch, {
+          mode: "build",
+          play: made.play.snapshot(),
+          onChoose: () => {},
+        }),
+      ),
+    );
+    byRole("button", "Play").focus();
+    await user.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(press(document.activeElement ?? document.body, " ")).toBe(true);
   });
 
   it("gives Space, Enter and arrows back to the layout after a control is clicked, so the clicked button never fires again", async () => {
