@@ -6203,7 +6203,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.resumeModuleUpdate();
       if (this.active?.id !== held) {
-        this.replayMovedTippedClick(held);
+        this.replayMovedClick(held);
         return;
       }
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
@@ -6213,7 +6213,7 @@ export class Editor implements IEditor, IEditedWorld {
     refused: (_refusal, held) => {
       this.resumeModuleUpdate();
       if (this.active?.id !== held) {
-        this.replayMovedTippedClick(held);
+        this.replayMovedClick(held);
         return;
       }
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
@@ -6265,6 +6265,13 @@ export class Editor implements IEditor, IEditedWorld {
       const heldRot = isRot90(this.ghostRot) ? this.ghostRot : 0;
       this.holdTurned(variant, this.turnOnCopy(heldRot, active, variant));
       if (queued === null) this.rehover();
+    },
+    refused: (held) => {
+      const active = this.active?.id;
+      if (active === undefined || !this.sameModel(active, held)) return;
+      const queued = this.queuedClick?.item === active ? this.queuedClick : null;
+      if (queued !== null) this.replayQueued(queued);
+      else this.rehover();
     },
   });
   private readonly slantedSources = new WeakMap<object, Float64Array>();
@@ -11776,6 +11783,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(next);
       return;
     }
+    if (this.editing === 0 && this.queuedEdits.length > 0) {
+      this.queueAction(() => this.putDownTrackInOrder());
+      return;
+    }
     if (this.state.mode === "track") this.holdItem(null);
   }
 
@@ -12634,14 +12645,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.tippedClickHover ??= { hovering: this.hovering, deferred: false };
   }
 
-  private replayMovedTippedClick(held: string): void {
+  private replayMovedClick(held: string): void {
     const queued = this.queuedClick;
     const active = this.active;
     if (
       queued !== null &&
       active !== null &&
       queued.item === active.id &&
-      this.continuesTippedModel(held, active.id)
+      this.sameModel(held, active.id)
     ) {
       this.replayQueued(queued);
     }

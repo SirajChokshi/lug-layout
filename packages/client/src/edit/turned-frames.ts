@@ -25,6 +25,7 @@ export interface TurnedFrameHost {
     readonly moved: boolean;
   } | null>;
   built(variant: string, held: string, sourceRot: number): void;
+  refused(held: string): void;
 }
 
 const BUILDING: TurnedLookup = { kind: "building" };
@@ -90,6 +91,7 @@ export class TurnedFrames {
     this.building.delete(key);
     if (outcome.kind === "refused") {
       this.settled.set(key, { kind: "refused", reason: outcome.reason });
+      this.host.refused(held);
       return;
     }
     const sourceRot = this.families.get(outcome.item)?.sourceRot ?? family.sourceRot;
