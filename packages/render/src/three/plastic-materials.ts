@@ -92,6 +92,8 @@ export function materialLookOf(alpha: number, finish: number, glow: boolean): Ma
 export const OPAQUE_PLASTIC = materialLookOf(OPAQUE_ALPHA, finishIndexOf(undefined), false);
 
 export const EDGE_OUTPUT = "edge";
+export const OPAQUE_EDGE = 1;
+export const SEE_THROUGH_EDGE = 0;
 const ID_OUTPUT = "id";
 export const MERGED_COLOR_AND_EDGE = "mergedColorAndEdge";
 const FIXED_COLOR_FLAG = 0x8000_0000;
@@ -147,9 +149,12 @@ function lookupTexel(index: Node<"uint">): Node {
   );
 }
 
-function edgeOutputOf(lookups: StudLookups, colorIndex: Node<"uint">): MRTNode {
+function edgeOutputOf(lookups: StudLookups, colorIndex: Node<"uint">, opacity: number): MRTNode {
   return mrt({
-    [EDGE_OUTPUT]: vec4(varying(lookups.linearEdgeTexture.load(lookupTexel(colorIndex)).rgb), 1),
+    [EDGE_OUTPUT]: vec4(
+      varying(lookups.linearEdgeTexture.load(lookupTexel(colorIndex)).rgb),
+      opacity < 1 ? SEE_THROUGH_EDGE : OPAQUE_EDGE,
+    ),
   });
 }
 
@@ -221,7 +226,7 @@ function mergedEdgeOutput(lookups: StudLookups): MRTNode {
     vec3(0, 0, 0),
     paletteColorOf(color, lookups.linearEdgeTexture),
   );
-  return mrt({ [EDGE_OUTPUT]: vec4(varying(inked), 1) });
+  return mrt({ [EDGE_OUTPUT]: vec4(varying(inked), OPAQUE_EDGE) });
 }
 
 function applyMergedColor(lookups: StudLookups): void {
@@ -403,7 +408,7 @@ function withLookOutputs(
   colorIndex: Node<"uint">,
   emissiveOver: EmissiveOver | null,
 ): LookMaterial {
-  material.lookOutputs = edgeOutputOf(lookups, colorIndex);
+  material.lookOutputs = edgeOutputOf(lookups, colorIndex, material.opacity);
   material.mrtNode = material.lookOutputs;
   const own = look.glow
     ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
@@ -556,6 +561,10 @@ export class PlasticMaterials {
       this.opacityOf(alpha),
       FINISH_LOOKS.plastic,
     );
+    if (material.opacity < 1) {
+      material.lookOutputs = mrt({ [EDGE_OUTPUT]: vec4(0, 0, 0, SEE_THROUGH_EDGE) });
+      material.mrtNode = material.lookOutputs;
+    }
     if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
     return this.adopt(this.fixed, alpha, material);
   }

@@ -46,7 +46,7 @@ import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { oitPass } from "three/addons/tsl/display/OITPassNode.js";
 import type { LookSettings } from "../scene-backend.ts";
 import { NOT_A_PART, edgeIdOf, unpackEdgeId } from "./edge-ids.ts";
-import { EDGE_OUTPUT } from "./plastic-materials.ts";
+import { EDGE_OUTPUT, OPAQUE_EDGE } from "./plastic-materials.ts";
 import type { DrawnParts } from "./drawn-parts.ts";
 import { StillScenePass } from "./still-scene-pass.ts";
 import { STUD_PITCH_LDU, studDetailAtPitch, studFacing, studPitchPxAt } from "./stud-detail.ts";
@@ -86,7 +86,8 @@ interface Tap {
   readonly detail: (facing: Node<"float">) => Node<"float">;
 }
 
-const UNCOLOURED_EDGE = vec4(0, 0, 0, 1);
+const UNCOLOURED_EDGE = vec4(0, 0, 0, OPAQUE_EDGE);
+const SEE_THROUGH_BELOW = 0.5;
 
 const SINGLE_SAMPLE = { samples: 0 };
 
@@ -225,6 +226,8 @@ export class LookPipeline {
     const nC = centre.normal;
     const idTexelC = gbuffer.id.sample(uvC);
     const idC = idTexelC.xy;
+    const edgeC = gbuffer.edge.sample(uvC);
+    const seeThrough = edgeC.a.lessThan(SEE_THROUGH_BELOW);
     const pC = centre.position;
     const studPitchPx = studPitchPxAtUnitDistance.div(max(zC, float(1)));
     const facingC = studFacing(pC, nC);
@@ -237,7 +240,13 @@ export class LookPipeline {
     const onSurfaceC = (position: Node<"vec3">): Node<"bool"> =>
       abs(dot(nC, position.sub(pC))).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
     let silhouette: Node<"float"> = float(0);
-    const inkSilhouette = (tap: Tap, uvBeyond: Node<"vec2">): void => {
+    const isOtherPart = (uv: Node<"vec2">): Node<"bool"> => {
+      const id = gbuffer.id.sample(uv).xy;
+      return abs(id.x.sub(idC.x))
+        .add(abs(id.y.sub(idC.y)))
+        .greaterThan(0.5);
+    };
+    const inkSilhouette = (tap: Tap, idDiffers: Node<"bool">, uvBeyond: Node<"vec2">): void => {
       const offPlane = abs(dot(nC, tap.position.sub(pC))).greaterThan(
         zC.mul(SILHOUETTE_PLANE_GAP_RATIO),
       );
@@ -245,7 +254,8 @@ export class LookPipeline {
       const beyond = gbuffer.depth.sample(uvBeyond).r;
       const pinhole = onSurfaceC(getViewPosition(uvBeyond, beyond, this.projectionInverse));
       const detail = min(detailC, tap.detail(facingC));
-      silhouette = max(silhouette, flag(behind.and(pinhole.not())).mul(detail));
+      const ownEdge = seeThrough.not().or(idDiffers);
+      silhouette = max(silhouette, flag(behind.and(ownEdge).and(pinhole.not())).mul(detail));
     };
 
     let seam: Node<"float"> = float(0);
@@ -257,12 +267,9 @@ export class LookPipeline {
       const uvOpposite = uvC.sub(step);
       const tap = tapAt(uvN);
       const opposite = tapAt(uvOpposite);
-      inkSilhouette(tap, uvN.add(step));
-      inkSilhouette(opposite, uvOpposite.sub(step));
-      const idN = gbuffer.id.sample(uvN).xy;
-      const idDiffers = abs(idN.x.sub(idC.x))
-        .add(abs(idN.y.sub(idC.y)))
-        .greaterThan(0.5);
+      const idDiffers = isOtherPart(uvN);
+      inkSilhouette(tap, idDiffers, uvN.add(step));
+      inkSilhouette(opposite, isOtherPart(uvOpposite), uvOpposite.sub(step));
       const detail = min(detailC, tap.detail(facingC));
       const nN = tap.normal;
       seam = max(seam, flag(idDiffers.and(onSurfaceC(tap.position))).mul(detail));
@@ -283,7 +290,7 @@ export class LookPipeline {
         max(silhouette.mul(SILHOUETTE_INK), seam.mul(SEAM_INK)).mul(outlineFade),
         crease.mul(CREASE_INK).mul(creaseFade),
       );
-      rgb = mix(rgb, gbuffer.edge.sample(uvC).rgb, ink);
+      rgb = mix(rgb, edgeC.rgb, ink);
     }
     if (look.bevel) {
       rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));
