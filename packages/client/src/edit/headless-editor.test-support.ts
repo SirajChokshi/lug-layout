@@ -147,6 +147,7 @@ export class HeadlessBackend implements ISceneBackend {
     this.chunks.delete(key);
   }
   setNeededMeshListener(): void {}
+  private ghostModel: ChunkInstances | null = null;
   ghostInstances = 0;
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
@@ -164,6 +165,11 @@ export class HeadlessBackend implements ISceneBackend {
     glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
+    if (model !== null && model === this.ghostModel) {
+      if (!glyphs && sides) this.ghostSides = sides;
+      return;
+    }
+    this.ghostModel = model;
     this.ghostInstances = model?.count ?? 0;
     this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
     this.ghostStudColors = model

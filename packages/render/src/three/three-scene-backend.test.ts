@@ -1294,6 +1294,36 @@ it("draws a held model's street side as a flat arrow on the ghost, pointing out 
   });
 });
 
+it("adds a street side that arrives after the held model to the ghost already drawn, where it stands", () => {
+  const { backend } = tieredBackend();
+  const street = { x: 320, yLdu: 8, z: 0, outwardX: 1, outwardZ: 0, halfLength: 300 };
+  const held = chunkOf(0);
+  backend.setGhost(held, null, null, null);
+  backend.placeGhost(40, 8, 60, 1);
+  const drawn: Object3D | undefined = backend["ghost"];
+  const parts = drawn?.children.filter((child) => !isStreetArrow(child));
+  frameDrawn(backend);
+  backend.setGhost(held, null, null, streetMarks([street]));
+  const asksForFrame = backend.needsFrame();
+  const marked: Object3D | undefined = backend["ghost"];
+  const arrow = marked?.children.find(isStreetArrow);
+  const [tipX, tipY, tipZ] = arrow ? farthestPoint(arrow, 0, -1) : [];
+
+  expect({
+    asksForFrame,
+    sameParts: marked?.children.filter((child) => !isStreetArrow(child)),
+    visible: marked?.visible,
+    tipOnCentreLine: [tipX, tipY],
+    tipBeyondWalkway: (tipZ ?? 0) < 60 - street.x,
+  }).toEqual({
+    asksForFrame: true,
+    sameParts: parts,
+    visible: true,
+    tipOnCentreLine: [40, 17],
+    tipBeyondWalkway: true,
+  });
+});
+
 const OPAQUE = 255;
 const TRANSLUCENT = 128;
 const TWO_COLOURS_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200);
