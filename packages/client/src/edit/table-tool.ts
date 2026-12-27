@@ -872,6 +872,11 @@ export class TableTool {
     return this.drag !== null || this.stamping;
   }
 
+  get movingTable(): { readonly planId: string; readonly id: string } | null {
+    const handle = this.drag?.handle;
+    return handle && !handle.aisle && isMove(handle.edges) ? handle : null;
+  }
+
   get hoveredTable(): string | null {
     const hover = this.hover;
     return hover && !hover.aisle ? hover.id : null;
