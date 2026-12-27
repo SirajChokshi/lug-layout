@@ -351,16 +351,24 @@ const HASH_SEED = 0x811c9dc5;
 const HASH_PRIME = 0x01000193;
 const FRACTION_SCALE = 65_536;
 
+interface KeptAnswers {
+  dropSpent(): number;
+  moveKept(): void;
+}
+
 class AnswerArena {
   words: Float64Array;
-  private spare: Float64Array | null = null;
+  private spare: Float64Array | null;
+  private moving: Float64Array;
   private top = 0;
 
   constructor(
     private readonly size: number,
-    private readonly kept: () => ReadonlyArray<AnswerSlot>,
+    private readonly answers: KeptAnswers,
   ) {
     this.words = new Float64Array(size);
+    this.spare = new Float64Array(size);
+    this.moving = this.words;
   }
 
   restart(): void {
@@ -376,24 +384,25 @@ class AnswerArena {
     return at;
   }
 
-  move(from: Float64Array, at: number, count: number): number {
+  move(at: number, count: number): number {
     const to = this.top;
-    this.words.set(from.subarray(at, at + count), to);
+    const { words, moving } = this;
+    for (let k = 0; k < count; k++) words[to + k] = moving[at + k] ?? 0;
     this.top = to + count;
     return to;
   }
 
   private makeRoom(count: number): void {
-    const kept = this.kept();
-    let needed = count;
-    for (const slot of kept) needed += slot.keyCount + slot.answerCount;
+    const needed = count + this.answers.dropSpent();
     let { size } = this;
     while (size < needed * 2) size *= 2;
     const from = this.words;
     this.words = this.spare?.length === size ? this.spare : new Float64Array(size);
     this.spare = from.length === this.size ? from : null;
     this.top = 0;
-    for (const slot of kept) slot.moveFrom(from);
+    this.moving = from;
+    this.answers.moveKept();
+    this.moving = this.words;
   }
 }
 
@@ -413,6 +422,10 @@ class AnswerSlot {
   following: AnswerSlot | null = null;
 
   constructor(private readonly arena: AnswerArena) {}
+
+  get size(): number {
+    return this.keyCount + this.answerCount;
+  }
 
   holds(
     op: number,
@@ -464,9 +477,9 @@ class AnswerSlot {
     this.answered = true;
   }
 
-  moveFrom(words: Float64Array): void {
-    this.keyAt = this.arena.move(words, this.keyAt, this.keyCount);
-    this.answerAt = this.arena.move(words, this.answerAt, this.answerCount);
+  move(): void {
+    this.keyAt = this.arena.move(this.keyAt, this.keyCount);
+    this.answerAt = this.arena.move(this.answerAt, this.answerCount);
   }
 
   read(cursor: LayoutCursor): LayoutCursor {
@@ -532,11 +545,18 @@ export class LayoutLink {
   lattices: Readonly<Record<string, number | null>> = {};
   private worldA = 0;
   private worldB = 0;
-  private readonly arena = new AnswerArena(ARENA_WORDS, () => this.keptAnswers());
-  private readonly aimArena = new AnswerArena(AIM_ARENA_WORDS, () =>
-    this.aimSlot.kept ? [this.aimSlot] : NO_SLOTS,
-  );
+  private readonly arena = new AnswerArena(ARENA_WORDS, {
+    dropSpent: () => this.dropSpentAnswers(),
+    moveKept: () => this.moveKeptAnswers(),
+  });
+  private readonly aimArena = new AnswerArena(AIM_ARENA_WORDS, {
+    dropSpent: () => (this.aimSlot.kept ? this.aimSlot.size : 0),
+    moveKept: () => {
+      if (this.aimSlot.kept) this.aimSlot.move();
+    },
+  });
   private readonly aimSlot = new AnswerSlot(this.aimArena);
+  private keptWords = 0;
   private readonly slots: AnswerSlot[] = Array.from(
     { length: CACHE_SETS * CACHE_WAYS },
     () => new AnswerSlot(this.arena),
@@ -2667,16 +2687,33 @@ export class LayoutLink {
     return slot.answered && slot.used <= this.previousBatchStart;
   }
 
-  private keptAnswers(): AnswerSlot[] {
-    const kept: AnswerSlot[] = [];
-    const keep = (slot: AnswerSlot): void => {
-      if (this.evictable(slot)) slot.kept = false;
-      else kept.push(slot);
-    };
-    for (const slot of this.slots) keep(slot);
-    for (const extra of this.overflow.values()) for (const slot of extra) keep(slot);
-    return kept;
+  private dropSpentAnswers(): number {
+    this.keptWords = 0;
+    this.dropSpentIn(this.slots);
+    if (this.overflow.size > 0) this.overflow.forEach(this.dropSpentIn);
+    return this.keptWords;
   }
+
+  private moveKeptAnswers(): void {
+    this.moveKeptIn(this.slots);
+    if (this.overflow.size > 0) this.overflow.forEach(this.moveKeptIn);
+  }
+
+  private readonly dropSpentIn = (slots: ReadonlyArray<AnswerSlot>): void => {
+    for (let k = 0; k < slots.length; k++) {
+      const slot = slots[k];
+      if (!slot) continue;
+      if (this.evictable(slot)) slot.kept = false;
+      else this.keptWords += slot.size;
+    }
+  };
+
+  private readonly moveKeptIn = (slots: ReadonlyArray<AnswerSlot>): void => {
+    for (let k = 0; k < slots.length; k++) {
+      const slot = slots[k];
+      if (slot?.kept) slot.move();
+    }
+  };
 
   private beginBatch(): void {
     this.previousBatchStart = this.batchStart;
