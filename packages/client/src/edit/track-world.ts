@@ -22,7 +22,7 @@ import {
   type TrackEnd,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
-import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
+import { PLATE_LDU, composePose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
@@ -112,6 +112,7 @@ import {
   type TrackRouteView,
   type UnsupportedPiece,
 } from "./track-drawing.ts";
+import type { PiecePose } from "./group-transform.ts";
 import { ModelBands } from "./model-bands.ts";
 import { planLevelGlyph, planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
@@ -140,7 +141,7 @@ export interface GroupModelTrack {
 
 export interface GroupPieceTrack {
   readonly piece: number;
-  readonly pose: Pose16;
+  readonly pose: PiecePose;
   readonly yPlates: number;
   readonly rise: number;
 }
@@ -839,6 +840,7 @@ export class TrackWorld implements ITrackWorld {
     const drawing = this.track;
     if (drawing) {
       for (const { piece, pose, yPlates, rise } of pieces) {
+        if (pose.runFrame) continue;
         ends.push(...drawing.pieceEndsAt(piece, pose, yPlates, rise));
       }
     }
