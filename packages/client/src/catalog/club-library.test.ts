@@ -29,6 +29,13 @@ function folder(files: Readonly<Record<string, string>>): ReadonlyArray<ClubFold
   }));
 }
 
+function gone(path: string): ClubFolderFile {
+  return {
+    path,
+    read: () => Promise.reject(new DOMException("The file is gone.", "NotReadableError")),
+  };
+}
+
 async function openApp(browser: IDBFactory): Promise<IClubLibrary> {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -386,4 +393,26 @@ it("marks entries Updated against the library another tab saved since this tab l
   expect(other.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
   await stale.open("Club Library", folder(second));
   expect(stale.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
+});
+
+it("names the files of a club folder the browser can't read, and keeps the library it had", async () => {
+  const club = await openApp(new IDBFactory());
+  await club.open("Club Library", folder({ "Alice/shed.ldr": SHED }));
+  const kept = club.view().items;
+
+  await club.open("Club Library", [...folder({ "Alice/shed.ldr": ROOF }), gone("Bob/crane.io")]);
+  const one = club.view();
+  await club.open(
+    "Club Library",
+    ["d", "c", "b", "a"].map((name) => gone(`Bob/${name}.ldr`)),
+  );
+
+  expect(one).toEqual({
+    folder: "Club Library",
+    items: kept,
+    problem: "Bob/crane.io couldn't be read: check it's on this device, then open the folder again",
+  });
+  expect(club.view().problem).toBe(
+    "Bob/a.ldr, Bob/b.ldr, Bob/c.ldr and 1 more couldn't be read: check they're on this device, then open the folder again",
+  );
 });

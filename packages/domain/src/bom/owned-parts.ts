@@ -85,7 +85,7 @@ interface CsvTable {
   readonly unclosedQuote: number | null;
 }
 
-function csvTable(text: string, delimiter: string): CsvTable {
+function csvTable(text: string, delimiter: string, mostRows = Infinity): CsvTable {
   const source = text.startsWith(BYTE_ORDER_MARK) ? text.slice(BYTE_ORDER_MARK.length) : text;
   const rows: CsvRow[] = [];
   let cells: string[] = [];
@@ -103,7 +103,7 @@ function csvTable(text: string, delimiter: string): CsvTable {
     cells = [];
     cell = "";
   };
-  for (let i = 0; i < source.length; i++) {
+  for (let i = 0; i < source.length && rows.length < mostRows; i++) {
     const ch = source[i];
     if (quoted) {
       if (ch === '"' && source[i + 1] === '"') {
@@ -132,7 +132,7 @@ function csvTable(text: string, delimiter: string): CsvTable {
       cell += ch;
     }
   }
-  endRow(source.length);
+  if (rows.length < mostRows) endRow(source.length);
   return { rows, unclosedQuote: quoted ? quoteLine : null };
 }
 
@@ -147,32 +147,28 @@ function ownedKey(part: string, color: number): string {
 }
 
 export function readOwnedPartsCsv(name: string, text: string): OwnedPartsRead {
-  const read = DELIMITERS.map((delimiter) => {
-    const { rows, unclosedQuote } = csvTable(text, delimiter);
-    const [header, ...body] = rows;
-    return { columns: ownedColumns(header), body, unclosedQuote };
-  }).find(({ columns }) => columns !== null);
-  const [partAt, colorAt, quantityAt] = read?.columns ?? [];
-  if (
-    read === undefined ||
-    partAt === undefined ||
-    colorAt === undefined ||
-    quantityAt === undefined
-  ) {
+  const delimiter = DELIMITERS.find(
+    (candidate) => ownedColumns(csvTable(text, candidate, 1).rows[0]) !== null,
+  );
+  const { rows, unclosedQuote } =
+    delimiter === undefined ? { rows: [], unclosedQuote: null } : csvTable(text, delimiter);
+  const [header, ...body] = rows;
+  const [partAt, colorAt, quantityAt] = ownedColumns(header) ?? [];
+  if (partAt === undefined || colorAt === undefined || quantityAt === undefined) {
     return {
       ok: false,
       problem: `${name}: the first row must name the columns Part, Color and Quantity`,
     };
   }
-  if (read.unclosedQuote !== null) {
+  if (unclosedQuote !== null) {
     return {
       ok: false,
-      problem: `${name}: line ${read.unclosedQuote} opens a quote that is never closed, so the rows after it can't be read`,
+      problem: `${name}: line ${unclosedQuote} opens a quote that is never closed, so the rows after it can't be read`,
     };
   }
   const totals = new Map<string, OwnedPart>();
   const rejected: RejectedRow[] = [];
-  for (const row of read.body) {
+  for (const row of body) {
     const part = row.cells[partAt] ?? "";
     const colorText = row.cells[colorAt] ?? "";
     const quantityText = row.cells[quantityAt] ?? "";
