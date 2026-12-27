@@ -2664,6 +2664,7 @@ const ACTING_ON_IT: Readonly<Record<BlockAction, string>> = {
   replace: "replacing it",
 };
 
+const TURNED_HEADS: ReadonlyArray<BehindHead> = ["turned", "turnedShort"];
 const TURN_ROUND_REFUSED = "Can't turn it round.";
 const REORDER_REFUSED = "Can't move it there in the train.";
 const TAKE_OUT_REFUSED = "Can't take it out.";
@@ -4704,7 +4705,11 @@ export class Editor implements IEditor, IEditedWorld {
     vehicle: (train, member) => this.vehicleView(train, member),
     grouping: (members) => this.grouping.summary(members),
     modelSize: (model) => this.catalog.placeableSize(model.placeable),
-    labels: (members, grouping) => this.selectionLabels(members, grouping),
+    labels: (members, grouping) => {
+      const kept = members.filter((member) => member.kind !== "train");
+      const grouped = kept.length === members.length ? grouping : this.grouping.summary(kept);
+      return this.selectionLabels(kept, grouped);
+    },
     layer: (members) => this.selectionLayer(members),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
@@ -10650,20 +10655,29 @@ export class Editor implements IEditor, IEditedWorld {
     if (!seated) {
       frameOffset.set(this.restOffsetFor(placeable));
       if (isZeroOffset(frameOffset)) return null;
+      return this.holdVariantAt(placeable, frameOffset, seated);
     }
-    return this.holdVariantAt(placeable, frameOffset, seated);
+    this.measureFromFileOrigin(placeable);
+    if (isZeroOffset(this.sourceOffset)) {
+      this.normalSeatFound = false;
+      return null;
+    }
+    return this.holdVariantAt(placeable, this.sourceOffset, seated);
   }
 
-  private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
-    if (!this.seatOnConnector(held, true)) return null;
-    this.normalSeatFound = true;
-    const { frameShift, seatOffset } = placeable;
+  private measureFromFileOrigin({ frameShift, seatOffset }: Placeable): void {
     for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
       this.fileShiftSixteenths[d] = Math.round(
         ((frameShift[d] ?? 0) + (seatOffset[d] ?? 0)) * SIXTEENTHS_PER_LDU,
       );
     }
     addFrameOffsets(this.frameOffset, this.fileShiftSixteenths, this.sourceOffset);
+  }
+
+  private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
+    if (!this.seatOnConnector(held, true)) return null;
+    this.normalSeatFound = true;
+    this.measureFromFileOrigin(placeable);
     if (isZeroOffset(this.sourceOffset)) return null;
     return this.holdVariantAt(placeable, this.sourceOffset, true);
   }
@@ -13877,6 +13891,9 @@ export class Editor implements IEditor, IEditedWorld {
       if (layers.isLocked(layer)) locked++;
       else shown.push(member);
     };
+    for (const { handle } of this.railYard.trains()) {
+      if (!this.railYard.trainHidden(handle)) take({ kind: "train", train: handle });
+    }
     for (const model of this.placed.models()) take({ kind: "model", model });
     const placements = this.boxedPlacements;
     this.trackWorld.drawing()?.placementsWithin(EVERY_BOX, placements);
@@ -18489,12 +18506,17 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = this.railYard.seatOf(handle);
     if (!ref || !seat) return;
     const label = this.trainLabelOf(handle.pose);
-    const anchor = this.railYard.anchorBehind(handle, seat.lengthLdu, "turned");
-    if (!anchor) {
+    const members = turnedRound(consistMembers(handle.pose));
+    const poses = TURNED_HEADS.flatMap((head) => {
+      const anchor = this.railYard.anchorBehind(handle, seat.lengthLdu, head);
+      return anchor ? [consistOf(members, anchor, handle.pose.name)] : [];
+    });
+    const pose =
+      poses.find((turned) => this.rearrangedRefusal(turned, handle) === null) ?? poses[0];
+    if (!pose) {
       this.update({ selectionRefusal: `Can't turn ${label} round: its rear end isn't on track.` });
       return;
     }
-    const pose = consistOf(turnedRound(consistMembers(handle.pose)), anchor, handle.pose.name);
     const edit = this.rearrange(
       "rotate",
       [{ consist: ref, to: pose }],
@@ -19285,9 +19307,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private regroupSelection(action: RegroupAction, eventTimeMs: number): void {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
-    if (this.selection.members.length === 0 || this.selection.trains.length > 0) return;
+    const chosen = this.selection.members.filter((member) => member.kind !== "train");
+    if (chosen.length === 0) return;
     if (this.refusedForChild(action)) return;
-    const members = this.grouping.tagged(this.grouping.withGroups(this.selection.members));
+    const members = this.grouping.tagged(this.grouping.withGroups(chosen));
     const change =
       action === "group"
         ? groupingChange(this.groupTable, members, () => groupName(this.groupTable))
@@ -19305,6 +19328,7 @@ export class Editor implements IEditor, IEditedWorld {
       const builder = group?.owner === undefined ? undefined : this.roster.contributor(group.owner);
       return group && builder ? [`${group.name} was ${builder.name}'s`] : [];
     });
+    if (this.selection.trains.length > 0) this.select(chosen, this.selection.rememberedPivot);
     this.show(this.history.regroup(change.value), eventTimeMs);
     if (action === "ungroup" && unowned.length > 0) {
       this.update({
@@ -19364,7 +19388,6 @@ export class Editor implements IEditor, IEditedWorld {
     members: ReadonlyArray<SelectionMember>,
     grouping: SelectionGrouping,
   ): SelectionLabels | null {
-    if (members.some((member) => member.kind === "train")) return null;
     const [groupId, otherGroup] = grouping.groupIds;
     if (groupId !== undefined && otherGroup === undefined && grouping.loose === 0) {
       const group = this.groupTable.group(groupId);

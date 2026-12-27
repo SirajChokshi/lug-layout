@@ -5,6 +5,8 @@ import type { CouplerGeometry, CouplerMount, GuideGeometry, VehicleGeometry } fr
 import type { VehicleSpec } from "@brr/sim";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 
+const HEADING_BASELINE_LDU = 2;
+
 export interface RigidBodyInstances {
   readonly instances: Uint32Array;
   readonly matrices: Float32Array;
@@ -80,11 +82,14 @@ function guideGeometry(orientation: Orientation, end: "front" | "rear"): GuideGe
   if (bogie) {
     const xs = bogie.axles.map((axle) => along(orientation, axle[0]));
     const zs = bogie.axles.map((axle) => along(orientation, axle[2]));
+    const lead = Math.max(...xs);
+    const trail = Math.min(...xs);
+    const widened = Math.max(0, HEADING_BASELINE_LDU - (lead - trail)) / 2;
     return {
       pivotXLdu: along(orientation, bogie.pivot[0]),
       pivotZLdu: along(orientation, bogie.pivot[2]),
-      leadAxleXLdu: Math.max(...xs),
-      trailAxleXLdu: Math.min(...xs),
+      leadAxleXLdu: lead + widened,
+      trailAxleXLdu: trail - widened,
       axleZLdu: mean(zs),
       pivots: true,
     };
