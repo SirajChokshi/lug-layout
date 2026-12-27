@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
 import { ASSET_FETCHER, LINK_PROGRESS_SHARE } from "@brr/catalog";
 import {
   EditHistory,
@@ -4874,10 +4875,10 @@ class HeldLibraryWorld extends BaseplateWorld {
 describe("a reopened world whose unplaced models are still loading", () => {
   const NAMES = ["my-wall.ldr", "my-shed.ldr", "my-gate.ldr"];
 
-  async function reopened(numbered = true, names = NAMES) {
+  async function reopened(numbered = true, names = NAMES, fileOf = customModel) {
     const origin = new IDBFactory();
     const seeding = await sessionOnIndexedDb({ origin });
-    const files = await Promise.all(names.map((name, at) => customModel(name, at + 2)));
+    const files = await Promise.all(names.map((name, at) => fileOf(name, at + 2)));
     await seeding.repository.putImportedFiles(
       files.map((file) => ({
         ...file,
@@ -4970,6 +4971,60 @@ describe("a reopened world whose unplaced models are still loading", () => {
     expect(await other.session.importWorld(bytes)).toBe(true);
     const carried = await Promise.all(models.map((sha) => other.repository.importedFile(sha)));
     expect(carried.map((file) => file?.sha256)).toEqual(models);
+  });
+
+  it("credits each file an export carries by the author and licence lines in it, or says this app hadn't loaded it, both while they load and when they can't be loaded", async () => {
+    const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
+    const wall = [
+      "0 FILE my-wall.mpd",
+      "0 Author: Ada [ada]",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-arch.ldr",
+      "0 FILE my-arch.ldr",
+      "0 Author: Bo",
+      `0 !LICENSE ${CC_BY_4}`,
+    ];
+    const contents = new Map([
+      ["my-wall.mpd", utf8.encode(wall.join("\r\n"))],
+      ["my-shed.io", new Uint8Array(deflateRawSync("0 Author: Cleo\n"))],
+      ["my-gate.ldr", utf8.encode("0 My gate\n0 Author:\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")],
+    ]);
+    const names = [...contents.keys()];
+    const { session, repository, edited, allIn } = await reopened(true, names, async (name) => {
+      const bytes = contents.get(name) ?? new Uint8Array();
+      return { sha256: await contentSha256(bytes), name, bytes };
+    });
+    const credited = async () => {
+      const archive = await repository.readArchive((await session.exportWorld()).bytes);
+      const credits = archive.ok ? archive.value.credits : "";
+      const [, listed = ""] = credits.split("\nImported models\n");
+      const models = (listed.split("\n\n")[0] ?? "").split(/^ {2}(?=\S)/mu).slice(1);
+      return new Map(
+        models.map((model) => {
+          const [named = "", ...said] = model.trimEnd().split(/\n */u);
+          return [named.replace(/ \(sha256 [0-9a-f]{64}\)$/u, ""), said];
+        }),
+      );
+    };
+    const whileLoading = await credited();
+    for (const name of names) edited.refuse(name);
+    await allIn();
+
+    expect(whileLoading).toEqual(
+      new Map([
+        [
+          "my-wall.mpd",
+          [
+            "Authors: Ada [ada]; Bo",
+            `License: ${CC_BY_4}`,
+            "Parts not listed: this app hadn't loaded it",
+          ],
+        ],
+        ["my-shed.io", ["Authors, license and parts not listed: this app hadn't loaded it"]],
+        ["my-gate.ldr", ["Authors, license and parts not listed: this app hadn't loaded it"]],
+      ]),
+    );
+    expect(await credited()).toEqual(whileLoading);
   });
 
   it("loads the one an import was cancelled over again, after the others", async () => {
