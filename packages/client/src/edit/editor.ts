@@ -1382,6 +1382,7 @@ export interface EditorSnapshot
   readonly mode: EditorMode;
   readonly activeItem: string | null;
   readonly importRetry: ReadonlyArray<string> | null;
+  readonly importRetryOutcome: number | null;
   readonly ghostRot: number;
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
@@ -4545,6 +4546,7 @@ export class Editor implements IEditor, IEditedWorld {
     mode: "select",
     activeItem: null,
     importRetry: null,
+    importRetryOutcome: null,
     openingFile: null,
     worldRetry: null,
     ghostRot: 0,
@@ -8264,11 +8266,12 @@ export class Editor implements IEditor, IEditedWorld {
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
-      this.offerRetry(files.filter((_, at) => retriesImport(results[at] ?? null)));
+      const retry = files.filter((_, at) => retriesImport(results[at] ?? null));
+      this.offerRetry(retry);
       const told = results.flatMap((result) =>
         result === null ? [] : [this.namedAsChosen(result)],
       );
-      if (told.length > 0) this.reportImports(told, held);
+      if (told.length > 0) this.reportImports(told, held, retry.length > 0);
     });
     return { held, offered, reported };
   }
@@ -8281,12 +8284,19 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...result, file: name };
   }
 
-  private reportImports(results: ReadonlyArray<ImportedFileResult>, held: string | null): void {
+  private reportImports(
+    results: ReadonlyArray<ImportedFileResult>,
+    held: string | null,
+    retry = false,
+  ): void {
     const told = this.outcomes.report(
       importAction(results),
       importOutcome(results, held),
       "document",
     );
+    if (retry && this.state.importRetry !== null) {
+      this.update({ importRetryOutcome: told.serial });
+    }
     const current = this.state.modelImport;
     if (current === null || !results.some((result) => isImportLineOf(result, current))) return;
     if (current.status === "importing" || current.status === "checking") return;
@@ -8311,7 +8321,9 @@ export class Editor implements IEditor, IEditedWorld {
   private offerRetry(files: ReadonlyArray<ChosenFile>): void {
     this.retryFiles = files;
     const importRetry = files.length === 0 ? null : files.map((file) => file.name);
-    if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
+    if (importRetry !== null || this.state.importRetry !== null) {
+      this.update({ importRetry, importRetryOutcome: null });
+    }
   }
 
   private async importChosen(file: ChosenFile, batch: ImportBatch): Promise<StartedImport> {
