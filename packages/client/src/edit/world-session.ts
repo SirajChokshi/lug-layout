@@ -1647,6 +1647,7 @@ export class WorldSession implements IWorldSession {
   private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private saveRetryDelayMs = SAVE_RETRY_FIRST_MS;
   private fileQueue: Promise<void> = Promise.resolve();
+  private addingToWorld = false;
   private openingModels: OpeningModels | null = null;
   private libraryModels: OpeningModels | null = null;
   private openedWhenIn: WaitingOpenReport | null = null;
@@ -5370,7 +5371,9 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
+  async addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
+    if (this.fileOnItsWay()) return this.refusedWhileReading("adding to this world");
+    this.addingToWorld = true;
     const claim = this.editedWorld().claimHand();
     return this.fileAction(
       "adding to this world",
@@ -5405,7 +5408,18 @@ export class WorldSession implements IWorldSession {
         }
       }),
       true,
-    );
+    ).finally(() => {
+      this.addingToWorld = false;
+    });
+  }
+
+  private fileOnItsWay(): boolean {
+    return this.addingToWorld || this.state.openingFile !== null;
+  }
+
+  private refusedWhileReading(action: FileActionName): false {
+    reportRefused(this.outcomes, FILE_ACTIONS[action], reasonFor(REASON.importRunning), "document");
+    return false;
   }
 
   private leavingRefusedOut(): typeof LEAVES_REFUSED_OUT {
@@ -5620,7 +5634,8 @@ export class WorldSession implements IWorldSession {
     return saved;
   }
 
-  placeKit(id: string): Promise<boolean> {
+  async placeKit(id: string): Promise<boolean> {
+    if (this.fileOnItsWay()) return this.refusedWhileReading("placing the kit");
     const claim = this.editedWorld().claimHand();
     return this.fileAction(
       "placing the kit",
