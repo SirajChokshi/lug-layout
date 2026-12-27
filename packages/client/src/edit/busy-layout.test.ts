@@ -1,3 +1,4 @@
+import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -168,6 +169,111 @@ it.each<{ readonly presses: string; readonly turns: readonly TurnDirection[] }>(
   },
   TIMEOUT_MS,
 );
+
+const WAGON = "omr:10014-1";
+
+it("keeps a train on its rails and joined ends closed while the engine works out a change to other track", async () => {
+  const frames: FrameRequestCallback[] = [];
+  const started = await editorAnsweredByMessage(frames);
+  const { editor, backend } = started;
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const drawn = new Set<number>();
+  const scene: ISceneBackend = backend;
+  vi.spyOn(scene, "setVehicle").mockImplementation((vehicle) => void drawn.add(vehicle));
+  vi.spyOn(scene, "deleteVehicle").mockImplementation((vehicle) => void drawn.delete(vehicle));
+  const shown = () => {
+    const { trains, track } = editor.snapshot();
+    return `${drawn.size} drawn, ${trains.filter(({ onRails }) => onRails).length} on rails, ${track?.openEnds} open ends`;
+  };
+  const during = async (edit: () => void) => {
+    const seen = new Set<string>();
+    edit();
+    for (let turn = 0; turn < 40; turn++) {
+      seen.add(shown());
+      for (const frame of frames.splice(0)) frame(performance.now());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await settled();
+    seen.add(shown());
+    return [...seen];
+  };
+  await layStraights(started);
+  editor.chooseItem(null);
+  await placeAt(editor, backend, WAGON, -320, 0);
+  await settled();
+  editor.chooseItem(null);
+  backend.aim(160, 0);
+  editor.click(0, 0, 0);
+  await settled();
+  const before = shown();
+  const deleted = await during(() => editor.deleteSelection(0));
+  const undone = await during(() => editor.undo(0));
+  const redone = await during(() => editor.redo(0));
+  const yard = await importUsersBricks(editor, "my-yard.ldr", [
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  ]);
+  const place = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settled();
+    const seen = await during(() => editor.click(0, 0, 0));
+    editor.chooseItem(null);
+    return seen;
+  };
+  const firstYard = await place(yard, 0, 960);
+  const onYard = await place(WAGON, 0, 960);
+  const secondYard = await place(yard, 0, 1920);
+
+  const one = "1 drawn, 1 on rails";
+  const two = "2 drawn, 2 on rails";
+  expect({ before, deleted, undone, redone, firstYard, onYard, secondYard }).toEqual({
+    before: `${one}, 2 open ends`,
+    deleted: [`${one}, 2 open ends`],
+    undone: [`${one}, 4 open ends`, `${one}, 2 open ends`],
+    redone: [`${one}, 2 open ends`],
+    firstYard: [`${one}, 6 open ends`, `${one}, 4 open ends`],
+    onYard: [`${two}, 4 open ends`],
+    secondYard: [`${two}, 8 open ends`, `${two}, 6 open ends`],
+  });
+}, 120_000);
+
+async function pastedLine(waits: boolean) {
+  const frames: FrameRequestCallback[] = [];
+  const started = await editorAnsweredByMessage(frames);
+  const { editor, backend } = started;
+  const settled = () => answeredBetweenFrames(editor, frames);
+  await layStraights(started);
+  editor.chooseItem(null);
+  await placeAt(editor, backend, WAGON, -320, 0);
+  await settled();
+  editor.chooseItem(null);
+  editor.undo(0);
+  editor.undo(0);
+  await settled();
+  editor.redo(0);
+  editor.redo(0);
+  if (waits) await settled();
+  editor.selectAll();
+  editor.copySelection();
+  await settled();
+  backend.aim(-320, 960);
+  editor.pasteClipboard();
+  editor.pointerMove(0, 0);
+  await settled();
+  editor.click(0, 0, 0);
+  await settled();
+  const { trains, track } = editor.snapshot();
+  return { trains: trains.map(({ onRails }) => onRails), pieces: track?.pieces };
+}
+
+it("copies a train with the track it stands on when the copy comes right after redo lays the track again", async () => {
+  expect({ waited: await pastedLine(true), atOnce: await pastedLine(false) }).toEqual({
+    waited: { trains: [true, true], pieces: 8 },
+    atOnce: { trains: [true, true], pieces: 8 },
+  });
+}, 120_000);
 
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },
