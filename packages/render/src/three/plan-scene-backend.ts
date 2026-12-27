@@ -256,6 +256,10 @@ function lineGeometry(positions: Float32Array, colors: Float32Array | null): Buf
   return geometry;
 }
 
+function dotGeometry(centres: Float32Array, colors: Float32Array): InstancedBufferGeometry {
+  return instancedQuad(centres.length / VEC4, { dotCentre: centres, dotColor: colors });
+}
+
 function instancedQuad(
   count: number,
   attributes: Readonly<Record<string, Float32Array>>,
@@ -676,6 +680,7 @@ function partSpan(
 export class PlanSceneBackend implements IPlanSceneBackend {
   readonly root = new Group();
   readonly standIns = new Group();
+  readonly dotSample: Mesh;
   private readonly atlas = new GlyphAtlas();
   private readonly slots: Array<AtlasSlot | null | undefined> = [];
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
@@ -816,6 +821,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       this.fitHeld,
     );
     this.root.add(this.overlays);
+    const oneDot = new Float32Array(VEC4);
+    this.dotSample = new Mesh(dotGeometry(oneDot, oneDot), this.dots);
   }
 
   showOverlays(shown: boolean): void {
@@ -928,7 +935,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerAnchorZ = 0;
     this.placeGroup(this.markerGroup, 0, 0);
     this.worldMarkersStale = true;
-    if (this.worldMarkerGroup.visible) this.refreshWorldMarkers();
     this.padMarkerTiles();
   }
 
@@ -1141,6 +1147,21 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.rebase(renderOriginX, renderOriginZ);
     this.fitHeld.visible = false;
     this.trackJoins.rebase(renderOriginX, renderOriginZ);
+  }
+
+  rebuildNext(): boolean {
+    if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
+    const batch = this.dirty.pop();
+    if (batch) this.rebuild(batch);
+    return batch !== undefined;
+  }
+
+  showEveryDetail(): void {
+    if (this.heldStale) this.showHeld();
+    this.showDetail(FULL_DETAIL);
+    this.markerGroup.visible = true;
+    this.worldMarkerGroup.visible = true;
+    this.refreshWorldMarkers();
   }
 
   prepare(scale: Float64Array): void {
@@ -1910,7 +1931,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         bounds.add(x + radius, y, z + radius);
         at++;
       }
-      const geometry = instancedQuad(count, { dotCentre: centre, dotColor: color });
+      const geometry = dotGeometry(centre, color);
       bounds.sphereOf(geometry);
       this.addMesh(
         batch,

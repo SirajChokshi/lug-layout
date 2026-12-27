@@ -158,6 +158,7 @@ import { LIFTED_SRGB } from "./held-glyph.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
 import type { PlanPartMesh } from "./plan-level-parts.ts";
+import { PlanWarmUp } from "./plan-warm-up.ts";
 import {
   PLAN_CENTRE_X,
   PLAN_CENTRE_Z,
@@ -278,6 +279,7 @@ import { StudMesh, studGeometry } from "./stud-mesh.ts";
 import { skyEnvironment } from "./sky-environment.ts";
 import { isSoftwareRasterizer } from "./software-adapter.ts";
 
+const FRAMES_BEFORE_WARM_UP = 30;
 const REBASE_DISTANCE_CHUNKS = 8;
 const SETTLED_EYE_MS = 250;
 const RESTED_ROWS_MS = 300;
@@ -1985,6 +1987,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private vehicleMaterials = this.materials.sharingShaders();
   private vehicleShellMaterials = this.materials.sharingShaders();
   private vehiclesInPlan = false;
+  private readonly planWarmUp = new PlanWarmUp();
+  private planDrawsUnlisted = true;
+  private framesAtRest = 0;
   private readonly ghostHatch = uniform(SOLID);
   private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
@@ -3113,7 +3118,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (this.shadowsOn === on) return;
     this.shadowsOn = on;
     const sun = this.sun;
-    if (on) sun.castShadow = true;
+    if (on && !sun.castShadow) {
+      sun.castShadow = true;
+      this.planWarmUp.lightsChanged();
+    }
     sun.shadow.intensity = on ? 1 : 0;
     if (on && this.shadowFitStale) this.shadowFit.clear();
     this.changed = true;
@@ -5933,6 +5941,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const renderer = this.renderer;
     if (!renderer) throw new Error("ThreeSceneBackend.renderFrame called before init");
     this.throwIfFailed();
+    this.endRest();
     this.settleIfDue();
     this.viewStopped &&= !this.viewMoved;
     if (this.retierDue()) this.applyTiers();
@@ -6009,7 +6018,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.root.visible = flat;
     this.plan.standIns.visible = !flat && this.plan.prepareStandIns();
     for (const band of this.reachBands) band.visible = flat;
-    if (flat) {
+    if (this.camera === this.orthographic) {
       this.measurePlanScale();
       this.plan.prepare(this.planScale);
       this.planSelection.setScale(this.planScale);
@@ -6041,6 +6050,35 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     for (const { mesh } of body.merged) mesh.renderOrder = order;
     for (const { mesh } of body.glass) mesh.renderOrder = glassOrder;
+  }
+
+  prepareAtRest(): void {
+    const renderer = this.renderer;
+    if (!renderer || this.camera !== this.perspective || this.needsFrame()) return;
+    if (this.framesAtRest < FRAMES_BEFORE_WARM_UP) {
+      this.framesAtRest++;
+      return;
+    }
+    if (this.plan.rebuildNext()) return;
+    if (this.planDrawsUnlisted) this.listPlanDraws();
+    else if (this.planWarmUp.waits && !this.sun.shadow.needsUpdate) {
+      this.planWarmUp.drawSome(renderer, this.scene, this.orthographic);
+    }
+  }
+
+  private listPlanDraws(): void {
+    this.planDrawsUnlisted = false;
+    this.plan.showEveryDetail();
+    this.showLayersFor(true);
+    this.noteShapes.showFills(true);
+    this.planWarmUp.list(this.scene, this.plan.dotSample);
+    this.showLayersFor(false);
+  }
+
+  private endRest(): void {
+    this.framesAtRest = 0;
+    this.planWarmUp.forget();
+    this.planDrawsUnlisted = true;
   }
 
   needsFrame(): boolean {

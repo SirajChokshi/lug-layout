@@ -30,6 +30,7 @@ const MEASURED_FRAMES = 60;
 class RecordingBackend implements ISceneBackend {
   needed = false;
   renders = 0;
+  rests = 0;
   failure: Error | null = null;
   holdGpu = false;
   gpuMs: (wait: number) => number = () => 0;
@@ -84,6 +85,9 @@ class RecordingBackend implements ISceneBackend {
   }
   needsFrame(): boolean {
     return this.needed;
+  }
+  prepareAtRest(): void {
+    this.rests++;
   }
   waitForGpu(): Promise<void> {
     vi.advanceTimersByTime(this.gpuMs(this.gpuWaits++));
@@ -205,6 +209,24 @@ describe("editor frame loop", () => {
       rendered: [true, false, true, true, true],
       renderedFrames: 4,
     });
+  });
+
+  it("lets the backend prepare ahead in each frame that draws nothing, and in no other", async () => {
+    const { backend, start, settledFrame } = preparedLoop();
+    const restsAfterFrame = async (needed: boolean): Promise<number> => {
+      backend.needed = needed;
+      await settledFrame();
+      return backend.rests;
+    };
+
+    start();
+
+    expect([
+      await restsAfterFrame(false),
+      await restsAfterFrame(false),
+      await restsAfterFrame(true),
+      await restsAfterFrame(false),
+    ]).toEqual([0, 1, 1, 2]);
   });
 
   it("owes a frame while the backend needs one, while a timed frame is pending, and while it waits on the GPU for one, and none once that frame is drawn and presented", async () => {
