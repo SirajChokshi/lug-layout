@@ -5523,6 +5523,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly deferredWork = new Map<string, () => void>();
   private handSwapAwaitingShapes: AwaitedHandSwap | null = null;
   private queuedGroup: QueuedGroupCommit | null = null;
+  private queuedFillEnd: (() => void) | null = null;
   private readonly afterQueuedClick: Array<() => void> = [];
   private editsFreed = false;
   private trackPutDowns = 0;
@@ -6144,6 +6145,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.trackSeatVariants.set(variant, pending);
       }
       this.resumeModuleUpdate();
+      if (this.fillTakesCopy()) return;
       if (this.active?.id !== held) {
         this.replayMovedClick(held);
         return;
@@ -6154,6 +6156,7 @@ export class Editor implements IEditor, IEditedWorld {
     },
     refused: (_refusal, held) => {
       this.resumeModuleUpdate();
+      if (this.fillTakesCopy()) return;
       if (this.active?.id !== held) {
         this.replayMovedClick(held);
         return;
@@ -6197,6 +6200,7 @@ export class Editor implements IEditor, IEditedWorld {
         };
       }),
     built: (variant, held, sourceRot) => {
+      if (this.fillTakesCopy()) return;
       const active = this.active?.id;
       if (active === undefined || !this.sameModel(active, held)) return;
       const queued = this.queuedClick?.item === active ? this.queuedClick : null;
@@ -6209,6 +6213,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (queued === null) this.rehover();
     },
     refused: (held) => {
+      if (this.fillTakesCopy()) return;
       const active = this.active?.id;
       if (active === undefined || !this.sameModel(active, held)) return;
       const queued = this.queuedClick?.item === active ? this.queuedClick : null;
@@ -11850,7 +11855,7 @@ export class Editor implements IEditor, IEditedWorld {
                 holding = false;
                 return;
               }
-              if (pending === id) this.continueHold(id);
+              if (pending === id && !this.fillHoldsCopy(id)) this.continueHold(id);
               holding = false;
             }
             if (queued !== null) this.replayWaiting(queued);
@@ -11860,6 +11865,7 @@ export class Editor implements IEditor, IEditedWorld {
         (error: unknown) => {
           if (this.state.pendingItem !== id) return;
           this.queueClick(null);
+          this.cancelFill();
           this.update({
             mode: "select",
             activeItem: null,
@@ -12314,16 +12320,12 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly placeHeldGhostNow = (): void => this.placeHeldGhost();
 
   private placeHeldGhost(): void {
+    const pressed = this.fillPressHoldsGhost();
+    if (pressed && this.fillPress === null) return;
     const placeable = this.active;
     this.frameCopyBuilding = false;
     this.frameVariants.startAim();
-    const waiting =
-      placeable !== null &&
-      this.hovering &&
-      this.fillTool?.drafting === true &&
-      !this.fillTool.cancelled &&
-      this.fillPress?.fill === this.fillTool &&
-      !this.resolvingFillPress;
+    const waiting = placeable !== null && this.hovering && pressed;
     if (
       !placeable ||
       !this.hovering ||
@@ -16387,15 +16389,17 @@ export class Editor implements IEditor, IEditedWorld {
   private dropWaitingInput(): void {
     this.queuedEdits.length = 0;
     this.afterQueuedClick.length = 0;
+    this.queuedFillEnd = null;
     this.queueClick(null);
   }
 
   private clickKept(): boolean {
+    if (this.queuedFillEnd !== null) return true;
     return this.queuedClick !== null && this.queuedClick.waitsOn !== "download";
   }
 
   private clickQueued(): boolean {
-    return this.queuedClick !== null || this.queuedGroup !== null;
+    return this.queuedClick !== null || this.queuedGroup !== null || this.queuedFillEnd !== null;
   }
 
   private dropQueuedGroup(): void {
@@ -20236,8 +20240,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cycleFillGrid(): void {
-    this.update({ fillGridStuds: nextFillGrid(this.state.fillGridStuds) });
-    this.reframeFill();
+    this.settleAfterClick(() => {
+      this.update({ fillGridStuds: nextFillGrid(this.state.fillGridStuds) });
+      this.reframeFill();
+    });
   }
 
   private fillLoadWait: {
@@ -20562,12 +20568,18 @@ export class Editor implements IEditor, IEditedWorld {
 
   private fillPress: {
     readonly fill: FillTool;
-    readonly placeable: Placeable;
+    placeable: Placeable;
     readonly cursor: ReturnType<Editor["fillCursor"]>;
-    readonly rot: number;
+    rot: number;
+    readonly mode: PlacementMode;
+    readonly reachLdu: number;
     reaim: boolean;
+    copying: boolean;
   } | null = null;
   private resolvingFillPress = false;
+  private keepingFill = false;
+  private fillPressRot = 0;
+  private fillPressMode: PlacementMode = "assist";
   private ghostAimX = Number.NaN;
   private ghostAimZ = Number.NaN;
 
@@ -20601,7 +20613,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (!fill || !placeable || this.state.readOnly || !this.groundHit(ndcX, ndcY)) return false;
     const gridLdu = this.state.fillGridStuds * STUD_LDU;
     this.fillPress = null;
+    const copying = this.frameCopyBuilding;
     const reaim =
+      copying ||
       this.deferredWork.has("aim") ||
       this.deferredWork.get("held ghost") === this.placeHeldGhostNow ||
       (this.query.placement !== null &&
@@ -20610,7 +20624,7 @@ export class Editor implements IEditor, IEditedWorld {
     let pending = false;
     try {
       anchor = this.fillAnchor(placeable);
-      pending = anchor.copyYPlates === null && (reaim || this.query.awaitsPublish);
+      pending = copying || (anchor.copyYPlates === null && (reaim || this.query.awaitsPublish));
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
       anchor = { x: this.hoverX, z: this.hoverZ, copyYPlates: null };
@@ -20622,11 +20636,16 @@ export class Editor implements IEditor, IEditedWorld {
         placeable,
         cursor: { ...this.fillCursor(), hovering: true },
         rot: this.ghostRot,
+        mode: this.placementMode(),
+        reachLdu: this.replayReachLdu ?? this.assistReachLdu(),
         reaim,
+        copying: false,
       };
       anchor = { x: this.hoverX, z: this.hoverZ, copyYPlates: null };
     }
     fill.begin(placeable.cells, this.ghostRot, gridLdu, anchor, this.hitX, this.hitZ);
+    this.fillPressRot = this.ghostRot;
+    this.fillPressMode = this.placementMode();
     this.fillBaseYPlates = anchor.copyYPlates ?? this.query.placement?.pose.yPlates ?? 0;
     let changed = false;
     this.settleOr("fill align", () => {
@@ -20639,17 +20658,21 @@ export class Editor implements IEditor, IEditedWorld {
 
   private resolveFillPress(fill: FillTool): boolean {
     const press = this.fillPress;
-    if (press === null || press.fill !== fill || !fill.previewing) return false;
+    if (press === null || press.fill !== fill || press.copying || !fill.previewing) return false;
     const current = this.fillCursor();
-    const ghostRot = this.ghostRot;
-    const placeRot = this.placeRot;
+    const held = this.active;
+    const turnsSince = this.ghostRot - press.rot;
+    const { placeRot, replayMode, replayReachLdu } = this;
     this.setFillCursor(press.cursor);
     this.ghostRot = press.rot;
+    this.replayMode = press.mode;
+    this.replayReachLdu = press.reachLdu;
     this.resolvingFillPress = true;
     try {
       if (press.reaim || (this.query.unpublished && !this.query.searching)) {
         this.placeRot = press.rot;
-        this.placeHeldGhost();
+        this.aimFillPress(press);
+        if (press.copying) return false;
         press.reaim = false;
       }
       const anchor = this.fillAnchor(press.placeable);
@@ -20663,9 +20686,90 @@ export class Editor implements IEditor, IEditedWorld {
     } finally {
       this.resolvingFillPress = false;
       this.setFillCursor(current);
-      this.ghostRot = ghostRot;
+      this.ghostRot = isRot90(press.rot) ? (press.rot + turnsSince) & 3 : press.rot + turnsSince;
       this.placeRot = placeRot;
+      this.replayMode = replayMode;
+      this.replayReachLdu = replayReachLdu;
+      if (this.active !== held) this.refitFill(fill);
     }
+  }
+
+  private aimFillPress(press: NonNullable<Editor["fillPress"]>): void {
+    for (;;) {
+      this.placeHeldGhost();
+      const held = this.active;
+      if (held === press.placeable) break;
+      press.rot = this.ghostRot;
+      if (held === null) break;
+      press.placeable = held;
+    }
+    press.copying = this.active === null || this.frameCopyBuilding;
+  }
+
+  private refitFill(fill: FillTool): void {
+    const held = this.active;
+    if (held === null) return;
+    this.setHeldTurn(this.ghostRot);
+    this.placeRot = this.ghostRot;
+    this.backend.setGhost(null);
+    fill.reframe(held.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU);
+    this.update({ ghostRot: this.ghostRot });
+  }
+
+  private fillPressHoldsGhost(): boolean {
+    const fill = this.fillTool;
+    if (!fill?.drafting || fill.cancelled || this.resolvingFillPress) return false;
+    if (fill.previewing) return this.fillPress !== null;
+    return (
+      this.state.keyboardCursor === null &&
+      this.fillPressRot === this.ghostRot &&
+      this.fillPressMode === this.placementMode()
+    );
+  }
+
+  private fillWaitsForCopy(fill: FillTool): boolean {
+    return this.fillPress?.fill === fill && this.fillPress.copying && fill.previewing;
+  }
+
+  private fillTakesCopy(): boolean {
+    const fill = this.fillTool;
+    if (!fill?.drafting || fill.cancelled) return false;
+    if (!this.fillWaitsForCopy(fill) || this.fillPress === null) return true;
+    this.fillPress.copying = false;
+    const end = this.queuedFillEnd;
+    if (end === null) {
+      this.settleOr("fill align", () => {
+        if (!fill.cancelled && fill.drafting && this.alignFill(fill)) this.previewFill(fill);
+      });
+      return true;
+    }
+    this.queuedFillEnd = null;
+    this.settleEdit(end);
+    return true;
+  }
+
+  private fillHoldsCopy(copy: string): boolean {
+    const fill = this.fillTool;
+    if (!fill?.drafting || fill.cancelled || !this.fillWaitsForCopy(fill)) return false;
+    this.keepingFill = true;
+    try {
+      this.continueHold(copy);
+    } finally {
+      this.keepingFill = false;
+    }
+    this.refitFill(fill);
+    queueMicrotask(() => this.fillTakesCopy());
+    return true;
+  }
+
+  private queueFillEnd(run: () => void): void {
+    const end = (): void => {
+      run();
+      this.settleQueuedClick();
+    };
+    this.actionInputs.set(end, this.saveActionInput());
+    this.queuedFillEnd = end;
+    this.noteLayoutWaiting();
   }
 
   private alignFill(fill: FillTool): boolean {
@@ -20783,6 +20887,11 @@ export class Editor implements IEditor, IEditedWorld {
       if (moved || aligned) this.previewFill(fill);
     } else if (this.resolveFillPress(fill)) {
       this.previewFill(fill);
+    }
+    if (fill.previewing && this.state.readOnly) this.cancelFill();
+    if (this.fillWaitsForCopy(fill)) {
+      this.queueFillEnd(() => this.endFillDrag(fill, ndcX, ndcY, eventTimeMs));
+      return;
     }
     const settling = this.active;
     if (fill.previewing && settling) {
@@ -21105,8 +21214,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private cancelFill(): void {
+    if (this.resolvingFillPress || this.keepingFill) return;
     if (!this.fillTool?.drafting || this.fillTool.cancelled) return;
     this.fillTool.cancel();
+    if (this.queuedFillEnd !== null) {
+      this.queuedFillEnd = null;
+      this.fillTool.end();
+      queueMicrotask(() => this.settleQueuedClick());
+    }
     const active = this.active;
     if (active) this.showHeldGhost(active);
     this.showGuides();
@@ -29468,6 +29583,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();
+    this.fillTool?.end();
     this.clearRulers();
     this.placed.clear();
     this.railYard.clear();

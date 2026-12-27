@@ -1,3 +1,4 @@
+import { World } from "@brr/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Builder, type Parts, type Step } from "./quick-clicks.test-support.ts";
 
@@ -13,6 +14,10 @@ const PLAIN: Parts = {
   ],
 };
 const OWN: Parts = { bricks: [SUITCASE, BRICK] };
+const AXLE = ["1 0 0 0 4 1 0 0 0 1 0 0 0 1 3705.dat"];
+const HOLED_BRICK = ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3701.dat", ...BRICK];
+const AXLES: Parts = { bricks: [AXLE, BRICK], placed: HOLED_BRICK };
+const KIT_AXLES: Parts = { bricks: [BRICK], kit: AXLE, placed: HOLED_BRICK };
 const TRACK: Parts = {
   bricks: [BRICK],
   items: ["track-piece:ldraw:74746", "track-piece:ldraw:53400", "track:ldraw:74746"],
@@ -24,6 +29,7 @@ const REDO: Step = { kind: "redo" };
 const SHOW: Step = { kind: "show" };
 const DELETE: Step = { kind: "delete" };
 const FILL: Step = { kind: "fill tables" };
+const GRID: Step = { kind: "grid" };
 const PLAN_VIEW: Step = { kind: "plan view" };
 
 const builders: Builder[] = [];
@@ -50,6 +56,8 @@ function dragAcross(x: number, toX: number, turned = false): Step {
 function pick(part: number): Step {
   return { kind: "pick", part };
 }
+
+const PUT_DOWN: ReadonlyArray<Step> = [pick(0), { kind: "point", x: 320, z: 320 }, ESCAPE];
 
 interface Case {
   readonly name: string;
@@ -177,6 +185,67 @@ const CASES: ReadonlyArray<Case> = [
     ],
   },
   {
+    name: "a row of my axles dragged out and turned as soon as I pick one, then a brick",
+    parts: AXLES,
+    held: PUT_DOWN,
+    quick: [pick(0), dragAcross(320, 400, true), pick(1), clickAt(0, 640)],
+    layout: [
+      "part 0 at 320,320 up 0 turned 1",
+      "part 0 at 360,320 up 0 turned 1",
+      "part 0 at 400,320 up 0 turned 1",
+      "part 1 at 0,640 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ],
+  },
+  {
+    name: "a row of my axles dragged out just before Escape, then a brick placed and undone",
+    parts: AXLES,
+    held: PUT_DOWN,
+    quick: [pick(0), dragAcross(320, 480), ESCAPE, pick(1), clickAt(0, 640), UNDO],
+    layout: [
+      "part 0 at 320,320 up 0 turned 0",
+      "part 0 at 400,320 up 0 turned 0",
+      "part 0 at 480,320 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ],
+  },
+  {
+    name: "a row of my axles dragged out from a hole as soon as I pick one",
+    parts: AXLES,
+    held: PUT_DOWN,
+    quick: [pick(0), { kind: "drag", x: 20, z: 0, toX: 200, toZ: 0, turned: false }],
+    layout: [
+      "part 0 at 100,0 up 0 turned 0",
+      "part 0 at 180,0 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ],
+  },
+  {
+    name: "a row of an axle out of my kit dragged out as soon as I pick it, then a brick",
+    parts: KIT_AXLES,
+    held: PUT_DOWN,
+    quick: [pick(1), dragAcross(320, 480), pick(0), clickAt(0, 640)],
+    layout: [
+      "part 0 at 0,640 up 0 turned 0",
+      "part 1 at 320,320 up 0 turned 0",
+      "part 1 at 400,320 up 0 turned 0",
+      "part 1 at 480,320 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ],
+  },
+  {
+    name: "a row of my axles dragged out just before I change the fill grid",
+    parts: AXLES,
+    held: PUT_DOWN,
+    quick: [pick(0), dragAcross(320, 480), GRID],
+    layout: [
+      "part 0 at 320,320 up 0 turned 0",
+      "part 0 at 400,320 up 0 turned 0",
+      "part 0 at 480,320 up 0 turned 0",
+      "placed at 0,0 up 0 turned 0",
+    ],
+  },
+  {
     name: "a track piece laid just before I open the plan view",
     parts: TRACK,
     held: [pick(1)],
@@ -212,14 +281,158 @@ it.each(CASES.map((each) => [each.name, each] as const))(
   "keeps %s when the layout worker answers only after the last click",
   async (_name, { parts, held, quick, loading = false, layout }) => {
     const builder = await builderWith(parts);
-    for (const step of held) builder.act(step);
-    await builder.settled();
+    for (const step of held) {
+      builder.act(step);
+      await builder.settled();
+    }
+    const before = builder.layout();
     builder.hold({ loading });
     for (const step of quick) builder.act(step);
     const placedAtOnce = builder.layout();
     await builder.give();
 
-    expect({ placedAtOnce, layout: builder.layout() }).toEqual({ placedAtOnce: [], layout });
+    expect({ placedAtOnce, layout: builder.layout() }).toEqual({
+      placedAtOnce: before,
+      layout,
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it.each([
+  ["my axles", AXLES, 0],
+  ["an axle out of my kit", KIT_AXLES, 1],
+] as const)(
+  "lays the row of %s I drag out slowly right after picking one",
+  async (_of, parts, part) => {
+    const builder = await builderWith(parts);
+    builder.act(pick(part));
+    await builder.dragSlowly({ kind: "drag", x: 320, z: 320, toX: 480, toZ: 320, turned: false });
+
+    expect(builder.layout()).toEqual([
+      `part ${part} at 320,320 up 0 turned 0`,
+      `part ${part} at 400,320 up 0 turned 0`,
+      `part ${part} at 480,320 up 0 turned 0`,
+      "placed at 0,0 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "shows the brick turned when I press R with the mouse button still down on it",
+  async () => {
+    const builder = await builderWith(PLAIN);
+    builder.act(pick(0));
+    await builder.settled();
+    const press = builder.press(640, 0);
+    await builder.settled();
+    builder.act(TURN);
+    await builder.settled();
+    const shown = builder.editor["query"].placement?.pose.rot;
+    press.release(640, 0);
+    await builder.settled();
+
+    expect({ shown, layout: builder.layout() }).toEqual({
+      shown: 1,
+      layout: ["part 0 at 640,0 up 0 turned 1"],
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "puts a brick at the keyboard cursor with the mouse button still down somewhere else",
+  async () => {
+    const builder = await builderWith(PLAIN);
+    const { editor } = builder;
+    builder.act(pick(0));
+    await builder.settled();
+    builder.press(320, 320);
+    await builder.settled();
+    editor.aimKeyboard({ kind: "keyboard-step", cell: { x: 0, z: 640 }, dx: 0, dz: 0 });
+    editor.commitKeyboard(0);
+    await builder.settled();
+
+    expect(builder.layout()).toEqual(["part 0 at 0,640 up 0 turned 0"]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const WAITING_ROWS: ReadonlyArray<readonly [string, Parts]> = [
+  ["my axles", AXLES],
+  ["bricks", PLAIN],
+];
+
+it.each(WAITING_ROWS)(
+  "lays no row of %s I just dragged out once the world has become read-only",
+  async (_of, parts) => {
+    const builder = await builderWith(parts);
+    const before = builder.layout();
+    builder.hold();
+    builder.act(pick(0));
+    builder.act(dragAcross(320, 480));
+    if (parts === AXLES) await builder.giveUntilRowWaits();
+    builder.editor["update"]({ readOnly: true });
+    await builder.give();
+
+    expect(builder.layout()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "places my next brick after the part of a row I dragged out can't be loaded",
+  async () => {
+    const builder = await builderWith(KIT_AXLES);
+    const tables = builder.editor["connectorTables"];
+    const load = tables.load.bind(tables);
+    const failing = vi.spyOn(tables, "load").mockImplementation(async (part) => {
+      if (part.id === builder.editor.snapshot().pendingItem) throw new Error("the network is down");
+      return load(part);
+    });
+    builder.hold();
+    builder.act(pick(1));
+    builder.act(dragAcross(320, 480));
+    await builder.give();
+    failing.mockRestore();
+    builder.act(pick(0));
+    await builder.settled();
+    builder.act(clickAt(0, 640));
+    await builder.settled();
+
+    expect(builder.layout()).toContain("part 0 at 0,640 up 0 turned 0");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it.each(WAITING_ROWS)(
+  "fills a table in the world that opens while a row of %s I dragged out waits",
+  async (_of, parts) => {
+    const builder = await builderWith(parts);
+    builder.hold();
+    builder.act(pick(0));
+    builder.act(dragAcross(320, 480));
+    if (parts === AXLES) await builder.giveUntilRowWaits();
+    builder.editor["replaceWorld"](
+      {
+        world: new World(),
+        handles: [],
+        consists: [],
+        unresolved: [],
+        unresolvedTrack: [],
+        unresolvedConsists: [],
+      },
+      "opened",
+    );
+    await builder.give();
+    builder.plan.drawTable({ minX: 320, minZ: 320, maxX: 480, maxZ: 400 });
+    builder.act(pick(1));
+    await builder.settled();
+    builder.act(FILL);
+    await builder.settled();
+
+    expect(builder.layout()).toContain("part 1 at 360,380 up 0 turned 0");
   },
   TEST_TIMEOUT_MS,
 );
@@ -433,10 +646,7 @@ const WALKS: ReadonlyArray<Walk> = [
   },
   {
     of: "an axle beside a brick with holes",
-    parts: {
-      bricks: [["1 0 0 0 4 1 0 0 0 1 0 0 0 1 3705.dat"], BRICK],
-      placed: ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3701.dat", ...BRICK],
-    },
+    parts: AXLES,
     xs: [0, 20, 40, 320],
     zs: [10, 0, 100],
     acts: WITHOUT_MODE,

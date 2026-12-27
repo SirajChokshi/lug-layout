@@ -6,6 +6,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
+import type { IPlanService } from "../plan/plan-service.ts";
 import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
 import { importUsersBricks, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -18,19 +19,21 @@ const QUIET_TURNS = 5;
 const QUARTER_TURNS = 4;
 const NUDGE_LDU = 20;
 
+interface Drag {
+  readonly kind: "drag";
+  readonly x: number;
+  readonly z: number;
+  readonly toX: number;
+  readonly toZ: number;
+  readonly turned: boolean;
+}
+
 export type Step =
   | { readonly kind: "click" | "point"; readonly x: number; readonly z: number }
   | { readonly kind: "view"; readonly x: number; readonly z: number; readonly zoom: number }
   | { readonly kind: "turn"; readonly direction: 1 | -1 }
   | { readonly kind: "pick"; readonly part: number }
-  | {
-      readonly kind: "drag";
-      readonly x: number;
-      readonly z: number;
-      readonly toX: number;
-      readonly toZ: number;
-      readonly turned: boolean;
-    }
+  | Drag
   | {
       readonly kind:
         | "mode"
@@ -47,7 +50,8 @@ export type Step =
         | "paste"
         | "place more"
         | "group"
-        | "fill tables";
+        | "fill tables"
+        | "grid";
     };
 
 export interface Parts {
@@ -55,6 +59,7 @@ export interface Parts {
   readonly items?: ReadonlyArray<string>;
   readonly placed?: ReadonlyArray<string>;
   readonly table?: LduRect;
+  readonly kit?: ReadonlyArray<string>;
 }
 
 interface LoadedTables {
@@ -72,6 +77,7 @@ export class Builder {
   private placedItem: string | null = null;
   private holding = false;
   private started: Editor | null = null;
+  private planService: IPlanService | null = null;
 
   static async start(parts: Parts): Promise<Builder> {
     const builder = new Builder(parts);
@@ -84,6 +90,11 @@ export class Builder {
   get editor(): Editor {
     if (this.started === null) throw new Error("the editor hasn't started");
     return this.started;
+  }
+
+  get plan(): IPlanService {
+    if (this.planService === null) throw new Error("the editor hasn't started");
+    return this.planService;
   }
 
   private async open(): Promise<void> {
@@ -110,7 +121,8 @@ export class Builder {
     });
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     this.started = editor;
-    if (this.parts.table) container.get(PLAN_SERVICE).drawTable(this.parts.table);
+    this.planService = container.get(PLAN_SERVICE);
+    if (this.parts.table) this.plan.drawTable(this.parts.table);
     const { view } = this;
     Object.assign(backend, {
       projectToNdc(x: number, _y: number, z: number, out: Float64Array, at: number): void {
@@ -130,11 +142,24 @@ export class Builder {
     for (const [k, bricks] of this.parts.bricks.entries())
       this.items.push(await importUsersBricks(editor, `mine-${k}.ldr`, bricks));
     this.items.push(...(this.parts.items ?? []));
+    if (this.parts.kit) this.items.push(await this.pieceOfKit(this.parts.kit));
     if (this.parts.placed)
       this.placedItem = await importUsersBricks(editor, "placed.ldr", this.parts.placed);
     this.loadLate();
     await this.settled();
     await this.placeFirst();
+  }
+
+  private async pieceOfKit(piece: ReadonlyArray<string>): Promise<string> {
+    const kit = await importUsersBricks(this.editor, "kit.ldr", [
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 piece.ldr",
+      "1 4 0 0 200 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE piece.ldr",
+      ...piece,
+    ]);
+    const picked = await this.editor.pickSetPiece(kit, "piece.ldr");
+    if (picked.kind !== "added") throw new Error("the kit has no such piece");
+    return picked.item;
   }
 
   private loadLate(): void {
@@ -183,6 +208,14 @@ export class Builder {
     await this.pump();
   }
 
+  async giveUntilRowWaits(): Promise<void> {
+    const until = performance.now() + SETTLE_LIMIT_MS;
+    while (this.editor["queuedFillEnd"] === null) {
+      await this.giveOne();
+      if (performance.now() > until) throw new Error("no row waited for its copy");
+    }
+  }
+
   private async pump(): Promise<void> {
     for (const frame of this.frames.splice(0)) frame(performance.now());
     await new Promise((resolve) => {
@@ -217,20 +250,37 @@ export class Builder {
     return [(x - view.x) / (NDC_SPAN_LDU * view.zoom), (view.z - z) / (NDC_SPAN_LDU * view.zoom)];
   }
 
-  private drag(from: readonly [number, number], to: readonly [number, number], turned: boolean) {
+  press(x: number, z: number) {
     const { editor } = this;
+    const from = this.ndcOf(x, z);
     editor.pointerMove(...from);
     const press = editor.deferPointerGesture(...from);
     const tool = press === null && editor.dragStart(...from);
     const select = press === null && !tool ? editor.selectDragStart(...from, false) : null;
-    editor.pointerMove(...to);
-    press?.move(...to, true, false);
-    if (tool) editor.dragMove(...to);
-    if (select !== null) editor.selectDragMove(...to);
-    if (turned) editor.rotate(0, 1);
-    press?.end(...to, 0, true, false);
-    if (tool) editor.dragEnd(...to, 0);
-    if (select !== null) editor.selectDragEnd(...to, 0);
+    return {
+      move: (toX: number, toZ: number): void => {
+        const to = this.ndcOf(toX, toZ);
+        editor.pointerMove(...to);
+        press?.move(...to, true, false);
+        if (tool) editor.dragMove(...to);
+        if (select !== null) editor.selectDragMove(...to);
+      },
+      release: (toX: number, toZ: number): void => {
+        const to = this.ndcOf(toX, toZ);
+        press?.end(...to, 0, true, false);
+        if (tool) editor.dragEnd(...to, 0);
+        if (select !== null) editor.selectDragEnd(...to, 0);
+      },
+    };
+  }
+
+  async dragSlowly({ x, z, toX, toZ }: Drag): Promise<void> {
+    const press = this.press(x, z);
+    await this.settled();
+    press.move(toX, toZ);
+    await this.settled();
+    press.release(toX, toZ);
+    await this.settled();
   }
 
   act(step: Step): void {
@@ -270,9 +320,13 @@ export class Builder {
       case "redo":
         editor.redo(0);
         return;
-      case "drag":
-        this.drag(this.ndcOf(step.x, step.z), this.ndcOf(step.toX, step.toZ), step.turned);
+      case "drag": {
+        const press = this.press(step.x, step.z);
+        press.move(step.toX, step.toZ);
+        if (step.turned) editor.rotate(0, 1);
+        press.release(step.toX, step.toZ);
         return;
+      }
       case "show":
         editor.selectPlacements([]);
         return;
@@ -305,6 +359,9 @@ export class Builder {
         return;
       case "fill tables":
         editor.fillTables(0);
+        return;
+      case "grid":
+        editor.cycleFillGrid();
         return;
       default: {
         const unhandled: never = step;
