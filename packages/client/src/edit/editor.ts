@@ -6821,8 +6821,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private sayingItWaits(install: Promise<LayoutModuleStatus>): Promise<LayoutModuleStatus> {
+    const stopWatching = watchSilence(this.link, () => {
+      if (this.state.status === "loading") this.update({ startNotice: "engine-waiting" });
+    });
+    return install.finally(stopWatching);
+  }
+
   private async installLayoutModule(install: Promise<LayoutModuleStatus>): Promise<boolean> {
-    let layout = await install;
+    let layout = await this.sayingItWaits(install);
     for (let attempt = 0; layout.state === "unreachable"; attempt++) {
       this.update({ engine: { layout }, startNotice: "engine-waiting" });
       await this.startRetry.wait(retryDelayMs(attempt));

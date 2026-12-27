@@ -3,3 +3,5 @@ export class ImporterUnloaded extends Error {
     super("the model importer didn't load; check your connection and try again", { cause });
   }
 }
+
+export class ImporterSilent extends ImporterUnloaded {}

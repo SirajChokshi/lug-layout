@@ -229,7 +229,11 @@ import {
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LayoutTrackEngine } from "../layout/layout-link.ts";
+import {
+  LAYOUT_SCRIPT_UNLOADED,
+  LayoutTrackEngine,
+  type LayoutWorkerFactory,
+} from "../layout/layout-link.ts";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { heightText, sizeText } from "./size-labels.ts";
@@ -1360,6 +1364,49 @@ it.each([
   },
   120_000,
 );
+
+it("keeps waiting for a layout worker whose script doesn't load, saying so, and opens the world once it does, never stopping on an error", async () => {
+  const seen = new Set<string>();
+  let workers = 0;
+  const { editor } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const start = bound.get<LayoutWorkerFactory>(LAYOUT_WORKER);
+      bound.rebind(LAYOUT_WORKER).toConstantValue(() => {
+        workers++;
+        if (workers > 2) return start();
+        return {
+          postMessage: () => undefined,
+          addEventListener: () => undefined,
+          onFailure: (listener: (reason: string) => void) =>
+            queueMicrotask(() => listener(LAYOUT_SCRIPT_UNLOADED)),
+        };
+      });
+      const starting = bound.get(EDITOR);
+      starting.subscribe(() => {
+        const { status, startNotice } = starting.snapshot();
+        seen.add(`${status} ${startNotice ?? "none"}`);
+        if (startNotice === "engine-waiting") starting.retryStart();
+      });
+    },
+  );
+
+  expect({
+    workers,
+    stoppedOnError: [...seen].some((state) => state.startsWith("error")),
+    saidItsWaiting: seen.has("loading engine-waiting"),
+    status: editor.snapshot().status,
+    layout: editor.snapshot().engine.layout.state,
+  }).toEqual({
+    workers: 3,
+    stoppedOnError: false,
+    saidItsWaiting: true,
+    status: "ready",
+    layout: "loaded",
+  });
+}, 120_000);
 
 it("stops on a layout module its url doesn't serve, naming the answer, and says to reload", async () => {
   const layoutUrl = "/assets/brick-layout-gone.wasm";

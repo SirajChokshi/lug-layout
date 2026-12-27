@@ -11,6 +11,7 @@ import type {
   ImportWorkerPlaced,
   ImportWorkerBundleParts,
   ImportWorkerProgress,
+  ImportWorkerStarted,
   ImportWorkerRequest,
   ImportWorkerResponse,
   LayoutFramePiece,
@@ -34,6 +35,7 @@ import type {
   UseLayoutModuleRequest,
 } from "@brr/import";
 import type { StagedModelTable } from "@brr/domain";
+import { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import type { AssembledFileText } from "@brr/schema/bundle";
 import { ReasonError } from "@brr/schema/outcome";
@@ -42,7 +44,7 @@ import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
 import { ImportCancelled } from "./import-cancelled.ts";
-import { ImporterUnloaded } from "./importer-unloaded.ts";
+import { ImporterSilent, ImporterUnloaded } from "./importer-unloaded.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -152,6 +154,8 @@ interface Listening {
 }
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
+const UNLOADED_IMPORTER_REST_MS = 5_000;
+const UNREADABLE_REPLY = "the import worker sent an unreadable message";
 const NO_COMPILER = "Can't import models: this build of the app has no model compiler.";
 const NO_LAYOUT_MODULE =
   "Can't read a model's connectors: this build of the app has no layout module.";
@@ -173,6 +177,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private generation = 0;
   private compiler: Promise<PostedCompiler> | null = null;
   private tableWorker: Promise<TableWorker> | null = null;
+  private silentAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
@@ -613,6 +618,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
     const generation = this.generation;
     const compiler = await this.postedCompiler();
     if (generation !== this.generation) throw new ImportCancelled();
+    if (this.primary === null && performance.now() - this.silentAt < UNLOADED_IMPORTER_REST_MS) {
+      throw new ImporterUnloaded();
+    }
     const primary = this.primary ?? this.startPrimary();
     if (primary.compilerKey !== compiler.key) {
       primary.endpoint.post({ kind: "useCompiler", ...compiler }, []);
@@ -643,7 +651,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return { module, key };
   }
 
-  private notified(message: ImportWorkerMessage): void {
+  private notified(message: ImportWorkerMessage | ImportWorkerStarted): void {
     const listening = this.listening;
     if (message.kind === "placed" && listening?.ticket === message.ticket) {
       this.placedTicket = message.ticket;
@@ -659,7 +667,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   private startPrimary(): RequestWorker {
     const primary = this.start((reason) => {
-      if (this.primary === primary) this.retire(primary, reason);
+      if (this.primary !== primary) return;
+      if (reason instanceof ImporterSilent) this.silentAt = performance.now();
+      this.retire(primary, reason);
     });
     this.primary = primary;
     return primary;
@@ -678,7 +688,10 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private start(onCrash: (reason: Error) => void): RequestWorker {
     const worker = this.createWorker();
     const { promise: lost, reject: lose } = Promise.withResolvers<never>();
-    lost.catch(() => undefined);
+    const silence = setTimeout(() => onCrash(new ImporterSilent()), LINK_SILENCE_LIMIT_MS);
+    const heard = (): void => clearTimeout(silence);
+    worker.addEventListener("message", heard, { once: true });
+    lost.catch(heard);
     const started: RequestWorker = {
       worker,
       endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL),
@@ -689,6 +702,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     worker.addEventListener("error", (event) =>
       onCrash(event.message ? new Error(event.message) : new ImporterUnloaded()),
     );
+    worker.addEventListener("messageerror", () => onCrash(new Error(UNREADABLE_REPLY)));
     started.endpoint.listen((message) => this.notified(message));
     return started;
   }

@@ -6,6 +6,7 @@ import type {
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  ImportWorkerStarted,
   ModelTableRequest,
   ModelTableResponse,
   OpenRecordsRequest,
@@ -17,6 +18,7 @@ import type {
 } from "@brr/import";
 import type { StagedModelTable } from "@brr/domain";
 import { ImporterUnloaded } from "./importer-unloaded.ts";
+import { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -44,6 +46,12 @@ type Sent = RpcEnvelope<
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
 const REBUILT_MODULE = Uint8Array.of(...EMPTY_MODULE, 0x00, 0x03, 0x02, 0x62, 0x32);
 const COMPILER_URL = "https://app.test/assets/brick-compile.wasm";
+
+type Notice =
+  | ImportWorkerPlaced
+  | ImportWorkerProgress
+  | ImportWorkerBundleParts
+  | ImportWorkerStarted;
 
 class FakeWorker extends EventTarget {
   readonly received: Sent[] = [];
@@ -83,15 +91,14 @@ class FakeWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
-  notify(body: ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts): void {
-    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts> =
-      {
-        protocol: IMPORT_PROTOCOL.name,
-        version: IMPORT_PROTOCOL.version,
-        id: 2_000,
-        replyTo: 0,
-        body,
-      };
+  notify(body: Notice): void {
+    const notice: RpcEnvelope<Notice> = {
+      protocol: IMPORT_PROTOCOL.name,
+      version: IMPORT_PROTOCOL.version,
+      id: 2_000,
+      replyTo: 0,
+      body,
+    };
     this.dispatchEvent(new MessageEvent("message", { data: notice }));
   }
 
@@ -367,6 +374,52 @@ it("refuses an import whose worker script didn't load as the importer not loadin
   await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
   primary().answer(primary().imports()[0] as Sent, imported(0));
   await expect(next).resolves.toMatchObject({ report: {} });
+});
+
+it("gives up on a worker that never says it started, refuses the import behind it at once, and starts a new worker for one asked for later", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  await pool.compilerIdentity();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const refusals: string[] = [];
+  const refused = (name: string, error: unknown) =>
+    refusals.push(`${name} ${error instanceof ImporterUnloaded}`);
+  const first = pool.run(run, []).catch((error: unknown) => refused("first", error));
+  const behind = pool.run(run, []).catch((error: unknown) => refused("behind", error));
+  while (started.length === 0) await settled();
+  const silent = primary();
+  await vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS - 1);
+  const whileWaiting = [...refusals];
+  await vi.advanceTimersByTimeAsync(1);
+  await Promise.all([first, behind]);
+  const workersAfter = started.filter((worker) => !worker.serves()).length;
+  await vi.advanceTimersByTimeAsync(5_000);
+  const later = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+
+  expect({ whileWaiting, refusals, stopped: silent.terminated, workersAfter }).toEqual({
+    whileWaiting: [],
+    refusals: ["first true", "behind true"],
+    stopped: true,
+    workersAfter: 1,
+  });
+  await expect(later).resolves.toMatchObject({ report: {} });
+});
+
+it("leaves a worker that said it started alone, however long its import takes", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  await pool.compilerIdentity();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const long = pool.run(run, []);
+  while (started.length === 0) await settled();
+  const worker = primary();
+  worker.notify({ kind: "started" });
+  while (worker.imports().length === 0) await settled();
+  await vi.advanceTimersByTimeAsync(10 * LINK_SILENCE_LIMIT_MS);
+  worker.answer(worker.imports()[0] as Sent, imported(0));
+
+  await expect(long).resolves.toMatchObject({ report: {} });
+  expect(worker.terminated).toBe(false);
 });
 
 it("cancelling stops a layout, loose part, Studio or BlueBrick file the worker never finishes reading, though no model import is running, terminates the worker that held it, and runs the next import on a fresh one", async () => {

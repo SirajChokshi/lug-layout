@@ -173,6 +173,7 @@ export {
   type ImportWorkerPlaced,
   type ImportWorkerBundleParts,
   type ImportWorkerProgress,
+  type ImportWorkerStarted,
   type ImportSources,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
