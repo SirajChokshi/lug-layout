@@ -161,6 +161,34 @@ it(
   TIMEOUT_MS,
 );
 
+it(
+  "drops old track outlines between plan-sheet exports in a world without roads",
+  async () => {
+    const started = await editorAnsweredByMessage();
+    const { editor, container } = started;
+    await layStraights(started);
+    editor.chooseItem(null);
+    editor.setPlacementMode("precise");
+    const track = container.get(TRACK_WORLD).drawing();
+    if (!track) throw new Error("no track drawing");
+    const count = track.pieceCount;
+    expect(count).toBeGreaterThan(0);
+    const sizes: number[] = [];
+    for (let k = 0; k < 6; k++) {
+      editor.selectAll();
+      await answered(editor);
+      editor.moveSelectionBy(0, 200, 0);
+      await answered(editor);
+      const shapes = editor["planSheetShapes"]();
+      for (let i = 0; i < track.pieceCount; i++) shapes.trackOutlineOf(i);
+      sizes.push(track["crossingOutlines"].size + track["previousCrossingOutlines"].size);
+    }
+    expect(sizes[0]).toBeGreaterThanOrEqual(count);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(2 * count);
+  },
+  TIMEOUT_MS,
+);
+
 it.each<{
   readonly press: string;
   readonly laid: number;
