@@ -33195,6 +33195,62 @@ it("says what a selected model is joined to, from the mates the ghost reads and 
   });
 }, 180_000);
 
+const columnsOf = (poses: ReadonlyArray<string>) =>
+  poses.map((pose) => Number(pose.split(" ")[1])).toSorted((a, b) => a - b);
+
+it("takes my own MILS straights along with their table, with the pins that join them, whether they stand alone or are pinned to one on the next table, which stays with the pins at the seam", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const placeNow = placer(editor, backend);
+  const place = async (x: number) => {
+    await placeNow(straight, x, 480);
+    await queueSettled(editor);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  };
+  await place(320);
+  await place(960);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const measured = () =>
+    vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const drag = async () => {
+    await measured();
+    const before = layoutState(editor).poses;
+    editor.setTableTool(true);
+    backend.aim(640, 1120);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(640, 1760);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+    const after = layoutState(editor).poses;
+    const moved = before.filter((pose) => after.includes(shiftedLayoutPose(pose, 0, 640)));
+    const stayed = before.filter((pose) => after.includes(pose));
+    const { headline, detail } = saidLast(container.get(OUTCOMES)) ?? {};
+    editor.undo(0);
+    return { moved: columnsOf(moved), stayed: columnsOf(stayed), headline, detail };
+  };
+
+  const alone = await drag();
+  await place(1600);
+  editor.chooseItem(null);
+  const pinnedAcross = await drag();
+
+  const moved = [320, 640, 640, 640, 640, 960];
+  const headline = "Moved 6 pieces and 1 table";
+  expect({ alone, pinnedAcross }).toEqual({
+    alone: { moved, stayed: [], headline, detail: null },
+    pinnedAcross: {
+      moved,
+      stayed: [1280, 1280, 1280, 1280, 1600],
+      headline,
+      detail: "opens 1 join with track that stays; unjoins from 5 models that stay",
+    },
+  });
+}, 180_000);
+
 it("keeps reading a selected model's joins through edits that replace its placement: my own MILS straight beside its twin is moved, grouped with laid track, deleted and brought back by undo", async () => {
   const { editor, backend } = await startMilsEditor();
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);

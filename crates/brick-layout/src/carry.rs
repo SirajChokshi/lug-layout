@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::bodies::BodyWorld;
 use crate::edit_checks::{EditChecks, EditError, EditWorlds};
 use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 
@@ -128,6 +129,34 @@ fn layer_contacts(worlds: &EditWorlds<'_>, layer: &CarryLayer) -> (Vec<i32>, Vec
     (under, above)
 }
 
+#[derive(Default)]
+struct Resting {
+    under: FxHashMap<i32, Vec<i32>>,
+}
+
+impl Resting {
+    fn under(&mut self, bodies: &BodyWorld, owner: i32) -> &[i32] {
+        self.under
+            .entry(owner)
+            .or_insert_with(|| bodies.resting_under(owner))
+    }
+
+    fn holding_up(&mut self, bodies: &BodyWorld, owner: i32) -> Vec<i32> {
+        let under = self.under(bodies, owner).to_vec();
+        let stands_on: Vec<i32> = under
+            .iter()
+            .copied()
+            .filter(|&holder| !self.under(bodies, holder).contains(&owner))
+            .collect();
+        let raised = bodies.volumes.index.lowest_of(owner) > Some(0);
+        if stands_on.is_empty() && raised {
+            under
+        } else {
+            stands_on
+        }
+    }
+}
+
 pub fn carried(
     checks: &mut EditChecks,
     worlds: &mut EditWorlds<'_>,
@@ -136,17 +165,16 @@ pub fn carried(
 ) -> Result<Vec<u32>, EditError> {
     let mut holders: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
     let moving: FxHashSet<CarryItem> = candidates.iter().copied().collect();
+    let mut resting = Resting::default();
 
     for &candidate in candidates {
         if let CarryItem::Model(owner) = candidate {
             if worlds.bodies.holds(owner) {
-                let found = worlds
-                    .bodies
-                    .resting_under(owner)
-                    .into_iter()
-                    .map(CarryItem::Model)
-                    .collect::<Vec<_>>();
-                holders.entry(candidate).or_default().extend(found);
+                let found = resting.holding_up(worlds.bodies, owner);
+                holders
+                    .entry(candidate)
+                    .or_default()
+                    .extend(found.into_iter().map(CarryItem::Model));
             }
         }
     }
@@ -365,4 +393,110 @@ fn barely_past(beside: PlanRect, table: PlanRect, standing: &[PlanRect], slack: 
         }
     }
     deepest > f64::NEG_INFINITY && deepest <= slack
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::bodies::Body;
+    use crate::stud_clearance::StudSolids;
+    use crate::technic_fit::{TechnicSet, NO_TECHNIC_ITEM};
+    use crate::volume::{CellParts, LocalVolumes, VolumePose};
+
+    const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
+    const SLOTTED: &[(i32, &[[i32; 2]])] = &[(0, &[[0, 24], [32, 56]])];
+    const ON_THE_SEAM: i32 = 1;
+    const PINNED: i32 = 2;
+    const BESIDE: i32 = 3;
+
+    fn stand(bodies: &mut BodyWorld, owner: i32, columns: &[(i32, &[[i32; 2]])]) {
+        let key = owner as u64;
+        let mut start = vec![0];
+        for (_, parts) in columns {
+            start.push(start[start.len() - 1] + parts.len() as u32);
+        }
+        let heights: Vec<[i32; 2]> = columns
+            .iter()
+            .flat_map(|(_, parts)| {
+                parts
+                    .iter()
+                    .map(|part| part.map(|v| v * SIXTEENTHS_PER_LDU))
+            })
+            .collect();
+        let volumes = LocalVolumes {
+            cell_x: columns.iter().map(|&(x, _)| x).collect(),
+            cell_z: vec![0; columns.len()],
+            bottom_ldu: columns.iter().map(|(_, parts)| parts[0][0]).collect(),
+            top_ldu: columns
+                .iter()
+                .map(|(_, parts)| parts[parts.len() - 1][1])
+                .collect(),
+            parts_at: (0..columns.len() as i32).collect(),
+            parts: Rc::new(CellParts {
+                start,
+                instance: vec![0; heights.len()],
+                cell_box: vec![[0, 0, CELL_SIXTEENTHS, CELL_SIXTEENTHS]; heights.len()],
+                height_box: heights,
+                surfaces: Rc::default(),
+                owners: Rc::from([]),
+            }),
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        bodies.load_volumes(key, volumes).unwrap();
+        let body = Body {
+            volumes: key,
+            technic: TechnicSet {
+                item_of_instance: vec![NO_TECHNIC_ITEM],
+                feature_start: vec![0],
+                ..TechnicSet::default()
+            },
+            studs: StudSolids {
+                line_start: vec![0],
+                ..StudSolids::default()
+            },
+            ..Body::default()
+        };
+        bodies.load_body(key, body).unwrap();
+        let pose = VolumePose {
+            x: 0,
+            z: 0,
+            y_plates: 0,
+            rot: 0,
+        };
+        bodies.name_item(0, &[]);
+        bodies.add(owner, key, pose, 0).unwrap();
+    }
+
+    fn holding_up(bodies: &BodyWorld, owner: i32) -> Vec<i32> {
+        let mut found = Resting::default().holding_up(bodies, owner);
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn a_sign_held_only_by_the_slot_it_is_pinned_in_hangs_from_that_building() {
+        let mut bodies = BodyWorld::default();
+        stand(&mut bodies, ON_THE_SEAM, SLOTTED);
+        stand(&mut bodies, PINNED, &[(0, &[[24, 32]]), (-1, &[[24, 32]])]);
+        assert_eq!(holding_up(&bodies, PINNED), [ON_THE_SEAM]);
+        assert_eq!(holding_up(&bodies, ON_THE_SEAM), [] as [i32; 0]);
+    }
+
+    #[test]
+    fn a_module_that_stands_on_the_table_or_on_another_is_not_held_up_by_the_one_pinned_beside_it()
+    {
+        let mut bodies = BodyWorld::default();
+        stand(&mut bodies, ON_THE_SEAM, SLOTTED);
+        stand(&mut bodies, PINNED, &[(0, &[[24, 32]]), (-1, &[[0, 32]])]);
+        assert_eq!(holding_up(&bodies, PINNED), [] as [i32; 0]);
+
+        let mut bodies = BodyWorld::default();
+        stand(&mut bodies, ON_THE_SEAM, SLOTTED);
+        stand(&mut bodies, PINNED, &[(0, &[[24, 32]]), (-1, &[[24, 32]])]);
+        stand(&mut bodies, BESIDE, &[(-1, &[[0, 24]])]);
+        assert_eq!(holding_up(&bodies, PINNED), [BESIDE]);
+    }
 }
