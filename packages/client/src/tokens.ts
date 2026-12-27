@@ -1,4 +1,5 @@
-import type { ClosureKernel, RoadWorld, SnapMating, SnapShapes } from "@brr/domain";
+import type { ClosureKernel, SnapMating, SnapShapes } from "@brr/domain";
+import type { ILayoutRoads } from "./layout/road-index.ts";
 import type { ConnectorSource } from "./layout/layout-connector-kernel.ts";
 import type { EnvelopeKernel } from "./layout/layout-envelope-kernel.ts";
 import type { ServiceIdentifier } from "inversify";
@@ -197,7 +198,7 @@ export const LAYOUT_CLOSURES: ServiceIdentifier<ClosureKernel> = Symbol.for(
 export const LAYOUT_ENVELOPES: ServiceIdentifier<EnvelopeKernel> = Symbol.for(
   "brr.client.LayoutEnvelopes",
 );
-export const LAYOUT_ROADS: ServiceIdentifier<RoadWorld> = Symbol.for("brr.client.LayoutRoads");
+export const LAYOUT_ROADS: ServiceIdentifier<ILayoutRoads> = Symbol.for("brr.client.LayoutRoads");
 export const LAYOUT_CONNECTORS: ServiceIdentifier<ConnectorSource> = Symbol.for(
   "brr.client.LayoutConnectors",
 );

@@ -89,6 +89,15 @@ export function packedSlanted(
   return { instances: instances.count, connectors, matrices, templates, starts, parts };
 }
 
+export type SlantedRebuild = () => PackedSlanted;
+
+export function slantedRebuild(
+  tables: ReadonlyArray<ConnectorTable | null>,
+  instances: SlantedSource,
+): SlantedRebuild {
+  return () => packedSlanted(tables, instances);
+}
+
 export function packedHasSlanted(packed: PackedSlanted): boolean {
   const matrices = packed.matrices;
   if (matrices === null) throw new RangeError("slanted connectors need the model's part matrices");

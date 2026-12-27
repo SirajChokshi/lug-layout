@@ -15,12 +15,12 @@ import {
   type RoadSnaps,
   type RoadSurface,
   type RoadTurns,
-  type RoadWorld,
   type StreetSide,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
 import { LAYOUT_PENDING, type LayoutLink } from "./layout-link.ts";
+import type { ILayoutRoads } from "./road-index.ts";
 
 const ROAD_FIT = 0;
 const ROAD_CLEAN_FIT = 1;
@@ -47,8 +47,17 @@ interface SharedView {
   users: number;
 }
 
+function roadBodyRebuild(
+  key: number,
+  count: number,
+  road: boolean,
+  rebuild: () => ArrayLike<number>,
+): () => RoadCall {
+  return () => ({ op: "body", key, boxes: Float64Array.from(rebuild()), count, road });
+}
+
 @injectable()
-export class LayoutRoadWorld implements RoadWorld {
+export class LayoutRoadWorld implements ILayoutRoads {
   private readonly surfaces = new WeakMap<RoadSurface, number>();
   private readonly cells = new WeakMap<RoadCellVolumes, number>();
   private nextKey = FIRST_KEY;
@@ -105,8 +114,15 @@ export class LayoutRoadWorld implements RoadWorld {
     this.link.changeWorld(words, words.length);
   }
 
-  body(key: number, boxes: ArrayLike<number>, count: number, road: boolean): void {
-    this.call({ op: "body", key, boxes: Float64Array.from(boxes), count, road });
+  body(
+    key: number,
+    boxes: ArrayLike<number>,
+    count: number,
+    road: boolean,
+    rebuild?: () => ArrayLike<number>,
+  ): void {
+    const call: RoadCall = { op: "body", key, boxes: Float64Array.from(boxes), count, road };
+    this.link.roads(call, rebuild && roadBodyRebuild(key, count, road, rebuild));
   }
 
   dropBody(key: number): void {
