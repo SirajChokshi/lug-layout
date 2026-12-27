@@ -16515,6 +16515,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectNext(step: 1 | -1): void {
+    this.settleAfterClick(() => this.selectStepped(step));
+  }
+
+  private selectStepped(step: 1 | -1): void {
     if (this.state.mode !== "select" || this.gesture) return;
     const members = this.selectableInOrder();
     const count = members.length;
@@ -18144,6 +18148,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectAll(): void {
+    this.settleAfterClick(() => this.selectAllShown());
+  }
+
+  private selectAllShown(): void {
     if (this.state.mode !== "select" || this.gesture) return;
     const shown: SelectionMember[] = [];
     const locked: SelectionMember[] = [];

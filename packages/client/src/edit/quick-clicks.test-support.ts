@@ -72,6 +72,8 @@ export type Step =
         | "ruler off"
         | "delete"
         | "nudge"
+        | "select all"
+        | "select next"
         | "copy"
         | "paste"
         | "place more"
@@ -520,6 +522,12 @@ export class Builder {
         return;
       case "nudge":
         editor.moveSelectionBy(NUDGE_LDU, 0, 0);
+        return;
+      case "select all":
+        this.input.run("select-all", 0);
+        return;
+      case "select next":
+        this.input.run("select-next", 0);
         return;
       case "copy":
         editor.copySelection();

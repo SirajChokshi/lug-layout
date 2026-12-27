@@ -35,6 +35,7 @@ const UNDO: Step = { kind: "undo" };
 const REDO: Step = { kind: "redo" };
 const SHOW: Step = { kind: "show" };
 const DELETE: Step = { kind: "delete" };
+const NUDGE: Step = { kind: "nudge" };
 const FILL: Step = { kind: "fill tables" };
 const GRID: Step = { kind: "grid" };
 const PLAN_VIEW: Step = { kind: "plan view" };
@@ -320,6 +321,20 @@ const CASES: ReadonlyArray<Case> = [
     held: [pick(0)],
     quick: [clickAt(0), clickAt(320), ESCAPE, clickAt(320), DELETE],
     layout: ["part 0 at 0,0 up 0 turned 0"],
+  },
+  {
+    name: "two bricks placed just before I select everything and move it",
+    parts: PLAIN,
+    held: [pick(0)],
+    quick: [clickAt(0), clickAt(320), ESCAPE, { kind: "select all" }, NUDGE],
+    layout: ["part 0 at 20,0 up 0 turned 0", "part 0 at 340,0 up 0 turned 0"],
+  },
+  {
+    name: "a brick placed just before I step to it and move it",
+    parts: PLAIN,
+    held: [pick(0)],
+    quick: [clickAt(0), ESCAPE, { kind: "select next" }, NUDGE],
+    layout: ["part 0 at 20,0 up 0 turned 0"],
   },
 ];
 
@@ -1004,6 +1019,7 @@ const SELECTING: ReadonlyArray<Step["kind"]> = [
   "point",
   "delete",
   "nudge",
+  "select all",
   "copy",
   "paste",
   "place more",
