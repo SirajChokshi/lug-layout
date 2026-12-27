@@ -26924,14 +26924,24 @@ export class Editor implements IEditor, IEditedWorld {
         !this.state.readOnly &&
         this.state.mode === "select" &&
         this.state.pendingItem === null &&
-        !this.gesture &&
+        (!this.gesture ||
+          (this.gesture.kind === "paste" &&
+            this.pinDrop !== null &&
+            this.pastePinDrops.has(this.pinDrop))) &&
         this.waitsForGroup()
       ) {
         const drag = { cancelled: false };
         this.selectDragBehindGroup = drag;
+        const waitingPaste = this.gesture?.kind === "paste";
+        const shown = this.shownEdits;
         this.queueSelectDrag(drag, () => {
+          if (waitingPaste && (this.shownEdits === shown || this.gesture !== null)) {
+            drag.cancelled = true;
+            return;
+          }
           this.selectDragStart(ndcX, ndcY, additive);
         });
+        if (waitingPaste) return "move";
         const picked = pressed?.picked ?? this.unlessLayoutWaitsFor(() => this.pickAt(ndcX, ndcY));
         return picked !== null &&
           (this.grabsMovable(picked) ||
