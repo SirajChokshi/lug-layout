@@ -15257,7 +15257,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.railsChanged();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
-    this.settleOr("crossings", this.showCrossingsNow);
+    if (!this.roadFollowUpsOwed) this.settleOr("crossings", this.showCrossingsNow);
     this.update(this.tracks.view());
   }
 
