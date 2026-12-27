@@ -297,6 +297,28 @@ export const TOO_STEEP = "too steep";
 
 const NO_EXACT_JOIN = "no exact join";
 
+const MODULE_SHIFTS: ReadonlySet<string> = new Set([
+  TRACK_REASON.moduleAhead,
+  TRACK_REASON.moduleBehind,
+  TRACK_REASON.moduleLeft,
+  TRACK_REASON.moduleRight,
+  TRACK_REASON.moduleHigher,
+  TRACK_REASON.moduleLower,
+  TRACK_REASON.moduleTurned,
+]);
+
+export function noExactJoinText(miss: ReadonlyArray<Reason>): string {
+  if (miss.length === 0) return NO_EXACT_JOIN;
+  const said: string[] = [];
+  const shifts: string[] = [];
+  for (const reason of miss) {
+    if (MODULE_SHIFTS.has(reason.code)) shifts.push(reasonText(reason));
+    else said.push(reasonText(reason));
+  }
+  if (shifts.length > 0) said.push(`move the module ${shifts.join(" and ")} to join there`);
+  return `${NO_EXACT_JOIN}: ${said.join("; ")}`;
+}
+
 const SEARCH_TIMED_OUT = "search timed out";
 
 function pieces(count: number): string {
@@ -516,7 +538,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
         fit,
       );
     case "impossible":
-      return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
+      return { tone: "warn", title: refused, detail: noExactJoinText(fitMiss) };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, fit);
       return {
@@ -579,7 +601,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   const block = track.lastBlock;
   switch (track.lastCommit) {
     case "refused-impossible":
-      return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
+      return { tone: "warn", title: "Nothing laid", detail: noExactJoinText(track.lastFitMiss) };
     case "refused-blocked":
       return {
         tone: "warn",
