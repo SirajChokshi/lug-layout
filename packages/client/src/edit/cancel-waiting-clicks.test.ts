@@ -1,0 +1,236 @@
+import { INDEXED_DB } from "@brr/storage";
+import type { Container } from "inversify";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  layoutKernelOf,
+  loopbackLayout,
+  messageChannelPorts,
+} from "../layout/layout-module.test-support.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
+import { chosen } from "./editor-choice.test-support.ts";
+import type { IEditor } from "./editor.ts";
+
+const disposals: Array<() => void> = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+  vi.unstubAllGlobals();
+});
+
+async function start() {
+  const held: Array<() => void> = [];
+  const answers = { holding: false };
+  const frames: FrameRequestCallback[] = [];
+  const worker = loopbackLayout(layoutKernelOf, () => {
+    const [main, far] = messageChannelPorts({ count: 0 });
+    return [
+      {
+        postMessage: (message, transfer) => main.postMessage(message, transfer),
+        addEventListener: (type, listener) =>
+          main.addEventListener(type, (event) => {
+            if (answers.holding) held.push(() => listener(event));
+            else listener(event);
+          }),
+      },
+      far,
+    ] as const;
+  });
+  const started = await startAimedEditor((bound: Container) => {
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+  });
+  disposals.push(() => started.editor.dispose());
+  const release = (): void => {
+    answers.holding = false;
+    for (const give of held.splice(0)) give();
+  };
+  const settled = async (): Promise<void> => {
+    for (let quiet = 0; quiet < 12; quiet++) {
+      for (const frame of frames.splice(0)) frame(performance.now());
+      await new Promise((resolve) => setTimeout(resolve, 4));
+      if (started.editor.layoutWaiting()) quiet = 0;
+    }
+  };
+  const aim = (x: number, z: number): void => {
+    started.backend.aim(x, z);
+    started.editor.pointerMove(0, 0);
+  };
+  const click = (x: number, z: number): void => {
+    aim(x, z);
+    const press = started.editor.deferPointerGesture(0, 0);
+    if (press === null) started.editor.click(0, 0, 0);
+    else press.end(0, 0, 0, false, false);
+  };
+  return {
+    ...started,
+    hold: () => {
+      answers.holding = true;
+    },
+    release,
+    settled,
+    aim,
+    click,
+  };
+}
+
+function poses(editor: IEditor) {
+  const { placements } = editor.dump();
+  return placements.x
+    .map((x, i) => [x, placements.z[i], placements.rot[i]])
+    .toSorted((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0));
+}
+
+const brick = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"];
+
+async function prepared() {
+  const s = await start();
+  const item = await importUsersBricks(s.editor, "my-plain-brick.ldr", brick);
+  await placeAt(s.editor, s.backend, item, -640, 0);
+  await s.settled();
+  s.editor.undo(0);
+  await s.settled();
+  await chosen(s.editor, item);
+  s.aim(0, 0);
+  await s.settled();
+  const input = {
+    run(id: "select-tool" | "cancel" | "measure" | "undo" | "redo", time: number): void {
+      switch (id) {
+        case "select-tool":
+          s.editor.inOrder(() => s.editor.chooseItem(null), false, "cancel");
+          return;
+        case "cancel":
+          s.editor.inOrder(() => s.editor.cancelGesture(), false, "cancel");
+          return;
+        case "measure":
+          s.editor.inOrder(() => s.editor.setMeasuring(true), false, "tool");
+          return;
+        case "undo":
+          s.editor.inOrder(() => s.editor.undo(time), false, "history");
+          return;
+        case "redo":
+          s.editor.inOrder(() => s.editor.redo(time), false, "history");
+          return;
+        default: {
+          const exhaustive: never = id;
+          throw new Error(`unhandled ${String(exhaustive)}`);
+        }
+      }
+    },
+  };
+  return { ...s, item, input };
+}
+
+const actions = [
+  "escape",
+  "cancel",
+  "put down",
+  "measure",
+  "tables",
+  "notes",
+  "undo",
+  "redo",
+] as const;
+
+it.each(actions)(
+  "cancels every waiting placement click on %s",
+  async (action) => {
+    const s = await prepared();
+    const history = s.editor.snapshot().history;
+    expect(history.redo).not.toBeNull();
+    s.hold();
+    s.editor.rotate(0);
+    s.click(0, 0);
+    s.click(320, 0);
+    expect(poses(s.editor)).toEqual([]);
+    switch (action) {
+      case "escape":
+        s.input.run("select-tool", 0);
+        break;
+      case "cancel":
+        s.input.run("cancel", 0);
+        break;
+      case "put down":
+        s.editor.chooseItem(null);
+        break;
+      case "measure":
+        s.input.run("measure", 0);
+        break;
+      case "tables":
+        s.editor.setTableTool(true);
+        break;
+      case "notes":
+        s.editor.setNoteTool("zone");
+        break;
+      case "undo":
+      case "redo":
+        s.input.run(action, 0);
+        break;
+      default: {
+        const exhaustive: never = action;
+        throw new Error(`unhandled ${String(exhaustive)}`);
+      }
+    }
+    s.release();
+    await s.settled();
+    expect(poses(s.editor)).toEqual([]);
+    expect(s.editor.snapshot().history).toEqual(history);
+    s.editor.redo(0);
+    await s.settled();
+    expect(poses(s.editor)).toEqual([[-640, 0, 0]]);
+  },
+  120_000,
+);
+
+it.each(["escape", "undo", "redo"] as const)(
+  "places a click made after %s cancelled earlier clicks",
+  async (action) => {
+    const s = await prepared();
+    s.hold();
+    s.editor.rotate(0);
+    s.click(0, 0);
+    s.input.run(action === "escape" ? "select-tool" : action, 0);
+    if (action === "escape") s.editor.chooseItem(s.item);
+    s.click(320, 0);
+    s.release();
+    await s.settled();
+    expect(poses(s.editor).map(([x]) => x)).toEqual([320]);
+  },
+  120_000,
+);
+
+it("keeps waiting clicks in order when another model is picked", async () => {
+  const s = await prepared();
+  const other = await importUsersBricks(s.editor, "my-other-brick.ldr", brick);
+  await chosen(s.editor, s.item);
+  s.aim(0, 0);
+  await s.settled();
+  s.hold();
+  s.editor.rotate(0);
+  s.click(0, 0);
+  s.editor.chooseItem(other);
+  s.click(320, 0);
+  s.release();
+  await s.settled();
+  expect(poses(s.editor).map(([x]) => x)).toEqual([0, 320]);
+}, 120_000);
+
+it("opens a new world with nothing held after a delayed turn and click", async () => {
+  const s = await prepared();
+  s.hold();
+  s.editor.rotate(0);
+  s.click(0, 0);
+  const opening = s.editor.newWorld("Second");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  s.release();
+  expect(await opening).toBe(true);
+  await s.settled();
+  expect(poses(s.editor)).toEqual([]);
+  expect(s.editor.snapshot()).toMatchObject({
+    mode: "select",
+    activeItem: null,
+    pendingItem: null,
+  });
+}, 120_000);
