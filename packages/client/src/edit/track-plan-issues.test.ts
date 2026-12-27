@@ -70,7 +70,6 @@ const WIDE_CURVE = "fxbricks:FxTrackR56";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
 const MODEL_AT = { x: 0, z: 1280 } as const;
-const MODEL_LABEL_AT = "(on Table, 64 studs from the left and 128 studs from the back)";
 const FAR_EAST_STUDS = 600n;
 const ROOM_DEPTH_MM = 3000;
 const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
@@ -447,7 +446,7 @@ it("reports as an error that a user's model holds a third-party curve whose conn
   ).toEqual([
     [
       "error",
-      `My wide run ${MODEL_LABEL_AT} holds 1 × Fx Bricks Curve R56, whose connector poses haven't been verified, so its joins can't be checked`,
+      `My wide run (on Table, 63.6 studs from the left and 122.8 studs from the back) holds 1 × Fx Bricks Curve R56, whose connector poses haven't been verified, so its joins can't be checked`,
     ],
   ]);
 });
@@ -471,7 +470,7 @@ it("reports as an error that a user's model holds a straight turned off the exac
     [
       "trackUnidentified",
       "error",
-      `My bent run ${MODEL_LABEL_AT} holds 1 × 74746 Train Track 9V Straight, ${UNCHECKED_ENDS}`,
+      `My bent run (on Table, 63.6 studs from the left and 124 studs from the back) holds 1 × 74746 Train Track 9V Straight, ${UNCHECKED_ENDS}`,
     ],
   ]);
 });
