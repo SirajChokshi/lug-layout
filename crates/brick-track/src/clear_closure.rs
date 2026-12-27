@@ -29,11 +29,6 @@ fn key_of(coefficients: &Coefficients, heading: usize) -> Key {
     key
 }
 
-fn heading_steps(a: usize, b: usize) -> usize {
-    let d = normalize_heading(a as i32 - b as i32);
-    d.min(HEADINGS - d)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClosureEnds {
     pub start_heading: usize,
@@ -541,12 +536,11 @@ impl Search {
         let bound = match pieces_left.between(&from, &goal) {
             Some(pieces) => f64::from(pieces),
             None => {
-                let steps = heading_steps(child.heading, goal.heading) as f64;
                 let reach = (plane_hypot(self.final_x - x, self.final_z - z)
                     / site.kit.max_step_ldu
                     - BOUND_SLACK)
                     .ceil();
-                f64::from(pieces_left.most() + 1).max(steps).max(reach)
+                f64::from(pieces_left.most() + 1).max(reach)
             }
         };
         bound.max(self.lower_bound - f64::from(child.pieces))
