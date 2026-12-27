@@ -765,6 +765,8 @@ export {
   type KernelEndFitOf,
   type KernelModelAt,
   type KernelBranchSide,
+  type KernelStrokeLine,
+  type KernelStrokeLines,
   type KernelFitMiss,
   type KernelTrainSection,
   CANDIDATE_GAP,

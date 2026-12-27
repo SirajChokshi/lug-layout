@@ -36,6 +36,7 @@ pub mod seams;
 #[cfg(feature = "layout")]
 pub mod seat;
 pub mod stroke;
+pub mod stroke_lines;
 pub mod studded_top;
 #[cfg(feature = "joints")]
 pub mod subplacements;

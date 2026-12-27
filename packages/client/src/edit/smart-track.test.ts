@@ -173,6 +173,23 @@ const BRANCH_BESIDE_A_MODEL: ReadonlyArray<StudPoint> = [
   [114, 40],
 ];
 const BESIDE_THE_LINE: StudRect = [-20, 5.5, 200, 7.5];
+const FOLLOWED_LINE_FROM_STUDS = 76;
+const FOLLOWED_LINE_STUDS = [0, 16, 56];
+const FOLLOWED_LONG_LINE_STUDS = [...FOLLOWED_LINE_STUDS, 88, 120];
+const LONG_LINE_START_STUDS = -96;
+const LONG_LINE_STRAIGHTS = 14;
+const OFF_THE_LINE_STROKES: ReadonlyArray<ReadonlyArray<StudPoint>> = [
+  [
+    [-30, 20],
+    [-50, 20],
+  ],
+  [[-18, 28]],
+];
+const STRAIGHT_PAST_THE_CURVE: ReadonlyArray<StudPoint> = [
+  [40, 0.5],
+  [70, 0.5],
+  [170, -3],
+];
 const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
   [
     [15, 28],
@@ -208,7 +225,6 @@ const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
 const BRANCHING_RIGHT = "ldraw:75541-f1";
-
 const CROSSING_PART = "ldraw:32087";
 const CURVE_STROKE_STUDS = 14;
 const CURVE_APPROACH_STUDS = 44;
@@ -2209,6 +2225,87 @@ it(
 
       expect(branch.view).toMatchObject({ smart: { inserted: [{ kind: "switch", count: 1 }] } });
       expect(branch.layout.endPoses()).toHaveLength(branch.openEnds + 1);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+async function oneBranchDrawn(
+  lay: (layout: TrackDrawing) => unknown,
+  corners: ReadonlyArray<StudPoint>,
+  offTheLine: StudPoint,
+  said: string,
+) {
+  const layout = drawing(true);
+  await lay(layout);
+  const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+  const { view } = stroke(layout, polyline(corners));
+  const added = layout.openEnds().filter((end) => !before.has(`${end.xLdu},${end.zLdu}`));
+
+  expect(view, `${said}`).toMatchObject({
+    smart: { inserted: [{ kind: "switch", count: 1 }] },
+    noFit: null,
+    blocked: null,
+  });
+  expect(added, `${said}`).toHaveLength(1);
+  expect(
+    added.map((end) =>
+      planeHypot(end.xLdu / STUD_LDU - offTheLine[0], end.zLdu / STUD_LDU - offTheLine[1]),
+    )[0],
+    `${said}`,
+  ).toBeLessThan(CROSSED_STRAIGHT_STUDS);
+  expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+  return view;
+}
+
+function longLine(straightId: string) {
+  return (layout: TrackDrawing) =>
+    layLine(layout, [LONG_LINE_START_STUDS, 0], 0, LONG_LINE_STRAIGHTS, 0, straightId);
+}
+
+it(
+  "a stroke that follows a line before it leaves, or runs on along a line after it joins, lays its switch where it leaves or joins and its run along the rest of the stroke, however far it followed the line, on generated 9V and 6-wide lines and a user's own yard, and so does one that runs straight on where a line of an oval or of that yard curves away",
+  async () => {
+    for (const { lay, lengths } of [
+      { lay: longLine(STRAIGHT), lengths: FOLLOWED_LONG_LINE_STUDS },
+      { lay: longLine(SIX_WIDE_STRAIGHT), lengths: FOLLOWED_LONG_LINE_STUDS },
+      { lay: usersYardLaid, lengths: FOLLOWED_LINE_STUDS },
+    ]) {
+      for (const followed of lengths) {
+        for (const off of OFF_THE_LINE_STROKES) {
+          const at = FOLLOWED_LINE_FROM_STUDS - followed;
+          const leaving: StudPoint[] = [
+            [FOLLOWED_LINE_FROM_STUDS, 1],
+            [at, 1],
+            ...off.map(([x, z]): StudPoint => [at + x, z]),
+          ];
+          const far = leaving.at(-1) ?? [at, 1];
+          await oneBranchDrawn(lay, leaving, far, `leaves after ${followed}, to ${far.join()}`);
+          const joined = await oneBranchDrawn(
+            lay,
+            leaving.toReversed(),
+            far,
+            `runs on for ${followed}, from ${far.join()}`,
+          );
+
+          expect(joined?.closure).toBe("exact");
+        }
+      }
+    }
+    for (const lay of [
+      (layout: TrackDrawing) => blueprintLaid(layout, "oval", OVAL_SIZE),
+      usersYardLaid,
+    ]) {
+      const far = STRAIGHT_PAST_THE_CURVE.at(-1) ?? [0, 0];
+      await oneBranchDrawn(lay, STRAIGHT_PAST_THE_CURVE, far, "straight on past the curve");
+      const joined = await oneBranchDrawn(
+        lay,
+        STRAIGHT_PAST_THE_CURVE.toReversed(),
+        far,
+        "from ahead of the curve onto the line",
+      );
+
+      expect(joined?.closure).toBe("exact");
     }
   },
   TIMEOUT_MS,
