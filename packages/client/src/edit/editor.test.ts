@@ -411,7 +411,12 @@ import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor, type KeptUndoHistory } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
+import {
+  WorldSession,
+  type IWorldSession,
+  type ModelFileInput,
+  type ModelImportNotice,
+} from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
@@ -477,6 +482,7 @@ import {
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
+import { expectWhenNotified } from "../notified.test-support.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
   const view = toolHints(snapshot);
@@ -1131,7 +1137,7 @@ it("keeps a click queued while a set loads when another pick begins, and places 
   });
   const whileQueued = { queuedPlacement: editor.snapshot().queuedPlacement };
   await settledChoice(editor);
-  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().placements).toBe(1));
   const placed = editor.snapshot().placements;
   await libraryPick;
   await settledChoice(editor);
@@ -4047,7 +4053,7 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   if (!(await editor.importModelFile({ name, bytes }))) {
     throw new Error(`${name} wasn't imported: ${editor.snapshot().fileError}`);
   }
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;
@@ -4397,7 +4403,9 @@ it("names a part a file defines itself by the title that file gives it, with its
     "bobs-shed.mpd",
     fileWithOwnParts("bobs-shed.mpd", [["Club-Sign.dat", "Club  sign", "3004.dat"]]),
   );
-  await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().modelImport?.realElements).toBeDefined(),
+  );
   const checked = editor.snapshot().modelImport?.realElements;
   const place = placer(editor, backend);
   await place(alices, 0, 0);
@@ -4420,7 +4428,9 @@ it("names a part a file defines itself by the title that file gives it, with its
 
 async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
   const item = await importUserFile(editor, name, bytes);
-  await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().modelImport?.realElements).toBeDefined(),
+  );
   const shown = editor.snapshot().modelImport;
   if (shown?.item !== item || !shown.realElements) throw new Error(`${name} shows no L1 check`);
   if (shown.realElements.kind === "unchecked") return shown.realElements;
@@ -4926,7 +4936,7 @@ describe("notes", () => {
     selectAt(editor, backend, placed.x, placed.z);
     editor.moveSelectionBy(0, 120, 0);
     const kept = annotations.records();
-    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("saved"));
     const id = editor.snapshot().world?.id;
     if (!id) throw new Error("no current world");
 
@@ -5007,7 +5017,7 @@ describe("notes", () => {
     const marked = play.snapshot().stations;
     play.stop();
 
-    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
     expect(editor.snapshot().world?.save).toBe("saved");
     const id = editor.snapshot().world?.id;
     if (!id) throw new Error("no current world");
@@ -5071,7 +5081,7 @@ describe("notes", () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     drawOval(editor, backend);
     editor.chooseItem(null);
-    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("saved"));
     const repository = container.get(WORLD_REPOSITORY);
     const archive = await repository.readArchive((await editor.exportWorld()).bytes);
     if (!archive.ok) throw new Error(issueText(archive.issues));
@@ -7214,7 +7224,7 @@ describe("groups", () => {
     const afterUndo = { layer: filterLayer(), picked: selectAll() };
 
     editor.redo(0);
-    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("saved"));
     const first = editor.snapshot().world?.id;
     if (!first) throw new Error("no current world");
     editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
@@ -7795,7 +7805,7 @@ function heldEditor(
 }
 
 async function modelsIn(editor: IEditor): Promise<void> {
-  await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull(), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().opening).toBeNull());
 }
 
 async function addRulerOnto(container: Container, item: string) {
@@ -7832,7 +7842,7 @@ async function worldKeepingShed(factory: IDBFactory) {
     userFileWithOwnPart("my-shed.mpd", CC_BY_4),
   );
   await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 1280);
-  await vi.waitFor(() =>
+  await expectWhenNotified(authoring.editor, () =>
     expect(authoring.editor.snapshot()).toMatchObject({
       unsavedEdits: false,
       world: { save: "saved", placements: 1 },
@@ -7878,13 +7888,11 @@ describe("a reopened world whose own models are still importing", () => {
     }
     authoring.editor.chooseItem(null);
     const { planId } = authoring.container.get(PLAN_SERVICE).drawTable(OPENING_TABLE);
-    await vi.waitFor(
-      () =>
-        expect(authoring.editor.snapshot()).toMatchObject({
-          unsavedEdits: false,
-          world: { save: "saved", placements: 2 },
-        }),
-      { timeout: 60_000 },
+    await expectWhenNotified(authoring.editor, () =>
+      expect(authoring.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved", placements: 2 },
+      }),
     );
     return {
       cottage,
@@ -8066,7 +8074,7 @@ describe("a reopened world whose own models are still importing", () => {
       const place = placer(editor, backend);
       await place(BASEPLATE, 1280, 1280);
       await editor.keepStoredWorld();
-      await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+      await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
       const afterCheck = editor.snapshot().fileError;
       await repository.putImportedFiles([file]);
       const reopened = await storingEditor(factory);
@@ -8211,7 +8219,9 @@ describe("a reopened world whose own models are still importing", () => {
       color: "#ff0000",
     });
     if (!ruled.ok) throw new Error(issueText(ruled.issues));
-    await vi.waitFor(() => expect(authoring.editor.snapshot().unsavedEdits).toBe(false));
+    await expectWhenNotified(authoring.editor, () =>
+      expect(authoring.editor.snapshot().unsavedEdits).toBe(false),
+    );
     const authored = authoring.editor.snapshot().world?.name;
     const imports = Promise.withResolvers<void>();
     const { editor, container } = await heldEditor(factory, imports.promise);
@@ -8705,7 +8715,9 @@ describe("a reopened world whose own models are still importing", () => {
     const broken = Promise.reject(new Error("the import worker stopped"));
     broken.catch(() => undefined);
     const stopped = await heldEditor(factory, broken);
-    await vi.waitFor(() => expect(stopped.editor.snapshot().fileError).not.toBeNull());
+    await expectWhenNotified(stopped.editor, () =>
+      expect(stopped.editor.snapshot().fileError).not.toBeNull(),
+    );
     const { world, readOnly, fileError, unloaded } = stopped.editor.snapshot();
     const unread = await heldEditor(factory, Promise.resolve(), undefined, undefined, (bound) => {
       const tables = bound.get(CONNECTOR_TABLES);
@@ -8765,7 +8777,7 @@ describe("a reopened world whose own models are still importing", () => {
     const shown = layeredPoses(partly.editor).length;
     await placer(partly.editor, partly.backend)(BASEPLATE, 1280, 1280);
     partly.editor.chooseItem(null);
-    await vi.waitFor(() =>
+    await expectWhenNotified(partly.editor, () =>
       expect(partly.editor.snapshot()).toMatchObject({
         unsavedEdits: false,
         world: { save: "saved" },
@@ -8823,7 +8835,7 @@ describe("a reopened world whose own models are still importing", () => {
       color: "#ff0000",
     });
     if (!added.ok) throw new Error(issueText(added.issues));
-    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
   }
 
   it("opens a world with a ruler on a model that can't be placed any more ready to edit, keeps the ruler on it through a save, and frees the ruler's end when the builder removes the model", async () => {
@@ -8975,7 +8987,7 @@ describe("a reopened world whose own models are still importing", () => {
     expect(await authoring.editor.newWorld("Kept")).toBe(true);
     await place(BASEPLATE, 0, 1280);
     authoring.editor.chooseItem(null);
-    await vi.waitFor(() =>
+    await expectWhenNotified(authoring.editor, () =>
       expect(authoring.editor.snapshot()).toMatchObject({
         unsavedEdits: false,
         world: { name: "Kept", save: "saved", placements: 1 },
@@ -9279,7 +9291,7 @@ describe("a reopened world whose own models are still importing", () => {
       nodes.find((child) => child.label === "My figure (2)")?.node ?? -1,
     );
     await authoring.editor.takeOutSelected(0);
-    await vi.waitFor(() =>
+    await expectWhenNotified(authoring.editor, () =>
       expect(authoring.editor.snapshot()).toMatchObject({
         unsavedEdits: false,
         world: { save: "saved", placements: 2 },
@@ -9315,9 +9327,8 @@ it("stores the whole world again from the open tab, with the user's own model it
   await place(BASEPLATE, 0, 1280);
   await place(cottage, -200, 1280);
   await place(BASEPLATE, 10_240, 1280);
-  await vi.waitFor(
-    () => expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
-    { timeout: 60_000 },
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
   );
   const name = editor.snapshot().world?.name;
   for (const { name: stored } of await factory.databases()) {
@@ -9331,9 +9342,9 @@ it("stores the whole world again from the open tab, with the user's own model it
   const told = editor.snapshot().fileError;
   const edited = layeredPoses(editor);
   const reopened = await storingEditor(factory);
-  await vi.waitFor(() => expect(reopened.editor.snapshot().placements).toBe(4), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(reopened.editor, () =>
+    expect(reopened.editor.snapshot().placements).toBe(4),
+  );
 
   expect({ told, reopened: layeredPoses(reopened.editor) }).toEqual({
     told: `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`,
@@ -9535,7 +9546,9 @@ it.each(needsItsModelFile)(
   async ({ world, model, build }) => {
     const tab = await editorStoringNoModelFiles();
     await build(tab);
-    await vi.waitFor(() => expect(tab.editor.snapshot().world?.name).toBe(world));
+    await expectWhenNotified(tab.editor, () =>
+      expect(tab.editor.snapshot().world?.name).toBe(world),
+    );
 
     const leftBeforeExporting = await tab.editor.newWorld("Next");
     const told = tab.editor.snapshot().fileError;
@@ -9568,7 +9581,9 @@ it("refuses to leave again when a model file this browser can't store is added a
   );
   await place(BASEPLATE, 1280, 1280);
   await place(signalBox, 1280, 1280);
-  await vi.waitFor(() => expect(editor.snapshot().world).toMatchObject({ placements: 4 }));
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().world).toMatchObject({ placements: 4 }),
+  );
 
   const leftWithTheNewFile = await editor.newWorld("Fresh");
   const told = editor.snapshot().fileError;
@@ -9657,7 +9672,7 @@ async function reloadedWorld(factory: IDBFactory, id: string) {
   if (editor.snapshot().world?.id !== id && !(await editor.openWorld(id))) {
     throw new Error(`the reloaded tab can't open the world: ${editor.snapshot().fileError}`);
   }
-  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(2), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().placements).toBe(2));
   return { worlds, poses: layeredPoses(editor) };
 }
 
@@ -9746,7 +9761,7 @@ describe("a world whose stored copy the browser clears", () => {
       unsaved: club.editor.snapshot().unsavedEdits,
     };
     await placer(club.editor, club.backend)(BASEPLATE, 1280, 1280);
-    await vi.waitFor(() =>
+    await expectWhenNotified(club.editor, () =>
       expect(club.editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
     );
     const recovered = { unsaved: club.editor.snapshot().unsavedEdits };
@@ -9846,7 +9861,10 @@ describe("a world whose stored copy the browser clears", () => {
     const club = await clubWorldWithItsModel(factory, true);
 
     await clearSiteData(factory);
-    await vi.waitFor(() => expect(club.editor.snapshot().fileError).toBe(restored));
+    await expectWhenNotified(club.editor, () => {
+      expect(club.editor.snapshot().fileError).toBe(restored);
+      expect(listedNames(club.editor)).toEqual(["Club layout"]);
+    });
     const panel = club.editor.snapshot().world;
     const listed = listedNames(club.editor);
     const reloaded = await reloadedWorld(factory, club.club);
@@ -10590,7 +10608,7 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
   await placer(owner.editor, owner.backend)(item, 0, 0);
   await placer(owner.editor, owner.backend)(BASEPLATE, 4000, 0);
   owner.editor.chooseItem(null);
-  await vi.waitFor(() =>
+  await expectWhenNotified(owner.editor, () =>
     expect(owner.editor.snapshot()).toMatchObject({
       unsavedEdits: false,
       world: { save: "saved" },
@@ -10746,7 +10764,7 @@ function worldOf(editor: IEditor) {
 
 async function pieceDeleteRefusal(editor: IEditor): Promise<string | null> {
   editor.deleteSelection(0);
-  await vi.waitFor(() => expect(editor.snapshot().takingOut).toBeNull(), { timeout: 120_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().takingOut).toBeNull());
   return editor.snapshot().selectionRefusal;
 }
 
@@ -12239,12 +12257,10 @@ async function seatedInTheHole(
   turnGhostTo(editor, turn);
   backend.aim(hole.maxX, holeZ);
   editor.pointerMove(0, 0);
-  await vi.waitFor(
-    () =>
-      expect(editor.snapshot().activeItem !== item || editor.snapshot().frameRefusal !== null).toBe(
-        true,
-      ),
-    { timeout: 60_000 },
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().activeItem !== item || editor.snapshot().frameRefusal !== null).toBe(
+      true,
+    ),
   );
   const refusal = editor.snapshot().frameRefusal;
   if (refusal !== null) {
@@ -12545,9 +12561,9 @@ describe("kits", () => {
       expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 12 }),
     );
     const reopened = await storingEditor(factory);
-    await vi.waitFor(() => expect(reopened.editor.snapshot().placements).toBe(12), {
-      timeout: 60_000,
-    });
+    await expectWhenNotified(reopened.editor, () =>
+      expect(reopened.editor.snapshot().placements).toBe(12),
+    );
     selectAt(reopened.editor, reopened.backend, run - 200, 1280);
 
     const shifted = (pose: string) =>
@@ -13816,7 +13832,7 @@ describe("replacing an updated module", () => {
     editor.replacePlacedCopies(checking?.item ?? "", 0);
     const accepted = editor.snapshot().modelImport;
     importer.crash();
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const failed = editor.snapshot().modelImport;
 
     const replacedLine = `Replaced 2 placed copies of ${MODULE_FILE} with the updated file.`;
@@ -13920,9 +13936,7 @@ describe("replacing an updated module", () => {
     turnGhostTo(editor, HALF_TURN);
     backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(updated), {
-      timeout: 60_000,
-    });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(updated));
     await settledChoice(editor);
     const seatingCopy = editor.snapshot().activeItem;
     editor.replacePlacedCopies(updated, 0);
@@ -14534,12 +14548,12 @@ describe("replacing a module after the first attempt", () => {
     expect(await editor.newWorld("Second")).toBe(true);
     locks.held.add(world);
     expect(await editor.openWorld(world)).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().readOnly).toBe(true));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().readOnly).toBe(true));
     const imported = await editor.importModelFile({
       name: MODULE_FILE,
       bytes: membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
     });
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
     expect({
       readOnly: editor.snapshot().readOnly,
@@ -14786,9 +14800,9 @@ it("exports a whole layout as one LDraw .mpd that reopens with every placed part
     name: exported.fileName,
     bytes: exported.bytes,
   });
-  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
-    timeout: 120_000,
-  });
+  await expectWhenNotified(reopening.editor, () =>
+    expect(reopening.editor.snapshot().studChecks).toBe(0),
+  );
   reopening.backend.aim(OPEN_TABLE_X, 0);
   reopening.editor.pointerMove(0, 0);
   reopening.editor.click(0, 0, 0);
@@ -14943,9 +14957,9 @@ it("exports a model whose file opens with a preamble and a frame that seats a pa
     name: exported.fileName,
     bytes: exported.bytes,
   });
-  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(reopening.editor, () =>
+    expect(reopening.editor.snapshot().studChecks).toBe(0),
+  );
   reopening.backend.aim(OPEN_TABLE_X, 0);
   reopening.editor.pointerMove(0, 0);
   reopening.editor.click(0, 0, 0);
@@ -15007,7 +15021,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   stopWatching();
   const notice = editor.snapshot().modelImport;
   const [, resolved, total] = /(\d+) of (\d+) files$/u.exec(counted.at(-1) ?? "") ?? [];
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
@@ -15093,7 +15107,7 @@ it("holds a user's layout pieces whose flat undersides lie on the stud tops of t
     name: "my-stacked-baseplates.mpd",
     bytes: new TextEncoder().encode(MY_STACKED_BASEPLATES),
   });
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
@@ -15153,9 +15167,9 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
     bytes: await readFile(MY_SIGNAL_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
@@ -15211,9 +15225,9 @@ it("keeps layout pieces that share a seat offset, and one whose seat offset diff
     bytes: await readFile(MY_SEATED_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
@@ -15261,9 +15275,9 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
     bytes: await readFile(MY_FRACTION_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
@@ -15359,9 +15373,9 @@ it("saves the compiler's off-grid offset with a layout piece and names that offs
   const answered = await frames.mock.results.at(-1)?.value;
   const shed = asked.findIndex((piece) => piece.name === "shed.ldr");
   const member = answered?.members[shed];
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.editor.rotate(0, QUARTER_TURN);
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
@@ -15452,9 +15466,9 @@ it("keeps a user's loose layout parts that are turned and tipped between studs w
     bytes: new TextEncoder().encode(MY_LOOSE_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
@@ -15507,9 +15521,9 @@ it("keeps a layout file's own parts, with a custom part appended after them, at 
     bytes: new TextEncoder().encode(MY_CUSTOM_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
@@ -15609,16 +15623,16 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     bytes: await readFile(MY_UNBUILT_YARD),
   });
   const held = saving.editor.snapshot().modelImport?.leftOut;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().studChecks).toBe(0),
+  );
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
   const placements = saving.editor.snapshot().placements;
-  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().world?.save).toBe("saved"),
+  );
   const records = await storedLeftOut();
   const reopened = await startServedEditor(storage, locks);
   const opened = shownNotice(reopened.editor);
@@ -15634,12 +15648,14 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const gaps = await leftOutGaps(saving);
   const [savedPlan] = saving.container.get(PLAN_SERVICE).plans();
   const reopenedGaps = await leftOutGaps(reopened, savedPlan?.id);
-  await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
+  await expectWhenNotified(reopened.editor, () =>
+    expect(reopened.editor.snapshot().unsavedEdits).toBe(false),
+  );
   saving.editor.undo(0);
   saving.editor.undo(0);
-  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().unsavedEdits).toBe(false),
+  );
   const undone = {
     placements: saving.editor.snapshot().placements,
     partsList: (
@@ -16614,7 +16630,7 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
   });
   savingPlans.activatePlan(show);
   const saved = await checkedPlan(savingPlans);
-  await vi.waitFor(() =>
+  await expectWhenNotified(saving.editor, () =>
     expect(saving.editor.snapshot()).toMatchObject({
       unsavedEdits: false,
       world: { save: "saved" },
@@ -16859,7 +16875,7 @@ it("lists a user's own LSynth hose once, never its segments, in a parts list bui
   const status = editor.snapshot().modelImport?.status;
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({
     status,
@@ -17318,7 +17334,7 @@ async function userWorldWithAPlan(factory: IDBFactory) {
   const { planId } = tab.container
     .get(PLAN_SERVICE)
     .drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
-  await vi.waitFor(() =>
+  await expectWhenNotified(tab.editor, () =>
     expect(tab.editor.snapshot().world).toMatchObject({ save: "saved", placements: 1 }),
   );
   return { ...tab, planId, id: tab.editor.snapshot().world?.id ?? "" };
@@ -17439,7 +17455,9 @@ it("says why a plan file's print sheets aren't saved when it opens into a user's
   expect(await tab.editor.newWorld("Other")).toBe(true);
   await repository.putSheetSets(tab.id, newer);
   expect(await tab.editor.openWorld(tab.id)).toBe(true);
-  await vi.waitFor(() => expect(tab.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
+  await expectWhenNotified(tab.editor, () =>
+    expect(tab.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS),
+  );
 
   const opened = await tab.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const openedPlan = tab.container.get(PLAN_SERVICE).activePlanId() ?? "";
@@ -17450,9 +17468,13 @@ it("says why a plan file's print sheets aren't saved when it opens into a user's
       .map((set) => set.name);
   const inTab = setNames(tab.container);
   const told = tab.editor.snapshot().fileError;
-  await vi.waitFor(() => expect(tab.editor.snapshot().unsavedEdits).toBe(false));
+  await expectWhenNotified(tab.editor, () =>
+    expect(tab.editor.snapshot().unsavedEdits).toBe(false),
+  );
   const reloaded = await storingEditor(factory);
-  await vi.waitFor(() => expect(reloaded.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
+  await expectWhenNotified(reloaded.editor, () =>
+    expect(reloaded.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS),
+  );
 
   expect({
     opened,
@@ -17471,25 +17493,58 @@ it("says why a plan file's print sheets aren't saved when it opens into a user's
   });
 }, 240_000);
 
-const SLOW_SHEET_SET_READ_MS = 300;
-
 it("waits for the print sheets kept beside a user's own world to load before writing them into its plan file and its .brr.zip, when the read is slow", async () => {
   const tab = await userWorldWithAPlan(new IDBFactory());
   const repository = tab.container.get(WORLD_REPOSITORY);
+  const sheets = tab.container.get(SHEET_SETS);
   expect(await tab.editor.newWorld("Other")).toBe(true);
   await repository.putSheetSets(tab.id, await sheetSetsKeptBeside(tab.planId));
   const read = repository.sheetSets.bind(repository);
-  vi.spyOn(repository, "sheetSets").mockImplementation(async (id) => {
-    await new Promise((resolve) => setTimeout(resolve, SLOW_SHEET_SET_READ_MS));
-    return read(id);
-  });
-  expect(await tab.editor.openWorld(tab.id)).toBe(true);
-  const loadingAtExport = tab.container.get(SHEET_SETS).loading();
+  const subscribe = sheets.subscribe.bind(sheets);
+  const packArchive = repository.packArchive.bind(repository);
+  const packPlanArchive = repository.packPlanArchive.bind(repository);
 
-  const [savedPlan, savedWorld] = await Promise.all([
-    tab.editor.exportPlan(tab.planId),
-    tab.editor.exportWorld(),
-  ]);
+  const exportWhileLoading = async <T>(write: () => Promise<T>) => {
+    const releaseRead = Promise.withResolvers<void>();
+    const release = () => releaseRead.resolve();
+    const reading = vi.spyOn(repository, "sheetSets").mockImplementation(async (id) => {
+      await releaseRead.promise;
+      return read(id);
+    });
+    const spies: Array<{ mockRestore(): void }> = [reading];
+    try {
+      expect(await tab.editor.openWorld(tab.id)).toBe(true);
+      const loading = sheets.loading();
+      spies.push(
+        vi.spyOn(sheets, "subscribe").mockImplementation((listener) => {
+          const stop = subscribe(listener);
+          if (sheets.loading()) release();
+          return stop;
+        }),
+        vi.spyOn(repository, "packArchive").mockImplementation((archive) => {
+          const packed = packArchive(archive);
+          release();
+          return packed;
+        }),
+        vi.spyOn(repository, "packPlanArchive").mockImplementation((archive) => {
+          const packed = packPlanArchive(archive);
+          release();
+          return packed;
+        }),
+      );
+      return { loading, exported: await write() };
+    } finally {
+      release();
+      for (const spy of spies) spy.mockRestore();
+    }
+  };
+
+  const planExport = await exportWhileLoading(() => tab.editor.exportPlan(tab.planId));
+  expect(await tab.editor.newWorld("Other again")).toBe(true);
+  const worldExport = await exportWhileLoading(() => tab.editor.exportWorld());
+  const loadingAtExport = planExport.loading && worldExport.loading;
+  const savedPlan = planExport.exported;
+  const savedWorld = worldExport.exported;
   const planFile = savedPlan ? await repository.readPlanArchive(savedPlan.bytes) : null;
   const worldFile = await repository.readArchive(savedWorld.bytes);
 
@@ -17538,7 +17593,9 @@ it("exports a print sheet whose table was deleted as the plan's tables, the way 
     area: { kind: "table", tableId: second },
   });
   plans.removeTable(exporting.planId, second);
-  await vi.waitFor(() => expect(exporting.editor.snapshot().unsavedEdits).toBe(false));
+  await expectWhenNotified(exporting.editor, () =>
+    expect(exporting.editor.snapshot().unsavedEdits).toBe(false),
+  );
   const { bytes } = await exporting.editor.exportWorld();
   const archive = await exporting.container.get(WORLD_REPOSITORY).readArchive(bytes);
   const importing = await storingEditor(new IDBFactory());
@@ -19841,7 +19898,9 @@ it("gives an official set's file the Real set match the bundle gives its model w
   if (pin === null) throw new Error(`the More sets index doesn't pin ${PLACEABLE_SET}.mpd`);
   vi.stubGlobal("fetch", async () => new Response(bytes));
   const placed = await picked.container.get(OMR_SET_PLACER).place(pin.set, pin.model);
-  await vi.waitFor(() => expect(picked.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(picked.editor, () =>
+    expect(picked.editor.snapshot().studChecks).toBe(0),
+  );
   const bundled = asFile.manifest.models.find((model) => model.name === PLACEABLE_SET)?.realSet;
 
   expect({
@@ -22872,7 +22931,7 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
     crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
     hint: hintLine(editor),
   };
-  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("saved"));
   const opened = await editor.newWorld("Other");
   const otherWorld = { pieces: laidRefs(editor).length, hint: hintLine(editor) };
 
@@ -25333,7 +25392,7 @@ it("imports the file again on Try again after a Cancel that stopped its import b
   fetcher.held.resolve();
   const retried = await editor.retryImport();
   await retried.reported;
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({
     cancelled,
@@ -25377,7 +25436,7 @@ it("cancels an import placed first whose model is still waiting for its name to 
   importer.finishing = null;
   const retried = await editor.retryImport();
   await retried.reported;
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({
     cancelled,
@@ -25416,7 +25475,7 @@ it("starts a fresh import on a Try again pressed before a cancelled import has s
   const retried = await editor.retryImport();
   await retried.reported;
   cancelsLate.resolve();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({
     cancelled,
@@ -25486,7 +25545,9 @@ it("cancels every import running or waiting when Cancel is pressed: the second o
     pickedFile("my-signal-box.ldr", SIGNAL_BOX),
     pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
   ]);
-  await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().modelImport?.status).toBe("importing"),
+  );
   const dropped = editor.importModelFiles([
     pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
   ]);
@@ -26089,7 +26150,7 @@ it("names a builder's file when it imports but can't be stored on this device, k
     "my-wall.ldr",
     usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
   );
-  await vi.waitFor(() => expect(editor.snapshot().fileError).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().fileError).not.toBeNull());
   const placed = await placer(editor, backend)(wall, 0, 0);
 
   const unstored =
@@ -26175,7 +26236,9 @@ it("still shows an export that lands after a failed save while an import is chec
   exported.delivered();
   const afterExport = shown();
   (importer as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().modelImport?.outcome).toBeDefined(),
+  );
 
   expect({ afterExport, afterImport: shown() }).toEqual({
     afterExport: [
@@ -26224,7 +26287,9 @@ it("shows an export that lands after a failed save while an updated module check
   };
   const studsLand = async (): Promise<void> => {
     importer.release();
-    await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+    await expectWhenNotified(editor, () =>
+      expect(editor.snapshot().modelImport?.outcome).toBeDefined(),
+    );
   };
   const old = await importUserFile(
     editor,
@@ -27306,9 +27371,7 @@ it.each([
     await chosen(editor, pin);
     importer.silent = true;
     pointAt(box.maxX);
-    await vi.waitFor(() => expect(editor.snapshot().frameRefusal).not.toBeNull(), {
-      timeout: 20_000,
-    });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().frameRefusal).not.toBeNull());
     for (let move = 0; move < 3; move++) {
       pointAt(box.maxX);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -27448,7 +27511,9 @@ it("stands a builder's own pin up in the hole of their own brick lying on its si
 
   importer.offline = true;
   pointAt(0);
-  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain("my-pin (tipped).ldr"));
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().fileError).toContain("my-pin (tipped).ldr"),
+  );
   for (const x of [4, 0, 4]) {
     pointAt(x);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -27490,9 +27555,7 @@ it.each([
     await chosen(editor, own);
     backend.aim(OPEN_TABLE_X, 0);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(own), {
-      timeout: 60_000,
-    });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(own));
     await settledChoice(editor);
     const rest = editor.snapshot().activeItem;
     const placed = placerNow(editor, backend)(rest ?? "", OPEN_TABLE_X, 0);
@@ -27531,9 +27594,7 @@ it("judges a held suitcase by its rest copy on the move that switches to it, so 
   await chosen(editor, suitcase);
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(suitcase), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(suitcase));
   await settledChoice(editor);
   const rest = editor.snapshot().activeItem;
   editor.pointerLeave();
@@ -27581,7 +27642,7 @@ it("commits a suitcase clicked before its rest copy is built as that rest copy, 
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   const committedAtTheClick = editor.snapshot().placements;
-  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().placements).toBe(1));
   const { refs, placements } = editor.dump();
   const committed = refs[placements.refId[0] ?? -1] ?? "";
   const underside = catalog.placeables()[catalog.itemRefId(committed) ?? -1]?.box.min[1];
@@ -27631,14 +27692,12 @@ it("keeps the turn given to a suitcase's rest copy when the suitcase is picked a
   await chosen(editor, suitcase);
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(suitcase), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(suitcase));
   await settledChoice(editor);
   editor.rotate(0, 1);
   const turned = editor.snapshot().ghostRot;
   editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().placements).toBe(1));
   editor.chooseItem(null);
   await chosen(editor, suitcase);
   backend.aim(OPEN_TABLE_X + 200, 0);
@@ -27673,7 +27732,7 @@ it("keeps a layout's suitcase, which no stud or anti-stud seats, at the height i
     name: "my-luggage-yard.mpd",
     bytes: await readFile(MY_LUGGAGE_YARD),
   });
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
@@ -27722,7 +27781,7 @@ it("picks each item up at the turn it was last held at, or at 0° if it never wa
   }
   backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
   editor.pointerMove(0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(pin), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(pin));
   await settledChoice(editor);
   const seatingCopy = held();
   editor.pointerLeave();
@@ -27934,7 +27993,7 @@ it("places an import while its studs are checked, offers none of them to the sta
   const posesPending = posesOf(editor);
 
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect(covered).toBeGreaterThan(0);
   expect({ imported, copies: copies.map((copy) => copy.refusedClicks) }).toEqual({
@@ -28056,7 +28115,7 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   }
   const during = editor.snapshot().modelImport?.status;
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   if (landing === "dragged when") editor.selectDragEnd(0, 0, 0);
   if (landing === "hovered before") await place(item, 0, 0);
   editor.chooseItem(null);
@@ -28165,7 +28224,7 @@ async function heldThroughItsCheck(file: URL, name: string) {
   const pendingEnds = modelTrack(pending);
   const during = editor.snapshot().modelImport?.status;
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   landed = true;
   backend.aim(STUD, 0);
   editor.pointerMove(0, 0);
@@ -28223,7 +28282,9 @@ it("counts a kept, unplaced import once across a fill drag of several copies whi
   const first = await pierEditor(repository);
   await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
   const mine = await importMyPier(first.editor);
-  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(first.editor, () =>
+    expect(first.editor.snapshot().world?.save).toBe("saved"),
+  );
 
   const { editor, backend, studs } = await pierEditorHoldingStuds(repository);
   await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
@@ -28239,7 +28300,7 @@ it("counts a kept, unplaced import once across a fill drag of several copies whi
   editor.redo(0);
   const afterUndoRedo = editor.snapshot().studChecks;
   studs.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   expect(copies).toBeGreaterThan(1);
   expect({ before, whilePending, afterUndoRedo }).toEqual({
     before: 0,
@@ -28267,14 +28328,16 @@ it("counts a kept, unplaced import once when a kit commit places it while its re
     bytes: new TextEncoder().encode(MY_PIER),
   });
   const mine = first.editor.snapshot().modelImport?.item ?? "";
-  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(first.editor, () => expect(first.editor.snapshot().studChecks).toBe(0));
   placerNow(first.editor, first.backend)(mine, 0, 256);
   selectFromSide(first.editor, first.backend, 0, 256);
   const kitSaved = await first.editor.saveKit("Pier kit", "personal");
   if (kitSaved === null) throw new Error(`kit not saved: ${first.editor.snapshot().fileError}`);
   selectFromSide(first.editor, first.backend, 0, 256);
   first.editor.deleteSelection(0);
-  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(first.editor, () =>
+    expect(first.editor.snapshot().world?.save).toBe("saved"),
+  );
 
   let studs: StudsLandLaterImporter | null = null;
   const { editor, backend } = await pierEditorOnDb(factory, {
@@ -28295,7 +28358,7 @@ it("counts a kept, unplaced import once when a kit commit places it while its re
   clickGround(editor, backend, 0, 256);
   const whilePending = editor.snapshot().studChecks;
   (studs as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   expect({ before, whilePending }).toEqual({ before: 0, whilePending: 1 });
 }, 120_000);
 
@@ -28368,7 +28431,8 @@ it("says a file imported again while its studs are still checked is that same im
   await editor.importModelFile({ name: "my-terrain-copy.ldr", bytes: terrain });
   const whileChecking = { told: told(), line: importLine() };
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(outcomes, () => expect(told()).not.toEqual([]));
 
   expect({ whileChecking, landed: { told: told(), line: importLine() } }).toEqual({
     whileChecking: { told: [], line: { status: "checking", file: "my-terrain-copy.ldr" } },
@@ -28394,7 +28458,9 @@ async function worldPlacingSignalBox(repository: MemoryRepository, bytes: Uint8A
   const sharing = await gatedEditorOn(repository);
   sharing.importer.release();
   expect(await sharing.editor.importModelFile({ name: "my-signal-box.ldr", bytes })).toBe(true);
-  await vi.waitFor(() => expect(sharing.editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(sharing.editor, () =>
+    expect(sharing.editor.snapshot().studChecks).toBe(0),
+  );
   await placer(sharing.editor, sharing.backend)(
     sharing.editor.snapshot().modelImport?.item ?? "",
     0,
@@ -28423,7 +28489,7 @@ it.each([
         .recent()
         .filter((reported) => reported.surface === "document")
         .map((reported) => spokenText(reported.text));
-    await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 30_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().placements).toBe(1));
     const opened = told();
 
     expect(await editor.importModelFile({ name: "my-signal-box-v2.ldr", bytes })).toBe(true);
@@ -28433,7 +28499,7 @@ it.each([
     };
     end(importer);
     await vi.waitFor(() => expect(told()).toHaveLength(1));
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
     expect({ opened, whileChecking, landed: told() }).toEqual({
       opened: [],
@@ -28460,7 +28526,7 @@ it("keeps an imported train's bake and train model through its stud check, and a
   if (!pending) throw new Error("the import was not announced");
   const whileChecking = { bake: catalog.baked(pending), train: catalog.playModel(pending) };
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const checked = importedPlaceable();
   if (!checked) throw new Error("the import left the catalog");
 
@@ -28489,7 +28555,7 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   await chosen(editor, item);
   const whileChecking = { held: editor.snapshot().activeItem, sprite: backend.ghostPlanSprite };
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({
     whileChecking,
@@ -29484,7 +29550,7 @@ it("has an import's connector tables before it is announced placeable, and keeps
   const pending = importedPlaceable();
   const announced = pending === null ? null : tables.loaded(pending);
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const checked = importedPlaceable();
 
   expect({
@@ -29544,7 +29610,7 @@ async function placedOnceChecked(layout: ReadonlyArray<readonly [string, number]
   const { editor, backend, container, importer } = await checkingImport();
   importer.release();
   const item = await importChecking(editor);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const plans = container.get(PLAN_SERVICE);
   const planId = oneTableRoom(plans);
   const place = placer(editor, backend);
@@ -29598,7 +29664,7 @@ it("keeps the plan equal to today's recompute when the checked studs land, with 
   });
 
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   expect(observed()).toEqual({
     listed: [plateWest, copyNear, plateMiddle, copyFar, plateEast],
     queries: recomputed.landed,
@@ -29729,7 +29795,7 @@ it("decides assist over an import whose studs are being checked from its connect
   const pendingHover = await hover();
 
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const republished = hoverOutcome((await settledHover(editor, frame))?.placement);
   const moved = await hover();
   await pinImportsSettled(editor);
@@ -29961,7 +30027,7 @@ it("keeps a click queued while the held item's tables load through another impor
 
   placerNow(editor, backend)(SET, 2_560, 0);
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const afterLanding = editor.snapshot().queuedPlacement;
   gate.open();
   await settledChoice(editor);
@@ -31615,7 +31681,7 @@ it("says what a selected model is joined to, from the mates the ghost reads and 
   const place = async (item: string, x: number, z: number) => {
     await placeNow(item, x, z);
     await queueSettled(editor);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   };
   await place("omr:10190-1", 320, 320);
   const marketAlone = selected(320, 320);
@@ -31738,7 +31804,7 @@ it("keeps reading a selected model's joins through edits that replace its placem
   for (const x of [320, 960]) {
     await placeNow(straight, x, 320);
     await queueSettled(editor);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   }
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [160, 960], [480, 960]);
@@ -32695,7 +32761,7 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   );
   const joinsBefore = editor.snapshot().joinSerial;
   editor.selectDragEnd(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const dropped = posesOf(editor);
   const moved = editor.snapshot().history.undoDepth;
   const joins = editor.snapshot().joinSerial - joinsBefore;
@@ -32712,7 +32778,7 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   editor.selectDragMove(0, 0);
   await frame();
   editor.selectDragEnd(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const away = posesOf(editor).filter((line) => line.startsWith(module) || line.startsWith(grip));
   const awayJoins = editor.snapshot().joinSerial - joinsBeforeAway;
 
@@ -32784,7 +32850,7 @@ async function pastedBesideHoles(grouped: boolean) {
     { timeout: 30_000 },
   );
   editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const { refs, placements } = editor.dump();
   const placed = placements.refId.map((ref, i) => ({
     item: refs[ref] ?? "",
@@ -32891,7 +32957,7 @@ it("moving my own pinned group to another layer takes the hole-pin bridges its d
     { timeout: 30_000 },
   );
   editor.selectDragEnd(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const dropped = layeredPoses(editor);
   const reopened = await editor.importWorld((await editor.exportWorld()).bytes);
   selectAt(editor, backend, 640, 0);
@@ -32960,7 +33026,7 @@ it("dragging my own pin-hole module alone onto two table plates beside a placed 
     { timeout: 30_000 },
   );
   editor.selectDragEnd(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const dropped = posesOf(editor);
   const afterDrop = selectedItems(editor);
   editor.undo(0);
@@ -34636,9 +34702,7 @@ it("a click queued while the parts for my own module's lined-up empty holes are 
   editor.click(0, 0, 0);
   const queued = editor.snapshot().queuedPlacement !== null;
   released.resolve();
-  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
-    timeout: 30_000,
-  });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().queuedPlacement).toBeNull());
   const placed = groupedPoses(editor);
   const { catalogError } = editor.snapshot();
   const refusedClicks = editor.refusedClicks;
@@ -41834,7 +41898,7 @@ it("keeps a click made while an item loads through the pointer leaving that stud
   const afterMove = editor.snapshot().queuedPlacement;
   gate.open();
   await settledChoice(editor);
-  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().queuedPlacement).toBeNull());
 
   expect({ queued, afterMove, placed: posesOf(editor) }).toEqual({
     queued: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
@@ -41940,7 +42004,7 @@ it("keeps the Draw track tool when a library drag whose model failed to load is 
   drag.start(BASEPLATE);
   await vi.waitFor(() => expect(gate.held).toBe(1));
   gate.fail("offline");
-  await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().pendingItem).toBeNull());
   const afterFailure = editor.snapshot().activeItem;
   expect(await editor.newWorld("Other")).toBe(true);
   drag.end();
@@ -42788,7 +42852,7 @@ it("fills tables that aren't a whole number of the held baseplate edge to edge, 
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
   const cover = tableCover(editor, catalog, tables);
   const lastFill = editor.snapshot().lastFill;
   editor.undo(0);
@@ -42864,10 +42928,10 @@ it("fills what smaller plates and an earlier offset plate leave on a table, and 
   await chosen(editor, own);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
   const cover = tableCover(editor, catalog, [table]);
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill?.placed).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill?.placed).toBe(0));
 
   expect({ ...cover, colors: [], refs: cover.refs.filter((ref) => !ref.endsWith("@2")) }).toEqual({
     bare: 0,
@@ -42893,7 +42957,7 @@ it.each([
     await chosen(editor, BASEPLATE);
 
     editor.fillTables(0);
-    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+    await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
 
     expect(tableCover(editor, catalog, [table])).toMatchObject({ bare: 0, doubled: 0, outside: 0 });
     expect(editor.snapshot().lastFill?.leftovers?.bareStuds).toBe(0);
@@ -43023,7 +43087,7 @@ it("covers two overlapping tables once each", async () => {
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
   const cover = tableCover(editor, catalog, tables);
 
   expect(cover.doubled).toBe(0);
@@ -43039,7 +43103,7 @@ it("says Nothing filled when no plate fits a table too small for any baseplate",
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
 
   expect(editor.snapshot().placements).toBe(0);
   expect(toolHints(editor.snapshot())).toMatchObject({
@@ -43199,7 +43263,7 @@ it("says how many studs stay bare on a 35 × 32-stud table whose 3-stud strip no
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
   const { title, detail } = toolHints(editor.snapshot());
 
   expect({ title, detail }).toEqual({
@@ -43241,7 +43305,7 @@ it("fills a table's strips with a builder's own smaller baseplate from an import
   await chosen(editor, BASEPLATE);
 
   editor.fillTables(0);
-  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  await expectWhenNotified(editor, () => expect(editor.snapshot().lastFill).not.toBeNull());
 
   expect(tableCover(editor, catalog, [table])).toMatchObject({
     bare: 0,
@@ -43505,9 +43569,7 @@ const fillTablesOnce = async (ownPlate: boolean, held: boolean) => {
   const named = held ? null : (editor.tableFillPlate()?.item ?? null);
   if (held) await chosen(editor, plate);
   editor.fillTables(0);
-  for (let i = 0; i < 400 && editor.snapshot().placements === before; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await expectWhenNotified(editor, () => expect(editor.snapshot().placements).not.toBe(before));
   if (held) editor.chooseItem(null);
   await vi.waitFor(
     () =>
@@ -46424,7 +46486,7 @@ it("refuses to ungroup a group that also holds a part this app couldn't load, so
   editor.ungroupSelection(0);
   const refusal = editor.snapshot().selectionRefusal;
   editor.moveSelectionBy(0, 640, 0);
-  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
 
   expect((await repository.read(id)).ok).toBe(true);
   expect(refusal).toContain("couldn't be loaded here");
@@ -46481,7 +46543,7 @@ it("opens a layout an old ungroup left with a lost group, leaves its stored copy
   selectAt(editor, backend, 0, 0);
   toggleAt(editor, backend, [1280, 0]);
   editor.groupSelection(0);
-  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
   const saved = await repository.read(id);
   if (!saved.ok) throw new Error(issueText(saved.issues));
 
@@ -46535,7 +46597,7 @@ it("opens a stored world whose rulers name an older part number or a part that i
   selectAt(editor, backend, 0, 0);
   editor.moveSelectionBy(640, 0, 0);
   const moved = rulerEnds(annotations);
-  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
   await editor.newWorld("Elsewhere");
 
   expect(opened).toEqual([
@@ -51638,7 +51700,9 @@ describe("worlds the round-2 critic hand-edited", () => {
     );
     const after = unloadedOf(opened.editor);
     const reloaded = await trainLoopEditor(storage);
-    await vi.waitFor(() => expect(reloaded.editor.snapshot().world?.id).toBe(id));
+    await expectWhenNotified(reloaded.editor, () =>
+      expect(reloaded.editor.snapshot().world?.id).toBe(id),
+    );
 
     const afterDeleting = {
       listed: [
@@ -51733,7 +51797,9 @@ describe("worlds the round-2 critic hand-edited", () => {
     await vi.waitFor(async () => expect((await stored()).track).not.toContain("ldraw:2865"));
     const saves = { count: 0 };
     const reopened = await trainLoopEditor(storage, (stores) => countingSaves(stores, saves));
-    await vi.waitFor(() => expect(reopened.editor.snapshot().world?.id).toBe(id));
+    await expectWhenNotified(reopened.editor, () =>
+      expect(reopened.editor.snapshot().world?.id).toBe(id),
+    );
     await reopened.editor.exportWorld();
 
     expect({
@@ -51777,7 +51843,9 @@ describe("worlds the round-2 critic hand-edited", () => {
     };
     await vi.waitFor(async () => expect(await storedRefs()).not.toContain("ldraw:262"));
     const reloaded = await trainLoopEditor(storage);
-    await vi.waitFor(() => expect(reloaded.editor.snapshot().world?.id).toBe(id));
+    await expectWhenNotified(reloaded.editor, () =>
+      expect(reloaded.editor.snapshot().world?.id).toBe(id),
+    );
 
     expect({
       imported: opened.imported,
@@ -52787,7 +52855,9 @@ it("keeps a world's stored print sheet sets when a sheet set edit is tried befor
   const yard = firstSets.add(planId);
   firstSets.update(planId, yard.id, { name: "Yard sheet" });
   const firstSession = first.container.get(WORLD_SESSION);
-  await vi.waitFor(() => expect(firstSession.view().unsavedEdits).toBe(false));
+  await expectWhenNotified(firstSession, () =>
+    expect(firstSession.view().unsavedEdits).toBe(false),
+  );
   const world = first.editor.snapshot().world?.id ?? "";
   const repository = first.container.get(WORLD_REPOSITORY);
 
@@ -52803,7 +52873,9 @@ it("keeps a world's stored print sheet sets when a sheet set edit is tried befor
   } catch {
     refused = true;
   }
-  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  await expectWhenNotified(secondSession, () =>
+    expect(secondSession.view().unsavedEdits).toBe(false),
+  );
   const storedBeforeTheLoad = await repository.sheetSets(world);
 
   expect({ opened, offered, refused, storedBeforeTheLoad }).toMatchObject({
@@ -52823,7 +52895,9 @@ it("keeps a world's stored print sheet sets when a sheet set edit is tried befor
     ]),
   );
   secondSets.add(planId);
-  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  await expectWhenNotified(secondSession, () =>
+    expect(secondSession.view().unsavedEdits).toBe(false),
+  );
   const third = await storingEditor(origin);
   const thirdSets = third.container.get(SHEET_SETS);
   await vi.waitFor(() =>
@@ -52885,7 +52959,9 @@ it("puts a world's stored print sheet sets on their own plans when a plan is rem
   const afterTheLoad = lastSheetOfEachPlan(secondPlans, secondSets);
   second.editor.undo(0);
   const afterUndo = lastSheetOfEachPlan(secondPlans, secondSets);
-  await vi.waitFor(() => expect(secondSession.view().unsavedEdits).toBe(false));
+  await expectWhenNotified(secondSession, () =>
+    expect(secondSession.view().unsavedEdits).toBe(false),
+  );
   const third = await storingEditor(origin);
   const thirdSets = third.container.get(SHEET_SETS);
   await vi.waitFor(() => expect(thirdSets.loading()).toBe(false));
@@ -53449,7 +53525,9 @@ it("keeps holding the world shown while opening another world runs, so another t
     const sheet = await sheetNamed(other.sheetSets, yard.planId, "Yard sheet");
     other.sheetSets.update(yard.planId, sheet, { name: RENAMED_BY_ANOTHER_TAB });
     theirs.readOnly = other.session.view().readOnly;
-    await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(other.session, () =>
+      expect(other.session.view().unsavedEdits).toBe(false),
+    );
   });
   const readOnly = yard.readOnly();
   yard.sheetSets.add(yard.planId);
@@ -53498,7 +53576,9 @@ it("follows the saves of another tab that holds the world being opened from when
     holderPlan = holder.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 }).planId;
     const sheet = holder.sheetSets.add(holderPlan);
     holder.sheetSets.update(holderPlan, sheet.id, { name: SAVED_BY_THE_HOLDER });
-    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
     await heard;
     await new Promise((resolve) => setTimeout(resolve, 100));
     return snapshot;
@@ -53562,7 +53642,9 @@ it("follows the saves of another tab that holds the world a tab opens as it star
           maxX: 640,
           maxZ: 640,
         }).planId;
-        await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+        await expectWhenNotified(holder.session, () =>
+          expect(holder.session.view().unsavedEdits).toBe(false),
+        );
         await heard;
         await new Promise((resolve) => setTimeout(resolve, 100));
         return snapshot;
@@ -53734,7 +53816,7 @@ it("re-plans a track drag in flight against the new obstacles when a seat-level 
   const whilePending = editor.snapshot().track?.drag?.closure;
 
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const landed = editor.snapshot().track?.drag?.closure;
   editor.dragMove(0, 0);
 
@@ -53835,7 +53917,7 @@ it("gives the track view after each kind of edit that a fresh editor gives on re
   await matchesReopened("undo", ["switches"]);
   editor.redo(0);
   await matchesReopened("redo", ["switches"]);
-  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("saved"));
   const first = editor.snapshot().world?.id;
   if (!first) throw new Error("no current world");
   expect(await editor.newWorld("Other")).toBe(true);
@@ -53847,7 +53929,7 @@ it("gives the track view after each kind of edit that a fresh editor gives on re
   await placer(editor, backend)(item, 0, 120 * STUD);
   await matchesReopened("import a model that carries track", ["models", "ends"]);
   importer.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   await matchesReopened("stud-landing swap", []);
   editor.chooseItem(null);
   selectAt(editor, backend, 0, 120 * STUD);
@@ -54000,9 +54082,7 @@ async function raisedEditor(models: ReadonlyArray<string>, repository = new Memo
 }
 
 async function piersPlaced(editor: IEditor): Promise<void> {
-  await vi.waitFor(() => expect(editor.snapshot().track?.placingPiers).toBe(false), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().track?.placingPiers).toBe(false));
 }
 
 async function layRaised(
@@ -54137,7 +54217,7 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
   layers.setActiveLayer(bridgeLayer.value);
   await place(bridge, BRIDGE_AT.x, BRIDGE_AT.z);
   layers.setActiveLayer(BASE_LAYER_ID);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const bridgeEnds = editor
     .dump()
     .trackEnds.filter((end) => Math.abs(end.zLdu - BRIDGE_AT.z) < 4 * STUD);
@@ -54160,15 +54240,15 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
   layers.setVisible(bridgeLayer.value, true);
   const shownAgain = heightLabels();
   editor.undo(0);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const afterUndo = heightLabels();
   editor.redo(0);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   layers.setVisible(bridgeLayer.value, false);
   const { bytes } = await editor.exportWorld();
   await editor.newWorld("Elsewhere");
   await editor.importWorld(bytes);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   editor.chooseItem(null);
   const reopenedHidden = heightLabels();
   const reopenedBridge = editor
@@ -54274,9 +54354,9 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   dragTrack(editor, backend, [-8 * STUD, -40 * STUD], [-8 * STUD, 40 * STUD]);
   const ground = editor.dump().laidTrack.length;
   editor.raiseTrack(BRIDGE_PLATES - 1);
-  await vi.waitFor(() => expect(editor.snapshot().track?.height.tallestTrain).not.toBeNull(), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().track?.height.tallestTrain).not.toBeNull(),
+  );
   const tallest = editor.snapshot().track?.height.tallestTrain;
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const low = clearanceOutcome(editor, ground);
@@ -54576,9 +54656,9 @@ it("says there is nothing to check for trains clearing the models in a world wit
         .toConstantValue({ layout: { bytes: layout }, compiler: null, sim: null });
     },
   );
-  await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().engine.layout.state).not.toBe("loading"),
+  );
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   const trainsClear = () =>
@@ -54965,7 +55045,9 @@ async function curvedRampOverMyPiers(myCurvePier: (plates: number, name: string)
       name,
       bytes: new TextEncoder().encode(myCurvePier(site.plates, name)),
     });
-    await vi.waitFor(() => expect(editor.snapshot().modelImport?.item ?? "").not.toBe(""));
+    await expectWhenNotified(editor, () =>
+      expect(editor.snapshot().modelImport?.item ?? "").not.toBe(""),
+    );
     const item = editor.snapshot().modelImport?.item ?? "";
     mine.push(item);
     await chosen(editor, item);
@@ -56135,9 +56217,9 @@ it("reopens a saved world with its raised run, its generated piers and a ramp's 
   await editor.newWorld("Second");
   const fresh = editor.dump().laidTrack.length;
   const reopened = await editor.openWorld(first);
-  await vi.waitFor(() => expect(editor.snapshot().track?.unsupported).toBe(laid.unsupported), {
-    timeout: 30_000,
-  });
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().track?.unsupported).toBe(laid.unsupported),
+  );
 
   expect(laid.state.laidTrack.some((piece) => (piece.rise ?? 0) !== 0)).toBe(true);
   expect(placedImports(editor).toSorted(byPlace)).toEqual(piers);
@@ -56164,9 +56246,13 @@ it("reports a reopened world's raised run as held by its piers as soon as it ope
   await layRaised(first.editor, first.backend, [-16 * STUD, 0], [16 * STUD, 0]);
   first.editor.chooseItem(null);
   const laid = first.editor.snapshot().track?.unsupported;
-  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(first.editor, () =>
+    expect(first.editor.snapshot().world?.save).toBe("saved"),
+  );
   const reopened = await raisedEditorOn(repository);
-  await vi.waitFor(() => expect(reopened.editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(reopened.editor, () =>
+    expect(reopened.editor.snapshot().studChecks).toBe(0),
+  );
   const opened = reopened.editor.snapshot().track?.unsupported;
   let importer: StudsLandLaterImporter | null = null;
   const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -56174,15 +56260,15 @@ it("reports a reopened world's raised run as held by its piers as soon as it ope
     bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   });
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBeGreaterThan(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBeGreaterThan(0));
   const checking = editor.snapshot().track?.unsupported;
   (importer as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect(laid).toBe(0);
   expect(opened).toBe(laid);
   expect(checking).not.toBe(laid);
-  await vi.waitFor(() => expect(editor.snapshot().track?.unsupported).toBe(laid));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().track?.unsupported).toBe(laid));
   expect(editor.snapshot().mode).not.toBe("track");
 }, 180_000);
 
@@ -56232,7 +56318,9 @@ it("keeps a user's own imported model that was never placed in the library only,
   const firstPlans = first.container.get(PLAN_SERVICE);
   const { planId } = firstPlans.drawTable({ minX: -320, minZ: -320, maxX: 320, maxZ: 320 });
   await vi.waitFor(() => expect(firstPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(first.editor, () =>
+    expect(first.editor.snapshot().world?.save).toBe("saved"),
+  );
 
   let studs: StudsLandLaterImporter | null = null;
   const { editor, container } = await pierEditor(repository, {
@@ -56268,8 +56356,10 @@ it("counts a kept, unplaced import in the stud checks once the user places it wh
     bytes: new TextEncoder().encode(MY_PIER),
   });
   const mine = first.editor.snapshot().modelImport?.item ?? "";
-  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(first.editor, () => expect(first.editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(first.editor, () =>
+    expect(first.editor.snapshot().world?.save).toBe("saved"),
+  );
 
   let studs: StudsLandLaterImporter | null = null;
   const { editor, backend } = await pierEditor(repository, {
@@ -56288,7 +56378,7 @@ it("counts a kept, unplaced import in the stud checks once the user places it wh
   const placed = placerNow(editor, backend)(mine, 0, 0);
   const afterPlace = editor.snapshot().studChecks;
   (studs as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({ before: before.studChecks, placed: placed.placements, afterPlace }).toEqual({
     before: 0,
@@ -56322,7 +56412,9 @@ it("counts a reopened plan's raised track over a user's own pier as not measured
   await vi.waitFor(() => expect(firstPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const saved = { inside: firstPlans.insideCount(planId), ...planVerdict(firstPlans, planId) };
   const laid = first.editor.dump().laidTrack.length;
-  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(first.editor, () =>
+    expect(first.editor.snapshot().world?.save).toBe("saved"),
+  );
   const supportParts = Promise.withResolvers<void>();
   let studs: StudsLandLaterImporter | null = null;
   const { editor, container } = await pierEditor(repository, {
@@ -56358,8 +56450,8 @@ it("counts a reopened plan's raised track over a user's own pier as not measured
     track: editor.snapshot().track?.unsupported,
   };
   (studs as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
-  await vi.waitFor(() => expect(editor.snapshot().track?.unsupported).toBe(1));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().track?.unsupported).toBe(1));
   const landed = planVerdict(plans, reopened);
 
   expect(laid).toBe(2);
@@ -56402,7 +56494,7 @@ async function openedWithStudsChecked(repository: MemoryRepository, landing: "ea
   const { editor, backend, container } = started;
   const checking = editor.snapshot().studChecks;
   (held as StudsLandLaterImporter | null)?.release();
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Room",
@@ -56451,7 +56543,9 @@ it("opens a world that places a user's own file the same whether its studs are c
   await place(RECESSED_ROAD_PLATE, 480, 160);
   saving.editor.chooseItem(null);
   const placed = posesOf(saving.editor);
-  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(saving.editor, () =>
+    expect(saving.editor.snapshot().world?.save).toBe("saved"),
+  );
 
   const early = await openedWithStudsChecked(repository, "early");
   const late = await openedWithStudsChecked(repository, "late");
@@ -58326,8 +58420,29 @@ it("keeps the road report, the road placements and the level crossings after eve
   };
   const reopen = async (): Promise<void> => {
     session.editor.chooseItem(null);
+    const world = session.container.get(WORLD_SESSION);
+    if (!(world instanceof WorldSession)) throw new Error("the session isn't a WorldSession");
+    let queue: Promise<void>;
+    do {
+      while (world["saveScheduled"]) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      await expectWhenNotified(world, () => {
+        const view = world.view();
+        expect(view.opening).toBeNull();
+        expect(view.unsavedEdits).toBe(false);
+        expect(view.world?.save).toBe("saved");
+      });
+      queue = world["fileQueue"];
+      await queue;
+    } while (
+      queue !== world["fileQueue"] ||
+      world["saveScheduled"] ||
+      world.view().unsavedEdits ||
+      world.view().world?.save !== "saved"
+    );
     const stored = session.editor.dump().placements.refId.length;
-    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(stored), { timeout: 60_000 });
+    expect(repository.storedPlacements()).toBe(stored);
     const ramps = rampsByCrossing(session.editor);
     session = await startImportingEditor(() => repository, [PLACEABLE_SET]);
     await supportChecked(session.editor);
@@ -59809,7 +59924,7 @@ describe("track read from a part's own geometry at import", () => {
     await placer(editor, backend)(item, ...MODEL_AT);
     const placedWhileChecking = editor.snapshot().studChecks;
     (importer as StudsLandLaterImporter | null)?.release();
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const openEnds = plans
       .issues(planId)
       .filter((issue) => issue.rule === "trackOpenEnd")
@@ -64379,7 +64494,7 @@ describe("notes on sheets", () => {
     const added = sheetSets.add(planId);
     await vi.waitFor(async () => expect(await kept()).toEqual(untouched));
     sheetSets.update(planId, added.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().unsavedEdits).toBe(false));
 
     expect({
       ...(await kept()),
@@ -64591,9 +64706,9 @@ it("counts a user's model's placed copies through place, delete, undo, redo, ope
   checking.editor.chooseItem(null);
   const pendingChecks = checking.editor.snapshot().studChecks;
   checking.importer.release();
-  await vi.waitFor(() => expect(checking.editor.snapshot().modelImport?.status).toBe("placeable"), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(checking.editor, () =>
+    expect(checking.editor.snapshot().modelImport?.status).toBe("placeable"),
+  );
   const overTheChecked = () =>
     copiesOverTheOrigin(checking.editor, checking.backend, checking.frame, module);
   const checkedTwo = await overTheChecked();
@@ -64726,12 +64841,12 @@ it("reopens a world saved before unenclosed cells joined the footprint with a us
 
   const reopening = await startStoringConnectingEditor();
   expect(await reopening.editor.importWorld(repository.packArchive(archive.value))).toBe(true);
-  await vi.waitFor(() => expect(reopening.editor.snapshot().opening).toBeNull(), {
-    timeout: 60_000,
-  });
-  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(reopening.editor, () =>
+    expect(reopening.editor.snapshot().opening).toBeNull(),
+  );
+  await expectWhenNotified(reopening.editor, () =>
+    expect(reopening.editor.snapshot().studChecks).toBe(0),
+  );
   const reopened = placedBoxes(reopening.container);
   const reopenedWall = reopened.find(({ ref }) => ref === wall)?.box;
   const reopenedCap = reopened.find(({ label }) => label.startsWith(`${MY_CAP_FILE} `))?.box;
@@ -64783,7 +64898,7 @@ it("keeps drawing a baseplate's studs under a user's turned 1 x 6 x 5 wall's ope
     WALL_ON_THE_BASEPLATE.z,
   );
   editor.chooseItem(null);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
 
   expect({
     placed: placed.reason,
@@ -65225,7 +65340,7 @@ it("seats a user's own minifig head on the neck peg of the user's own figure sta
   const onNeck = [0, HEAD_ABOVE_TORSO_ORIGIN, 0];
   expect(headOnNeck(backend)).toEqual(onNeck);
   const poses = posesOf(editor);
-  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("saved"));
   const id = editor.snapshot().world?.id;
   if (!id) throw new Error("no current world");
 

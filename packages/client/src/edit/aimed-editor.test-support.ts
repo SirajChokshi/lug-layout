@@ -3,6 +3,7 @@ import type { KernelSearchWorld } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { layoutConfig, sessionOf } from "../layout/layout-module.test-support.ts";
 import {
@@ -17,7 +18,6 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
 export type { AimedBackend };
 
-const IMPORT_TIMEOUT_MS = 60_000;
 const USERS_LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 export const BASEPLATE_LDU = 640;
 export const SPACING_Z_LDU = 1400;
@@ -77,9 +77,7 @@ export async function importUsersBricks(
     [`0 ${name}, a user's own model`, `0 Name: ${name}`, USERS_LICENSE, ...bricks, ""].join("\n"),
   );
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), {
-    timeout: IMPORT_TIMEOUT_MS,
-  });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;
