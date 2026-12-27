@@ -216,7 +216,6 @@ test("a stale tab on a browser without Web Locks can't save over the newer copy 
   const newerTab = await context.newPage();
   const newer = await EditorPage.open(newerTab);
   await newer.zoom(900);
-  await stale.zoom(900);
   await expect.poll(async () => (await newer.poses()).length).toBe(1);
   await newer.select(REMOVED_AT);
   await newer.press("Delete");
