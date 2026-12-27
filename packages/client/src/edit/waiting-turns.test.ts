@@ -142,3 +142,46 @@ it("lays two of my roads the same way when I turn and place both before the layo
   ]);
   expect(await lay(true)).toEqual(waited);
 }, 120_000);
+
+it.each([
+  {
+    name: "road",
+    lines: ["1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat"],
+  },
+  {
+    name: "model",
+    lines: ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"],
+  },
+])(
+  "keeps the turn of each click on my $name when I turn it and move on before the layout worker answers",
+  async ({ lines }) => {
+    const s = await start();
+    const item = await importUsersBricks(s.editor, "my-turned-model.ldr", lines);
+    await chosen(s.editor, item);
+    s.aim(-800, -600);
+    await s.settled();
+    s.hold();
+    s.click(0, 0);
+    s.editor.rotate(0);
+    s.click(640, 0);
+    s.editor.rotate(0, -1);
+    s.aim(-800, -1200);
+    s.aim(640, 0);
+    s.editor.rotate(0, -1);
+    s.click(1280, 0);
+    const waiting = poses(s.editor);
+    s.release();
+    await s.settled();
+
+    expect({ waiting, placed: poses(s.editor), held: s.editor.snapshot().ghostRot }).toEqual({
+      waiting: [],
+      placed: [
+        [0, 0, 0],
+        [640, 0, 1],
+        [1280, 0, 3],
+      ],
+      held: 3,
+    });
+  },
+  120_000,
+);
