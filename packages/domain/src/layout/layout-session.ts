@@ -123,6 +123,7 @@ import {
   type StagedModel,
 } from "./layout-protocol.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
+import { expandSlanted } from "./slanted-data.ts";
 
 export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
 
@@ -3279,7 +3280,11 @@ export class LayoutSession {
         return;
       case "slantedHold":
         kernel.mirror(this.search.shapes);
-        kernel.holdSlanted(this.slantedOf(call.body), call.raw, call.slanted);
+        kernel.holdSlanted(
+          this.slantedOf(call.body),
+          expandSlanted(call.raw, this.body(call.body).model.staged.matrices),
+          call.slanted,
+        );
         return;
       case "slantedRelease":
         kernel.releaseSlanted(this.slantedOf(call.body));

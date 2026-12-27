@@ -63,6 +63,7 @@ import {
   type LayoutReply,
   type LayoutRequest,
   type ModelConnectors,
+  type PackedSlanted,
   type ModelDefinition,
   type NetworkMember,
   type PartSolid,
@@ -328,6 +329,7 @@ export class LayoutPending extends Error {
 export const LAYOUT_PENDING = new LayoutPending();
 
 const EDITOR_TICKETS = 256;
+const SLANTED_MATRIX_FLOATS = 12;
 const ANY_WORLD = "any|";
 
 function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
@@ -2145,8 +2147,26 @@ export class LayoutLink {
     return answer.op === "recheckNeighbours" ? answer.neighbours : new Int32Array(0);
   }
 
-  slantedHold(body: PlacementBody, raw: Float64Array, slanted: boolean): void {
-    this.editorEdit({ op: "slantedHold", body: this.bodyId(body), raw: raw.slice(), slanted });
+  slantedHold(body: PlacementBody, raw: PackedSlanted, slanted: boolean): void {
+    const id = this.bodyId(body);
+    const model = this.modelIds.get(body.model);
+    const entry = model === undefined ? undefined : this.registeredByModel.get(model);
+    const registered = entry?.body === id ? entry.staged.matrices : undefined;
+    const length = raw.instances * SLANTED_MATRIX_FLOATS;
+    const shared =
+      raw.matrices !== null &&
+      registered !== undefined &&
+      registered.length >= length &&
+      sameStaged(raw.matrices.subarray(0, length), registered.subarray(0, length));
+    const packed: PackedSlanted = {
+      instances: raw.instances,
+      connectors: raw.connectors,
+      matrices: shared ? null : (raw.matrices?.slice() ?? null),
+      templates: raw.templates.slice(),
+      starts: raw.starts.slice(),
+      parts: raw.parts.slice(),
+    };
+    this.editorEdit({ op: "slantedHold", body: id, raw: packed, slanted });
   }
 
   slantedRelease(body: PlacementBody): void {

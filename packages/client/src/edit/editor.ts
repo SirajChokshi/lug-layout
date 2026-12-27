@@ -153,6 +153,7 @@ import {
   layOnLayer,
   MateReport,
   type ModelConnectors,
+  type PackedSlanted,
   NO_OBSTACLE,
   NO_SHAPE,
   type NoteChange,
@@ -483,8 +484,8 @@ import {
   SEAT_TURN,
   SlantedSeatQuery,
   type SlantedEngine,
-  rawHasSlanted,
-  rawSlanted,
+  packedHasSlanted,
+  packedSlanted,
 } from "../layout/kernel-slanted.ts";
 import { HeldSides } from "./held-sides.ts";
 import { withStreetMarks } from "./held-streets.ts";
@@ -6277,7 +6278,7 @@ export class Editor implements IEditor, IEditedWorld {
       else this.rehover();
     },
   });
-  private readonly slantedSources = new WeakMap<object, Float64Array>();
+  private readonly slantedSources = new WeakMap<object, PackedSlanted>();
   private readonly slantedBodies = new WeakMap<object, Connected>();
   private slantedSourcesPending = 0;
   private slantedPartsCount = 0;
@@ -12948,7 +12949,7 @@ export class Editor implements IEditor, IEditedWorld {
       const model = connected.studs.model;
       const raw = this.slantedSources.get(model);
       if (raw === undefined) continue;
-      this.layoutLink.slantedHold(connected, raw, rawHasSlanted(raw));
+      this.layoutLink.slantedHold(connected, raw, packedHasSlanted(raw));
       this.slantedSources.delete(model);
     }
     this.slantedSourcesPending = 0;
@@ -29447,8 +29448,8 @@ export class Editor implements IEditor, IEditedWorld {
         }),
       );
       this.connected.set(placeable.id, connected);
-      const raw = rawSlanted(tables.tables, placeable.partTransforms);
-      const slanted = rawHasSlanted(raw);
+      const raw = packedSlanted(tables.tables, placeable.partTransforms);
+      const slanted = packedHasSlanted(raw);
       if (slanted) {
         this.slantedIds.add(placeable.id);
         this.slantedModels.add(connected.studs.model);

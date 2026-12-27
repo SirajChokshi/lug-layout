@@ -1069,6 +1069,7 @@ export {
   HOVER_REPLY,
 } from "./layout/layout-protocol.ts";
 export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
+export { expandSlanted, type PackedSlanted } from "./layout/slanted-data.ts";
 export {
   KernelMates,
   KernelPoses,

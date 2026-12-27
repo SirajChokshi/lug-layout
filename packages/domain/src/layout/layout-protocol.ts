@@ -28,6 +28,7 @@ import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./kernel-search-world.ts";
 import type { LayoutCursor, LayoutWords } from "./layout-words.ts";
+import type { PackedSlanted } from "./slanted-data.ts";
 import type { KernelVolumesShape } from "../layout-kernel.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
@@ -799,8 +800,7 @@ export type EngineCall =
   | { readonly op: "recheckNeighbours"; readonly ticket: number; readonly owner: number }
   | {
       readonly op: "slantedHold";
-      readonly body: number;
-      readonly raw: Float64Array;
+      readonly raw: PackedSlanted;
       readonly slanted: boolean;
     }
   | { readonly op: "slantedRelease"; readonly body: number }
