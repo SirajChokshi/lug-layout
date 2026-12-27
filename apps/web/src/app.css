@@ -1182,6 +1182,39 @@ button.world-flag {
   font-weight: var(--weight-strong);
 }
 
+.event-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+
+.event-details div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.event-details [data-detail="comment"] {
+  grid-column: 1 / -1;
+}
+
+.event-details dt {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+}
+
+.event-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.event-edit {
+  margin-bottom: var(--space-3);
+}
+
 .event-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1334,12 +1367,6 @@ button.world-flag {
   font-size: var(--text-small);
 }
 
-.plan-stage-note {
-  margin: 0 0 var(--space-3);
-  color: var(--text-secondary);
-  font-size: var(--text-small);
-}
-
 .plan-panel button:disabled {
   cursor: default;
   opacity: 0.45;
@@ -1483,6 +1510,24 @@ button.world-flag {
   font: inherit;
 }
 
+.table-type-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.table-type-edit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.table-type-edit > .plan-grid {
+  align-self: stretch;
+}
+
 .plan-ok {
   color: var(--status-ok);
 }
@@ -1532,13 +1577,21 @@ button.world-flag {
   list-style: none;
 }
 
-.layout-checks-plans li {
+.layout-checks-plans > li {
+  margin-bottom: var(--space-3);
+}
+
+.layout-checks-plan-head {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: baseline;
   justify-content: space-between;
   margin-bottom: var(--space-1);
+}
+
+.layout-checks .plan-section {
+  margin: 0;
 }
 
 .layout-checks-start p,
@@ -1622,6 +1675,25 @@ button.plan-issue:hover {
   margin: 0 0 var(--space-2);
   padding: 0;
   list-style: none;
+}
+
+.plan-checks:empty {
+  display: none;
+}
+
+.plan-quiet {
+  margin: 0 0 var(--space-2);
+}
+
+.plan-quiet > summary {
+  min-block-size: var(--control-min-size);
+  align-content: center;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.plan-checks-quiet {
+  margin: var(--space-1) 0 0;
 }
 
 .plan-note,
@@ -4277,12 +4349,6 @@ footer a {
 .selection-import-file {
   margin: 0 0 var(--space-1);
   color: var(--text-secondary);
-}
-
-.plan-file-note {
-  margin: var(--space-2) 0 0;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
 }
 
 .play-train-row {

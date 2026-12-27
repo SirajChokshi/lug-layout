@@ -114,6 +114,8 @@ const WORLD_COMMANDS = [
   "add-to-world",
   "import-world",
   "export-world",
+  "open-plan",
+  "save-plan",
   "world-versions",
   "export-ldraw",
 ] as const;
@@ -340,11 +342,25 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "brr zip archive restore backup open file",
   },
   {
+    id: "open-plan",
+    title: "Open a plan file (.brrplan.zip)…",
+    group: "File",
+    keys: [],
+    keywords: "brrplan zip archive plan table room load import file",
+  },
+  {
     id: "export-world",
     title: "Export the world (.brr.zip)",
     group: "File",
     keys: [],
     keywords: "brr zip archive download backup share save copy file",
+  },
+  {
+    id: "save-plan",
+    title: "Save the plan file (.brrplan.zip)",
+    group: "File",
+    keys: [],
+    keywords: "brrplan zip archive plan table room download export share file",
   },
   {
     id: "world-versions",
@@ -1092,6 +1108,7 @@ function worldBlocker(
     return refused(REASON.editorLoading);
   }
   if (id === "export-world" || id === "export-ldraw") return null;
+  if (id === "save-plan") return snapshot.activePlan === null ? refused(REASON.noPlan) : null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":
@@ -1099,6 +1116,7 @@ function worldBlocker(
     case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
+    case "open-plan":
       return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
     case "import-bluebrick":
       return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
