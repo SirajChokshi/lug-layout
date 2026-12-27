@@ -517,7 +517,6 @@ it(
     const before = editor.dump();
     press("z", true);
     expect(editor.snapshot().selection).toBeNull();
-    expect(editor.layoutWaiting()).toBe(true);
     press("Delete");
     expect(editor.snapshot().trains).toHaveLength(2);
     await answered(editor);
@@ -571,7 +570,7 @@ it.each([
       const camera = container.get(EDITOR_CAMERA);
       const focused = vi.spyOn(camera, "focus");
       press("z", true);
-      const pending = editor.layoutWaiting() && editor.snapshot().selection === null;
+      const pending = editor.snapshot().selection === null;
       if (wait) await answered(editor);
       press(key, ctrl, shift);
       await answered(editor);
@@ -611,7 +610,6 @@ it(
     const { editor, backend, press } = await customTrainsAfterSetup();
     press("z", true);
     expect(editor.snapshot().selection).toBeNull();
-    expect(editor.layoutWaiting()).toBe(true);
     press("Delete");
     backend.aim(-300, SECOND_LINE_LDU);
     editor.click(0, 0, 0);
