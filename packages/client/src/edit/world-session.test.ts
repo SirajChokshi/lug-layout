@@ -1506,6 +1506,7 @@ function worldWritesOnFullDisk(
 class HeldSheetSetRepository extends FailingSaveRepository {
   failSheetSets = false;
   holdSaves = false;
+  undoHistoryHeldBy: Promise<void> | null = null;
   private readonly held: Array<() => void> = [];
   private readonly heldSaves: Array<() => void> = [];
 
@@ -1522,6 +1523,11 @@ class HeldSheetSetRepository extends FailingSaveRepository {
 
   finishSaves(): void {
     for (const save of this.heldSaves.splice(0)) save();
+  }
+
+  override async putUndoHistory(id: string, history: unknown): Promise<void> {
+    await this.undoHistoryHeldBy;
+    return super.putUndoHistory(id, history);
   }
 
   override putSheetSets(id: string, sets: unknown): Promise<void> {
@@ -2187,6 +2193,36 @@ describe("print sheet sets", () => {
       saved: 1,
       stored: 1,
       save: "saved",
+    });
+  });
+
+  it("land without clearing the unsaved mark of a placement whose undo history is still being written", async () => {
+    const { session, repository, sheetSets, edited } = await sessionWithHeldSheetSets();
+    const undoHistory = Promise.withResolvers<void>();
+    repository.undoHistoryHeldBy = undoHistory.promise;
+    const seen = () => ({
+      unsavedEdits: session.view().unsavedEdits,
+      placements: session.view().world?.placements,
+      save: session.view().world?.save,
+    });
+
+    session.placementsEdited(edited.place(0));
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+    repository.settle();
+    await vi.waitFor(async () =>
+      expect(await repository.sheetSets("world-1")).toMatchObject({
+        plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWritingUndoHistory = seen();
+    undoHistory.resolve();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({ whileWritingUndoHistory, once: seen() }).toEqual({
+      whileWritingUndoHistory: { unsavedEdits: true, placements: 0, save: "saving" },
+      once: { unsavedEdits: false, placements: 1, save: "saved" },
     });
   });
 

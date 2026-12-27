@@ -2307,23 +2307,22 @@ export class WorldSession implements IWorldSession {
         dropNotes: noteChange.drop,
         stations: this.keptStations(contents),
       };
-      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange))
-        .catch(async (error: unknown) => {
+      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange)).catch(
+        async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
           this.copyLost = true;
           const kept = await this.restoreClearedWorld(current, id);
           versionsGone = await this.versionsCleared(id);
           return kept;
-        })
-        .finally(() => {
-          this.contentSaving = false;
-        });
+        },
+      );
       this.dirty.accept(change);
       if (!restored) this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       if (restored) this.undoHistoryKept = null;
       await this.keepUndoHistory(id, undoHistory ?? this.undoHistoryToKeep());
+      this.contentSaving = false;
       void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
@@ -2357,6 +2356,7 @@ export class WorldSession implements IWorldSession {
       landed = restored ? "restored" : "stored";
       this.keepPicture(summary, layoutKept && before ? before.savedAt : null);
     } catch (error) {
+      this.contentSaving = false;
       if (error instanceof WorldSavedElsewhere) {
         this.dirty.restore(change);
         this.cameraDirty ||= cameraWasDirty;
