@@ -623,6 +623,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
+  cancelKitReads?(): void;
   holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>>;
   holdMemberFile(name: string, carried: CarriedMemberFile): Promise<HeldMemberFile>;
   trainLabels(
@@ -875,6 +876,16 @@ const FILE_ACTIONS = {
 } as const satisfies Readonly<Record<string, OutcomeAction>>;
 
 type FileActionName = keyof typeof FILE_ACTIONS;
+
+const WORLD_REPLACING_ACTIONS: ReadonlySet<FileActionName> = new Set<FileActionName>([
+  "reopen",
+  "new world",
+  "open",
+  "import",
+  "discarding the unsaved edits",
+  "opening the version",
+  "opening the starter",
+]);
 
 interface WaitingOpenReport {
   readonly action: OutcomeAction;
@@ -4169,7 +4180,10 @@ export class WorldSession implements IWorldSession {
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
     outcomeReason: (error: unknown) => Reason = (error) => failureReason(error, failureText(error)),
   ): Promise<FileActionOutcome> {
+    const leavesWorld = WORLD_REPLACING_ACTIONS.has(action);
+    if (leavesWorld) this.edited?.cancelKitReads?.();
     return this.inFileQueue(async () => {
+      if (leavesWorld) this.edited?.cancelKitReads?.();
       if (savesFirst) await this.savePendingEditsNow();
       if (!keepsCurrentEdits) await this.storeUnstoredSheetSets();
       const refusal =
@@ -5233,7 +5247,14 @@ export class WorldSession implements IWorldSession {
 
   async saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {
     let saved: ExportedWorld | null = null;
-    const contents = this.edited?.kitSelectionContents();
+    let source = this.edited;
+    let world = source?.contentsLoaded();
+    const checkWorld = (): void => {
+      if (source !== null && (this.edited !== source || source.contentsLoaded() !== world)) {
+        throw new Error("another world was opened, so the kit wasn't saved");
+      }
+    };
+    const contents = source?.kitSelectionContents();
     void contents?.catch(() => undefined);
     await this.fileAction(
       "saving the kit",
@@ -5241,8 +5262,13 @@ export class WorldSession implements IWorldSession {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         const kitName = decode(WorldName, name.trim(), "kit name");
         if (!kitName.ok) throw new Error(issueText(kitName.issues));
-        const read = await (contents ?? this.editedWorld().kitSelectionContents());
+        if (source === null) {
+          source = this.editedWorld();
+          world = source.contentsLoaded();
+        }
+        const read = await (contents ?? source.kitSelectionContents());
         if (!read.ok) throw new Error(issueText(read.issues));
+        checkWorld();
         const { placements, track, placed, laysThirdParty, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
         const builders = this.roster.contributors();
@@ -5262,6 +5288,7 @@ export class WorldSession implements IWorldSession {
             await this.importedModelCredits(imported, loadedCredits),
           ),
         );
+        checkWorld();
         const imports = this.loadedImports(shards, []);
         const bytes = this.repository.packArchive({
           manifest,
@@ -5271,7 +5298,8 @@ export class WorldSession implements IWorldSession {
           imports,
         });
         const parts = await this.editedWorld().partsIn(shards);
-        const listed = await this.storeKit(manifest, library, bytes, parts);
+        checkWorld();
+        const listed = await this.storeKit(manifest, library, bytes, parts, checkWorld);
         const fileName = exportFileName(listed, [], WORLD_ARCHIVE_EXTENSION);
         saved = { fileName, bytes };
         this.update({ fileNote: trainsLeftNote(trainsLeft, KIT_LEAVES) });
@@ -5424,6 +5452,7 @@ export class WorldSession implements IWorldSession {
     library: KitLibrary,
     bytes: Uint8Array,
     parts: number | null,
+    checkWorld?: () => void,
   ): Promise<string> {
     const { placements, track } = manifest;
     const sha256 = await contentSha256(bytes);
@@ -5434,9 +5463,10 @@ export class WorldSession implements IWorldSession {
     const id = held?.id ?? (stored.some((kit) => kit.id === sha256) ? shelfId : sha256);
     const name = held?.name ?? unusedWorldName(manifest.name, shelved);
     const counted = parts === null ? {} : { parts };
-    await this.withRoomToStore(() =>
-      this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes),
-    );
+    await this.withRoomToStore(() => {
+      checkWorld?.();
+      return this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes);
+    });
     this.update({ kits: await this.repository.kits(), fileError: null });
     return name;
   }

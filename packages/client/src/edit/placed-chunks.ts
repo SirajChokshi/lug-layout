@@ -1428,6 +1428,12 @@ export interface ViewUpdate {
   readonly report: RebuildReport;
 }
 
+export interface PlacedEdit {
+  readonly added: ReadonlyArray<PlacedModel>;
+  readonly removed: ReadonlyArray<PlacedModel>;
+  draw(): ViewUpdate;
+}
+
 export interface StudTotals {
   readonly drawn: number;
   readonly culledInsideModels: number | null;
@@ -1753,22 +1759,41 @@ export class PlacedChunks {
   }
 
   apply(edit: AppliedEdit, placeableOf: (refId: number) => Placeable): ViewUpdate {
+    return this.applyData(edit, placeableOf).draw();
+  }
+
+  applyData(edit: AppliedEdit, placeableOf: (refId: number) => Placeable): PlacedEdit {
     const touched = new Set<number>();
     const removed: PlacedEntry[] = [];
     for (const change of edit.changes) {
       if (!change.removed) continue;
-      const entry = this.detach(change.removed);
+      const entry = this.detach(change.removed, false);
       entry.addRebuildKeys(touched, this.hasAntiStudCovers);
       removed.push(entry);
     }
-    const added: PlacedModel[] = [];
+    const added: PlacedEntry[] = [];
     for (const change of edit.changes) {
       if (!change.added || !change.to) continue;
-      const entry = this.insert(change.placement, change.added, placeableOf(change.to.refId));
+      const entry = this.insert(
+        change.placement,
+        change.added,
+        placeableOf(change.to.refId),
+        false,
+      );
       entry.addRebuildKeys(touched, this.hasAntiStudCovers);
       added.push(entry);
     }
-    return { added, removed, report: this.rebuild(touched) };
+    return {
+      added,
+      removed,
+      draw: () => {
+        for (const entry of removed) this.backend.setFarModel(entry.id, null);
+        for (const entry of added) {
+          if (entry.drawn && this.farModelOf(entry.placeable) !== null) this.showFarModel(entry);
+        }
+        return { added, removed, report: this.rebuild(touched) };
+      },
+    };
   }
 
   forgetShapes(id: string): void {
@@ -1966,6 +1991,7 @@ export class PlacedChunks {
     placement: PlacementRef,
     handle: PlacementHandle,
     placeable: Placeable,
+    drawFarModel = true,
   ): PlacedEntry {
     const order = this.orders.get(placement) ?? this.nextOrder++;
     this.orders.set(placement, order);
@@ -1984,7 +2010,8 @@ export class PlacedChunks {
     this.entriesById.set(entry.id, entry);
     this.copies.add(placeable);
     this.changes++;
-    if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
+    if (drawFarModel && entry.drawn && this.farModelOf(placeable) !== null)
+      this.showFarModel(entry);
     this.index(entry);
     if (entry.drawn) this.planChunks.add(entry);
     return entry;
@@ -2038,7 +2065,7 @@ export class PlacedChunks {
     }
   }
 
-  private detach(handle: PlacementHandle): PlacedEntry {
+  private detach(handle: PlacementHandle, drawFarModel = true): PlacedEntry {
     const index = this.entries.findIndex((entry) => entry.handle === handle);
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
@@ -2048,7 +2075,7 @@ export class PlacedChunks {
     this.changes++;
     this.live.delete(entry);
     this.planChunks.remove(entry);
-    this.backend.setFarModel(entry.id, null);
+    if (drawFarModel) this.backend.setFarModel(entry.id, null);
     const { chunks } = entry;
     for (let row = 0; row < chunks.length; row++) {
       const key = chunks.keyAt(row);

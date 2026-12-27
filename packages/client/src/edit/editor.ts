@@ -400,7 +400,7 @@ import {
   TRACK_WORLD,
   WORLD_SESSION,
 } from "../tokens.ts";
-import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
+import { NOTHING_REBUILT, nothingToDraw, type ITrackWorld } from "./track-world.ts";
 import type { IModelTables } from "../layout/model-tables.ts";
 import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
 import { libraryPartFile } from "../catalog/library-part-placer.ts";
@@ -611,6 +611,7 @@ import {
   NO_PART_HIT,
   topBoxesOf,
   type CarriedTrackSource,
+  type PlacedEdit,
   type PlacedModel,
   type RebuildReport,
   type StudTotals,
@@ -1726,7 +1727,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
   cancelGesture(): void;
-  inOrder(run: () => void): void;
+  inOrder(run: () => void, leavesWorld?: boolean): void;
   queuedEditsWaiting?(): boolean;
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void;
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void;
@@ -3594,6 +3595,7 @@ const TRAINS_NOT_COPIED = "a train is copied only with all the track it stands o
 const KIT_REFUSED = "Can't place the kit here.";
 const HOLDS_NOTHING = "holds no parts or track";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
+const KIT_WORLD_CHANGED = "another world was opened, so the kit wasn't saved";
 const KIT_UNHELD =
   "isn't joined to the kit's other models and stands on neither the table nor the kit's own track, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own";
 type RegroupAction = Exclude<GroupingAction, "label">;
@@ -11964,16 +11966,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private applyTrackChange(change: TrackChange): RebuildReport {
-    if (this.trackWorld.drawing() === null || change.lift.length + change.lay.length === 0) {
-      return NOTHING_REBUILT;
-    }
-    this.tracks.interruptDrag();
-    const report = this.trackWorld.apply(change);
-    this.tracks.clearEnds();
-    return report;
-  }
-
   private throwRefusal(next: EditSummary): TrackClickRefusal | null {
     if (next.kind !== "throw-switch" && next.kind !== "swap-switch") return null;
     const levers = this.trackWorld.drawing()?.switchLevers() ?? [];
@@ -13585,7 +13577,10 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedEditsStopped = false;
 
   queuedEditsWaiting(): boolean {
-    return this.queuedEdits.length > 0;
+    for (const run of this.queuedEdits) {
+      if (!this.kitReads.has(run)) return true;
+    }
+    return false;
   }
 
   layoutStopped(): boolean {
@@ -13600,7 +13595,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private noteQueuedEdits(): void {
-    const waiting = this.queuedEdits.length > 0;
+    const waiting = this.queuedEditsWaiting();
     const stopped = this.layoutStopped();
     if (waiting === this.queuedEditsShown && stopped === this.queuedEditsStopped) return;
     this.queuedEditsShown = waiting;
@@ -13636,10 +13631,27 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly waitingListeners = new Set<() => void>();
 
   private readonly unansweredWaits = new Map<() => void, (dropped: string) => void>();
+  private readonly kitReads = new Set<() => void>();
 
-  private whenLayoutAnswers(run: () => void): Promise<string | null> {
+  cancelKitReads(): void {
+    if (this.kitReads.size === 0) return;
+    for (const edit of this.kitReads) {
+      const drop = this.unansweredWaits.get(edit);
+      this.unansweredWaits.delete(edit);
+      drop?.(ANOTHER_WORLD_OPENED);
+      const at = this.queuedEdits.indexOf(edit);
+      if (at >= 0 && edit !== this.activeEdit) this.queuedEdits.splice(at, 1);
+    }
+    this.kitReads.clear();
+    this.noteLayoutWaiting();
+    this.resumeQueuedEdits();
+  }
+
+  private whenLayoutAnswers(run: () => void, kitRead = false): Promise<string | null> {
     return new Promise((resolve, reject) => {
+      let dropped = false;
       const edit = (): void => {
+        if (dropped) return;
         const shown = this.shownEdits;
         try {
           run();
@@ -13650,8 +13662,14 @@ export class Editor implements IEditor, IEditedWorld {
           else throw error;
         }
         this.unansweredWaits.delete(edit);
+        this.kitReads.delete(edit);
       };
-      this.unansweredWaits.set(edit, resolve);
+      this.unansweredWaits.set(edit, (reason) => {
+        dropped = true;
+        this.kitReads.delete(edit);
+        resolve(reason);
+      });
+      if (kitRead) this.kitReads.add(edit);
       this.settleEdit(edit);
       const { status } = this.layoutLink;
       if (status.state === "failed") this.dropWaits(engineGone(status.reason));
@@ -13660,6 +13678,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private dropWaits(reason: string): void {
     const waits = [...this.unansweredWaits.values()];
+    for (const edit of this.kitReads) {
+      const at = this.queuedEdits.indexOf(edit);
+      if (at >= 0 && edit !== this.activeEdit) this.queuedEdits.splice(at, 1);
+    }
+    this.kitReads.clear();
     this.unansweredWaits.clear();
     for (const drop of waits) drop(reason);
   }
@@ -19136,7 +19159,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.query.leave();
       this.rehover();
     }
-    this.session.documentEdited();
   }
 
   private childOnLevel(model: PlacedModel, node: number): boolean {
@@ -19300,12 +19322,19 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.changes.length > 0 || (!trackChanged && !changesDocumentOnly(edit))) {
       this.session.placementsEdited(edit);
     }
-    if (trackChanged) {
-      this.allowLaidThirdParty();
-      this.session.trackEdited(edit.track.lift);
+    try {
+      if (trackChanged) {
+        try {
+          this.allowLaidThirdParty();
+        } finally {
+          this.session.trackEdited(edit.track.lift);
+        }
+      }
+    } finally {
+      if (edit.notes) this.session.notesEdited();
+      if (edit.event || edit.leftOut || edit.stations || edit.layers) this.session.documentEdited();
+      if (edit.plan) this.reportPlans();
     }
-    if (edit.notes) this.session.notesEdited();
-    if (edit.event || edit.leftOut || edit.stations) this.session.documentEdited();
   }
 
   private redraw(
@@ -19315,31 +19344,48 @@ export class Editor implements IEditor, IEditedWorld {
     used: string | null,
     extra: EditExtra | null,
   ): ViewUpdate {
-    this.dropQueuedGroup();
-    this.handSwapAwaitingShapes = null;
-    const joins = edit.step === "do" ? this.joinsBefore(edit) : null;
-    if (edit.step !== "do") this.trackJoinSoundBefore = null;
-    this.tracks.edited(edit);
+    let interrupted = false;
+    let interruption: unknown;
+    const applyData = (step: () => void): void => {
+      try {
+        step();
+      } catch (error) {
+        if (!interrupted) {
+          interrupted = true;
+          interruption = error;
+        }
+      }
+    };
+    let joins: JoinsBefore | null = null;
+    applyData(() => {
+      this.dropQueuedGroup();
+      this.handSwapAwaitingShapes = null;
+      joins = edit.step === "do" ? this.joinsBefore(edit) : null;
+      if (edit.step !== "do") this.trackJoinSoundBefore = null;
+      this.tracks.edited(edit);
+    });
     this.hoverStale = true;
-    if (edit.notes) this.annotations.restore(edit.notes.after);
-    if (edit.event) this.events.restore(edit.event.after);
-    if (edit.groups) this.regroupShown(edit.groups);
-    if (edit.leftOut) this.setLeftOut(edit.leftOut.after);
+    const { notes, event, groups, leftOut, plan, layers } = edit;
+    if (notes) applyData(() => this.annotations.restore(notes.after));
+    if (event) applyData(() => this.events.restore(event.after));
+    if (groups) applyData(() => this.regroupShown(groups));
+    if (leftOut) applyData(() => this.setLeftOut(leftOut.after));
     if (edit.unloaded) {
+      const unloaded = edit.unloaded;
       const beforeTrack = this.trackRecords();
       if (edit.step === "undo") {
-        this.unresolved = withoutRecords(this.unresolved, edit.unloaded.placements, canonicalJson);
-        this.unresolvedTrack = withoutRecords(this.unresolvedTrack, edit.unloaded.track, (record) =>
+        this.unresolved = withoutRecords(this.unresolved, unloaded.placements, canonicalJson);
+        this.unresolvedTrack = withoutRecords(this.unresolvedTrack, unloaded.track, (record) =>
           canonicalJson({ ...record, index: 0 }),
         );
       } else {
-        this.unresolved = [...this.unresolved, ...edit.unloaded.placements];
-        this.unresolvedTrack = [...this.unresolvedTrack, ...edit.unloaded.track];
+        this.unresolved = [...this.unresolved, ...unloaded.placements];
+        this.unresolvedTrack = [...this.unresolvedTrack, ...unloaded.track];
       }
       this.annotations.unloadedArrived(this.unresolved);
       this.partsRevision++;
-      this.plans.setUnloaded(this.unloadedPoints());
-      this.session.unloadedRemoved(edit.unloaded.placements, [...beforeTrack]);
+      applyData(() => this.plans.setUnloaded(this.unloadedPoints()));
+      applyData(() => this.session.unloadedRemoved(unloaded.placements, [...beforeTrack]));
     }
     if (edit.stations) {
       this.stationList = edit.stations.after;
@@ -19347,12 +19393,28 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const trackChanged = changesTrack(edit);
     const documentOnly = changesDocumentOnly(edit);
-    this.applyConsists(edit);
-    const view = this.placed.apply(edit, (refId) => this.placeableAt(refId));
-    for (const model of view.removed) this.unsearchable(model);
-    for (const model of view.added) this.searchable(model);
-    this.relistPlacedAgain();
-    if (edit.plan) this.plans.restore(edit.plan.after);
+    applyData(() => this.applyConsists(edit));
+    const placement: { edit: PlacedEdit | null } = { edit: null };
+    applyData(() => {
+      const applied = this.placed.applyData(edit, (refId) => this.placeableAt(refId));
+      placement.edit = applied;
+      for (const model of applied.removed) this.unsearchable(model);
+      for (const model of applied.added) this.searchable(model);
+    });
+    let closedLoop = false;
+    let drawTrack = nothingToDraw;
+    applyData(() => {
+      const circuitsBefore = trackChanged ? this.trackWorld.closedCircuits() : 0;
+      drawTrack = this.trackWorld.applyData(edit.track);
+      closedLoop = trackChanged && this.trackWorld.closedCircuits() > circuitsBefore;
+    });
+    if (groups !== null && documentOnly) this.partsRevision++;
+    applyData(() => this.relistPlacedAgain());
+    if (plan) applyData(() => this.plans.restore(plan.after));
+    if (layers) applyData(() => this.layers.restore(layers.after));
+    if (interrupted) throw interruption;
+    if (placement.edit === null) throw new Error("the edit's placements weren't applied");
+    const view = placement.edit.draw();
     const { added } = view;
     let studCheckAdded = false;
     for (let i = 0; i < added.length; i++) {
@@ -19367,10 +19429,12 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     if (studCheckAdded) this.update({ studChecks: this.studChecks.size });
-    const circuitsBefore = trackChanged ? this.trackWorld.closedCircuits() : 0;
-    const track = this.applyTrackChange(edit.track);
-    const closedLoop = trackChanged && this.trackWorld.closedCircuits() > circuitsBefore;
-    if (edit.layers) this.layers.restore(edit.layers.after);
+    let track = NOTHING_REBUILT;
+    if (trackChanged && this.trackWorld.drawing() !== null) {
+      this.tracks.interruptDrag();
+      track = drawTrack();
+      this.tracks.clearEnds();
+    }
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
     this.tellSession();
@@ -19415,7 +19479,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (view.removed.length > 0) this.trackWorld.invalidateObstacles();
     else if (view.added.length > 0) this.trackWorld.modelsAdded(view.added);
-    if (edit.groups !== null && documentOnly) this.partsRevision++;
     if (!documentOnly) {
       if (hasTrack && this.state.mode === "track") {
         this.settleOr("obstacles", () => this.trackWorld.ensureObstacles());
@@ -19521,14 +19584,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   private regroupShown(change: AppliedGroupChange): void {
     this.groupTable = change.after;
-    this.paint.follow(this.groupTable.groups);
     if (change.pieces.length > 0) {
       const track = this.trackWorld.drawing();
       if (!track) throw new Error("a group edit retags track pieces with no track drawing");
       track.regroupPieces(change.pieces);
     }
-    if (this.paint.enabled) this.repaintBuilders();
     this.session.groupsEdited(change);
+    this.paint.follow(this.groupTable.groups);
+    if (this.paint.enabled) this.repaintBuilders();
   }
 
   private seenEarlier(
@@ -24655,7 +24718,18 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => this.cancelGestureNow());
   }
 
-  inOrder(run: () => void): void {
+  inOrder(run: () => void, leavesWorld = false): void {
+    const first = this.queuedEdits[0];
+    if (
+      leavesWorld &&
+      this.editing === 0 &&
+      !this.inDragReplay() &&
+      first !== undefined &&
+      this.kitReads.has(first)
+    ) {
+      if (!this.editSettled(run)) this.queueAction(run, this.failedInput ?? undefined);
+      return;
+    }
     this.settleEdit(run);
   }
 
@@ -27633,17 +27707,37 @@ export class Editor implements IEditor, IEditedWorld {
     return issues.length > 0 ? { ok: false, issues } : { ok: true, value: imported };
   }
 
-  kitSelectionContents(): Promise<Decoded<KitContents>> {
-    return new Promise((resolve, reject) => {
-      this.settleEdit(() => {
-        try {
-          resolve(this.selectionContents());
-        } catch (error) {
-          if (isLayoutPending(error)) throw error;
-          reject(error);
-        }
-      });
-    });
+  async kitSelectionContents(): Promise<Decoded<KitContents>> {
+    const world = this.worldsLoaded;
+    let result: Decoded<KitContents> | undefined;
+    const dropped = await this.whenLayoutAnswers(() => {
+      if (this.worldsLoaded !== world) {
+        result = {
+          ok: false,
+          issues: [{ path: "selection", message: KIT_WORLD_CHANGED }],
+        };
+        return;
+      }
+      result = this.selectionContents();
+    }, true);
+    if (dropped !== null) {
+      return {
+        ok: false,
+        issues: [
+          {
+            path: "selection",
+            message: this.worldsLoaded !== world ? KIT_WORLD_CHANGED : dropped,
+          },
+        ],
+      };
+    }
+    if (this.worldsLoaded !== world) {
+      return { ok: false, issues: [{ path: "selection", message: KIT_WORLD_CHANGED }] };
+    }
+    if (result === undefined) {
+      throw new Error("The layout engine hasn't answered. Save the kit again.");
+    }
+    return result;
   }
 
   selectionContents(): Decoded<KitContents> {

@@ -234,6 +234,7 @@ export interface ITrackWorld extends PlanTrackSource {
   requestPieceMeshes(): void;
   requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
+  applyData(change: TrackChange): () => RebuildReport;
   usePaint(paint: BuilderPaint): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
@@ -332,6 +333,7 @@ interface MeasuredSupport {
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
+export const nothingToDraw = (): RebuildReport => NOTHING_REBUILT;
 const CROSSING_FRAME_RISE_LDU = 24;
 
 function crossingFrame(
@@ -685,11 +687,15 @@ export class TrackWorld implements ITrackWorld {
   }
 
   apply(change: TrackChange): RebuildReport {
+    return this.applyData(change)();
+  }
+
+  applyData(change: TrackChange): () => RebuildReport {
     const track = this.track;
-    if (!track || change.lift.length + change.lay.length === 0) return NOTHING_REBUILT;
+    if (!track || change.lift.length + change.lay.length === 0) return nothingToDraw;
     const chunks = track.applyTrack(change);
     this.syncLaidTrack();
-    return this.redraw(track, chunks);
+    return () => this.redraw(track, chunks);
   }
 
   usePaint(paint: BuilderPaint): RebuildReport {
