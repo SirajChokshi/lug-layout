@@ -24829,6 +24829,26 @@ it("says a plan file dropped or picked as a model is a plan file and names the t
   });
 }, 120_000);
 
+it("tells a zip of models and a BlueBrick map picked as a model from a world file by their names, and says what to do with each", async () => {
+  const { editor, container } = await startEditor();
+  const saidOf = async (name: string) => {
+    const imported = await editor.importModelFiles([pickedFile(name, "PK")]);
+    await imported.reported;
+    return saidLast(container.get(OUTCOMES))?.detail;
+  };
+
+  expect({
+    models: await saidOf("models.zip"),
+    downloadedTwice: await saidOf("World-1.brr (1).zip"),
+    map: await saidOf("club-square.bbm"),
+  }).toEqual({
+    models:
+      "it's a zip: unzip it and add the model files inside, or open it with File > Import a world (.brr.zip)… if Brick Railroad saved it",
+    downloadedTwice: "it's a world file: open it with File > Import a world (.brr.zip)…",
+    map: "it's a BlueBrick map: open it with File > Import a BlueBrick map…",
+  });
+}, 120_000);
+
 it("puts a batch's one outcome on the World card's import line whichever file a builder picked last, a model or a file that isn't one", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
   const outcomes = container.get(OUTCOMES);

@@ -7227,6 +7227,28 @@ describe("worlds and models left unreachable", () => {
     expect(await repository.importedFile(shed.sha256)).toBeUndefined();
   });
 
+  it("says a plan file opened as a world or a kit is a plan file, a world file opened as a plan is a world file, and where each opens", async () => {
+    const { session, repository } = await sessionOnIndexedDb({});
+    const { shed, bytes: world } = await shedArchive(repository);
+    const plan = repository.packPlanArchive(planCarrying([shed]));
+    const said = async (action: Promise<boolean>) => [await action, session.view().fileError];
+
+    const planAsWorld = await said(session.importWorld(plan, "dave.brrplan.zip"));
+    const planAsKit = await said(session.addKitFiles(oneKitFile(plan)));
+    const worldAsPlan = await said(session.openPlan({ name: "dave.brr.zip", bytes: world }));
+
+    const isPlan =
+      "it's a plan file: open it with File > Open a plan file (.brrplan.zip)… or add it with File > Add a world or plan file to this world…";
+    expect({ planAsWorld, planAsKit, worldAsPlan }).toEqual({
+      planAsWorld: [false, `Import dave.brrplan.zip: ${isPlan}`],
+      planAsKit: [false, `Add the kit file: ${isPlan}`],
+      worldAsPlan: [
+        false,
+        "Open the plan file: it's a world file: open it with File > Import a world (.brr.zip)…",
+      ],
+    });
+  });
+
   it("compares the open world with a named version placing a model this app can't place any more", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
