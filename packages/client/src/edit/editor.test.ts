@@ -34301,8 +34301,8 @@ describe("selection groups with laid track", () => {
     editor.deleteSelection(0);
 
     const runEnds = (zLdu: number) => [
-      `Open end at stud -24, ${zLdu / STUD} on Train Track 9V Straight #1`,
-      `Open end at stud 24, ${zLdu / STUD} on Train Track 9V Straight #3`,
+      `Open end of Train Track 9V Straight #1 in plan "Room", 40 studs from the left and ${zLdu / STUD + 64} studs from the back`,
+      `Open end of Train Track 9V Straight #3 in plan "Room", 88 studs from the left and ${zLdu / STUD + 64} studs from the back`,
     ];
 
     expect(before).toEqual(runEnds(0));
@@ -44683,9 +44683,18 @@ describe("worlds the round-2 critic hand-edited", () => {
 
     const afterDeleting = {
       listed: [
-        ["placement 0", "99999 in Red at stud -30, 5"],
-        ["placement 1", "3811 in colour 9999 at stud 0, 0"],
-        ["placement 2", "3811zz in Green at stud 0, 32"],
+        [
+          "placement 0",
+          "99999 in Red (on Table 1, 34 studs from the left and 69 studs from the back)",
+        ],
+        [
+          "placement 1",
+          "3811 in colour 9999 (on Table 1, 64 studs from the left and 64 studs from the back)",
+        ],
+        [
+          "placement 2",
+          "3811zz in Green (on Table 1, 64 studs from the left and 96 studs from the back)",
+        ],
       ],
       marked: [
         "Not loaded: 99999 in Red",
@@ -52521,7 +52530,7 @@ describe("track read from a part's own geometry at import", () => {
       pieces: 3,
       derived: 2,
       joins: 2,
-      openEnds: [expect.stringMatching(/^Open end at /u), expect.stringMatching(/^Open end at /u)],
+      openEnds: [expect.stringMatching(/^Open end of /u), expect.stringMatching(/^Open end of /u)],
     });
   }, 240_000);
 
