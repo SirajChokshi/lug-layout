@@ -8,6 +8,7 @@ import {
 } from "three/webgpu";
 import { fitStudSphere } from "./instance-spheres.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
+import type { StudBatch } from "./stud-batches.ts";
 
 const STUD_TRANSLATIONS = "studTranslations";
 const STUD_BASIS_AND_COLOR_INDEX = "studBasisAndColorIndex";
@@ -40,6 +41,8 @@ export function studGeometry(
 
 export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
   readonly boundingSphere = new Sphere();
+  batch: StudBatch | null = null;
+  batchSlot = -1;
   private shell: InstancedBufferGeometry | null = null;
   private shellSource: BufferGeometry | null = null;
 
@@ -51,6 +54,10 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
     private readonly studBases: StudBasisTable,
   ) {
     super(near, material);
+  }
+
+  get bases(): StudBasisTable {
+    return this.studBases;
   }
 
   get capacity(): number {

@@ -242,6 +242,13 @@ function applyStudBasis(lookups: StudLookups): void {
   instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(colorIndex)).rgb);
 }
 
+export const STUD_EDGE_ID = "studEdgeId";
+
+function batchedStudIdOutput(): MRTNode {
+  const edgeId = varying(attribute(STUD_EDGE_ID, "uint").toFloat());
+  return mrt({ [ID_OUTPUT]: unpackEdgeId(edgeId, float(0)) });
+}
+
 function setupForPass(material: LookMaterial, builder: NodeBuilder, setup: () => void): void {
   const passOutputs: MRTNode | null = builder.renderer.getMRT();
   if (passOutputs === null) material.mrtNode = null;
@@ -410,6 +417,8 @@ export class PlasticMaterials {
   private readonly instanced = new Map<number, MeshStandardNodeMaterial>();
   private readonly fixed = new Map<number, MeshStandardNodeMaterial>();
   private readonly basis = new Map<number, MeshStandardNodeMaterial>();
+  private readonly basisLooks = new Map<Material, MaterialLook>();
+  private readonly batchedBasis = new Map<Material, MeshStandardNodeMaterial>();
   private readonly merged = new Map<number, MeshStandardNodeMaterial>();
   private readonly tinted: MeshStandardNodeMaterial[] = [];
   private shownTint: MaterialTint = UNTINTED;
@@ -470,6 +479,7 @@ export class PlasticMaterials {
     for (const cache of [this.instanced, this.fixed, this.basis, this.merged]) {
       for (const material of cache.values()) this.applyPass(material);
     }
+    for (const material of this.batchedBasis.values()) this.applyPass(material);
   }
 
   private applyPass(material: MeshStandardNodeMaterial): void {
@@ -530,7 +540,7 @@ export class PlasticMaterials {
   }
 
   private createBasisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
-    return this.adopt(
+    const material = this.adopt(
       this.basis,
       look.key,
       this.scaledByFinish(
@@ -550,6 +560,33 @@ export class PlasticMaterials {
         look,
       ),
     );
+    this.basisLooks.set(material, look);
+    return material;
+  }
+
+  batchedStuds(source: Material): MeshStandardNodeMaterial | undefined {
+    const existing = this.batchedBasis.get(source);
+    if (existing) return existing;
+    const look = this.basisLooks.get(source);
+    if (!look || source.transparent || this.hatch || this.emissiveOver) return undefined;
+    const material = vertexPlacedMaterial(
+      this.plastic,
+      this.opacityOf(look.alpha),
+      finishLookAt(look.finish),
+      this.lookups,
+      applyStudBasis,
+    );
+    withLookOutputs(material, look, this.lookups, studColorIndex(), null);
+    material.lookOutputs = edgeOutputOf(this.lookups, studColorIndex()).merge(
+      batchedStudIdOutput(),
+    );
+    material.mrtNode = material.lookOutputs;
+    const scaled = this.scaledByFinish(material, look);
+    this.applyTint(scaled);
+    this.applyPass(scaled);
+    this.tinted.push(scaled);
+    this.batchedBasis.set(source, scaled);
+    return scaled;
   }
 
   mergedRows(look: MaterialLook): MeshStandardNodeMaterial {

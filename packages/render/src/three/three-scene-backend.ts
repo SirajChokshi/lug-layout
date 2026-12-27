@@ -112,7 +112,6 @@ import { DrawnParts, ShadowCasters, VehicleGroup } from "./drawn-parts.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
-import { cacheWebGlBlending } from "./webgl-blending.ts";
 import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
 import {
@@ -245,6 +244,7 @@ import { StillShadowNode } from "./still-shadow-node.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX, STUD_PITCH_LDU } from "./stud-detail.ts";
 import { StudMesh, studGeometry } from "./stud-mesh.ts";
+import { StudBatches } from "./stud-batches.ts";
 import { skyEnvironment } from "./sky-environment.ts";
 import { isSoftwareRasterizer } from "./software-adapter.ts";
 
@@ -2389,12 +2389,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
-    const gl = webGl2Context(renderer.backend);
-    if (gl) cacheWebGlBlending(gl, renderer.backend);
     renderer.info.autoReset = false;
     this.setPixelRatio(renderer, config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
-    renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
+    const drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
+    if (webGl2Context(renderer.backend)) {
+      new StudBatches(
+        this.scene,
+        this.perspective,
+        (material) =>
+          this.materials.batchedStuds(material) ?? this.shellMaterials.batchedStuds(material),
+      ).attach(drawingPipeline);
+    }
+    renderer.drawingPipeline = drawingPipeline;
     this.renderer = renderer;
     this.ground.limitUnderlay(gpuTextureLimit(renderer));
     config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
