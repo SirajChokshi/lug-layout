@@ -59,3 +59,4 @@ test("on WebGPU, a stud sunk into the transparent brick stacked on it shows thro
   );
   expectSunkStudTinted(colours);
 });
+
