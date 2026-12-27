@@ -117,7 +117,7 @@ docs/                   architecture.md, verified-facts.md, proofs.md
 - Later: `turbo run bench`
 
 ## Verify and land
-A PR's required `check` runs the lints and the commit rules. The tests a PR needs, picked from the files it changes, run on GitHub when it lands, once for the whole group it lands with, stacked on the `main` it lands on. `docs/ci.md` has the design.
+A PR's required `check` runs the lints, the commit rules and, when the PR changes `.github`, the tests that read those files. The tests a PR needs, picked from the files it changes, run on GitHub when it lands, once for the whole group it lands with, stacked on the `main` it lands on. `docs/ci.md` has the design.
 
 1. Commit everything, merge `origin/main` into your branch, push, and open the PR with its evidence.
 2. Wait for `check`. `pnpm verify` runs the landing tests on your own machine if you want them before you push. A rerun continues from the last pass, and logs are in `.cache/verify`.
