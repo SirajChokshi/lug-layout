@@ -477,8 +477,8 @@ impl Scene {
                         if checked.votes > 0 {
                             let carried = match checked.support {
                                 Support::Rests => true,
-                                Support::Hangs => stands.is_some(),
-                                Support::RestsPressingUp | Support::RestsOnAddedPins => false,
+                                Support::Hangs | Support::RestsOnAddedPins => stands.is_some(),
+                                Support::RestsPressingUp => false,
                             };
                             let rise = level.abs().min((pose.y_plates - stud_top).abs());
                             if carried {
@@ -681,9 +681,9 @@ fn the_search_picks_the_best_pose_that_asking_about_each_in_the_window_finds() {
             );
             if aimed.step == Step::Settled {
                 tally.settled += 1;
-                let stays = matches!(at_cursor.support, Support::Rests | Support::RestsPressingUp)
-                    && at_cursor.accepted
-                    && at_cursor.votes > 0;
+                let stands = matches!(at_cursor.support, Support::Rests | Support::RestsPressingUp)
+                    || scene.stands(cursor).is_some();
+                let stays = stands && at_cursor.accepted && at_cursor.votes > 0;
                 assert!(stays || expected.is_none(), "seed {seed}, {question}");
                 continue;
             }
@@ -777,7 +777,10 @@ fn joint_near(
         radius: f64::from(cells * STUD_LDU),
     });
     let mut checker = Checker::default();
-    walker.aim(&mut scene.worlds(), &mut checker, aim).unwrap();
+    let aimed = walker.aim(&mut scene.worlds(), &mut checker, aim).unwrap();
+    if aimed.step == Step::Settled {
+        return Some(pose);
+    }
     let advanced = walker
         .advance(&mut scene.worlds(), &mut checker, &mut Budget(None))
         .unwrap();
@@ -881,6 +884,38 @@ fn a_part_searched_alone_still_finds_the_joints_of_the_group_it_is_carried_with(
             .unwrap();
     }
     assert_eq!(carried_by(&mut scene, GROUP_HELD), Some(along_x(0, 0)));
+}
+
+#[test]
+fn a_brick_standing_on_a_smooth_one_is_joined_there_by_the_pins_it_brings() {
+    let mut smooth = brick(1);
+    smooth.connectors.clear();
+    let mut scene = standing(
+        brick(1),
+        &[(smooth, along_x(0, 0)), (brick(1), along_x(STUD_LDU, 0))],
+    );
+    let mut registry = Registry::<dyn LayoutPlugin>::new();
+    registry.add(Box::new(JoinsGroups)).unwrap();
+    scene.plugins = LayoutPlugins::new(registry.seal().unwrap());
+    scene.world.load_part(scene.held, &[]).unwrap();
+    for carried in [GROUP_FRAME, group_member(0)] {
+        scene
+            .world
+            .place(carried, scene.held, along_x(0, 0))
+            .unwrap();
+    }
+    scene.pins = Some(HeldPins {
+        placement: GROUP_HELD,
+        part: scene.held,
+        near: Region {
+            min: [0; 3],
+            max: [0; 3],
+        },
+    });
+    for from in [0, -STUD_LDU] {
+        let near = joint_near(&mut scene, &mut Walker::default(), along_x(from, 3), 2);
+        assert_eq!(near, Some(along_x(0, 3)));
+    }
 }
 
 #[test]

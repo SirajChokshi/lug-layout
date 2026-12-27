@@ -723,8 +723,7 @@ impl Walker {
         };
         let checked = checker.check(worlds, &query, CheckOp::Cursor { support: reaches })?;
         let mated = checked.accepted && checked.votes > 0;
-        let stands = matches!(checked.support, Support::Rests | Support::RestsPressingUp);
-        if !reaches || (mated && stands) {
+        if !reaches || (mated && self.stands(worlds, &aim, window.pose, checked.support)?) {
             return Ok(Aimed {
                 step: Step::Settled,
                 checked,
@@ -1209,11 +1208,22 @@ impl Walker {
         pose: LatticePose,
     ) -> Result<Option<u32>, WalkError> {
         let checked = self.check_at(worlds, checker, aim, pose, CheckOp::Support)?;
-        let carried = match checked.support {
-            Support::Hangs => self.rests_loose_at(worlds, aim, pose)?,
-            support => support == Support::Rests,
-        };
+        let carried = checked.support != Support::RestsPressingUp
+            && self.stands(worlds, aim, pose, checked.support)?;
         Ok(carried.then_some(checked.joints))
+    }
+
+    fn stands(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        aim: &Aim,
+        pose: LatticePose,
+        support: Support,
+    ) -> Result<bool, WalkError> {
+        match support {
+            Support::Rests | Support::RestsPressingUp => Ok(true),
+            Support::Hangs | Support::RestsOnAddedPins => self.rests_loose_at(worlds, aim, pose),
+        }
     }
 
     fn rests_loose_at(
