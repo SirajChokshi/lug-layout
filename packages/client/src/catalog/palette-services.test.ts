@@ -24,6 +24,7 @@ import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
@@ -1779,7 +1780,7 @@ describe("palette drag", () => {
     drag.drop(0, 0, 0);
     drag.end();
     const beforeLoad = placedItems(editor);
-    await vi.waitFor(() => expect(editor.snapshot().activeItem).toBe(CROSSROADS));
+    await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).toBe(CROSSROADS));
     expect({ pending, beforeLoad, placed: placedItems(editor) }).toEqual({
       pending: GREEN_BASEPLATE,
       beforeLoad: [],
@@ -1803,7 +1804,9 @@ describe("palette drag", () => {
       drag.end();
       if (putDown) editor.putDownTrack();
       await vi.waitFor(() => expect(placedItems(editor)).toEqual([GREEN_BASEPLATE]));
-      await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(GREEN_BASEPLATE));
+      await expectWhenNotified(editor, () =>
+        expect(editor.snapshot().activeItem).not.toBe(GREEN_BASEPLATE),
+      );
       return { pending, mode: editor.snapshot().mode };
     };
 
