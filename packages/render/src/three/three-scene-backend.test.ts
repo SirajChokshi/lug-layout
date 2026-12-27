@@ -38,7 +38,7 @@ import {
   type Node,
   type WebGPURenderer,
   type BufferAttribute,
-  type Material,
+  Material,
   type Sphere,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -4911,6 +4911,41 @@ describe("a chunk whose rows have rested", () => {
     expect(disposedWhileAway).toBe(0);
     expect(disposed.mock.calls).toEqual([[0], [1]]);
     expect(mergedMeshes(backend)).toEqual([]);
+  });
+
+  it("has its merged mesh drawn once wherever it lies, so none of its numbers stay in memory, and then only in view", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, { ...handedAndSeeThroughChunk(), originX: OUT_OF_SIGHT_LDU });
+    const rowIds = chunkMeshes(backend).map(({ id }) => id);
+    rest(backend);
+    const [merged] = mergedMeshes(backend);
+    if (!merged) throw new Error("the chunk wasn't merged");
+    const scene: Scene = backend["scene"];
+    const drawFrom = (camera: Camera, overrideMaterial: Material | null) => {
+      const pipeline = new ChunkCullingPipeline(backend["drawnParts"]);
+      const drawn = projected(pipeline, backend, camera);
+      scene.overrideMaterial = overrideMaterial;
+      if (drawn.includes(merged.id)) {
+        const { geometry, material } = merged;
+        merged.onAfterRender({}, scene, camera, geometry, material, null);
+      }
+      scene.overrideMaterial = null;
+      return {
+        merged: drawn.includes(merged.id),
+        rows: drawn.filter((id) => rowIds.includes(id)).length,
+        bytes: geometryBytes(merged.geometry),
+      };
+    };
+    const held = geometryBytes(merged.geometry);
+
+    expect(held).toBeGreaterThan(0);
+    expect(drawFrom(lowView(), new Material())).toEqual({ merged: true, rows: 0, bytes: held });
+    expect(drawFrom(lowView(), null)).toEqual({ merged: true, rows: 0, bytes: 0 });
+    expect(drawFrom(lowView(), null)).toEqual({ merged: false, rows: 0, bytes: 0 });
+    expect(drawFrom(overheadAt(OUT_OF_SIGHT_LDU, 0), null)).toMatchObject({
+      merged: true,
+      bytes: 0,
+    });
   });
 
   it("isn't merged before the far studs have loaded, which rebuild every chunk", () => {
