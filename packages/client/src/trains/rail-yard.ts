@@ -163,7 +163,7 @@ const BODY = 0;
 const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
-export type BehindHead = "turned" | "vacated" | "joint";
+export type BehindHead = "turned" | "turnedShort" | "vacated" | "joint";
 
 export interface RailPick {
   handle: ConsistHandle | null;
@@ -1200,6 +1200,8 @@ export class RailYard implements IRailYard {
     switch (head) {
       case "turned":
         return this.wholeAhead(network, reached, at);
+      case "turnedShort":
+        return { edge: reached, offsetLdu: Math.floor(at + UNROUNDED_TOLERANCE_LDU) };
       case "vacated":
         return this.wholeAhead(network, reached ^ 1, length - at);
       case "joint":

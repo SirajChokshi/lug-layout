@@ -41075,6 +41075,33 @@ it("uncouples the user's wagons from behind the user's flatbed with their joint 
   expectStoodStill(uncoupled.moves(THE_FRONT), 1);
 }, 120_000);
 
+const JOINT_NEAR_THE_WIDE_CURVES_START_LDU = 400;
+
+it("turns the user's caboose round right after it's uncoupled from the user's wagons with their joint inside a third-party wide curve, where rounding its new front up would push its rear into the wagons", async () => {
+  const scene = await myRunWithAWideCurveUnder([
+    { file: MY_BLUE_CABOOSE_FILE, bytes: await myBlueCaboose(), x: MY_WAGONS_HALF_LDU },
+  ]);
+  const { editor } = scene;
+  const { joint, done } = await splitOnCurves(scene, {
+    ...UNCOUPLE_BEHIND_THE_FRONT,
+    spot: { kind: "carried", earlierLdu: JOINT_NEAR_THE_WIDE_CURVES_START_LDU },
+  });
+  editor.rotate(0);
+  const { selectionRefusal, history } = editor.snapshot();
+
+  expect({
+    onACurve: !Number.isInteger(joint.length),
+    uncoupled: done.labels.toSorted(),
+    refusal: selectionRefusal,
+    undo: history.undo,
+  }).toEqual({
+    onACurve: true,
+    uncoupled: [MY_BLUE_CABOOSE_FILE, MY_WAGONS_LABEL].toSorted(),
+    refusal: null,
+    undo: "rotate",
+  });
+}, 120_000);
+
 it("names the user's caboose when it's taken out from between the user's flatbed and the user's wagons, in what it says and in the Undo title", async () => {
   const { editor, backend, container } = await myRunWithAWideCurveUnder(
     await myCabooseThenFlatbedAhead(),

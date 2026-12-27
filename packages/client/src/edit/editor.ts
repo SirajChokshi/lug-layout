@@ -2664,6 +2664,7 @@ const ACTING_ON_IT: Readonly<Record<BlockAction, string>> = {
   replace: "replacing it",
 };
 
+const TURNED_HEADS: ReadonlyArray<BehindHead> = ["turned", "turnedShort"];
 const TURN_ROUND_REFUSED = "Can't turn it round.";
 const REORDER_REFUSED = "Can't move it there in the train.";
 const TAKE_OUT_REFUSED = "Can't take it out.";
@@ -18498,12 +18499,17 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = this.railYard.seatOf(handle);
     if (!ref || !seat) return;
     const label = this.trainLabelOf(handle.pose);
-    const anchor = this.railYard.anchorBehind(handle, seat.lengthLdu, "turned");
-    if (!anchor) {
+    const members = turnedRound(consistMembers(handle.pose));
+    const poses = TURNED_HEADS.flatMap((head) => {
+      const anchor = this.railYard.anchorBehind(handle, seat.lengthLdu, head);
+      return anchor ? [consistOf(members, anchor, handle.pose.name)] : [];
+    });
+    const pose =
+      poses.find((turned) => this.rearrangedRefusal(turned, handle) === null) ?? poses[0];
+    if (!pose) {
       this.update({ selectionRefusal: `Can't turn ${label} round: its rear end isn't on track.` });
       return;
     }
-    const pose = consistOf(turnedRound(consistMembers(handle.pose)), anchor, handle.pose.name);
     const edit = this.rearrange(
       "rotate",
       [{ consist: ref, to: pose }],
