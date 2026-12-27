@@ -114,6 +114,7 @@ import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
 import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
+import { ChunkRenderOrigin } from "./chunk-render-origin.ts";
 import {
   DisplayGround,
   GROUND_CENTRE_X,
@@ -1892,6 +1893,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly bufferTally = new GpuBufferTally();
   private focalLengthPx = 1;
   private renderOriginX = 0;
+  private readonly chunkRenderOrigin = new ChunkRenderOrigin();
   private renderOriginZ = 0;
   private readonly view = new Float64Array(BACKEND_VIEW_FLOATS);
   private readonly planScale = new Float64Array(PLAN_SCALE_FLOATS);
@@ -2396,6 +2398,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
         }),
     );
+    this.chunkRenderOrigin.install(renderer);
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
@@ -3123,6 +3126,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.settleOwners();
     this.maskStandIns(record);
     this.placeGroup(record.group, page.originX, page.originZ);
+    this.chunkRenderOrigin.add(record.group, page.originX, page.originZ);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
     this.staleShadows();
@@ -4899,6 +4903,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const started = performance.now();
     this.renderOriginX = chunkX * CHUNK_LDU;
     this.renderOriginZ = chunkZ * CHUNK_LDU;
+    this.chunkRenderOrigin.set(this.renderOriginX, this.renderOriginZ);
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (record) this.placeGroup(record.group, record.page.originX, record.page.originZ);
