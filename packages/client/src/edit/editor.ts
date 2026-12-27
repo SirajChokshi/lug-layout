@@ -1575,7 +1575,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   restoreHeld(id: string | null, mark: number): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
-  pointerLeave(): void;
+  pointerLeave(touch?: boolean): void;
   surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean;
   surfaceAtPointer(out: Float64Array): boolean;
   aimKeyboard(step: KeyboardStep): void;
@@ -12994,8 +12994,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.pendingTurns = HELD_TURN;
   }
 
-  pointerLeave(): void {
-    this.dismissFillSupport();
+  pointerLeave(touch = false): void {
+    if (!touch) this.dismissFillSupport();
     this.keptAim = false;
     this.hovering = false;
     this.hoverStale = true;

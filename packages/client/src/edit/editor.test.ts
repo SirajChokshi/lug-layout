@@ -36470,7 +36470,8 @@ it.each([
 ])(
   "a drag fill of imported plates that would remove the support of $rider names and outlines the supporting plate until the builder moves on or cancels",
   async ({ stand }) => {
-    const { editor, backend } = await startImportingEditor();
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
     const place = placer(editor, backend);
     const ground = await importUserFile(
       editor,
@@ -36565,8 +36566,76 @@ it.each([
     const canceledPreview = outlines();
     editor.dragEnd(0, 0, 0);
 
+    const touchDrag = (from: readonly [number, number], to: readonly [number, number]): void => {
+      backend.aim(...from);
+      input.pointerDown(fingerOnTable(0));
+      input.pointerMove(fingerOnTable(10));
+      backend.aim(...to);
+      input.pointerMove(fingerOnTable(40));
+    };
+    const touchEnd = (cancelled = false): void => {
+      input.pointerUp(fingerOnTable(40), cancelled);
+      input.pointerLeave(true);
+    };
+    const touchActions: ReadonlyArray<readonly [string, () => void]> = [
+      [
+        "next touch drag",
+        () => {
+          touchDrag([320, -320], [640, -320]);
+        },
+      ],
+      ["escape", () => pressKey(input, "Escape")],
+      ["track", () => pressKey(input, "t")],
+      [
+        "mouse leave",
+        () => {
+          input.pointerLeave(false);
+        },
+      ],
+    ];
+    const touched: Record<string, unknown> = {};
+    for (const [name, action] of touchActions) {
+      await chosen(editor, road);
+      const depth = editor.snapshot().history.undoDepth;
+      touchDrag([320, 320], [960, 320]);
+      const dragging = outlines();
+      touchEnd();
+      const afterTouch = {
+        reason: editor.snapshot().lastFill?.reason,
+        outlines: outlines(),
+      };
+      action();
+      const cleared = outlines();
+      if (name === "next touch drag") touchEnd(true);
+      touched[name] = { dragging, afterTouch, cleared, final: outlines() };
+      while (editor.snapshot().history.undoDepth > depth) editor.undo(0);
+    }
+
     const outlined = [[640, 0, 960, 320]];
-    expect({ preview, released, kept, stationary, moved, dismissed, canceledPreview }).toEqual({
+    expect({
+      preview,
+      released,
+      kept,
+      stationary,
+      moved,
+      dismissed,
+      canceledPreview,
+      touched,
+    }).toEqual({
+      touched: Object.fromEntries(
+        touchActions.map(([name]) => [
+          name,
+          {
+            dragging: outlined,
+            afterTouch: {
+              reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+              outlines: outlined,
+            },
+            cleared: [],
+            final: [],
+          },
+        ]),
+      ),
       preview: {
         detail: expect.stringContaining("can't replace my-ground at stud 40, 8"),
         outlines: outlined,
