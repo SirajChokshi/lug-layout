@@ -1,7 +1,9 @@
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
-import { TRACK_WORLD } from "../tokens.ts";
+import { listSetupChecklists } from "../plan/setup-checklist-store.ts";
+import { PLAN_SERVICE, PLAN_SHEET_SERVICE, SHEET_SETS, TRACK_WORLD } from "../tokens.ts";
 import { LAYOUT_PENDING } from "./layout-link.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
@@ -29,9 +31,23 @@ function waits(run: () => void): boolean {
   }
 }
 
-it("reports checks as unfinished while the track network of a user's imported track settles", async () => {
+async function importedTrack(planNames: ReadonlyArray<string> = []) {
   const wires: Wire[] = [];
   const { editor, backend, container } = await editorOn(wires, true);
+  const plans = container.get(PLAN_SERVICE);
+  for (const name of planNames) {
+    const planId = plans.createPlan({
+      name,
+      roomWidthMm: 1000,
+      roomDepthMm: 1000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    await settle(wires);
+    plans.activatePlan(planId);
+    plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await settle(wires);
+  }
   const bytes = new TextEncoder().encode(
     [
       "0 a user's track on a baseplate",
@@ -77,12 +93,19 @@ it("reports checks as unfinished while the track network of a user's imported tr
   await frames();
   expect(drawing.pieceCount).toBeGreaterThan(0);
   expect(editor.snapshot().trainClearance.checking).toBe(false);
+  const holdSettling = async () => {
+    wire.holdMain = true;
+    editor.undo(performance.now());
+    wire.deliverToWorker();
+    await new Promise((resolve) => setImmediate(resolve));
+    editor["frameWork"](performance.now());
+  };
+  return { wires, editor, container, plans, drawing, wire, frames, holdSettling };
+}
 
-  wire.holdMain = true;
-  editor.undo(performance.now());
-  wire.deliverToWorker();
-  await new Promise((resolve) => setImmediate(resolve));
-  editor["frameWork"](performance.now());
+it("reports checks as unfinished while the track network of a user's imported track settles", async () => {
+  const { editor, drawing, wire, frames, holdSettling } = await importedTrack();
+  await holdSettling();
   const pending = {
     settling: drawing.graphSettling,
     checking: editor.snapshot().trainClearance.checking,
@@ -103,3 +126,45 @@ it("reports checks as unfinished while the track network of a user's imported tr
     settled: { checking: false, exportWaits: false },
   });
 }, 120_000);
+
+it.each([
+  { change: "only the track network settles", removed: null, saved: ["First"] },
+  { change: "its plan is removed", removed: "First", saved: [] },
+  { change: "its plan is renumbered", removed: "Before", saved: [] },
+])(
+  "a setup checklist waiting for the track network is stored only for its own plan when $change",
+  async ({ removed, saved }) => {
+    const { wires, editor, container, plans, drawing, wire, holdSettling } = await importedTrack([
+      "Before",
+      "First",
+      "Second",
+    ]);
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const idOf = (name: string) => plans.plans().find((plan) => plan.name === name)?.id ?? "";
+    await holdSettling();
+    expect(drawing.graphSettling).toBe(true);
+
+    const saving = container
+      .get(PLAN_SHEET_SERVICE)
+      .saveSetupChecklist(editor, "world", idOf("First"), container.get(SHEET_SETS))
+      .then(
+        () => "saved",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+    if (removed !== null) plans.removePlan(idOf(removed));
+    wire.holdMain = false;
+    const outcome = await pumped(wires, saving);
+
+    expect({
+      outcome,
+      saved: (await listSetupChecklists()).map((list) => list.planName),
+    }).toEqual({
+      outcome:
+        removed === null
+          ? "saved"
+          : "The plan changed while the checklist was being saved. Open it again.",
+      saved,
+    });
+  },
+  120_000,
+);

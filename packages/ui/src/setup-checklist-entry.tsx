@@ -1,6 +1,7 @@
 import {
   keepSetupChecklistOffline,
   findSetupChecklist,
+  followedPlanId,
   listSetupChecklists,
   setupChecklistOfflineReady,
   setupChecklistError,
@@ -36,6 +37,10 @@ export function SetupChecklistEntry({
     setBusy(true);
     setProblem(null);
     let href: string | null = null;
+    let moved = false;
+    const unfollow = plans.onRenamed((renames) => {
+      if (followedPlanId(plan.id, renames) !== plan.id) moved = true;
+    });
     try {
       const before = editor.snapshot();
       const worldId = before.world?.id ?? null;
@@ -60,7 +65,10 @@ export function SetupChecklistEntry({
           return;
         }
       }
-      const id = await sheets.saveSetupChecklist(editor, worldId, plan.id, sheetSets.sets(plan.id));
+      if (moved) {
+        throw new Error("The plan changed while the checklist was being saved. Open it again.");
+      }
+      const id = await sheets.saveSetupChecklist(editor, worldId, plan.id, sheetSets);
       href = setupChecklistUrl(id);
       await keepSetupChecklistOffline();
       location.assign(href);
@@ -70,6 +78,8 @@ export function SetupChecklistEntry({
         href: navigator.onLine ? href : null,
       });
       setBusy(false);
+    } finally {
+      unfollow();
     }
   };
 

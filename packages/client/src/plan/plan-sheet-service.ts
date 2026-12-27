@@ -36,7 +36,7 @@ import {
   type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
-import { WHOLE_PLAN_SELECTION, type SheetSet } from "../sheets/sheet-sets.ts";
+import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import { plural } from "../sheets/sheet-blocks.ts";
 import { buildSetupChecklist } from "./setup-checklist.ts";
 import {
@@ -71,7 +71,12 @@ import type {
   SheetVerdict,
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
-import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
+import {
+  followedPlanId,
+  type IPlanService,
+  type PlanPlacementsView,
+  type PlanRowSegment,
+} from "./plan-service.ts";
 import { notMadeRows, notMadeText } from "./plan-coverage.ts";
 import { buildableAsPlanned, planTally, waitingChecks } from "./plan-verdict.ts";
 
@@ -109,7 +114,7 @@ export interface IPlanSheetService {
     source: IPlanSheetSource,
     worldId: string,
     planId: string,
-    sets: ReadonlyArray<SheetSet>,
+    sheetSets: Pick<ISheetSets, "sets">,
   ): Promise<string>;
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string;
   download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
@@ -297,52 +302,65 @@ export class PlanSheetService implements IPlanSheetService {
     source: IPlanSheetSource,
     worldId: string,
     planId: string,
-    sets: ReadonlyArray<SheetSet>,
+    sheetSets: Pick<ISheetSets, "sets">,
   ): Promise<string> {
     const world = source.bomWorld();
-    const { sheet, unloaded, leftOut, trains, version } = await this.plans.settle(() => {
-      source.settlePlanChecks();
-      return {
-        sheet: this.sheetOf(source, planId, null),
-        unloaded: this.plans.unloadedCount(planId),
-        leftOut: this.plans.leftOutCount(planId),
-        trains: source.setupTrains?.(planId) ?? [],
-        version: this.plans.version(),
-      };
+    let moved = false;
+    const unfollow = this.plans.onRenamed((renames) => {
+      if (followedPlanId(planId, renames) !== planId) moved = true;
     });
-    const missing = [
-      ...(unloaded > 0
-        ? [
-            `${plural(unloaded, "placement", "placements")} hadn't loaded when this checklist was saved.`,
-          ]
-        : []),
-      ...(leftOut > 0
-        ? [
-            `${plural(leftOut, "placement", "placements")} ${leftOut === 1 ? "is" : "are"} left out of this plan.`,
-          ]
-        : []),
-    ];
-    const id = setupChecklistId(worldId, sheet.name);
-    const previous = findSetupChecklist(
-      await listSetupChecklists(),
-      worldId,
-      { id: planId, name: sheet.name },
-      this.plans.plans(),
-    );
-    const checklist = await buildSetupChecklist(
-      { id, worldId, planId },
-      source.worldName(),
-      sheet,
-      trains,
-      sets,
-      missing,
-      { composer: this.composer, svg: this.svg, nextTask: this.nextTask },
-    );
-    if (source.bomWorld() !== world || this.plans.version() !== version) {
-      throw new Error("The plan changed while the checklist was being saved. Open it again.");
+    const unchanged = (version = this.plans.version()): void => {
+      if (moved || source.bomWorld() !== world || this.plans.version() !== version) {
+        throw new Error("The plan changed while the checklist was being saved. Open it again.");
+      }
+    };
+    try {
+      const { sheet, unloaded, leftOut, trains, sets, version } = await this.plans.settle(() => {
+        unchanged();
+        source.settlePlanChecks();
+        return {
+          sheet: this.sheetOf(source, planId, null),
+          unloaded: this.plans.unloadedCount(planId),
+          leftOut: this.plans.leftOutCount(planId),
+          trains: source.setupTrains?.(planId) ?? [],
+          sets: sheetSets.sets(planId),
+          version: this.plans.version(),
+        };
+      });
+      const missing = [
+        ...(unloaded > 0
+          ? [
+              `${plural(unloaded, "placement", "placements")} hadn't loaded when this checklist was saved.`,
+            ]
+          : []),
+        ...(leftOut > 0
+          ? [
+              `${plural(leftOut, "placement", "placements")} ${leftOut === 1 ? "is" : "are"} left out of this plan.`,
+            ]
+          : []),
+      ];
+      const id = setupChecklistId(worldId, sheet.name);
+      const previous = findSetupChecklist(
+        await listSetupChecklists(),
+        worldId,
+        { id: planId, name: sheet.name },
+        this.plans.plans(),
+      );
+      const checklist = await buildSetupChecklist(
+        { id, worldId, planId },
+        source.worldName(),
+        sheet,
+        trains,
+        sets,
+        missing,
+        { composer: this.composer, svg: this.svg, nextTask: this.nextTask },
+      );
+      unchanged(version);
+      await saveSetupChecklist(checklist, previous?.id ?? id);
+      return id;
+    } finally {
+      unfollow();
     }
-    await saveSetupChecklist(checklist, previous?.id ?? id);
-    return id;
   }
 
   async download(
