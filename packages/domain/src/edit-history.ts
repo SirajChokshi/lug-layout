@@ -487,9 +487,13 @@ function newestSteps<T>(
 }
 
 function poseKey(pose: unknown): string {
-  return JSON.stringify(pose, (_key, value: unknown) =>
-    typeof value === "bigint" ? `${value}n` : value,
-  );
+  try {
+    return JSON.stringify(pose);
+  } catch {
+    return JSON.stringify(pose, (_key, value: unknown) =>
+      typeof value === "bigint" ? `${value}n` : value,
+    );
+  }
 }
 
 function keyed<H>(handles: ReadonlyArray<H>, keyOf: (handle: H) => string): Map<H, string> {
@@ -796,7 +800,7 @@ export class EditHistory {
 
   stored(names: HistoryNames, binding: HistoryBinding): StoredHistory | null {
     const consistKeys = keyed(binding.consists(), (handle) =>
-      poseKey(namedConsist(handle.pose, names)),
+      consistKey(namedConsist(handle.pose, names)),
     );
     const refs = new Map<Ref, number>();
     const placements: Array<string | null> = [];
@@ -888,7 +892,7 @@ export class EditHistory {
     if (this.done.length > 0 || this.undone.length > 0) return false;
     try {
       const consistHandles = byKey(
-        keyed(binding.consists(), (handle) => poseKey(namedConsist(handle.pose, names))),
+        keyed(binding.consists(), (handle) => consistKey(namedConsist(handle.pose, names))),
       );
       const refs = stored.placements.map((key) => {
         if (key === null) return new Ref(this);
@@ -900,7 +904,7 @@ export class EditHistory {
       });
       const trains = stored.consists.map((key) => {
         if (key === null) return new TrainRef(this);
-        const handle = consistHandles.get(key);
+        const handle = consistHandles.get(storedConsistKey(key));
         if (!handle) throw new Error("a kept train is gone");
         const adopted = binding.consistRef(handle);
         return this.ownConsist(adopted ?? this.adoptConsist(handle));
@@ -1269,6 +1273,19 @@ function namedConsist(pose: ConsistPose, names: HistoryNames): NamedConsist {
     },
     coupled: coupled.map((vehicle) => namedVehicle(vehicle, names)),
   };
+}
+
+function consistKey(pose: unknown): string {
+  return JSON.stringify(pose, (_key, value: unknown) => {
+    if (typeof value === "bigint") return `${value}n`;
+    if (!isRecord(value) || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)));
+  });
+}
+
+function storedConsistKey(key: string): string {
+  const split = key.lastIndexOf("#");
+  return `${consistKey(JSON.parse(key.slice(0, split)))}${key.slice(split)}`;
 }
 
 function numberedConsist(pose: NamedConsist, names: HistoryNames): ConsistPose {

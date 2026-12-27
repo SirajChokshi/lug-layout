@@ -9,8 +9,8 @@ import {
 } from "@brr/import";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import type { StudioRejection } from "@brr/schema/bundle";
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
 import type { InputFormat } from "./corpus.ts";
@@ -38,6 +38,16 @@ function keyOf(url: string): string {
   return createHash("sha256").update(url).digest("hex");
 }
 
+async function writeCacheFile(path: string, contents: string | Uint8Array): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, contents);
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 export function cachingFetch(directory: string): FetchFunction {
   return async (url) => {
     const path = join(directory, keyOf(url));
@@ -49,12 +59,12 @@ export function cachingFetch(directory: string): FetchFunction {
     const response = await fetch(url);
     await mkdir(directory, { recursive: true });
     if (response.status === HTTP_NOT_FOUND) {
-      await writeFile(path + NOT_FOUND_MARKER, url);
+      await writeCacheFile(path + NOT_FOUND_MARKER, url);
       return new Response(null, { status: HTTP_NOT_FOUND });
     }
     if (!response.ok) return response;
     const bytes = new Uint8Array(await response.arrayBuffer());
-    await writeFile(path, bytes);
+    await writeCacheFile(path, bytes);
     return new Response(bytes);
   };
 }
