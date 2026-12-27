@@ -168,17 +168,17 @@ const CASES: ReadonlyArray<FitCase> = [
   },
 ];
 
+async function fit(models: ReadonlyArray<LduRect>, plans: ReadonlyArray<FitPlan>) {
+  const output = await runJudge.fitSurfaces(encodeTableFits(placements(models), plans));
+  if (output === null) throw new Error("the layout worker returned no table fit");
+  return decodeTableFits(
+    plans.flatMap((plan) => plan.tables),
+    output,
+  );
+}
+
 describe("fitting tables to models", () => {
   beforeAll(() => serveRunFramesInTests());
-
-  const fit = async (models: ReadonlyArray<LduRect>, plans: ReadonlyArray<FitPlan>) => {
-    const output = await runJudge.fitSurfaces(encodeTableFits(placements(models), plans));
-    if (output === null) throw new Error("the layout worker returned no table fit");
-    return decodeTableFits(
-      plans.flatMap((plan) => plan.tables),
-      output,
-    );
-  };
 
   it.each(CASES)("$name", async ({ tables, models, obstacles, rooms, otherPlan, fitted }) => {
     const [first] = tables;

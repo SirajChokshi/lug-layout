@@ -864,7 +864,12 @@ export type EngineCall =
       readonly trackFloats: Float64Array;
       readonly trackFloatStarts: Uint32Array;
     }
-  | { readonly op: "runFrameJudge"; readonly ticket: number; readonly input: Float64Array; readonly fit?: true }
+  | {
+      readonly op: "runFrameJudge";
+      readonly ticket: number;
+      readonly input: Float64Array;
+      readonly fit?: true;
+    }
   | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
   | {
       readonly op: "shapeMate";
