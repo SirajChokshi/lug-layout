@@ -310,6 +310,7 @@ import {
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
   LAYOUT_DRIVE,
+  LAYOUT_LINK,
   LAYOUT_WORKER,
   MODEL_TABLES,
   PLAN_SERVICE,
@@ -54459,6 +54460,45 @@ it("names the train whose track reaches a custom gantry, not a train of the same
       `my-gantry.ldr at stud 28, 23 is in the way of the ${CABOOSE_NAME} of ${CABOOSE_NAME} + 1: the train sweeps into it as it runs past on a straight.`,
     ],
   ]);
+}, 180_000);
+
+it("asks about a model again after a track change only when the change brings the trains to it, and then lists it as in their way", async () => {
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [8 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = placer(editor, backend);
+  await place(CABOOSE, -24 * STUD, 0);
+  editor.chooseItem(null);
+  const near = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await place(near, 40 * STUD, -9 * STUD);
+  const far = await importUserFile(editor, "my-far-gantry.ldr", gantry("my-far-gantry.ldr"));
+  await place(far, -32 * STUD, 24 * STUD);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+  const envelopes = vi.spyOn(container.get(LAYOUT_LINK), "envelopes");
+  const askedWhile = async (change: () => void) => {
+    envelopes.mockClear();
+    change();
+    await clearanceSettled(editor, frame);
+    return {
+      checks: envelopes.mock.calls.filter(([call]) => call.op === "check").length,
+      blocked: editor.snapshot().trainClearance.blocked.map(({ model }) => model),
+    };
+  };
+  const lay = (from: readonly [number, number], to: readonly [number, number]) => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, from, to);
+    editor.chooseItem(null);
+  };
+  const outOfReach = await askedWhile(() => lay([-40 * STUD, 40 * STUD], [40 * STUD, 40 * STUD]));
+  const extended = await askedWhile(() => lay([8 * STUD, 0], [40 * STUD, 0]));
+  const shortened = await askedWhile(() => editor.undo(0));
+
+  expect(outOfReach).toEqual({ checks: 0, blocked: [] });
+  expect(extended).toEqual({ checks: 1, blocked: ["my-gantry.ldr"] });
+  expect(shortened).toEqual({ checks: 1, blocked: [] });
 }, 180_000);
 
 it("takes the trains' swept envelope off the plan the moment the track under it changes, and draws it again once the trains are checked", async () => {

@@ -4855,11 +4855,22 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
 const ENVELOPE_STEP_LDU = 4;
 const ENVELOPE_LIFT_LDU = 4;
 
+const NO_PARTS: ReadonlySet<number> = new Set();
+
+function sameParts(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const part of a) if (!b.has(part)) return false;
+  return true;
+}
+
 class ClearancePose {
   x = 0;
   z = 0;
   yPlates = 0;
   rot = 0;
+  placeable: Placeable | null = null;
+  carried: ReadonlySet<number> = NO_PARTS;
+  riding: ReadonlySet<number> = NO_PARTS;
 
   takeFrom(handle: PlacementHandle): void {
     this.x = handle.x;
@@ -4880,10 +4891,17 @@ class ClearancePose {
 
 class ClearanceRecord extends ClearancePose {
   model = -1;
+  job = 0;
   revision = -1;
   seen = 0;
   verdict: TrainClearance | null = null;
   block: TrainBlock | null = null;
+}
+
+function settleVerdict(record: ClearanceRecord, verdict: TrainClearance): void {
+  if (record.verdict === verdict) return;
+  record.verdict = verdict;
+  record.block = trainBlockOf(verdict);
 }
 
 class BlockList {
@@ -6329,6 +6347,7 @@ export class Editor implements IEditor, IEditedWorld {
     trainsVersion: () => this.railYard.trainsVersion(),
     namesVersion: () => this.railYard.namesVersion(),
     solids: () => this.catalog.partSolids(),
+    answeredJobs: () => this.answeredClearances(),
   });
   private readonly clearanceIds = new IdTable(CLEARANCE_RECORD_SLOTS);
   private readonly clearanceRecords: ClearanceRecord[] = [];
@@ -8979,6 +8998,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.clearanceModel = model;
         const pose = this.clearanceJobPose;
         pose.takeFrom(model.handle);
+        pose.placeable = model.placeable;
+        pose.carried = this.trackWorld.carriedParts(model.placeable);
+        pose.riding = this.ridingIn(model);
         const count = this.writeObstacleBoxes(
           model.placeable,
           pose.x,
@@ -9002,6 +9024,31 @@ export class Editor implements IEditor, IEditedWorld {
   private recordOf(model: PlacedModel): ClearanceRecord | undefined {
     const index = this.clearanceIds.get(model.id);
     return index === NO_ID ? undefined : this.clearanceRecords[index];
+  }
+
+  private answeredClearances(): Uint32Array {
+    return Uint32Array.from(this.clearanceRecords, ({ job }) => job).filter((job) => job !== 0);
+  }
+
+  private ridingIn(model: PlacedModel): ReadonlySet<number> {
+    return this.railYard.ridingInstances().get(model) ?? NO_PARTS;
+  }
+
+  private stillStands(record: ClearanceRecord, model: PlacedModel): boolean {
+    if (
+      record.verdict === null ||
+      !record.standsAt(model.handle) ||
+      record.placeable !== model.placeable ||
+      record.carried !== this.trackWorld.carriedParts(model.placeable) ||
+      !sameParts(record.riding, this.ridingIn(model))
+    ) {
+      return false;
+    }
+    const verdict = this.clearance.standing(record.job, record.verdict);
+    if (verdict === null) return false;
+    record.revision = this.verdictEpoch;
+    settleVerdict(record, verdict);
+    return true;
   }
 
   private newRecord(model: PlacedModel): ClearanceRecord {
@@ -9028,6 +9075,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!record || record.model === -1 || record.seen === this.clearanceGeneration) continue;
       this.clearanceIds.delete(record.model);
       record.model = -1;
+      record.job = 0;
+      record.placeable = null;
       record.verdict = null;
       record.block = null;
       this.freeClearanceRecords[this.freeClearanceCount] = index;
@@ -9042,12 +9091,13 @@ export class Editor implements IEditor, IEditedWorld {
     record.z = pose.z;
     record.yPlates = pose.yPlates;
     record.rot = pose.rot;
+    record.placeable = pose.placeable;
+    record.carried = pose.carried;
+    record.riding = pose.riding;
+    record.job = this.clearance.checkJob();
     record.revision = this.verdictEpoch;
     record.seen = this.clearanceGeneration;
-    if (record.verdict !== verdict) {
-      record.verdict = verdict;
-      record.block = trainBlockOf(verdict);
-    }
+    settleVerdict(record, verdict);
   }
 
   private settledAt(record: ClearanceRecord, handle: PlacementHandle): boolean {
@@ -9076,6 +9126,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (record !== undefined) record.seen = this.clearanceGeneration;
       if (!ready) continue;
       if (record !== undefined && this.settledAt(record, model.handle)) continue;
+      if (record !== undefined && this.stillStands(record, model)) continue;
       if (running?.id === model.id && this.clearanceJobPose.standsAt(model.handle)) {
         runningLive = true;
         continue;

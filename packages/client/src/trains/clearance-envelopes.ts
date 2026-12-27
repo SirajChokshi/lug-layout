@@ -35,6 +35,7 @@ export interface ClearanceSources {
   trainsVersion(): number;
   namesVersion(): number;
   solids(): IPartSolids;
+  answeredJobs(): Uint32Array;
 }
 
 export type EnvelopeState =
@@ -65,6 +66,7 @@ const NO_SEGMENTS = new Float64Array(0);
 const NO_ENGINE: EnvelopeState = { kind: "noEngine" };
 const NO_TRAINS: EnvelopeState = { kind: "noTrains" };
 const ENVELOPE_MADE: EnvelopeResult = { made: true, failed: null };
+const NEVER_ASKED = 0;
 
 const PIECE_PHRASE: Readonly<Record<PieceKind, string>> = {
   straight: "a straight",
@@ -215,11 +217,15 @@ function settled(built: Built): EnvelopeState | null {
   return built.state;
 }
 
+function withoutGuideway(built: Built): void {
+  if (built.guideway !== null) built.kernel.guidewayDrop(built.guideway);
+  built.guideway = null;
+}
+
 function freed(built: Built): void {
   if (built.envelope !== null) built.kernel.envelopeDrop(built.envelope);
-  if (built.guideway !== null) built.kernel.guidewayDrop(built.guideway);
   built.envelope = null;
-  built.guideway = null;
+  withoutGuideway(built);
 }
 
 interface DrawnOutline {
@@ -290,7 +296,9 @@ function trainsNamed(labels: ReadonlyArray<string>, sections: ReadonlyArray<numb
 
 export class ClearanceEnvelopes {
   private built: Built | null = null;
+  private former: Built | null = null;
   private checking: Built | null = null;
+  private job = NEVER_ASKED;
   private version = 0;
   private labelsVersion = 0;
   private seenKernel: EnvelopeKernel | null = null;
@@ -358,6 +366,7 @@ export class ClearanceEnvelopes {
   startCheck(boxes: Float64Array, count: number): TrainClearance | null {
     const built = this.current();
     this.checking = null;
+    this.job = NEVER_ASKED;
     if (!built || built.envelope === null || count === 0) return CLEAR;
     const first = built.kernel.envelopeCheckStart(
       built.envelope,
@@ -366,6 +375,7 @@ export class ClearanceEnvelopes {
       CLEARANCE_BUDGET,
       CHECK_UNITS_PER_CALL,
     );
+    this.job = built.kernel.lastCheckJob();
     if (first) return this.explain(built, first);
     this.checking = built;
     return this.continueCheck();
@@ -378,6 +388,17 @@ export class ClearanceEnvelopes {
     if (!verdict) return null;
     this.checking = null;
     return this.explain(built, verdict);
+  }
+
+  checkJob(): number {
+    return this.job;
+  }
+
+  standing(job: number, verdict: TrainClearance): TrainClearance | null {
+    const built = this.current();
+    if (!built || built.envelope === null) return null;
+    if (!built.kernel.envelopeStands(built.envelope, job)) return null;
+    return verdict.kind === "unsure" ? built.unsure : verdict;
   }
 
   checkInProgress(): boolean {
@@ -419,6 +440,7 @@ export class ClearanceEnvelopes {
 
   dispose(): void {
     this.release();
+    this.dropFormer();
   }
 
   private explain(built: Built, verdict: KernelClearance): TrainClearance {
@@ -452,8 +474,15 @@ export class ClearanceEnvelopes {
     const built = this.built;
     this.checking = null;
     if (!built) return;
-    freed(built);
+    this.dropFormer();
+    withoutGuideway(built);
+    this.former = built;
     this.built = null;
+  }
+
+  private dropFormer(): void {
+    if (this.former) freed(this.former);
+    this.former = null;
   }
 
   private unchangedSince(kernel: EnvelopeKernel | null, rails: RailTrack | null): boolean {
@@ -491,15 +520,21 @@ export class ClearanceEnvelopes {
     }
     this.release();
     this.version++;
-    this.built = this.build(kernel, rails, trains);
+    this.built = this.build(kernel, rails, trains, this.former);
+    this.dropFormer();
     return this.built;
   }
 
-  private build(kernel: EnvelopeKernel, rails: RailTrack, trains: ReadonlyArray<RailTrain>): Built {
+  private build(
+    kernel: EnvelopeKernel,
+    rails: RailTrack,
+    trains: ReadonlyArray<RailTrain>,
+    before: Built | null,
+  ): Built {
     const named = trains.map((train) => trainLabel(train.members));
     try {
       const guideway = kernel.guidewayNew(guidewayOf(rails));
-      return this.envelopeOn(kernel, rails, trains, named, guideway);
+      return this.envelopeOn(kernel, rails, trains, named, guideway, before);
     } catch (error) {
       return {
         kernel,
@@ -527,6 +562,7 @@ export class ClearanceEnvelopes {
     trains: ReadonlyArray<RailTrain>,
     named: ReadonlyArray<string>,
     guideway: number,
+    before: Built | null,
   ): Built {
     const solids = this.sources.solids();
     const sections: KernelTrainSection[] = [];
@@ -548,7 +584,11 @@ export class ClearanceEnvelopes {
         });
       });
     });
-    const envelope = sections.length > 0 ? kernel.envelopeNew(guideway, sections) : null;
+    const follows =
+      before && before.kernel === kernel && before.envelope !== null
+        ? { handle: before.envelope, jobs: this.sources.answeredJobs() }
+        : null;
+    const envelope = sections.length > 0 ? kernel.envelopeNew(guideway, sections, follows) : null;
     return {
       kernel,
       rails,

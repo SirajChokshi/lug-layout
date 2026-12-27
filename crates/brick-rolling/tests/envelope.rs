@@ -1,6 +1,6 @@
 use brick_rolling::{
-    Bogie, Element, Envelope, Guide, GuideEdge, Guideway, LocalBox, Outcome, Path, Point, Progress,
-    RailBand, Real, Rigid, Section, Sweep, Train, Verdict, Window, WorldBox,
+    Bogie, Element, Envelope, Guide, GuideEdge, Guideway, LocalBox, Outcome, Outline, Path, Point,
+    Progress, RailBand, Real, Rigid, Section, Sweep, Train, Verdict, Window, WorldBox,
 };
 
 const R40: f64 = 800.0;
@@ -46,14 +46,18 @@ fn coach() -> Section {
 }
 
 fn wagon() -> Section {
+    wagon_with_roof(30.0)
+}
+
+fn wagon_with_roof(half_width: f64) -> Section {
     let body = Rigid::new(vec![
         LocalBox {
             min: [-90.0, 8.0, -50.0],
             max: [130.0, 64.0, 50.0],
         },
         LocalBox {
-            min: [-40.0, 64.0, -30.0],
-            max: [60.0, 96.0, 30.0],
+            min: [-40.0, 64.0, -half_width],
+            max: [60.0, 96.0, half_width],
         },
     ])
     .unwrap();
@@ -594,4 +598,390 @@ fn at_a_buffer_the_last_stretch_and_the_front_overhang_are_in_the_way_and_beyond
         Outcome::Clear
     );
     assert!(BUDGET - budget < 100, "used {}", BUDGET - budget);
+}
+
+const HEADINGS: [(f64, f64); 4] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+const STRAIGHT: f64 = 320.0;
+const OUTLINE_STEP: f64 = 320.0;
+const OUTLINE_BIN: f64 = 80.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct End {
+    at: (f64, f64),
+    heading: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    owner: u32,
+    from: End,
+    turn: f64,
+}
+
+impl Piece {
+    fn to(&self) -> End {
+        let ((x, z), (dx, dz)) = (self.from.at, HEADINGS[self.from.heading]);
+        if self.turn == 0.0 {
+            return End {
+                at: (x + STRAIGHT * dx, z + STRAIGHT * dz),
+                heading: self.from.heading,
+            };
+        }
+        let (nx, nz) = (-dz * self.turn, dx * self.turn);
+        End {
+            at: (x + R40 * (dx + nx), z + R40 * (dz + nz)),
+            heading: (self.from.heading + if self.turn > 0.0 { 1 } else { 3 }) % 4,
+        }
+    }
+
+    fn element(&self) -> Element {
+        let (from, to) = (self.from, self.to());
+        if self.turn == 0.0 {
+            Element::line(
+                Point::exact(from.at.0, from.at.1),
+                Point::exact(to.at.0, to.at.1),
+            )
+        } else {
+            arc(from.at, HEADINGS[from.heading], to.at)
+        }
+    }
+}
+
+fn turned(end: End) -> End {
+    End {
+        at: end.at,
+        heading: (end.heading + 2) % 4,
+    }
+}
+
+fn joined(pieces: &[Piece]) -> Loop {
+    let mut edges = Vec::new();
+    let mut ends = Vec::new();
+    for piece in pieces {
+        let forward = piece.element();
+        for element in [forward, reversed(&forward)] {
+            edges.push(GuideEdge {
+                elements: vec![element],
+                rail: RailBand::level(0.0),
+                owner: piece.owner,
+            });
+        }
+        ends.push((piece.from, piece.to()));
+        ends.push((turned(piece.to()), turned(piece.from)));
+    }
+    let next = ends
+        .iter()
+        .map(|(_, to)| {
+            (0..ends.len())
+                .filter(|&edge| ends[edge].0 == *to)
+                .map(|edge| edge as u32)
+                .collect()
+        })
+        .collect();
+    Loop { edges, next }
+}
+
+fn row_of(count: u32) -> Vec<Piece> {
+    (0..count)
+        .map(|owner| Piece {
+            owner,
+            from: End {
+                at: (f64::from(owner) * STRAIGHT, 0.0),
+                heading: 0,
+            },
+            turn: 0.0,
+        })
+        .collect()
+}
+
+fn standing_on(pieces: &[Piece], owner: u32, section: Section) -> Train {
+    let index = pieces
+        .iter()
+        .position(|piece| piece.owner == owner)
+        .unwrap();
+    Train {
+        section,
+        starts: vec![2 * index],
+    }
+}
+
+fn asked(envelope: &mut Envelope, question: u32, boxes: &[WorldBox]) -> Verdict {
+    let mut check = envelope
+        .begin_check(boxes, SMALL_BUDGET)
+        .remembered_as(question);
+    loop {
+        if let Progress::Done(verdict) = envelope.advance_check(&mut check, usize::MAX) {
+            return verdict;
+        }
+    }
+}
+
+#[test]
+fn a_piece_laid_onto_the_line_asks_again_only_about_the_model_it_brings_the_train_to() {
+    let mut pieces = row_of(8);
+    let far = 7.0 * STRAIGHT;
+    let trackside = [plan_box(100.0, 200.0, 70.0, 140.0, 0.0, 100.0)];
+    let beyond_the_end = [plan_box(far + 700.0, far + 760.0, -20.0, 20.0, 0.0, 100.0)];
+    let train = |pieces: &[Piece]| vec![standing_on(pieces, 0, coach())];
+    let mut envelope = Envelope::new(&joined(&pieces), train(&pieces));
+    assert_eq!(asked(&mut envelope, 1, &trackside), Verdict::Clear);
+    assert_eq!(asked(&mut envelope, 2, &beyond_the_end), Verdict::Clear);
+
+    let apart = Piece {
+        owner: 90,
+        from: End {
+            at: (0.0, 9000.0),
+            heading: 0,
+        },
+        turn: 0.0,
+    };
+    pieces.push(apart);
+    let mut beside = Envelope::new(&joined(&pieces), train(&pieces));
+    beside.take_over(envelope, vec![1, 2], None);
+    assert_eq!(beside.settle(usize::MAX), Some(vec![1, 2]));
+
+    pieces.extend(row_of(10).drain(8..));
+    let mut longer = Envelope::new(&joined(&pieces), train(&pieces));
+    longer.take_over(beside, vec![1, 2], None);
+    assert_eq!(longer.settle(usize::MAX), Some(vec![1]));
+    assert!(matches!(
+        asked(&mut longer, 3, &beyond_the_end),
+        Verdict::Conflict(_)
+    ));
+}
+
+#[test]
+fn a_wagon_swapped_for_one_with_a_wider_roof_on_the_same_track_is_asked_about_again() {
+    let pieces = row_of(4);
+    let swept_by =
+        |section: Section| Envelope::new(&joined(&pieces), vec![standing_on(&pieces, 0, section)]);
+    let beside = [plan_box(500.0, 560.0, 35.0, 45.0, 70.0, 90.0)];
+    let mut envelope = swept_by(wagon());
+    assert_eq!(asked(&mut envelope, 1, &beside), Verdict::Clear);
+    let mut same = swept_by(wagon());
+    same.take_over(envelope, vec![1], None);
+    assert_eq!(same.settle(usize::MAX), Some(vec![1]));
+    let mut other = swept_by(wagon_with_roof(48.0));
+    other.take_over(same, vec![1], None);
+    assert_eq!(other.settle(usize::MAX), Some(Vec::new()));
+    assert!(matches!(
+        asked(&mut other, 2, &beside),
+        Verdict::Conflict(_)
+    ));
+}
+
+#[test]
+fn many_track_changes_before_any_answer_is_compared_are_compared_with_the_answers_themselves() {
+    let pieces = row_of(8);
+    let longer = row_of(10);
+    let far = 7.0 * STRAIGHT;
+    let trackside = [plan_box(100.0, 200.0, 70.0, 140.0, 0.0, 100.0)];
+    let beyond_the_end = [plan_box(far + 700.0, far + 760.0, -20.0, 20.0, 0.0, 100.0)];
+    let on =
+        |pieces: &[Piece]| Envelope::new(&joined(pieces), vec![standing_on(pieces, 0, coach())]);
+    let mut envelope = on(&pieces);
+    assert_eq!(asked(&mut envelope, 1, &trackside), Verdict::Clear);
+    assert_eq!(asked(&mut envelope, 2, &beyond_the_end), Verdict::Clear);
+    let mut unfinished = 0;
+    for change in 1..=100 {
+        let mut next = on(if change % 2 == 0 { &pieces } else { &longer });
+        next.take_over(envelope, vec![1, 2], None);
+        unfinished += usize::from(next.settle(1).is_none());
+        envelope = next;
+    }
+    assert_eq!(unfinished, 100);
+    assert_eq!(envelope.settle(usize::MAX), Some(vec![1, 2]));
+    let mut last = on(&longer);
+    last.take_over(envelope, vec![1, 2], None);
+    assert_eq!(last.settle(usize::MAX), Some(vec![1]));
+}
+
+#[test]
+fn a_model_in_the_way_is_asked_about_again_after_every_track_change() {
+    let pieces = row_of(8);
+    let on_the_rails = [plan_box(1000.0, 1100.0, -20.0, 20.0, 0.0, 100.0)];
+    let train = || vec![standing_on(&row_of(8), 0, coach())];
+    let mut envelope = Envelope::new(&joined(&pieces), train());
+    assert!(matches!(
+        asked(&mut envelope, 1, &on_the_rails),
+        Verdict::Conflict(_)
+    ));
+    let mut again = Envelope::new(&joined(&pieces), train());
+    again.take_over(envelope, vec![1], None);
+    assert_eq!(again.settle(usize::MAX), Some(Vec::new()));
+}
+
+#[test]
+fn an_outline_carried_over_two_track_changes_before_it_is_swept_again_equals_a_fresh_one() {
+    let straight = row_of(4);
+    let and_then = |pieces: &[Piece], turn: f64| {
+        let end = pieces[pieces.len() - 1];
+        let next = Piece {
+            owner: end.owner + 1,
+            from: end.to(),
+            turn,
+        };
+        [pieces, &[next]].concat()
+    };
+    let curved = and_then(&straight, 1.0);
+    let longer = and_then(&curved, 0.0);
+    let on =
+        |pieces: &[Piece]| Envelope::new(&joined(pieces), vec![standing_on(pieces, 0, coach())]);
+    let mut envelope = on(&curved);
+    let mut outline = Outline::new(OUTLINE_STEP, OUTLINE_BIN);
+    assert!(envelope.advance_outline(&mut outline, usize::MAX));
+    for pieces in [&longer, &straight] {
+        let mut next = on(pieces);
+        outline = next.take_over(envelope, Vec::new(), Some(outline)).unwrap();
+        envelope = next;
+    }
+    assert!(envelope.advance_outline(&mut outline, usize::MAX));
+    let (mut carried, mut fresh) = (Vec::new(), Vec::new());
+    envelope.outline_segments(&outline, &mut carried, &mut Vec::new());
+    on(&straight).edges(OUTLINE_STEP, OUTLINE_BIN, &mut fresh);
+    assert_eq!(carried, fresh);
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % sides as u64) as usize
+    }
+
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.below(4097) as f64 / 4096.0
+    }
+}
+
+struct Model {
+    boxes: Vec<WorldBox>,
+    question: u32,
+    verdict: Verdict,
+}
+
+fn random_boxes(dice: &mut Dice, pieces: &[Piece]) -> Vec<WorldBox> {
+    let (x, z) = pieces[dice.below(pieces.len())].from.at;
+    let (x, z) = (
+        x + dice.between(-400.0, 400.0),
+        z + dice.between(-400.0, 400.0),
+    );
+    (0..=dice.below(3))
+        .map(|_| {
+            let (x, z) = (x + dice.between(-90.0, 90.0), z + dice.between(-90.0, 90.0));
+            let (wide, deep) = (dice.between(4.0, 160.0), dice.between(4.0, 160.0));
+            let low = dice.between(0.0, 130.0);
+            plan_box(x, x + wide, z, z + deep, low, low + 80.0)
+        })
+        .collect()
+}
+
+#[test]
+fn answers_kept_over_random_track_and_train_changes_equal_a_full_check() {
+    let mut dice = Dice(0x1234_5678_9abc_def1);
+    let (mut kept, mut lost, mut changed) = (0, 0, 0);
+    for _ in 0..12 {
+        let mut pieces = row_of(6);
+        let mut owner = pieces.len() as u32;
+        let mut second = None;
+        let trains = |pieces: &[Piece], second: Option<u32>| {
+            let mut trains = vec![standing_on(pieces, 0, coach())];
+            trains.extend(second.map(|owner| standing_on(pieces, owner, wagon())));
+            trains
+        };
+        let mut envelope = Envelope::new(&joined(&pieces), trains(&pieces, second));
+        let mut outline = Outline::new(OUTLINE_STEP, OUTLINE_BIN);
+        let mut question = 0;
+        let mut models: Vec<Model> = (0..16)
+            .map(|_| {
+                let boxes = random_boxes(&mut dice, &pieces);
+                question += 1;
+                Model {
+                    verdict: asked(&mut envelope, question, &boxes),
+                    boxes,
+                    question,
+                }
+            })
+            .collect();
+        for _ in 0..14 {
+            for _ in 0..=dice.below(4) {
+                match dice.below(5) {
+                    0 | 1 => {
+                        let from = pieces[dice.below(pieces.len())];
+                        let from = if dice.below(4) == 0 {
+                            turned(from.from)
+                        } else {
+                            from.to()
+                        };
+                        let piece = Piece {
+                            owner,
+                            from,
+                            turn: [0.0, 0.0, 1.0, -1.0][dice.below(4)],
+                        };
+                        owner += 1;
+                        let index = dice.below(pieces.len() + 1);
+                        pieces.insert(index, piece);
+                    }
+                    2 | 3 => {
+                        let index = dice.below(pieces.len());
+                        let gone = pieces[index].owner;
+                        if gone != 0 && second != Some(gone) {
+                            pieces.remove(index);
+                        }
+                    }
+                    _ => {
+                        second = match second {
+                            Some(_) => None,
+                            None => Some(pieces[dice.below(pieces.len())].owner),
+                        };
+                    }
+                }
+                let mut next = Envelope::new(&joined(&pieces), trains(&pieces, second));
+                let questions = models.iter().map(|model| model.question).collect();
+                outline = next
+                    .take_over(envelope, questions, Some(outline))
+                    .unwrap_or_else(|| Outline::new(OUTLINE_STEP, OUTLINE_BIN));
+                envelope = next;
+            }
+            let mut fresh = Envelope::new(&joined(&pieces), trains(&pieces, second));
+            if dice.below(3) > 0 {
+                while !envelope.advance_outline(&mut outline, 1 + dice.below(9)) {}
+                let (mut drawn, mut full) = (Vec::new(), Vec::new());
+                envelope.outline_segments(&outline, &mut drawn, &mut Vec::new());
+                fresh.edges(OUTLINE_STEP, OUTLINE_BIN, &mut full);
+                assert_eq!(drawn, full);
+            } else {
+                envelope.advance_outline(&mut outline, dice.below(60));
+            }
+            let units = 1 + dice.below(40);
+            let standing = loop {
+                if let Some(standing) = envelope.settle(units) {
+                    break standing;
+                }
+            };
+            for model in &mut models {
+                let full = fresh.check(&model.boxes, SMALL_BUDGET);
+                if standing.contains(&model.question) {
+                    kept += 1;
+                    assert_eq!(model.verdict, full);
+                    continue;
+                }
+                lost += 1;
+                if model.verdict != full {
+                    changed += 1;
+                }
+                question += 1;
+                model.question = question;
+                model.verdict = asked(&mut envelope, question, &model.boxes);
+                assert_eq!(model.verdict, full);
+            }
+        }
+    }
+    assert!(
+        kept > 1000 && lost > 200 && changed > 50,
+        "{kept} answers kept, {lost} asked again, {changed} of them different"
+    );
 }

@@ -633,6 +633,48 @@ impl State {
         handle
     }
 
+    pub fn envelope_follow(&mut self, handle: u32, before: u32, jobs: usize) -> i32 {
+        let Some(jobs) = self.words.get(..jobs).map(<[u32]>::to_vec) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let envelopes = &mut self.envelopes.envelopes;
+        if handle == before || !matches!(envelopes.get(handle as usize), Some(Some(_))) {
+            return UNKNOWN_ENVELOPE;
+        }
+        let Some(earlier) = envelopes.get_mut(before as usize).and_then(Option::take) else {
+            return UNKNOWN_ENVELOPE;
+        };
+        let outlines = &mut self.envelopes.outlines;
+        let drawn = outlines.get_mut(before as usize).and_then(Option::take);
+        if let Some(envelope) = envelopes.get_mut(handle as usize).and_then(Option::as_mut) {
+            if let Some(outline) = envelope.take_over(earlier, jobs, drawn) {
+                if outlines.len() <= handle as usize {
+                    outlines.resize_with(handle as usize + 1, || None);
+                }
+                outlines[handle as usize] = Some(outline);
+            }
+        }
+        self.forget_outline(before);
+        0
+    }
+
+    pub fn envelope_settle(&mut self, handle: u32, units: u32) -> i32 {
+        let Some(envelope) = self
+            .envelopes
+            .envelopes
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+        else {
+            return UNKNOWN_ENVELOPE;
+        };
+        let Some(standing) = envelope.settle(units as usize) else {
+            return WORK_PENDING;
+        };
+        self.out.clear();
+        self.out.extend_from_slice(&standing);
+        standing.len() as i32
+    }
+
     pub fn envelope_drop(&mut self, handle: u32) {
         if let Some(entry) = self.envelopes.envelopes.get_mut(handle as usize) {
             *entry = None;
@@ -659,7 +701,14 @@ impl State {
             })
     }
 
-    pub fn envelope_check(&mut self, handle: u32, boxes: usize, budget: u32, units: u32) -> i32 {
+    pub fn envelope_check(
+        &mut self,
+        handle: u32,
+        job: u32,
+        boxes: usize,
+        budget: u32,
+        units: u32,
+    ) -> i32 {
         let Some(staged) = boxes
             .checked_mul(BOX_FLOATS)
             .and_then(|floats| self.floats.get(..floats))
@@ -684,7 +733,7 @@ impl State {
         if checks.len() <= handle as usize {
             checks.resize_with(handle as usize + 1, || None);
         }
-        checks[handle as usize] = Some(envelope.begin_check(&obstacles, budget));
+        checks[handle as usize] = Some(envelope.begin_check(&obstacles, budget).remembered_as(job));
         self.envelope_resume(handle, units)
     }
 
@@ -756,7 +805,6 @@ impl State {
         out_floats.clear();
         out_routes.clear();
         envelope.outline_segments(outline, out_floats, out_routes);
-        *entry = None;
         (out_floats.len() / SEGMENT_OUT_FLOATS) as i32
     }
 
@@ -857,6 +905,18 @@ pub extern "C" fn brr_layout_envelope_new(guideway: u32, trains: usize) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_envelope_follow(handle: u32, before: u32, jobs: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_follow(handle, before, jobs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_settle(handle: u32, units: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_settle(handle, units))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_envelope_size(handle: u32) -> i32 {
     STATE.with_borrow(|state| state.envelope_size(handle))
 }
@@ -865,11 +925,12 @@ pub extern "C" fn brr_layout_envelope_size(handle: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_envelope_check(
     handle: u32,
+    job: u32,
     boxes: usize,
     budget: u32,
     units: u32,
 ) -> i32 {
-    STATE.with_borrow_mut(|state| state.envelope_check(handle, boxes, budget, units))
+    STATE.with_borrow_mut(|state| state.envelope_check(handle, job, boxes, budget, units))
 }
 
 #[allow(unsafe_code)]

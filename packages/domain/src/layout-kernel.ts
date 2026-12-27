@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 97;
+export const LAYOUT_PROTOCOL = 139;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -4925,6 +4925,23 @@ export class LayoutKernel {
     return handle;
   }
 
+  envelopeFollow(handle: number, before: number, jobs: Uint32Array): void {
+    this.stageWords(jobs);
+    const status = this.exports.brr_layout_envelope_follow(handle, before, jobs.length);
+    if (status < 0) throw this.failure(status);
+  }
+
+  envelopeSettle(handle: number, units: number): Uint32Array | null {
+    const standing = this.exports.brr_layout_envelope_settle(handle, units);
+    if (standing === WORK_PENDING) return null;
+    if (standing < 0) throw this.failure(standing);
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      standing,
+    ).slice();
+  }
+
   envelopeSize(handle: number): number {
     const size = this.exports.brr_layout_envelope_size(handle);
     if (size < 0) throw this.failure(size);
@@ -4932,13 +4949,14 @@ export class LayoutKernel {
   }
 
   envelopeCheck(handle: number, boxes: Float64Array, budget: number): KernelClearance {
-    const verdict = this.envelopeCheckStart(handle, boxes, boxCount(boxes), budget, MAX_UNITS);
+    const verdict = this.envelopeCheckStart(handle, 0, boxes, boxCount(boxes), budget, MAX_UNITS);
     if (!verdict) throw this.failure(WORK_PENDING);
     return verdict;
   }
 
   envelopeCheckStart(
     handle: number,
+    job: number,
     boxes: Float64Array,
     count: number,
     budget: number,
@@ -4951,7 +4969,9 @@ export class LayoutKernel {
     const at =
       (this.exports.brr_layout_floats(boxes.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
     this.memoryFloats().set(boxes, at);
-    return this.clearanceOf(this.exports.brr_layout_envelope_check(handle, count, budget, units));
+    return this.clearanceOf(
+      this.exports.brr_layout_envelope_check(handle, job, count, budget, units),
+    );
   }
 
   envelopeCheckResume(handle: number, units: number): KernelClearance | null {

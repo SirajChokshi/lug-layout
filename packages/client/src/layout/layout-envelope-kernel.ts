@@ -1,5 +1,6 @@
 import type {
   EnvelopeReply,
+  FollowedEnvelope,
   KernelClearance,
   KernelGuideway,
   KernelTrainSection,
@@ -22,8 +23,13 @@ export interface EnvelopeKernel {
   guidewayNew(guideway: KernelGuideway): number;
   guidewayResult(handle: number): GuidewayResult | null;
   guidewayDrop(handle: number): void;
-  envelopeNew(guideway: number, sections: ReadonlyArray<KernelTrainSection>): number;
+  envelopeNew(
+    guideway: number,
+    sections: ReadonlyArray<KernelTrainSection>,
+    follows: FollowedEnvelope | null,
+  ): number;
   envelopeResult(handle: number): EnvelopeResult | null;
+  envelopeStands(handle: number, job: number): boolean;
   envelopeDrop(handle: number): void;
   envelopeCheckStart(
     handle: number,
@@ -33,6 +39,7 @@ export interface EnvelopeKernel {
     units: number,
   ): KernelClearance | null;
   envelopeCheckResume(handle: number, units: number): KernelClearance | null;
+  lastCheckJob(): number;
   envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null;
   envelopeOutlineRoutes(count: number): Uint32Array;
 }
@@ -51,8 +58,10 @@ interface Job<T> {
 @injectable()
 export class LayoutEnvelopeKernel implements EnvelopeKernel {
   private nextHandle = 1;
+  private checkJob = 0;
   private readonly guideways = new Map<number, GuidewayResult | null>();
   private readonly envelopes = new Map<number, EnvelopeResult | null>();
+  private readonly standing = new Map<number, ReadonlySet<number> | null>();
   private readonly checks = new Map<number, Job<KernelClearance>>();
   private readonly outlines = new Map<number, Job<Outlined>>();
   private routes: Uint32Array = new Uint32Array(0);
@@ -71,6 +80,11 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
       case "envelope":
         if (this.envelopes.has(reply.handle)) {
           this.envelopes.set(reply.handle, { made: reply.made, failed: reply.failed });
+        }
+        return;
+      case "standing":
+        if (this.envelopes.has(reply.handle)) {
+          this.standing.set(reply.handle, new Set(reply.jobs));
         }
         return;
       case "clearance":
@@ -108,19 +122,30 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
     this.link.envelopes({ op: "dropGuideway", handle });
   }
 
-  envelopeNew(guideway: number, sections: ReadonlyArray<KernelTrainSection>): number {
+  envelopeNew(
+    guideway: number,
+    sections: ReadonlyArray<KernelTrainSection>,
+    follows: FollowedEnvelope | null,
+  ): number {
     const handle = this.nextHandle++;
     this.envelopes.set(handle, null);
-    this.link.envelopes({ op: "envelope", handle, guideway, sections });
+    if (follows) this.standing.set(handle, null);
+    this.link.envelopes({ op: "envelope", handle, guideway, sections, follows });
     return handle;
   }
 
   envelopeResult(handle: number): EnvelopeResult | null {
-    return this.envelopes.get(handle) ?? null;
+    const result = this.envelopes.get(handle) ?? null;
+    return result?.made && this.standing.get(handle) === null ? null : result;
+  }
+
+  envelopeStands(handle: number, job: number): boolean {
+    return this.standing.get(handle)?.has(job) ?? false;
   }
 
   envelopeDrop(handle: number): void {
     this.envelopes.delete(handle);
+    this.standing.delete(handle);
     this.checks.delete(handle);
     this.outlines.delete(handle);
     this.link.envelopes({ op: "dropEnvelope", handle });
@@ -134,9 +159,14 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
     units: number,
   ): KernelClearance | null {
     const job = this.nextHandle++;
+    this.checkJob = job;
     this.checks.set(handle, { job, stepLdu: 0, answer: null });
     this.link.envelopes({ op: "check", handle, job, boxes: boxes.slice(), count, budget, units });
     return this.envelopeCheckResume(handle, units);
+  }
+
+  lastCheckJob(): number {
+    return this.checkJob;
   }
 
   envelopeCheckResume(handle: number, _units: number): KernelClearance | null {

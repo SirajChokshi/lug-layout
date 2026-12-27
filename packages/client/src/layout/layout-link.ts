@@ -1179,6 +1179,10 @@ export class LayoutLink {
         this.closureListener?.(reply);
         this.arrive();
         return;
+      case "standing":
+        this.envelopeListener?.(reply);
+        this.arrive();
+        return;
       case "guideway":
       case "envelope":
         this.owedReplies--;

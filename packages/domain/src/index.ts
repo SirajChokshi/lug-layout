@@ -1052,6 +1052,7 @@ export {
   type ClosureStepped,
   type EnvelopeCall,
   type EnvelopeReply,
+  type FollowedEnvelope,
   type EngineCall,
   type EngineReply,
   type EditorAnswer,

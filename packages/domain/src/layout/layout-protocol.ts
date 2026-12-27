@@ -655,6 +655,11 @@ export type RoadCall =
     }
   | { readonly op: "dropView"; readonly view: number };
 
+export interface FollowedEnvelope {
+  readonly handle: number;
+  readonly jobs: Uint32Array;
+}
+
 export type EnvelopeCall =
   | { readonly op: "guideway"; readonly handle: number; readonly guideway: KernelGuideway }
   | {
@@ -662,6 +667,7 @@ export type EnvelopeCall =
       readonly handle: number;
       readonly guideway: number;
       readonly sections: ReadonlyArray<KernelTrainSection>;
+      readonly follows: FollowedEnvelope | null;
     }
   | {
       readonly op: "check";
@@ -695,6 +701,7 @@ export type EnvelopeReply =
       readonly made: boolean;
       readonly failed: string | null;
     }
+  | { readonly kind: "standing"; readonly handle: number; readonly jobs: Uint32Array }
   | { readonly kind: "clearance"; readonly job: number; readonly verdict: KernelClearance }
   | {
       readonly kind: "outline";

@@ -195,6 +195,8 @@ const STEP_WORDS = 2;
 export const ROAD_SIDES = ["minX", "maxX", "minZ", "maxZ"] as const;
 export const ROAD_STATUSES = ["joined", "open", "flush", "mismatch"] as const;
 const NO_RUN: ReadonlyArray<number> = [];
+const FOLLOW_UNITS_PER_CALL = 1;
+const FOLLOW_MS = 4;
 const NO_SEGMENTS = new Float64Array(0);
 const NO_ROUTES = new Uint32Array(0);
 const BOX_SEAT_ANSWER_WORDS = 7;
@@ -971,7 +973,10 @@ export class LayoutSession {
 
   get busy(): boolean {
     return (
-      this.walk.id !== STALE_WALK || this.clearancesOwed.length > 0 || this.outlinesOwed.length > 0
+      this.walk.id !== STALE_WALK ||
+      this.followsOwed.length > 0 ||
+      this.clearancesOwed.length > 0 ||
+      this.outlinesOwed.length > 0
     );
   }
 
@@ -996,6 +1001,7 @@ export class LayoutSession {
   }
 
   private background = false;
+  private readonly followsOwed: Array<{ readonly handle: number; readonly envelope: number }> = [];
   private readonly clearancesOwed: Array<{
     readonly handle: number;
     readonly envelope: number;
@@ -1018,8 +1024,25 @@ export class LayoutSession {
     }
   }
 
+  private settleFollows(deadlineMs: number): void {
+    const owed = this.followsOwed;
+    while (owed.length > 0 && this.now() < deadlineMs) {
+      const follow = owed[0];
+      if (!follow) break;
+      if (this.envelopes.get(follow.handle) !== follow.envelope) {
+        owed.shift();
+        continue;
+      }
+      const jobs = this.kernel.envelopeSettle(follow.envelope, FOLLOW_UNITS_PER_CALL);
+      if (jobs === null) continue;
+      owed.shift();
+      this.reply({ kind: "standing", handle: follow.handle, jobs });
+    }
+  }
+
   private settleBackground(deadlineMs: number): void {
     const kernel = this.kernel;
+    this.settleFollows(deadlineMs);
     while (this.clearancesOwed.length > 0 && this.now() < deadlineMs) {
       const owed = this.clearancesOwed[0];
       if (!owed) break;
@@ -2976,11 +2999,21 @@ export class LayoutSession {
             guideway === undefined ? "refused" : kernel.envelopeNew(guideway, call.sections);
           this.envelopes.set(call.handle, typeof made === "number" ? made : null);
           const built = typeof made === "number";
+          const before = call.follows ? this.envelopes.get(call.follows.handle) : null;
+          if (typeof made === "number" && call.follows && typeof before === "number") {
+            this.envelopes.delete(call.follows.handle);
+            kernel.envelopeFollow(made, before, call.follows.jobs);
+          }
           this.reply({ kind: "envelope", handle: call.handle, made: built, failed: null });
         } catch (error) {
           const failed = error instanceof Error ? error.message : String(error);
           this.envelopes.set(call.handle, null);
           this.reply({ kind: "envelope", handle: call.handle, made: false, failed });
+        }
+        const envelope = this.envelopes.get(call.handle);
+        if (call.follows && typeof envelope === "number") {
+          this.followsOwed.push({ handle: call.handle, envelope });
+          this.settleFollows(this.background ? this.now() + FOLLOW_MS : Infinity);
         }
         return;
       }
@@ -2990,6 +3023,7 @@ export class LayoutSession {
         if (envelope !== null && this.background) {
           const verdict = kernel.envelopeCheckStart(
             envelope,
+            call.job,
             call.boxes,
             call.count,
             call.budget,
@@ -3637,6 +3671,7 @@ function checked(
 ): KernelClearance {
   let verdict = kernel.envelopeCheckStart(
     envelope,
+    call.job,
     call.boxes,
     call.count,
     call.budget,

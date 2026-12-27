@@ -28,5 +28,8 @@ Positions are found by bracketing: a guide a chord ahead is located with doubles
 
 Splitting stops helping once a stretch is shorter than the brackets around its guides, so such a stretch is set aside until everything else is settled: the vehicle usually hits the obstacle for certain just past it. Each half looks only at the parts its whole stretch could not decide, and a part that surely reaches the obstacle but can never be proved to overlap it, such as one within the lean of a car on a slope, settles as unsure at once.
 
+## After a track change
+An answer depends only on the runs and vehicles whose reach meets the obstacle's box. A new `Envelope` can `take_over` the one before it: `settle` compares, for each remembered question, the runs and vehicles that come near it now with those that did when it was answered, a few at a time, and names the answers that stand. Any difference, in number, order or shape, means the question is asked again, and so does a conflict, because its witness names an edge. When changes follow each other faster than that, the envelopes in between are dropped and the last one is compared with the one that holds the answers. The outline is taken over too: routes whose runs are the same keep it, and the others are swept again.
+
 ## Running trains
 `motion::Railway` runs the trains: it accelerates, brakes, reverses and derails them along the track, and `gear::Poser` poses each vehicle's running gear. Each tick, `play_clearance::PlayClearance` sweeps the train's parts through the distance it travels, so a thin part between two ticks still stops it, and bisects to the last clear pose before it stops.
