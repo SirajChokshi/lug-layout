@@ -220,7 +220,9 @@ fn outlines_that_came_and_went_block_as_the_ones_left_do_in_whole_numbers() {
                 .blocker_beside_joins(placed, &solids.clearance, pair);
             assert_eq!(found, Ok(tops.blocker(&piece, &joins, &[])), "scene {seed}");
 
-            let [x, z] = any_point(random, 80);
+            let corners = solids.standing.iter().flatten().copied();
+            let points: Vec<Point> = corners.chain([any_point(random, 80)]).collect();
+            let [x, z] = [0, 1].map(|axis| random.among(&points)[axis]);
             let over = |(id, shape): (i32, &Shape)| holds(shape, [x, z, 1]).then_some(id);
             let over: Vec<i32> = (0..).zip(&solids.standing).filter_map(over).collect();
             let mut found = Vec::new();
