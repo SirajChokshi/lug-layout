@@ -19,14 +19,17 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import {
+  abs,
   attribute,
   colorSpaceToWorking,
+  dot,
   float,
   instanceColor,
   int,
   ivec2,
   mat3,
   mat4,
+  materialClearcoat,
   materialColor,
   materialEmissive,
   materialOpacity,
@@ -35,9 +38,12 @@ import {
   mrt,
   normalize,
   normalLocal,
+  normalView,
   positionLocal,
+  positionViewDirection,
   referenceAttribute,
   select,
+  smoothstep,
   uint,
   varying,
   vec3,
@@ -57,6 +63,7 @@ const M0_ROUGHNESS = 0.3;
 const PLASTIC_ROUGHNESS = 0.25;
 const PLASTIC_CLEARCOAT = 1;
 const PLASTIC_CLEARCOAT_ROUGHNESS = 0.08;
+const CLEARCOAT_FULL_FACING = 0.5;
 const BASE_LAYER_SPECULAR = 0;
 export const OPAQUE_ALPHA = 255;
 export const LOOKUP_TEXELS_PER_ROW = 1536;
@@ -350,10 +357,16 @@ function sharedParameters(vertexColors: boolean, opacity: number, finish: Finish
   };
 }
 
+function clearcoatFacingEye(): Node<"float"> {
+  const facing = abs(dot(normalView, positionViewDirection));
+  return materialClearcoat.mul(smoothstep(0, CLEARCOAT_FULL_FACING, facing));
+}
+
 function physicalParameters(finish: FinishLook) {
   return {
     roughness: finish.roughness ?? PLASTIC_ROUGHNESS,
     clearcoat: finish.clearcoat ? PLASTIC_CLEARCOAT : 0,
+    clearcoatNode: finish.clearcoat ? clearcoatFacingEye() : null,
     clearcoatRoughness: PLASTIC_CLEARCOAT_ROUGHNESS,
     specularIntensity: BASE_LAYER_SPECULAR,
   };
