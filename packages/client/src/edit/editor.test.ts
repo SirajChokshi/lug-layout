@@ -408,7 +408,7 @@ import { assemblyLabel } from "./assembly-labels.ts";
 import { DEFAULT_WORLD_DOCUMENT, worldShards } from "@brr/schema/world";
 import { NO_PLANS } from "../plan/plan-document.ts";
 import type { Placeable } from "./placeable.ts";
-import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
+import { Editor, type EditorSnapshot, type IEditor, type KeptUndoHistory } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import type { ITrackWorld } from "./track-world.ts";
 import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
@@ -10400,6 +10400,240 @@ async function pieceDeleteRefusal(editor: IEditor): Promise<string | null> {
   await vi.waitFor(() => expect(editor.snapshot().takingOut).toBeNull(), { timeout: 120_000 });
   return editor.snapshot().selectionRefusal;
 }
+
+function undoHistoryText(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === "bigint" ? `${item}n` : item,
+  );
+}
+
+async function undoRestorationEditors() {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const first = await open();
+  const repository = first.container.get(WORLD_REPOSITORY);
+  return { first, open, repository };
+}
+
+async function undoTrainSet(): Promise<Uint8Array> {
+  const wagons = await readFile(MY_WAGONS, "utf8");
+  declareOutsideParts("my-undo-train-set.mpd", [MY_WAGONS_ROOF]);
+  return new TextEncoder().encode(
+    [
+      "0 FILE my-undo-train-set.mpd",
+      "0 My undo train set",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-undo-wagons.ldr",
+      "1 16 0 0 1200 1 0 0 0 1 0 0 0 1 my-undo-shed.ldr",
+      "0 NOFILE",
+      "0 FILE my-undo-wagons.ldr",
+      ...wagons.split("\n").filter((line) => !line.startsWith("0 ")),
+      "0 NOFILE",
+      "0 FILE my-undo-shed.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+it.each(["alone", "coupled"] as const)(
+  "undoes deleting a builder's own train picked from an imported set after reloading, when it stands %s",
+  async (arrangement) => {
+    const { first, open, repository } = await undoRestorationEditors();
+    const { editor, backend } = first;
+    drawOval(editor, backend, TRACK_ITEM_ID, 1200);
+    const set = await importUserFile(editor, "my-undo-train-set.mpd", await undoTrainSet());
+    const picked = await editor.pickSetPiece(set, "my-undo-wagons.ldr");
+    if (picked.kind !== "added") throw new Error("the wagon piece wasn't picked");
+    const place = placer(editor, backend);
+    if (arrangement === "coupled") {
+      const whole = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+      await place(whole, 0, 0);
+      await place(picked.item, -700, 0);
+    } else {
+      await place(picked.item, 0, 0);
+    }
+    editor.chooseItem(null);
+    const before = trainsOf(editor);
+    expect(before.length).toBeGreaterThan(0);
+    selectAt(editor, backend, arrangement === "coupled" ? -700 : 0, 0);
+    editor.deleteSelection(0);
+    await vi.waitFor(() => expect(trainsOf(editor)).not.toEqual(before));
+    const deleted = trainsOf(editor);
+    const world = editor.snapshot().world?.id ?? "";
+    await editor.saveWorld();
+    const kept = (await repository.undoHistory(world)) as KeptUndoHistory;
+    const edits = [...kept.history.done, ...kept.history.undone];
+    expect(undoHistoryText(edits.flatMap((edit) => edit.consists))).toContain(picked.item);
+    expect(undoHistoryText(edits.flatMap((edit) => edit.changes))).not.toContain(picked.item);
+    const trains = edits.flatMap((edit) =>
+      edit.consists.flatMap(({ before: from, after: to }) => [from, to]),
+    );
+    expect(trains.some((train) => train !== null && train.coupled.length > 0)).toBe(
+      arrangement === "coupled",
+    );
+
+    const reopened = await open();
+    if (reopened.editor.snapshot().world?.id !== world) await reopened.editor.openWorld(world);
+    await vi.waitFor(
+      () => expect(reopened.editor.snapshot().history.undoDepth).toBe(kept.history.done.length),
+      { timeout: 30_000 },
+    );
+    expect(trainsOf(reopened.editor)).toEqual(deleted);
+    reopened.editor.undo(0);
+    await vi.waitFor(() => expect(trainsOf(reopened.editor)).toEqual(before));
+    reopened.editor.redo(0);
+    await vi.waitFor(() => expect(trainsOf(reopened.editor)).toEqual(deleted));
+  },
+  240_000,
+);
+
+it.each(["save", "edit", "switch"] as const)(
+  "keeps the right undo history when a builder does %s while restoration is delayed",
+  async (action) => {
+    const { first, open, repository } = await undoRestorationEditors();
+    const { editor, backend } = first;
+    const set = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    await placer(editor, backend)(set, 1280, 0);
+    editor.chooseItem(null);
+    const copy = editor.placedCopies(new Set([set]))[0];
+    if (!copy) throw new Error("the imported set isn't placed");
+    editor.selectPlacements([copy.key]);
+    editor.deleteSelection(0);
+    await vi.waitFor(() => expect(placedRefs(editor)).toHaveLength(1));
+    const world = editor.snapshot().world?.id ?? "";
+    await editor.saveWorld();
+    const original = await repository.undoHistory(world);
+    expect(original).not.toBeNull();
+
+    const restore = Editor.prototype.restoreUndoHistory;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    let holding = true;
+    const spy = vi.spyOn(Editor.prototype, "restoreUndoHistory").mockImplementation(async function (
+      this: Editor,
+      kept: unknown,
+      restored?: (revision: number) => void,
+    ) {
+      if (holding) {
+        holding = false;
+        reached.resolve();
+        await gate.promise;
+        try {
+          return await restore.call(this, kept, restored);
+        } finally {
+          setTimeout(() => finished.resolve(), 0);
+        }
+      }
+      return restore.call(this, kept, restored);
+    });
+    try {
+      const opening = open();
+      await Promise.race([reached.promise, opening]);
+      const timer = setTimeout(() => gate.resolve(), 10_000);
+      const current = await opening;
+      await Promise.race([
+        reached.promise,
+        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+      ]);
+      clearTimeout(timer);
+      expect(holding).toBe(false);
+      const next = current.editor;
+      expect(next.snapshot().world?.id).toBe(world);
+
+      let actual: unknown;
+      let expected: unknown;
+      switch (action) {
+        case "save": {
+          const renamed = await next.renameWorld(world, "Renamed while loading");
+          await next.saveWorld();
+          const during = await repository.undoHistory(world);
+          gate.resolve();
+          await vi.waitFor(() => {
+            if (next.snapshot().history.undo !== "remove")
+              throw new Error("undo history is not restored");
+          });
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 2) throw new Error("undo did not restore the set");
+          });
+          actual = { renamed, during };
+          expected = { renamed: true, during: original };
+          break;
+        }
+        case "edit": {
+          await placer(next, current.backend)(BASEPLATE, -1280, 0);
+          next.chooseItem(null);
+          await next.saveWorld();
+          const edited = (await repository.undoHistory(world)) as KeptUndoHistory;
+          gate.resolve();
+          await finished.promise;
+          const depth = next.snapshot().history.undoDepth;
+          await next.saveWorld();
+          const after = await repository.undoHistory(world);
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 1)
+              throw new Error("undo did not remove the new baseplate");
+          });
+          actual = {
+            saved: edited.history.done.map((edit) => edit.kind),
+            depth,
+            after,
+            undo: next.snapshot().history.undo,
+          };
+          expected = { saved: ["place"], depth: 1, after: edited, undo: null };
+          break;
+        }
+        case "switch": {
+          await next.newWorld("Second");
+          const second = next.snapshot().world?.id ?? "";
+          await placer(next, current.backend)(BASEPLATE, 0, 0);
+          next.chooseItem(null);
+          await next.saveWorld();
+          const secondHistory = await repository.undoHistory(second);
+          gate.resolve();
+          await finished.promise;
+          await next.saveWorld();
+          actual = {
+            first: await repository.undoHistory(world),
+            second: await repository.undoHistory(second),
+            depth: next.snapshot().history.undoDepth,
+          };
+          expected = { first: original, second: secondHistory, depth: 1 };
+          await next.openWorld(world);
+          await vi.waitFor(() => {
+            if (next.snapshot().history.undo !== "remove")
+              throw new Error("undo history is not restored");
+          });
+          break;
+        }
+        default: {
+          const unhandled: never = action;
+          throw new Error(`unhandled action ${String(unhandled)}`);
+        }
+      }
+      expect(actual).toEqual(expected);
+    } finally {
+      gate.resolve();
+      spy.mockRestore();
+    }
+  },
+  240_000,
+);
 
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {

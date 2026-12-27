@@ -28158,19 +28158,51 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  async restoreUndoHistory(kept: unknown): Promise<boolean> {
+  async restoreUndoHistory(kept: unknown, restored?: (revision: number) => void): Promise<boolean> {
     if (!isKeptUndoHistory(kept)) return false;
     const history = this.history;
     const revision = history.revision;
     const stamp = await this.historyStamp();
     const matches = kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted());
     if (!matches || this.history !== history || history.revision !== revision) return false;
+    try {
+      const pieces = [...kept.history.done, ...kept.history.undone].flatMap((edit) =>
+        [
+          ...edit.changes.flatMap(({ before, after }) => [before, after]),
+          ...edit.consists.flatMap(({ before, after }) =>
+            [before, after].flatMap((train) =>
+              train === null
+                ? []
+                : [
+                    train,
+                    ...train.coupled,
+                    ...(train.anchor.track.kind === "carried" ? [train.anchor.track.carrier] : []),
+                  ],
+            ),
+          ),
+        ].flatMap((pose) =>
+          pose !== null && pieceOfRef(pose.ref) !== null
+            ? [{ ref: pose.ref, color: pose.colorId }]
+            : [],
+        ),
+      );
+      if (pieces.length > 0) {
+        await this.catalog.ensurePieces(pieces);
+        const current = await this.historyStamp();
+        const unchanged =
+          kept.stamp === current.sorted || kept.stamp === (await current.unsorted());
+        if (!unchanged || this.history !== history || history.revision !== revision) return false;
+      }
+    } catch {
+      return false;
+    }
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
       return false;
     this.stepTitles = new Map(kept.titles);
     if (Array.isArray(kept.moduleSwaps)) {
       this.moduleSwaps.set(history, new Map(kept.moduleSwaps));
     }
+    restored?.(history.revision);
     await this.loadKeptPlaceables();
     if (this.history !== history) return false;
     this.update({ history: this.historyView() });
