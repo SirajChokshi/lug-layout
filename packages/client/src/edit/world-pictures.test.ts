@@ -186,6 +186,27 @@ it("keeps a train standing on a user's own model's track in the picture of a wor
   expect(on.renderer.counts.get(drawn ?? "")).toBe(whole);
 }, 120_000);
 
+it("leaves a closed editor's undrawn world picture for the next editor that opens the world", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, cottage, 0, 0);
+  const garden = await saved(first, "Garden");
+  first.editor.dispose();
+  first.page.show("hidden");
+  const left = await first.editor.worldPicture(garden.id);
+
+  const next = await tab(origin);
+  const drawn = await pictureOnceOpen(next, garden.id);
+  expect({
+    left,
+    closedDraws: first.renderer.counts.size,
+    nextDraws: next.renderer.counts.size,
+  }).toEqual({ left: null, closedDraws: 0, nextDraws: 1 });
+  expect(drawn).not.toBeNull();
+}, 120_000);
+
 it("shows a closed world's saved picture in the list without reading that world's layout", async () => {
   const on = await tab(new IDBFactory());
   const repository = on.container.get(WORLD_REPOSITORY);
