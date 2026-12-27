@@ -29561,8 +29561,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.compareWithVersion(version);
   }
 
-  removeVersion(version: number): Promise<boolean> {
-    return this.session.removeVersion(version);
+  removeVersion(world: string, version: number): Promise<boolean> {
+    return this.session.removeVersion(world, version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {
