@@ -15417,7 +15417,19 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showHeldGhost(placeable: Placeable): void {
-    this.settleOr("held ghost", () => this.showHeldGhostNow(placeable));
+    let late = false;
+    this.settleOr("held model", () => {
+      if (!late) this.showHeldGhostNow(placeable);
+      else if (this.active === placeable) this.showLateGhost(placeable);
+    });
+    late = true;
+  }
+
+  private showLateGhost(placeable: Placeable): void {
+    this.showHeldGhostNow(placeable);
+    const pose = this.query.placement?.pose;
+    if (pose) this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
+    else if (!this.holdsActionPreview()) this.placeGhost();
   }
 
   private showHeldGhostNow(placeable: Placeable): void {
