@@ -10,7 +10,8 @@ use super::harness::repository_file;
 
 pub const COMPILER_TARGETS: [&str; 1] = ["wasm32-unknown-unknown"];
 const COMPILER_MODULE: &str = "brick_compile_wasm.wasm";
-const BUILD: &str = "tools/cargo-reproducible.sh build --release -p brick-compile-wasm --target wasm32-unknown-unknown";
+const BUILD: &str =
+    "tools/cargo-reproducible.sh build -p brick-compile-wasm --target wasm32-unknown-unknown";
 const SIDES: [&str; 2] = ["imports", "exports"];
 
 #[derive(Default)]
@@ -159,7 +160,7 @@ pub fn built(protocol: u32) -> Value {
     let modules: Map<String, Value> = COMPILER_TARGETS
         .iter()
         .map(|target| {
-            let path = target_dir.join(target).join("release").join(COMPILER_MODULE);
+            let path = target_dir.join(target).join("debug").join(COMPILER_MODULE);
             let shown = path.display().to_string();
             let bytes = fs::read(&path).unwrap_or_else(|e| {
                 panic!("{shown}: {e}; build it with `{BUILD}`, which `pnpm wire-corpus` and `pnpm wire-corpus:check` run first")

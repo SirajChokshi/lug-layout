@@ -16,7 +16,21 @@ interface Scenario {
   readonly input: (camera: ViewCamera, frame: number) => void;
 }
 
+const CHASE_VIEW = {
+  targetX: 1200,
+  targetY: 0,
+  targetZ: 0,
+  distance: 1700,
+  yaw: Math.PI,
+  pitch: 0.32,
+};
+const CHASE_CORNERS = Float64Array.of(1200, 0, -60, 1200, 160, 60, -1200, 0, -60, -1200, 160, 60);
+
 const SCENARIOS: ReadonlyArray<Scenario> = [
+  {
+    name: "Chase a long train",
+    input: (camera) => camera.placeChasedTrain(CHASE_VIEW, CHASE_CORNERS, CHASE_CORNERS.length),
+  },
   { name: "idle", input: () => {} },
   { name: "orbit drag", input: (camera) => camera.orbit(1, 0) },
   {

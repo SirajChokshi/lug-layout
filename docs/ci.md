@@ -36,9 +36,13 @@ Browser tests in CI run without traces, which took a quarter of their time. When
 | `pipeline` | `pins-parity`, `verify-ldraw`, `starter-inputs verify`, and the `--check` of `facts`, `section-vocabulary`, `inventory-errata` and `assembly-compositions` |
 | `tests` | the `library-connectors` binary, the connector records, and the tests of every package but the client |
 
-Every part restores the Rust cache `v0-rust-verify-…` and none saves it, because the cache action never replaces a key that exists: a part that saved first would leave only its own builds under the key that the pull request lanes restore (`.github/actions/rust-tools`). The `rust-cache` job fills that key instead. It runs on `main` alone, restores the same key, and only when the key is missing runs every Rust command of the parts, the engine modules' build and the release binaries, then saves, also when a check fails. `check` doesn't need it, so it never holds a landing.
+Every part restores the Rust cache `v0-rust-verify-…` and none saves it, because the cache action never replaces a key that exists: a part that saved first would leave only its own builds under the key that the pull request lanes restore (`.github/actions/rust-tools`). The `rust-cache` job fills that key instead. It runs on `main` alone, restores the same key, and only when the key is missing runs every Rust command of the parts, the engine modules' build and the release binaries, then saves, also when a check fails. `check` doesn't need it, so it never holds a landing. The same job also saves the compiled workspace crates in `rust-workspace-native-…` and `rust-workspace-wasm-…` when every check succeeds, keyed by the Rust sources. The Rust and WASM parts of `verify` and the pull request Rust lanes restore them, and `.github/actions/rust-workspace-cache` sets the timestamps of files whose content matches the saved cache so Cargo rebuilds only what changed. These CI jobs compile development and test builds without debug information; local builds and production profiles keep their own settings.
 
 `e2e` runs twenty shards and `client-tests` eight. Both take their count from the matrix (`strategy.job-total`), so changing the list is the whole change. The library bake drive runs on e2e shard 2.
+
+`main` saves Turbo's TypeScript, lint, engine and web build results, together with TypeScript's incremental files, in `web-checks-v1-…` (`.github/actions/web-checks-cache`). Later runs restore that cache, and Turbo reruns every task whose inputs changed. Locally, `pnpm typecheck` reuses TypeScript's incremental files after an edit, and `pnpm turbo run '//#lint'` reuses a previous lint result.
+
+Only a full dependency install on `main` saves the pnpm store, so the saved store contains every workspace package. Deployment jobs restore that store without saving it.
 
 ## What waits for `main`
 
