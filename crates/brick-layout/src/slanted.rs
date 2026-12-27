@@ -515,6 +515,7 @@ fn inside_mated(a: &SlantedConnector, b: &SlantedConnector, shapes: &[SnapShape]
 }
 
 const INSIDE_CELL_LDU: f64 = 32.0;
+const LINE_SLACK_LDU: f64 = 1e-3;
 
 fn cell_of(origin: Vector, cell: f64) -> [i64; AXES] {
     origin.map(|v| (v / cell).floor() as i64)
@@ -522,29 +523,34 @@ fn cell_of(origin: Vector, cell: f64) -> [i64; AXES] {
 
 pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<SlantedConnector> {
     let mut closed = vec![false; all.len()];
-    let cell = all
-        .iter()
-        .filter_map(|c| shapes.get(c.shape as usize))
-        .map(|shape| shape.length() * 2.0)
-        .fold(INSIDE_CELL_LDU, f64::max);
-    let mut cells: std::collections::HashMap<[i64; AXES], Vec<usize>> =
-        std::collections::HashMap::new();
+    let mut females: rustc_hash::FxHashMap<[i64; AXES], Vec<usize>> =
+        rustc_hash::FxHashMap::default();
     for (i, connector) in all.iter().enumerate() {
-        cells
-            .entry(cell_of(connector.origin, cell))
-            .or_default()
-            .push(i);
+        if connector.gender != MALE {
+            females
+                .entry(cell_of(connector.origin, INSIDE_CELL_LDU))
+                .or_default()
+                .push(i);
+        }
     }
-    for (i, connector) in all.iter().enumerate() {
-        let [cx, cy, cz] = cell_of(connector.origin, cell);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let Some(near) = cells.get(&[cx + dx, cy + dy, cz + dz]) else {
+    for (i, male) in all.iter().enumerate() {
+        let length = dot(male.axis, male.axis).sqrt();
+        if male.gender != MALE || length == 0.0 {
+            continue;
+        }
+        let reach = male
+            .axis
+            .map(|v| v.abs() / length * JOINT_REACH_LDU + LINE_SLACK_LDU);
+        let low = cell_of(sub(male.origin, reach), INSIDE_CELL_LDU);
+        let high = cell_of(along(male.origin, reach, 1.0), INSIDE_CELL_LDU);
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    let Some(near) = females.get(&[x, y, z]) else {
                         continue;
                     };
                     for &j in near {
-                        if j > i && inside_mated(connector, &all[j], shapes) {
+                        if inside_mated(male, &all[j], shapes) {
                             closed[i] = true;
                             closed[j] = true;
                         }
@@ -1297,6 +1303,55 @@ mod tests {
             owner,
             slanted,
         }
+    }
+
+    fn open_by_every_pair(
+        all: Vec<SlantedConnector>,
+        shapes: &[SnapShape],
+    ) -> Vec<SlantedConnector> {
+        let open: Vec<bool> = all
+            .iter()
+            .map(|a| !all.iter().any(|b| inside_mated(a, b, shapes)))
+            .collect();
+        all.into_iter()
+            .zip(open)
+            .filter_map(|(connector, open)| {
+                (open && round_only(&shapes[connector.shape as usize])).then_some(connector)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn open_connectors_match_comparing_every_pair_beside_a_long_axle() {
+        let shapes = vec![
+            shape(CAP_FAR, &[(5.0, 2.0), (6.0, 5.0)]),
+            shape(CAP_ROOT, &[(5.0, 2.0), (6.0, 5.0)]),
+            shape(CAP_FAR, &[(6.0, 640.0)]),
+            shape(CAP_ROOT, &[(6.0, 640.0)]),
+        ];
+        let mut draws = Draws(11);
+        let mut closed = 0;
+        for _ in 0..200 {
+            let mut all: Vec<SlantedConnector> = (0..24)
+                .map(|instance| drawn_connector(&mut draws, instance, -1, false))
+                .collect();
+            for instance in 24..48 {
+                let on = all[draws.below(24) as usize];
+                let offset = (draws.below(19) as f64 - 9.0) * draws.pick(&[1.0, 8.0]);
+                all.push(SlantedConnector {
+                    origin: along(on.origin, on.axis, offset),
+                    axis: on.axis.map(|v| -v),
+                    shape: draws.pick(&[u32::from(on.gender), 2 + u32::from(on.gender)]),
+                    gender: on.gender ^ 1,
+                    instance,
+                    ..on
+                });
+            }
+            let expected = open_by_every_pair(all.clone(), &shapes);
+            closed += all.len() - expected.len();
+            assert_eq!(open_connectors(all, &shapes), expected);
+        }
+        assert!(closed > 200, "{closed} drawn connectors were closed");
     }
 
     #[test]
