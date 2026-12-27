@@ -273,6 +273,9 @@ impl EditChecks {
         let mut seen = MatesSeen::default();
         let is_removed = |partner: i32| removed.is_some_and(|r| r.contains(&partner));
         solver.mating(at.part, at.pose, |partner, holding| {
+            if partner == at.owner {
+                return;
+            }
             seen.count += 1;
             seen.outside |= !is_removed(partner);
             if holding {
