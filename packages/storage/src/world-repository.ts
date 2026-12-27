@@ -844,11 +844,16 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   async relist(id: string): Promise<WorldIndexEntry | null> {
+    const manifest = await this.storedManifest(id);
+    return manifest && this.writeSummary(id, manifest);
+  }
+
+  private async storedManifest(id: string): Promise<WorldManifestV2 | null> {
     const { manifest: text } = await this.readTexts(id);
     if (typeof text !== "string") return null;
     const json = parseJsonText(text, "manifest");
     const manifest = json.ok ? decodeWorldManifest(json.value, "manifest") : json;
-    return manifest.ok ? this.writeSummary(id, manifest.value) : null;
+    return manifest.ok ? manifest.value : null;
   }
 
   async relistStored(): Promise<void> {
@@ -858,7 +863,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     for (const { name } of await this.factory.databases()) {
       if (!name?.startsWith(WORLD_DATABASE_PREFIX)) continue;
       const id = name.slice(WORLD_DATABASE_PREFIX.length);
-      if (!deleted.has(id) && !listed.has(id)) await this.relist(id).catch(() => null);
+      if (deleted.has(id) || listed.has(id)) continue;
+      const manifest = await this.storedManifest(id).catch(() => null);
+      if (manifest) await this.writeSummary(id, manifest);
     }
   }
 
