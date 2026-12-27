@@ -40178,6 +40178,7 @@ class HeldText implements IAssetFetcher {
   });
   private failure: Error | null = null;
   held = 0;
+  readonly firstHeld = Promise.withResolvers<void>();
 
   constructor(
     private readonly files: IAssetFetcher,
@@ -40191,6 +40192,7 @@ class HeldText implements IAssetFetcher {
   async text(path: string): Promise<string> {
     if (this.holds(path)) {
       this.held++;
+      this.firstHeld.resolve();
       await this.released;
       if (this.failure) throw this.failure;
     }
@@ -41506,6 +41508,25 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
   "runs a Fill tables held back while plates load before later actions, unless cancelled or on another plan: %s",
   async (after) => {
     let holding = false;
+    const waitForFill = async <T>(waiting: Promise<T>, description: string): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          waiting,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(
+                new Error(
+                  `Deferred Fill tables test (${after}) timed out after 30 seconds waiting for ${description}`,
+                ),
+              );
+            }, 30_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     const gate = new HeldText(
       new PerPartConnectorBundle(),
       (path) =>
@@ -41514,13 +41535,29 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
         !path.includes("/connectivity-3811.") &&
         !path.includes("/connectivity-3857."),
     );
-    const { editor, backend, container } = await startEditor([], gate);
+    const { editor, backend, container } = await waitForFill(
+      startEditor([], gate),
+      "the editor to start",
+    );
     const plans = container.get(PLAN_SERVICE);
     plans.drawTable({ minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU });
-    await chosen(editor, BASEPLATE);
+    const baseplate = await waitForFill(
+      loadCatalogItem(container.get(PLACEABLE_CATALOG), BASEPLATE),
+      "the baseplate to load from the catalog",
+    );
+    await waitForFill(
+      container.get(CONNECTOR_TABLES).load(baseplate),
+      "the baseplate's connector file to load",
+    );
     holding = true;
-    await vi.waitFor(() => expect(gate.held).toBeGreaterThan(0));
-    if (after === "undone") await placer(editor, backend)(BASEPLATE, -640, 0);
+    await waitForFill(chosen(editor, BASEPLATE), "the baseplate to be selected");
+    await waitForFill(gate.firstHeld.promise, "a connector file request to be held");
+    expect(gate.held).toBeGreaterThan(0);
+    if (after === "undone")
+      await waitForFill(
+        placer(editor, backend)(BASEPLATE, -640, 0),
+        "the initial baseplate to be placed",
+      );
     expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
 
     editor.fillTables(0);
@@ -41559,8 +41596,11 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
     }
     expect(posesOf(editor)).toEqual(after === "undone" ? ["ldraw:3811@2 -640,0 y0"] : []);
     gate.open();
-    await new Promise<void>((resolve) => editor.inOrder(resolve));
-    await settledChoice(editor);
+    await waitForFill(
+      new Promise<void>((resolve) => editor.inOrder(resolve)),
+      "queued edits to finish after releasing the connector files",
+    );
+    await waitForFill(settledChoice(editor), "the selected item to finish loading");
 
     const filled = after === "kept" || after === "redone" || after === "another item";
     expect({
@@ -41585,7 +41625,10 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
     };
     if (after === "undone") {
       editor.redo(0);
-      await new Promise<void>((resolve) => editor.inOrder(resolve));
+      await waitForFill(
+        new Promise<void>((resolve) => editor.inOrder(resolve)),
+        "the redo of the table fill to finish",
+      );
     }
     expect({
       poses: posesOf(editor).toSorted(),
