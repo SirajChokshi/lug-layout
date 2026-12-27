@@ -15944,7 +15944,7 @@ it("grows the room with a table enlarged past either of its walls in the same un
   expect(undone).toEqual(before);
 });
 
-it("reopens a world with the tables drawn in it, its plans' limits, the active plan and a user's own model checked inside its plan, without an undo step", async () => {
+it("reopens a world with the tables drawn in it, its plans' limits, the active plan and a user's own model checked inside its plan, with only the undo steps it was saved with", async () => {
   const repository = new MemoryRepository();
   const saving = await startImportingEditor(() => repository);
   const cottage = await importUserFile(
@@ -15979,10 +15979,14 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
     }),
   );
 
+  const { history } = saving.editor.snapshot();
+
   const reopened = await startImportingEditor(() => repository);
   const plans = reopened.container.get(PLAN_SERVICE);
   const opened = await checkedPlan(plans);
-  const undo = reopened.editor.snapshot().history.undo;
+  await vi.waitFor(() => expect(reopened.editor.snapshot().history).toEqual(history), {
+    timeout: 10_000,
+  });
   const active = plans.activePlanId() ?? "";
   const extra = plans.addTable(active, {
     name: "Extra",
@@ -15991,12 +15995,13 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
   });
   plans.removeTable(active, extra);
 
+  expect(history).toMatchObject({ undo: "plan", redoDepth: 0 });
   expect(saved).toMatchObject({ active: "Show floor", inside: 2 });
   expect(saved.plans.map((plan) => [plan.name, plan.maxReachMm, plan.tables.length])).toEqual([
     ["Show floor", 900, 1],
     ["Yard", 750, 0],
   ]);
-  expect({ opened, undo }).toEqual({ opened: saved, undo: null });
+  expect(opened).toEqual(saved);
   expect(planWithoutIds(plans)).toEqual(saved.plans);
 }, 240_000);
 
