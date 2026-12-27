@@ -4325,6 +4325,10 @@ footer a {
   color: var(--status-danger);
 }
 
+.welcome-empty {
+  margin-inline-end: var(--space-3);
+}
+
 .welcome-discard {
   margin: 0 0 var(--space-6);
 }
