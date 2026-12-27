@@ -78,6 +78,7 @@ export interface PlanSheetShapes {
 }
 
 export interface IPlanSheetSource extends IBomSource {
+  settlePlanChecks(): void;
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
@@ -350,7 +351,10 @@ export class PlanSheetService implements IPlanSheetService {
     const partsList = this.checked(planId)
       ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
       : null;
-    return this.plans.settle(() => this.sheetOf(source, planId, partsList));
+    return this.plans.settle(() => {
+      source.settlePlanChecks();
+      return this.sheetOf(source, planId, partsList);
+    });
   }
 
   private sheetOf(
