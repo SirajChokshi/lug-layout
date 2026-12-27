@@ -5595,6 +5595,38 @@ describe("notes", () => {
     240_000,
   );
 
+  it("says what an export waits for on a slow link, writes it with the credits it can reach when the rest fail, and asks for those again at the next export", async () => {
+    const { editor, container } = await storingEditor(new IDBFactory());
+    const repository = container.get(WORLD_REPOSITORY);
+    const notices = container.get(NOTICES);
+    const loader = container.get(PART_BUNDLE_LOADER);
+    const loadIndex = loader.loadIndex.bind(loader);
+    const link = Promise.withResolvers<never>();
+    let answering = false;
+    const asked = vi
+      .spyOn(loader, "loadIndex")
+      .mockImplementation((lod) => (lod === "low" && !answering ? link.promise : loadIndex(lod)));
+    const waiting = () => notices.notices().map(({ text }) => text);
+    const waited = "Getting the part credits for the file…";
+
+    const exporting = editor.exportWorld();
+    await vi.waitFor(() => expect(waiting()).toContain(waited), { timeout: 5_000 });
+    link.reject(new TypeError("Failed to fetch"));
+    const first = await exporting;
+    const after = waiting();
+    answering = true;
+    const second = await editor.exportWorld();
+    const asks = asked.mock.calls.length;
+    const third = await editor.exportWorld();
+
+    expect(
+      await Promise.all([first, second, third].map(({ bytes }) => creditsIncomplete(bytes))),
+    ).toEqual([true, false, false]);
+    expect((await repository.readArchive(first.bytes)).ok).toBe(true);
+    expect(after).not.toContain(waited);
+    expect(asked.mock.calls.length).toBe(asks);
+  }, 240_000);
+
   it("opens a world whose stations file is of a newer version read-only, says so in one message naming that file, and leaves the file untouched", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     drawOval(editor, backend);
@@ -8150,6 +8182,12 @@ describe("groups", () => {
     });
   }, 240_000);
 });
+
+async function creditsIncomplete(world: Uint8Array): Promise<boolean> {
+  const zip = await readZip(world);
+  if (!zip.ok) throw new Error(issueText(zip.issues));
+  return new TextDecoder().decode(zip.value.get(CREDITS_FILE)).includes("Incomplete: ");
+}
 
 function storingEditor(factory: IDBFactory, rebind: (bound: Container) => void = () => undefined) {
   return startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
