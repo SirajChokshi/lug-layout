@@ -49,9 +49,16 @@ export interface Publication<TPin> {
   readonly indexFile: string;
   readonly leafNoun: string;
   readonly rebuildCommand: string;
+  readonly transfers?: PublicationTransfers<TPin>;
   pinnedIndex(pin: TPin): PinnedIndex;
   list(file: string, bytes: Uint8Array, pin: TPin): IndexListing;
   contentType(file: string): string;
+}
+
+export interface PublicationTransfers<TPin> {
+  readonly concurrency: number;
+  uploadStore(store: R2ObjectStore, pin: TPin): ObjectStore;
+  read(baseUrl: string): ObjectReader;
 }
 
 export type ServedScope = "indexes" | "all";
@@ -65,12 +72,16 @@ function objectKey<TPin>(publication: Publication<TPin>, file: string): string {
   return `${publication.prefix}/${file}`;
 }
 
-async function runAll<T>(items: ReadonlyArray<T>, work: (item: T) => Promise<void>): Promise<void> {
-  const pending = [...items];
+async function runAll<T>(
+  items: ReadonlyArray<T>,
+  work: (item: T) => Promise<void>,
+  concurrency: number = CONCURRENCY,
+): Promise<void> {
+  const iterator = items.values();
   const worker = async (): Promise<void> => {
-    for (let item = pending.shift(); item !== undefined; item = pending.shift()) await work(item);
+    for (let next = iterator.next(); !next.done; next = iterator.next()) await work(next.value);
   };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  await Promise.all(Array.from({ length: concurrency }, worker));
 }
 
 export type PinnedIndexCheck =
@@ -205,15 +216,19 @@ export async function uploadPublication<TPin>(
   const { index, files } = await publicationFiles(publication, root, pin);
   let uploaded = 0;
   let present = 0;
-  await runAll(files, async (file) => {
-    const bytes = await readFile(join(root, file));
-    if (!isContentAddressed(file, bytes))
-      throw new Error(`${file} is not named by its content hash`);
-    const type = publication.contentType(file);
-    if (await putIfAbsent(store, objectKey(publication, file), bytes, type, encoding))
-      uploaded += 1;
-    else present += 1;
-  });
+  await runAll(
+    files,
+    async (file) => {
+      const bytes = await readFile(join(root, file));
+      if (!isContentAddressed(file, bytes))
+        throw new Error(`${file} is not named by its content hash`);
+      const type = publication.contentType(file);
+      if (await putIfAbsent(store, objectKey(publication, file), bytes, type, encoding))
+        uploaded += 1;
+      else present += 1;
+    },
+    publication.transfers?.concurrency,
+  );
   const key = publicationIndexKey(publication, pin);
   const indexType = publication.contentType(publication.indexFile);
   if (await putIfAbsent(store, key, index, indexType, encoding)) uploaded += 1;
@@ -279,12 +294,16 @@ export async function verifyServedPublication<TPin>(
   };
   await descend(publication.list(publication.indexFile, bytes, pin));
   if (scope === "all") {
-    await runAll(leaves, async (file) => {
-      const leaf = await read(objectKey(publication, file));
-      if (leaf === undefined) problems.push(`${objectKey(publication, file)} is not served`);
-      else if (!isContentAddressed(file, leaf))
-        problems.push(`${objectKey(publication, file)} differs from its content address`);
-    });
+    await runAll(
+      leaves,
+      async (file) => {
+        const leaf = await read(objectKey(publication, file));
+        if (leaf === undefined) problems.push(`${objectKey(publication, file)} is not served`);
+        else if (!isContentAddressed(file, leaf))
+          problems.push(`${objectKey(publication, file)} differs from its content address`);
+      },
+      publication.transfers?.concurrency,
+    );
   }
   return problems.toSorted();
 }
@@ -495,9 +514,10 @@ async function uploadCommand<TPin>(commands: PublicationCommands<TPin>): Promise
   const encoding = await servedEncoding(store, await publicBaseUrl(commands.storeConfigPath));
   process.stdout.write(storedEncodingNote(encoding));
   const started = performance.now();
+  const transfers = commands.publication.transfers;
   const { uploaded, present } = await uploadPublication(
     commands.publication,
-    store,
+    transfers === undefined ? store : transfers.uploadStore(store, pin),
     commands.root,
     pin,
     encoding,
@@ -521,7 +541,20 @@ async function servedCommand<TPin>(commands: PublicationCommands<TPin>): Promise
   }
   const pin = await commands.readPin();
   const url = publicObjectUrl(baseUrl, publicationIndexKey(commands.publication, pin));
-  const served = await isServed(url);
+  let served: boolean;
+  try {
+    served = await isPublicationPublished(
+      commands.publication,
+      {
+        get: httpReader(baseUrl),
+        has: (key) => isServed(publicObjectUrl(baseUrl, key)),
+      },
+      pin,
+    );
+  } catch (error) {
+    process.stderr.write(`${url}: ${String(error)}\n`);
+    served = false;
+  }
   process.stdout.write(`${url}: ${served ? "served" : "not served"}\n`);
   await writeStepOutput("served", String(served));
   if (commands.compressGlbs !== undefined) {
@@ -558,7 +591,7 @@ async function verifyServedCommand<TPin>(
   if (wait) await waitUntilServed(publicObjectUrl(baseUrl, key));
   const problems = await verifyServedPublication(
     commands.publication,
-    httpReader(baseUrl),
+    (commands.publication.transfers?.read ?? httpReader)(baseUrl),
     pin,
     scope,
   );

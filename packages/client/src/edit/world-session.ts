@@ -586,12 +586,35 @@ const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
 
 const LEAVES_REFUSED_OUT: (sha256: string, refusal: string | null) => void = () => undefined;
 
+export interface PendingUndoHistory {
+  carry(
+    kept: Promise<unknown>,
+  ): Promise<{ readonly value: unknown; readonly changed: boolean } | null>;
+  matches(
+    kept: unknown,
+    stamp: { readonly sorted: string; readonly unsorted: () => Promise<string> },
+  ): Promise<boolean>;
+}
+
+interface UndoHistoryOpening {
+  readonly id: string | null;
+  revision: number;
+  readonly contents: number;
+  history: PendingUndoHistory | null;
+  pending: boolean;
+}
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   contentsLoaded(): number;
   undoHistoryRevision(): number;
   undoHistory(): Promise<unknown>;
-  restoreUndoHistory(kept: unknown): Promise<boolean>;
+  restoreUndoHistory(
+    kept: unknown,
+    restored?: (revision: number, changed: boolean) => void,
+    pending?: PendingUndoHistory,
+  ): Promise<boolean>;
+  pendingUndoHistory(previous?: PendingUndoHistory): PendingUndoHistory;
   loadReport(): WorldLoadReport;
   placedCredits(): ReadonlyArray<ModelCredit>;
   importedCredits(kept: ReadonlyArray<string>): ReadonlyArray<WorldImportCredit>;
@@ -664,7 +687,7 @@ export interface IWorldFiles {
   saveVersion(name: string): Promise<boolean>;
   compareWithVersion(version: number | null): Promise<boolean>;
   openVersion(version: number): Promise<boolean>;
-  removeVersion(version: number): Promise<boolean>;
+  removeVersion(world: string, version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
   ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
@@ -1562,7 +1585,14 @@ export class WorldSession implements IWorldSession {
   private cameraDirty = false;
   private undoHistoryKept: { readonly revision: number } | null = null;
   private undoHistorySaving: { readonly revision: number } | null = null;
-  private undoHistoryAwaited: { readonly revision: number } | null = null;
+  private undoHistoryOpening: UndoHistoryOpening = {
+    id: null,
+    revision: 0,
+    contents: 0,
+    history: null,
+    pending: false,
+  };
+  private undoHistoryDirty = false;
   private consistsDirty = false;
   private notesDirty = false;
   private documentDirty = false;
@@ -2100,6 +2130,7 @@ export class WorldSession implements IWorldSession {
 
   private unsavedContent(): boolean {
     return (
+      this.undoHistoryDirty ||
       this.dirty.size > 0 ||
       this.consistsDirty ||
       this.notesDirty ||
@@ -2193,14 +2224,18 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private async keepUndoHistory(id: string, history: Promise<unknown> | null): Promise<void> {
+  private async keepUndoHistory(
+    id: string,
+    history: Promise<unknown> | null,
+    opening: object,
+  ): Promise<void> {
     if (history === null) return;
     const revision = this.undoHistorySaving;
     try {
       await this.repository.putUndoHistory(id, await history);
-      this.undoHistoryKept = revision;
+      if (this.undoHistoryOpening === opening) this.undoHistoryKept = revision;
     } catch {
-      this.undoHistoryKept = null;
+      if (this.undoHistoryOpening === opening) this.undoHistoryKept = null;
       await this.repository.putUndoHistory(id, null).catch(() => undefined);
     }
   }
@@ -2208,25 +2243,72 @@ export class WorldSession implements IWorldSession {
   private undoHistoryToKeep(): Promise<unknown> | null {
     const edited = this.editedWorld();
     const revision = edited.undoHistoryRevision();
+    const opening = this.undoHistoryOpening;
+    if (opening.pending && opening.revision === revision) return null;
     if (this.undoHistoryKept !== null && this.undoHistoryKept.revision === revision) return null;
     this.undoHistorySaving = { revision };
     return edited.undoHistory();
   }
 
-  private awaitUndoHistory(): { readonly revision: number } {
-    const awaited = { revision: this.editedWorld().undoHistoryRevision() };
-    this.undoHistoryAwaited = awaited;
-    this.undoHistoryKept = awaited;
-    return awaited;
+  private awaitUndoHistory(): UndoHistoryOpening {
+    const edited = this.editedWorld();
+    const opening = this.undoHistoryOpening;
+    opening.revision = edited.undoHistoryRevision();
+    opening.history = edited.pendingUndoHistory();
+    opening.pending = true;
+    this.undoHistoryKept = { revision: opening.revision };
+    return opening;
   }
 
-  private async restoreUndoHistory(id: string, awaited = this.awaitUndoHistory()): Promise<void> {
-    if (this.undoHistoryAwaited !== awaited) return;
+  private isUndoHistoryOpening(opening: UndoHistoryOpening): boolean {
+    return (
+      this.undoHistoryOpening === opening &&
+      opening.pending &&
+      this.current?.id === opening.id &&
+      this.editedWorld().contentsLoaded() === opening.contents
+    );
+  }
+
+  private async restoreUndoHistory(id: string, opening = this.undoHistoryOpening): Promise<void> {
+    const history = opening.history;
+    if (opening.id !== id || history === null || !this.isUndoHistoryOpening(opening)) return;
     const kept = await this.repository.undoHistory(id).catch(() => undefined);
-    const restored = await this.editedWorld().restoreUndoHistory(kept);
-    if (this.undoHistoryAwaited !== awaited) return;
-    this.undoHistoryAwaited = null;
-    this.undoHistoryKept = restored ? { revision: this.editedWorld().undoHistoryRevision() } : null;
+    if (!this.isUndoHistoryOpening(opening)) return;
+    const edited = this.editedWorld();
+    const result = { restored: false, revision: edited.undoHistoryRevision(), changed: false };
+    try {
+      if (edited.undoHistoryRevision() === opening.revision) {
+        result.restored = await edited.restoreUndoHistory(
+          kept,
+          (revision, changed) => {
+            result.revision = revision;
+            result.changed = changed;
+          },
+          history,
+        );
+      }
+    } catch {
+      result.restored = false;
+    } finally {
+      if (this.undoHistoryOpening === opening) {
+        opening.pending = false;
+        opening.history = null;
+        if (
+          this.current?.id === opening.id &&
+          this.editedWorld().contentsLoaded() === opening.contents
+        ) {
+          this.undoHistoryKept =
+            result.restored && !result.changed ? { revision: result.revision } : null;
+          const needsSave = result.restored
+            ? result.changed || edited.undoHistoryRevision() !== result.revision
+            : edited.undoHistoryRevision() !== opening.revision;
+          if (needsSave) {
+            this.undoHistoryDirty = true;
+            this.scheduleSave();
+          }
+        }
+      }
+    }
   }
 
   private expectNoStoredFiles(): void {
@@ -2324,11 +2406,23 @@ export class WorldSession implements IWorldSession {
     this.notesDirty = false;
     this.documentDirty = false;
     this.plansDirty = false;
-    const awaitedRevision = this.undoHistoryAwaited?.revision;
-    if (this.contentSaving && awaitedRevision !== this.editedWorld().undoHistoryRevision()) {
+    const undoOpening = this.undoHistoryOpening;
+    const undoWasDirty = this.undoHistoryDirty;
+    this.undoHistoryDirty = false;
+    if (
+      this.contentSaving &&
+      (!undoOpening.pending || undoOpening.revision !== this.editedWorld().undoHistoryRevision())
+    ) {
       this.undoHistoryKept = null;
     }
     const undoHistory = this.undoHistoryToKeep();
+    const carriedUndo =
+      this.contentSaving &&
+      undoOpening.history !== null &&
+      this.isUndoHistoryOpening(undoOpening) &&
+      undoOpening.revision === this.editedWorld().undoHistoryRevision()
+        ? undoOpening.history.carry(this.repository.undoHistory(current.id)).catch(() => null)
+        : null;
     this.setWorldView(current, { save: "saving" });
     let landed: "stored" | "restored" | null = null;
     let versionsGone = false;
@@ -2361,8 +2455,26 @@ export class WorldSession implements IWorldSession {
       if (this.current?.id === current.id) this.storedConversions = conversions;
       if (!restored) this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
-      if (restored) this.undoHistoryKept = null;
-      await this.keepUndoHistory(id, undoHistory ?? this.undoHistoryToKeep());
+      const sameUndoOpening =
+        this.undoHistoryOpening === undoOpening &&
+        this.current?.id === current.id &&
+        !this.openBrokeOff();
+      if (restored && sameUndoOpening) this.undoHistoryKept = null;
+      const carried = carriedUndo === null ? null : await carriedUndo;
+      if (carried !== null) {
+        if (carried.changed || restored) {
+          try {
+            await this.repository.putUndoHistory(id, carried.value);
+          } catch {
+            if (sameUndoOpening) this.undoHistoryKept = null;
+          }
+        }
+        if (sameUndoOpening && !undoOpening.pending && this.undoHistoryKept === null) {
+          await this.keepUndoHistory(id, this.undoHistoryToKeep(), undoOpening);
+        }
+      } else if (undoHistory !== null || sameUndoOpening) {
+        await this.keepUndoHistory(id, undoHistory ?? this.undoHistoryToKeep(), undoOpening);
+      }
       this.contentSaving = false;
       void this.checkStorageKept();
       const rewritten =
@@ -2398,6 +2510,7 @@ export class WorldSession implements IWorldSession {
       this.keepPicture(summary, layoutKept && before ? before.savedAt : null);
     } catch (error) {
       this.contentSaving = false;
+      if (this.undoHistoryOpening === undoOpening) this.undoHistoryDirty ||= undoWasDirty;
       if (error instanceof WorldSavedElsewhere) {
         this.dirty.restore(change);
         this.cameraDirty ||= cameraWasDirty;
@@ -3335,8 +3448,15 @@ export class WorldSession implements IWorldSession {
     this.events.restore(event);
     this.current = current;
     this.contentsOpen = this.editedWorld().contentsLoaded();
-    this.undoHistoryAwaited = null;
     this.undoHistoryKept = null;
+    this.undoHistoryOpening = {
+      id: current.id,
+      revision: this.editedWorld().undoHistoryRevision(),
+      contents: this.editedWorld().contentsLoaded(),
+      history: null,
+      pending: false,
+    };
+    this.undoHistoryDirty = false;
     this.plans = plans;
     if (held !== null && current.id !== null) this.holdOpen(current.id, held);
     this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
@@ -3610,6 +3730,7 @@ export class WorldSession implements IWorldSession {
     this.ungrouped = id === null ? [] : (stored.ungrouped ?? []);
     if (opening === "opened") this.restoreView(manifest.view);
     this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
+    if (id !== null) this.awaitUndoHistory();
     this.setWorldView(opened, {
       placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
@@ -3734,9 +3855,12 @@ export class WorldSession implements IWorldSession {
         }
         const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
         if (lost > 0) this.warnWhileOpen(lostModelsText(manifest.name, lost));
-        const awaited = this.awaitUndoHistory();
-        void this.loadLibrary(manifest.name, library.files).then(() =>
-          this.restoreUndoHistory(id, awaited),
+        const undoOpening = this.undoHistoryOpening;
+        if (!inTime && undoOpening.history !== null) {
+          undoOpening.history = this.editedWorld().pendingUndoHistory(undoOpening.history);
+        }
+        void this.loadLibrary(manifest.name, library.files).finally(() =>
+          this.restoreUndoHistory(id, undoOpening),
         );
         return library.numbered;
       }).catch((error: unknown) => {
@@ -4558,7 +4682,7 @@ export class WorldSession implements IWorldSession {
     });
   }
 
-  removeVersion(version: number): Promise<boolean> {
+  removeVersion(world: string, version: number): Promise<boolean> {
     return this.fileAction(
       "deleting the version",
       async () => {
@@ -4566,6 +4690,7 @@ export class WorldSession implements IWorldSession {
         if (id === null || this.state.storageError !== null) {
           throw new Error("storage is unavailable");
         }
+        if (id !== world) throw new Error("another world opened meanwhile, so it was kept");
         if (worldReadOnly(this.state)) throw new Error("this world is read-only here");
         await this.repository.removeVersion(id, version);
         if (this.comparedVersion === version) {

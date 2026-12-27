@@ -229,7 +229,7 @@ import {
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LayoutTrackEngine } from "../layout/layout-link.ts";
+import { LAYOUT_PENDING, LayoutTrackEngine } from "../layout/layout-link.ts";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { heightText, sizeText } from "./size-labels.ts";
@@ -408,7 +408,7 @@ import { assemblyLabel } from "./assembly-labels.ts";
 import { DEFAULT_WORLD_DOCUMENT, worldShards } from "@brr/schema/world";
 import { NO_PLANS } from "../plan/plan-document.ts";
 import type { Placeable } from "./placeable.ts";
-import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
+import { Editor, type EditorSnapshot, type IEditor, type KeptUndoHistory } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import type { ITrackWorld } from "./track-world.ts";
 import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
@@ -2798,13 +2798,24 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
   if (!archive.ok) throw new Error(issueText(archive.issues));
   const seated = archive.value.imports.find((file) => file.name === MY_WAGONS_FILE);
   if (!seated) throw new Error("the saved world keeps the wagons' file");
-  const unseated = new Uint8Array(
-    await readFile(
-      new URL(
-        "../../../import/test-data/my-unseated-container-and-tank-wagons.ldr",
-        import.meta.url,
-      ),
-    ),
+  const unseated = new TextEncoder().encode(
+    (
+      await readFile(
+        new URL(
+          "../../../import/test-data/my-unseated-container-and-tank-wagons.ldr",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+    )
+      .split("\n")
+      .map((line) => {
+        if (!line.startsWith("1 ") || !line.endsWith(" 2878c01.dat")) return line;
+        const fields = line.split(" ");
+        fields[3] = String(Number(fields[3]) + 30);
+        return fields.join(" ");
+      })
+      .join("\n"),
   );
   const unseatedSha = createHash("sha256").update(unseated).digest("hex");
   const { imports, ...contents } = archive.value;
@@ -2842,9 +2853,7 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
       ).toEqual([
         [
           MY_WAGONS_FILE,
-          expect.stringContaining(
-            "4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat",
-          ),
+          expect.stringContaining("a body needs two apart along it to stay on the rails"),
         ],
       ]),
     { timeout: 60_000 },
@@ -2874,6 +2883,102 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
     locomotiveDriven?.xLdu !== locomotiveAt?.xLdu || locomotiveDriven?.zLdu !== locomotiveAt?.zLdu,
   ).toBe(true);
   expect(await wagonsAt()).toEqual(wagonsStood);
+}, 240_000);
+
+it("runs only the strictly connected wagon of a newly placed mixed model, before and after saving, and both wagons of the same model saved earlier", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      importsInThread(bound, [{ file: MY_WAGONS_FILE, part: MY_WAGONS_ROOF }]);
+      bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+    },
+  );
+  trackDrawer(editor, backend)([-1600, 0], [1600, 0]);
+  const mixed = new TextEncoder().encode(
+    (await readFile(MY_WAGONS, "utf8"))
+      .split("\n")
+      .map((line) => {
+        const fields = line.split(" ");
+        if (fields[0] === "1" && fields.at(-1) === "2878c01.dat" && Number(fields[2]) < -320) {
+          fields[3] = String(Number(fields[3]) + 2);
+          return fields.join(" ");
+        }
+        return line;
+      })
+      .join("\n"),
+  );
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+  const valid = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(valid, 0, 0);
+  editor.chooseItem(null);
+  const ordinary = await container
+    .get(WORLD_REPOSITORY)
+    .readArchive((await editor.exportWorld()).bytes);
+  if (!ordinary.ok) throw new Error(issueText(ordinary.issues));
+  expect(ordinary.value.manifest.consists).toHaveLength(1);
+  expect(ordinary.value.manifest.consists?.[0]).not.toHaveProperty("strictConnections");
+  editor.undo(0);
+
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: mixed });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const placeable = catalog.placeables().find((candidate) => candidate?.id === item);
+  if (!placeable) throw new Error("the mixed model wasn't imported");
+  expect(catalog.playModel(placeable)?.model.vehicles).toHaveLength(1);
+  expect(catalog.savedTrainModel(placeable)?.model.vehicles).toHaveLength(2);
+
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const running = async () => {
+    await play.start();
+    const counts = play.snapshot().trains.map((train) => train.vehicles);
+    play.stop();
+    return counts;
+  };
+  const repository = container.get(WORLD_REPOSITORY);
+  const savedTrains = async () => {
+    const exported = await repository.readArchive((await editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+    return exported.value.manifest.consists ?? [];
+  };
+  expect(await running()).toEqual([1]);
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([true]);
+
+  editor.undo(0);
+  expect(await savedTrains()).toEqual([]);
+  editor.redo(0);
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([true]);
+  expect(await running()).toEqual([1]);
+
+  const saved = (await editor.exportWorld()).bytes;
+  const archive = await repository.readArchive(saved);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const legacy = repository.packArchive({
+    ...archive.value,
+    manifest: {
+      ...archive.value.manifest,
+      consists: (archive.value.manifest.consists ?? []).map((train) => {
+        const older = { ...train };
+        delete older.strictConnections;
+        return older;
+      }),
+    },
+  });
+
+  expect(await editor.importWorld(legacy)).toBe(true);
+  expect(await running()).toEqual([2]);
+  const legacyAgain = (await editor.exportWorld()).bytes;
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([undefined]);
+
+  expect(await editor.importWorld(saved)).toBe(true);
+  expect(await running()).toEqual([1]);
+  expect((await savedTrains()).map((train) => train.strictConnections)).toEqual([true]);
+
+  expect(await editor.importWorld(legacyAgain)).toBe(true);
+  expect(await running()).toEqual([2]);
 }, 240_000);
 
 it("seats the More sets well car's magnet when its pinned file is imported", async () => {
@@ -8163,6 +8268,194 @@ describe("a reopened world whose own models are still importing", () => {
     expect(editor.snapshot().placements).toBe(0);
   }, 240_000);
 
+  it.each([
+    "switch plans and save",
+    "switch plans before saving",
+    "switch plans and reload",
+    "rename",
+    "add a model file",
+    "fail to load a model",
+  ] as const)(
+    "keeps saved undo while unplaced models load: %s",
+    async (action) => {
+      const factory = new IDBFactory();
+      const authoring = await storingEditor(factory);
+      await importUserFile(
+        authoring.editor,
+        "my-cottage.mpd",
+        userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+      );
+      const plans = authoring.container.get(PLAN_SERVICE);
+      const hall = {
+        name: "Hall",
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        originChunkX: 0,
+        originChunkZ: 0,
+      };
+      const first = plans.createPlan(hall);
+      plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+      await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+      await authoring.editor.saveWorld();
+      const { undoDepth } = authoring.editor.snapshot().history;
+
+      const imports = Promise.withResolvers<void>();
+      const { editor, container } = await heldEditor(
+        factory,
+        imports.promise,
+        (name) => name === "my-cottage.mpd",
+        (name) => action === "fail to load a model" && name === "my-cottage.mpd",
+      );
+      await modelsIn(editor);
+      expect(editor.snapshot().history.undoDepth).toBe(0);
+      const id = editor.snapshot().world?.id ?? "";
+      const repository = container.get(WORLD_REPOSITORY);
+      let performed = true;
+      if (action === "rename") {
+        performed = await editor.renameWorld(id, "My square");
+      } else if (action === "add a model file") {
+        performed = await editor.importModelFile({
+          name: "my-shed.mpd",
+          bytes: userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+        });
+      } else {
+        container.get(PLAN_SERVICE).activatePlan(first);
+      }
+      expect(performed).toBe(true);
+      if (action !== "switch plans before saving") await editor.saveWorld();
+
+      const checked =
+        action === "switch plans and reload" ? (await storingEditor(factory)).editor : editor;
+      imports.resolve();
+      await vi.waitFor(() => expect(checked.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+      await checked.saveWorld();
+      await vi.waitFor(async () => {
+        expect(Object(await repository.undoHistory(id)).stamp).toBe(
+          (await (checked as Editor).undoHistory())?.stamp,
+        );
+      });
+      const reloaded = (await storingEditor(factory)).editor;
+      await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+      imports.resolve();
+      reloaded.undo(0);
+      expect(reloaded.snapshot().placements).toBe(0);
+    },
+    240_000,
+  );
+
+  it.each([false, true])(
+    "keeps saved undo when switching plans while placed models load (unplaced model: %s)",
+    async (unplaced) => {
+      const factory = new IDBFactory();
+      const authoring = await storingEditor(factory);
+      const cottage = await importUserFile(
+        authoring.editor,
+        "my-cottage.mpd",
+        userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+      );
+      if (unplaced) {
+        await importUserFile(
+          authoring.editor,
+          "my-shed.mpd",
+          userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+        );
+      }
+      const plans = authoring.container.get(PLAN_SERVICE);
+      const hall = {
+        name: "Hall",
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        originChunkX: 0,
+        originChunkZ: 0,
+      };
+      const first = plans.createPlan(hall);
+      plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+      await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+      await placer(authoring.editor, authoring.backend)(cottage, -200, 1280);
+      await authoring.editor.saveWorld();
+      const { undoDepth } = authoring.editor.snapshot().history;
+
+      const imports = Promise.withResolvers<void>();
+      const { editor, container } = await heldEditor(
+        factory,
+        imports.promise,
+        (name) => name === "my-cottage.mpd",
+      );
+      expect(editor.snapshot().opening).not.toBeNull();
+      container.get(PLAN_SERVICE).activatePlan(first);
+      imports.resolve();
+      await modelsIn(editor);
+      await vi.waitFor(() => expect(editor.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+      await editor.saveWorld();
+      const id = editor.snapshot().world?.id ?? "";
+      const repository = container.get(WORLD_REPOSITORY);
+      await vi.waitFor(async () => {
+        expect(Object(await repository.undoHistory(id)).stamp).toBe(
+          (await (editor as Editor).undoHistory())?.stamp,
+        );
+      });
+      const reloaded = (await storingEditor(factory)).editor;
+      await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+        timeout: 60_000,
+      });
+    },
+    240_000,
+  );
+
+  it("keeps each world's undo when another world opens while the first world's undo is being read", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+    await authoring.editor.saveWorld();
+    const first = authoring.editor.snapshot().world?.id ?? "";
+    await authoring.editor.newWorld("Second");
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 1280, 0);
+    await authoring.editor.saveWorld();
+    const second = authoring.editor.snapshot().world?.id ?? "";
+    await authoring.editor.openWorld(first);
+    await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await authoring.editor.saveWorld();
+
+    const imports = Promise.withResolvers<void>();
+    const { editor, container } = await heldEditor(factory, imports.promise);
+    await modelsIn(editor);
+    if (editor.snapshot().world?.id !== first) await editor.openWorld(first);
+    const repository = container.get(WORLD_REPOSITORY);
+    const originalFirst = await repository.undoHistory(first);
+    const originalSecond = await repository.undoHistory(second);
+    const reading = Promise.withResolvers<unknown>();
+    const actual = repository.undoHistory.bind(repository);
+    let held = true;
+    vi.spyOn(repository, "undoHistory").mockImplementation((id) => {
+      if (id === first && held) {
+        held = false;
+        return reading.promise;
+      }
+      return actual(id);
+    });
+    imports.resolve();
+    await vi.waitFor(() => expect(held).toBe(false), { timeout: 60_000 });
+    expect(await editor.openWorld(second)).toBe(true);
+    reading.resolve(originalFirst);
+    await vi.waitFor(() => expect(editor.snapshot().history.undoDepth).toBe(2), {
+      timeout: 60_000,
+    });
+    expect(await repository.undoHistory(first)).toEqual(originalFirst);
+    expect(await repository.undoHistory(second)).toEqual(originalSecond);
+    expect(editor.snapshot().placements).toBe(2);
+  }, 240_000);
+
   it("keeps undo for a model placed, then another active plan chosen, while a model the world keeps but doesn't place is still importing", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
@@ -10457,6 +10750,239 @@ async function pieceDeleteRefusal(editor: IEditor): Promise<string | null> {
   return editor.snapshot().selectionRefusal;
 }
 
+function undoHistoryText(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === "bigint" ? `${item}n` : item,
+  );
+}
+
+async function undoRestorationEditors() {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const first = await open();
+  const repository = first.container.get(WORLD_REPOSITORY);
+  return { first, open, repository };
+}
+
+async function undoTrainSet(): Promise<Uint8Array> {
+  const wagons = await readFile(MY_WAGONS, "utf8");
+  declareOutsideParts("my-undo-train-set.mpd", [MY_WAGONS_ROOF]);
+  return new TextEncoder().encode(
+    [
+      "0 FILE my-undo-train-set.mpd",
+      "0 My undo train set",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-undo-wagons.ldr",
+      "1 16 0 0 1200 1 0 0 0 1 0 0 0 1 my-undo-shed.ldr",
+      "0 NOFILE",
+      "0 FILE my-undo-wagons.ldr",
+      ...wagons.split("\n").filter((line) => !line.startsWith("0 ")),
+      "0 NOFILE",
+      "0 FILE my-undo-shed.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+it.each(["alone", "coupled"] as const)(
+  "undoes deleting a builder's own train picked from an imported set after reloading, when it stands %s",
+  async (arrangement) => {
+    const { first, open, repository } = await undoRestorationEditors();
+    const { editor, backend } = first;
+    drawOval(editor, backend, TRACK_ITEM_ID, 1200);
+    const set = await importUserFile(editor, "my-undo-train-set.mpd", await undoTrainSet());
+    const picked = await editor.pickSetPiece(set, "my-undo-wagons.ldr");
+    if (picked.kind !== "added") throw new Error("the wagon piece wasn't picked");
+    const place = placer(editor, backend);
+    if (arrangement === "coupled") {
+      const whole = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+      await place(whole, 0, 0);
+      await place(picked.item, -700, 0);
+    } else {
+      await place(picked.item, 0, 0);
+    }
+    editor.chooseItem(null);
+    const before = trainsOf(editor);
+    expect(before.length).toBeGreaterThan(0);
+    selectAt(editor, backend, arrangement === "coupled" ? -700 : 0, 0);
+    editor.deleteSelection(0);
+    await vi.waitFor(() => expect(trainsOf(editor)).not.toEqual(before));
+    const deleted = trainsOf(editor);
+    const world = editor.snapshot().world?.id ?? "";
+    await editor.saveWorld();
+    const kept = (await repository.undoHistory(world)) as KeptUndoHistory;
+    const edits = [...kept.history.done, ...kept.history.undone];
+    expect(undoHistoryText(edits.flatMap((edit) => edit.consists))).toContain(picked.item);
+    expect(undoHistoryText(edits.flatMap((edit) => edit.changes))).not.toContain(picked.item);
+    const trains = edits.flatMap((edit) =>
+      edit.consists.flatMap(({ before: from, after: to }) => [from, to]),
+    );
+    expect(trains.some((train) => train !== null && train.coupled.length > 0)).toBe(
+      arrangement === "coupled",
+    );
+
+    const reopened = await open();
+    if (reopened.editor.snapshot().world?.id !== world) await reopened.editor.openWorld(world);
+    await vi.waitFor(
+      () => expect(reopened.editor.snapshot().history.undoDepth).toBe(kept.history.done.length),
+      { timeout: 30_000 },
+    );
+    expect(trainsOf(reopened.editor)).toEqual(deleted);
+    reopened.editor.undo(0);
+    await vi.waitFor(() => expect(trainsOf(reopened.editor)).toEqual(before));
+    reopened.editor.redo(0);
+    await vi.waitFor(() => expect(trainsOf(reopened.editor)).toEqual(deleted));
+  },
+  240_000,
+);
+
+it.each(["save", "edit", "switch"] as const)(
+  "keeps the right undo history when a builder does %s while restoration is delayed",
+  async (action) => {
+    const { first, open, repository } = await undoRestorationEditors();
+    const { editor, backend } = first;
+    const set = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    await placer(editor, backend)(set, 1280, 0);
+    editor.chooseItem(null);
+    const copy = editor.placedCopies(new Set([set]))[0];
+    if (!copy) throw new Error("the imported set isn't placed");
+    editor.selectPlacements([copy.key]);
+    editor.deleteSelection(0);
+    await vi.waitFor(() => expect(placedRefs(editor)).toHaveLength(1));
+    const world = editor.snapshot().world?.id ?? "";
+    await editor.saveWorld();
+    const original = await repository.undoHistory(world);
+    expect(original).not.toBeNull();
+
+    const restore = Editor.prototype.restoreUndoHistory;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    let holding = true;
+    const spy = vi.spyOn(Editor.prototype, "restoreUndoHistory").mockImplementation(async function (
+      this: Editor,
+      ...args: Parameters<Editor["restoreUndoHistory"]>
+    ) {
+      if (holding) {
+        holding = false;
+        reached.resolve();
+        await gate.promise;
+        try {
+          return await restore.call(this, ...args);
+        } finally {
+          setTimeout(() => finished.resolve(), 0);
+        }
+      }
+      return restore.call(this, ...args);
+    });
+    try {
+      const opening = open();
+      await Promise.race([reached.promise, opening]);
+      const timer = setTimeout(() => gate.resolve(), 10_000);
+      const current = await opening;
+      await Promise.race([
+        reached.promise,
+        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+      ]);
+      clearTimeout(timer);
+      expect(holding).toBe(false);
+      const next = current.editor;
+      expect(next.snapshot().world?.id).toBe(world);
+
+      let actual: unknown;
+      let expected: unknown;
+      switch (action) {
+        case "save": {
+          const renamed = await next.renameWorld(world, "Renamed while loading");
+          await next.saveWorld();
+          const during = await repository.undoHistory(world);
+          gate.resolve();
+          await vi.waitFor(() => {
+            if (next.snapshot().history.undo !== "remove")
+              throw new Error("undo history is not restored");
+          });
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 2) throw new Error("undo did not restore the set");
+          });
+          actual = { renamed, during };
+          expected = { renamed: true, during: original };
+          break;
+        }
+        case "edit": {
+          await placer(next, current.backend)(BASEPLATE, -1280, 0);
+          next.chooseItem(null);
+          await next.saveWorld();
+          const edited = (await repository.undoHistory(world)) as KeptUndoHistory;
+          gate.resolve();
+          await finished.promise;
+          const depth = next.snapshot().history.undoDepth;
+          await next.saveWorld();
+          const after = await repository.undoHistory(world);
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 1)
+              throw new Error("undo did not remove the new baseplate");
+          });
+          actual = {
+            saved: edited.history.done.map((edit) => edit.kind),
+            depth,
+            after,
+            undo: next.snapshot().history.undo,
+          };
+          expected = { saved: ["place"], depth: 1, after: edited, undo: null };
+          break;
+        }
+        case "switch": {
+          await next.newWorld("Second");
+          const second = next.snapshot().world?.id ?? "";
+          await placer(next, current.backend)(BASEPLATE, 0, 0);
+          next.chooseItem(null);
+          await next.saveWorld();
+          const secondHistory = await repository.undoHistory(second);
+          gate.resolve();
+          await finished.promise;
+          await next.saveWorld();
+          actual = {
+            first: await repository.undoHistory(world),
+            second: await repository.undoHistory(second),
+            depth: next.snapshot().history.undoDepth,
+          };
+          expected = { first: original, second: secondHistory, depth: 1 };
+          await next.openWorld(world);
+          await vi.waitFor(() => {
+            if (next.snapshot().history.undo !== "remove")
+              throw new Error("undo history is not restored");
+          });
+          break;
+        }
+        default: {
+          const unhandled: never = action;
+          throw new Error(`unhandled action ${String(unhandled)}`);
+        }
+      }
+      expect(actual).toEqual(expected);
+    } finally {
+      gate.resolve();
+      spy.mockRestore();
+    }
+  },
+  240_000,
+);
+
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
     const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
@@ -11112,6 +11638,65 @@ it("keeps a kiosk's compiled custom parts under the compiler and the bundle that
     keys: 3,
   });
 }, 240_000);
+
+it("stops compiling a closed editor's custom parts while a newly opened editor still adds them", async () => {
+  const reached = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const assets: IAssetCache = {
+    get: async (key) => {
+      if (key.startsWith("undrawn-parts/")) {
+        reached.resolve();
+        await gate.promise;
+      }
+      return undefined;
+    },
+    put: () => Promise.resolve(),
+    clear: () => Promise.resolve(),
+  };
+  const imports: string[] = [];
+  const closed = await startEditor([], undefined, [], (bound) => {
+    const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(ASSET_CACHE).toConstantValue(assets);
+    const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+    const importText = importer.importText.bind(importer);
+    importer.importText = (...args: Parameters<InThreadModelImporter["importText"]>) => {
+      imports.push(args[0]);
+      return importText(...args);
+    };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+  });
+  const item = `generated:${SYNTHETIC_KIOSK}`;
+  const swaps: string[] = [];
+  closed.catalog.onSwap((_previous, next) => {
+    swaps.push(next.id);
+    return Promise.resolve();
+  });
+  const before = await loadCatalogItem(closed.catalog, item);
+  await reached.promise;
+  disposeStarted(closed.editor);
+  gate.resolve();
+  const after = await closed.catalog.merged(before);
+
+  const opened = await startEditor([], undefined, [], (bound) => {
+    const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    importsInThread(bound);
+  });
+  const complete = await opened.catalog.merged(await loadCatalogItem(opened.catalog, item));
+
+  expect({
+    imports,
+    swaps,
+    closedParts: after.parts.count,
+    openedParts: complete.parts.count,
+  }).toEqual({
+    imports: [],
+    swaps: [],
+    closedParts: 2,
+    openedParts: 3,
+  });
+}, 120_000);
 
 it("rests a kiosk on its custom chimney before the chimney merges, and the kiosk doesn't jump when it does", async () => {
   const k = await gatedKiosk({ record: restingOnChimney });
@@ -16019,6 +16604,7 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
   const [table] = savingPlans.plans()[0]?.footprint.tables ?? [];
   savingPlans.removeTable(show, table?.id ?? "");
   saving.editor.undo(0);
+  const beforePlan = await checkedPlan(savingPlans);
   savingPlans.createPlan({
     name: "Yard",
     roomWidthMm: 2000,
@@ -16059,6 +16645,13 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
   ]);
   expect(opened).toEqual(saved);
   expect(planWithoutIds(plans)).toEqual(saved.plans);
+
+  reopened.editor.undo(0);
+  reopened.editor.undo(0);
+  expect(planWithoutIds(plans)).toEqual(saved.plans);
+  expect(reopened.editor.snapshot().history.undo).toBe("plan");
+  reopened.editor.undo(0);
+  expect(await checkedPlan(plans)).toEqual(beforePlan);
 }, 240_000);
 
 it("saves a plan's tables, placements, laid track and every user file it places, whatever its own parts' licences, and a fresh editor reopens them exactly as one undo step", async () => {
@@ -33362,6 +33955,104 @@ function clickedDown(editor: IEditor, spots: ReadonlyArray<number>): boolean[] {
     return press !== null;
   });
 }
+
+async function editorWithDelayedLayout() {
+  const worker = loopbackLayout(layoutKernelOf, () => {
+    const [main, far] = messageChannelPorts({ count: 0 });
+    return [
+      {
+        postMessage: (message, transfer) => main.postMessage(message, transfer),
+        addEventListener: (type, listener) =>
+          main.addEventListener(type, (event) => {
+            setTimeout(() => listener(event), 20);
+          }),
+      },
+      far,
+    ];
+  });
+  const { editor, backend, frame } = await startEditor(
+    ["10185-1"],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+      bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+    },
+  );
+  const custom = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  return { editor, backend, frame, custom };
+}
+
+function orderedPlacements(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId.map((ref, i) => [
+    refs[ref]?.startsWith("import:") ? "imported" : refs[ref],
+    placements.x[i],
+    placements.z[i],
+    placements.yPlates[i],
+    placements.rot[i],
+  ]);
+}
+
+it("places both clicks made with a set while it loads when I pick my own model before the third", async () => {
+  const { editor, backend, frame, custom } = await editorWithDelayedLayout();
+  backend.aim(0, 0);
+  editor.chooseItem("omr:10185-1");
+  clickedDown(editor, [0, 1920]);
+  editor.chooseItem(custom);
+  clickedDown(editor, [3840]);
+  for (let k = 0; k < 150 && editor.snapshot().placements < 3; k++) {
+    await frame();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(orderedPlacements(editor)).toEqual([
+    ["omr:10185-1", 0, 0, 0, 0],
+    ["omr:10185-1", 1920, 0, 0, 0],
+    ["imported", 3840, 0, 0, 0],
+  ]);
+}, 120_000);
+
+it("keeps later clicks in order when picking another part waits for the layout after a set loads", async () => {
+  const { editor, backend, frame, custom } = await editorWithDelayedLayout();
+  const internal = editor as unknown as {
+    editing: number;
+    chooseItemNow: (id: string | null) => void;
+  };
+  backend.aim(0, 0);
+  editor.chooseItem("omr:10185-1");
+  clickedDown(editor, [0, 1920]);
+  let fired = false;
+  const choose = internal.chooseItemNow.bind(editor);
+  vi.spyOn(internal, "chooseItemNow").mockImplementation((id) => {
+    if (!fired && id === custom && internal.editing > 0 && editor.snapshot().placements > 0) {
+      fired = true;
+      throw LAYOUT_PENDING;
+    }
+    choose(id);
+  });
+  editor.chooseItem(custom);
+  clickedDown(editor, [-1920]);
+  for (let k = 0; k < 100; k++) {
+    await frame();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const placements = orderedPlacements(editor);
+    if (placements.length === 3 && placements[2]?.[1] === -1920) break;
+  }
+  expect(fired).toBe(true);
+  expect(orderedPlacements(editor)).toEqual([
+    ["omr:10185-1", 0, 0, 0, 0],
+    ["omr:10185-1", 1920, 0, 0, 0],
+    ["imported", -1920, 0, 0, 0],
+  ]);
+}, 120_000);
 
 it("lays each of four straights where I clicked it down when the layout worker answers the first click only after the last, running each click once", async () => {
   const started = await editorWithHeldAnswers();
@@ -52988,7 +53679,7 @@ it("keeps a comparison shown in a read-only tab when the holding tab saves, and 
   expect(reader.editor.comparison).toEqual({ ...before, added: 1 });
 
   await holder.editor.saveVersion("Two straights");
-  await holder.editor.removeVersion(holder.editor.versions[0]?.version ?? 0);
+  await holder.editor.removeVersion(held, holder.editor.versions[0]?.version ?? 0);
   layStraight(6_400);
   await saved();
   await vi.waitFor(() => expect(reader.editor.dump().laidTrack).toHaveLength(3));

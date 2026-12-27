@@ -33,7 +33,7 @@ import {
   type PartShapeAsset,
 } from "@brr/catalog";
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
-import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
+import { meshesSettled, NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
   pointInRoom,
   regionHolds,
@@ -899,6 +899,7 @@ import type {
   MemberLabels,
   MemberRecords,
   ModelImportCredit,
+  PendingUndoHistory,
   WorldImportCredit,
   ModelFileInput,
   ModelFileOutcome,
@@ -1687,6 +1688,9 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameStats(): EditorStats | null;
   renderedFrames(): number;
   frameOwed(): boolean;
+  subscribeFrames(listener: (completed: boolean) => void): () => void;
+  pendingCompletion(scope: "interaction" | "camera" | "render"): string;
+  publishFrameStats(): void;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   followKeyboardPicks(keyboardPicks: () => boolean): void;
@@ -5022,6 +5026,11 @@ function digestText(text: string): Promise<string> {
   return contentSha256(stampBytes.subarray(0, bytes.written));
 }
 
+const pendingHistoryPlans = new WeakMap<
+  PendingUndoHistory,
+  { readonly activePlan: string | null; readonly carried: ReadonlySet<string> }
+>();
+
 interface HistoryStamp {
   readonly sorted: string;
   readonly unsorted: () => Promise<string>;
@@ -5515,6 +5524,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
   private heldTurnsMade = 0;
+  private settledRoadTurn: { readonly item: string; readonly rot: number } | null = null;
   private hoverX = 0;
   private hoverZ = 0;
   private railRefusal: string | null = null;
@@ -6633,6 +6643,43 @@ export class Editor implements IEditor, IEditedWorld {
     return this.frames.frameOwed();
   }
 
+  subscribeFrames(listener: (completed: boolean) => void): () => void {
+    return this.frames.subscribeFrames(listener);
+  }
+
+  pendingCompletion(scope: "interaction" | "camera" | "render"): string {
+    const state = this.state;
+    if (state.status === "loading") return "editor loading";
+    if (state.opening !== null) return "world opening";
+    if (this.frames.resizePending()) return "canvas resizing";
+    if (!this.camera.glideSettled()) return "camera moving";
+    if (scope === "camera") return "";
+    if (this.clickQueued()) return "queued placement";
+    if (this.query.searching) return "placement query";
+    const rendering = this.frames.frameOwed();
+    if (rendering && !this.playView) return "rendering";
+    if (scope === "render") {
+      if (state.farTier === "loading") return "far tier loading";
+      if (!meshesSettled(state.meshes)) return "meshes loading";
+      if (state.studChecks > 0) return "stud checks";
+      if (
+        this.clearanceDirty ||
+        this.clearanceBusy() ||
+        this.clearance.revision() !== this.verdictRevision ||
+        this.clearance.namesRevision() !== this.verdictNames ||
+        this.shownEnvelope !== this.clearance.revision()
+      )
+        return "train clearance";
+      if (this.backend.deferredRenderPending?.()) return "deferred rendering";
+    }
+    if (rendering) return "playing";
+    return "";
+  }
+
+  publishFrameStats(): void {
+    this.frames.publishStats();
+  }
+
   subscribeFrameStats(listener: () => void): () => void {
     return this.frames.subscribeStats(listener);
   }
@@ -7040,6 +7087,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dispose(): void {
+    this.catalog.dispose();
     this.session.dispose();
     this.link.close?.();
   }
@@ -8779,10 +8827,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.loadTrackSupport();
     }
     this.clearanceDirty = true;
-    this.checkSettledLayout();
-  }
-
-  private checkSettledLayout(): void {
     this.settleOr("layout checks", this.checkLayoutNow);
     if (this.deferredWork.has("layout checks"))
       this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
@@ -9191,7 +9235,22 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private remeasureTrains(placeable: Placeable | undefined | null): void {
-    if (!placeable || !this.catalog.playModel(placeable)) return;
+    if (!placeable) return;
+    if (
+      !this.catalog.playModel(placeable) &&
+      !(
+        this.catalog.savedTrainModel(placeable) &&
+        this.consists
+          .consists()
+          .some(({ pose }) =>
+            consistMembers(pose).some(
+              ({ refId, strictConnections }) =>
+                !strictConnections && this.catalog.placeables()[refId] === placeable,
+            ),
+          )
+      )
+    )
+      return;
     this.tallestTrains.invalidate();
     if (this.trackWorld.drawing()?.tallestTrain) this.measureTallestTrain();
   }
@@ -11881,6 +11940,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
           let holding = true;
+          let firstPending: boolean | null = null;
           this.settleEdit(() => {
             if (holding) {
               const pending = this.state.pendingItem;
@@ -11891,8 +11951,13 @@ export class Editor implements IEditor, IEditedWorld {
               if (pending === id) this.continueHold(id);
               holding = false;
             }
-            if (queued?.item === id) this.replayClick(queued);
-            this.settleQueuedClick();
+            firstPending ??= queued?.item === id;
+            const before = this.queuedEdits.slice();
+            if (firstPending && queued !== null) {
+              this.replayClick(queued);
+              firstPending = false;
+            }
+            if (!this.holdActionsBehindEdits(before)) this.settleQueuedClick();
           });
         },
         (error: unknown) => {
@@ -12494,9 +12559,17 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const following = this.afterQueuedClick.splice(0);
+    const cursor = this.saveActionInput();
     try {
+      this.ray.set(kept.ray);
+      this.hitX = kept.hitX;
+      this.hitZ = kept.hitZ;
+      this.hoverX = nearestStud(kept.hitX);
+      this.hoverZ = nearestStud(kept.hitZ);
+      this.hovering = true;
       this.holdItem(item);
     } finally {
+      this.writeActionCursor(cursor);
       this.afterQueuedClick.unshift(...following);
       const current = this.state.pendingItem ?? this.active?.id;
       if (current === undefined || !this.continuesTippedModel(kept.item, current)) {
@@ -13392,7 +13465,10 @@ export class Editor implements IEditor, IEditedWorld {
         merged.selectionPivot = live.selectionPivot;
       }
       if (result.copied === installed.copied) merged.copied = live.copied;
-      if (previous === null) this.forwardActionChanges(input, installed, result, turned);
+      if (previous === null) {
+        this.forwardActionChanges(input, installed, result, turned);
+        this.settledRoadTurn = null;
+      }
       this.writeActionCursor(merged);
       this.writeActionTools(merged);
       if (
@@ -13474,6 +13550,7 @@ export class Editor implements IEditor, IEditedWorld {
     after: ActionInput,
     turned: boolean,
   ): void {
+    const roadSettled = this.settledRoadTurn;
     if (
       this.queuedEdits.length === 0 &&
       this.afterQueuedClick.length === 0 &&
@@ -13489,16 +13566,18 @@ export class Editor implements IEditor, IEditedWorld {
         before.mode !== after.mode ||
         before.activeItem !== after.activeItem ||
         before.pendingItem !== after.pendingItem);
-    const turn =
-      turned ||
-      (!swapped &&
-        (before.ghostRot !== after.ghostRot ||
-          before.placeRot !== after.placeRot ||
-          before.pendingTurns !== after.pendingTurns ||
-          before.pendingTurnsAtX !== after.pendingTurnsAtX ||
-          before.pendingTurnsAtZ !== after.pendingTurnsAtZ ||
-          before.snapTurnTaken !== after.snapTurnTaken ||
-          before.keptRoadSnap !== after.keptRoadSnap));
+    const from = before.active?.id ?? before.pendingItem;
+    const to = after.active?.id ?? after.pendingItem;
+    const changedModel =
+      tool &&
+      (from === null || to === null
+        ? from !== to || before.mode !== after.mode
+        : !this.sameModel(from, to) || before.mode !== after.mode);
+    const turn = turned || roadSettled !== null || changedModel;
+    const settled =
+      roadSettled !== null && !turned && roadSettled.item === to ? roadSettled.rot : null;
+    const ghostRot = settled ?? after.ghostRot;
+    const placeRot = settled ?? after.placeRot;
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
@@ -13525,9 +13604,15 @@ export class Editor implements IEditor, IEditedWorld {
         later.activeItem = after.activeItem;
         later.pendingItem = after.pendingItem;
       }
-      if (turn) {
-        later.ghostRot = after.ghostRot;
-        later.placeRot = after.placeRot;
+      if (turn && later.madeAt >= input.madeAt) {
+        const receiver = later.active?.id ?? later.pendingItem;
+        const convert =
+          to !== null &&
+          receiver !== null &&
+          receiver !== to &&
+          this.tipOf(to) === this.tipOf(receiver);
+        later.ghostRot = convert ? this.turnOnCopy(ghostRot, to, receiver) : ghostRot;
+        later.placeRot = convert ? this.turnOnCopy(placeRot, to, receiver) : placeRot;
         later.pendingTurns = after.pendingTurns;
         later.pendingTurnsAtX = after.pendingTurnsAtX;
         later.pendingTurnsAtZ = after.pendingTurnsAtZ;
@@ -13698,7 +13783,8 @@ export class Editor implements IEditor, IEditedWorld {
   private queueContinuation(run: () => void): void {
     const input = this.failedInput;
     if (input && !this.actionInputs.has(run)) this.actionInputs.set(run, input);
-    const at = this.activeEdit !== null ? this.queuedEdits.indexOf(this.activeEdit) : -1;
+    const current = this.replayedEdit ?? this.activeEdit;
+    const at = current !== null ? this.queuedEdits.indexOf(current) : -1;
     if (at < 0) this.queuedEdits.push(run);
     else {
       let next = at + 1;
@@ -14078,7 +14164,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.railsChanged();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
-    this.checkSettledLayout();
+    this.settleOr("crossings", this.showCrossingsNow);
     this.update(this.tracks.view());
   }
 
@@ -14147,8 +14233,8 @@ export class Editor implements IEditor, IEditedWorld {
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
-        this.hoverOwed = false;
         this.update({ hover: this.hoverView(), snap, ghostRot: this.placeRot });
+        this.hoverOwed = false;
         this.noteLayoutWaiting();
         return;
       }
@@ -15963,6 +16049,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (turns !== HELD_TURN) {
       this.setHeldTurn(snaps.rot[s] ?? 0);
       this.pendingTurns = HELD_TURN;
+      if (this.replayingInput !== null)
+        this.settledRoadTurn = { item: placeable.id, rot: this.ghostRot };
     }
     const view: RoadSnapView = {
       state: "snapped",
@@ -16571,12 +16659,67 @@ export class Editor implements IEditor, IEditedWorld {
     queueMicrotask(() => this.settleQueuedClick());
   }
 
+  private followingActions: (() => void) | null = null;
+  private readonly releasedEdits = new WeakSet<() => void>();
+
   private settleQueuedClick(): void {
+    if (this.followingActions !== null) {
+      if (this.queuedEdits.includes(this.followingActions)) return;
+      this.followingActions = null;
+    }
     while (!this.clickQueued()) {
       const next = this.afterQueuedClick.shift();
       if (next === undefined) return;
-      next();
+      const before = this.queuedEdits.slice();
+      const world = this.world;
+      const nested = this.nestedPending.length;
+      try {
+        next();
+      } catch (error) {
+        if (!isLayoutPending(error) || this.world !== world || this.nestedPending.length === nested)
+          throw error;
+        for (const retry of this.nestedPending.splice(nested)) this.queueContinuation(retry);
+        this.resumeQueuedEdits();
+      }
+      if (this.world !== world || this.holdActionsBehindEdits(before)) return;
     }
+  }
+
+  private holdActionsBehindEdits(before: ReadonlyArray<() => void>): boolean {
+    const previous = new Set(before);
+    const added = this.queuedEdits.filter(
+      (edit) => !previous.has(edit) && !this.kitReads.has(edit),
+    );
+    const last = added[added.length - 1];
+    if (last === undefined) return false;
+    const current = this.replayedEdit ?? (this.editing > 0 ? this.activeEdit : null);
+    if (current !== null && !added.includes(current) && this.queuedEdits.includes(current)) {
+      const moved = new Set(added);
+      const remaining = this.queuedEdits.filter((edit) => !moved.has(edit));
+      let at = remaining.indexOf(current) + 1;
+      while (at < remaining.length) {
+        const following = remaining[at];
+        if (
+          following === undefined ||
+          !(this.continuations.has(following) || this.releasedEdits.has(following))
+        )
+          break;
+        at++;
+      }
+      remaining.splice(at, 0, ...added);
+      this.queuedEdits.splice(0, this.queuedEdits.length, ...remaining);
+    }
+    for (const edit of added) this.releasedEdits.add(edit);
+    if (this.clickQueued() || this.afterQueuedClick.length === 0) return false;
+    const resume = (): void => {
+      this.followingActions = null;
+      this.settleQueuedClick();
+    };
+    this.followingActions = resume;
+    this.queuedEdits.splice(this.queuedEdits.indexOf(last) + 1, 0, resume);
+    this.noteLayoutWaiting();
+    this.resumeQueuedEdits();
+    return true;
   }
 
   private replayClick(queued: QueuedClick): void {
@@ -16731,6 +16874,7 @@ export class Editor implements IEditor, IEditedWorld {
           refId: this.activeRefId,
           colorId: active.worldColor,
           leadReversed: false,
+          ...this.newTrainConnections(this.activeRefId),
           anchor: aim.seat.anchor,
           coupled: [],
         }),
@@ -17344,11 +17488,8 @@ export class Editor implements IEditor, IEditedWorld {
     const retry = (): void => this.replayClick(pick);
     const input = pick.input ?? this.saveActionInput();
     this.actionInputs.set(retry, input);
-    if (
-      this.editing > 0 &&
-      this.activeEdit !== null &&
-      this.queuedEdits.includes(this.activeEdit)
-    ) {
+    const current = this.replayedEdit ?? this.activeEdit;
+    if (this.editing > 0 && current !== null && this.queuedEdits.includes(current)) {
       this.queueContinuation(retry);
     } else {
       this.queuedEdits.push(retry);
@@ -19837,26 +19978,21 @@ export class Editor implements IEditor, IEditedWorld {
     const ref = this.consistRefs.get(aim.holder);
     if (!ref) throw new Error("the train being coupled to is not in the edit history");
     const standing = aim.holder.pose;
+    const connections = this.newTrainConnections(held.refId);
     const pose: ConsistPose =
       aim.end === "rear"
         ? {
             ...standing,
             anchor: aim.seat.anchor,
-            coupled: [...standing.coupled, { ...held, reversed: aim.reversed }],
+            coupled: [...standing.coupled, { ...held, reversed: aim.reversed, ...connections }],
           }
         : {
             ...held,
             ...(standing.name === undefined ? {} : { name: standing.name }),
             leadReversed: aim.reversed,
+            ...connections,
             anchor: aim.seat.anchor,
-            coupled: [
-              {
-                refId: standing.refId,
-                colorId: standing.colorId,
-                reversed: standing.leadReversed,
-              },
-              ...standing.coupled,
-            ],
+            coupled: consistMembers(standing),
           };
     this.show(this.history.replaceConsist(ref, pose), eventTimeMs);
   }
@@ -19868,14 +20004,29 @@ export class Editor implements IEditor, IEditedWorld {
   private trainMembers(pose: ConsistPose): ReadonlyArray<TrainMember> | null {
     const members: TrainMember[] = [];
     const train = { pose };
-    for (const { refId, reversed } of consistMembers(pose)) {
+    for (const { refId, reversed, strictConnections } of consistMembers(pose)) {
       const placeable = this.placeableAt(refId);
-      const model = this.catalog.playModel(placeable) ?? this.catalog.standingModel(placeable);
+      const model =
+        this.trainModel(placeable, strictConnections) ?? this.catalog.standingModel(placeable);
       if (!model) return null;
       this.requestMeshes(placeable);
       members.push({ model, reversed, train });
     }
     return members;
+  }
+
+  private newTrainConnections(refId: number): Pick<ConsistPose, "strictConnections"> {
+    const placeable = this.catalog.placeables()[refId];
+    const strict = placeable ? this.catalog.playModel(placeable) : null;
+    return !placeable || !strict || this.catalog.savedTrainModel(placeable) !== strict
+      ? { strictConnections: true }
+      : {};
+  }
+
+  private trainModel(placeable: Placeable, strictConnections: true | undefined): PlayModel | null {
+    return strictConnections
+      ? this.catalog.playModel(placeable)
+      : this.catalog.savedTrainModel(placeable);
   }
 
   private parkConsist(handle: ConsistHandle): void {
@@ -20095,9 +20246,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.notRunningAt = this.placed.version;
     this.notRunningAtConsists = this.consists.size;
     const byItem = new Map<string, NotRunningModelView>();
-    const note = (placeable: Placeable): void => {
+    const note = (placeable: Placeable, savedTrain = false): void => {
       const reason =
-        this.catalog.vehicleIssue(placeable) ??
+        (savedTrain
+          ? this.catalog.savedTrainIssue(placeable)
+          : this.catalog.vehicleIssue(placeable)) ??
         (this.offRails.includes(placeable)
           ? "its train stands on the rails of this model without its wheels resting exactly on them"
           : this.unidentifiedRails.includes(placeable)
@@ -20109,19 +20262,35 @@ export class Editor implements IEditor, IEditedWorld {
                 : null);
       if (reason === null) return;
       const known = byItem.get(placeable.id);
+      if (
+        savedTrain &&
+        known !== undefined &&
+        this.catalog.savedTrainModel(placeable) !== this.catalog.playModel(placeable)
+      ) {
+        byItem.set(placeable.id, { ...known, placed: known.placed + 1 });
+        return;
+      }
       byItem.set(placeable.id, {
         item: placeable.id,
         label: placeable.label,
         reason,
         placed: (known?.placed ?? 0) + 1,
-        ...(this.catalog.playModel(placeable) ? { runs: true } : {}),
+        ...((
+          savedTrain ? this.catalog.savedTrainModel(placeable) : this.catalog.playModel(placeable)
+        )
+          ? { runs: true }
+          : {}),
       });
     };
     for (const { placeable } of this.placed.models()) note(placeable);
     for (const handle of this.consists.consists()) {
-      for (const refId of vehicleRefs(handle.pose)) {
+      for (const { refId, strictConnections } of consistMembers(handle.pose)) {
         const placeable = this.placeableAt(refId);
-        if (this.catalog.standingModel(placeable)) note(placeable);
+        if (
+          this.catalog.standingModel(placeable) ||
+          this.catalog.savedTrainModel(placeable) !== this.catalog.playModel(placeable)
+        )
+          note(placeable, !strictConnections);
       }
     }
     return [...byItem.values()];
@@ -28291,19 +28460,117 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  async restoreUndoHistory(kept: unknown): Promise<boolean> {
+  pendingUndoHistory(previous?: PendingUndoHistory): PendingUndoHistory {
+    const history = this.history;
+    const revision = history.revision;
+    const before = previous === undefined ? undefined : pendingHistoryPlans.get(previous);
+    const activePlan = before === undefined ? this.plans.activePlanId() : before.activePlan;
+    const initial =
+      before === undefined || activePlan === this.plans.activePlanId()
+        ? this.historyStamp()
+        : this.historyStamp({ activePlan });
+    void initial.catch(() => undefined);
+    const carried = new Set<string>(before?.carried);
+    const matches = async (kept: KeptUndoHistory, stamp: HistoryStamp): Promise<boolean> => {
+      if (kept.stamp === stamp.sorted || carried.has(kept.stamp)) return true;
+      const opened = await initial;
+      if (kept.stamp === opened.sorted) return true;
+      if (kept.stamp === (await stamp.unsorted())) return true;
+      return opened.sorted !== stamp.sorted && kept.stamp === (await opened.unsorted());
+    };
+    const current = (): boolean => this.history === history && history.revision === revision;
+    const result: PendingUndoHistory = {
+      carry: async (reading) => {
+        const stamping = this.historyStamp();
+        void stamping.catch(() => undefined);
+        const kept = await reading;
+        if (!isKeptUndoHistory(kept) || !current()) return null;
+        const stamp = await stamping;
+        if (!(await matches(kept, stamp)) || !current()) return null;
+        carried.add(stamp.sorted);
+        const changed = kept.stamp !== stamp.sorted && kept.stamp !== (await stamp.unsorted());
+        return {
+          value: changed ? { ...kept, stamp: stamp.sorted } : kept,
+          changed,
+        };
+      },
+      matches: async (value: unknown, stamp: HistoryStamp) => {
+        if (!isKeptUndoHistory(value) || !current()) return false;
+        const valid = await matches(value, stamp);
+        return valid && current();
+      },
+    };
+    pendingHistoryPlans.set(result, { activePlan, carried });
+    return result;
+  }
+
+  async restoreUndoHistory(
+    kept: unknown,
+    restored?: (revision: number, changed: boolean) => void,
+    pending?: PendingUndoHistory,
+  ): Promise<boolean> {
     if (!isKeptUndoHistory(kept)) return false;
     const history = this.history;
     const revision = history.revision;
     const stamp = await this.historyStamp();
-    const matches = kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted());
-    if (!matches || this.history !== history || history.revision !== revision) return false;
+    const valid =
+      pending === undefined
+        ? kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted())
+        : await pending.matches(kept, stamp);
+    if (!valid || this.history !== history || history.revision !== revision) return false;
+    let changed =
+      pending !== undefined &&
+      kept.stamp !== stamp.sorted &&
+      kept.stamp !== (await stamp.unsorted());
+    if (this.history !== history || history.revision !== revision) return false;
+    try {
+      const pieces = [...kept.history.done, ...kept.history.undone].flatMap((edit) =>
+        [
+          ...edit.changes.flatMap(({ before, after }) => [before, after]),
+          ...edit.consists.flatMap(({ before, after }) =>
+            [before, after].flatMap((train) =>
+              train === null
+                ? []
+                : [
+                    train,
+                    ...train.coupled,
+                    ...(train.anchor.track.kind === "carried" ? [train.anchor.track.carrier] : []),
+                  ],
+            ),
+          ),
+        ].flatMap((pose) =>
+          pose !== null && pieceOfRef(pose.ref) !== null
+            ? [{ ref: pose.ref, color: pose.colorId }]
+            : [],
+        ),
+      );
+      if (pieces.length > 0) {
+        await this.catalog.ensurePieces(pieces);
+        const current = await this.historyStamp();
+        const stillMatches =
+          pending === undefined
+            ? kept.stamp === current.sorted || kept.stamp === (await current.unsorted())
+            : await pending.matches(kept, current);
+        if (!stillMatches || this.history !== history || history.revision !== revision)
+          return false;
+        changed =
+          pending !== undefined &&
+          kept.stamp !== current.sorted &&
+          kept.stamp !== (await current.unsorted());
+        if (this.history !== history || history.revision !== revision) return false;
+      }
+    } catch {
+      return false;
+    }
+    const titles = new Map(kept.titles);
+    const moduleSwaps = Array.isArray(kept.moduleSwaps)
+      ? new Map<number, ModuleSwap>(kept.moduleSwaps)
+      : null;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
       return false;
-    this.stepTitles = new Map(kept.titles);
-    if (Array.isArray(kept.moduleSwaps)) {
-      this.moduleSwaps.set(history, new Map(kept.moduleSwaps));
-    }
+    restored?.(history.revision, changed);
+    this.stepTitles = titles;
+    if (moduleSwaps !== null) this.moduleSwaps.set(history, moduleSwaps);
     await this.loadKeptPlaceables();
     if (this.history !== history) return false;
     this.update({ history: this.historyView() });
@@ -28362,7 +28629,9 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private async historyStamp(): Promise<HistoryStamp> {
+  private async historyStamp(original?: {
+    readonly activePlan: string | null;
+  }): Promise<HistoryStamp> {
     const world = this.world;
     const refs = this.catalog.refs();
     const known = this.stampRefs;
@@ -28377,25 +28646,31 @@ export class Editor implements IEditor, IEditedWorld {
       this.stampRefs = refs;
     }
     const chunks = world.chunks();
-    const digests: string[] = [];
+    const pending: Array<Promise<string>> = [];
     for (const chunk of chunks) {
       if (chunk.liveCount === 0) continue;
       const cached = this.stampChunks.get(chunk.key);
       if (cached && cached.revision === chunk.revision) {
-        digests.push(cached.digest);
+        pending.push(Promise.resolve(cached.digest));
         continue;
       }
-      const digest = await digestText(chunkStamp(world, chunk, refs));
-      this.stampChunks.set(chunk.key, { revision: chunk.revision, digest });
-      digests.push(digest);
+      const key = chunk.key;
+      const revision = chunk.revision;
+      pending.push(
+        digestText(chunkStamp(world, chunk, refs)).then((digest) => {
+          if (this.stampWorld === world && this.stampRefs === refs) {
+            this.stampChunks.set(key, { revision, digest });
+          }
+          return digest;
+        }),
+      );
     }
-    digests.sort();
-    const laid = [digests, this.trackRecords()];
+    const track = this.trackRecords();
     const rest = [
       this.consistRecords(),
       this.annotations.records(),
       this.plans.plans(),
-      this.plans.activePlanId(),
+      original === undefined ? this.plans.activePlanId() : original.activePlan,
       this.plans.tableTypes(),
       this.layers.table().layers,
       this.groupTable.groups,
@@ -28403,11 +28678,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationList,
       this.stationRouteList,
     ];
+    const trackText = JSON.stringify(track, stampNumber);
+    const restText = JSON.stringify(rest, stampRecord);
+    const legacy = [track, ...rest].map((value) => JSON.stringify(value, stampNumber) ?? "null");
+    const digests = await Promise.all(pending);
+    digests.sort();
     return {
-      sorted: await digestText(
-        JSON.stringify(laid, stampNumber) + JSON.stringify(rest, stampRecord),
-      ),
-      unsorted: () => digestText(JSON.stringify([...laid, ...rest], stampNumber)),
+      sorted: await digestText(`[${JSON.stringify(digests)},${trackText}]${restText}`),
+      unsorted: () => digestText(`[${[JSON.stringify(digests), ...legacy].join(",")}]`),
     };
   }
 
@@ -28455,6 +28733,7 @@ export class Editor implements IEditor, IEditedWorld {
       color: pose.colorId,
       ...(pose.name === undefined ? {} : { name: pose.name }),
       ...(pose.leadReversed ? { leadReversed: true } : {}),
+      ...(pose.strictConnections ? { strictConnections: true as const } : {}),
       track: this.pieceRecord(pose.anchor.track),
       route: pose.anchor.route,
       reversed: pose.anchor.reversed,
@@ -28465,6 +28744,7 @@ export class Editor implements IEditor, IEditedWorld {
               ref: this.catalog.refs()[vehicle.refId] ?? "",
               color: vehicle.colorId,
               reversed: vehicle.reversed,
+              ...(vehicle.strictConnections ? { strictConnections: true as const } : {}),
             })),
           }
         : {}),
@@ -29201,7 +29481,15 @@ export class Editor implements IEditor, IEditedWorld {
       const target = this.trainVehicle(record);
       const coupled = (record.coupled ?? []).flatMap((vehicle) => {
         const resolved = this.trainVehicle(vehicle);
-        return resolved ? [{ ...resolved, reversed: vehicle.reversed }] : [];
+        return resolved
+          ? [
+              {
+                ...resolved,
+                reversed: vehicle.reversed,
+                ...(vehicle.strictConnections ? { strictConnections: true as const } : {}),
+              },
+            ]
+          : [];
       });
       if (!target || coupled.length + 1 < vehicles.length) {
         leaveOut();
@@ -29211,6 +29499,7 @@ export class Editor implements IEditor, IEditedWorld {
         refId: target.refId,
         colorId: target.colorId,
         leadReversed: record.leadReversed === true,
+        ...(record.strictConnections ? { strictConnections: true as const } : {}),
         ...(record.name === undefined ? {} : { name: record.name }),
         anchor: {
           track: piece,
@@ -29229,9 +29518,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async waitForConvertedTrainRails(consists: ReadonlyArray<ConsistPose>): Promise<void> {
     const converts = consists.some((consist) =>
-      consistMembers(consist).some(({ refId }) => {
+      consistMembers(consist).some(({ refId, strictConnections }) => {
         const placeable = this.catalog.placeables()[refId];
-        return placeable ? this.catalog.playModel(placeable) === null : false;
+        return placeable ? this.trainModel(placeable, strictConnections) === null : false;
       }),
     );
     if (!converts || !this.trackWorld.drawing()?.graphSettling) return;
@@ -29312,16 +29601,17 @@ export class Editor implements IEditor, IEditedWorld {
   } {
     const members = consistMembers(pose);
     const placeableOf = (refId: number) => this.catalog.placeables()[refId] ?? null;
-    const runs = members.map(({ refId }) => {
+    const runs = members.map(({ refId, strictConnections }) => {
       const placeable = placeableOf(refId);
-      return placeable === null || this.catalog.playModel(placeable) !== null;
+      return placeable === null || this.trainModel(placeable, strictConnections) !== null;
     });
     if (runs.every(Boolean)) return { poses: [pose], refused: [] };
     const train = { pose };
-    const trainMembers = members.flatMap(({ refId, reversed }) => {
+    const trainMembers = members.flatMap(({ refId, reversed, strictConnections }) => {
       const placeable = placeableOf(refId);
       if (!placeable) return [];
-      const model = this.catalog.playModel(placeable) ?? this.catalog.standingModel(placeable);
+      const model =
+        this.trainModel(placeable, strictConnections) ?? this.catalog.standingModel(placeable);
       return model ? [{ model, reversed, train }] : [];
     });
     const saved =
@@ -29618,10 +29908,16 @@ export class Editor implements IEditor, IEditedWorld {
   private trainVehicle({
     ref,
     color,
-  }: StoredItem): { readonly refId: number; readonly colorId: number } | null {
+    strictConnections,
+  }: StoredItem & { readonly strictConnections?: true }): {
+    readonly refId: number;
+    readonly colorId: number;
+  } | null {
     const target = this.catalog.resolveRef(ref, color);
     const placeable = target && this.catalog.placeables()[target.refId];
-    return placeable && !this.catalog.playModel(placeable) && !this.catalog.standingModel(placeable)
+    return placeable &&
+      !this.trainModel(placeable, strictConnections) &&
+      !this.catalog.standingModel(placeable)
       ? null
       : target;
   }
@@ -29710,6 +30006,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.deferredWork.clear();
     this.trackJoinSoundBefore = null;
     this.queuedClick = null;
+    this.afterQueuedClick.length = 0;
+    this.followingActions = null;
     this.layoutLink.resetJournal();
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
@@ -29952,8 +30250,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.compareWithVersion(version);
   }
 
-  removeVersion(version: number): Promise<boolean> {
-    return this.session.removeVersion(version);
+  removeVersion(world: string, version: number): Promise<boolean> {
+    return this.session.removeVersion(world, version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {

@@ -467,41 +467,71 @@ it("publishes every file the assembly wrote under library-bake/, records and gly
   expect(new Map([...store.types].toSorted())).toEqual(new Map([...expected].toSorted()));
 });
 
-it("routes the CLI's served command to the committed pin's index under library-bake/", async () => {
-  const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const committed = JSON.parse(
-    await readFile(join(toolRoot, "..", "..", LIBRARY_BAKE_PIN), "utf8"),
-  ) as LibraryBakePin;
-  const requested: string[] = [];
-  const server = createServer((request, response) => {
-    requested.push(`${request.method} ${request.url}`);
-    response.end();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  try {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      ["src/library-bake/cli.ts", "served"],
-      {
-        cwd: toolRoot,
-        env: {
-          ...process.env,
-          PART_BUNDLE_BASE_URL: `http://127.0.0.1:${port}/`,
-          GITHUB_OUTPUT: "",
-        },
-      },
-    );
+it.each([
+  { case: "all files", missing: "none", served: true },
+  { case: "a missing pack", missing: "pack", served: false },
+  { case: "a missing index", missing: "index", served: false },
+  { case: "an index without packs", missing: "no packs", served: true },
+])(
+  "routes the CLI's served command to the committed pin under library-bake/ with $case",
+  async ({ missing, served }) => {
+    const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const committed = JSON.parse(
+      await readFile(join(toolRoot, "..", "..", LIBRARY_BAKE_PIN), "utf8"),
+    ) as LibraryBakePin;
     const indexPath = `/library-bake/library-bake.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([
-      `HEAD ${indexPath}`,
-      `HEAD /probe/library-bake-glb-gzip.${committed.index.sha256.slice(0, 16)}.json`,
-    ]);
-    expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
+    const pack = "packs/town.0000000000000001.pack";
+    const requested: string[] = [];
+    const server = createServer((request, response) => {
+      requested.push(`${request.method} ${request.url}`);
+      if (
+        (request.url === indexPath && missing === "index") ||
+        (request.url === `/library-bake/${pack}` && missing === "pack")
+      ) {
+        response.writeHead(404).end();
+      } else if (request.url === indexPath) {
+        response.end(
+          JSON.stringify({
+            buckets: ["buckets/000.0000000000000002.json"],
+            ...(missing === "no packs" ? {} : { packs: [{ file: pack, parts: [] }] }),
+          }),
+        );
+      } else {
+        response.end();
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const root = await mkdtemp(join(tmpdir(), "library-bake-served-"));
+    roots.push(root);
+    const output = join(root, "output");
+    try {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ["src/library-bake/cli.ts", "served"],
+        {
+          cwd: toolRoot,
+          env: {
+            ...process.env,
+            PART_BUNDLE_BASE_URL: `http://127.0.0.1:${port}/`,
+            GITHUB_OUTPUT: output,
+          },
+        },
+      );
+      expect(requested).toEqual([
+        `GET ${indexPath}`,
+        ...(missing === "index" || missing === "no packs" ? [] : [`HEAD /library-bake/${pack}`]),
+        `HEAD /probe/library-bake-glb-gzip.${committed.index.sha256.slice(0, 16)}.json`,
+      ]);
+      expect(stdout).toBe(
+        `http://127.0.0.1:${port}${indexPath}: ${served ? "served" : "not served"}\n`,
+      );
+      expect((await readFile(output, "utf8")).split("\n")).toContain(`served=${String(served)}`);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  },
+);
 
 it("the library-bake pointer's manifest references its index, every bucket, and every record, GLB, glyph and rolling diagnostics file", async () => {
   const inputs = await build([

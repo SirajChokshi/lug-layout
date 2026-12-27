@@ -13,7 +13,6 @@ const MOUSE_NOTCHES = 3;
 const EVENT_GAP_MS = 16;
 const HAND_BETWEEN_DEVICES_MS = 1000;
 const DISTANCE_DIGITS = 6;
-const MS_PER_SECOND = 1000;
 
 interface WheelStep {
   readonly deltaX: number;
@@ -21,8 +20,6 @@ interface WheelStep {
 }
 
 class CanvasWheel {
-  private eventClockMs = Date.now();
-
   private constructor(
     private readonly page: Page,
     private readonly cdp: CDPSession,
@@ -31,12 +28,24 @@ class CanvasWheel {
 
   static async atCentre(editor: EditorPage): Promise<CanvasWheel> {
     const cdp = await editor.page.context().newCDPSession(editor.page);
+    await editor.page.evaluate((gap) => {
+      let clock = performance.now();
+      window.addEventListener(
+        "wheel",
+        (event) => {
+          const root = document.documentElement;
+          clock += gap + Number(root.dataset["wheelPause"] ?? 0);
+          delete root.dataset["wheelPause"];
+          Object.defineProperty(event, "timeStamp", { value: clock });
+        },
+        { capture: true },
+      );
+    }, EVENT_GAP_MS);
     return new CanvasWheel(editor.page, cdp, await editor.canvasCentre());
   }
 
   async scroll(step: WheelStep, events: number): Promise<void> {
     for (let event = 0; event < events; event++) {
-      this.eventClockMs += EVENT_GAP_MS;
       await this.cdp.send("Input.dispatchMouseEvent", {
         type: "mouseWheel",
         x: this.at.sx,
@@ -44,15 +53,25 @@ class CanvasWheel {
         deltaX: step.deltaX,
         deltaY: step.deltaY,
         pointerType: "mouse",
-        timestamp: this.eventClockMs / MS_PER_SECOND,
       });
-      await this.page.waitForTimeout(EVENT_GAP_MS);
     }
   }
 
   async pause(ms: number): Promise<void> {
-    this.eventClockMs += ms;
-    await this.page.waitForTimeout(ms);
+    await this.page.evaluate(
+      (pause) =>
+        new Promise<void>((resolve) => {
+          document.documentElement.dataset["wheelPause"] = String(pause);
+          let frames = 0;
+          const next = (): void => {
+            frames++;
+            if (frames >= 6) resolve();
+            else requestAnimationFrame(next);
+          };
+          requestAnimationFrame(next);
+        }),
+      ms,
+    );
   }
 }
 

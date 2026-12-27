@@ -168,20 +168,6 @@ impl Route {
     }
 }
 
-fn reversed(element: &Element) -> Result<Element, RouteError> {
-    match *element {
-        Element::Line { from, to } => Ok(Element::line(to, from)),
-        Element::Arc { .. } => {
-            let tangent = element.tangent(1.0);
-            let back = Point {
-                x: tangent.x.negated(),
-                z: tangent.z.negated(),
-            };
-            Element::arc(element.end(), back, element.point(0.0)).map_err(|_| RouteError::NotAnArc)
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidTrack {
     edges: Vec<GuideEdge>,
@@ -195,13 +181,9 @@ impl LaidTrack {
         let mut edges = Vec::with_capacity(routes.len() * 2);
         let mut refused = Vec::new();
         for (index, route) in routes.iter().enumerate() {
-            let built = route.elements().and_then(|forward| {
-                let backward = forward
-                    .iter()
-                    .rev()
-                    .map(reversed)
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok((forward, backward))
+            let built = route.elements().map(|forward| {
+                let backward = forward.iter().rev().map(Element::reversed).collect();
+                (forward, backward)
             });
             let (forward, backward) = built.unwrap_or_else(|error| {
                 refused.push((index as u32, error));
@@ -246,6 +228,8 @@ impl Guideway for LaidTrack {
 
 #[cfg(test)]
 mod tests {
+    use brick_rolling::{Ahead, Path};
+
     use super::*;
 
     const R40_STUDS: i64 = 40;
@@ -316,7 +300,24 @@ mod tests {
 
     #[test]
     fn a_switch_s_curve_becomes_two_tangent_arcs_ending_on_the_exact_diverging_end() {
-        let route = Route {
+        let elements = switch_s_curve().elements().unwrap();
+        assert_eq!(elements.len(), 2);
+        for element in &elements {
+            let radius = element.radius().unwrap();
+            assert!(inside(radius, 800.0), "{radius:?}");
+        }
+        let joint = elements[0].end().minus(elements[1].point(0.0));
+        assert!(joint.x.lo() <= 0.0 && joint.x.hi() >= 0.0);
+        let bend = elements[0].tangent(1.0).cross(elements[1].tangent(0.0));
+        assert!(bend.lo() <= 0.0 && bend.hi() >= 0.0);
+        let exact_end = zeta_point(&[48, 0, 0, 0, -24, 40, 0, 0], STUD_LDU);
+        let reached = elements[1].end();
+        assert!(reached.x.lo() <= exact_end.x.hi() && exact_end.x.lo() <= reached.x.hi());
+        assert!(reached.z.lo() <= exact_end.z.hi() && exact_end.z.lo() <= reached.z.hi());
+    }
+
+    fn switch_s_curve() -> Route {
+        Route {
             start: pose([0; 8], 0),
             end: pose([48, 0, 0, 0, -24, 40, 0, 0], 1),
             segments: vec![
@@ -332,20 +333,22 @@ mod tests {
             rail: RailBand::level(0.0),
             frame: [0.0, 0.0],
             owner: 0,
-        };
-        let elements = route.elements().unwrap();
-        assert_eq!(elements.len(), 2);
-        for element in &elements {
-            let radius = element.radius().unwrap();
-            assert!(inside(radius, 800.0), "{radius:?}");
         }
-        let joint = elements[0].end().minus(elements[1].point(0.0));
-        assert!(joint.x.lo() <= 0.0 && joint.x.hi() >= 0.0);
-        let bend = elements[0].tangent(1.0).cross(elements[1].tangent(0.0));
-        assert!(bend.lo() <= 0.0 && bend.hi() >= 0.0);
-        let exact_end = zeta_point(&[48, 0, 0, 0, -24, 40, 0, 0], STUD_LDU);
-        let reached = elements[1].end();
-        assert!(reached.x.lo() <= exact_end.x.hi() && exact_end.x.lo() <= reached.x.hi());
-        assert!(reached.z.lo() <= exact_end.z.hi() && exact_end.z.lo() <= reached.z.hi());
+    }
+
+    #[test]
+    fn every_position_backing_through_a_switchs_s_curve_is_located_to_a_thousandth_of_a_piece() {
+        let track = LaidTrack::new(&[switch_s_curve()], vec![0; 3], Vec::new());
+        for edge in track.edges() {
+            let path = Path::new(edge.elements.clone());
+            for step in 0..16 {
+                let s = f64::from(step) / 16.0;
+                let ahead = path.ahead(path.point(s), s, 200.0);
+                assert!(
+                    matches!(ahead, Ahead::Found { lo, hi } if hi - lo < 1e-3),
+                    "{ahead:?} from {s}"
+                );
+            }
+        }
     }
 }
