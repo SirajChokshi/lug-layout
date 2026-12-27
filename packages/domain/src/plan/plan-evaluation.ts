@@ -344,7 +344,7 @@ class RegionState {
     }
     this.rowIssues = kept;
     for (let i = 0; i < track.count; i++) {
-      if (this.trackInside[i] !== 1) continue;
+      if (this.trackInside[i] !== TRACK_LISTED) continue;
       issues.push(trackIssue(this.ctx.region, track, i, isolatedLoop(this.ctx, track, i)));
     }
     this.cached = issues;
@@ -434,6 +434,9 @@ export interface PlateHeights {
 }
 
 const NO_LOW_CLEARANCE = 0;
+const TRACK_OUTSIDE = 0;
+const TRACK_LISTED = 1;
+const TRACK_ACCEPTED = 2;
 
 function lowClearanceOf(rows: PlanRows, row: number): Pick<PlanPlacement, "lowClearance"> {
   const needPlates = rows.clearanceNeed[row] ?? NO_LOW_CLEARANCE;
@@ -1299,8 +1302,8 @@ export class PlanEvaluation {
     if (count !== state.trackCount) return true;
     let j = 0;
     for (let i = 0; i < before.count; i++) {
-      if (state.trackInside[i] !== 1) continue;
-      while (j < after.count && state.nextTrackInside[j] !== 1) j++;
+      if (state.trackInside[i] !== TRACK_LISTED) continue;
+      while (j < after.count && state.nextTrackInside[j] !== TRACK_LISTED) j++;
       if (j === after.count || !before.sameIssue(i, after, j)) return true;
       j++;
     }
@@ -1329,15 +1332,15 @@ export class PlanEvaluation {
           ? marks.find(track.x[i] ?? Number.NaN, track.z[i] ?? Number.NaN)
           : NO_MARK;
       if (mark !== NO_MARK) matched[mark] = 1;
-      inside[i] = holds && mark === NO_MARK ? 1 : 0;
-      if (inside[i] !== 1) continue;
+      if (holds) this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) + 1;
+      inside[i] = !holds ? TRACK_OUTSIDE : mark === NO_MARK ? TRACK_LISTED : TRACK_ACCEPTED;
+      if (inside[i] !== TRACK_LISTED) continue;
       const loop =
         loops.count > 0 && track.kind[i] === TRACK_REVERSING
           ? loops.find(loopPieces(track, i))
           : NO_LOOP;
       if (loop !== NO_LOOP) loopsMatched[loop] = 1;
       count++;
-      this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) + 1;
     }
     return count;
   }
@@ -1359,8 +1362,8 @@ export class PlanEvaluation {
   private withdrawTrack(state: RegionState): void {
     const track = this.currentTrackIssues;
     for (let i = 0; i < track.count; i++) {
-      if (state.trackInside[i] !== 1) continue;
-      state.trackInside[i] = 0;
+      if (state.trackInside[i] === TRACK_OUTSIDE) continue;
+      state.trackInside[i] = TRACK_OUTSIDE;
       this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) - 1;
     }
     state.markMatched.fill(0);
