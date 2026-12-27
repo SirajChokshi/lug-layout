@@ -2424,7 +2424,8 @@ export class LayoutLink {
 
   private keep(slot: AnswerSlot, answer: Float64Array, count: number, error: unknown): void {
     slot.used = ++this.uses;
-    if (!slot.answered) slot.answerWith(answer, count, error);
+    if (!slot.answered || (slot.error !== null && error === null))
+      slot.answerWith(answer, count, error);
   }
 
   private landedHover(reply: Extract<LayoutReply, { kind: "hovered" }>, follow: number): void {

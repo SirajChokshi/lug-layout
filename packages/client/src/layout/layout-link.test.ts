@@ -362,6 +362,7 @@ it("gives back the room its answers took when another world opens, and answers t
 async function linkHovering(
   answersTo: (args: Float64Array) => ReadonlyArray<number>,
   hovered: (flight: number) => void = () => undefined,
+  errorOf: () => unknown = () => null,
 ) {
   const [main, worker] = messageChannelPorts({ count: 0 });
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
@@ -376,7 +377,7 @@ async function linkHovering(
       count: words.length,
       firstShape: 0,
       shapes: null,
-      error: null,
+      error: errorOf(),
     });
   host.listen((request) => {
     if (request.kind === "start") {
@@ -435,6 +436,76 @@ it("keeps the second half of a hover's answer though thousands of questions were
 
   pointAt(HOVERED_SPOT);
   expect(link.ask(LAYOUT_ASK.accepts).next()).toBe(42);
+});
+
+it("reads successful hover answers that replace cached errors and keeps those successful answers through later hovers", async () => {
+  const failure = "the layout worker could not answer";
+  let state: { error: string | null; value: number } = { error: failure, value: 0 };
+  let spot = HOVERED_SPOT;
+  const { link, hover, pointAt } = await linkHovering(
+    () => [
+      2,
+      0,
+      HOVER_FOLLOW.none,
+      ...[LAYOUT_ASK.accepts, LAYOUT_ASK.check].flatMap((op, k) => [
+        op,
+        0,
+        3,
+        0,
+        0,
+        HOVERED_SPOT,
+        2,
+        state.value + 2 * k,
+        state.value + 2 * k + 1,
+      ]),
+    ],
+    () => undefined,
+    () => state.error,
+  );
+  const read = () =>
+    [LAYOUT_ASK.accepts, LAYOUT_ASK.check].map((op) => {
+      pointAt(HOVERED_SPOT);
+      try {
+        const answer = link.ask(op);
+        return [answer.next(), answer.next()];
+      } catch (error) {
+        return error;
+      }
+    });
+  const hoverAgain = async (error: string | null, value: number) => {
+    state = { error, value };
+    spot++;
+    hover(spot);
+    await link.idle();
+  };
+
+  await hoverAgain(failure, 0);
+  const failed = read();
+  await hoverAgain("the layout worker failed again", 0);
+  const failedAgain = read();
+  await hoverAgain(null, 42);
+  const recovered = read();
+  await hoverAgain(null, 84);
+  const repeated = read();
+  await hoverAgain(failure, 0);
+  const afterError = read();
+
+  expect({ failed, failedAgain, recovered, repeated, afterError }).toEqual({
+    failed: [failure, failure],
+    failedAgain: [failure, failure],
+    recovered: [
+      [42, 43],
+      [44, 45],
+    ],
+    repeated: [
+      [42, 43],
+      [44, 45],
+    ],
+    afterError: [
+      [42, 43],
+      [44, 45],
+    ],
+  });
 });
 
 it("takes no more room for answers that every hover over the same spots sends again", async () => {
