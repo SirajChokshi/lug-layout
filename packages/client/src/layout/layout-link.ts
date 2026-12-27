@@ -3160,6 +3160,11 @@ export class LayoutTrackEngine {
     return this.send(op);
   }
 
+  currentRevision(): number {
+    this.sync();
+    return this.revision;
+  }
+
   private begin(op: number): LayoutWords {
     this.sync();
     const words = this.link.request();

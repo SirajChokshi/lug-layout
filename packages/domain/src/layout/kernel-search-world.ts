@@ -31,6 +31,7 @@ import {
   stagedRestWords,
   stagedVolumeWords,
   type KernelSeam,
+  type TableCover,
   type KernelShapes,
   type LayoutKernel,
 } from "../layout-kernel.ts";
@@ -1877,32 +1878,20 @@ export class KernelSearchWorld {
     return answer.blocked ? answer.hit.owner : NO_PLACEMENT;
   }
 
-  standsOnTable(
-    placement: number,
-    tableYPlates: number,
-    covered: (x: number, z: number) => boolean,
-  ): boolean {
+  standsOnTable(placement: number, tableYPlates: number, cover: TableCover | null): number {
     const placed = this.placedAt(placement);
-    if (!placed.body) return false;
+    if (!placed.body) return 0;
     const key = this.volumeKey(placed.body.staged);
-    const tableLdu = tableYPlates * PLATE_LDU;
-    let from = 0;
-    let next: number;
-    do {
-      next = this.kernel.volumesStandingCell(
-        this.bodies,
-        key,
-        placed.pose,
-        placement,
-        tableLdu,
-        from,
-      );
-      if (next < 0) return false;
-      const cell = this.kernel.rows(2);
-      if (!covered(cell[0] ?? 0, cell[1] ?? 0)) return true;
-      from = next + 1;
-    } while (next >= 0);
-    return false;
+    this.kernel.volumesStanding(
+      this.bodies,
+      key,
+      placed.pose,
+      placement,
+      tableYPlates * PLATE_LDU,
+      cover,
+    );
+    const answer = this.kernel.rows(2);
+    return (answer[0] ?? 0) | ((answer[1] ?? 0) << 1);
   }
 
   trackCountAt(model: WorldModel | ModelConnectors, pose: LatticePose): number {
