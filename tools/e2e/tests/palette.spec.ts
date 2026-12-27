@@ -38,6 +38,51 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
   );
 });
 
+test("clearing the library search hands keyboard focus back to the layout, so the next P switches the view instead of typing into the search, and keeps it in the search while the narrow library drawer is open", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const search = page.locator(".palette-search");
+  const plan = page.locator('[data-action="view-plan"]');
+  const planShown = async (): Promise<boolean> =>
+    (await plan.getAttribute("aria-pressed")) === "true";
+  const clearActions = [
+    () => page.keyboard.press("Escape"),
+    () => page.getByRole("button", { name: "Clear the search" }).click(),
+  ];
+
+  for (const clear of clearActions) {
+    await search.fill("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await expect(page.locator("#layout")).toBeFocused();
+    await page.keyboard.press("p");
+    await expect.poll(planShown).toBe(!before);
+    await expect(search).toHaveValue("");
+  }
+
+  await search.fill("b");
+  await page.keyboard.press("Backspace");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");
+  await page.locator('[data-action="toggle-library"]').click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-drawer", "library");
+  for (const clear of clearActions) {
+    await search.fill("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("p");
+    await expect(search).toHaveValue("p");
+    expect(await planShown()).toBe(before);
+  }
+});
+
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({
   page,
 }) => {
