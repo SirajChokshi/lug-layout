@@ -1,7 +1,9 @@
 import { runJudge } from "../edit/run-frame-judge.ts";
+import { PLACEMENT_SUBJECT, type Subject } from "@brr/schema/outcome";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   lowestFreeName,
+  locationText,
   PLAN_NOUN,
   BOX_MAX_X,
   BOX_MAX_Y,
@@ -146,6 +148,7 @@ export interface PlanPlacementsView {
   refOf(row: number): string;
   nameOf(row: number): string;
   labelOf(row: number): string;
+  plainLabelOf(row: number): string;
   keyOf(row: number): PlacementKey;
   minX(row: number): number;
   minY(row: number): number;
@@ -226,6 +229,10 @@ export interface IPlanService {
   sandboxIssues(): ReadonlyArray<PlanIssue>;
   placementCount(): number;
   placements(): PlanPlacementsView;
+  location(x: number, z: number, planId?: string): string;
+  placedModelLocation(modelId: number, x: number, z: number): string;
+  subjectLocation(x: number, z: number, subject?: Subject): string;
+  locatedLabel(row: number, planId?: string): string;
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
   setUnsupported(
@@ -694,7 +701,8 @@ export class PlanService implements IPlanService {
       sourceOf: (row) => rows.source[row] ?? -1,
       refOf: (row) => rows.refOf(row),
       nameOf: (row) => rows.nameOf(row),
-      labelOf: (row) => rows.labelOf(row),
+      labelOf: (row) => this.locatedLabel(row),
+      plainLabelOf: (row) => rows.labelOf(row),
       keyOf: (row) => rows.keyOf(row),
       minX: (row) => this.edge(row, BOX_MIN_X, "minX"),
       minY: (row) => this.edge(row, BOX_MIN_Y, "minY"),
@@ -834,7 +842,8 @@ export class PlanService implements IPlanService {
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (!this.evaluation.isInside(index, row)) continue;
       const realSet = lookup(rows.refOf(row));
-      if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
+      if (realSet !== null)
+        sets.push({ key: rows.keyOf(row), label: this.locatedLabel(row, planId), realSet });
     }
     this.realSetsRead = sets;
     this.realSetsReadFor = lookup;
@@ -914,6 +923,54 @@ export class PlanService implements IPlanService {
     return this.view;
   }
 
+  private locationRegions(planId?: string): ReadonlyArray<PlanRegion> {
+    const chosen = planId === undefined ? undefined : this.regions.find((r) => r.id === planId);
+    if (chosen !== undefined) return [chosen];
+    const active = this.regions.find((r) => r.id === this.active);
+    return active === undefined || this.regions[0] === active
+      ? this.regions
+      : [active, ...this.regions.filter((r) => r !== active)];
+  }
+
+  location(x: number, z: number, planId?: string): string {
+    const rows = this.evaluation.rows;
+    return locationText(x, z, this.locationRegions(planId), (px, pz) => rows.moduleAt(px, pz));
+  }
+
+  subjectLocation(x: number, z: number, subject?: Subject): string {
+    const regions = this.locationRegions();
+    if (
+      subject === undefined ||
+      subject.kind !== PLACEMENT_SUBJECT ||
+      regions.some((region) => region.footprint.tables.length > 0)
+    ) {
+      return this.location(x, z);
+    }
+    const [chunkKey, slot] = subject.id.split(":").map(Number);
+    if (chunkKey === undefined || slot === undefined) return this.location(x, z);
+    const rows = this.evaluation.rows;
+    const self = rows.modelAtKey(chunkKey, slot);
+    if (self === NO_ROW) return this.location(x, z);
+    return this.placedModelLocation(rows.source[self] ?? NO_ROW, x, z);
+  }
+
+  placedModelLocation(modelId: number, x: number, z: number): string {
+    const rows = this.evaluation.rows;
+    const self = rows.find(MODEL_SEGMENT, modelId);
+    if (self === NO_ROW) return this.location(x, z);
+    const bottom =
+      rows.boxState[self] === BOX_READ
+        ? (rows.box[self * BOX_STRIDE + BOX_MIN_Y] ?? Number.NaN)
+        : Number.NaN;
+    return locationText(x, z, this.locationRegions(), (px, pz) =>
+      rows.moduleAt(px, pz, self, Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY),
+    );
+  }
+
+  locatedLabel(row: number, planId?: string): string {
+    return this.evaluation.rows.locatedLabelOf(row, this.locationRegions(planId));
+  }
+
   materialize(): PlanStateDump {
     const evaluation = this.evaluation;
     const rows = evaluation.rows;
@@ -922,7 +979,7 @@ export class PlanService implements IPlanService {
       placements.push({
         key: rows.keyOf(row),
         ref: rows.refOf(row),
-        label: rows.labelOf(row),
+        label: this.locatedLabel(row),
         box: this.boxOf(row),
       });
     }

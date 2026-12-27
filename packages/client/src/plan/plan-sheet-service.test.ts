@@ -2,9 +2,12 @@ import {
   emptyFacts,
   FACT_NEVER_PRODUCED,
   FACT_UNVERIFIABLE_ELEMENTS,
+  LABEL_AT,
   NO_MEETINGS,
   OutlineEdges,
   PlanDelta,
+  TRACK_MIXED_POWER,
+  TRACK_REVERSING,
   TrackOutline,
   type MmRect,
   type OutlineRing,
@@ -414,3 +417,47 @@ it("says in a printed key how many part and colour pairs of a model were never p
     "my-goods-shed.ldr · warning: 3 part and colour pairs can't be checked",
   ]);
 });
+
+it.each([
+  ["reversing", "inside", TRACK_REVERSING, 2000, "Reversing loop through 1 · my-inside-loop.ldr ("],
+  [
+    "reversing",
+    "outside",
+    TRACK_REVERSING,
+    20000,
+    "Reversing loop through 1 · my-inside-loop.ldr (",
+  ],
+  [
+    "mixed-power",
+    "outside",
+    TRACK_MIXED_POWER,
+    20000,
+    "Powered and unpowered rails in one loop through 1 · my-inside-loop.ldr and my-outside-loop.ldr",
+  ],
+])(
+  "prints the numbered name of a %s loop that continues through another model %s the plan",
+  async (_, __, kind, secondX, expected) => {
+    const venue = hall(4000, 3000);
+    const { plans } = venue;
+    const inside = standingAt(1, "my-inside-loop.ldr", 600, 600);
+    const outside = standingAt(2, "my-outside-loop.ldr", secondX, 600);
+    const delta = new PlanDelta();
+    writeFullRebuild(delta, [inside, outside], null);
+    const track = delta.writeTrackIssues();
+    const loop = track.add(kind, "", "");
+    track.x[loop] = lduFromMm(650);
+    track.z[loop] = lduFromMm(650);
+    for (const model of [inside, outside]) {
+      const owner = track.addOwner(loop, LABEL_AT, model.placeable.label, model.handle.slot);
+      track.ownerChunkKey[owner] = model.handle.chunkKey;
+      const { minX, minY, minZ, maxX, maxY, maxZ } = model.box;
+      track.setOwnerBox(owner, Float64Array.of(minX, minY, minZ, maxX, maxY, maxZ), 0);
+    }
+    plans.apply(delta);
+
+    const text = textsIn(await printed(venue, ROOM_AREA))
+      .join(" ")
+      .replaceAll(/\s+/gu, " ");
+    expect(text).toContain(expected);
+  },
+);
