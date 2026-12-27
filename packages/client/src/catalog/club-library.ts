@@ -94,9 +94,24 @@ function nextTurn(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function readFolder(
-  files: ReadonlyArray<ClubFolderFile>,
-): Promise<ReadonlyArray<FolderFile>> {
+interface FolderRead {
+  readonly files: ReadonlyArray<FolderFile>;
+  readonly unread: ReadonlySet<string>;
+}
+
+const NAMED_UNREAD = 3;
+const UNREAD_BYTES = new Uint8Array();
+
+function unreadProblem(folder: string, unread: ReadonlySet<string>): string | null {
+  if (unread.size === 0) return null;
+  const named = [...unread].slice(0, NAMED_UNREAD).join(", ");
+  const more = unread.size - NAMED_UNREAD;
+  const what = more > 0 ? `${named} and ${String(more)} more` : named;
+  const [them, are] = unread.size === 1 ? ["it", "it's"] : ["them", "they're"];
+  return `${what} couldn't be read, so models that need ${them} are missing or as they were last read; check ${are} on this device, then read ${folder} again`;
+}
+
+async function readFolder(files: ReadonlyArray<ClubFolderFile>): Promise<FolderRead> {
   const kept = files
     .map((file) => ({ ...file, path: file.path.replaceAll("\\", "/") }))
     .filter(
@@ -104,7 +119,16 @@ async function readFolder(
         !hidden(file.path) &&
         (LDRAW.test(file.path) || KIT.test(file.path) || MODEL.test(file.path)),
     );
-  return Promise.all(kept.map(async (file) => ({ path: file.path, bytes: await file.read() })));
+  const inOrder = kept.toSorted((a, b) => a.path.localeCompare(b.path, "en"));
+  const read = await Promise.allSettled(inOrder.map((file) => file.read()));
+  const unread = new Set<string>();
+  const settled = inOrder.map(({ path }, at) => {
+    const result = read[at];
+    if (result?.status === "fulfilled") return { path, bytes: result.value };
+    unread.add(path);
+    return { path, bytes: UNREAD_BYTES };
+  });
+  return { files: settled, unread };
 }
 
 @injectable()
@@ -145,18 +169,28 @@ export class ClubLibraryService implements IClubLibrary {
       await this.load();
       const saved = await this.repository.read();
       if (saved.ok) this.stored = saved.value;
-      const read = await readFolder(files);
+      const { files: read, unread } = await readFolder(files);
       const models = await folderModelsInTurns(read, nextTurn);
+      const problem = unreadProblem(folder, unread);
       const before =
         this.stored?.folder === folder
           ? new Map(this.stored.entries.map((entry) => [entry.path, entry]))
           : new Map<string, ClubEntry>();
       const bytes = new Map<string, Uint8Array>();
       const entries: ClubEntry[] = [];
-      for (const file of read.toSorted((a, b) => a.path.localeCompare(b.path, "en"))) {
+      for (const file of read) {
         const kind = kindOf(file.path);
         if (kind === null) continue;
-        const model = models.get(file.path)?.bytes ?? file.bytes;
+        const built = models.get(file.path);
+        if (unread.has(file.path) || built?.linked.some((path) => unread.has(path))) {
+          const last = before.get(file.path);
+          const kept = last && (await this.repository.bytes(last.sha256));
+          if (!last || !kept) continue;
+          bytes.set(last.sha256, kept);
+          entries.push(last);
+          continue;
+        }
+        const model = built?.bytes ?? file.bytes;
         const sha256 = await contentSha256(model);
         bytes.set(sha256, model);
         entries.push({
@@ -170,13 +204,13 @@ export class ClubLibraryService implements IClubLibrary {
       if (entries.length === 0) {
         this.publish(
           this.stored,
-          `${folder} holds no model files (.ldr, .mpd, .io) or kits (.brr.zip)`,
+          problem ?? `${folder} holds no model files (.ldr, .mpd, .io) or kits (.brr.zip)`,
         );
         return;
       }
       const record: ClubLibraryRecord = { version: CLUB_LIBRARY_VERSION, folder, entries };
       await this.repository.write(record, bytes);
-      this.publish(record, null);
+      this.publish(record, problem);
     });
   }
 
