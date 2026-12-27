@@ -370,7 +370,8 @@ jobs:
             .cache/held-out/ldraw
           key: held-out-inputs-${{ hashFiles('tools/e2e/held-out/corpus.json', 'tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: held-out-inputs-
-      - run: pnpm --filter @brr/engine-wasm build
+      - name: Restore or build the shipped WASM engine
+        uses: ./.github/actions/engine-wasm
       - id: held-out
         name: Run this part of the held-out run, the pinned corpus and generated builds through the import worker path and generated module pairs through the editor, or the generated trains
         run: pnpm --filter @brr/e2e held-out
@@ -586,8 +587,8 @@ jobs:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
-        name: Build the shipped WASM compiler
-        run: pnpm --filter @brr/engine-wasm build
+        name: Restore or build the shipped WASM engine
+        uses: ./.github/actions/engine-wasm
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
@@ -662,25 +663,8 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
-        id: compiler-build-key
-        name: Hash every input of the shipped WASM compiler build
-        run: echo "key=compile-parity-wasm-v1-$(node tools/asset-pipeline/src/library-bake/parity-key.ts --build)" >> "$GITHUB_OUTPUT"
-      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
-        id: compiler-build
-        name: Restore the shipped WASM compiler built by main from the same inputs
-        uses: actions/cache/restore@v4
-        with:
-          path: packages/engine-wasm/dist/brick-compile.wasm
-          key: ${{ steps.compiler-build-key.outputs.key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') && steps.compiler-build.outputs.cache-hit != 'true' }}
-        name: Build the shipped WASM compiler
-        run: pnpm --filter @brr/engine-wasm build
-      - if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.compiler-build.outcome == 'success' && steps.compiler-build.outputs.cache-hit != 'true' }}
-        name: Save the shipped WASM compiler for later runs with the same build inputs
-        uses: actions/cache/save@v4
-        with:
-          path: packages/engine-wasm/dist/brick-compile.wasm
-          key: ${{ steps.compiler-build-key.outputs.key }}
+        name: Restore or build the shipped WASM engine
+        uses: ./.github/actions/engine-wasm
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
         run: pnpm --filter @brr/e2e library-bake-parity --shard ${{ matrix.shard }}/6
@@ -756,8 +740,8 @@ jobs:
         name: Restore the pinned third-party track sources, which the measured-import parity reads
         run: pnpm --filter @brr/asset-pipeline third-party-track restore
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
-        name: Build the shipped WASM compiler
-        run: pnpm --filter @brr/engine-wasm build
+        name: Restore or build the shipped WASM engine
+        uses: ./.github/actions/engine-wasm
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry

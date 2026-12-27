@@ -42,6 +42,8 @@ Every part restores the Rust cache `v0-rust-verify-…` and none saves it, becau
 
 `main` saves Turbo's TypeScript, lint, engine and web build results, together with TypeScript's incremental files, in `web-checks-v1-…` (`.github/actions/web-checks-cache`). Later runs restore that cache, and Turbo reruns every task whose inputs changed. Locally, `pnpm typecheck` reuses TypeScript's incremental files after an edit, and `pnpm turbo run '//#lint'` reuses a previous lint result.
 
+`held-out`, `library-bake`, `compile-parity` and `track-geometry-parity` share the three shipped WebAssembly engine modules through `.github/actions/engine-wasm`. The first of these jobs on `main` to build them saves all three immediately under `engine-wasm-v1-…`, keyed by the build inputs and the installed Rust toolchain. Later jobs restore them and check each module against the saved SHA-256 hashes, rebuilding if a module is missing or doesn't match. Other branches restore this cache and build on a miss.
+
 Only a full dependency install on `main` saves the pnpm store, so the saved store contains every workspace package. Deployment jobs restore that store without saving it.
 
 ## What waits for `main`
