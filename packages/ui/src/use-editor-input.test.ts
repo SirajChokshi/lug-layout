@@ -201,6 +201,29 @@ describe("editor keys and focused controls", () => {
     }).toEqual({ field: true, layout: true });
   });
 
+  it("goes back to a field redrawn after a save, but not to one left since with Enter or Escape", async () => {
+    const made = services();
+    render(createElement(Layout, { made }, CONTROLS));
+    const redrawn = async (left: string | null): Promise<string | null> => {
+      const field = byRole("textbox", "X studs");
+      field.focus();
+      made.input.run("save", 0);
+      if (left !== null) {
+        press(field, left);
+        field.blur();
+      }
+      field.replaceWith(field.cloneNode());
+      await Promise.resolve();
+      const active = document.activeElement;
+      return active === document.body ? null : (active?.getAttribute("aria-label") ?? "unnamed");
+    };
+    expect({
+      stayed: await redrawn(null),
+      enter: await redrawn("Enter"),
+      escape: await redrawn("Escape"),
+    }).toEqual({ stayed: "X studs", enter: null, escape: null });
+  });
+
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
     const opened: ShellCommandId[] = [];
     render(createElement(Layout, { onShellCommand: (id) => opened.push(id) }));
