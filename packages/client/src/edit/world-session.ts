@@ -3263,6 +3263,7 @@ export class WorldSession implements IWorldSession {
         `"${this.current?.name ?? ""}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
       );
     }
+    if (this.heldEditsUnsaved()) throw new Error(savedElsewhereText(this.current?.name ?? ""));
     if (this.openingModels === null) {
       this.keepOpenPicture(this.current?.id ?? null, true, true);
       this.pictures.flush();
@@ -4037,7 +4038,27 @@ export class WorldSession implements IWorldSession {
     });
   }
 
+  private heldEditsUnsaved(): boolean {
+    return (
+      this.state.savedElsewhere &&
+      (this.unsavedContent() || this.sheetSetsUnsaved()) &&
+      !this.discarding &&
+      !this.openWorldDeleted()
+    );
+  }
+
+  private lateEditsRefused(next: string): Error {
+    const left = this.current?.name ?? "";
+    const why = this.planEditsWaiting()
+      ? this.pendingEditsDetail()
+      : (this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "");
+    return new Error(
+      `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${why}), so "${left}" stays open`,
+    );
+  }
+
   private async storeLateEdits(next: string): Promise<void> {
+    if (this.heldEditsUnsaved()) throw this.lateEditsRefused(next);
     while (
       (this.unsavedContent() || this.sheetSetsUnsaved() || this.planEditsWaiting()) &&
       this.canSave() &&
@@ -4052,13 +4073,7 @@ export class WorldSession implements IWorldSession {
         this.lateEditsStoredIn = this.current?.id ?? null;
         continue;
       }
-      const left = this.current?.name ?? "";
-      const why = this.planEditsWaiting()
-        ? this.pendingEditsDetail()
-        : (this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "");
-      throw new Error(
-        `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${why}), so "${left}" stays open`,
-      );
+      throw this.lateEditsRefused(next);
     }
   }
 
@@ -6578,6 +6593,7 @@ export class WorldSession implements IWorldSession {
     }
     const issues = this.editedWorld().validate(stored);
     if (issues.length > 0) throw new Error(issueText(issues));
+    if (this.heldEditsUnsaved()) throw this.lateEditsRefused(manifest.name);
     if (this.state.storageError !== null) {
       await this.loadShards(null, archive.value, stored, started, "opened", null, underlay);
       this.keptModels = keptHere;

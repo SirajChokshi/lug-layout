@@ -6868,6 +6868,66 @@ describe("a stale tab without Web Locks", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [
+      "is checked before the next one opens",
+      "checkStored",
+      false,
+      "new world failed: Another tab saved a newer copy",
+    ],
+    [
+      "waits for the next one's file to be read",
+      "readArchive",
+      true,
+      '"World 1" was edited while "Yard" was opening, and those edits couldn\'t be saved (Another tab saved a newer copy',
+    ],
+  ] as const)(
+    "stays on its world when an edit made while it %s can't be saved over another tab's newer copy",
+    async (_, step, heldAlready, told) => {
+      vi.stubGlobal("navigator", {});
+      vi.stubGlobal("BroadcastChannel", undefined);
+      const origin = new IDBFactory();
+      const { session, edited, repository } = await sessionOnIndexedDb({ origin });
+      const other = await sessionOnIndexedDb({ origin });
+      const id = session.view().world?.id ?? "";
+      const archive = showArchive(repository, [PLATE], { ...SHOW, name: "Yard" });
+      const run = repository[step].bind(repository) as (...args: unknown[]) => unknown;
+      vi.spyOn(repository, step as "checkStored").mockImplementationOnce((async (
+        ...args: unknown[]
+      ) => {
+        other.session.placementsEdited(other.edited.place(1));
+        await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+        session.placementsEdited(edited.place(0));
+        await vi.waitFor(() => expect(session.view().savedElsewhere).toBe(heldAlready));
+        return run(...args);
+      }) as IWorldRepository["checkStored"]);
+
+      const left = await (step === "checkStored"
+        ? session.newWorld("Yard")
+        : session.importWorld(archive));
+
+      const { world, unsavedEdits, savedElsewhere, fileError } = session.view();
+      expect({
+        left,
+        on: world?.name,
+        placed: edited.placements,
+        unsavedEdits,
+        savedElsewhere,
+        worlds: (await repository.list()).map(({ name }) => name),
+        stored: await storedColumns(origin, id),
+      }).toEqual({
+        left: false,
+        on: "World 1",
+        placed: 1,
+        unsavedEdits: true,
+        savedElsewhere: true,
+        worlds: ["World 1"],
+        stored: [1],
+      });
+      expect(fileError).toContain(told);
+    },
+  );
+
   it("keeps the newer work another tab saved, holds this tab's edits unsaved, and opens the newer copy when asked", async () => {
     vi.stubGlobal("navigator", {});
     vi.stubGlobal("BroadcastChannel", undefined);
