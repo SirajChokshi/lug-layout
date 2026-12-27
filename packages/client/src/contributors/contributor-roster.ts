@@ -198,8 +198,9 @@ export class ContributorRoster implements IContributorRoster {
   adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number> {
     const here = new Map<number, number>();
     const unmatched = new Set(this.roster);
+    const brought = new Map<number, StoredInventory>();
     for (const sameColor of [true, false]) {
-      for (const { id, name, color } of arriving) {
+      for (const { id, name, color, inventory } of arriving) {
         if (here.has(id)) continue;
         const known = [...unmatched].find(
           (builder) => builder.name === name && (!sameColor || builder.color === color),
@@ -207,6 +208,7 @@ export class ContributorRoster implements IContributorRoster {
         if (!known) continue;
         unmatched.delete(known);
         here.set(id, known.id);
+        if (inventory && !known.inventory) brought.set(known.id, inventory);
       }
     }
     const colored = [...this.roster];
@@ -228,7 +230,13 @@ export class ContributorRoster implements IContributorRoster {
       added.push(joined);
       here.set(builder.id, id);
     }
-    if (added.length > 0) this.edit([...this.roster, ...added]);
+    if (added.length + brought.size > 0) {
+      const known = this.roster.map((builder) => {
+        const inventory = brought.get(builder.id);
+        return inventory ? { ...builder, inventory } : builder;
+      });
+      this.edit([...known, ...added]);
+    }
     return here;
   }
 
