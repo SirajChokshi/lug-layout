@@ -48,6 +48,7 @@ dependencies = [
  "brick-compile",
  "brick-connect",
  "brick-extract",
+ "brick-geom",
  "brick-layout",
  "brick-layout-wasm",
  "brick-ldraw",
