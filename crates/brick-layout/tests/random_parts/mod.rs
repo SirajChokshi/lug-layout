@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use brick_connect::{FaceSection, SnapShape, AXLE, CAP_FAR, CAP_ROOT, ROUND};
+use brick_connect::{FaceSection, Mate, SnapShape, AXLE, CAP_FAR, CAP_ROOT, ROUND};
 use brick_layout::bodies::{Body, BodyWorld};
-use brick_layout::solver::{ConnectionSolver, SolverConnector};
+use brick_layout::solver::{ConnectionSolver, Placed, SolverConnector};
 use brick_layout::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 use brick_layout::volume::{CellParts, LocalVolumes};
 use brick_layout::{Block, FlatTop, Gender, LatticePose, PartKey, QuarterTurn, RestFaces};
@@ -12,17 +12,17 @@ use crate::random::Random;
 pub const FULL: i32 = STUD_SIXTEENTHS;
 pub const HALF: i32 = STUD_SIXTEENTHS / 2;
 const RISE: i32 = 4 * SIXTEENTHS_PER_LDU;
-const HOLE_HEIGHT: i32 = 6 * SIXTEENTHS_PER_LDU;
+pub const HOLE_HEIGHT: i32 = 6 * SIXTEENTHS_PER_LDU;
 
-const POS_X: u8 = 0;
-const NEG_X: u8 = 1;
+pub const POS_X: u8 = 0;
+pub const NEG_X: u8 = 1;
 pub const POS_Y: u8 = 2;
 pub const NEG_Y: u8 = 3;
 
 pub const STUD: u16 = 0;
 pub const TUBE: u16 = 1;
-const PIN: u16 = 2;
-const HOLE: u16 = 3;
+pub const PIN: u16 = 2;
+pub const HOLE: u16 = 3;
 const LOW_STUD: u16 = 4;
 const AXLE_STUD: u16 = 5;
 
@@ -224,7 +224,11 @@ fn volumes_of(part: &Part) -> LocalVolumes {
         cell_x: part.cells.iter().map(|c| c.cell[0]).collect(),
         cell_z: part.cells.iter().map(|c| c.cell[1]).collect(),
         bottom_ldu: vec![0; count],
-        top_ldu: vec![1; count],
+        top_ldu: part
+            .cells
+            .iter()
+            .map(|c| i32::from(!c.boxes.is_empty()))
+            .collect(),
         parts_at: (0..count as i32).collect(),
         parts: Rc::new(CellParts {
             start: std::iter::once(0).chain(ends_at).collect(),
@@ -277,4 +281,70 @@ pub fn load(parts: &[Part], solver: &mut ConnectionSolver, bodies: &mut BodyWorl
         body.studs.line_start = vec![0];
         bodies.load_body(key, body).unwrap();
     }
+}
+
+pub fn part_of(parts: &[Part], placed: Placed) -> &Part {
+    &parts[placed.part.0 as usize]
+}
+
+pub fn mates(
+    parts: &[Part],
+    shapes: &[SnapShape],
+    held: Placed,
+    others: &[Placed],
+) -> Vec<(i32, bool)> {
+    let meet = |own: &Face, theirs: &Face| {
+        let apart = [0, 1, 2].map(|d| theirs.at[d] - own.at[d]);
+        let offset: i32 = (0..3).map(|d| apart[d] * own.along[d]).sum();
+        let [male, female] = match own.gender {
+            Gender::Male => [own, theirs],
+            _ => [theirs, own],
+        }
+        .map(|face| &shapes[usize::from(face.shape)]);
+        own.gender != theirs.gender
+            && theirs.along == own.along.map(|step| -step)
+            && apart == own.along.map(|step| step * offset)
+            && Mate::new(male, female).offsets().contains(offset)
+    };
+    let own = faces(part_of(parts, held), held.pose);
+    let mut mates = Vec::new();
+    for other in others {
+        for theirs in faces(part_of(parts, *other), other.pose) {
+            let meeting = own.iter().filter(|own| meet(own, &theirs));
+            mates.extend(meeting.map(|own| (other.owner, own.along[1] <= 0)));
+        }
+    }
+    mates
+}
+
+pub fn lies_on_studs(parts: &[Part], held: Placed, under: Placed) -> bool {
+    let upward = faces(part_of(parts, under), under.pose);
+    let upward = upward.iter().filter(|face| face.along[1] == 1);
+    let studs: Vec<[i32; 3]> = upward
+        .filter_map(|face| {
+            let [x, y, z] = face.at;
+            Some([x, y + round_rise(face.shape)?, z])
+        })
+        .collect();
+    let part = part_of(parts, held);
+    part.cells.iter().any(|PartCell { cell, boxes, .. }| {
+        let corner = cell.map(|along| along * FULL);
+        let lowest = |b: &&[i32; 6]| boxes.iter().all(|other| b[4] <= other[4]);
+        let hollow = part.connectors.iter().any(|c| {
+            c.axis == NEG_Y
+                && (0..FULL).contains(&(c.origin[0] - corner[0]))
+                && (0..FULL).contains(&(c.origin[2] - corner[1]))
+                && boxes.iter().filter(lowest).any(|b| c.origin[1] < b[5])
+        });
+        let mut undersides = boxes.iter().filter(lowest);
+        !hollow
+            && undersides.any(|&[x0, z0, x1, z1, bottom, _]| {
+                let a = posed(held.pose, [corner[0] + x0, corner[1] + z0]);
+                let b = posed(held.pose, [corner[0] + x1, corner[1] + z1]);
+                let bottom = held.pose.y_plates * PLATE_SIXTEENTHS + bottom;
+                studs.iter().any(|&[x, top, z]| {
+                    top == bottom && (x - a[0]) * (x - b[0]) <= 0 && (z - a[1]) * (z - b[1]) <= 0
+                })
+            })
+    })
 }
