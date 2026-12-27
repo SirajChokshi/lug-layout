@@ -2861,6 +2861,15 @@ interface GroupShift {
   readonly dz: number;
 }
 
+function unjoinedMembers(models: ReadonlyArray<PlacedModel>): ReadonlyArray<ModelMember> {
+  return models.map((model, component) => ({
+    model,
+    placeable: model.placeable,
+    pose: poseOf(model),
+    component,
+  }));
+}
+
 function shiftedTargets(edit: GroupEdit, dx: number, dz: number): GroupTargets {
   return {
     modelPoses: edit.models.map((member) => translated(member.pose, dx, dz)),
@@ -4434,6 +4443,14 @@ interface EditExtra {
   readonly object?: string;
   readonly changes: ReadonlyArray<Change>;
   readonly reasons: ReadonlyArray<Reason>;
+}
+
+const TABLE_AHEAD = "table ahead";
+
+function askAhead(ask: () => unknown): void {
+  try {
+    ask();
+  } catch {}
 }
 
 interface TableLayoutMove {
@@ -12217,6 +12234,10 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.tables;
       if (tables?.dragging && this.groundHit(ndcX, ndcY) && tables.move(this.hitX, this.hitZ)) {
         this.showGuides();
+        if (this.tableAhead) {
+          this.tableAhead = false;
+          this.settleOr(TABLE_AHEAD, this.askTableAhead);
+        }
       }
       return;
     }
@@ -21707,7 +21728,14 @@ export class Editor implements IEditor, IEditedWorld {
     const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
     const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
     const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
-    const carried = this.withoutHeldBack(standing);
+    const { owed } = this.layoutLink;
+    let carried: ReadonlyArray<SelectionMember>;
+    try {
+      carried = this.withoutHeldBack(standing);
+    } catch (error) {
+      if (this.askedAnew(error, owed)) this.askCarryAhead(planId, standing, dx, dz, null);
+      throw error;
+    }
     const left = standing.length - carried.length;
     const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): void => {
       this.plans.placeTable(planId, tableId, to, marks, (notify) => {
@@ -21727,8 +21755,26 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const locked = this.lockedStanding(carried);
-    const edit = keys === null || locked !== null ? null : this.groupEdit(carried, "carry", true);
-    const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
+    let edit: GroupEdit | null = null;
+    let placement: GroupPlacement | null = null;
+    let opens = 0;
+    let leaves = 0;
+    let marks = NO_MARK_MOVES;
+    if (keys !== null && locked === null) {
+      const before = this.layoutLink.owed;
+      try {
+        edit = this.groupEdit(carried, "carry", true);
+        placement = this.placeCarried(edit, shiftedTargets(edit, dx, dz));
+        if (placement.refusal === null) {
+          opens = this.opensJoins(edit, placement);
+          leaves = this.leftJoins(edit, placement).length;
+          marks = this.markMoves(planId, edit, dx, dz);
+        }
+      } catch (error) {
+        if (this.askedAnew(error, before)) this.askCarryAhead(planId, carried, dx, dz, edit);
+        throw error;
+      }
+    }
     const refusal = placement?.refusal ?? null;
     if (!edit || !placement || refusal) {
       const unplaced = locked ?? STANDING_UNKNOWN;
@@ -21740,8 +21786,6 @@ export class Editor implements IEditor, IEditedWorld {
       );
       return;
     }
-    const opens = this.opensJoins(edit, placement);
-    const leaves = this.leftJoins(edit, placement).length;
     const reasons = [
       ...heldBack,
       ...(opens > 0
@@ -21751,7 +21795,93 @@ export class Editor implements IEditor, IEditedWorld {
         ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
         : []),
     ];
-    place({ carried: { edit, placement }, reasons }, this.markMoves(planId, edit, dx, dz));
+    place({ carried: { edit, placement }, reasons }, marks);
+  }
+
+  private tableAhead = false;
+
+  private readonly askTableAhead = (): void => {
+    const table = this.tables?.movingTable;
+    if (!table || this.queuedEdits.length > 0 || !this.plans.tablesTakeLayout()) return;
+    const { owed } = this.layoutLink;
+    try {
+      const keys = this.plans.standingOnlyOn(table.planId, table.id);
+      if (keys === null || keys.length === 0) return;
+      const carried = this.withoutHeldBack(this.placementMembers(keys));
+      if (carried.length === 0 || this.lockedStanding(carried) !== null) return;
+      const edit = this.groupEdit(carried, "carry", true, false);
+      const models = [...edit.exempt];
+      this.eachTogether(2, (step) => {
+        if (step === 0) this.supportBlock(models, edit.pieces, "carry");
+        else if (edit.pieces.length > 0) {
+          this.trackWorld.withoutLaid(edit.trackSkip.moving, () =>
+            this.carriedLaidOf(edit, this.searchIdsOf(edit.exempt)),
+          );
+        }
+      });
+    } catch (error) {
+      if (this.askedAnew(error, owed)) throw error;
+    }
+  };
+
+  private placeCarried(edit: GroupEdit, targets: GroupTargets): GroupPlacement {
+    this.unsupportedRefusal = false;
+    const placement = this.placeGroup(edit, targets, false);
+    if (!this.unsupportedRefusal || edit.models.length < 2) return placement;
+    const models = [...edit.exempt];
+    return this.placeGroup({ ...edit, models: this.modelMembers(models, true) }, targets, false);
+  }
+
+  private askCarryAhead(
+    planId: string,
+    members: ReadonlyArray<SelectionMember>,
+    dx: number,
+    dz: number,
+    known: GroupEdit | null,
+  ): void {
+    if (known?.block || this.lockedStanding(members) !== null) return;
+    const link = this.layoutLink;
+    const nested = link.held;
+    const shapesWait = this.heldShapesWait;
+    const solidsAwaited = this.solidsAwaited;
+    const { kind, part } = this.trackShapes;
+    if (!nested) link.hold();
+    try {
+      const edit = known ?? this.groupEdit(members, "carry", true, false);
+      if (known === null) {
+        const models = [...edit.exempt];
+        askAhead(() => this.supportBlock(models, edit.pieces, "carry"));
+      }
+      const targets = shiftedTargets(edit, dx, dz);
+      askAhead(() => this.countLeftJoints(edit, targets.modelPoses));
+      askAhead(() => this.markMoves(planId, edit, dx, dz));
+      askAhead(() =>
+        this.trackWorld.withoutLaid(edit.trackSkip.moving, () => {
+          const check = (withdrawn: ReadonlySet<number>): void =>
+            this.search.withdrawn(withdrawn, () => {
+              askAhead(() => this.modelRefusal(edit, targets.modelPoses));
+              askAhead(() => this.pieceRefusal(edit, targets.piecePoses));
+            });
+          const moving = this.searchIdsOf(edit.exempt);
+          let supportsKnown = edit.pieces.length === 0;
+          if (!supportsKnown) {
+            askAhead(() => {
+              this.carriedLaidOf(edit, moving);
+              supportsKnown = true;
+            });
+          }
+          if (supportsKnown) this.withLaidSupportsMoved(edit, targets.piecePoses, check);
+          else check(moving);
+        }),
+      );
+    } catch {
+    } finally {
+      this.heldShapesWait = shapesWait;
+      this.solidsAwaited = solidsAwaited;
+      this.trackShapes.kind = kind;
+      this.trackShapes.part = part;
+      if (!nested) link.release();
+    }
   }
 
   private markMoves(planId: string, edit: GroupEdit, dx: number, dz: number): MarkMoves {
@@ -24743,6 +24873,7 @@ export class Editor implements IEditor, IEditedWorld {
     const tables = this.tables;
     if (!tables || !this.groundHit(ndcX, ndcY)) return false;
     tables.begin(this.hitX, this.hitZ, this.handleToleranceLdu(ndcX, ndcY));
+    this.tableAhead = this.layoutLink.deferred && tables.movingTable !== null;
     this.showGuides();
     return true;
   }
@@ -29810,6 +29941,7 @@ export class Editor implements IEditor, IEditedWorld {
     chosen: ReadonlyArray<SelectionMember>,
     action: GroupAction,
     alone = false,
+    judged = true,
   ): GroupEdit {
     const picked = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
     const laid = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
@@ -29823,14 +29955,15 @@ export class Editor implements IEditor, IEditedWorld {
     const riding = this.ridingTrains(trains, models, pieces, action);
     return {
       action,
-      models: this.modelMembers(models, action === "carry"),
+      models: action === "carry" ? unjoinedMembers(models) : this.modelMembers(models),
       pieces,
       exempt,
       placedRoads: this.roadsWithout(exempt),
-      block:
-        (riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
-        riding.block ??
-        (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
+      block: judged
+        ? ((riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
+          riding.block ??
+          (action === "delete" ? null : this.seatsBlock(pieces, exempt)))
+        : null,
       alone,
       trackSkip: this.trackSkip(pieces, exempt),
       riders,
@@ -31019,6 +31152,7 @@ export class Editor implements IEditor, IEditedWorld {
       const base = members[index]?.placeable;
       const basePose = poses[index];
       if (components.supported(component) || !base || !basePose) continue;
+      this.unsupportedRefusal = true;
       const cause = hitReason(null, basePose.yPlates);
       const standing = unsupportedCountText(members, components, base.label);
       if (cause.code === CORE_REASON.noSupport && standing !== null) {
@@ -31030,6 +31164,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private refusalRank = 0;
+  private unsupportedRefusal = false;
 
   private askOnward(total: number, kinds: number, ask: (rank: number, kind: number) => void): void {
     if (total < 2) return;

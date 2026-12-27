@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
-import { LAYER_SERVICE, LAYOUT_LINK, OUTCOMES, TRACK_WORLD } from "../tokens.ts";
+import { LAYER_SERVICE, LAYOUT_LINK, OUTCOMES, PLAN_SERVICE, TRACK_WORLD } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const MOST_TRIPS_PER_MOVE = 15;
 const MOST_TRIPS_PER_CROSSING = 7;
+const MOST_TRIPS_PER_TABLE_DROP = 4;
 const BASEPLATE = "ldraw:3811@2";
 const WIDE_BASEPLATE = "ldraw:4186@2";
 const BASEPLATE_LDU = 640;
@@ -448,4 +449,58 @@ it("suggests the ramps of a new level crossing in a few round trips to the layou
     ramps: crossing?.ramps.length,
     trips: trips <= MOST_TRIPS_PER_CROSSING ? "few" : trips,
   }).toEqual({ places: 100, ramps: 4, trips: "few" });
+}, 240_000);
+
+it("drops a table carrying models and track in a few round trips to the layout worker, whether or not the worker answered while the table was dragged", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend, container } = opened;
+  await put(opened, wires, BASEPLATE, floor(10));
+  await put(opened, wires, "omr:2150-1", [[BASEPLATE_LDU, BASEPLATE_LDU]]);
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-800, -1200);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, -1200);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1600, minZ: -1920, maxX: 3200, maxZ: 1280 });
+  await settle(wires);
+  editor["frameWork"](performance.now());
+  await settle(wires);
+  editor.setTableTool(true);
+  await settle(wires);
+  const seen: Array<{ trips: number | "few"; moved: boolean; pieces: number }> = [];
+  for (const answered of [false, true]) {
+    const before = standing(opened);
+    const track = editor.dump().laidTrack.map(({ position }) => position.join(" "));
+    const surface = plans.regionView(planId).tables[0]?.surface;
+    const x = ((surface?.minX ?? 0) + (surface?.maxX ?? 0)) / 2;
+    const z = ((surface?.minZ ?? 0) + (surface?.maxZ ?? 0)) / 2;
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(x, z + 8 * STUD_LDU);
+    editor.dragMove(0, 0);
+    if (answered) await settle(wires);
+    const target = shifted(before, 8 * STUD_LDU).join();
+    const arrived = () => standing(opened).join() === target;
+    const trips = await tripsUntil(wires, arrived, () => editor.dragEnd(0, 0, 0));
+    seen.push({
+      trips: trips <= MOST_TRIPS_PER_TABLE_DROP ? "few" : trips,
+      moved: arrived(),
+      pieces: editor.dump().laidTrack.filter(({ position }, k) => position.join(" ") !== track[k])
+        .length,
+    });
+  }
+
+  expect(seen).toEqual([
+    { trips: "few", moved: true, pieces: 5 },
+    { trips: "few", moved: true, pieces: 5 },
+  ]);
 }, 240_000);
