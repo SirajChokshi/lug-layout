@@ -624,6 +624,74 @@ export class ViewCamera {
     this.offsetToSafeCentre(this.pose);
   }
 
+  placeChasedTrain(view: SavedViewV1, corners: Float64Array, length: number): void {
+    this.place(view);
+    const pose = this.pose;
+    const left = -1 + (2 * this.safeLeftPx) / this.widthPx;
+    const right = 1 - (2 * this.safeRightPx) / this.widthPx;
+    const bottom = -1 + (2 * this.safeBottomPx) / this.heightPx;
+    const top = 1 - (2 * this.safeTopPx) / this.heightPx;
+    if (length === 0 || left >= right || bottom >= top) {
+      this.offsetToSafeCentre(pose);
+      return;
+    }
+    const tanX = this.tanHalfFov * this.aspect;
+    const tanY = this.tanHalfFov;
+    const centreX = (left + right) / 2;
+    const centreY = (bottom + top) / 2;
+    const reachX = (right - left) / 2 / FRAME_MARGIN;
+    const reachY = (top - bottom) / 2 / FRAME_MARGIN;
+    const leftSlope = (centreX - reachX) * tanX;
+    const rightSlope = (centreX + reachX) * tanX;
+    const bottomSlope = (centreY - reachY) * tanY;
+    const topSlope = (centreY + reachY) * tanY;
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const cosYaw = Math.cos(pose.yaw);
+    const sinYaw = Math.sin(pose.yaw);
+    const forwardX = -cosPitch * cosYaw;
+    const forwardY = -sinPitch;
+    const forwardZ = -cosPitch * sinYaw;
+    const upX = -sinPitch * cosYaw;
+    const upY = cosPitch;
+    const upZ = -sinPitch * sinYaw;
+
+    let rightmost = Number.NEGATIVE_INFINITY;
+    let leftmost = Number.POSITIVE_INFINITY;
+    let topmost = Number.NEGATIVE_INFINITY;
+    let bottommost = Number.POSITIVE_INFINITY;
+    let nearest = Number.POSITIVE_INFINITY;
+    let farthest = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < length; i += 3) {
+      const x = corners[i] ?? 0;
+      const y = corners[i + 1] ?? 0;
+      const z = corners[i + 2] ?? 0;
+      const across = sinYaw * x - cosYaw * z;
+      const along = upX * x + upY * y + upZ * z;
+      const ahead = forwardX * x + forwardY * y + forwardZ * z;
+      rightmost = Math.max(rightmost, across - rightSlope * ahead);
+      leftmost = Math.min(leftmost, across - leftSlope * ahead);
+      topmost = Math.max(topmost, along - topSlope * ahead);
+      bottommost = Math.min(bottommost, along - bottomSlope * ahead);
+      nearest = Math.min(nearest, ahead);
+      farthest = Math.max(farthest, ahead);
+    }
+    const centreAhead = (nearest + farthest) / 2;
+    const fittedAhead = Math.min(
+      (leftmost - rightmost) / (rightSlope - leftSlope),
+      (bottommost - topmost) / (topSlope - bottomSlope),
+      nearest - MIN_DISTANCE_LDU,
+      centreAhead - pose.distance,
+    );
+    pose.distance = clamp(centreAhead - fittedAhead, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    const eyeAhead = centreAhead - pose.distance;
+    const eyeAcross = (rightmost + rightSlope * eyeAhead + leftmost + leftSlope * eyeAhead) / 2;
+    const eyeAlong = (topmost + topSlope * eyeAhead + bottommost + bottomSlope * eyeAhead) / 2;
+    pose.targetX = sinYaw * eyeAcross + upX * eyeAlong + forwardX * centreAhead;
+    pose.targetY = upY * eyeAlong + forwardY * centreAhead;
+    pose.targetZ = -cosYaw * eyeAcross + upZ * eyeAlong + forwardZ * centreAhead;
+  }
+
   ndcOf(x: number, y: number, z: number, out: Float64Array): boolean {
     const { pose } = this;
     const cosPitch = Math.cos(pose.pitch);

@@ -833,3 +833,61 @@ it("places a chased train's nose at the centre of the uncovered view, and leaves
   expect(plainY).toBeCloseTo(0, LDU_TOLERANCE_DIGITS);
   expect(chased.savedView().distance).toBeCloseTo(chase.distance, LDU_TOLERANCE_DIGITS);
 });
+
+it("keeps every corner of a long chased train in the uncovered view from behind, across window and panel sizes", () => {
+  const camera = settledCamera("orbit");
+  const out = new Float64Array(2);
+  const corners = Float64Array.of(
+    900,
+    0,
+    -60,
+    900,
+    0,
+    60,
+    900,
+    160,
+    -60,
+    900,
+    160,
+    60,
+    -300,
+    0,
+    200,
+    -300,
+    120,
+    320,
+    -1800,
+    40,
+    -100,
+    -1800,
+    180,
+    100,
+  );
+  const layouts = [
+    { width: 1280, height: 800, left: 0, top: 68, right: 304, bottom: 112 },
+    { width: 900, height: 1000, left: 120, top: 68, right: 304, bottom: 140 },
+    { width: 1600, height: 900, left: 0, top: 68, right: 0, bottom: 112 },
+  ];
+  for (const layout of layouts) {
+    camera.resize(layout.width, layout.height);
+    camera.setSafeArea(layout.left, layout.top, layout.right, layout.bottom);
+    for (const yaw of [Math.PI, Math.PI - 0.4, 0.3]) {
+      const chase = { targetX: 900, targetY: 0, targetZ: 0, distance: 1700, yaw, pitch: 0.32 };
+      camera.placeChasedTrain(chase, corners, corners.length);
+      const saved = camera.savedView();
+      expect(saved.yaw).toBe(yaw);
+      expect(saved.pitch).toBe(chase.pitch);
+      for (let i = 0; i < corners.length; i += 3) {
+        expect(camera.ndcOf(corners[i] ?? 0, corners[i + 1] ?? 0, corners[i + 2] ?? 0, out)).toBe(
+          true,
+        );
+        const x = ((1 + (out[0] ?? Number.NaN)) / 2) * layout.width;
+        const y = ((1 - (out[1] ?? Number.NaN)) / 2) * layout.height;
+        expect(x).toBeGreaterThanOrEqual(layout.left);
+        expect(x).toBeLessThanOrEqual(layout.width - layout.right);
+        expect(y).toBeGreaterThanOrEqual(layout.top);
+        expect(y).toBeLessThanOrEqual(layout.height - layout.bottom);
+      }
+    }
+  }
+});
