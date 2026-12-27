@@ -574,7 +574,11 @@ export class TrackWorld implements ITrackWorld {
       const glyph = planPartGlyph(part);
       if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
     });
-    this.crossingRamps = new CrossingRamps(bundle.levelCrossing, this.catalog.parts());
+    this.crossingRamps = new CrossingRamps(
+      bundle.levelCrossing,
+      this.catalog.parts(),
+      (count, ask) => this.solids.askEach(count, ask),
+    );
   }
 
   setRoads(roads: ReadonlyArray<RoadPlacement>): void {

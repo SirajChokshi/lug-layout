@@ -14,7 +14,7 @@
     "packages/client/src/connect/model-track-ends.ts": 450,
     "packages/client/src/edit/between-frames.ts": 46,
     "packages/client/src/edit/component-support.ts": 56,
-    "packages/client/src/edit/crossing-ramps.ts": 466,
+    "packages/client/src/edit/crossing-ramps.ts": 464,
     "packages/client/src/edit/field-closures.ts": 140,
     "packages/client/src/edit/frame-variant.ts": 65,
     "packages/client/src/edit/held-sides.ts": 85,
