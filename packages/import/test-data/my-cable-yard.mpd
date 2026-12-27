@@ -1,0 +1,34 @@
+0 FILE my-cable-yard.mpd
+0 My cable yard, a builder's own LDCad path
+0 Name: my-cable-yard.mpd
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 4 -120 -24 -100 1 0 0 0 1 0 0 0 1 3003.dat
+1 2 120 -24 -100 1 0 0 0 1 0 0 0 1 3003.dat
+1 16 -110 -40 20 1 0 0 0 1 0 0 0 1 my-cable-path.ldr
+0 NOFILE
+0 FILE my-cable-path.ldr
+0 Twisted yard cable
+0 Name: my-cable-path.ldr
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !COLOUR Yard_Teal CODE 300 VALUE #00A6A6 EDGE #003333
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 0 0 -1 1 0 0] [prevCPDist=30] [nextCPDist=30] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=220 0 0 0 -1 0 0 0 -1 1 0 0] [prevCPDist=30] [nextCPDist=30] [prevYRoll=90] [nextYRoll=90]
+0 !LDCAD PATH_SKIN [donCol=300] [donOri=5 0 0 0 1 0 0 0 0.35] [donPart=ldcRubberBandSqSeg.dat] [donYSize=100%] [donCen=absCen] [donPlace=deform]
+0 !LDCAD PATH_CAP [group=end] [color=14] [posOri=232 -12 0 1 0 0 0 1 0 0 0 1] [part=3005.dat] [extraLen=0mm] [inlineRef=false]
+0 BFC CERTIFY CCW
+4 25 0 -5 40 0 -5 52 220 -5 52 220 -5 40
+4 25 0 5 40 220 5 40 220 5 52 0 5 52
+4 25 0 -5 40 220 -5 40 220 5 40 0 5 40
+4 25 0 -5 52 0 5 52 220 5 52 220 -5 52
+4 25 0 -5 40 0 5 40 0 5 52 0 -5 52
+4 25 220 -5 40 220 -5 52 220 5 52 220 5 40
+0 !LDCAD GENERATED [generator=LDCad 1.6c]
+1 14 232 -12 0 1 0 0 0 1 0 0 0 1 3005.dat
+1 16 110 0 0 2 0 0 0 1 0 0 0 2 4-4cyli.dat
+0 NOFILE

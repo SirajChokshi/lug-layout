@@ -113,14 +113,12 @@ enum Axis {
 }
 
 impl Axis {
-    fn quarter_turned_z(self) -> Option<Axis> {
-        match self {
-            Axis::PosX => Some(Axis::PosZ),
-            Axis::NegZ => Some(Axis::PosX),
-            Axis::NegX => Some(Axis::NegZ),
-            Axis::PosZ => Some(Axis::NegX),
-            Axis::PosY | Axis::NegY => None,
-        }
+    fn horizontal(self) -> bool {
+        !matches!(self, Axis::PosY | Axis::NegY)
+    }
+
+    fn along_x(self) -> bool {
+        matches!(self, Axis::PosX | Axis::NegX)
     }
 }
 
@@ -196,7 +194,7 @@ fn upright_on_lattice(t: &Transform) -> bool {
         return false;
     }
     match (direction(t, 1.0, 0.0, 0.0), direction(t, 0.0, 0.0, 1.0)) {
-        (Some(x), Some(z)) => x.quarter_turned_z() == Some(z),
+        (Some(x), Some(z)) => x.horizontal() && z.horizontal() && x.along_x() != z.along_x(),
         _ => false,
     }
 }
@@ -871,7 +869,7 @@ mod tests {
                 &[
                     (1, IDENTITY),
                     (0, at(turned(quarters), [-10.0, PLATE, 0.0])),
-                    (0, at(turned(quarters), [10.0, PLATE, 0.0])),
+                    (0, at(mirrored_x(turned(quarters)), [10.0, PLATE, 0.0])),
                 ],
                 g,
             );
@@ -881,20 +879,76 @@ mod tests {
     }
 
     #[test]
-    fn a_road_part_mirrored_in_x_or_z_gives_no_road_and_counts_as_skipped() {
-        let shapes = [tile(&["f.", "ff"])];
-        let g = grid(-20.0, -20.0, 2, 2);
-        for quarters in 0..4 {
-            let plain = turned(quarters);
-            assert!(read(&shapes, &[(0, plain)], g).is_some());
-            for mirrored in [mirrored_x(plain), mirrored_z(plain)] {
-                assert_eq!(read(&shapes, &[(0, mirrored)], g), None);
-                let instances = [instance(&shapes, 0, mirrored)];
-                let parts: Vec<PartTop> = shapes.iter().map(|s| s.top.clone()).collect();
-                let built = surface_of_parts(g, &instances, &parts).unwrap();
-                assert_eq!(built.skipped_parts, 1);
+    fn a_part_mirrored_in_x_or_z_at_any_quarter_turn_gives_the_cells_its_mirror_image_holds() {
+        let corner = tile(&["f.", "ff"]);
+        let studded = shape(
+            [-40.0, 0.0, -20.0],
+            [40.0, PLATE, 20.0],
+            Some(&["ffpf", ".f.f"]),
+            &[[10.0, PLATE - 4.0, -10.0], [-30.0, PLATE, 10.0]],
+        );
+        let shapes = [corner, studded];
+        let g = grid(-40.0, -40.0, 4, 4);
+        for part in 0..2 {
+            for quarters in 0..4 {
+                let plain = at(turned(quarters), [0.0, 0.0, 0.0]);
+                let road = read(&shapes, &[(part, plain)], g)
+                    .unwrap_or_else(|| panic!("plain part {part} turn {quarters} is road"));
+                let in_x = read(&shapes, &[(part, mirrored_x(plain))], g).expect("mirrored in x");
+                let in_z = read(&shapes, &[(part, mirrored_z(plain))], g).expect("mirrored in z");
+                for row in 0..4 {
+                    for column in 0..4 {
+                        let cell = row * 4 + column;
+                        let flipped_x = row * 4 + (3 - column);
+                        let flipped_z = (3 - row) * 4 + column;
+                        for (image, from) in [(&in_x, flipped_x), (&in_z, flipped_z)] {
+                            assert_eq!(
+                                (
+                                    image.top[cell],
+                                    image.stud[cell],
+                                    image.road[cell],
+                                    image.occupied[cell]
+                                ),
+                                (
+                                    road.top[from],
+                                    road.stud[from],
+                                    road.road[from],
+                                    road.occupied[from]
+                                ),
+                                "part {part} turn {quarters} cell {cell}"
+                            );
+                        }
+                    }
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_mirrored_tile_laid_on_a_plate_in_a_model_is_road_beside_a_plain_tile() {
+        let plate = shape(
+            [-20.0, 0.0, -20.0],
+            [20.0, PLATE, 20.0],
+            Some(&["ff", "ff"]),
+            &[
+                [-10.0, PLATE, -10.0],
+                [10.0, PLATE, -10.0],
+                [-10.0, PLATE, 10.0],
+                [10.0, PLATE, 10.0],
+            ],
+        );
+        let shapes = [tile(&["f", "f"]), plate];
+        let g = grid(-20.0, -20.0, 2, 2);
+        let road = read(
+            &shapes,
+            &[
+                (1, IDENTITY),
+                (0, at(mirrored_z(turned(1)), [0.0, PLATE, -10.0])),
+                (0, at(turned(1), [0.0, PLATE, 10.0])),
+            ],
+            g,
+        );
+        assert_eq!(rows_of(&road, 2), ["RR", "RR"]);
     }
 
     #[test]
@@ -939,8 +993,8 @@ mod tests {
                 .skipped_parts
         };
         let plain = at(IDENTITY, [-10.0, 0.0, -10.0]);
-        assert_eq!(skipped(&[(0, plain), (0, mirrored_x(plain))]), 1);
-        assert_eq!(skipped(&[(1, off)]), 0);
+        assert_eq!(skipped(&[(0, plain), (0, mirrored_x(plain))]), 0);
+        assert_eq!(skipped(&[(0, mirrored_z(turned(1))), (1, off)]), 0);
         assert_eq!(skipped(&[(0, off)]), 1);
         let tipped = [
             1.0, 0.0, 0.0, 0.0, 0.0, eighth, -eighth, 0.0, 0.0, eighth, eighth, 0.0,

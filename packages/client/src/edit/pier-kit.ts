@@ -203,7 +203,7 @@ export function pierFile(
   const name = pierFileName(kit, heightPlates, flat);
   const { narrow, wide } = kit.footprint;
   const lines = [
-    `0 Track pier ${narrow} x ${wide}, ${heightPlates} plates${flat ? ", flat top" : ""}`,
+    `0 Track pier ${narrow} x ${wide}, ${heightPlates} ${heightPlates === 1 ? "plate" : "plates"}${flat ? ", flat top" : ""}`,
     `0 Name: ${name}`,
     "0 Author: Brick Railroad",
   ];

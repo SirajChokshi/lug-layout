@@ -1,4 +1,4 @@
-import { PerformanceObserver, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { cpus } from "node:os";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import {
@@ -36,6 +36,7 @@ import {
   SECTION_SQUARE,
   SnapShapes,
 } from "../src/connect/snap-shapes.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 const BASEPLATE_STUDS = 32;
 const BASEPLATES_PER_SIDE = 44;
@@ -48,6 +49,7 @@ const BRICK_CAVITY = BRICK_PLATES * PLATE_LDU - STUD_REACH;
 const PLATE_CAVITY = PLATE_LDU - STUD_REACH;
 const shapes = new SnapShapes();
 const mating = new SnapMating(shapes);
+const tableKernel = freshLayoutKernel();
 const STUD = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [STUD_RADIUS], [STUD_REACH]);
 const PIN = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [STUD_RADIUS], [8]);
 const PIN_HOLE = shapes.intern(0, false, [SECTION_ROUND], [STUD_RADIUS], [STUD_LDU]);
@@ -184,51 +186,6 @@ function random(): number {
   return state / 2 ** 32;
 }
 
-function slab(
-  width: number,
-  depth: number,
-  height: number,
-  cavity: number,
-  studs: boolean,
-): ConnectorTable {
-  const count = width * depth * (studs ? 2 : 1);
-  const shape = new Uint16Array(count);
-  const gender = new Uint8Array(count);
-  const origin = new Int32Array(count * 3);
-  const axis = new Int8Array(count);
-  const cavityShape = receptor(cavity);
-  let n = 0;
-  for (let layer = 0; layer < (studs ? 2 : 1); layer++) {
-    const male = studs && layer === 0;
-    for (let j = 0; j < depth; j++) {
-      for (let i = 0; i < width; i++) {
-        shape[n] = male ? STUD : cavityShape;
-        gender[n] = male ? GENDER_MALE : GENDER_FEMALE;
-        origin.set(
-          [i * STUD_LDU + HALF, male ? height : 0, j * STUD_LDU + HALF].map(
-            (ldu) => ldu * SIXTEENTHS_PER_LDU,
-          ),
-          n * 3,
-        );
-        axis[n] = male ? AXIS_POS_Y : AXIS_NEG_Y;
-        n++;
-      }
-    }
-  }
-  return new ConnectorTable(
-    shape,
-    gender,
-    new Uint8Array(count).fill(SOURCE_SHADOW),
-    new Uint8Array(count).fill(STATUS_VERIFIED),
-    origin,
-    axis,
-    new Float64Array(count * 3),
-    new Uint16Array(count),
-    new Float64Array(count * 3),
-    [],
-  );
-}
-
 type Spec = readonly [shape: number, gender: number, x: number, y: number, z: number, axis: number];
 
 function connectors(specs: ReadonlyArray<Spec>): ConnectorTable {
@@ -323,43 +280,46 @@ function railFace(
   return connectors(specs);
 }
 
-function baseplate(): ConnectorTable {
-  const studs = BASEPLATE_STUDS * BASEPLATE_STUDS;
-  const count = studs + 2 * EDGE_HOLES_PER_SIDE;
-  const shape = new Uint16Array(count).fill(STUD);
-  const gender = new Uint8Array(count);
-  const origin = new Float64Array(count * 3);
-  const axis = new Int8Array(count).fill(AXIS_POS_Y);
-  for (let j = 0; j < BASEPLATE_STUDS; j++) {
-    for (let i = 0; i < BASEPLATE_STUDS; i++) {
-      origin.set([i * STUD_LDU + HALF, 0, j * STUD_LDU + HALF], (j * BASEPLATE_STUDS + i) * 3);
+function slab(
+  width: number,
+  depth: number,
+  height: number,
+  cavity: number,
+  studs: boolean,
+): ConnectorTable {
+  const cavityShape = receptor(cavity);
+  const specs: Spec[] = [];
+  for (const male of studs ? [true, false] : [false]) {
+    for (let j = 0; j < depth; j++) {
+      for (let i = 0; i < width; i++) {
+        const x = i * STUD_LDU + HALF;
+        const z = j * STUD_LDU + HALF;
+        specs.push(
+          male
+            ? [STUD, GENDER_MALE, x, height, z, AXIS_POS_Y]
+            : [cavityShape, GENDER_FEMALE, x, 0, z, AXIS_NEG_Y],
+        );
+      }
     }
   }
-  for (let k = 0; k < EDGE_HOLES_PER_SIDE; k++) {
-    const z = (k * 8 + 2) * STUD_LDU + HALF;
-    const hole = studs + k;
-    shape[hole] = PIN_HOLE;
-    gender[hole] = GENDER_FEMALE;
-    origin.set([0, -EDGE_HOLE_HEIGHT, z], hole * 3);
-    axis[hole] = AXIS_NEG_X;
-    const pin = studs + EDGE_HOLES_PER_SIDE + k;
-    shape[pin] = PIN;
-    gender[pin] = GENDER_MALE;
-    origin.set([BASEPLATE_STUDS * STUD_LDU - STUD_LDU, -EDGE_HOLE_HEIGHT, z], pin * 3);
-    axis[pin] = AXIS_POS_X;
+  return connectors(specs);
+}
+
+function baseplate(): ConnectorTable {
+  const specs: Spec[] = [];
+  for (let j = 0; j < BASEPLATE_STUDS; j++) {
+    for (let i = 0; i < BASEPLATE_STUDS; i++) {
+      specs.push([STUD, GENDER_MALE, i * STUD_LDU + HALF, 0, j * STUD_LDU + HALF, AXIS_POS_Y]);
+    }
   }
-  return new ConnectorTable(
-    shape,
-    gender,
-    new Uint8Array(count).fill(SOURCE_SHADOW),
-    new Uint8Array(count).fill(STATUS_VERIFIED),
-    Int32Array.from(origin, (ldu) => ldu * SIXTEENTHS_PER_LDU),
-    axis,
-    new Float64Array(count * 3),
-    new Uint16Array(count),
-    new Float64Array(count * 3),
-    [],
+  const edgeZ = Array.from(
+    { length: EDGE_HOLES_PER_SIDE },
+    (_, k) => (k * 8 + 2) * STUD_LDU + HALF,
   );
+  const pinX = BASEPLATE_STUDS * STUD_LDU - STUD_LDU;
+  for (const z of edgeZ) specs.push([PIN_HOLE, GENDER_FEMALE, 0, -EDGE_HOLE_HEIGHT, z, AXIS_NEG_X]);
+  for (const z of edgeZ) specs.push([PIN, GENDER_MALE, pinX, -EDGE_HOLE_HEIGHT, z, AXIS_POS_X]);
+  return connectors(specs);
 }
 
 function trackPiece(): ModelConnectors {
@@ -378,7 +338,7 @@ function trackPiece(): ModelConnectors {
   return ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel: tableKernel, shapes },
     ends,
   );
 }
@@ -387,7 +347,7 @@ function one(part: ConnectorTable): ModelConnectors {
   return ModelConnectors.fromParts(
     [part],
     { count: 1, partIndex: [0], matrices: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) },
-    mating,
+    { kernel: tableKernel, shapes },
   );
 }
 
@@ -418,12 +378,6 @@ function percentile(samples: Float64Array, count: number, p: number): number {
   return sorted[Math.min(count - 1, Math.floor(p * count))] ?? 0;
 }
 
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
-
 interface Timing {
   readonly p50: number;
   readonly p95: number;
@@ -432,12 +386,6 @@ interface Timing {
 }
 
 const samples = new Float64Array(Math.max(HOVER_CALLS, EDIT_CYCLES));
-const collectGarbage = (globalThis as { gc?: () => void }).gc;
-
-function settle(): Promise<void> {
-  collectGarbage?.();
-  return new Promise((resolve) => setTimeout(resolve, 50));
-}
 
 async function timed(calls: number, warmup: number, run: (k: number) => void): Promise<Timing> {
   for (let k = 0; k < warmup; k++) run(k);
@@ -449,12 +397,12 @@ async function timed(calls: number, warmup: number, run: (k: number) => void): P
   }
   for (let k = 0; k < PROBE_CALLS; k++) run(k);
   await settle();
-  const gcBefore = collections;
+  const gcBefore = collectionsSoFar();
   const heapBefore = process.memoryUsage().heapUsed;
   for (let k = 0; k < PROBE_CALLS; k++) run(k);
   const heapAfter = process.memoryUsage().heapUsed;
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const gcs = collections - gcBefore;
+  const gcs = collectionsSoFar() - gcBefore;
   await settle();
   return {
     p50: percentile(samples, calls, 0.5),
@@ -710,11 +658,11 @@ for (let r = 0; r < LOAD_RUNS; r++) {
   loaded = ModelConnectors.fromParts(
     big.parts,
     { count: big.count, partIndex: new Uint16Array(big.count), matrices: big.matrices },
-    mating,
+    { kernel: tableKernel, shapes },
   );
   loadSamples[r] = performance.now() - start;
 }
-observer.disconnect();
+stopCounting();
 
 process.stdout.write(
   [

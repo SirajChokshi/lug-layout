@@ -10,6 +10,7 @@ import { WASM_PARITY_INPUTS, wasmParityInputFiles, wasmParityKey } from "./parit
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
 const E2E_FILTER_COMMAND = "pnpm --filter @brr/e2e ";
+const COMPILE_SWEEP_SHARD = " --shard ${{ matrix.shard }}/6";
 const CARGO_BUILD_COMMAND = "cargo build ";
 const CARGO_PROGRAM = "cargo";
 const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
@@ -465,7 +466,7 @@ describe("the WASM parity key", () => {
       const commands = gatedCommands();
       const scripts = commands
         .filter((command) => command.startsWith(E2E_FILTER_COMMAND))
-        .map((command) => command.slice(E2E_FILTER_COMMAND.length));
+        .map((command) => command.slice(E2E_FILTER_COMMAND.length).split(" ", 1).join(""));
       expect(scripts.length, "ci.yml gates its parity steps on the key").toBeGreaterThan(0);
       expect(
         commands.filter(
@@ -508,7 +509,8 @@ describe("the WASM parity key", () => {
 
   it("reuses main's pass only on a pull request or branch push that finds the marker, runs the sweeps on every other run, and records only on main", () => {
     const sweeps = stepConditionWhere(
-      (step) => commandOf(step) === `${E2E_FILTER_COMMAND}library-bake-parity`,
+      (step) =>
+        commandOf(step) === `${E2E_FILTER_COMMAND}library-bake-parity${COMPILE_SWEEP_SHARD}`,
       "parity sweep",
     );
     const reuse = stepConditionWhere(

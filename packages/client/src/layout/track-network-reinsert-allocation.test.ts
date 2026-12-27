@@ -36,10 +36,6 @@ interface PlacedModel {
   readonly owner: number;
 }
 
-function collectSetupGarbage(): void {
-  globalThis.gc?.();
-}
-
 function placedModels(seed: number, kernel: LayoutKernel): PlacedModel[] {
   const random = new Seeded(seed);
   return Array.from({ length: PLACED_MODELS }, (_, k) => ({
@@ -84,7 +80,6 @@ function reinsertingThroughFinder(network: TrackNetworkIndex, placed: ReadonlyAr
     finder.withdraw(placing.model, placing.pose, placing.owner);
     finder.insert(placing.model, placing.pose, placing.owner);
   };
-  collectSetupGarbage();
   const windows = allocationWindows(withdrawAndReinsert, {
     windowCalls: REINSERTS_PER_WINDOW,
     warmWindows: WARM_WINDOWS,

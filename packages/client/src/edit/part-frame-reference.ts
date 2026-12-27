@@ -8,9 +8,7 @@ const DECIMALS_PER_SIXTEENTH = 10 ** FRACTION_DIGITS / SIXTEENTHS_PER_LDU;
 const AXIS_CODES = [0, 1, 2, 3, 4, 5];
 const IMAGES_PER_X = 4;
 
-export interface PartFrame {
-  readonly xImage: number;
-  readonly yImage: number;
+export interface PartFrame extends Orientation {
   readonly offset: readonly [number, number, number];
 }
 
@@ -46,8 +44,8 @@ export function orientationOfIndex(index: number): Orientation {
 }
 
 export function partFrameRotation(frame: PartFrame): ReadonlyArray<number> {
-  const columns = [unit(frame.xImage), unit(frame.yImage)];
-  const [x, y] = columns as [Vector, Vector];
+  const x = unit(frame.xImage);
+  const y = unit(frame.yImage);
   const z = cross(x, y);
   const rotation: number[] = [];
   for (let row = 0; row < DIMENSIONS; row++) {

@@ -2,6 +2,7 @@
   "name": "@brr/schema",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./bluebrick": "./src/bluebrick/index.ts",
     "./bundle": "./src/bundle/index.ts",

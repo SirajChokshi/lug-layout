@@ -153,13 +153,17 @@ function itemCounts(map: BlueBrickMap): ReadonlyMap<string, ItemCounts> {
 }
 
 export class BlueBrickPartMapper {
+  private readonly aliases: ReadonlyMap<string, string>;
+
   constructor(
     private readonly library: LdrawPartResolver,
     private readonly crosswalk: BricklinkToLdraw,
     private readonly colors: ReadonlySet<number>,
     private readonly omrModels: ReadonlySet<string>,
-    private readonly aliases: Readonly<Record<string, string>> = {},
-  ) {}
+    aliases: Readonly<Record<string, string>> = {},
+  ) {
+    this.aliases = new Map(Object.entries(aliases));
+  }
 
   async map(map: BlueBrickMap): Promise<ReadonlyArray<BlueBrickIdMapping>> {
     const resolve = memoized(this.library);
@@ -193,7 +197,7 @@ export class BlueBrickPartMapper {
   }
 
   private async reading(number: string, resolve: Resolve): Promise<PartReading> {
-    const alias = this.aliases[number];
+    const alias = this.aliases.get(number);
     if (alias !== undefined) {
       return { kind: "part", part: alias.replace(LDRAW_PREFIX, ""), via: "alias", redirects: [] };
     }

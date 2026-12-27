@@ -1,3 +1,4 @@
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { NO_TRACK_CHANGE, type AppliedEdit, type PlacementHandle } from "@brr/domain";
 import { CHUNK_LDU, PLATE_LDU, chunkKey, chunkOf } from "@brr/math";
 import { decodePlanGlyph } from "@brr/schema/bundle";
@@ -7,6 +8,8 @@ import { fixtureModelChecks } from "./fixture-model.test-support.ts";
 import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const MODEL = "brick-2x4";
 const AT_X = 330;
@@ -81,7 +84,7 @@ it("draws a placed model's glyph at its handle's pose on its highest part once t
   const glyph = onePixelGlyph(4);
   const withGlyph = { ...checked, glyph };
   const plan = new RecordingPlanScene();
-  const placed = new PlacedChunks(new RecordingBackend(), plan);
+  const placed = new PlacedChunks(new RecordingBackend(), plan, undefined, planTestKernel);
   const handle = handleAt();
   placed.apply(edit("place", handle), () => pending);
   const beforeGlyph = [...plan.placements.keys()];

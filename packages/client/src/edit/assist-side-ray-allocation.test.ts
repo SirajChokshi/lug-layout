@@ -1,38 +1,19 @@
-import { readFile } from "node:fs/promises";
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
-import { SCENE_BACKEND, type BackendInfo, type LookSettings } from "@brr/render";
+import { SCENE_BACKEND, type BackendInfo } from "@brr/render";
 import { Container } from "inversify";
 import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR } from "../tokens.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811@2";
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const CANVAS_HEIGHT_PX = 480;
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_A_TENTH = 640;
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
 const SIDE_RAY_PX_A_TENTH_OF_NDC_ACROSS_THE_CANVAS = 32;
@@ -55,7 +36,7 @@ async function heldBaseplateOnRealBackend() {
       engine: await layoutEngine(),
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const backend = container.get(SCENE_BACKEND);
   const headless: BackendInfo = {
     requestedApi: "webgl2",

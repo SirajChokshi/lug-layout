@@ -32,6 +32,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/1-4con18.dat` | Cone 18 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con19.dat` | Cone 19 x 0.25 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con24.dat` | Cone 24 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/1-4con28.dat` | Cone 28 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con3.dat` | Cone 3 x 0.25 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con31.dat` | Cone 31 x 0.25 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con4.dat` | Cone 4 x 0.25 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -55,6 +56,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/1-4ring13.dat` | Ring 13 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring2.dat` | Ring 2 x 0.25 | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring20.dat` | Ring 20 x 0.25 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/1-4ring28.dat` | Ring 28 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring3.dat` | Ring 3 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring4.dat` | Ring 4 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring5.dat` | Ring 5 x 0.25 | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -604,6 +606,9 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/fric.dat` | Technic Pin Friction Rib Short with Rounded End | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/hipstud.dat` | Stud for Minifig Hips | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/hipstudh.dat` | Stud for Minifig Hips with Hole | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/joint8ball.dat` | Joint-8 Ball with Straight Bar | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/joint8socket1.dat` | Joint-8 Socket with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/joint8socket3.dat` | Joint-8 Socket with Friction without Backside | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/knob1.dat` | Minifig Arm Knob | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/npeghol18.dat` | Technic Peg Hole Corner 0.125 Without Lower Faces | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/npeghol18a.dat` | Technic Peg Hole Corner 0.125 without Faces | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -784,6 +789,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/11949.dat` | Technic Steering Wheel Bearing w/ 2 Pegholes & 2 Ball Joint Arms | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/12825.dat` | Tile 1 x 1 with Clip with Rounded Tips | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/13971.dat` | Wheel Rim 8 x 18 with Deep Centre Groove, Deep Spokes and Peghole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/14417.dat` | Plate 1 x 2 with Ball Joint-8 on Side | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/14418.dat` | Plate 1 x 2 with Socket Joint-8 with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/14719.dat` | Tile 2 x 2 Corner | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/14769p0c.dat` | Tile 2 x 2 Round with Round Underside Stud with Octan Logo and Classic "OCTAN GAS" Pattern | Ulrich Röder [UR] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/15068.dat` | Slope Brick Curved 2 x 2 x 0.667 | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1069,11 +1076,14 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3228b.dat` | Train Track Rail Slotted Straight | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3228bc01.dat` | Train Track 4.5V Slotted Straight (Complete) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3229b.dat` | Train Track Slotted Rail Curved Outside | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3229bc01.dat` | Train Track 4.5V Curved Slotted (Complete 1 Segment) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3229bc04.dat` | Train Track 4.5V Curved Slotted (Complete 4 Segments) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3230b.dat` | Train Track Slotted Rail Curved Inside | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3240b.dat` | Train Track 12V Straight Insert Type 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3240bc01.dat` | Train Track 12V Slotted Straight with Conductive Centre Rail with Sockets (Complete) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3241a.dat` | Train Track 12V Curved Insert Type 2 with Plug Sockets | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3241ac01.dat` | Train Track 12V Slotted Curved (Complete 1 Segment) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3241ac04.dat` | Train Track 12V Slotted Curved (Complete 4 Segments) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32449.dat` | Technic Beam 4 x 0.5 Liftarm | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3245b.dat` | Brick 1 x 2 x 2 with Inside Axle Holder | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32474.dat` | Technic Ball Joint with Axlehole Blind | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1499,6 +1509,9 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/60616a.dat` | Door 1 x 4 x 6 Smooth with Square Handle Plinth | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60616b.dat` | Door 1 x 4 x 6 Smooth with Chamfered Handle Plinth | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60623.dat` | Door 1 x 4 x 6 with 4 Panes and Stud Handle | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/6064.dat` | ~Plant Bush (Obsolete) | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/6064b.dat` | Plant Bush | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/6065.dat` | Plant Bush Base | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60803.dat` | =Glass for Window 1 x 4 x 6 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60806.dat` | Window 4 x 4 x 3 Roof with Bottom Panel | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6081.dat` | Brick 2 x 4 x 1.333 with Curved Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1708,6 +1721,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/11575s03.dat` | ~Animal Poodle Nose Area Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11575s04.dat` | ~Animal Poodle Chest Area Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/13971s01.dat` | ~Spokes for Wheel Rim 8 x 18 with Deep Centre Groove, Deep Spokes and Peghole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/14418s01.dat` | ~Plate 1 x 2 with Socket Joint-8 with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/14719s01.dat` | ~Tile 2 x 2 Corner without Top Face | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/14769p06s01.dat` | ~Tile 2 x 2 Round with Round Underside Stud with Black and Dark Bluish Grey Grid Pattern - Pattern | Damien Roux [Darats] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/14769s01.dat` | ~Tile 2 x 2 Round with Round Underside Stud without Top Face | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2031,6 +2045,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/60581s01.dat` | ~Panel 1 x 4 x 3 Reinforced without Front Face | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/60601s01.dat` | ~Glass for Window 1 x 2 x 2 without Front Surface | Ulrich Röder [UR] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/60616s01.dat` | ~Door 1 x 4 x 6 Smooth Hinge | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/6064bs01.dat` | ~Plant Bush - Branches | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/6065s01.dat` | ~Plant Bush Base - 2 Leaves | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/606s01.dat` | ~Baseplate 32 x 32 Road 9-Stud Straight without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/6081s01.dat` | ~Brick 2 x 4 x 1.333 with Curved Top without Patternable Surface | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/6087s01.dat` | ~Bracket 5 x 2 x 2.333 Main | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2199,6 +2215,7 @@ Model files pinned by SHA-256 in `tools/asset-pipeline/palette.json` (shipped in
 | 7819-1 | 7 | Robert Paciorek [bercik] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/7819-1.mpd (retrieved 2026-12-07) |
 | my-flatbed-wagon | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, 2878c01 wheel holders and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand (retrieved 2026-12-03) |
 | my-articulated-turntable-train | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand (retrieved 2026-12-07) |
+| my-kiosk-with-chimney | 2 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own kiosk file written for tests (packages/import/test-data): a 3001 base, a 3001 side wall in its own submodel and a custom chimney of a 3005 and a 3024 among its loose parts, printed a little off its stud (retrieved 2026-12-22) |
 
 ### Modified from OMR
 
@@ -2368,9 +2385,19 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/critic-gap.mpd` | `9999-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-16 [critic] Modified from LDraw parts/3001.dat: subpart recoloured 4, side quads recoloured 14 |
 | `packages/import/test-data/critic-gap.mpd` | `9998-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-16 [critic] Modified from LDraw parts/3001.dat: side quads listed from a different starting vertex |
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `my-9v-motor-car.ldr` | lug-layout (generated proof fixture) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `my-2894c01.dat` | Thomas Burger [grapeape] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/2894c01.dat: renamed as the builder's own copy; 1997-10-29 [PTadmin] Official Update 1997-16; 1998-01-12 [PTadmin] Official Update 1998-01; 1999-02-01 [PTadmin] Official Update 1999-01; 2001-05-14 [sbliss] Changed all color 241 to 24, as per J. Wilson comments.; 2001-10-26 [PTadmin] Official Update 2001-01; 2007-07-09 [PTadmin] Header formatted for Contributor Agreement; 2008-07-01 [PTadmin] Official Update 2008-01; 2008-07-07 [technog] BFC'd, primitive subpart optimized, detail added, minor fixes (2003-01-04); 2008-07-08 [technog] broke into parts and created complete assembly (2004-05-27); 2008-07-09 [PTadmin] Renamed from 590 (2004-05-28); 2009-10-06 [Steffen] corrected origin after 590.dat got moved to 2894c01.dat; 2010-05-29 [Steffen] adjusted to changed origin of wheel part; 2011-07-25 [PTadmin] Official Update 2011-01 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `my-2895.dat` | Thomas Burger [grapeape] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/2895.dat: renamed as the builder's own copy; 1997-10-29 [PTadmin] Official Update 1997-16; 1997-12-05 [PTadmin] Official Update 1997-17; 1999-02-01 [PTadmin] Official Update 1999-01; 2007-05-20 [PTadmin] Header formatted for Contributor Agreement; 2008-07-01 [PTadmin] Official Update 2008-01; 2008-07-07 [technog] BFC'd, reworked back side, minor fixes (2003-01-04); 2008-07-08 [cwdee] Modified Title (2003-01-19); 2008-07-09 [PTadmin] Renamed from 2879a (2004-05-28); 2008-07-10 [technog] Refined detail of part (2006-02-15); 2010-05-29 [Steffen] adjusted origin, used black rubber color; 2010-07-05 [PTadmin] Official Update 2010-02; 2024-03-23 [OrionP] Updated ring primitives; 2024-03-24 [OrionP] Official Update 2024-02; 2025-09-27 [OrionP] Changed winding to CCW; 2025-09-29 [OrionP] Official Update 2025-09 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `my-s-2895s01.dat` | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/s/2895s01.dat: renamed as the builder's own copy; 2010-07-05 [PTadmin] Official Update 2010-02; 2024-03-23 [OrionP] Updated ring primitives; 2024-03-24 [OrionP] Official Update 2024-02; 2025-09-27 [OrionP] Changed winding to CCW; 2025-09-29 [OrionP] Official Update 2025-09 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `my-2893.dat` | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/2893.dat: renamed as the builder's own copy; 2010-12-31 [PTadmin] Official Update 2010-03; 2025-09-27 [OrionP] Changed winding to CCW; 2025-09-29 [OrionP] Official Update 2025-09 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `my-2894.dat` | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/2894.dat: renamed as the builder's own copy; 2010-12-31 [PTadmin] Official Update 2010-03 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `studel.dat` | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt | 1997-09-29 [PTadmin] Official Update 1997-15; 2002-04-04 [sbliss] Modified for BFC compliance; 2002-04-25 [PTadmin] Official Update 2002-02; 2003-02-02 [cwdee] Changed contact colour to 494; 2003-08-01 [PTadmin] Official Update 2003-02; 2007-06-24 [PTadmin] Header formatted for Contributor Agreement; 2008-07-01 [PTadmin] Official Update 2008-01; 2012-02-16 [Philo] Changed to CCW; 2012-03-30 [PTadmin] Official Update 2012-01; 2013-04-01 [MagFors] Removed t-junction; 2013-07-21 [PTadmin] Official Update 2013-01; 2024-01-19 [Holly-Wood] Complete re-write, original by remco1974; 2024-01-29 [OrionP] Official Update 2024-01 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `8/studel.dat` | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt | 2013-12-23 [PTadmin] Official Update 2013-02 |
 | `packages/import/test-data/my-apron-halt.ldr` | `` | Brick Railroad tests, a user's own halt module with a one-stud apron on its right edge | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-articulated-turntable-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-bakery-modular.ldr` | `` | lug-layout revival proof | (no !LICENSE line) |  |
+| `packages/import/test-data/my-cable-yard.mpd` | `my-cable-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-cable-yard.mpd` | `my-cable-path.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-finishes.ldr` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-panel.dat` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2382,6 +2409,15 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-fraction-yard.mpd` | `crate.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `bench.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fuel-pump.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-goods-shed.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-halt-with-switch.ldr` | `` | Brick Railroad tests, a user's own 9V halt line holding a switch and a crossing, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-hose-yard.mpd` | `my-hose-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
+| `packages/import/test-data/my-hose-yard.mpd` | `my-curved-hose.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
+| `packages/import/test-data/my-hose-yard.mpd` | `my-cable.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
+| `packages/import/test-data/my-hose-yard.mpd` | `my-band.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
+| `packages/import/test-data/my-kiosk-with-chimney.mpd` | `my-kiosk-with-chimney.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-kiosk-with-chimney.mpd` | `kiosk-wall.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-kiosk-with-chimney.mpd` | `90001 - 3005.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
 | `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2393,10 +2429,15 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-off-grid-siding.ldr` | `` | Brick Railroad tests, a user's own 9V siding turned off the stud grid, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-own-9v-loop-off-lattice.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-own-9v-loop.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-own-short-9v-loop.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-repeated-straight.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seam-run-and-turned-spur.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `my-seated-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022 |
 | `packages/import/test-data/my-seated-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2412,6 +2453,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-trans-stack.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-turned-r40-run.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
@@ -2438,18 +2480,73 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-raised-deck.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/my-tall-bricks.mpd` | `my-tall-bricks.mpd` | lug-layout test | (no !LICENSE line) |  |
+| `packages/test-fixtures/mils/my-tall-bricks.mpd` | `my-tall-brick.dat` | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt | 1999-02-01 [PTadmin] Official Update 1999-01; 2007-06-06 [PTadmin] Header formatted for Contributor Agreement; 2008-07-01 [PTadmin] Official Update 2008-01; 2013-12-14 [mikeheide] BFC'ed; 2013-12-14 [MMR1988] Closed gaps at reinforcements, used stugs; 2014-06-21 [PTadmin] Official Update 2014-01; 2025-02-21 [KnightOfTarenta] Sub-filed; 2025-11-30 [OrionP] Official Update 2025-11; 2025-12-25 [OrionP] Minor header edits; 2025-12-25 [OrionP] Official Update 2025-12; 2026-12-22 [lug-layout test] Modified from LDraw parts/30144.dat: renamed my-tall-brick.dat, with a new title, so an import reads it as a builder's own part |
+| `packages/test-fixtures/mils/my-tall-bricks.mpd` | `s/30144s01.dat` | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt | 2025-02-21 [KnightOfTarenta] Sub-filed from 30144 by Steve Bliss [sbliss]; 2025-11-30 [OrionP] Official Update 2025-11 |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-viaduct-module.ldr` | `` | lug-layout screening | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-angled-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-ball-trailer.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-bush-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-bush.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-club-oval.ldr` | `` | lug-layout e2e | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `my-cv-joint-female.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `my-cv-joint-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `my-cv-joints.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `u9477.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2021-09-11 [Philo] Split for reuse; 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-files/my-flower-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-friends-garden.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `my-grouped-ball.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `my-grouped-ball.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `my-grouped-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `my-grouped-socket.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-hitched-trailer.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `my-long-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-files/my-mixed-corner.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-old-bush.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `my-older-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2021-09-11 [Philo] Split for reuse; 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-own-ball-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-ball-arm.dat` | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-03-23 [MagFors] removed the incorrect groove; 2014-12-23 [PTadmin] Official Update 2014-02; 2017-12-30 [Philo] Used joint8ball primitive; 2018-01-30 [PTadmin] Official Update 2018-01; 2026-12-22 [lug-layout] Modified from LDraw 14417.dat: renamed |
+| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-own-socket-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-01-06 [MMR1988] Removed t-junctions; 2014-01-06 [MMR1988] Used subpart; 2017-12-30 [PTadmin] Official Update 2017-01; 2026-12-22 [lug-layout] Modified from LDraw 14418.dat: renamed |
 | `packages/test-fixtures/user-files/my-road-layout.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `my-stacked-yard.mpd` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `lower.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `upper.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `turned.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `offset.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `floating.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `lowerdeck.ldr` |  | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-steering-pins.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-trailer-on-the-hitch-ball-line.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `my-upright-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `my-upright-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-02 Synthetic model built from official LDraw library parts 3811, 3001 and 3031 |
 
 ## Hand-edited worlds
@@ -2482,6 +2579,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-need.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-origin-frame.json` |
 | `packages/test-fixtures/compiler-wire/bake-piece-recorded.json` |
 | `packages/test-fixtures/compiler-wire/bake-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
@@ -2492,9 +2590,12 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
 | `packages/test-fixtures/compiler-wire/bake.json` |
+| `packages/test-fixtures/compiler-wire/compile-flexible-donors.json` |
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
 | `packages/test-fixtures/compiler-wire/compile.json` |
 | `packages/test-fixtures/compiler-wire/host.json` |
+| `packages/test-fixtures/compiler-wire/layout-frames.json` |
+| `packages/test-fixtures/compiler-wire/lift-layout-frames.json` |
 | `packages/test-fixtures/compiler-wire/protocol.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
@@ -2502,6 +2603,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-model-authored.json` |
 | `packages/test-fixtures/compiler-wire/read-model-damaged.json` |
 | `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model-flexible-donors.json` |
 | `packages/test-fixtures/compiler-wire/read-model-loop.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded.json` |
@@ -2511,10 +2613,15 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/relay-bluebrick-not-closing.json` |
 | `packages/test-fixtures/compiler-wire/relay-bluebrick-rejected.json` |
 | `packages/test-fixtures/compiler-wire/relay-bluebrick.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-import-pieces-loose-rails.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-import-pieces.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-pier-courses.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
+| `packages/test-fixtures/compiler-wire/wheelset-rides-rounded.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
+| `packages/test-fixtures/compiler-wire/write-layout-error.json` |
+| `packages/test-fixtures/compiler-wire/write-layout.json` |
 
 ## Excuse cases
 
@@ -2535,7 +2642,7 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Road parity answers
 
-`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 9 seeded runs, 330 steps in all: in each step the editor holds a palette road plate, a user's road file or a user's bricks, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). Its six lift runs were dropped when a lifting click began laying plates around the model, which the TypeScript lift cover never did. Its refusals in 37 steps of seeds 1, 2, 4, 6 and 8 were edited when a refused plate swap began naming what stops it (the locked layer, or the laid track a model would cross); no placement, snap, road report or pose changed. The record is gzipped JSON, `{ road: [{ seed, span, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
+`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 9 seeded runs, 330 steps in all: in each step the editor holds a palette road plate, a user's road file or a user's bricks, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). Its six lift runs were dropped when a lifting click began laying plates around the model, which the TypeScript lift cover never did. Its refusals in 37 steps of seeds 1, 2, 4, 6 and 8 were edited when a refused plate swap began naming what stops it (the locked layer, or the laid track a model would cross); no placement, snap, road report or pose changed. The road plates' names in 124 steps of all nine seeds were edited when a plate's colour began to be written in words (`Dark_Bluish_Grey` became `Dark Bluish Grey`), and nothing else in those steps changed. The record is gzipped JSON, `{ road: [{ seed, span, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|
@@ -2561,7 +2668,7 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Track parity answers
 
-`packages/test-fixtures/track-parity/typescript-track-answers.json.gz` is a golden record, replayed by the track parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, on main at 70debeff while the TypeScript track network and the TypeScript clear-closure search still existed, with both standing in for the layout module's (the runs' record mode, in the first commit of the pull request that removed them), and can't be written again. It holds 10 seeded runs of 48 steps, except runs 6 and 8. Run 6 ends at step 17 and run 8 at step 12. Each of those steps is recorded again because a Smart track drag there now keeps the run it draws up to laid track where no switch or crossing fits. The runs end there because that new stop-short piece sends the seeded driver down a different path, so their later steps no longer match the recorded ones. Each run opens a user's hand-edited world: a 9V straight at the origin, two runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a run whose last straight is repeated so that three ends meet at one point, and a plain run. It then imports a user's own double line and a user's one-straight model, and in each step lays a palette track piece at an open end, drags a stroke with the track tool, places one of the users' models, scans the loop closer and closes a loop, undoes, or only hovers. The record keeps what the editor and the world's track network held afterwards: the laid track, its open ends, the placements, and the network's members, joins, open ends, the ends at each open end's point and every laid end's partner, plus the loops offered and the one closed. The record is gzipped JSON, `[{ seed, answers }]`. The track pieces' ends were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
+`packages/test-fixtures/track-parity/typescript-track-answers.json.gz` is a golden record, replayed by the track parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, on main at 70debeff while the TypeScript track network and the TypeScript clear-closure search still existed, with both standing in for the layout module's (the runs' record mode, in the first commit of the pull request that removed them), and can't be written again. It holds 10 seeded runs of 48 steps, except runs 6 and 8. Run 6 ends at step 17 and run 8 at step 12. Each of those steps is recorded again because a Smart track drag there now keeps the run it draws up to laid track where no switch or crossing fits. The runs end there because that new stop-short piece sends the seeded driver down a different path, so their later steps no longer match the recorded ones. Run 3's step 10 and run 8's step 7 are recorded again because held track now joins an open end within 16 screen pixels of the pointer: each only hovers a held 9V straight, which now snaps onto that end with 1 join where it was recorded unsnapped. Each run opens a user's hand-edited world: a 9V straight at the origin, two runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a run whose last straight is repeated so that three ends meet at one point, and a plain run. It then imports a user's own double line and a user's one-straight model, and in each step lays a palette track piece at an open end, drags a stroke with the track tool, places one of the users' models, scans the loop closer and closes a loop, undoes, or only hovers. The record keeps what the editor and the world's track network held afterwards: the laid track, its open ends, the placements, and the network's members, joins, open ends, the ends at each open end's point and every laid end's partner, plus the loops offered and the one closed. The record is gzipped JSON, `[{ seed, answers }]`. The track pieces' ends were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|
@@ -2575,7 +2682,7 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Closure parity answers
 
-`packages/test-fixtures/track-drawing/typescript-closure-answers.json.gz` is a golden record, replayed by `packages/client/src/edit/smart-track.test.ts`. It was first recorded on main at 6869a3e0 while the TypeScript clear-closure search still joined drawn strokes and Smart track runs (the test's record mode, in the first commit of the pull request that removed it). It was recorded again when Smart track began to keep the run a stroke draws up to laid track where no switch or crossing fits: only strokes that had laid nothing as blocked changed, each now laying that run and stopping short there. It holds every blueprint of each track system the bundle draws, at four sizes and both hands, and the strokes a standalone track drawing draws with Smart track on: every stroke of `packages/client/src/edit/stroke-corpus.test-support.ts` on its layout, and aimed and seeded strokes on a line at the world's edge, runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a user's own double line laid as track, laid reversing-loop, passing-siding and double-oval blueprints, and a comb of short lines. For each stroke it keeps what the drawing showed and laid: the route's pieces, closure and blocker, the ghost's parts and colours, the pieces lifted and laid with their exact poses, and the open ends and joins afterwards. The record is gzipped JSON, `{ blueprints, corpus, layouts }`. The track pieces and their outlines were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
+`packages/test-fixtures/track-drawing/typescript-closure-answers.json.gz` is a golden record, replayed by `packages/client/src/edit/smart-track.test.ts`. It was first recorded on main at 6869a3e0 while the TypeScript clear-closure search still joined drawn strokes and Smart track runs (the test's record mode, in the first commit of the pull request that removed it). It was recorded again when Smart track began to keep the run a stroke draws up to laid track where no switch or crossing fits: only strokes that had laid nothing as blocked changed, each now laying that run and stopping short there. It was rewritten for #1692, where strokes that had laid nothing now lay a switch on the stroke's side, and again when an unfinished Smart branch stopped leaving its switch and stub. It was rewritten when Smart's lead runs began trying the whole-closure fallback: two strokes that had crossed a line 16 studs off their target now cross it in line with the target. It holds every blueprint of each track system the bundle draws, at four sizes and both hands, and the strokes a standalone track drawing draws with Smart track on: every stroke of `packages/client/src/edit/stroke-corpus.test-support.ts` on its layout, and aimed and seeded strokes on a line at the world's edge, runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a user's own double line laid as track, laid reversing-loop, passing-siding and double-oval blueprints, and a comb of short lines. For each stroke it keeps what the drawing showed and laid: the route's pieces, closure and blocker, the ghost's parts and colours, the pieces lifted and laid with their exact poses, and the open ends and joins afterwards. The record is gzipped JSON, `{ blueprints, corpus, layouts }`. The track pieces and their outlines were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|

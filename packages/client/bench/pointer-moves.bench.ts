@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
 import {
   RAY_NDC_X,
@@ -36,8 +36,11 @@ import {
 } from "../src/tokens.ts";
 import { chainedPoses } from "../src/connect/track-instances.test-support.ts";
 import { pose16, zeta16 } from "@brr/math";
+import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import { preloadedLayoutEngine } from "../src/layout/layout-engine.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
+const useTestEngine = await preloadedLayoutEngine();
+
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
 const FIXTURE_STARTER = "train-loop";
 const SHELF_WAITS = 500;
@@ -146,17 +149,6 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 class DirectoryStarterFiles implements IStarterFiles {
   private readonly files = readdirSync(fileURLToPath(startersRoot), {
     recursive: true,
@@ -207,6 +199,7 @@ class AimedBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -220,6 +213,7 @@ class AimedBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -299,6 +293,7 @@ container.load(
     engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
   }),
 );
+useTestEngine(container);
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -525,33 +520,20 @@ async function modularOverPlates(
   };
 }
 
-async function importedUserRoads(): Promise<string> {
-  const bytes = new Uint8Array(await readFile(USER_ROAD_PATH));
-  if (!(await editor.importModelFile({ name: USER_ROAD_FILE, bytes }))) {
-    throw new Error(`${USER_ROAD_FILE} didn't import`);
+async function importedUserFile(path: URL, name: string): Promise<string> {
+  const bytes = new Uint8Array(await readFile(path));
+  if (!(await editor.importModelFile({ name, bytes }))) {
+    throw new Error(`${name} didn't import`);
   }
   for (let wait = 0; wait < IMPORT_WAITS; wait++) {
     const item = editor.snapshot().modelImport?.item;
     if (item && editor.snapshot().studChecks === 0) return item;
     await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
   }
-  throw new Error(`${USER_ROAD_FILE} didn't settle after import`);
+  throw new Error(`${name} didn't settle after import`);
 }
 
-async function importedUserTrack(): Promise<string> {
-  const bytes = new Uint8Array(await readFile(USER_TRACK_PATH));
-  if (!(await editor.importModelFile({ name: USER_TRACK_FILE, bytes }))) {
-    throw new Error(`${USER_TRACK_FILE} didn't import`);
-  }
-  for (let wait = 0; wait < IMPORT_WAITS; wait++) {
-    const item = editor.snapshot().modelImport?.item;
-    if (item && editor.snapshot().studChecks === 0) return item;
-    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
-  }
-  throw new Error(`${USER_TRACK_FILE} didn't settle after import`);
-}
-
-async function userTrackNearEnds(): Promise<(i: number) => void> {
+function layNearEndRuns(): void {
   editor.chooseItem(TRACK_ITEM);
   for (let run = 0; run < NEAR_END_RUNS; run++) {
     const z = NEAR_ENDS_Z + run * RUN_SPACING_LDU;
@@ -562,15 +544,31 @@ async function userTrackNearEnds(): Promise<(i: number) => void> {
     ]);
   }
   editor.dropTrackEnd();
-  await hold(await importedUserTrack());
-  return (i) => {
-    aimAt(-1600 + (i % 37) * 53.1, NEAR_ENDS_Z - 320 + (i % 13) * 241.3);
-    editor.pointerMove(0, 0);
-  };
+}
+
+function aimNearEnds(i: number): void {
+  aimAt(-1600 + (i % 37) * 53.1, NEAR_ENDS_Z - 320 + (i % 13) * 241.3);
+  editor.pointerMove(0, 0);
+}
+
+function layLineAt(z: number): void {
+  editor.chooseItem(TRACK_ITEM);
+  stroke([
+    [-3840, z],
+    [0, z],
+    [3840, z],
+  ]);
+  editor.dropTrackEnd();
+}
+
+async function userTrackNearEnds(): Promise<(i: number) => void> {
+  layNearEndRuns();
+  await hold(await importedUserFile(USER_TRACK_PATH, USER_TRACK_FILE));
+  return aimNearEnds;
 }
 
 async function userRoadsBesideTheRoadRow(): Promise<(i: number) => void> {
-  const userRoads = await importedUserRoads();
+  const userRoads = await importedUserFile(USER_ROAD_PATH, USER_ROAD_FILE);
   await hold(userRoads);
   const before = editor.snapshot().placements;
   aimAt(USER_ROAD_X, USER_ROAD_Z);
@@ -657,13 +655,7 @@ async function moves(): Promise<(i: number) => void> {
         editor.dragMove(0, 0);
       };
     case "drag-across": {
-      editor.chooseItem(TRACK_ITEM);
-      stroke([
-        [-3840, ACROSS_Z],
-        [0, ACROSS_Z],
-        [3840, ACROSS_Z],
-      ]);
-      editor.dropTrackEnd();
+      layLineAt(ACROSS_Z);
       dragFrom(ACROSS_X, ACROSS_Z - ACROSS_REACH_LDU);
       return (i) => {
         aimAt(ACROSS_X + (i % 5) * 7.1, ACROSS_Z - ACROSS_REACH_LDU + (i % 31) * 83.3);
@@ -671,13 +663,7 @@ async function moves(): Promise<(i: number) => void> {
       };
     }
     case "drag-branch": {
-      editor.chooseItem(TRACK_ITEM);
-      stroke([
-        [-3840, BRANCH_Z],
-        [0, BRANCH_Z],
-        [3840, BRANCH_Z],
-      ]);
-      editor.dropTrackEnd();
+      layLineAt(BRANCH_Z);
       dragFrom(ACROSS_X, BRANCH_Z + 10);
       return (i) => {
         aimAt(ACROSS_X + 400 + (i % 23) * 53.1, BRANCH_Z + 400 + (i % 31) * 61.3);
@@ -685,13 +671,7 @@ async function moves(): Promise<(i: number) => void> {
       };
     }
     case "drag-merge": {
-      editor.chooseItem(TRACK_ITEM);
-      stroke([
-        [-3840, MERGE_Z],
-        [0, MERGE_Z],
-        [3840, MERGE_Z],
-      ]);
-      editor.dropTrackEnd();
+      layLineAt(MERGE_Z);
       dragFrom(-1600, MERGE_Z - ACROSS_REACH_LDU);
       for (let step = 1; step <= 12; step++) {
         aimAt(-1600 + step * 100, MERGE_Z - ACROSS_REACH_LDU + step * 105);
@@ -710,21 +690,9 @@ async function moves(): Promise<(i: number) => void> {
         editor.dragMove(0, 0);
       };
     case "held-near-ends": {
-      editor.chooseItem(TRACK_ITEM);
-      for (let run = 0; run < NEAR_END_RUNS; run++) {
-        const z = NEAR_ENDS_Z + run * RUN_SPACING_LDU;
-        stroke([
-          [-1280, z],
-          [-640, z],
-          [0, z],
-        ]);
-      }
-      editor.dropTrackEnd();
+      layNearEndRuns();
       editor.chooseItem(switchItem());
-      return (i) => {
-        aimAt(-1600 + (i % 37) * 53.1, NEAR_ENDS_Z - 320 + (i % 13) * 241.3);
-        editor.pointerMove(0, 0);
-      };
+      return aimNearEnds;
     }
     case "crossover-between": {
       editor.chooseItem(TRACK_ITEM);

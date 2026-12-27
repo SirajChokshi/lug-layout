@@ -253,10 +253,6 @@ export class TrackGraph {
     return edge ^ 1;
   }
 
-  successorCount(edge: number): number {
-    return (this.successorStart[edge + 1] ?? 0) - (this.successorStart[edge] ?? 0);
-  }
-
   successor(edge: number, switchStates: Uint8Array): number {
     const start = this.successorStart[edge] ?? 0;
     const count = (this.successorStart[edge + 1] ?? 0) - start;
@@ -264,28 +260,6 @@ export class TrackGraph {
     const control = this.edgeSwitch[edge] ?? NO_SWITCH;
     const choice = control === NO_SWITCH ? 0 : (switchStates[control] ?? 0);
     return this.successors[start + (choice < count ? choice : 0)] ?? NO_EDGE;
-  }
-
-  reachableEdgeCount(from: number): number {
-    const seen = new Uint8Array(this.edgeCount);
-    const stack = new Int32Array(this.edgeCount);
-    let top = 0;
-    let reached = 0;
-    stack[top++] = from;
-    seen[from] = 1;
-    while (top > 0) {
-      const edge = stack[--top] ?? 0;
-      reached++;
-      const end = this.successorStart[edge + 1] ?? 0;
-      for (let s = this.successorStart[edge] ?? 0; s < end; s++) {
-        const next = this.successors[s] ?? 0;
-        if (seen[next] === 0) {
-          seen[next] = 1;
-          stack[top++] = next;
-        }
-      }
-    }
-    return reached;
   }
 }
 

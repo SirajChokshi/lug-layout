@@ -402,6 +402,16 @@ describe("testOnlyModules", () => {
 describe("stringLiterals", () => {
   it.each([
     ["escaped quotes", 'let s = "a \\" b"; let t = "c";', ['a " b', "c"]],
+    [
+      "line continuations",
+      'let s = "../\\\n\n    ../docs"; let t = "a\\\r\n\tb";',
+      ["../../docs", "ab"],
+    ],
+    [
+      "character codes",
+      'let s = "\\x2e\\u{2e}/\\u{1F6E4}"; let t = "\\\\x2e";',
+      ["../\u{1F6E4}", "\\x2e"],
+    ],
     ["raw strings with hashes", 'let s = r#"a "quoted" b"#;', ['a "quoted" b']],
     ["byte strings", 'let s = b"ab"; let r = br"cd";', ["ab", "cd"]],
     ["a quote char literal", 'let q = \'"\'; let s = "x";', ["x"]],

@@ -27,7 +27,8 @@ export async function constructedDuring(
     } as unknown as new (...args: never[]) => unknown;
   });
   try {
-    await run();
+    const running = run();
+    if (running) await running;
   } finally {
     names.forEach((name, i) => {
       const Original = originals[i];

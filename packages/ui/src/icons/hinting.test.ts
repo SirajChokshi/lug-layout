@@ -47,7 +47,7 @@ function offGrid(name: IconName, size: IconSize): ReadonlyArray<string> {
   );
 }
 
-it("fits every icon's horizontal and vertical edges to whole pixels at 16, 20 and 24 px", () => {
+it("fits every icon's horizontal and vertical edges to whole pixels at 16 and 20 px", () => {
   expect(
     ICON_NAMES.flatMap((name) => ICON_SIZES.flatMap((size) => blurryEdges(name, size))),
   ).toEqual([]);

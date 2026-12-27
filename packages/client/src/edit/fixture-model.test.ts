@@ -17,19 +17,28 @@ const modelRoots: Readonly<Record<PaletteModel["origin"], URL>> = {
 const PART_LINE = /^1\s/u;
 const SUBFILE = /^0\s+FILE\s+(.+?)\s*$/u;
 const NO_FILE = /^0\s+NOFILE/u;
+const INLINE_PART = /^0\s+!LDRAW_ORG\s+(?:\S+_)?Part\b/u;
 const REFERENCE_FIELD = 14;
 
 function placedParts(text: string): number {
   const files = new Map<string, string[]>();
+  const parts = new Set<string>();
   let open: string[] | null = null;
+  let current = "";
   for (const line of text.split("\n")) {
     const name = SUBFILE.exec(line)?.[1]?.toLowerCase();
     if (name !== undefined) {
       open = [];
+      current = name;
       files.set(name, open);
     } else if (NO_FILE.test(line)) open = null;
-    else open?.push(line);
+    else {
+      if (INLINE_PART.test(line)) parts.add(current);
+      open?.push(line);
+    }
   }
+  const [main] = files.values();
+  for (const part of parts) files.delete(part);
   const count = (lines: ReadonlyArray<string>): number =>
     lines
       .filter((line) => PART_LINE.test(line))
@@ -38,7 +47,6 @@ function placedParts(text: string): number {
         const sub = files.get(reference);
         return sum + (sub === undefined ? 1 : count(sub));
       }, 0);
-  const [main] = files.values();
   return count(main ?? text.split("\n"));
 }
 
@@ -54,11 +62,11 @@ it("loads every test fixture model fully baked from its own bundle, and the ship
 
   for (const model of models) {
     const source = await readFile(new URL(model.file, modelRoots[model.origin]), "utf8");
-    const baked = await fixtureBundleLoader().loadModel("standard", model.name);
+    const baked = await fixtureBundleLoader().loadModelRecord("standard", model.name);
     expect({
       shipped: shipped.has(model.name),
       id: `${baked.entry.origin}:${baked.entry.name}`,
-      instances: baked.model.instanceCount,
+      instances: baked.model.instanceCount + (baked.undrawn?.at.length ?? 0),
     }).toEqual({
       shipped: false,
       id: `${model.origin}:${model.name}`,

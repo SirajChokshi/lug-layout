@@ -1,0 +1,6 @@
+0 my-ball-hitch.ldr, a user's own hitch: a 2 x 4 brick carrying a plate whose ball joint sticks out past the brick's end
+0 Name: my-ball-hitch.ldr
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 7 30 -8 -10 0 0 -1 0 1 0 1 0 0 14417.dat

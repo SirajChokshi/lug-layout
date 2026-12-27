@@ -1,4 +1,4 @@
-import type { LayerTable, NoteBody } from "@brr/domain";
+import { LayerTable, type NoteBody } from "@brr/domain";
 import type {
   BlueBrickIdMapping,
   BlueBrickLayout,
@@ -9,6 +9,7 @@ import type {
 import { STUD_LDU } from "@brr/math";
 import type { BlueBrickBrickRef, BlueBrickRelayIssue } from "@brr/schema/bluebrick";
 import type { Decoded } from "@brr/schema/decode";
+import { LAYER_ID_MAX, type LayerRecordV2 } from "@brr/schema/world";
 import type { Placeable } from "./placeable.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -34,27 +35,44 @@ export function framedPlan({ cells }: Pick<Placeable, "cells">): BlueBrickPlan {
   ];
 }
 
+function freeLayerIds(current: LayerTable): () => number | null {
+  const taken = new Set(current.layers.map((layer) => layer.id));
+  let highest = current.layers.reduce((most, layer) => Math.max(most, layer.id), -1);
+  let lowest = 0;
+  return () => {
+    if (highest < LAYER_ID_MAX) {
+      taken.add(++highest);
+      return highest;
+    }
+    while (taken.has(lowest)) lowest++;
+    if (lowest > LAYER_ID_MAX) return null;
+    taken.add(lowest);
+    return lowest;
+  };
+}
+
 export function blueBrickLayers(
   current: LayerTable,
   { layers, layerIds }: Pick<BlueBrickNotes, "layers" | "layerIds">,
 ): Decoded<BlueBrickLayers> {
   const used = new Set(layerIds.filter((id) => id !== null));
   const renumbered = new Map<number, number>();
-  let table = current;
+  const freeId = freeLayerIds(current);
+  const added: LayerRecordV2[] = [];
   for (const record of layers) {
     if (!used.has(record.id)) continue;
-    const created = table.created(record.name, record.kind);
-    if (!created.ok) return created;
-    const patched = created.value.table.patched(created.value.id, {
-      visible: record.visible,
-      opacity: record.opacity,
-    });
-    if (!patched.ok) return patched;
-    table = patched.value;
-    renumbered.set(record.id, created.value.id);
+    const id = freeId();
+    if (id === null) {
+      const message = `already use every layer id 0-${LAYER_ID_MAX}`;
+      return { ok: false, issues: [{ path: "layers", message }] };
+    }
+    added.push({ ...record, id, name: record.name.trim(), locked: false });
+    renumbered.set(record.id, id);
   }
+  const table = LayerTable.of([...current.layers, ...added], "layers");
+  if (!table.ok) return table;
   const ids = layerIds.map((id) => (id === null ? null : (renumbered.get(id) ?? null)));
-  return { ok: true, value: { table, ids } };
+  return { ok: true, value: { table: table.value, ids } };
 }
 
 export function relayeredNotes(
@@ -148,6 +166,7 @@ function leftOutText(
 function trackText(issues: ReadonlyArray<BlueBrickRelayIssue>): ReadonlyArray<string> {
   const unpaired = issues.filter(({ kind }) => kind === "unpaired" || kind === "ambiguous").length;
   const gaps = issues.flatMap((issue) => (issue.kind === "notClosing" ? [issue.gapStuds] : []));
+  const widest = gaps.reduce((most, gap) => Math.max(most, gap), Number.NEGATIVE_INFINITY);
   const raised = issues.filter(({ kind }) => kind === "altitude").length;
   return [
     ...(unpaired > 0
@@ -155,7 +174,7 @@ function trackText(issues: ReadonlyArray<BlueBrickRelayIssue>): ReadonlyArray<st
       : []),
     ...(gaps.length > 0
       ? [
-          `${plural(gaps.length, "track loop doesn't", "track loops don't")} close exactly, by up to ${studs.format(Math.max(...gaps))} studs.`,
+          `${plural(gaps.length, "track loop doesn't", "track loops don't")} close exactly, by up to ${studs.format(widest)} studs.`,
         ]
       : []),
     ...(raised > 0 ? [`${plural(raised, "raised piece", "raised pieces")} laid flat.`] : []),
@@ -169,12 +188,22 @@ function notesText(
   const count = (kind: BlueBrickNoteIssue["kind"]) =>
     issues.filter((issue) => issue.kind === kind).length;
   const notKept = [
+    [count("skippedLayer"), "layer of a type we can't read", "layers of a type we can't read"],
     [count("gridLayer"), "grid layer", "grid layers"],
+    [count("renamedLayer"), "layer name that was too long", "layer names that were too long"],
     [count("circularRuler"), "circular ruler", "circular rulers"],
     [count("unknownColor"), "note in a colour we can't read", "notes in a colour we can't read"],
     [count("refused"), "note that didn't fit", "notes that didn't fit"],
   ] as const;
-  const kept = notKept.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  const details = issues.flatMap((issue) =>
+    issue.kind === "eventField"
+      ? [`the map's ${issue.field === "startDate" ? "date" : issue.field}`]
+      : [],
+  );
+  const kept = [
+    ...notKept.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many)),
+    ...details,
+  ];
   return [
     ...(kept.length > 0 ? [`Not kept: ${kept.join(", ")}.`] : []),
     ...(unattached > 0

@@ -23,6 +23,7 @@ export const NO_LOOK: LookSettings = {
 export class AimedBackend implements ISceneBackend {
   private aimX = 0;
   private aimZ = 0;
+  private readonly ndc = new Float64Array(2);
   async init(): Promise<BackendInfo> {
     return {
       requestedApi: "webgl2",
@@ -44,6 +45,7 @@ export class AimedBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -57,6 +59,7 @@ export class AimedBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -65,15 +68,17 @@ export class AimedBackend implements ISceneBackend {
     this.aimZ = z;
   }
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX + ndcX * NDC_SPAN_LDU;
+    this.ndc[RAY_NDC_X] = ndcX;
+    this.ndc[RAY_NDC_Y] = ndcY;
+    this.rayThroughNdc(this.ndc, out);
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    out[0] = this.aimX + (ndc[RAY_NDC_X] ?? 0) * NDC_SPAN_LDU;
     out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU;
+    out[2] = this.aimZ - (ndc[RAY_NDC_Y] ?? 0) * NDC_SPAN_LDU;
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
   }
   setView(): void {}
   resize(): void {}

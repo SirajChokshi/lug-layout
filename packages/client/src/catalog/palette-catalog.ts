@@ -13,6 +13,7 @@ export interface PaletteCatalogSnapshot {
   readonly skipped: EditorSnapshot["catalogSkipped"];
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
+  readonly rowOfPart: ReadonlyMap<string, string>;
   readonly itemIds: ReadonlySet<string>;
   readonly assemblies: AssemblyIndex;
   readonly trackBrushes: EditorSnapshot["trackBrushes"];
@@ -34,12 +35,21 @@ interface IndexedCatalog extends PaletteCatalogSnapshot {
 const ELEMENT_NAMESPACE = /^[a-z]+:/u;
 const LDRAW_GROUP = "ldraw:";
 
-function offeredParts(catalog: EditorSnapshot["catalog"]): ReadonlySet<string> {
-  return new Set(
-    catalog.flatMap((item) =>
-      item.group.startsWith(LDRAW_GROUP) ? [item.group.slice(LDRAW_GROUP.length)] : [],
+function rowOfPart(catalog: EditorSnapshot["catalog"]): ReadonlyMap<string, string> {
+  return new Map([
+    ...catalog.flatMap((item) =>
+      item.group.startsWith(LDRAW_GROUP)
+        ? [[item.group.slice(LDRAW_GROUP.length), item.color ? item.group : item.id] as const]
+        : [],
     ),
-  );
+    ...catalog.flatMap(({ id, laysParts = [] }) =>
+      laysParts.map((part) => [part.replace(ELEMENT_NAMESPACE, ""), id] as const),
+    ),
+  ]);
+}
+
+function offeredParts(catalog: EditorSnapshot["catalog"]): ReadonlySet<string> {
+  return new Set(rowOfPart(catalog).keys());
 }
 
 function trackTerms(track: EditorSnapshot["track"]): ReadonlyArray<string> {
@@ -117,6 +127,7 @@ function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null)
         ? previous.unplaceable
         : new PaletteIndex(catalogSkipped.map((model) => model.item)),
     offeredParts: previous?.catalog === catalog ? previous.offeredParts : offeredParts(catalog),
+    rowOfPart: previous?.catalog === catalog ? previous.rowOfPart : rowOfPart(catalog),
     itemIds:
       previous?.catalog === catalog ? previous.itemIds : new Set(catalog.map((item) => item.id)),
     assemblies:

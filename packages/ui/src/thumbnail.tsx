@@ -10,38 +10,34 @@ type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail">;
 
 export const ThumbnailsContext = createContext<IPaletteThumbnails | null>(null);
 
-function useScrolledIntoView(node: HTMLElement | null): boolean {
-  const [seen, setSeen] = useState(false);
+function useInView(node: HTMLElement | null): boolean {
+  const [inView, setInView] = useState(false);
   useEffect(() => {
-    if (seen || !node) return;
+    if (!node) return;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        setSeen(true);
-        observer.disconnect();
-      },
+      (entries) => setInView(entries.at(-1)?.isIntersecting ?? false),
       { rootMargin: THUMBNAIL_LOOKAHEAD },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [seen, node]);
-  return seen;
+  }, [node]);
+  return inView;
 }
 
 function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined }) {
   const thumbnails = useContext(ThumbnailsContext);
   const [node, setNode] = useState<HTMLElement | null>(null);
-  const seen = useScrolledIntoView(node);
   const drawn = useSyncExternalStore(
     (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
     () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
   );
   const id = item?.id;
-  useEffect(() => {
-    if (seen && id !== undefined) thumbnails?.request(id);
-  }, [thumbnails, id, seen]);
   const url = id === undefined ? undefined : drawn.urls.get(id);
-  if (url) return <img ref={setNode} className="palette-thumb" src={url} alt="" data-thumb={id} />;
+  const inView = useInView(node);
+  useEffect(() => {
+    if (inView && id !== undefined) return thumbnails?.request(id);
+  }, [thumbnails, id, inView]);
+  if (url) return <img className="palette-thumb" src={url} alt="" data-thumb={id} />;
   if (id !== undefined && drawn.failed.has(id)) {
     return (
       <span

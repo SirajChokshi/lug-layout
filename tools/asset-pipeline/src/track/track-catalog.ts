@@ -163,7 +163,7 @@ interface NativePath {
 }
 
 interface NativeDerivation {
-  readonly kind: "field-test" | "reference" | "arc-from-help";
+  readonly kind: "field-test" | "reference" | "arc-from-help" | "rail-joints";
   readonly radiusStuds?: number;
   readonly pivotX?: number;
   readonly pivotZ?: number;
@@ -185,6 +185,7 @@ interface NativePiece {
   readonly kind: PieceKind;
   readonly system: string;
   readonly certified: boolean;
+  readonly railJoint?: boolean;
   readonly connectors: ReadonlyArray<{
     readonly coefficients: ReadonlyArray<string>;
     readonly heading: number;
@@ -407,7 +408,7 @@ function railReason(rail: NativeRail): string {
       return `no measured rail lies within ${CERTIFIED_RESIDUAL_LIMIT_LDU} LDU of its bands${
         reason.nearest === null || reason.nearest === undefined
           ? ""
-          : `; the nearest, ${reason.nearest.part}, is ${ldu(reason.nearest.deviation)} LDU off`
+          : `; the nearest, ${reason.nearest.part}, is ${exactRationalToFloat64(parseExactRational(reason.nearest.deviation)).toFixed(6)} LDU off`
       }`;
     default: {
       const unknown: never = reason.kind;
@@ -456,6 +457,8 @@ function derivationText(library: LdrawLibrary, part: string, derivation: NativeD
       return FIELD_TEST;
     case "reference":
       return REFERENCE_END;
+    case "rail-joints":
+      return `arc of radius ${derivation.radiusStuds} studs about the centre (${derivation.pivotX}/${derivation.pivotZ}) where the running rails' own outermost end faces meet, the rails paired by their underside stud connectors, turn ${derivation.turn} step from the rails' joints; certified from the rails' own geometry`;
     case "arc-from-help": {
       const { file, line, text, sha256 } = helpPose(library, part, derivation);
       if (derivation.statedIn !== undefined) {
@@ -534,6 +537,7 @@ function officialPiece(
     ...(fromHelp === undefined
       ? {}
       : { poseSource: helpPose(library, native.part, fromHelp.derivation) }),
+    ...(native.railJoint === true ? { railJoint: true as const } : {}),
   };
   const checks: PieceChecks = {
     id,

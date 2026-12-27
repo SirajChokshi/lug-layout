@@ -44,6 +44,15 @@ const SOURCES = {
   },
 };
 
+function shapesOf(pin: OmrLibraryPin) {
+  return {
+    authoredPoseParts: [],
+    models: Object.fromEntries(
+      Object.entries(pin.files).map(([file, { sha256 }]) => [file, { sha256, shape: null }]),
+    ),
+  };
+}
+
 function paletteModel(file: string, sha256: string): PaletteModel {
   return {
     name: file.replace(/\.mpd$/u, ""),
@@ -62,7 +71,7 @@ const PALETTE = [
 
 it("lists every set with parts or a model the palette doesn't carry, each model under its set with the variant its file name gives", () => {
   const { file, report } = deriveOmrSets(
-    { pin: PIN, palette: PALETTE, setsCsv: SETS_CSV, themesCsv: THEMES_CSV },
+    { pin: PIN, palette: PALETTE, setsCsv: SETS_CSV, themesCsv: THEMES_CSV, shapes: shapesOf(PIN) },
     SOURCES,
   );
 
@@ -99,7 +108,10 @@ it("refuses a pinned model whose set the Rebrickable export doesn't list", () =>
   const pin = { ...PIN, files: { ...PIN.files, "4553-1.mpd": { sha256: sha("f"), bytes: 1 } } };
 
   expect(() =>
-    deriveOmrSets({ pin, palette: PALETTE, setsCsv: SETS_CSV, themesCsv: THEMES_CSV }, SOURCES),
+    deriveOmrSets(
+      { pin, palette: PALETTE, setsCsv: SETS_CSV, themesCsv: THEMES_CSV, shapes: shapesOf(pin) },
+      SOURCES,
+    ),
   ).toThrow("4553-1.mpd names set 4553-1, which sets.csv.gz lacks");
 });
 

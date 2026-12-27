@@ -8,9 +8,10 @@ import {
   type RulerEndView,
   type SelectedNoteView,
 } from "@brr/client";
+import { useDraftText } from "./use-draft-text.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 import type { NoteRecordV2 } from "@brr/schema/world";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { OwnerField } from "./builders.tsx";
 import { StudField } from "./editor-panels.tsx";
 
@@ -44,7 +45,7 @@ interface TextFieldProps {
 }
 
 function TextField({ label, value, focus, onCommit }: TextFieldProps) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const text = useDraftText(value, onCommit);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!focus) return;
@@ -54,20 +55,7 @@ function TextField({ label, value, focus, onCommit }: TextFieldProps) {
   return (
     <label className="selection-field">
       <span className="selection-field-label">{label}</span>
-      <input
-        ref={input}
-        type="text"
-        value={draft ?? value}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onBlur={() => {
-          if (draft !== null && draft !== value) onCommit(draft);
-          setDraft(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setDraft(value);
-          if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
-        }}
-      />
+      <input ref={input} type="text" {...text} />
     </label>
   );
 }
@@ -208,6 +196,7 @@ function SelectedFields({ notes, roster, selected }: SelectedFieldsProps) {
             />
           </div>
           <OwnerField
+            key={`owner ${id}`}
             roster={roster}
             owner={zone.owner ?? null}
             mixed={false}

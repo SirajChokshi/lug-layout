@@ -3,9 +3,12 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EDITOR_CAMERA, PLAN_SERVICE } from "../tokens.ts";
 import { lengthText } from "./size-labels.ts";
 import { TableTool, tableCursor, type TablePress } from "./table-tool.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const WIDE = 48 * STUD_LDU;
 const DEEP = 32 * STUD_LDU;
@@ -15,12 +18,28 @@ function table(left: number, top: number): LduRect {
   return { minX: left, minZ: top, maxX: left + WIDE, maxZ: top + DEEP };
 }
 
-function labelled(rects: ReadonlyArray<LduRect>) {
+function planTool(rects: ReadonlyArray<LduRect>) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   for (const rect of rects) plans.drawTable(rect);
-  const labels = new TableTool(plans, 0).labels();
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, tables: surfaces() };
+  };
+  return { plans, tool, surfaces, drag };
+}
+
+function labelled(rects: ReadonlyArray<LduRect>) {
+  const labels = planTool(rects).tool.labels();
   const dimensions = labels.filter((label) => !label.id.endsWith("-number"));
   return {
     numbers: labels.filter((label) => label.id.endsWith("-number")).map((label) => label.text),
@@ -74,14 +93,13 @@ const CLUB_TABLE = {
   owned: 8,
   color: "#b58b5a",
 };
-const BACK_ROW_CURSORS_X = [6000, 10500, 15000];
-const BACK_ROW_CURSOR_Z = 4680;
-const LEG_CURSOR_X = 16337.5;
-const LEG_CURSOR_Z = 7890;
+const FIRST_STAMP_CURSOR = { x: 6000, z: 4680 };
+const SIXTY_MM_INSIDE_ITS_FRONT_Z = 6342.5;
 
-it("stamps a club table turned under the end of a row flush with the row's outer edge and against its front, when the pointer leaves both edges just past half a guide cell but the grid lands within one", () => {
+it("stamps a club table flush against the front of the one already placed, never over it, when the pointer is 60 mm short of flush and so out of reach of the edge snap", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType(CLUB_TABLE);
   if (!added.ok) throw new Error("the club table type was refused");
@@ -93,6 +111,42 @@ it("stamps a club table turned under the end of a row flush with the row's outer
     originChunkZ: 0,
   });
   const tool = new TableTool(plans, 0);
+  tool.planChanged();
+  tool.arm(added.value);
+  const stampAt = (x: number, z: number): void => {
+    tool.hoverAt(x, z, 0);
+    tool.begin(x, z, 0);
+    tool.end();
+  };
+  stampAt(FIRST_STAMP_CURSOR.x, FIRST_STAMP_CURSOR.z);
+  stampAt(FIRST_STAMP_CURSOR.x, SIXTY_MM_INSIDE_ITS_FRONT_Z);
+
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  const back = tables[0]?.rect;
+  const front = tables[1]?.rect;
+  expect({
+    count: tables.length,
+    frontStartsAtBackEdgeMm: front && back ? front.z - (back.z + back.depth) : null,
+    sameLeftEdge: front?.x === back?.x,
+  }).toEqual({ count: 2, frontStartsAtBackEdgeMm: 0, sameLeftEdge: true });
+});
+
+const BACK_ROW_CURSORS_X = [6000, 10500, 15000];
+const BACK_ROW_CURSOR_Z = 4680;
+const LEG_CURSOR_X = 16337.5;
+const LEG_CURSOR_Z = 7890;
+
+it("stamps a club table turned under the end of a row flush with the row's outer edge and against its front, when the pointer leaves both edges just past half a guide cell but the grid lands within one", () => {
+  const { plans, tool } = planTool([]);
+  const added = plans.addTableType(CLUB_TABLE);
+  if (!added.ok) throw new Error("the club table type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
   tool.planChanged();
   tool.arm(added.value);
   const stampAt = (x: number, z: number): void => {
@@ -117,22 +171,10 @@ it("stamps a club table turned under the end of a row flush with the row's outer
 });
 
 it("resizes a table only from an edge or corner on or inside it, says which a press would do, draws a second table from just outside the first one's corner flush beside it, and flips a table whose edge is dragged past the opposite edge", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
-  plans.drawTable(table(0, 0));
-  const tool = new TableTool(plans, 0);
-  const surfaces = () =>
-    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const { tool, surfaces, drag } = planTool([table(0, 0)]);
   const pressAt = (x: number, z: number, tolerance = CLEAR) => {
     tool.hoverAt(x, z, tolerance);
     return tool.press;
-  };
-  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
-    tool.hoverAt(...from, CLEAR);
-    tool.begin(...from, CLEAR);
-    tool.move(...to);
-    tool.end();
   };
   const presses = {
     middle: pressAt(WIDE / 2, DEEP / 2),
@@ -169,29 +211,16 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
 });
 
 it("draws aisles while armed: one behind the tables flush to their back edge, a second at its own place in front, a press inside an aisle moves it and a drag on its edge resizes it with no aisle added, and the tables underneath neither move nor resize", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
-  plans.drawTable(table(0, 0));
-  plans.drawTable(table(WIDE, 0));
-  const tool = new TableTool(plans, 0);
+  const { plans, tool, surfaces, drag } = planTool([table(0, 0), table(WIDE, 0)]);
   tool.armAisles(true);
   const aisles = () => {
     const plan = plans.plans().find((region) => region.id === plans.activePlanId());
     if (!plan) throw new Error("no active plan");
     return plan.footprint.aisles.map((aisle) => [aisle.name, mmRectInWorld(plan, aisle.rect)]);
   };
-  const surfaces = () =>
-    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
   const pressAt = (x: number, z: number) => {
     tool.hoverAt(x, z, CLEAR);
     return tool.press;
-  };
-  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
-    tool.hoverAt(...from, CLEAR);
-    tool.begin(...from, CLEAR);
-    tool.move(...to);
-    tool.end();
   };
   const BEHIND = -16 * STUD_LDU;
   const IN_FRONT = DEEP + 16 * STUD_LDU;
@@ -234,25 +263,10 @@ it("draws aisles while armed: one behind the tables flush to their back edge, a 
 });
 
 it("at the corner two tables share, moves both tables' edges there together from either side so they stay flush, and stops a table drawn across them flush at their edge", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
-  plans.drawTable(table(0, 0));
-  plans.drawTable(table(0, DEEP));
-  const tool = new TableTool(plans, 0);
-  const surfaces = () =>
-    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const { tool, drag } = planTool([table(0, 0), table(0, DEEP)]);
   const pressAt = (x: number, z: number) => {
     tool.hoverAt(x, z, CLEAR);
     return [tool.press, tool.pressedTable];
-  };
-  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
-    tool.hoverAt(...from, CLEAR);
-    tool.begin(...from, CLEAR);
-    tool.move(...to);
-    const stoppedAt = tool.stoppedAt;
-    tool.end();
-    return { stoppedAt, tables: surfaces() };
   };
   const GROW = 16 * STUD_LDU;
 
@@ -297,14 +311,7 @@ it("at the corner two tables share, moves both tables' edges there together from
 });
 
 it("never lets a resize deepen an overlap a whole-table move left: the edges growing into the overlapped table hold and name it, and an edge growing away from it still moves", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
-  plans.drawTable(table(0, 0));
-  plans.drawTable(table(WIDE, DEEP));
-  const tool = new TableTool(plans, 0);
-  const surfaces = () =>
-    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const { surfaces, drag: dragged } = planTool([table(0, 0), table(WIDE, DEEP)]);
   const overlap = () => {
     const [first, second] = surfaces();
     if (!first || !second) throw new Error("two tables expected");
@@ -313,11 +320,7 @@ it("never lets a resize deepen an overlap a whole-table move left: the edges gro
     return Math.max(0, width) * Math.max(0, depth);
   };
   const drag = (from: readonly [number, number], to: readonly [number, number]) => {
-    tool.hoverAt(...from, CLEAR);
-    tool.begin(...from, CLEAR);
-    tool.move(...to);
-    const stoppedAt = tool.stoppedAt;
-    tool.end();
+    const { stoppedAt } = dragged(from, to);
     return { stoppedAt, overlap: overlap(), first: surfaces()[0] };
   };
   const STEP = 8 * STUD_LDU;
@@ -341,24 +344,17 @@ it("never lets a resize deepen an overlap a whole-table move left: the edges gro
 });
 
 it("holds a corner drag's edge that would push deeper into a table it already overlaps even when the other edge gives back the same overlap area, and still moves the other edge", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
   const SIDE = 48 * STUD_LDU;
   const DEPTH = 8 * STUD_LDU;
-  plans.drawTable({ minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE });
-  plans.drawTable({ minX: SIDE - DEPTH, minZ: 0, maxX: 2 * SIDE, maxZ: SIDE });
-  const tool = new TableTool(plans, 0);
-  const corner = [SIDE - 1, SIDE - 1] as const;
-  tool.hoverAt(...corner, CLEAR);
-  tool.begin(...corner, CLEAR);
-  tool.move(SIDE + DEPTH, SIDE / 2);
-  const stoppedAt = tool.stoppedAt;
-  tool.end();
+  const { drag } = planTool([
+    { minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE },
+    { minX: SIDE - DEPTH, minZ: 0, maxX: 2 * SIDE, maxZ: SIDE },
+  ]);
+  const { stoppedAt, tables } = drag([SIDE - 1, SIDE - 1], [SIDE + DEPTH, SIDE / 2]);
 
   expect({
     stoppedAt,
-    first: plans.regionView(plans.activePlanId() ?? "").tables[0]?.surface,
+    first: tables[0],
   }).toEqual({
     stoppedAt: 2,
     first: { minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE / 2 },
@@ -366,39 +362,11 @@ it("holds a corner drag's edge that would push deeper into a table it already ov
 });
 
 function layoutOf(rects: ReadonlyArray<LduRect>) {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
-  for (const rect of rects) plans.drawTable(rect);
-  const tool = new TableTool(plans, 0);
-  return (from: readonly [number, number], to: readonly [number, number]) => {
-    tool.hoverAt(...from, CLEAR);
-    tool.begin(...from, CLEAR);
-    tool.move(...to);
-    const stoppedAt = tool.stoppedAt;
-    tool.end();
-    const tables = plans
-      .regionView(plans.activePlanId() ?? "")
-      .tables.map(({ surface }) => surface);
-    return { stoppedAt, tables };
-  };
+  return planTool(rects).drag;
 }
 
 it("moves the seams of a block of tables together from any corner they share, also where a corner ends on a long table's edge, along the whole row or column that seam runs, stops a seam one guide step short of a table's far edge, keeps a table from growing into an outsider, and leaves a library table's seam where it is", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const plans = container.get(PLAN_SERVICE);
-  const surfaces = () =>
-    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
-  const tool = new TableTool(plans, 0);
-  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
-    tool.hoverAt(...from, CLEAR);
-    tool.begin(...from, CLEAR);
-    tool.move(...to);
-    const stoppedAt = tool.stoppedAt;
-    tool.end();
-    return { stoppedAt, tables: surfaces() };
-  };
+  const { plans, surfaces, drag } = planTool([]);
   const STEP = 8 * STUD_LDU;
   for (let row = 0; row < 2; row++) {
     for (let column = 0; column < 3; column++) plans.drawTable(table(column * WIDE, row * DEEP));
@@ -571,6 +539,7 @@ const PRESSES: ReadonlyArray<TablePress> = [
 it("picks each table handle's cursor from the direction its drag takes on screen, so a camera turned a quarter turn swaps the edge cursors and the corner cursors", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const camera = container.get(EDITOR_CAMERA);
   const cursors = () => PRESSES.map((press) => tableCursor(press, camera));
   const northUp = cursors();

@@ -4,6 +4,7 @@ import type { SheetColour } from "./glyph-colours.ts";
 
 const INK = rgb("#1b1f23");
 export const PAPER = rgb("#ffffff");
+const TABLE_EDGE = rgb("#8a6d3b");
 const ISSUE = rgb("#c62828");
 const ISSUE_DASH_MM = [1.6, 0.8];
 const WARNING = rgb("#b45309");
@@ -42,7 +43,7 @@ export const AISLE_PAINTS = {
 export const PAINTS = {
   page: filled(PAPER),
   room: outline(rgb("#444444"), 0.5),
-  table: filled(rgb("#ead9bd"), rgb("#8a6d3b"), 0.5),
+  table: filled(rgb("#ead9bd"), TABLE_EDGE, 0.5),
   hatch: outline(rgb("#999999"), 0.6),
   studGrid: outline(rgb("#6d7480"), 0.12),
   studGridMajor: outline(rgb("#3f4652"), 0.28),
@@ -62,7 +63,8 @@ export const PAINTS = {
   leader: outline(rgb("#1b4f72"), 0.25),
   leaderFlagged: outline(ISSUE, 0.25),
   leaderWarned: outline(WARNING, 0.25),
-  tableNumber: filled(PAPER, rgb("#8a6d3b"), 0.6),
+  tableNumber: filled(PAPER, TABLE_EDGE, 0.6),
+  tableNumberLeader: outline(TABLE_EDGE, 0.25),
   frame: outline(rgb("#9e9e9e"), 0.2),
   seam: outline(rgb("#616161"), 0.2, [2, 1.5]),
   registration: outline(rgb("#000000"), 0.15),

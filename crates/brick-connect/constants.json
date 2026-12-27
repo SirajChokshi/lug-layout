@@ -11,7 +11,9 @@
     "flareJoinsPrevious": 3,
     "flareJoinsNext": 4,
     "maleFinger": 5,
-    "femaleFinger": 6
+    "femaleFinger": 6,
+    "sphere": 7,
+    "box": 8
   },
   "sectionSize": { "fingerRadiusUnstated": 0.0 },
   "cap": { "root": 1, "far": 2 }

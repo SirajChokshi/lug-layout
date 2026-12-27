@@ -8,7 +8,15 @@ import {
 import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/math";
 import { RpcEndpoint, SIM_PROTOCOL } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import type { SimLoad, SimReply, SimRequest } from "@brr/sim";
+import {
+  MANUAL_ROUTE,
+  ROUTE_AUTOPILOT_DWELLING,
+  ROUTE_AUTOPILOT_RUNNING,
+  type SimCommand,
+  type SimLoad,
+  type SimReply,
+  type SimRequest,
+} from "@brr/sim";
 import { Container } from "inversify";
 import { afterEach, expect, it } from "vitest";
 import type { ISimClock } from "./sim-worker-host.ts";
@@ -142,4 +150,71 @@ it("streams fixed ticks over the port", async () => {
   expect(last?.kind).toBe("frame");
   if (last?.kind !== "frame") return;
   expect(last.frame.tick).toBe(150);
+});
+
+it("runs a train on a route the layout module finds for it", async () => {
+  const { client, clock, frames } = connect();
+  const layout = new WebAssembly.Module(await engineModuleBytes("layout"));
+  const loaded = await client.request({
+    kind: "load",
+    load: { ...straightLine(), layout },
+    engine: simEngine,
+  });
+  expect(loaded.kind).toBe("loaded");
+  if (loaded.kind !== "loaded") return;
+  expect(loaded.loaded.routes.map((routes) => routes.map((route) => route.kind))).toEqual([
+    ["shuttle"],
+  ]);
+  const dispatched = await client.request({ kind: "command", command: { kind: "dispatch" } });
+  expect(dispatched).toEqual({ kind: "commanded", accepted: true, tick: 0 });
+  client.post({ kind: "run", running: true });
+  await settle();
+  for (let i = 0; i < 300; i++) clock.advance(TICK_MS / 2);
+  await settle();
+  const last = frames.at(-1);
+  expect(last?.kind).toBe("frame");
+  if (last?.kind !== "frame") return;
+  const { routeStateStart, trainRouteStart, trainSpeedStart } = loaded.loaded.layout;
+  expect(last.frame.data[trainRouteStart]).toBe(0);
+  expect(last.frame.data[trainSpeedStart]).toBeGreaterThan(0);
+  const routeState = last.frame.data[routeStateStart];
+  expect(routeState).toBe(7);
+  expect([ROUTE_AUTOPILOT_RUNNING, ROUTE_AUTOPILOT_DWELLING]).not.toContain(routeState);
+});
+
+it("hands a train on its own route to the autopilot, and back to its route when the route is picked again", async () => {
+  const { client, clock, frames } = connect();
+  const layout = new WebAssembly.Module(await engineModuleBytes("layout"));
+  const loaded = await client.request({
+    kind: "load",
+    load: { ...straightLine(), layout },
+    engine: simEngine,
+  });
+  if (loaded.kind !== "loaded") throw new Error("the line did not load");
+  const { routeStateStart, trainRouteStart } = loaded.loaded.layout;
+  const after = async (command: SimCommand) => {
+    const reply = await client.request({ kind: "command", command });
+    client.post({ kind: "run", running: true });
+    await settle();
+    for (let i = 0; i < 20; i++) clock.advance(TICK_MS);
+    await settle();
+    client.post({ kind: "run", running: false });
+    const last = frames.at(-1);
+    if (last?.kind !== "frame") throw new Error("no frame arrived");
+    return {
+      accepted: reply.kind === "commanded" && reply.accepted,
+      route: last.frame.data[trainRouteStart],
+      state: last.frame.data[routeStateStart],
+    };
+  };
+
+  const dispatched = await after({ kind: "dispatch" });
+  const autopiloted = await after({ kind: "autopilot", train: 0, on: true });
+  const routedAgain = await after({ kind: "route", train: 0, route: 0 });
+
+  expect({ dispatched, autopiloted, routedAgain }).toEqual({
+    dispatched: { accepted: true, route: 0, state: 7 },
+    autopiloted: { accepted: true, route: MANUAL_ROUTE, state: ROUTE_AUTOPILOT_RUNNING },
+    routedAgain: { accepted: true, route: 0, state: 7 },
+  });
 });

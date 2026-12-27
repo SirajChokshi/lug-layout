@@ -63,7 +63,7 @@ test("a builder renames their own train on track they laid, and the layout marks
   await expect(driven).toHaveAttribute("visibility", "visible");
   await expect(driven.locator(".train-tag-pointer")).toHaveCount(1);
 
-  await expect(page.locator(".editor")).toHaveAttribute("data-save", "saved");
+  await editor.saved();
   await editor.reload();
   await page.keyboard.press("Shift+P");
   await expect(panel).toHaveAttribute("data-play-status", "running");

@@ -1,11 +1,11 @@
 import { cpus } from "node:os";
 import { performance } from "node:perf_hooks";
-import { GCProfiler, getHeapSpaceStatistics } from "node:v8";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import measured from "../../../docs/verified-facts/geometry.json" with { type: "json" };
 import { LevelCrossings, levelCrossings, type CrossingTrack } from "../src/level-crossings.ts";
 import { PlacedOutline } from "../src/plan/placed-outline.ts";
 import { NO_STUD, type RoadPlacement, type RoadSurface } from "../src/road-joins.ts";
+import { allocatedBy } from "./allocation.test-support.ts";
 
 const STUD = 20;
 const BASEPLATE_SPAN = 640;
@@ -196,47 +196,12 @@ const alternate = (a: () => void, b: () => void): (() => number) => {
     return 0;
   };
 };
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
-
-function youngGenerationBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function youngUsedIn(
-  spaces: ReadonlyArray<{ readonly spaceName: string; readonly spaceUsedSize: number }>,
-): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (YOUNG_GENERATION_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
-}
-
-function youngBytesAllocatedBy(run: () => void): number {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = youngGenerationBytes();
-  run();
-  const after = youngGenerationBytes();
-  let collected = 0;
-  for (const collection of profiler.stop().statistics) {
-    collected +=
-      youngUsedIn(collection.beforeGC.heapSpaceStatistics) -
-      youngUsedIn(collection.afterGC.heapSpaceStatistics);
-  }
-  return after - before + collected;
-}
-
 function youngBytesPerCall(call: () => number): number {
   for (let i = 0; i < WARMUP; i++) call();
   return (
-    youngBytesAllocatedBy(() => {
+    allocatedBy(() => {
       for (let i = 0; i < RUNS; i++) call();
-    }) / RUNS
+    }).bytes / RUNS
   );
 }
 
@@ -280,7 +245,7 @@ function layAndTakeUp(withTrack: ReadonlyArray<CrossingTrack>): {
   }
   let layBytes = 0;
   for (let i = 0; i < RUNS; i++) {
-    layBytes += youngBytesAllocatedBy(lay);
+    layBytes += allocatedBy(lay).bytes;
     takeUp();
   }
   return { layMs: median(layMs), takeUpMs: median(takeUpMs), layBytes: layBytes / RUNS };

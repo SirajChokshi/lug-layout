@@ -39,6 +39,7 @@ const ROLE_RULES: Readonly<Record<PartRole, RoleRule | null>> = {
 
 const ENUM_CASE = /^\s*case\s+(\w+)\s*=\s*'([^']+)'\s*;/gmu;
 const TITLE_CATEGORY = /^\s*(?:([~_=|]+)\s*)?(\S+)/u;
+const SUBFILE_REFERENCE_TOKEN = 14;
 const ALIAS_FLAG = "=";
 const HIDDEN_FLAG = "~";
 const PHYSICAL_COLOUR_FLAG = "_";
@@ -219,9 +220,57 @@ export function partCategory(
   return ldrawCategory === null ? null : { ldrawCategory, keywords: facts.keywords };
 }
 
+function flexibleCategory(
+  header: string,
+  ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
+  categories: LdrawCategories,
+): PartCategory | null {
+  let title: string | undefined;
+  let category: string | undefined;
+  const keywords: string[] = [];
+  const references: string[] = [];
+  for (const raw of header.split(/\r?\n/u)) {
+    const tokens = raw.trim().split(/\s+/u);
+    if (tokens[0] === "0") {
+      if (title === undefined) title = tokens.slice(1).join(" ");
+      else if (tokens[1] === "!CATEGORY") category = tokens.slice(2).join(" ");
+      else if (tokens[1] === "!KEYWORDS") keywords.push(tokens.slice(2).join(" "));
+    } else if (tokens[0] === "1" && tokens.length > SUBFILE_REFERENCE_TOKEN) {
+      references.push(
+        tokens
+          .slice(SUBFILE_REFERENCE_TOKEN)
+          .join(" ")
+          .replaceAll("\\", "/")
+          .replace(/\.dat$/iu, "")
+          .toLowerCase(),
+      );
+    }
+  }
+  const facts: LdrawPartFacts = {
+    title: title ?? "",
+    ...(category === undefined ? {} : { category }),
+    keywords,
+    ldrawOrg: "",
+    license: "",
+    components: [],
+  };
+  const declared = ldrawCategoryOf(facts, categories);
+  if (declared !== null) return { ldrawCategory: declared, keywords };
+  for (const reference of new Set(references)) {
+    const piece = partCategory(reference, ldrawParts, categories);
+    if (piece !== null) return { ldrawCategory: piece.ldrawCategory, keywords };
+  }
+  return null;
+}
+
 const CompiledParts = v.looseObject({
   parts: v.array(
-    v.looseObject({ id: v.string(), role: PartRole, thirdParty: v.optional(v.unknown()) }),
+    v.looseObject({
+      id: v.string(),
+      role: PartRole,
+      thirdParty: v.optional(v.unknown()),
+      flexibleHeader: v.optional(v.string()),
+    }),
   ),
 });
 
@@ -240,13 +289,19 @@ export async function attachPartCategories(
     manifestPath,
   );
   const uncategorized: string[] = [];
-  const parts = manifest.parts.map((part) => {
+  const parts = manifest.parts.map(({ flexibleHeader, ...part }) => {
     const category =
-      part.thirdParty === undefined
-        ? partCategory(part.id.replace(LDRAW_NAMESPACE, ""), ldrawParts, categories)
-        : roleCategory(part.role);
+      flexibleHeader !== undefined
+        ? flexibleCategory(flexibleHeader, ldrawParts, categories)
+        : part.thirdParty === undefined
+          ? partCategory(part.id.replace(LDRAW_NAMESPACE, ""), ldrawParts, categories)
+          : roleCategory(part.role);
     if (category === null) uncategorized.push(part.id);
-    return { ...part, ...category };
+    return {
+      ...part,
+      ...category,
+      ...(flexibleHeader === undefined ? {} : { flexiblePath: true }),
+    };
   });
   if (uncategorized.length > 0) {
     throw new Error(`${manifestPath}: no LDraw category for ${uncategorized.join(", ")}`);

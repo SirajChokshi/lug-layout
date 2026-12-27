@@ -2,7 +2,10 @@ import { injectable } from "inversify";
 
 export interface WorldLease {
   readonly exclusive: boolean;
+  readonly canHandOver: boolean;
   readonly whenExclusive: Promise<void>;
+  readonly whenLost: Promise<void>;
+  handBack(): void;
   release(): void;
 }
 
@@ -21,36 +24,125 @@ class Signal {
   });
 }
 
+class LocalLease implements WorldLease {
+  readonly exclusive = true;
+  readonly canHandOver = false;
+  readonly whenExclusive = Promise.resolve();
+  readonly whenLost = new Promise<void>(() => undefined);
+  private readonly held = new Signal();
+
+  handBack(): void {}
+
+  release(): void {
+    this.held.resolve();
+  }
+}
+
+class BrowserLease implements WorldLease {
+  exclusive = false;
+  readonly canHandOver = true;
+  private granted = new Signal();
+  private lost = new Signal();
+  private holding: Signal | null = null;
+  private waiting: AbortController | null = null;
+  private generation = 0;
+  private released = false;
+
+  constructor(
+    private readonly locks: LockManager,
+    private readonly name: string,
+  ) {}
+
+  get whenExclusive(): Promise<void> {
+    return this.granted.promise;
+  }
+
+  get whenLost(): Promise<void> {
+    return this.lost.promise;
+  }
+
+  async open(): Promise<void> {
+    const generation = ++this.generation;
+    const got = await new Promise<boolean>((resolve) => {
+      this.request(generation, { ifAvailable: true }, resolve).catch(IGNORE);
+    });
+    if (!got) this.queue();
+  }
+
+  handBack(): void {
+    if (!this.exclusive || this.released) return;
+    this.queue();
+    this.letGo();
+  }
+
+  release(): void {
+    this.released = true;
+    this.generation++;
+    this.waiting?.abort();
+    this.waiting = null;
+    this.holding?.resolve();
+    this.holding = null;
+    this.exclusive = false;
+  }
+
+  private queue(): void {
+    if (this.released) return;
+    const generation = ++this.generation;
+    this.waiting = new AbortController();
+    this.request(generation, { signal: this.waiting.signal }, IGNORE).catch(IGNORE);
+  }
+
+  private letGo(): void {
+    this.exclusive = false;
+    this.lost.resolve();
+    this.lost = new Signal();
+    this.granted = new Signal();
+    const holding = this.holding;
+    this.holding = null;
+    holding?.resolve();
+  }
+
+  private async request(generation: number, options: LockOptions, settled: (got: boolean) => void) {
+    try {
+      await this.locks.request(this.name, options, async (lock) => {
+        if (lock === null) {
+          settled(false);
+          return;
+        }
+        if (this.released || generation !== this.generation) {
+          settled(false);
+          return;
+        }
+        this.waiting = null;
+        const holding = new Signal();
+        this.holding = holding;
+        this.exclusive = true;
+        this.granted.resolve();
+        settled(true);
+        await holding.promise;
+      });
+    } catch (error) {
+      settled(false);
+      if (!this.released && generation === this.generation && this.exclusive) {
+        this.exclusive = false;
+        this.holding = null;
+        this.lost.resolve();
+        this.lost = new Signal();
+        this.granted = new Signal();
+        this.queue();
+      }
+      throw error;
+    }
+  }
+}
+
 @injectable()
 export class WebWorldLocks implements IWorldLocks {
   async hold(id: string): Promise<WorldLease> {
     const locks = globalThis.navigator?.locks;
-    const held = new Signal();
-    if (!locks) return { exclusive: true, whenExclusive: Promise.resolve(), release: held.resolve };
-    const name = `${WORLD_LOCK_PREFIX}${id}`;
-    const granted = await new Promise<boolean>((resolve) => {
-      void locks.request(name, { ifAvailable: true }, async (lock) => {
-        resolve(lock !== null);
-        if (lock !== null) await held.promise;
-      });
-    });
-    if (granted)
-      return { exclusive: true, whenExclusive: Promise.resolve(), release: held.resolve };
-    const exclusive = new Signal();
-    const waiting = new AbortController();
-    locks
-      .request(name, { signal: waiting.signal }, async () => {
-        exclusive.resolve();
-        await held.promise;
-      })
-      .catch(() => undefined);
-    return {
-      exclusive: false,
-      whenExclusive: exclusive.promise,
-      release: () => {
-        waiting.abort();
-        held.resolve();
-      },
-    };
+    if (!locks) return new LocalLease();
+    const lease = new BrowserLease(locks, `${WORLD_LOCK_PREFIX}${id}`);
+    await lease.open();
+    return lease;
   }
 }

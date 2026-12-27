@@ -24,7 +24,14 @@ export {
   EMPTY_COLUMN,
   INHERIT_COLOR,
 } from "./part-bundle.ts";
-export { PART_CELL_HEIGHT_INTS, PART_CELL_PLAN_INTS } from "./model-part-cells.ts";
+export {
+  AIM_X,
+  AIM_Z,
+  bakedAim,
+  NO_BAKED_AIM,
+  PART_CELL_HEIGHT_INTS,
+  PART_CELL_PLAN_INTS,
+} from "./model-part-cells.ts";
 export { RetryingAssetFetcher } from "./retrying-asset-fetcher.ts";
 export { undrawnPart } from "./undrawn-part.ts";
 export type {
@@ -39,6 +46,7 @@ export type {
   MeshArrays,
   ModelBundle,
   ModelRecord,
+  UndrawnParts,
   ModelCells,
   InstanceFooting,
   ModelPartCells,
@@ -53,6 +61,7 @@ export type {
   PartModel,
   PartVehicle,
   StudPrimitiveAsset,
+  UnseatableConnectors,
 } from "./part-bundle.ts";
 export {
   ASSET_FETCHER,

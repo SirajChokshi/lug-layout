@@ -80,6 +80,15 @@ pub enum GenericMatch {
     Group,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mirror {
+    None,
+    Cor,
+    CorX,
+    CorY,
+    CorZ,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Cylinder {
@@ -107,6 +116,7 @@ pub enum Shape {
         bounding: Bounding,
         matching: Option<GenericMatch>,
         free_placement: bool,
+        mirror: Mirror,
     },
 }
 

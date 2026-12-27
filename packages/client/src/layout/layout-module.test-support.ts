@@ -19,19 +19,16 @@ export async function layoutKernelForTests(): Promise<LayoutKernel> {
   return layoutKernelOf(new WebAssembly.Module(await layoutModuleBytes()));
 }
 
-let sharedTestKernel: Promise<LayoutKernel> | null = null;
-
-export function sharedLayoutKernelForTests(): Promise<LayoutKernel> {
-  sharedTestKernel ??= layoutKernelForTests();
-  return sharedTestKernel;
-}
-
 export class TestLayoutKernelLoader implements ILayoutKernelLoader {
   private loading: Promise<LayoutKernel> | null = null;
 
   load(): Promise<LayoutKernel> {
     this.loading ??= layoutKernelForTests();
     return this.loading;
+  }
+
+  separate(): Promise<LayoutKernel> {
+    return layoutKernelForTests();
   }
 }
 
@@ -45,4 +42,4 @@ export async function installTestLayoutKernel(container: Container): Promise<voi
   if (status.state !== "loaded") throw new Error(layoutModuleError(status));
 }
 
-export const testRoads: LayoutKernel = await sharedLayoutKernelForTests();
+export const testRoads: LayoutKernel = await layoutKernelForTests();

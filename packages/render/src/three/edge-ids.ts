@@ -43,6 +43,11 @@ export function edgeIdOf(object: Object3D): number {
   return typeof edgeId === "number" ? edgeId : NOT_A_PART;
 }
 
+export function edgeIdOfInstance(edgeId: number, instance: number): number {
+  const slotOffset = edgeId % ID_MODULUS;
+  return edgeId - slotOffset + ((instance + slotOffset) % ID_MODULUS);
+}
+
 export function unpackEdgeId(edgeId: Node<"float">, instance: Node<"float">): Node<"vec4"> {
   const meshId = floor(edgeId.div(ID_MODULUS));
   const instanceId = instance.add(edgeId.mod(ID_MODULUS)).mod(ID_MODULUS);

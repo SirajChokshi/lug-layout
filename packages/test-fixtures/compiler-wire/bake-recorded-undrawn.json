@@ -7,11 +7,17 @@
       "footingCell": [104,32],
       "footingInstance": [72,32],
       "footprint": [0,32],
+      "partAims": [656,0],
       "partBoxes": [264,384],
       "partCell": [136,64],
       "partInstance": [200,64],
+      "partSurfaceIndices": [648,0],
+      "partSurfaceInstanceMatrix": [656,0],
+      "partSurfaceInstanceMesh": [648,8],
+      "partSurfaceMeshes": [648,0],
+      "partSurfaceVertices": [648,0],
       "unenclosed": [32,0],
-      "visibleBits": [648,4]
+      "visibleBits": [656,4]
     },
     "cover": {
       "cells": {"bottomY":0.0,"fieldStuds":[4,2],"origin":[-37.0,-20.0],"size":[5,2]},
@@ -27,6 +33,7 @@
       "phaseLayerStuds": 8,
       "phaseLayerY": 24.0
     },
+    "offGridInstances": [{"at":[48,384,0],"heading":0,"instance":0}],
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 0,
     "resumedParts": 0,

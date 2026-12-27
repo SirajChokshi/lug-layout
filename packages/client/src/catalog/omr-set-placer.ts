@@ -32,6 +32,7 @@ function transientStatus(status: number): boolean {
 export interface IOmrSetPlacer {
   view(): OmrPlacementView;
   subscribe(listener: () => void): () => void;
+  warm(): void;
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
 }
 
@@ -70,7 +71,13 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "importModelFile" | "snapshot" | "chooseItem" | "keyboardPickNow"
+      | "importModelFile"
+      | "snapshot"
+      | "chooseItem"
+      | "keyboardPickNow"
+      | "warmModelImports"
+      | "loadingPick"
+      | "failLoadingPick"
     >,
   ) {}
 
@@ -83,6 +90,10 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     return () => this.listeners.delete(listener);
   }
 
+  warm(): void {
+    this.editor.warmModelImports();
+  }
+
   async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {
     if (this.state.pending !== null) return false;
     if (this.editor.snapshot().catalog.some((item) => item.id === model.item)) {
@@ -91,10 +102,16 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     }
     this.set({ pending: model.file, refused: null });
     const fromKeyboard = this.editor.keyboardPickNow();
-    const bytes = await pinnedBytes(model);
+    const pick = this.editor.loadingPick(omrModelTitle(set, model));
+    const bytes = await pinnedBytes(model).catch((error: unknown) => {
+      this.editor.failLoadingPick(pick);
+      throw error;
+    });
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
-    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard));
+    if (!downloaded) this.editor.failLoadingPick(pick);
+    const placed =
+      downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard, pick));
     const refused: OmrPlacementRefusal = downloaded
       ? {
           file: model.file,

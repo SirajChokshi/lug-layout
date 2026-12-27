@@ -1,0 +1,8 @@
+{
+  "reply": {"message":"layout to export: missing field `name` at line 1 column 2","status":"error"},
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"writeLayout"},
+    "segments": {"source":[0,2]}
+  }
+}

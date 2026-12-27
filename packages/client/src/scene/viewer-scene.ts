@@ -59,6 +59,10 @@ export class ColorTable {
     return code;
   }
 
+  definedColor(code: number): DefinedColor | null {
+    return this.defined.get(code) ?? null;
+  }
+
   get size(): number {
     return this.codes.length;
   }
@@ -89,12 +93,6 @@ export class ColorTable {
 
   bundleColor(code: number): PartBundle["colors"][number] | null {
     return this.bundle.colors.find((c) => c.code === code) ?? null;
-  }
-
-  indexOfName(name: string): number {
-    const entry = this.bundle.colors.find((c) => c.name === name);
-    if (!entry) throw new Error(`LDConfig colour ${name} is missing from the bundle`);
-    return this.indexOfCode(entry.code);
   }
 
   toSrgb(): Uint8Array {

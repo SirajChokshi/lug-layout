@@ -5,14 +5,11 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { catalogBody } from "../layout/boxed-volumes.test-support.ts";
 import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
-import { partBoxes } from "./part-boxes.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
+import { PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
 import { placementChoice, type IPlacementSearch } from "./placement-search.ts";
-import { StudSolids } from "./stud-solids.ts";
 
 const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 20;
@@ -29,7 +26,6 @@ const TABLE_Y_PLATES = 0;
 const BRICK_PLATES = 3;
 const OFFICIAL_BASEPLATE = "generated:baseplate-3811";
 const OFFICIAL_BRICK = "generated:brick-2x4";
-const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 
 type LiftScene = Awaited<ReturnType<typeof liftScene>>;
 
@@ -49,33 +45,9 @@ async function liftScene() {
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
-  const tables = container.get(CONNECTOR_TABLES);
   const search = container.get(PLACEMENT_SEARCH);
-  const piece = async (item: string) => {
-    const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
-    const { tables: parts } = await tables.load(placeable);
-    const boxes = partBoxes(placeable.partBoxes);
-    const model = search.model(parts, placeable.partTransforms, []);
-    return {
-      model,
-      volumes: FrozenVolumes.ofPlaceable(placeable),
-      boxes,
-      technic: FrozenTechnic.ofParts(
-        catalog.parts().map((part) => part.technic),
-        placeable.partTransforms,
-        boxes,
-      ),
-      studs: StudSolids.of({
-        instances: NO_INSTANCES,
-        parts: [],
-        tables: [],
-        primitiveBoxes: [],
-        model,
-      }),
-    };
-  };
-  const baseplate = await piece(OFFICIAL_BASEPLATE);
-  const brick = await piece(OFFICIAL_BRICK);
+  const baseplate = await catalogBody(container, OFFICIAL_BASEPLATE);
+  const brick = await catalogBody(container, OFFICIAL_BRICK);
   const yPlates = new Int32Array(STACKED + 1);
   const place = (owner: number, held: typeof brick, pose: LatticePose): void => {
     search.add(owner, held, pose, "item");

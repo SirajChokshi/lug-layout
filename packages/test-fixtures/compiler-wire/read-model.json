@@ -146,6 +146,7 @@
       },
       {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus submodel"}
     ],
+    "shape": "59eb09d30d187f8b899d954e8a8a2830",
     "status": "read",
     "submodelNames": ["corpus-sub.ldr"]
   },

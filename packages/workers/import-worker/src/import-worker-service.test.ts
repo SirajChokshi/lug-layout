@@ -304,6 +304,60 @@ it("gives a bundle part the same connector table from the catalog loader as when
   expect(progress.shared).toBeGreaterThan(0);
 });
 
+it("reads the bundle's connector files from this device in a later worker that can't reach the bundle, and gives the part the same connector table", async () => {
+  const loader = await bundleLoader();
+  const context = await loader.importContext(LOD);
+  const { repo, commit, root } = context.source;
+  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
+  const request: ImportWorkerRequest = {
+    kind: "import",
+    ticket: 1,
+    bundleBaseUrl: base,
+    connectorIndexes: context.connectorIndexes,
+    ...(context.connectorPacks === null ? {} : { connectorPacks: context.connectorPacks }),
+    connectorVocabulary: context.sectionVocabulary.sha256,
+    ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
+    input: {
+      kind: "ldraw",
+      job: {
+        fileName: "arm.ldr",
+        text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
+        lod: LOD,
+        source: context.source,
+        studPrimitives: context.studPrimitiveNames,
+        unofficialAllowlist: context.unofficialAllowlist,
+        primitives: context.primitives,
+        sectionVocabulary: context.sectionVocabulary.vocabulary,
+        cavityProbe: context.cavityProbe,
+        bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
+        ldconfigCodes: context.ldconfigCodes,
+        colors: context.compilerColors,
+        tableDepthLdu: context.tableDepthLdu,
+        vehicles: context.vehicles,
+        track: null,
+      },
+    },
+  };
+  const indexedDb = new IDBFactory();
+  const askedOfTheBundle: string[] = [];
+  const bundleUnreachable: FetchFunction = async (url) => {
+    const { pathname } = new URL(url);
+    if (pathname.startsWith(MIRROR_PREFIX)) return fetch(url);
+    askedOfTheBundle.push(pathname);
+    throw new TypeError("Failed to fetch");
+  };
+
+  const first = await importWorker(indexedDb).run(request);
+  const later = await importWorker(indexedDb, bundleUnreachable).run(request);
+
+  expect(first.connectors[first.partIds.indexOf(TECHNIC_PART)]).toEqual(
+    await loader.loadPartConnectors(LOD, TECHNIC_PART),
+  );
+  expect(later.connectors).toEqual(first.connectors);
+  expect(later.report.refusedConnectorRecords).toEqual([]);
+  expect(askedOfTheBundle).toEqual([]);
+});
+
 it("counts the files a builder's import fetches from its first request, the library bake's index, before it asks the LDraw library for any file, and ends with every one counted", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);

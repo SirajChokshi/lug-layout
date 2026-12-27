@@ -127,6 +127,13 @@ export class LdrawMirror {
     return listed.files.has(path);
   }
 
+  async unlisted(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+    if (this.listing === null) return [];
+    const listed = await this.listing.read();
+    if (!sameSource(listed.source, this.source)) return [];
+    return paths.filter((path) => !listed.files.has(path));
+  }
+
   async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {
     const progress = this.files;
     const groups = new Map<string, string[]>();

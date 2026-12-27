@@ -8,11 +8,12 @@ use crate::connector::Connector;
 use crate::exact_pose::{Pose, COEFFICIENTS, HEADINGS};
 use crate::ids::PlacementId;
 use crate::mating::{Mates, PoseLattice};
-use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
+use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 
 pub const CANDIDATES: usize = 16;
 const CELL_SIXTEENTHS: f64 = (CHUNK_LDU * SIXTEENTHS_PER_LDU) as f64;
 const HALF_TURN: u8 = HEADINGS / 2;
+const FARTHEST_SCREEN_BOUND: f64 = 4096.0 * STUD_SIXTEENTHS as f64;
 
 type Point = (i64, [i64; COEFFICIENTS]);
 type Cell = (i64, i64);
@@ -25,6 +26,40 @@ pub struct SnapQuery {
     pub reach_behind: f64,
     pub rise: i64,
     pub target: Option<(PlacementId, u32)>,
+    pub screen: Option<ScreenReach>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenReach {
+    pub x_to_x: f64,
+    pub z_to_x: f64,
+    pub x_to_y: f64,
+    pub z_to_y: f64,
+    pub px: f64,
+}
+
+impl ScreenReach {
+    fn px_of(&self, dx: f64, dz: f64) -> f64 {
+        planar_length(
+            self.x_to_x * dx + self.z_to_x * dz,
+            self.x_to_y * dx + self.z_to_y * dz,
+        )
+    }
+
+    fn ground_bound(&self) -> f64 {
+        let (a, b, c, d) = (self.x_to_x, self.z_to_x, self.x_to_y, self.z_to_y);
+        let xx = a * a + c * c;
+        let zz = b * b + d * d;
+        let xz = a * b + c * d;
+        let half = (xx + zz) / 2.0;
+        let spread = planar_length((xx - zz) / 2.0, xz);
+        let least = (half - spread).max(0.0).sqrt();
+        if least > 0.0 {
+            (self.px / least).min(FARTHEST_SCREEN_BOUND)
+        } else {
+            FARTHEST_SCREEN_BOUND
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -350,7 +385,10 @@ impl Snapper<'_> {
     pub(crate) fn solve(&self, query: &SnapQuery, out: &mut Candidates) {
         out.clear();
         let free = free_pose(&query.cursor, query.anchor.and_then(|a| self.held.get(a)));
-        let reach = query.reach.max(query.reach_behind);
+        let reach = match query.screen {
+            Some(screen) => query.reach_behind.max(screen.ground_bound()),
+            None => query.reach.max(query.reach_behind),
+        };
         for (held, connector) in self.held.iter().enumerate() {
             let reaching = Reaching {
                 held: held as u32,
@@ -436,12 +474,22 @@ impl Snapper<'_> {
         let (dx, dz) = (at[0] - target[0], at[1] - target[1]);
         let gap = planar_length(dx, dz);
         let outward = self.directions[usize::from(placed.frame.heading())];
-        let limit = if dx * outward[0] + dz * outward[1] >= 0.0 {
-            query.reach
-        } else {
-            query.reach_behind
+        let ahead = dx * outward[0] + dz * outward[1] >= 0.0;
+        let (within, order) = match query.screen {
+            Some(screen) => {
+                let px = screen.px_of(dx, dz);
+                (gap <= query.reach_behind || (ahead && px <= screen.px), px)
+            }
+            None => (
+                gap <= if ahead {
+                    query.reach
+                } else {
+                    query.reach_behind
+                },
+                gap,
+            ),
         };
-        if (query.target.is_none() && gap > limit) || out.ranks_below_every_slot(gap) {
+        if (query.target.is_none() && !within) || out.ranks_below_every_slot(order) {
             return;
         }
         for turn in 0..HEADINGS {
@@ -458,7 +506,7 @@ impl Snapper<'_> {
                 placement: world.placement[slot],
                 target: world.index[slot],
                 joins: 0,
-                gap,
+                gap: order,
                 turned: turned_by(free.heading(), pose.heading()),
             });
         }

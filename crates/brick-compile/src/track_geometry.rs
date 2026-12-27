@@ -986,7 +986,7 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
         )).collect::<Vec<_>>(),
         "routes": piece.routes.iter().map(|route| wire_route(route.from, route.to, &route.path)).collect::<Vec<_>>(),
         "size": built_size(piece),
-        "partFrame": part_frame(&piece.part_frame),
+        "partFrame": part_frame(&piece.part_frame), "railTopY": piece.rail_top_y,
     })
 }
 
@@ -1016,7 +1016,7 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
         "connectors": piece.ends.iter().map(measured_connector).collect::<Vec<_>>(),
         "routes": [wire_route(0, 1, &piece.path)],
         "size": measured_size(piece),
-        "partFrame": part_frame(&piece.part_frame),
+        "partFrame": part_frame(&piece.part_frame), "railTopY": piece.rail_top_y,
     })
 }
 

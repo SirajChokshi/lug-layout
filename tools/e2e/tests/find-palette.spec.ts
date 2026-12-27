@@ -34,3 +34,19 @@ test("Ctrl K names a user's own imported file and its placed copy by the library
     set: await kindOf("Green Grocer", "item", "10185-1 Green Grocer"),
   }).toEqual({ mine: "Your models", placed: "Your models", set: "Set" });
 });
+
+test("picking a library part in Find while the showcase is on leaves the showcase, so the part can be placed", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.locator('.view-controls [data-action="toggle-showcase"]').click();
+  await expect(editor.root).toHaveAttribute("data-showcase", "on");
+  await page.keyboard.press("Control+K");
+  const find = page.getByRole("dialog", { name: "Find" });
+  await find.locator(".cmdk-input").fill("3001");
+
+  await find.locator('.cmdk-result[data-result^="part:"]').first().click();
+
+  await expect(editor.root).toHaveAttribute("data-showcase", "off");
+});

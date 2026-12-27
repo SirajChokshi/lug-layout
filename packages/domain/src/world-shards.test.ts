@@ -1,7 +1,7 @@
-import { canonicalJson, worldShards, type TrackRecordV1 } from "@brr/schema/world";
+import { canonicalJson, shardName, worldShards, type TrackRecordV1 } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
 import { World } from "./world.ts";
-import { DirtyShards, addShards, worldPlacements } from "./world-shards.ts";
+import { DirtyShards, addShards, worldPlacements, type ShardChange } from "./world-shards.ts";
 
 const REFS = ["ldraw:3811", "omr:10264-1"];
 const TEN_KM_LDU = 25_000_000;
@@ -126,6 +126,97 @@ describe("world shards", () => {
     world.add(0, 4, 0, 0, 0, 0, 0, null);
     expect(addShards(new World(), shardsOf(world, REFS), resolve).ok).toBe(false);
   });
+});
+
+function rewritten(dirty: DirtyShards, track: ReadonlyArray<TrackRecordV1>): ShardChange {
+  dirty.touchTrack(track);
+  return dirty.take(new World(), REFS, track);
+}
+
+function storedShards(track: ReadonlyArray<TrackRecordV1>): DirtyShards {
+  const dirty = new DirtyShards();
+  dirty.accept(rewritten(dirty, track));
+  return dirty;
+}
+
+function putNames({ put }: ShardChange): string[] {
+  return put.map((shard) => shardName(shard.superChunk));
+}
+
+describe("a shard that track edits touch and don't change", () => {
+  const FAR_TRACK: TrackRecordV1 = {
+    ...ORIGIN_TRACK,
+    index: 1,
+    position: ["2048", "0", "0", "0", "0", "0", "0", "0"],
+  };
+  const TURNED = { ...ORIGIN_TRACK, heading: 4 };
+
+  it("is written until a save of it lands, and not again until it changes", () => {
+    const dirty = new DirtyShards();
+    const first = rewritten(dirty, [ORIGIN_TRACK, FAR_TRACK]);
+    dirty.accept(first);
+
+    expect(putNames(first)).toEqual(["0_0", "8_0"]);
+    expect(putNames(rewritten(dirty, [ORIGIN_TRACK, FAR_TRACK]))).toEqual([]);
+    expect(putNames(rewritten(dirty, [TURNED, FAR_TRACK]))).toEqual(["0_0"]);
+  });
+
+  it("is written when a placement in it changed or the caller asks for the shard, though its text is the same", () => {
+    const dirty = storedShards([ORIGIN_TRACK, FAR_TRACK]);
+    dirty.touch(0, 0);
+    dirty.touchShards([[8, 0]]);
+
+    expect(putNames(rewritten(dirty, [ORIGIN_TRACK, FAR_TRACK]))).toEqual(["0_0", "8_0"]);
+  });
+
+  it("is written again after a failed save of it, even back at the text stored before", () => {
+    const dirty = storedShards([ORIGIN_TRACK]);
+    dirty.restore(rewritten(dirty, [TURNED]));
+
+    expect(putNames(rewritten(dirty, [ORIGIN_TRACK]))).toEqual(["0_0"]);
+  });
+
+  it("is dropped with its last piece and written when the same piece comes back", () => {
+    const dirty = storedShards([ORIGIN_TRACK]);
+    dirty.touchTrack([ORIGIN_TRACK]);
+    const emptied = dirty.take(new World(), REFS, []);
+    dirty.accept(emptied);
+
+    expect(emptied).toEqual({ put: [], drop: [[0, 0]] });
+    expect(putNames(rewritten(dirty, [ORIGIN_TRACK]))).toEqual(["0_0"]);
+  });
+
+  it.each([
+    ["another world opens", (dirty: DirtyShards) => dirty.clear()],
+    ["the stored copy is written anew", (dirty: DirtyShards) => dirty.forgetStored()],
+  ])("is written after %s, whether its save had landed or was still out", (_when, forget) => {
+    const landed = storedShards([ORIGIN_TRACK]);
+    forget(landed);
+    const saving = new DirtyShards();
+    const out = rewritten(saving, [ORIGIN_TRACK]);
+    forget(saving);
+    saving.accept(out);
+
+    expect(putNames(rewritten(landed, [ORIGIN_TRACK]))).toEqual(["0_0"]);
+    expect(putNames(rewritten(saving, [ORIGIN_TRACK]))).toEqual(["0_0"]);
+  });
+
+  it.each([
+    ["earlier", TURNED],
+    ["later", ORIGIN_TRACK],
+  ])(
+    "is written with the %s text of two saves that were out at once, since either may have landed last",
+    (_which, piece) => {
+      const dirty = storedShards([ORIGIN_TRACK]);
+      const earlier = rewritten(dirty, [TURNED]);
+      const later = rewritten(dirty, [ORIGIN_TRACK]);
+      dirty.accept(later);
+      dirty.accept(earlier);
+
+      expect(putNames(later)).toEqual(["0_0"]);
+      expect(putNames(rewritten(dirty, [piece]))).toEqual(["0_0"]);
+    },
+  );
 });
 
 describe("placement names and owners in shards", () => {

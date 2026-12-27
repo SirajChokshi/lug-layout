@@ -23,13 +23,22 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
   const { id, tone, action } = notice;
   const elapsed = useElapsedSeconds(tone === "progress");
   const offered = action !== undefined;
+  const [pointed, setPointed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const attended = pointed || focused;
   useEffect(() => {
-    if (tone !== "note" || offered) return undefined;
+    if (tone !== "note" || offered || attended) return undefined;
     const timer = window.setTimeout(() => notices.dismiss(id), NOTE_SHOWN_MS);
     return () => window.clearTimeout(timer);
-  }, [notices, id, tone, offered]);
+  }, [notices, id, tone, offered, attended]);
   return (
     <div
+      onPointerEnter={() => setPointed(true)}
+      onPointerLeave={() => setPointed(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={({ currentTarget, relatedTarget }) =>
+        setFocused(relatedTarget instanceof Node && currentTarget.contains(relatedTarget))
+      }
       className="toast"
       data-tone={tone}
       role={tone === "warn" || tone === "error" ? "alert" : "status"}

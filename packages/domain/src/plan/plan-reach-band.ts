@@ -18,6 +18,8 @@ interface Disk {
   readonly z: number;
 }
 
+const NO_DISKS: ReadonlyArray<Disk> = [];
+
 function disksOf(reach: ReachContext): ReadonlyArray<Disk> {
   const seen = new Set<string>();
   const disks: Disk[] = [];
@@ -69,6 +71,43 @@ function columnBreaks(
     }
   }
   return [...new Set(breaks)].toSorted((a, b) => a - b);
+}
+
+function stripsOver(table: LduRect, strips: Float64Array): Float64Array {
+  const over: number[] = [];
+  for (let s = 0; s < strips.length; s += RECT_STRIDE) {
+    const minX = strips[s] ?? Number.NaN;
+    const minZ = strips[s + 1] ?? Number.NaN;
+    const maxX = strips[s + 2] ?? Number.NaN;
+    const maxZ = strips[s + 3] ?? Number.NaN;
+    if (minX >= table.maxX || maxX <= table.minX) continue;
+    if (minZ >= table.maxZ || maxZ <= table.minZ) continue;
+    over.push(minX, minZ, maxX, maxZ);
+  }
+  return Float64Array.from(over);
+}
+
+function diskUnderStrip(
+  table: LduRect,
+  disk: Disk,
+  limitLdu: number,
+  strips: Float64Array,
+): boolean {
+  const minX = Math.max(table.minX, disk.x - limitLdu);
+  const minZ = Math.max(table.minZ, disk.z - limitLdu);
+  const maxX = Math.min(table.maxX, disk.x + limitLdu);
+  const maxZ = Math.min(table.maxZ, disk.z + limitLdu);
+  for (let s = 0; s < strips.length; s += RECT_STRIDE) {
+    if (
+      (strips[s] ?? Number.NaN) <= minX &&
+      (strips[s + 1] ?? Number.NaN) <= minZ &&
+      (strips[s + 2] ?? Number.NaN) >= maxX &&
+      (strips[s + 3] ?? Number.NaN) >= maxZ
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function halfChord(limitLdu: number, dx: number): number {
@@ -154,11 +193,14 @@ export function reachBands(reach: ReachContext, tables: ReadonlyArray<LduRect>):
       within.add(table.minX, table.maxX, [table.minZ, table.maxZ], false);
       continue;
     }
-    const breaks = columnBreaks(table, reach, near);
+    const over = { ...reach, strips: stripsOver(table, reach.strips) };
+    const hidden = near.every((disk) => diskUnderStrip(table, disk, limitLdu, over.strips));
+    const felt = hidden ? NO_DISKS : near;
+    const breaks = columnBreaks(table, reach, felt);
     for (let c = 0; c + 1 < breaks.length; c++) {
       const x0 = breaks[c] ?? Number.NaN;
       const x1 = breaks[c + 1] ?? Number.NaN;
-      const covered = coveredIn(table, reach, near, x0, x1);
+      const covered = coveredIn(table, over, felt, x0, x1);
       within.add(x0, x1, covered, c > 0);
       beyond.add(x0, x1, uncoveredIn(table, covered), c > 0);
     }

@@ -35,7 +35,7 @@ export class BakeCache {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake> {
-    const key = await this.keyOf(request, library, records);
+    const key = await this.keyOf(request, library, records, compiler.donorTable());
     const stored = await this.cache.get(key);
     const kept = stored === undefined ? null : storedBake(stored);
     if (kept !== null) return { outcome: kept, cached: true, fresh: null };
@@ -51,9 +51,10 @@ export class BakeCache {
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
+    donors: ReturnType<BrickCompiler["donorTable"]>,
   ): Promise<string> {
     const named = utf8.encode(JSON.stringify([this.compilerKey]));
-    const identity = bakeIdentity(request, library, records);
+    const identity = bakeIdentity(request, library, records, donors);
     const content = new Uint8Array(named.length + identity.length);
     content.set(named);
     content.set(identity, named.length);

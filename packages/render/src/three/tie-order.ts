@@ -34,7 +34,7 @@ function removeAt<T>(list: T[], index: number): void {
 }
 
 export class KeyOrderedChildren {
-  private readonly group = new Group();
+  readonly group = new Group();
   private readonly keys: number[] = [];
 
   constructor(parent: Object3D) {

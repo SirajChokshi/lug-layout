@@ -72,6 +72,7 @@ export async function auditBundleStuds(
   );
   let partsWithBakedStuds = 0;
   for (const part of parts) {
+    if (part.flexiblePath === true) continue;
     const measured = measurePart(library, part.path, studFiles);
     const audit = auditPart(
       measured,

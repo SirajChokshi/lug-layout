@@ -43,6 +43,63 @@ function set(number: string, modelled: boolean, quality: MatchQuality): OmrSetHi
 }
 
 describe("one ranked catalog list", () => {
+  it("puts a row the query names above rows that only mention it, whole words above the start of a word", () => {
+    const rows = rankedRows({
+      items: [{ row: item("track-tool"), quality: "exact" }],
+      unplaceable: [],
+      parts: [part("61068p01", "exact"), part("88930p01", "prefix")],
+      sets: [set("10194-1", true, "named"), set("10195-1", true, "named-prefix")],
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "set:10194-1",
+      "item:track-tool",
+      "part:61068p01",
+      "set:10195-1",
+      "part:88930p01",
+    ]);
+  });
+
+  it("puts a set the query identifies above parts that only mention it even when it has no model, but below a part of that number", () => {
+    const named: OmrSetHit = { ...set("3001-1", false, "named"), identified: true };
+    const rows = rankedRows({
+      items: [],
+      unplaceable: [],
+      parts: [part("3001", "named"), part("92339", "exact")],
+      sets: [named, set("10219-1", false, "named")],
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "part:3001",
+      "set:3001-1",
+      "part:92339",
+      "set:10219-1",
+    ]);
+  });
+
+  it("puts a set with a model whose whole name was typed above parts that match as well, but below the builder's own items, and a set with no model or a longer name behind those parts", () => {
+    const whole: OmrSetHit = { ...set("10261-1", true, "named"), namedInFull: true };
+    const bare: OmrSetHit = {
+      ...set("970-1", false, "named"),
+      identified: true,
+      namedInFull: true,
+    };
+    const rows = rankedRows({
+      items: [{ row: item("omr:7936-1"), quality: "named" }],
+      unplaceable: [],
+      parts: [part("26021", "named")],
+      sets: [whole, set("31084-1", true, "named"), bare],
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "item:omr:7936-1",
+      "set:10261-1",
+      "part:26021",
+      "set:31084-1",
+      "set:970-1",
+    ]);
+  });
+
   it("lists everything a builder can place before anything it can't, and within each, exact matches above partial ones, and within those, what places now before sets with a model to download", () => {
     const rows = rankedRows({
       items: [

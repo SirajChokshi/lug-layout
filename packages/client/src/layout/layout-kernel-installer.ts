@@ -3,6 +3,7 @@ import {
   type ConnectionSolver,
   type LayoutKernel,
   type LayoutPluginInfo,
+  type SnapShapes,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable } from "../engine/engine-modules.ts";
@@ -13,6 +14,7 @@ import {
   CONNECTION_SOLVER,
   LAYOUT_KERNEL_LOADER,
   REST_FACES,
+  SNAP_SHAPES,
   TRACK_NETWORK,
 } from "../tokens.ts";
 import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
@@ -68,6 +70,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
     @inject(REST_FACES) private readonly restFaces: RestFaces,
     @inject(BODY_INDEX) private readonly bodies: BodyIndex,
     @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
+    @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
   ) {}
 
   get status(): LayoutModuleStatus {
@@ -96,6 +99,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
         return this.current;
       }
       this.solver.useKernel(kernel);
+      kernel.follow(this.shapes);
       this.restFaces.useKernel(kernel);
       this.bodies.useKernel(kernel);
       this.trackNetwork.useKernel(kernel);

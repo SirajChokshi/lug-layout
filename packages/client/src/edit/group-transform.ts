@@ -170,10 +170,6 @@ function signedTwiceArea(quad: Float64Array): number {
   return twiceArea;
 }
 
-function quadArea(quad: Float64Array): number {
-  return Math.abs(signedTwiceArea(quad)) / 2;
-}
-
 function boxOutsideEdge(quad: Float64Array, corner: number, winding: number, box: WorldBox) {
   return (
     sideOf(quad, corner, box.minX, box.minZ) * winding < 0 &&
@@ -207,7 +203,7 @@ export function footprintTouches(quad: Float64Array, box: WorldBox): boolean {
 
 export function footprintInside(quad: Float64Array, box: WorldBox): boolean {
   return (
-    quadArea(quad) > 0 &&
+    signedTwiceArea(quad) !== 0 &&
     insideQuad(quad, box.minX, box.minZ) &&
     insideQuad(quad, box.maxX, box.minZ) &&
     insideQuad(quad, box.maxX, box.maxZ) &&

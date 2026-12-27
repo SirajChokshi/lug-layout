@@ -101,6 +101,7 @@ it("credits every OMR erratum each level of detail bakes in as modified from OMR
       }
     }
   }
+  expect(text).toContain(", 1 inline part copy replaced by the official part");
   expect(baked.length, "the bundle bakes at least one OMR erratum").toBeGreaterThan(0);
 });
 

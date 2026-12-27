@@ -1,0 +1,11 @@
+{
+  "reply": {
+    "status": "written",
+    "text": "0 FILE yard.ldr\n0 !BRR FRAME ORIGIN\n1 2 99.8 0 -39.75 0 0 -1 0 1 0 1 0 0 3001.dat\n0 FILE Upper.ldr\n0 !BRR FRAME ORIGIN\n1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr\n0 FILE my-frame.ldr\n0 !BRR FRAME ORIGIN\n1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"liftLayoutFrames"},
+    "segments": {"source":[0,221]}
+  }
+}

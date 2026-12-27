@@ -1,6 +1,6 @@
 import type { TextAnchor, TextStyle } from "./draw-list.ts";
 import type { PaperSize } from "./paper.ts";
-import { FINE_MM, SMALL_MM, TEXT_MM, TITLE_MM, textStyle } from "./sheet-paints.ts";
+import { SMALL_MM, TEXT_MM, TITLE_MM, textStyle } from "./sheet-paints.ts";
 
 const A4_SHORT_MM = 210;
 const PRINTED_TYPE = 7 / 6;
@@ -33,10 +33,6 @@ export class SheetType {
 
   get smallMm(): number {
     return this.mm(SMALL_MM);
-  }
-
-  get fineMm(): number {
-    return this.mm(FINE_MM);
   }
 
   mm(baseMm: number): number {

@@ -1,11 +1,12 @@
-import { ConnectorTable, type SnapShapes } from "@brr/domain";
+import { ConnectorTable, type KernelModelTable, type SnapShapes } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import type { PartConnectors } from "@brr/catalog";
 import type { IPlaceableCatalog, PartConnectorRecord } from "../catalog/placeable-catalog.ts";
 import { RequestOrder } from "../catalog/request-order.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import { errorText } from "../edit/error-text.ts";
-import { PLACEABLE_CATALOG, SNAP_SHAPES } from "../tokens.ts";
+import type { IModelTables } from "../layout/model-tables.ts";
+import { MODEL_TABLES, PLACEABLE_CATALOG, SNAP_SHAPES } from "../tokens.ts";
 
 export interface PartWithoutConnectorRecord {
   readonly partIndex: number;
@@ -16,16 +17,17 @@ export interface PartWithoutConnectorRecord {
 export interface PlaceableConnectorTables {
   readonly tables: ReadonlyArray<ConnectorTable | null>;
   readonly withoutRecords: ReadonlyArray<PartWithoutConnectorRecord>;
+  readonly table: KernelModelTable;
 }
 
-export type ConnectedPlaceable = Pick<Placeable, "id" | "partTransforms">;
+export type ConnectedPlaceable = Pick<Placeable, "id" | "partTransforms"> & Partial<Placeable>;
 
 export type ConnectorRecordSource = Pick<IPlaceableCatalog, "partConnectorRecord"> & {
   parts(): ReadonlyArray<{ readonly id: string }>;
 };
 
 export interface IConnectorTables {
-  load(placeable: ConnectedPlaceable): Promise<PlaceableConnectorTables>;
+  load(placeable: ConnectedPlaceable, fresh?: boolean): Promise<PlaceableConnectorTables>;
   loaded(placeable: ConnectedPlaceable): PlaceableConnectorTables | null;
 }
 
@@ -50,22 +52,16 @@ export class ConnectorTables implements IConnectorTables {
   constructor(
     @inject(PLACEABLE_CATALOG) private readonly catalog: ConnectorRecordSource,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
+    @inject(MODEL_TABLES) private readonly modelTables: IModelTables,
   ) {}
 
-  load(placeable: ConnectedPlaceable): Promise<PlaceableConnectorTables> {
-    const ready = this.ready.get(placeable.id);
+  load(placeable: ConnectedPlaceable, fresh = false): Promise<PlaceableConnectorTables> {
+    const ready = fresh ? undefined : this.ready.get(placeable.id);
     if (ready) return Promise.resolve(ready);
     let loading = this.loading.get(placeable.id);
     if (!loading) {
-      loading = this.build(placeable);
+      loading = this.build(placeable).finally(() => this.loading.delete(placeable.id));
       this.loading.set(placeable.id, loading);
-      loading.then(
-        (built) => {
-          this.ready.set(placeable.id, built);
-          this.loading.delete(placeable.id);
-        },
-        () => this.loading.delete(placeable.id),
-      );
     }
     return loading;
   }
@@ -90,7 +86,13 @@ export class ConnectorTables implements IConnectorTables {
           .then((record) => ({ partIndex, partId: part.id, record }));
       }),
     );
-    return this.builds.adopt(records, (loaded) => this.tablesOf(used, loaded));
+    const built = this.builds.adopt(records, (loaded) => this.tablesOf(used, loaded));
+    return built.then(async (tables) => {
+      const table = await this.modelTables.load(placeable, tables.tables, this.catalog);
+      const done = { ...tables, table };
+      this.ready.set(placeable.id, done);
+      return done;
+    });
   }
 
   private tablesOf(
@@ -100,11 +102,9 @@ export class ConnectorTables implements IConnectorTables {
       readonly partId: string;
       readonly record: PartConnectorRecord;
     }>,
-  ): PlaceableConnectorTables {
-    const tables = Array.from<unknown, ConnectorTable | null>(
-      { length: (used.at(-1) ?? -1) + 1 },
-      () => null,
-    );
+  ): Omit<PlaceableConnectorTables, "table"> {
+    const length = (used.at(-1) ?? -1) + 1;
+    const tables = Array.from({ length }, (): ConnectorTable | null => null);
     const withoutRecords: PartWithoutConnectorRecord[] = [];
     for (const { partIndex, partId, record } of loaded) {
       const outcome = this.tableOf(record, partId);

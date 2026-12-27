@@ -1,32 +1,34 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use brick_solid::coaxial::RollingSurface;
+use crate::rolling::step_json;
+use brick_solid::coaxial::{steeper, BandStep, RadicalSum, RollingSurface};
 
 const HALVES: i64 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tread {
-    pub from: i32,
-    pub to: i32,
-    pub radii: [i32; 2],
+    pub from: BandStep,
+    pub to: BandStep,
+    pub radii: [BandStep; 2],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flange {
-    pub from: i32,
-    pub to: i32,
-    pub radius: i32,
+    pub from: BandStep,
+    pub to: BandStep,
+    pub radius: BandStep,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wheel {
     pub tread: Tread,
     pub flange: Flange,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WheelsetProfile {
     pub axis: usize,
     pub at: [i32; 2],
@@ -43,14 +45,14 @@ impl WheelsetProfile {
         let wheel = |wheel: &Wheel| {
             json!({
                 "tread": {
-                    "from": wheel.tread.from,
-                    "to": wheel.tread.to,
-                    "radii": wheel.tread.radii,
+                    "from": step_json(&wheel.tread.from),
+                    "to": step_json(&wheel.tread.to),
+                    "radii": wheel.tread.radii.each_ref().map(step_json),
                 },
                 "flange": {
-                    "from": wheel.flange.from,
-                    "to": wheel.flange.to,
-                    "radius": wheel.flange.radius,
+                    "from": step_json(&wheel.flange.from),
+                    "to": step_json(&wheel.flange.to),
+                    "radius": step_json(&wheel.flange.radius),
                 },
             })
         };
@@ -69,51 +71,65 @@ enum Side {
     Above,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SideBand {
-    inner: i64,
-    outer: i64,
-    inner_radius: i32,
-    outer_radius: i32,
+    inner: BandStep,
+    outer: BandStep,
+    inner_radius: BandStep,
+    outer_radius: BandStep,
 }
 
 impl SideBand {
-    fn widest_radius(&self) -> i32 {
-        self.inner_radius.max(self.outer_radius)
+    fn widest_radius(&self) -> BandStep {
+        self.inner_radius.clone().max(self.outer_radius.clone())
     }
 
-    fn scaled_radius_at(&self, at: i64) -> i128 {
-        i128::from(self.inner_radius) * i128::from(self.outer - at)
-            + i128::from(self.outer_radius) * i128::from(at - self.inner)
+    fn scaled_radius_at(&self, at: &BandStep) -> RadicalSum {
+        RadicalSum::of(&self.inner_radius.mul(&self.outer.sub(at))).add(&RadicalSum::of(
+            &self.outer_radius.mul(&at.sub(&self.inner)),
+        ))
     }
 
-    fn at_least_at(&self, other: &SideBand, at: i64) -> bool {
-        self.scaled_radius_at(at) * i128::from(other.outer - other.inner)
-            >= other.scaled_radius_at(at) * i128::from(self.outer - self.inner)
+    fn at_least_at(&self, other: &SideBand, at: &BandStep) -> bool {
+        self.scaled_radius_at(at)
+            .scale(other.outer.sub(&other.inner).rational())
+            .compare(
+                &other
+                    .scaled_radius_at(at)
+                    .scale(self.outer.sub(&self.inner).rational()),
+            )
+            != Ordering::Less
     }
 
     fn covers(&self, other: &SideBand) -> bool {
         self != other
             && self.inner <= other.inner
             && other.outer <= self.outer
-            && self.at_least_at(other, other.inner)
-            && self.at_least_at(other, other.outer)
+            && self.at_least_at(other, &other.inner)
+            && self.at_least_at(other, &other.outer)
     }
 
     fn continued_by(&self, next: &SideBand) -> bool {
         next.inner == self.outer
             && next.inner_radius == self.outer_radius
-            && i64::from(next.outer_radius - next.inner_radius) * (self.outer - self.inner)
-                == i64::from(self.outer_radius - self.inner_radius) * (next.outer - next.inner)
+            && RadicalSum::of(&next.outer_radius)
+                .sub(&RadicalSum::of(&next.inner_radius))
+                .scale(self.outer.sub(&self.inner).rational())
+                .compare(
+                    &RadicalSum::of(&self.outer_radius)
+                        .sub(&RadicalSum::of(&self.inner_radius))
+                        .scale(next.outer.sub(&next.inner).rational()),
+                )
+                == Ordering::Equal
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct SideWheel {
-    tread: [i64; 2],
-    tread_radii: [i32; 2],
-    flange: [i64; 2],
-    flange_radius: i32,
+    tread: [BandStep; 2],
+    tread_radii: [BandStep; 2],
+    flange: [BandStep; 2],
+    flange_radius: BandStep,
 }
 
 fn mirror_centres(bands: &[RollingSurface]) -> BTreeSet<i64> {
@@ -121,22 +137,25 @@ fn mirror_centres(bands: &[RollingSurface]) -> BTreeSet<i64> {
     for left in bands {
         for right in bands {
             let mirrored = left.to <= right.from
-                && right.to - right.from == left.to - left.from
-                && right.radii == [left.radii[1], left.radii[0]];
+                && right.to.sub(&right.from) == left.to.sub(&left.from)
+                && right.radii == [left.radii[1].clone(), left.radii[0].clone()];
             if mirrored {
-                centres.insert(i64::from(left.from) + i64::from(right.to));
+                let doubled = left.from.add(&right.to);
+                if let Some(halves) = doubled.grid() {
+                    centres.insert(i64::from(halves));
+                }
             }
         }
     }
     centres
 }
 
-fn merged(mut spans: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
+fn merged(mut spans: Vec<[BandStep; 2]>) -> Vec<[BandStep; 2]> {
     spans.sort_unstable();
-    let mut runs: Vec<[i64; 2]> = Vec::with_capacity(spans.len());
+    let mut runs: Vec<[BandStep; 2]> = Vec::with_capacity(spans.len());
     for [from, to] in spans {
         match runs.last_mut() {
-            Some(last) if from <= last[1] => last[1] = last[1].max(to),
+            Some(last) if from <= last[1] => last[1] = last[1].clone().max(to),
             _ => runs.push([from, to]),
         }
     }
@@ -145,19 +164,19 @@ fn merged(mut spans: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
 
 fn tread_of(
     members: &[SideBand],
-    flange_end: i64,
-    flange_radius: i32,
-    axle_radius: i32,
+    flange_end: &BandStep,
+    flange_radius: &BandStep,
+    axle_radius: &BandStep,
 ) -> Option<SideBand> {
     let mut outboard: Vec<SideBand> = members
         .iter()
         .filter(|band| {
-            band.inner >= flange_end
-                && band.widest_radius() < flange_radius
-                && band.inner_radius.min(band.outer_radius) > axle_radius
+            band.inner >= *flange_end
+                && band.widest_radius() < *flange_radius
+                && band.inner_radius.clone().min(band.outer_radius.clone()) > *axle_radius
                 && !members.iter().any(|other| other.covers(band))
         })
-        .copied()
+        .cloned()
         .collect();
     outboard.sort_unstable();
     let mut chains: Vec<SideBand> = Vec::new();
@@ -170,40 +189,66 @@ fn tread_of(
             _ => chains.push(band),
         }
     }
-    let width = |chain: &SideBand| chain.outer - chain.inner;
+    let width = |chain: &SideBand| chain.outer.sub(&chain.inner);
     let widest = chains.iter().map(width).max()?;
-    match chains
+    let tied: Vec<usize> = chains
         .iter()
-        .filter(|chain| width(chain) == widest)
-        .collect::<Vec<_>>()[..]
-    {
-        [tread] => Some(*tread),
-        _ => None,
-    }
+        .enumerate()
+        .filter(|(_, chain)| width(chain) == widest)
+        .map(|(index, _)| index)
+        .collect();
+    let (&first, &last) = (tied.first()?, tied.last()?);
+    let contiguous = tied
+        .windows(2)
+        .all(|pair| pair[1] == pair[0] + 1 && chains[pair[1]].inner <= chains[pair[0]].outer);
+    contiguous.then(|| SideBand {
+        inner: chains[first].inner.clone(),
+        outer: chains[last].outer.clone(),
+        inner_radius: chains[first].inner_radius.clone(),
+        outer_radius: chains[last].outer_radius.clone(),
+    })
 }
 
-fn wheel_on_run(members: &[SideBand], run_start: i64, axle_radius: i32) -> Option<SideWheel> {
+fn wheel_on_run(
+    members: &[SideBand],
+    run_start: &BandStep,
+    axle_radius: BandStep,
+) -> Option<SideWheel> {
     let flange_radius = members.iter().map(SideBand::widest_radius).max()?;
-    let at_flange: Vec<i64> = members
+    let crests: Vec<[BandStep; 2]> = members
         .iter()
-        .flat_map(|band| {
+        .filter(|band| band.widest_radius() == flange_radius)
+        .map(|band| {
             [
-                (band.inner_radius == flange_radius).then_some(band.inner),
-                (band.outer_radius == flange_radius).then_some(band.outer),
+                if band.inner_radius == flange_radius {
+                    band.inner.clone()
+                } else {
+                    band.outer.clone()
+                },
+                if band.outer_radius == flange_radius {
+                    band.outer.clone()
+                } else {
+                    band.inner.clone()
+                },
             ]
         })
-        .flatten()
         .collect();
-    let flange = [*at_flange.iter().min()?, *at_flange.iter().max()?];
-    if run_start >= flange[0] {
+    let flange = merged(crests).into_iter().next()?;
+    if *run_start >= flange[0] {
         return None;
     }
     let axle_radius = members
         .iter()
         .filter(|band| band.outer <= flange[0])
         .map(SideBand::widest_radius)
-        .fold(axle_radius, i32::max);
-    let tread = tread_of(members, flange[1], flange_radius, axle_radius)?;
+        .fold(axle_radius, BandStep::max);
+    let tread = tread_of(members, &flange[1], &flange_radius, &axle_radius)?;
+    let flank = [&flange_radius, &tread.inner_radius];
+    let along = [&tread.inner_radius, &tread.outer_radius];
+    let widths = [tread.inner.sub(&flange[1]), tread.outer.sub(&tread.inner)];
+    if !steeper(flank, &widths[0], along, &widths[1]) {
+        return None;
+    }
     Some(SideWheel {
         tread: [tread.inner, tread.outer],
         tread_radii: [tread.inner_radius, tread.outer_radius],
@@ -214,26 +259,33 @@ fn wheel_on_run(members: &[SideBand], run_start: i64, axle_radius: i32) -> Optio
 
 fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideWheel> {
     let mut members: Vec<SideBand> = Vec::new();
-    let mut spans: Vec<[i64; 2]> = Vec::new();
-    let mut axle_radius = 0;
+    let mut spans: Vec<[BandStep; 2]> = Vec::new();
+    let mut axle_radius = BandStep::from(0);
+    let halves = BandStep::from(HALVES);
+    let centre = BandStep::from(centre);
+    let zero = BandStep::from(0);
     for band in bands {
-        let from = HALVES * i64::from(band.from);
-        let to = HALVES * i64::from(band.to);
+        let from = halves.mul(&band.from);
+        let to = halves.mul(&band.to);
         let (inner, outer, radii) = match side {
-            Side::Above => (from - centre, to - centre, band.radii),
-            Side::Below => (centre - to, centre - from, [band.radii[1], band.radii[0]]),
+            Side::Above => (from.sub(&centre), to.sub(&centre), band.radii.clone()),
+            Side::Below => (
+                centre.sub(&to),
+                centre.sub(&from),
+                [band.radii[1].clone(), band.radii[0].clone()],
+            ),
         };
-        if inner >= 0 {
+        if inner >= zero {
             members.push(SideBand {
-                inner,
-                outer,
-                inner_radius: radii[0],
-                outer_radius: radii[1],
+                inner: inner.clone(),
+                outer: outer.clone(),
+                inner_radius: radii[0].clone(),
+                outer_radius: radii[1].clone(),
             });
             spans.push([inner, outer]);
-        } else if outer > 0 {
-            spans.push([0, outer]);
-            axle_radius = axle_radius.max(band.radii[0].max(band.radii[1]));
+        } else if outer > zero {
+            spans.push([zero.clone(), outer]);
+            axle_radius = axle_radius.max(band.radii[0].clone().max(band.radii[1].clone()));
         }
     }
     members.sort_unstable();
@@ -244,36 +296,38 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
             let on_run: Vec<SideBand> = members
                 .iter()
                 .filter(|band| start <= band.inner && band.outer <= end)
-                .copied()
+                .cloned()
                 .collect();
-            wheel_on_run(&on_run, start, if start == 0 { axle_radius } else { 0 })
+            let axle = if start == zero {
+                axle_radius.clone()
+            } else {
+                zero.clone()
+            };
+            wheel_on_run(&on_run, &start, axle)
         })
         .collect();
-    match wheels[..] {
-        [wheel] => Some(wheel),
-        _ => None,
-    }
+    <[SideWheel; 1]>::try_from(wheels).ok().map(|[wheel]| wheel)
 }
 
 fn placed(wheel: SideWheel, centre: i64, side: Side) -> Option<Wheel> {
-    let position = |distance: i64| {
-        let halves = match side {
-            Side::Above => centre + distance,
-            Side::Below => centre - distance,
+    let halves = BandStep::from(HALVES);
+    let centre = BandStep::from(centre);
+    let position = |distance: &BandStep| {
+        let placed = match side {
+            Side::Above => centre.add(distance),
+            Side::Below => centre.sub(distance),
         };
-        (halves % HALVES == 0)
-            .then(|| i32::try_from(halves / HALVES).ok())
-            .flatten()
+        placed.div(&halves)
     };
-    let span = |[inner, outer]: [i64; 2]| -> Option<[i32; 2]> {
+    let span = |[inner, outer]: &[BandStep; 2]| -> Option<[BandStep; 2]> {
         let (inner, outer) = (position(inner)?, position(outer)?);
-        Some([inner.min(outer), inner.max(outer)])
+        Some([inner.clone().min(outer.clone()), inner.max(outer)])
     };
-    let [tread_from, tread_to] = span(wheel.tread)?;
-    let [flange_from, flange_to] = span(wheel.flange)?;
+    let [tread_from, tread_to] = span(&wheel.tread)?;
+    let [flange_from, flange_to] = span(&wheel.flange)?;
     let tread_radii = match side {
         Side::Above => wheel.tread_radii,
-        Side::Below => [wheel.tread_radii[1], wheel.tread_radii[0]],
+        Side::Below => [wheel.tread_radii[1].clone(), wheel.tread_radii[0].clone()],
     };
     Some(Wheel {
         tread: Tread {
@@ -317,7 +371,7 @@ pub fn wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
         lines
             .entry((surface.axis, surface.at))
             .or_default()
-            .push(*surface);
+            .push(surface.clone());
     }
     lines
         .into_iter()
@@ -326,10 +380,9 @@ pub fn wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
                 .into_iter()
                 .filter_map(|centre| about(axis, at, &bands, centre))
                 .collect();
-            match found[..] {
-                [profile] => Some(profile),
-                _ => None,
-            }
+            <[WheelsetProfile; 1]>::try_from(found)
+                .ok()
+                .map(|[profile]| profile)
         })
         .collect()
 }
@@ -339,32 +392,37 @@ mod tests {
     use super::*;
 
     fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
-        RollingSurface {
-            axis: 0,
-            at: [-544, 0],
-            from,
-            to,
-            radii,
-        }
+        RollingSurface::grid(0, [-544, 0], from, to, radii)
     }
 
     fn mirrored(half: &[RollingSurface]) -> Vec<RollingSurface> {
         half.iter()
-            .flat_map(|b| [*b, band(-b.to, -b.from, [b.radii[1], b.radii[0]])])
+            .flat_map(|b| {
+                [
+                    b.clone(),
+                    RollingSurface {
+                        axis: b.axis,
+                        at: b.at,
+                        from: b.to.neg(),
+                        to: b.from.neg(),
+                        radii: [b.radii[1].clone(), b.radii[0].clone()],
+                    },
+                ]
+            })
             .collect()
     }
 
     fn wheel(tread: (i32, i32, [i32; 2]), flange: (i32, i32, i32)) -> Wheel {
         Wheel {
             tread: Tread {
-                from: tread.0,
-                to: tread.1,
-                radii: tread.2,
+                from: tread.0.into(),
+                to: tread.1.into(),
+                radii: tread.2.map(BandStep::from),
             },
             flange: Flange {
-                from: flange.0,
-                to: flange.1,
-                radius: flange.2,
+                from: flange.0.into(),
+                to: flange.1.into(),
+                radius: flange.2.into(),
             },
         }
     }
@@ -378,13 +436,13 @@ mod tests {
                 band(704, 744, [464, 336]),
                 band(672, 704, [464, 464]),
             ]),
-            vec![axle],
+            vec![axle.clone()],
         ]
         .concat();
         let stepped = [
             mirrored(&[band(704, 784, [336, 336]), band(784, 832, [336, 336])]),
             mirrored(&[band(672, 704, [464, 464])]),
-            vec![axle],
+            vec![axle.clone()],
         ]
         .concat();
 
@@ -403,7 +461,7 @@ mod tests {
         assert_eq!(
             wheelsets(&stepped)
                 .iter()
-                .map(|profile| profile.wheels)
+                .map(|profile| profile.wheels.clone())
                 .collect::<Vec<_>>(),
             vec![[
                 wheel((-832, -704, [336, 336]), (-704, -672, 464)),
@@ -413,8 +471,27 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_under_the_tread_and_a_stub_beyond_it_leave_the_tread_and_an_axle_seen_only_as_stubs_still_joins_the_pair(
+    fn a_hub_under_the_tread_a_stub_or_outer_rim_beyond_it_leave_the_tread_and_an_axle_seen_only_as_stubs_still_joins_the_pair(
     ) {
+        let rimmed = [mirrored(&[
+            band(360, 672, [60, 60]),
+            band(672, 704, [464, 464]),
+            band(704, 744, [464, 336]),
+            band(744, 832, [336, 336]),
+            band(832, 848, [336, 464]),
+            band(848, 880, [464, 464]),
+        ])]
+        .concat();
+        assert_eq!(
+            wheelsets(&rimmed)
+                .iter()
+                .map(|profile| profile.wheels.clone())
+                .collect::<Vec<_>>(),
+            vec![[
+                wheel((-832, -744, [336, 336]), (-704, -672, 464)),
+                wheel((744, 832, [336, 336]), (672, 704, 464)),
+            ]]
+        );
         let stubs = [mirrored(&[
             band(360, 672, [60, 60]),
             band(672, 704, [464, 464]),
@@ -428,7 +505,7 @@ mod tests {
         assert_eq!(
             wheelsets(&stubs)
                 .iter()
-                .map(|profile| profile.wheels)
+                .map(|profile| profile.wheels.clone())
                 .collect::<Vec<_>>(),
             vec![[
                 wheel((-832, -744, [336, 336]), (-704, -672, 464)),
@@ -441,16 +518,20 @@ mod tests {
     fn rollers_wheels_without_an_axle_lopsided_pairs_outboard_flanges_and_a_lone_tyre_are_no_wheelsets(
     ) {
         let axle = band(-672, 672, [40, 40]);
-        let rollers = [mirrored(&[band(672, 832, [336, 336])]), vec![axle]].concat();
+        let rollers = [mirrored(&[band(672, 832, [336, 336])]), vec![axle.clone()]].concat();
         let no_axle = mirrored(&[band(744, 832, [336, 336]), band(672, 744, [464, 464])]);
         let lopsided = [
-            vec![band(744, 832, [336, 336]), band(672, 744, [464, 464]), axle],
+            vec![
+                band(744, 832, [336, 336]),
+                band(672, 744, [464, 464]),
+                axle.clone(),
+            ],
             vec![band(-840, -672, [336, 336])],
         ]
         .concat();
         let outboard_flanges = [
             mirrored(&[band(672, 760, [336, 336]), band(760, 832, [464, 464])]),
-            vec![axle],
+            vec![axle.clone()],
         ]
         .concat();
         let lone_tyre = [
@@ -464,5 +545,22 @@ mod tests {
         assert_eq!(wheelsets(&lopsided), Vec::new());
         assert_eq!(wheelsets(&outboard_flanges), Vec::new());
         assert_eq!(wheelsets(&lone_tyre), Vec::new());
+    }
+
+    #[test]
+    fn a_body_whose_ends_round_off_is_no_wheelset_though_its_rounding_rises_and_falls_like_a_flange_and_tread(
+    ) {
+        let body = band(-320, 320, [64, 64]);
+        let rounded_ends = [
+            mirrored(&[
+                band(320, 324, [96, 94]),
+                band(324, 330, [94, 84]),
+                band(330, 333, [84, 70]),
+            ]),
+            vec![body],
+        ]
+        .concat();
+
+        assert_eq!(wheelsets(&rounded_ends), Vec::new());
     }
 }

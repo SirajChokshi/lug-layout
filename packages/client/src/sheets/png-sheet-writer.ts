@@ -147,6 +147,7 @@ export class PngSheetWriter implements ISheetWriter {
           "tile",
           this.bounds.culled(page.items, IDENTITY, window),
           translation(-window.x, -window.y),
+          footed ? window : null,
         ),
         ...(footed ? this.footer(window) : []),
       ],

@@ -55,12 +55,13 @@ export function packedSheetFile(
   if (only && entries.length === 1) {
     return { fileName: `${baseName}.${extension}`, mimeType, bytes: only.bytes, pages, notes };
   }
+  const digits = Math.max(PAGE_NUMBER_DIGITS, String(entries.length).length);
   return {
     fileName: `${baseName}.${extension}.zip`,
     mimeType: "application/zip",
     bytes: writeStoredZip(
       entries.map((entry, i) => ({
-        name: `${String(i + 1).padStart(PAGE_NUMBER_DIGITS, "0")}-${entry.name}.${extension}`,
+        name: `${String(i + 1).padStart(digits, "0")}-${entry.name}.${extension}`,
         bytes: entry.bytes,
       })),
     ),

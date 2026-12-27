@@ -33,6 +33,7 @@ export class TallestTrainMeter implements ITallestTrain {
   private measured: TallestTrain | null = null;
   private measuring: Promise<TallestTrain | null> | null = null;
   private generation = 0;
+  private railPart = "";
 
   constructor(@inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog) {}
 
@@ -41,6 +42,8 @@ export class TallestTrainMeter implements ITallestTrain {
   }
 
   measure(railPart: string): Promise<TallestTrain | null> {
+    if (railPart !== this.railPart) this.invalidate();
+    this.railPart = railPart;
     this.measuring ??= this.measureAll(railPart, this.generation);
     return this.measuring;
   }
@@ -53,7 +56,8 @@ export class TallestTrainMeter implements ITallestTrain {
   private async measureAll(railPart: string, generation: number): Promise<TallestTrain | null> {
     try {
       const models = await this.catalog.rollingStock();
-      if (generation === this.generation) this.measured = tallestTrain(models, railPart);
+      if (generation !== this.generation) return await this.measure(this.railPart);
+      this.measured = tallestTrain(models, railPart);
       return this.measured;
     } catch (error) {
       if (generation === this.generation) this.measuring = null;

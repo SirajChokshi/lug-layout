@@ -215,6 +215,30 @@ it("stops a reserved train short of an open end under the brake rule, saying in 
   expect(Math.hypot(x - restX, z - restZ)).toBeGreaterThan(OPEN_LINE_SPEED_LDU_PER_S);
 });
 
+it("says the line ends ahead of a standing train only once it stands at the open end, not while track is left to run on the last piece", () => {
+  const parked = session(OPEN_LINE, [[4, 100]], null);
+  const sim = parked.simulation;
+  const lastEdge = 2 * (buildTrackPlan(OPEN_LINE, catalog).layout.count - 1);
+  const beforeTheFirstTick = endAheadInFrame(parked);
+  parked.apply({ kind: "drive", train: 0, signedSpeedLduPerS: OVAL_SPEED_LDU_PER_S });
+  while (sim.trainEdge[0] !== lastEdge && sim.tick < 60 * SIM_TICK_HZ) sim.step();
+  parked.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 0 });
+  run(parked, 0.1);
+  const roomLeftLdu = (sim.track.edgeLength[lastEdge] ?? 0) - (sim.trainOffset[0] ?? 0);
+  const stoppedShort = { speed: sim.trainSpeed[0], endAhead: endAheadInFrame(parked) };
+  parked.apply({ kind: "drive", train: 0, signedSpeedLduPerS: OVAL_SPEED_LDU_PER_S });
+  run(parked, 1);
+  const atTheEnd = { speed: sim.trainSpeed[0], endAhead: endAheadInFrame(parked) };
+
+  expect(sim.trainEdge[0]).toBe(lastEdge);
+  expect(roomLeftLdu).toBeGreaterThan(OVAL_SPEED_LDU_PER_S);
+  expect({ beforeTheFirstTick, stoppedShort, atTheEnd }).toEqual({
+    beforeTheFirstTick: 0,
+    stoppedShort: { speed: 0, endAhead: 0 },
+    atTheEnd: { speed: 0, endAhead: 1 },
+  });
+});
+
 it("keeps routed trains to their stops under the derail rule: one arrives at a stub end, one parked near it reverses to a stop behind", () => {
   const lastPlacement = buildTrackPlan(OPEN_LINE, catalog).layout.count - 1;
   for (const openEnds of ["brake", "derail"] as const) {

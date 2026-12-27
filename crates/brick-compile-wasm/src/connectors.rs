@@ -64,20 +64,15 @@ impl<'r> ConnectorInference<'r> {
         self.infer.contains(reference)
     }
 
-    pub fn record<L: Library>(
+    fn with_extractor<L: Library, R>(
         &self,
         library: &L,
-        reference: &str,
-        path: &str,
-        license: &str,
-    ) -> Result<InferredRecords, String> {
+        verified: &HashSet<String>,
+        read: impl FnOnce(&mut ConnectorExtractor<'_, L, Namespaced<'_, L>>) -> R,
+    ) -> Result<R, String> {
         let primitives = self
             .primitives
             .ok_or("inferring connectors needs the primitive table")?;
-        let verified = self
-            .verified_patches
-            .as_ref()
-            .ok_or("inferring connectors needs the shadow patch manifest")?;
         let shadow = Namespaced {
             library,
             namespace: SHADOW_NAMESPACE,
@@ -95,7 +90,38 @@ impl<'r> ConnectorInference<'r> {
             PrimitiveConnectors::new(library, PrimitiveTable::from_json(primitives)?),
             InferredFeatures::new(library, self.vocabulary.clone(), self.cavity_probe)?,
         );
-        let records = PartRecords::of(&extractor.extract(path));
+        Ok(read(&mut extractor))
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn parts<L: Library>(
+        &self,
+        library: &L,
+        paths: &[&str],
+    ) -> Result<Vec<PartRecords>, String> {
+        let verified = self.verified_patches.clone().unwrap_or_default();
+        self.with_extractor(library, &verified, |extractor| {
+            paths
+                .iter()
+                .map(|path| PartRecords::of(&extractor.extract(path)))
+                .collect()
+        })
+    }
+
+    pub fn record<L: Library>(
+        &self,
+        library: &L,
+        reference: &str,
+        path: &str,
+        license: &str,
+    ) -> Result<InferredRecords, String> {
+        let verified = self
+            .verified_patches
+            .as_ref()
+            .ok_or("inferring connectors needs the shadow patch manifest")?;
+        let records = self.with_extractor(library, verified, |extractor| {
+            PartRecords::of(&extractor.extract(path))
+        })?;
         Ok(InferredRecords {
             connectivity: published(reference, CONNECTIVITY_LICENSE, &records.connectivity),
             connectors: published(reference, license, &records.connectors),

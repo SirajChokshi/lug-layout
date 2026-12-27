@@ -1,9 +1,10 @@
 import { FRAME_OFFSET_INTS, addFrameOffsets, frameOffsetKey } from "../connect/frame-snap.ts";
 import { errorText } from "./error-text.ts";
+import type { ImportRetry } from "./world-session.ts";
 
 export type FrameVariantOutcome =
   | { readonly kind: "added"; readonly item: string }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly retry?: ImportRetry };
 
 export interface FrameRefusal {
   readonly source: string;
@@ -46,6 +47,8 @@ export class FrameVariants {
   private lastHeld: string | null = null;
   private readonly lastResidual = new Int32Array(FRAME_OFFSET_INTS);
   private lastLookup: FrameVariantLookup = BUILDING;
+  private unanswered: string | null = null;
+  private onSeat = false;
 
   constructor(private readonly host: FrameVariantHost) {}
 
@@ -57,7 +60,13 @@ export class FrameVariants {
     return this.lookUp(source, offset, NO_HELD);
   }
 
+  startAim(): void {
+    if (!this.onSeat) this.forgetUnanswered();
+    this.onSeat = false;
+  }
+
   variantFor(held: string, residual: ArrayLike<number>): FrameVariantLookup {
+    this.onSeat = true;
     if (held === this.lastHeld && sameOffset(residual, this.lastResidual)) return this.lastLookup;
     const lookup = this.lookUp(held, residual);
     this.lastHeld = held;
@@ -71,6 +80,7 @@ export class FrameVariants {
     const source = family?.source ?? held;
     addFrameOffsets(family?.offset ?? NO_OFFSET, residual, this.target);
     const key = `${source} ${frameOffsetKey(this.target)}`;
+    if (forHeld !== NO_HELD && key !== this.unanswered) this.forgetUnanswered();
     const settled = this.settled.get(key);
     if (settled !== undefined) return settled;
     if (this.building.has(key)) return BUILDING;
@@ -97,10 +107,24 @@ export class FrameVariants {
       const refusal = { source, offsetSixteenths: offset, reason: outcome.reason };
       this.settled.set(key, { kind: "refused", refusal });
       this.host.refused(refusal, held);
+      if (outcome.retry !== undefined && held !== NO_HELD) this.keepWhileOnSeat(key);
       return;
     }
     this.families.set(outcome.item, { source, offset });
     this.settled.set(key, { kind: "variant", item: outcome.item });
     this.host.built(outcome.item, held);
+  }
+
+  private keepWhileOnSeat(key: string): void {
+    this.forgetUnanswered();
+    this.unanswered = key;
+    this.lastHeld = null;
+  }
+
+  private forgetUnanswered(): void {
+    if (this.unanswered === null) return;
+    this.settled.delete(this.unanswered);
+    this.unanswered = null;
+    this.lastHeld = null;
   }
 }

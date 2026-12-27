@@ -44,6 +44,7 @@ export function playModel(
     vehicleTops: Float64Array.from(model.vehicles, (vehicle) => vehicleTop(studded, vehicle)),
     gear: {
       name: identity.name,
+      label: identity.label,
       sha256: identity.sha256,
       vehicles: model.vehicles,
       instanceBoxes: instanceBoxes(model, modelBundle),

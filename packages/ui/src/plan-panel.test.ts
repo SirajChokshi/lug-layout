@@ -1,5 +1,6 @@
 import {
   CHUNK_LDU,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   lduFromMm,
@@ -13,13 +14,17 @@ import {
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
   type IPlanService,
+  type PlanIssue,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, createRef, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PlanPanel } from "./plan-panel.tsx";
+import { IssueRows, PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
+
+const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
 
 afterEach(cleanup);
 
@@ -28,6 +33,8 @@ function field(label: string): HTMLInputElement {
   if (!(input instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
   return input;
 }
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function clientContainer(): Container {
   const container = new Container();
@@ -38,6 +45,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
@@ -70,7 +78,11 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
-function renderPanel(container: Container, held: HeldItemView | null = null): void {
+function renderPanel(
+  container: Container,
+  held: HeldItemView | null = null,
+  readOnly = false,
+): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
@@ -80,11 +92,12 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
-      readOnly: false,
+      readOnly,
       armedType: null,
     }),
   );
@@ -100,6 +113,21 @@ it("opens the Plan section in a world with no plan yet, so New plan here and the
     newPlan: section.contains(screen.getByRole("button", { name: "New plan here" })),
     tableLibrary: section.contains(screen.getByRole("region", { name: "Table library" })),
   }).toEqual({ open: true, newPlan: true, tableLibrary: true });
+});
+
+it("keeps a read-only world's marked track ends as they are, with every mark button disabled", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.markEnd(planId, { x: 137, z: 211 }, "continues");
+  const before = plans.markedEnds(planId);
+  renderPanel(container, null, true);
+
+  const marks = [...document.querySelectorAll<HTMLButtonElement>("[data-marked-end] button")];
+  marks.forEach((button) => fireEvent.click(button));
+
+  expect(marks.map((button) => button.matches(":disabled"))).toEqual([true, true]);
+  expect(plans.markedEnds(planId)).toEqual(before);
 });
 
 it("commits a typed table size on Enter or blur, keeps the typed text while the size changes underneath, and Escape puts it back", () => {
@@ -169,7 +197,7 @@ it("names the field a new table type is refused for, and keeps a library table's
 function fillTables() {
   const button = screen.getByRole("button", { name: /^Fill tables/u });
   if (!(button instanceof HTMLButtonElement)) throw new Error("Fill tables is not a button");
-  return { disabled: button.disabled, tooltip: button.title };
+  return { disabled: button.disabled, label: button.textContent, tooltip: button.title };
 }
 
 function centredWithin(minLdu: number, lengthMm: number, targetLdu: number): boolean {
@@ -269,12 +297,85 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     summary: notMade.querySelector(":scope > summary")?.textContent,
     applying: notMade.querySelectorAll('li[data-applies="true"]').length,
   }).toEqual({
-    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    summary: CHECKS_NOT_MADE,
     applying: 0,
   });
 });
 
-it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
+const MY_SPUR = { chunkKey: 7, slot: 0 };
+const MY_LOOP_PIECES = [[0, 0, 0, 320, 8, 160]] as const;
+
+function trackIssue(found: Pick<PlanIssue, "rule" | "end" | "loop">): PlanIssue {
+  return {
+    severity: "error",
+    placements: [MY_SPUR],
+    message: `my yard has a ${found.rule}`,
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+    ...found,
+  };
+}
+
+function withTrackFound(plans: IPlanService): IPlanService {
+  const found = [
+    trackIssue({ rule: "trackOpenEnd", end: { x: 640, z: 320 } }),
+    trackIssue({ rule: "trackReversing", loop: { pieces: MY_LOOP_PIECES, isolated: false } }),
+  ];
+  return new Proxy(plans, {
+    get: (target, key) => (key === "issues" ? () => found : Reflect.get(target, key, target)),
+  });
+}
+
+it.each([
+  { readOnly: true, marked: 0, selectable: 2 },
+  { readOnly: false, marked: 6, selectable: 2 },
+])(
+  "changes track-end and loop marks from the plan's rows only in a world it can edit, and selects a row's placements in either (read-only: $readOnly)",
+  ({ readOnly, marked, selectable }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 160, z: 160 }, "continues");
+    plans.markLoopIsolated(planId, [[640, 0, 0, 960, 8, 160]], true);
+    container.rebind(PLAN_SERVICE).toConstantValue(withTrackFound(plans));
+    renderPanel(container, null, readOnly);
+    const rows = screen.getByRole("region", { name: "Plan issues" });
+    const buttons = [...rows.querySelectorAll<HTMLButtonElement>(".plan-end-actions button")];
+    const usable = buttons.filter((button) => !button.disabled);
+    const frames = within(rows)
+      .getAllByRole<HTMLButtonElement>("button", { name: /my yard/u })
+      .filter((button) => !button.disabled);
+
+    expect({ offered: buttons.length, usable: usable.length, frames: frames.length }).toEqual({
+      offered: 6,
+      usable: marked,
+      frames: selectable,
+    });
+  },
+);
+
+function addRoom(): void {
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+}
+
+it("numbers a room added after another was removed with the lowest number no room has", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  addRoom();
+  addRoom();
+  const [first] = plans.plans()[0]?.footprint.rooms ?? [];
+  act(() => plans.removeVenueItem(plans.activePlanId() ?? "", "rooms", first?.id ?? ""));
+  addRoom();
+
+  expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
+});
+
+it("writes on the Fill tables button itself why it is greyed out, and the fill size once a baseplate is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -283,8 +384,8 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
   renderPanel(container, { item: "ldraw:3811@2", tables: "ready", queued: null });
 
   expect({ empty, holding: fillTables() }).toEqual({
-    empty: { disabled: true, tooltip: "Hold a baseplate" },
-    holding: { disabled: false, tooltip: "" },
+    empty: { disabled: true, label: "Fill tables: hold a baseplate", tooltip: "Hold a baseplate" },
+    holding: { disabled: false, label: expect.stringMatching(/^Fill tables \(/u), tooltip: "" },
   });
 });
 
@@ -361,6 +462,42 @@ it("says the room's floor has no free spot when Add table can't place a table in
   });
 });
 
+it("puts each new obstacle on the first free floor from the back wall, clear of the tables, the aisles and the obstacles already there, and at the room's corner only when no floor is free", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    originChunkX: 0,
+    originChunkZ: 0,
+    roomWidthMm: 3200,
+    roomDepthMm: 1280,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1829, depth: 762 },
+    heightMm: 740,
+  });
+  renderPanel(container);
+  const obstacles = () =>
+    plans.plans()[0]?.footprint.obstacles.map(({ rect }) => [rect.x, rect.z, rect.width]);
+  const addObstacle = screen.getByRole("button", { name: "Add obstacle" });
+  fireEvent.click(addObstacle);
+  fireEvent.click(addObstacle);
+  const onOpenFloor = obstacles();
+  act(() => {
+    plans.updatePlan(planId, { roomWidthMm: 1829, roomDepthMm: 762 });
+  });
+  fireEvent.click(addObstacle);
+
+  expect({ onOpenFloor, crowded: obstacles()?.at(-1) }).toEqual({
+    onOpenFloor: [
+      [1856, 0, 400],
+      [2304, 0, 400],
+    ],
+    crowded: [0, 0, 400],
+  });
+});
+
 it("moves focus to the Plan section's summary, naming the new plan, after New plan here, and not again on switching back to it", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -414,6 +551,23 @@ it("names each table, table type, obstacle and aisle's group after its own headi
     clubTableOwned: true,
     openPlanFile: true,
   });
+});
+
+it("says under each table how many whole studs on the lattice it holds, so two tables of one size drawn back to back off the stud grid don't read as two sizes", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const wide = lduFromMm(1828);
+  const deep = lduFromMm(762);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep });
+  renderPanel(container);
+
+  expect(
+    ["1 · Table 1", "2 · Table 2"].map(
+      (table) =>
+        within(screen.getByRole("group", { name: table })).getByText(/ studs\b/u).textContent,
+    ),
+  ).toEqual(["228 × 95 studs on the lattice", "228 × 94 studs on the lattice"]);
 });
 
 it("names the plan picker that appears once there are two plans", () => {
@@ -650,6 +804,7 @@ it.each([
           held: null,
           fillGridStuds: 8,
           plans: container.get(PLAN_SERVICE),
+          roster: container.get(CONTRIBUTOR_ROSTER),
           sheets: container.get(PLAN_SHEET_SERVICE),
           sheetSets: container.get(SHEET_SETS),
           underlay: container.get(UNDERLAY_SERVICE),
@@ -725,6 +880,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
@@ -772,6 +928,7 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
@@ -861,4 +1018,77 @@ it("announces the active plan's verdict as soon as the plan changes, without the
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
+});
+
+function offTheTables(slot: number, entirely: boolean): PlanIssue {
+  return {
+    rule: "fit",
+    severity: "error",
+    placements: [{ chunkKey: 0, slot }],
+    message: `Baseplate ${slot} overhangs the tables.`,
+    overhangMm: 256,
+    overhangShownMm: 256,
+    nearestTableMm: entirely ? 64 : 0,
+    entirelyOffTables: entirely,
+    offTableMm2: 65536,
+  };
+}
+
+function shownIssueRows(issues: ReadonlyArray<PlanIssue>) {
+  const shown: Array<ReadonlyArray<number>> = [];
+  const { container, unmount } = render(
+    createElement(IssueRows, {
+      issues,
+      selection: [],
+      currentRow: createRef<HTMLButtonElement>(),
+      onShow: (placements) => shown.push(placements.map((key) => key.slot)),
+    }),
+  );
+  const rows = () =>
+    [...container.querySelectorAll(".plan-issues > li")].map(
+      (row) => row.querySelector("summary, .plan-issue")?.textContent,
+    );
+  const folded = rows();
+  const fold = container.querySelector("details");
+  if (fold) {
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    fireEvent.click(within(fold).getByRole("button", { name: /^Select and frame all/u }));
+  }
+  const unfolded = rows();
+  unmount();
+  return { folded, unfolded, shown };
+}
+
+it("folds the placements standing entirely off the tables into one row that selects them all, leaving one that only overhangs, and a lone one off the tables, as rows of their own", () => {
+  const member = shownIssueRows([
+    offTheTables(1, true),
+    offTheTables(2, false),
+    offTheTables(3, true),
+    offTheTables(4, true),
+  ]);
+  const lone = shownIssueRows([offTheTables(1, true), offTheTables(2, false)]);
+
+  expect(member).toEqual({
+    folded: [
+      "Error Baseplate 2 overhangs the tables.",
+      "Error Entirely off the tables · 3 placements",
+    ],
+    unfolded: [
+      "Error Baseplate 2 overhangs the tables.",
+      "Error Entirely off the tables · 3 placements",
+      "Error Baseplate 1 overhangs the tables.",
+      "Error Baseplate 3 overhangs the tables.",
+      "Error Baseplate 4 overhangs the tables.",
+    ],
+    shown: [[1, 3, 4]],
+  });
+  expect(lone).toEqual({
+    folded: ["Error Baseplate 1 overhangs the tables.", "Error Baseplate 2 overhangs the tables."],
+    unfolded: [
+      "Error Baseplate 1 overhangs the tables.",
+      "Error Baseplate 2 overhangs the tables.",
+    ],
+    shown: [],
+  });
 });

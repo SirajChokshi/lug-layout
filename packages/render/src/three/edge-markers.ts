@@ -23,7 +23,6 @@ import {
   STROKE_RHYTHMS,
   STROKE_SHOWN_THRESHOLD,
   writeStrokeRhythm,
-  type StrokeRhythm,
 } from "./cue-styles.ts";
 import {
   addSlotAttributes,
@@ -91,13 +90,6 @@ export class EdgeMarkers {
     mismatch: new Color(MARKER_COLORS.mismatch),
     ramp: new Color(MARKER_COLORS.ramp),
   };
-  private readonly kindRhythms: Readonly<Record<MarkerKind, StrokeRhythm>> = {
-    joined: STROKE_RHYTHMS[EDGE_STROKES.joined],
-    open: STROKE_RHYTHMS[EDGE_STROKES.open],
-    flush: STROKE_RHYTHMS[EDGE_STROKES.flush],
-    mismatch: STROKE_RHYTHMS[EDGE_STROKES.mismatch],
-    ramp: STROKE_RHYTHMS[EDGE_STROKES.ramp],
-  };
   private markers: ReadonlyArray<EdgeMarker> = [];
   private markerCount = 0;
   private records = new Float32Array(0);
@@ -126,7 +118,11 @@ export class EdgeMarkers {
       const { kind } = markerAt(markers, slot);
       const recordOffset = slot * EDGE_SLOT_FLOATS;
       writeSlotColor(this.records, recordOffset, this.kindColors[kind]);
-      writeStrokeRhythm(this.records, recordOffset + SLOT_RHYTHM_OFFSET, this.kindRhythms[kind]);
+      writeStrokeRhythm(
+        this.records,
+        recordOffset + SLOT_RHYTHM_OFFSET,
+        STROKE_RHYTHMS[EDGE_STROKES[kind]],
+      );
     }
     this.mesh.geometry.instanceCount = this.markerCount;
     this.mesh.visible = this.markerCount > 0;

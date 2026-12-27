@@ -93,17 +93,28 @@ export function linearColor(srgb: number): Node<"vec3"> {
   return vec3(color.r, color.g, color.b);
 }
 
-export function deckFillMaterial(): MeshBasicNodeMaterial {
-  return new MeshBasicNodeMaterial({ vertexColors: true, side: DoubleSide, transparent: true });
+export function deckFillMaterial(opacity = 1): MeshBasicNodeMaterial {
+  return new MeshBasicNodeMaterial({
+    vertexColors: true,
+    side: DoubleSide,
+    transparent: true,
+    opacity,
+    depthWrite: opacity === 1,
+  });
 }
 
 export function deckStrokeMaterial(
   extraHalfWidthPx: number,
   color: Node<"vec3"> | null,
   lduPerPx: Node<"float">,
-  transparent: boolean,
+  opacity = 1,
 ): MeshBasicNodeMaterial {
-  const material = new MeshBasicNodeMaterial({ side: DoubleSide, transparent, depthWrite: true });
+  const material = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    transparent: true,
+    depthWrite: opacity === 1,
+    opacity,
+  });
   const corner = positionGeometry.xz;
   const from = attribute("deckFrom", "vec4");
   const to = attribute("deckTo", "vec4");

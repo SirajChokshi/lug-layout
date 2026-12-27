@@ -9,8 +9,9 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [features]
-default = ["studio"]
+default = ["studio", "plugins"]
 studio = ["dep:brick-studio"]
+plugins = ["dep:lug-engine", "lug-engine/track-facts"]
 
 [dependencies]
 brick-connect.workspace = true
@@ -20,6 +21,7 @@ brick-ldraw.workspace = true
 brick-math.workspace = true
 brick-outcome.workspace = true
 brick-solid.workspace = true
+lug-engine = { workspace = true, optional = true }
 brick-studio = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

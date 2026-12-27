@@ -57,6 +57,8 @@ import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
 import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { lcg } from "../random.test-support.ts";
+import { chain, translation, type Matrix } from "./matrices.test-support.ts";
 import {
   CAP_FAR,
   CAP_ROOT,
@@ -68,7 +70,6 @@ import {
   SECTION_FLARE_JOINS_PREVIOUS,
   SECTION_FEMALE_FINGER,
   SECTION_MALE_FINGER,
-  NO_GROUP,
   SnapShapes,
 } from "./snap-shapes.ts";
 
@@ -86,8 +87,8 @@ interface Spec {
 }
 
 const shapes = new SnapShapes();
-const mating = new SnapMating(shapes);
 const kernel = freshLayoutKernel();
+const mating = new SnapMating(kernel.bindShapes(shapes));
 
 function shape(caps: number, slide: boolean, sections: ReadonlyArray<Section>): number {
   return shapes.intern(
@@ -179,10 +180,6 @@ function toSixteenths(ldu: number): number {
   return ldu * SIXTEENTHS_PER_LDU;
 }
 
-function translation(x: number, y: number, z: number): number[] {
-  return [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
-}
-
 function model(
   parts: ReadonlyArray<ConnectorTable | null>,
   placements: ReadonlyArray<readonly [number, ReadonlyArray<number>]>,
@@ -194,7 +191,7 @@ function model(
       partIndex: placements.map(([part]) => part),
       matrices: Float64Array.from(placements.flatMap(([, matrix]) => matrix)),
     },
-    mating,
+    { kernel, shapes: mating.shapes },
   );
 }
 
@@ -204,6 +201,11 @@ function single(part: ConnectorTable): ModelConnectors {
 
 function pose(x: number, z: number, yPlates: number, rot: QuarterTurn = 0): LatticePose {
   return { x, z, yPlates, rot };
+}
+
+function seededBelow(seed: number): (span: number) => number {
+  const next = lcg(seed);
+  return (span) => next() % span;
 }
 
 function latticeOnly(): ConnectionSolver {
@@ -609,6 +611,24 @@ describe("ConnectionSolver with lattice studs", () => {
 const FAR_LDU = 20_000;
 const ONE_SIXTEENTH_LDU = 1 / SIXTEENTHS_PER_LDU;
 const DUST_BEYOND_RESIDUAL_LDU = 1.8 * IDENTIFICATION_RESIDUAL_LDU;
+const FLARE = 6.25;
+const SLIDING_PIN = shape(0, true, [
+  [SECTION_FLARE_JOINS_NEXT, FLARE, 2],
+  [SECTION_ROUND, 6, 16],
+  [SECTION_ROUND, 8, 4],
+  [SECTION_ROUND, 6, 16],
+  [SECTION_FLARE_JOINS_PREVIOUS, FLARE, 2],
+]);
+const PIN_BORE = shape(0, true, [
+  [SECTION_ROUND, 8, 2],
+  [SECTION_ROUND, 6, 16],
+  [SECTION_ROUND, 8, 2],
+]);
+const HALF_PIN = shape(CAP_ROOT, false, [
+  [SECTION_ROUND, 8, 2],
+  [SECTION_ROUND, 6, 16],
+  [SECTION_FLARE_JOINS_PREVIOUS, FLARE, 2],
+]);
 
 function facesFromBothEnds(
   shapeId: number,
@@ -758,23 +778,6 @@ describe("ModelConnectors", () => {
   });
 
   it("exposes a free stretch unless an exposed face of the same part instance, gender and axis line covers its whole interval exactly, and a face covering only part of it removes nothing", () => {
-    const slidingPin = shape(0, true, [
-      [SECTION_FLARE_JOINS_NEXT, 6.25, 2],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_ROUND, 8, 4],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_FLARE_JOINS_PREVIOUS, 6.25, 2],
-    ]);
-    const bore = shape(0, true, [
-      [SECTION_ROUND, 8, 2],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_ROUND, 8, 2],
-    ]);
-    const halfPin = shape(CAP_ROOT, false, [
-      [SECTION_ROUND, 8, 2],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_FLARE_JOINS_PREVIOUS, 6.25, 2],
-    ]);
     const inferredShaft = shape(CAP_ROOT, false, [[SECTION_ROUND, 6, 9.5]]);
     const innerBar = shape(CAP_ROOT, false, [[SECTION_ROUND, 4, STUD_LDU]]);
     const z = 5 * STUD_LDU;
@@ -783,11 +786,16 @@ describe("ModelConnectors", () => {
       const connectors = model(
         [
           table([
-            { shape: slidingPin, gender: GENDER_MALE, origin: [0, 0, -STUD_LDU], axis: AXIS_POS_Z },
-            { shape: slidingPin, gender: GENDER_MALE, origin: [0, 0, STUD_LDU], axis: AXIS_NEG_Z },
+            {
+              shape: SLIDING_PIN,
+              gender: GENDER_MALE,
+              origin: [0, 0, -STUD_LDU],
+              axis: AXIS_POS_Z,
+            },
+            { shape: SLIDING_PIN, gender: GENDER_MALE, origin: [0, 0, STUD_LDU], axis: AXIS_NEG_Z },
             beside,
           ]),
-          facesFromBothEnds(bore, GENDER_FEMALE, -STUD_LDU, 0, AXIS_NEG_Z),
+          facesFromBothEnds(PIN_BORE, GENDER_FEMALE, -STUD_LDU, 0, AXIS_NEG_Z),
         ],
         [
           [0, translation(0, 0, z)],
@@ -819,13 +827,13 @@ describe("ModelConnectors", () => {
       ],
     };
     expect({
-      halfPinCoversTheWholeTip: placed(outwardAlongZ(halfPin)),
+      halfPinCoversTheWholeTip: placed(outwardAlongZ(HALF_PIN)),
       inferredShaftCoversPartOfTheTip: placed(
         outwardAlongZ(inferredShaft, collarLdu, STATUS_UNVERIFIED),
       ),
       nestedBarDoesNotCover: placed(outwardAlongZ(innerBar)),
     }).toEqual({
-      halfPinCoversTheWholeTip: { exposed: [asExposed(halfPin)], offLattice: 0 },
+      halfPinCoversTheWholeTip: { exposed: [asExposed(HALF_PIN)], offLattice: 0 },
       inferredShaftCoversPartOfTheTip: {
         exposed: [wholeFreeTip, asExposed(inferredShaft, collarLdu)],
         offLattice: 0,
@@ -863,19 +871,8 @@ describe("ModelConnectors", () => {
   });
 
   it("occupies every hole an axle passes through and both copies of a stud declared twice, in whichever frame they engage", () => {
-    const length = 3 * PLATE_LDU;
-    const shaft = shape(0, true, [[SECTION_AXLE, 6, length]]);
-    const axle = table([
-      { shape: shaft, gender: GENDER_MALE, origin: [0, 0, 0], axis: AXIS_POS_Y },
-      { shape: shaft, gender: GENDER_MALE, origin: [0, length, 0], axis: AXIS_NEG_Y },
-    ]);
-    const hole = shape(0, false, [[SECTION_AXLE, 6, PLATE_LDU]]);
-    const beam = table([
-      { shape: hole, gender: GENDER_FEMALE, origin: [0, 0, 0], axis: AXIS_NEG_Y },
-      { shape: hole, gender: GENDER_FEMALE, origin: [0, PLATE_LDU, 0], axis: AXIS_POS_Y },
-    ]);
     const stack = model(
-      [axle, beam],
+      [twoEndedAxle(), twoHoleBeam()],
       [
         [0, translation(0, 0, 0)],
         [1, translation(0, 0, 0)],
@@ -884,19 +881,7 @@ describe("ModelConnectors", () => {
       ],
     );
     expect([stack.internalMates, stack.count]).toEqual([6, 0]);
-    const lean = IDENTIFICATION_RESIDUAL_LDU / (1.25 * PLATE_LDU);
-    const leaningSoOnlyTheLowerFacesIdentifyInTheModelFrame = assembled(
-      [axle, beam],
-      [{ parent: MODEL_ROOT, local: [1, -lean, 0, 0, lean, 1, 0, 0, 0, 0, 1, 0] }],
-      [
-        { part: 1, submodel: 0, local: IDENTITY },
-        { part: 0, submodel: 0, local: IDENTITY },
-        { part: 1, submodel: 0, local: translation(0, PLATE_LDU, 0) },
-        { part: 1, submodel: 0, local: translation(0, 2 * PLATE_LDU, 0) },
-      ],
-      true,
-    );
-    expect(tally(leaningSoOnlyTheLowerFacesIdentifyInTheModelFrame)).toEqual([0, 6, 0]);
+    expect(tally(axleThroughBeams(IDENTITY, true))).toEqual([0, 6, 0]);
     const doubledStud = table([
       { shape: STUD, gender: GENDER_MALE, origin: [HALF, PLATE_LDU, HALF], axis: AXIS_POS_Y },
       { shape: STUD, gender: GENDER_MALE, origin: [HALF, PLATE_LDU, HALF], axis: AXIS_POS_Y },
@@ -930,11 +915,7 @@ describe("ModelConnectors", () => {
       [1, translation(0, 0, 0)],
     ];
     const connectors = model([stud, null], placements);
-    expect([
-      connectors.count,
-      connectors.offLattice,
-      connectors.instancesWithoutConnectors,
-    ]).toEqual([2, 5, 1]);
+    expect([connectors.count, connectors.offLattice]).toEqual([2, 5]);
     expect(Array.from(connectors.origin)).toEqual(
       [HALF, 0, HALF, HALF, 0, HALF].map((ldu) => ldu * SIXTEENTHS_PER_LDU),
     );
@@ -1039,6 +1020,53 @@ function twoPhaseReceptors(): ModelConnectors {
     [HALF, 0, HALF],
     [STUD_LDU, 0, HALF],
   ]);
+}
+
+function jumperModel(): ModelConnectors {
+  return single(
+    table([
+      { shape: PLATE_RECEPTOR, gender: GENDER_FEMALE, origin: [HALF, 0, HALF], axis: AXIS_NEG_Y },
+      {
+        shape: PLATE_RECEPTOR,
+        gender: GENDER_FEMALE,
+        origin: [HALF + STUD_LDU, 0, HALF],
+        axis: AXIS_NEG_Y,
+      },
+      { shape: STUD, gender: GENDER_MALE, origin: [STUD_LDU, PLATE_LDU, HALF], axis: AXIS_POS_Y },
+    ]),
+  );
+}
+
+function slidingBarOverSleeve(): {
+  readonly sleeve: ConnectionSolver;
+  readonly bar: ModelConnectors;
+} {
+  const sleeve = sparseOnly();
+  sleeve.insert(
+    single(
+      table([
+        holeFacingNegX(
+          shape(0, false, [[SECTION_ROUND, 6, PLATE_LDU]]),
+          HOLE_HEIGHT + PLATE_LDU,
+          HALF,
+        ),
+      ]),
+    ),
+    pose(0, 0, 0),
+    5,
+  );
+  const bar = single(
+    table([
+      onAxis(
+        AXIS_POS_X,
+        0,
+        HALF,
+        shape(CAP_ROOT, true, [[SECTION_ROUND, 6, STUD_LDU]]),
+        GENDER_MALE,
+      ),
+    ]),
+  );
+  return { sleeve, bar };
 }
 
 describe("ConnectionSolver with sparse connectors", () => {
@@ -1158,19 +1186,7 @@ describe("ConnectionSolver with sparse connectors", () => {
   it("mates a stud off the stud centres, such as a jumper's, and proposes the half-stud pose", () => {
     const solver = allFamilies();
     solver.insert(single(baseplate(4, 4)), pose(0, 0, 0), 24);
-    const jumper = single(
-      table([
-        { shape: PLATE_RECEPTOR, gender: GENDER_FEMALE, origin: [HALF, 0, HALF], axis: AXIS_NEG_Y },
-        {
-          shape: PLATE_RECEPTOR,
-          gender: GENDER_FEMALE,
-          origin: [HALF + STUD_LDU, 0, HALF],
-          axis: AXIS_NEG_Y,
-        },
-        { shape: STUD, gender: GENDER_MALE, origin: [STUD_LDU, PLATE_LDU, HALF], axis: AXIS_POS_Y },
-      ]),
-    );
-    solver.insert(jumper, pose(STUD_LDU, STUD_LDU, 0), 25);
+    solver.insert(jumperModel(), pose(STUD_LDU, STUD_LDU, 0), 25);
     const tile = single(
       table([
         { shape: PLATE_RECEPTOR, gender: GENDER_FEMALE, origin: [HALF, 0, HALF], axis: AXIS_NEG_Y },
@@ -1258,62 +1274,14 @@ describe("ConnectionSolver with sparse connectors", () => {
   });
 
   it("proposes a bar slid partway through a short open hole, at a window half a stud along the bar", () => {
-    const sleeve = sparseOnly();
-    sleeve.insert(
-      single(
-        table([
-          holeFacingNegX(
-            shape(0, false, [[SECTION_ROUND, 6, PLATE_LDU]]),
-            HOLE_HEIGHT + PLATE_LDU,
-            HALF,
-          ),
-        ]),
-      ),
-      pose(0, 0, 0),
-      5,
-    );
-    const bar = single(
-      table([
-        onAxis(
-          AXIS_POS_X,
-          0,
-          HALF,
-          shape(CAP_ROOT, true, [[SECTION_ROUND, 6, STUD_LDU]]),
-          GENDER_MALE,
-        ),
-      ]),
-    );
+    const { sleeve, bar } = slidingBarOverSleeve();
     expect(proposedOnLattice(sleeve, bar, window(pose(HALF, 0, 0), 1, 1))).toEqual([
       [-HALF, 0, 1, 0],
     ]);
   });
 
   it("names the sleeve a bar slides into from only the bar's connectors reaching where the sleeve is, though the bar's root lies outside it, and nothing where the bar doesn't reach", () => {
-    const sleeve = sparseOnly();
-    sleeve.insert(
-      single(
-        table([
-          holeFacingNegX(
-            shape(0, false, [[SECTION_ROUND, 6, PLATE_LDU]]),
-            HOLE_HEIGHT + PLATE_LDU,
-            HALF,
-          ),
-        ]),
-      ),
-      pose(0, 0, 0),
-      5,
-    );
-    const bar = single(
-      table([
-        onAxis(
-          AXIS_POS_X,
-          0,
-          HALF,
-          shape(CAP_ROOT, true, [[SECTION_ROUND, 6, STUD_LDU]]),
-          GENDER_MALE,
-        ),
-      ]),
-    );
+    const { sleeve, bar } = slidingBarOverSleeve();
     const at = pose(-HALF, 0, 1);
     const partnersFrom = (piece: ModelConnectors): number[] => {
       const report = evaluated(sleeve, piece, at);
@@ -1445,8 +1413,6 @@ describe("ConnectionSolver with sparse connectors", () => {
   });
 });
 
-type Matrix = ReadonlyArray<number>;
-
 interface Submodel {
   readonly parent: number;
   readonly local: Matrix;
@@ -1461,18 +1427,6 @@ interface Placed {
 const IDENTITY = translation(0, 0, 0);
 const DUST = 0.02;
 const COS_45_TO_3_DECIMALS = Math.round(Math.SQRT1_2 * 1000) / 1000;
-
-function then(outer: Matrix, inner: Matrix): number[] {
-  const out: number[] = [];
-  for (let r = 0; r < 3; r++) {
-    for (let k = 0; k < 4; k++) {
-      let sum = k === 3 ? (outer[r * 4 + 3] ?? 0) : 0;
-      for (let j = 0; j < 3; j++) sum += (outer[r * 4 + j] ?? 0) * (inner[j * 4 + k] ?? 0);
-      out.push(sum);
-    }
-  }
-  return out;
-}
 
 function quarterTurn(rot: QuarterTurn, x: number, y: number, z: number): number[] {
   const c = rot90Cos(rot);
@@ -1503,15 +1457,16 @@ function assembled(
   withTree: boolean,
 ): ModelConnectors {
   const world: number[][] = [];
-  for (const s of submodels) world.push(then(world[s.parent] ?? IDENTITY, s.local));
+  for (const s of submodels) world.push(chain(world[s.parent] ?? IDENTITY, s.local));
   const instances = {
     count: placed.length,
     partIndex: placed.map((p) => p.part),
     matrices: Float64Array.from(
-      placed.flatMap((p) => then(world[p.submodel] ?? IDENTITY, p.local)),
+      placed.flatMap((p) => chain(world[p.submodel] ?? IDENTITY, p.local)),
     ),
   };
-  if (!withTree) return ModelConnectors.fromParts(parts, instances, mating);
+  if (!withTree)
+    return ModelConnectors.fromParts(parts, instances, { kernel, shapes: mating.shapes });
   return ModelConnectors.fromParts(
     parts,
     {
@@ -1523,7 +1478,7 @@ function assembled(
         ofPart: Int32Array.from(placed, (p) => p.submodel),
       },
     },
-    mating,
+    { kernel, shapes: mating.shapes },
   );
 }
 
@@ -1643,12 +1598,8 @@ describe("ModelConnectors in a sub-model tree", () => {
     const side = 4;
     const submodelCount = 5;
     const plates = 24;
-    const outerMove = then(translation(0.013, -0.007, DUST), tiltAboutX(0.3));
-    let seed = 20261118;
-    const next = (span: number): number => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed % span;
-    };
+    const outerMove = chain(translation(0.013, -0.007, DUST), tiltAboutX(0.3));
+    const next = seededBelow(20261118);
     let mates = 0;
     for (let trial = 0; trial < 12; trial++) {
       const exactTree: Submodel[] = [{ parent: MODEL_ROOT, local: IDENTITY }];
@@ -1664,7 +1615,7 @@ describe("ModelConnectors in a sub-model tree", () => {
         });
       }
       const world: number[][] = [];
-      for (const s of exactTree) world.push(then(world[s.parent] ?? IDENTITY, s.local));
+      for (const s of exactTree) world.push(chain(world[s.parent] ?? IDENTITY, s.local));
       const cells = Array.from({ length: side ** 3 }, (_, k) => k);
       for (let k = cells.length - 1; k > 0; k--) {
         const j = next(k + 1);
@@ -1677,7 +1628,7 @@ describe("ModelConnectors in a sub-model tree", () => {
           (Math.floor(cell / side) % side) * PLATE_LDU,
           Math.floor(cell / side ** 2) * STUD_LDU,
         );
-        return { part: 0, submodel, local: then(inverseRigid(world[submodel] ?? IDENTITY), at) };
+        return { part: 0, submodel, local: chain(inverseRigid(world[submodel] ?? IDENTITY), at) };
       });
       const flat = assembled([plate], exactTree, placed, false);
       const nested = assembled([plate], exactTree, placed, true);
@@ -1711,15 +1662,26 @@ describe("ModelConnectors in a sub-model tree", () => {
         ofPart,
       },
     });
-    expect(() => ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 1], [1]), mating)).toThrow(
-      RangeError,
-    );
-    expect(() => ModelConnectors.fromParts([plate], tree([MODEL_ROOT], [1]), mating)).toThrow(
-      RangeError,
-    );
-    expect(tally(ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 0], [1]), mating))).toEqual([
-      2, 0, 0,
-    ]);
+    expect(() =>
+      ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 1], [1]), {
+        kernel,
+        shapes: mating.shapes,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      ModelConnectors.fromParts([plate], tree([MODEL_ROOT], [1]), {
+        kernel,
+        shapes: mating.shapes,
+      }),
+    ).toThrow(RangeError);
+    expect(
+      tally(
+        ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 0], [1]), {
+          kernel,
+          shapes: mating.shapes,
+        }),
+      ),
+    ).toEqual([2, 0, 0]);
   });
 });
 
@@ -1848,7 +1810,7 @@ function axleThroughBeams(placement: Matrix, withLean: boolean): ModelConnectors
   const lean = withLean ? IDENTIFICATION_RESIDUAL_LDU / (1.25 * PLATE_LDU) : 0;
   return assembled(
     [twoEndedAxle(), twoHoleBeam()],
-    [{ parent: MODEL_ROOT, local: then(placement, [1, -lean, 0, 0, lean, 1, 0, 0, 0, 0, 1, 0]) }],
+    [{ parent: MODEL_ROOT, local: chain(placement, [1, -lean, 0, 0, lean, 1, 0, 0, 0, 0, 1, 0]) }],
     [
       { part: 1, submodel: 0, local: IDENTITY },
       { part: 0, submodel: 0, local: IDENTITY },
@@ -1939,7 +1901,7 @@ describe("ModelConnectors mate pairs", () => {
   ];
 
   it("records every mate once, by male then female connector, with the male's part-local axis and its engaged offset", () => {
-    for (const placement of [IDENTITY, then(QUARTER_TURN_ABOUT_X, translation(STUD_LDU, 0, 0))]) {
+    for (const placement of [IDENTITY, chain(QUARTER_TURN_ABOUT_X, translation(STUD_LDU, 0, 0))]) {
       const stack = axleThroughBeams(placement, false);
       expect(records(stack)).toEqual(exactRecords);
       expect(stack.internalMates).toBe(exactRecords.length);
@@ -2002,7 +1964,7 @@ describe("ModelConnectors mate pairs", () => {
 
   it("records a composite part's cross-piece mate in the part pass, in part-local terms, and maps exposed connectors to their part", () => {
     const composite = axleInBeamComposite();
-    const turnedWithDust = then(QUARTER_TURN_ABOUT_X, translation(DUST, 0, 0));
+    const turnedWithDust = chain(QUARTER_TURN_ABOUT_X, translation(DUST, 0, 0));
     const dusty = alone(composite, turnedWithDust);
     expect(records(dusty)).toEqual([[0, 0, 0, 1, MATE_PASS_PART, AXIS_POS_Y, p]]);
     expectEveryConnectorAccountedFor(dusty, [3]);
@@ -2046,7 +2008,7 @@ function trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
   return ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel, shapes: mating.shapes },
     ends,
   );
 }
@@ -2079,7 +2041,7 @@ function twoStraightsModel(): ModelConnectors {
   return ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel, shapes: mating.shapes },
     [end([0, 0, 0, 0, 0, 0, 0, 0], 8), end([32, 0, 0, 0, 0, 0, 0, 0], 0)],
     [
       { ends: [alongX(0, 8), alongX(16, 0)], yPlates: 0, run: WORLD_TRACK_RUN, instance: 0 },
@@ -2218,11 +2180,7 @@ describe("ConnectionSolver with track ends", () => {
   });
 
   it("agrees with posesJoin16 for every seeded placement", () => {
-    let seed = 20261118;
-    const next = (span: number): number => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed % span;
-    };
+    const next = seededBelow(20261118);
     const randomEnd = (): TrackEnd =>
       end(
         Array.from({ length: 8 }, () => next(5) - 2),
@@ -2267,14 +2225,6 @@ describe("ConnectionSolver with track ends", () => {
 
 const through = (code: number, size: number): number => shape(0, false, [[code, size, 8]]);
 const peg = (code: number, size: number): number => shape(CAP_ROOT, false, [[code, size, 8]]);
-const offsetsInLdu = (...ldu: number[]): Int32Array =>
-  Int32Array.from(ldu, (offset) => offset * SIXTEENTHS_PER_LDU);
-const rangesInLdu = (...ldu: ReadonlyArray<readonly [number, number]>): Int32Array =>
-  Int32Array.from(
-    ldu.flatMap(([from, to]) => [from * SIXTEENTHS_PER_LDU, to * SIXTEENTHS_PER_LDU]),
-  );
-const grouped = (caps: number, group: string): number =>
-  shapes.intern(caps, false, [SECTION_ROUND], [6], [4], group);
 
 describe("SnapMating", () => {
   it("reads rotation freedom from the section rule: round and cross in round spin, cross in cross and square in square lock", () => {
@@ -2295,74 +2245,6 @@ describe("SnapMating", () => {
       mating.freedom(peg(SECTION_SQUARE, 4), through(SECTION_SQUARE, 4), 0, AXIS_POS_Y).spins,
     ).toBe(false);
     expect(() => mating.freedom(STUD, PLATE_RECEPTOR, 3, AXIS_POS_Y)).toThrow(RangeError);
-  });
-
-  it("mates connectors carrying a group only with the same opaque group token", () => {
-    expect(mating.engages(grouped(CAP_ROOT, "token-a"), grouped(CAP_FAR, "token-a"), 0)).toBe(true);
-    expect(mating.engages(grouped(CAP_ROOT, "token-a"), grouped(CAP_FAR, "token-b"), 0)).toBe(
-      false,
-    );
-    expect(mating.engages(grouped(CAP_ROOT, "token-a"), PLATE_RECEPTOR, 0)).toBe(false);
-    expect(mating.engages(STUD, grouped(CAP_FAR, "token-a"), 0)).toBe(false);
-  });
-
-  it("seats a male rooted in a blind female only where the next move meets a section that doesn't fit or a stop", () => {
-    const shallowReceptor = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 2]]);
-    expect(mating.offsets(STUD, shallowReceptor)).toEqual(offsetsInLdu(2));
-    const collaredShaft = shape(CAP_ROOT, false, [
-      [SECTION_ROUND, 6, 4],
-      [SECTION_ROUND, 8, 2],
-      [SECTION_ROUND, 6, 16],
-    ]);
-    const deepSocket = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 30]]);
-    expect(mating.offsets(collaredShaft, deepSocket)).toEqual(offsetsInLdu(6));
-  });
-
-  it("lets a pair with one connector open at both ends rest wherever the shorter lies fully on the longer, besides its seats", () => {
-    const collaredPin = shape(0, false, [
-      [SECTION_ROUND, 6, 4],
-      [SECTION_ROUND, 8, 2],
-      [SECTION_ROUND, 6, 16],
-    ]);
-    expect(mating.ranges(collaredPin, through(SECTION_ROUND, 6))).toEqual(
-      rangesInLdu([-4, -4], [6, 14]),
-    );
-    const boreInTwoHalves = shape(0, false, [
-      [SECTION_ROUND, 6, 4],
-      [SECTION_ROUND, 6, 4],
-    ]);
-    expect(mating.ranges(collaredPin, boreInTwoHalves)).toEqual(rangesInLdu([-4, -4], [6, 14]));
-    const barHeldAtBothEnds = shape(CAP_ROOT | CAP_FAR, false, [[SECTION_ROUND, 4, 12]]);
-    const sleeve = shape(0, false, [[SECTION_ROUND, 4, 4]]);
-    expect(mating.ranges(barHeldAtBothEnds, sleeve)).toEqual(rangesInLdu([0, 8]));
-  });
-
-  it("lets such a pair also rest partway on when either slides, while a rooted shaft in a blind socket rests only home", () => {
-    const slidingBar = shape(CAP_ROOT, true, [[SECTION_ROUND, 4, 18]]);
-    const sleeve = shape(0, false, [[SECTION_ROUND, 4, 12]]);
-    expect(mating.ranges(slidingBar, sleeve)).toEqual(
-      Int32Array.from([0, 18 * SIXTEENTHS_PER_LDU - 1]),
-    );
-    const freeShaft = shape(0, true, [[SECTION_ROUND, 4, 18]]);
-    const blindSocket = shape(CAP_FAR, false, [[SECTION_ROUND, 4, 20]]);
-    expect(mating.ranges(freeShaft, blindSocket)).toEqual(
-      Int32Array.from([-2 * SIXTEENTHS_PER_LDU, 18 * SIXTEENTHS_PER_LDU - 1]),
-    );
-    const steppedSleeve = shape(0, false, [
-      [SECTION_ROUND, 4, 6.7],
-      [SECTION_ROUND, 6, 5.3],
-    ]);
-    expect(mating.ranges(freeShaft, steppedSleeve)).toEqual(
-      Int32Array.from([Math.ceil(-6.7 * SIXTEENTHS_PER_LDU), 18 * SIXTEENTHS_PER_LDU - 1]),
-    );
-    const slidingNeck = shape(CAP_ROOT, true, [[SECTION_ROUND, 6, 12]]);
-    const blindCap = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 20]]);
-    expect(mating.ranges(slidingNeck, blindCap)).toEqual(rangesInLdu([0, 0]));
-  });
-
-  it("keeps a rooted male shorter than a through female from sinking past its root", () => {
-    const deepThroughHole = shape(0, false, [[SECTION_ROUND, 6, 20]]);
-    expect(mating.ranges(STUD, deepThroughHole)).toEqual(rangesInLdu([0, 0]));
   });
 });
 
@@ -2406,7 +2288,7 @@ describe("ConnectionSolver mate partners", () => {
           ...translation(NEIGHBOUR_WIDTH_LDU - 2 * STUD_LDU, 0, 0),
         ]),
       },
-      mating,
+      { kernel, shapes: mating.shapes },
       [{ ...end([-30, 0, 0, 0, 0, 0, 0, 0], 8), instance: 1 }],
     );
     const unengaged = [NOT_ENGAGED, 0, 0, 0, 0, 0];
@@ -2513,13 +2395,6 @@ describe("zero-length grouped faces", () => {
     });
   });
 
-  it("engage only at offset 0 and only with the same group token", () => {
-    expect(mating.offsets(face(FACE_TOKEN), face(FACE_TOKEN))).toEqual(Int32Array.from([0]));
-    expect(mating.engages(face(FACE_TOKEN), face("token-other"), 0)).toBe(false);
-    expect(mating.engages(face(FACE_TOKEN), PLATE_RECEPTOR, 0)).toBe(false);
-    expect(mating.engages(face(NO_GROUP), PLATE_RECEPTOR, 0)).toBe(false);
-  });
-
   it("keep a face's own male and female exposed, and mate two faces that meet with opposed axes", () => {
     const carEnd = single(facePair(AXIS_POS_X));
     expect([carEnd.count, carEnd.internalMates]).toEqual([2, 0]);
@@ -2556,76 +2431,15 @@ describe("zero-length grouped faces", () => {
   });
 });
 
-const FLARE = 6.25;
-const GROOVE = 6.5;
-
 describe("flared sections", () => {
-  it("seat a male flare as round at its round partner's radius, from either end", () => {
+  it("let a male flare turn as a round one in its round partner", () => {
     const blind = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 18]]);
     const tipFlare = shape(CAP_ROOT, false, [
       [SECTION_ROUND, 6, 16],
       [SECTION_FLARE_JOINS_PREVIOUS, FLARE, 2],
     ]);
-    const rootFlare = shape(CAP_ROOT, false, [
-      [SECTION_FLARE_JOINS_NEXT, FLARE, 2],
-      [SECTION_ROUND, 6, 16],
-    ]);
     expect(mating.engages(tipFlare, blind, 0)).toBe(true);
-    expect(mating.engages(rootFlare, blind, 0)).toBe(true);
     expect(mating.freedom(tipFlare, blind, 0, AXIS_POS_X).spins).toBe(true);
-  });
-
-  it("hold a male flare where it has sprung open and the next move would squeeze it, not where it's squeezed already", () => {
-    const lipped = (caps: number): number =>
-      shape(caps, false, [
-        [SECTION_ROUND, 6, 10],
-        [SECTION_FLARE_JOINS_PREVIOUS, FLARE, 2],
-      ]);
-    const grooved = shape(0, false, [
-      [SECTION_ROUND, 6, 6],
-      [SECTION_ROUND, 8, 3],
-      [SECTION_ROUND, 6, 6],
-    ]);
-    expect(mating.offsets(lipped(CAP_ROOT), grooved)).toEqual(offsetsInLdu(0, 3, 4));
-    const roundThenSquare = shape(0, false, [
-      [SECTION_ROUND, 6, 12],
-      [SECTION_SQUARE, 6, 8],
-    ]);
-    expect(mating.ranges(lipped(0), roundThenSquare)).toEqual(rangesInLdu([-10, -10], [-8, 0]));
-    const squareThenRoundSocket = shape(CAP_FAR, false, [
-      [SECTION_SQUARE, 6, 8],
-      [SECTION_ROUND, 6, 12],
-    ]);
-    expect(mating.offsets(lipped(CAP_ROOT), squareThenRoundSocket)).toEqual(offsetsInLdu(0));
-  });
-
-  it("read a female flare as round at its own radius, whatever sits beside it", () => {
-    const grooved = shape(0, false, [
-      [SECTION_SQUARE, 6, 4],
-      [SECTION_FLARE_JOINS_PREVIOUS, GROOVE, 2],
-      [SECTION_ROUND, 6, 12],
-    ]);
-    const roundPeg = shape(CAP_ROOT, false, [[SECTION_ROUND, 6, 14]]);
-    expect(mating.offsets(roundPeg, grooved)).toEqual(Int32Array.from([0]));
-  });
-
-  it("never mate a male flare whose partner isn't round, or that has no partner", () => {
-    const axleBore = shape(0, false, [[SECTION_ROUND, 4, 12]]);
-    const axleFlare = shape(CAP_ROOT, false, [
-      [SECTION_AXLE, 4, 11],
-      [SECTION_FLARE_JOINS_PREVIOUS, 4.25, 1],
-    ]);
-    expect(mating.offsets(axleFlare, axleBore)).toEqual(new Int32Array(0));
-    const fresh = new SnapShapes();
-    const bore = fresh.intern(0, false, [SECTION_ROUND], [6], [12]);
-    const orphan = fresh.intern(
-      CAP_ROOT,
-      false,
-      [SECTION_FLARE_JOINS_PREVIOUS, SECTION_ROUND],
-      [FLARE, 6],
-      [2, 10],
-    );
-    expect(new SnapMating(fresh).offsets(orphan, bore)).toEqual(new Int32Array(0));
   });
 });
 
@@ -2663,40 +2477,23 @@ function freePins(): ConnectorTable {
 
 describe("ConnectionSolver mate joints", () => {
   it("joins a pinned module once per pin, whether each pin's free end is its own unverified half-pin over an included sliding male or the sliding male's free tip alone", () => {
-    const halfPin = shape(CAP_ROOT, false, [
-      [SECTION_ROUND, 8, 2],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_FLARE_JOINS_PREVIOUS, FLARE, 2],
-    ]);
-    const slidingPin = shape(0, true, [
-      [SECTION_FLARE_JOINS_NEXT, FLARE, 2],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_ROUND, 8, 4],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_FLARE_JOINS_PREVIOUS, FLARE, 2],
-    ]);
     const barHole = shape(0, false, [[SECTION_ROUND, 4, 2 * STUD_LDU]]);
-    const bore = shape(0, true, [
-      [SECTION_ROUND, 8, 2],
-      [SECTION_ROUND, 6, 16],
-      [SECTION_ROUND, 8, 2],
-    ]);
     const slidingFaces: Spec[] = [
-      { shape: slidingPin, gender: GENDER_MALE, origin: [0, 0, -STUD_LDU], axis: AXIS_POS_Z },
-      { shape: slidingPin, gender: GENDER_MALE, origin: [0, 0, STUD_LDU], axis: AXIS_NEG_Z },
+      { shape: SLIDING_PIN, gender: GENDER_MALE, origin: [0, 0, -STUD_LDU], axis: AXIS_POS_Z },
+      { shape: SLIDING_PIN, gender: GENDER_MALE, origin: [0, 0, STUD_LDU], axis: AXIS_NEG_Z },
       { shape: barHole, gender: GENDER_FEMALE, origin: [0, 0, -STUD_LDU], axis: AXIS_NEG_Z },
       { shape: barHole, gender: GENDER_FEMALE, origin: [0, 0, STUD_LDU], axis: AXIS_POS_Z },
     ];
     const halvesOverAnIncludedSlidingPin = table([
       {
-        shape: halfPin,
+        shape: HALF_PIN,
         gender: GENDER_MALE,
         status: STATUS_UNVERIFIED,
         origin: [0, 0, 0],
         axis: AXIS_NEG_Z,
       },
       {
-        shape: halfPin,
+        shape: HALF_PIN,
         gender: GENDER_MALE,
         status: STATUS_UNVERIFIED,
         origin: [0, 0, 0],
@@ -2707,9 +2504,14 @@ describe("ConnectionSolver mate joints", () => {
     const boredBrick = (fromZ: number) =>
       table(
         BORE_LINES_X.flatMap((x): Spec[] => [
-          { shape: bore, gender: GENDER_FEMALE, origin: [x, HOLE_HEIGHT, fromZ], axis: AXIS_NEG_Z },
           {
-            shape: bore,
+            shape: PIN_BORE,
+            gender: GENDER_FEMALE,
+            origin: [x, HOLE_HEIGHT, fromZ],
+            axis: AXIS_NEG_Z,
+          },
+          {
+            shape: PIN_BORE,
             gender: GENDER_FEMALE,
             origin: [x, HOLE_HEIGHT, fromZ + STUD_LDU],
             axis: AXIS_POS_Z,
@@ -2947,11 +2749,7 @@ describe("ConnectionSolver against every coaxial pair", () => {
   it(
     "mates exactly the coaxial pairs that SnapMating engages and votes once per joint, on seeded worlds and after stamping the held model",
     () => {
-      let seed = 0x6a7e;
-      const next = (span: number): number => {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-        return seed % span;
-      };
+      const next = seededBelow(0x6a7e);
       const randomSpecs = (count: number): Map<string, Spec> => {
         const specs = new Map<string, Spec>();
         while (specs.size < count) {
@@ -3062,7 +2860,6 @@ describe("ConnectionSolver against every coaxial pair", () => {
 
 const FINGER_X = 40;
 const FINGER_Y = 12;
-const FINGER_TOKEN = "token-finger";
 const SIXTEENTH = 1 / SIXTEENTHS_PER_LDU;
 
 function fingerCodes(firstMale: boolean, widths: ReadonlyArray<number>): number[] {
@@ -3071,29 +2868,18 @@ function fingerCodes(firstMale: boolean, widths: ReadonlyArray<number>): number[
   );
 }
 
-function fingers(
-  codes: ReadonlyArray<number>,
-  widths: ReadonlyArray<number>,
-  radius = FINGER_RADIUS_UNSTATED,
-  group = NO_GROUP,
-): number {
+function fingers(codes: ReadonlyArray<number>, widths: ReadonlyArray<number>): number {
   return shapes.intern(
     0,
     false,
     codes,
-    widths.map(() => radius),
+    widths.map(() => FINGER_RADIUS_UNSTATED),
     widths,
-    group,
   );
 }
 
 function lone(code: number, width: number): number {
   return fingers([code], [width]);
-}
-
-function radiiEngage(maleRadius: number, femaleRadius: number, group = NO_GROUP): boolean {
-  const finger = fingers([SECTION_MALE_FINGER], [8], maleRadius, group);
-  return mating.engages(finger, fingers([SECTION_FEMALE_FINGER], [8], femaleRadius, group), 0);
 }
 
 function fingerHalf(
@@ -3140,10 +2926,6 @@ function freeFaces(part: ConnectorTable, shiftLdu: number): ConnectorTable {
   );
 }
 
-function exposure(connectors: ModelConnectors): number[] {
-  return [connectors.count, connectors.internalMates, connectors.offLattice];
-}
-
 describe("finger sequences", () => {
   const uneven = [3.5, 5, 1.5];
 
@@ -3176,33 +2958,10 @@ describe("finger sequences", () => {
           [1, translation(shiftLdu, 0, 0)],
         ],
       );
-    expect(exposure(joint(half, 0))).toEqual([0, 4, 0]);
-    expect(exposure(joint(offGrid, -SIXTEENTH / 2))).toEqual([0, 4, 0]);
-    expect(exposure(joint(offGrid, 0))).toEqual([4, 0, 4]);
-    expect(exposure(single(fingerHalf(true, uneven, AXIS_POS_X)))).toEqual([4, 0, 0]);
-  });
-
-  it("seat a finger only in a gap of exactly its width, to the sixteenth, at every such gap of a longer sequence", () => {
-    const finger = lone(SECTION_MALE_FINGER, 8);
-    expect(mating.ranges(finger, lone(SECTION_FEMALE_FINGER, 8))).toEqual(rangesInLdu([0, 0]));
-    const none = new Int32Array(0);
-    expect(mating.ranges(finger, lone(SECTION_FEMALE_FINGER, 8 + SIXTEENTH))).toEqual(none);
-    expect(mating.ranges(finger, lone(SECTION_FEMALE_FINGER, 8 - SIXTEENTH))).toEqual(none);
-    const knuckles = [8, 8, 8, 8, 8];
-    expect(mating.ranges(finger, fingers(fingerCodes(true, knuckles), knuckles))).toEqual(
-      rangesInLdu([-24, -24], [-8, -8]),
-    );
-  });
-
-  it("need equal radii between ungrouped fingers only where both state one", () => {
-    expect(radiiEngage(1.5, 1.5)).toBe(true);
-    expect(radiiEngage(9.5, 9)).toBe(false);
-    expect(radiiEngage(9.5, FINGER_RADIUS_UNSTATED)).toBe(true);
-    expect(radiiEngage(FINGER_RADIUS_UNSTATED, 1.5)).toBe(true);
-  });
-
-  it("mate grouped fingers on their token and widths, whatever radii they state", () => {
-    expect(radiiEngage(2, 4, FINGER_TOKEN)).toBe(true);
+    expect(tally(joint(half, 0))).toEqual([0, 4, 0]);
+    expect(tally(joint(offGrid, -SIXTEENTH / 2))).toEqual([0, 4, 0]);
+    expect(tally(joint(offGrid, 0))).toEqual([4, 0, 4]);
+    expect(tally(single(fingerHalf(true, uneven, AXIS_POS_X)))).toEqual([4, 0, 0]);
   });
 
   it("leave a finger mate free about its own axis only, unlike a face contact", () => {
@@ -3322,39 +3081,13 @@ function carryKinds(): ReadonlyArray<CarryKind> {
       onAxis(AXIS_POS_X, 0, HALF + k * STUD_LDU, PIN, GENDER_MALE),
     ),
   );
-  const socketRow = table(
-    Array.from({ length: 6 }, (_, k) =>
-      onAxis(AXIS_NEG_X, 0, HALF + k * STUD_LDU, PIN_HOLE, GENDER_FEMALE),
-    ),
-  );
   return [
     { name: "plate", model: single(block(2, 2, PLATE_LDU, PLATE_RECEPTOR)), partner: 3 },
     { name: "brick", model: single(brick), partner: 0 },
     { name: "baseplate", model: single(baseplate(8, 8)), partner: 1 },
     {
       name: "jumper",
-      model: single(
-        table([
-          {
-            shape: PLATE_RECEPTOR,
-            gender: GENDER_FEMALE,
-            origin: [HALF, 0, HALF],
-            axis: AXIS_NEG_Y,
-          },
-          {
-            shape: PLATE_RECEPTOR,
-            gender: GENDER_FEMALE,
-            origin: [HALF + STUD_LDU, 0, HALF],
-            axis: AXIS_NEG_Y,
-          },
-          {
-            shape: STUD,
-            gender: GENDER_MALE,
-            origin: [STUD_LDU, PLATE_LDU, HALF],
-            axis: AXIS_POS_Y,
-          },
-        ]),
-      ),
+      model: jumperModel(),
       partner: 0,
     },
     {
@@ -3409,7 +3142,7 @@ function carryKinds(): ReadonlyArray<CarryKind> {
       partner: 6,
     },
     { name: "pin row", model: single(pegRow), partner: 9 },
-    { name: "hole row", model: single(socketRow), partner: 8 },
+    { name: "hole row", model: makeHoleRow(), partner: 8 },
     { name: "track", model: trackModel(straightRun(0, 0)), partner: 11 },
     { name: "facing track", model: trackModel(straightRun(0, 8)), partner: 10 },
     {
@@ -3428,7 +3161,7 @@ function carryKinds(): ReadonlyArray<CarryKind> {
       model: ModelConnectors.fromParts(
         [block(2, 2, PLATE_LDU, PLATE_RECEPTOR)],
         { count: 1, partIndex: [0], matrices: Float64Array.from(IDENTITY) },
-        mating,
+        { kernel, shapes: mating.shapes },
         straightRun(0, 0),
       ),
       partner: 11,

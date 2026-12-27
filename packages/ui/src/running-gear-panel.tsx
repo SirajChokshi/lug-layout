@@ -8,7 +8,7 @@ import {
   type IRunningGear,
   type RunningGearSource,
 } from "@brr/client";
-import { memo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 const GROUP_FILLS = ["#f2a541", "#4a90d9", "#5cb85c", "#b06ab3"];
 const BODY_FILL = "#c9ced6";
@@ -181,6 +181,7 @@ function NumberField({
   readonly onChange: (value: number) => void;
 }) {
   const [typing, setTyping] = useState<string | null>(null);
+  const before = useRef(value);
   return (
     <label className="gear-field">
       {label}
@@ -188,8 +189,14 @@ function NumberField({
         type="number"
         step="any"
         value={typing ?? exactLduText(value)}
-        onFocus={() => setTyping(exactLduText(value))}
-        onBlur={() => setTyping(null)}
+        onFocus={() => {
+          before.current = value;
+          setTyping(exactLduText(value));
+        }}
+        onBlur={() => {
+          if (typing?.trim() === "") onChange(before.current);
+          setTyping(null);
+        }}
         onChange={(event) => {
           const text = event.target.value;
           setTyping(text);
@@ -309,8 +316,9 @@ function Editor({
           type="button"
           disabled={
             snapshot.busy ||
-            snapshot.models.find((m) => m.sha256 === view.sha256)?.sources[view.vehicle] ===
-              "detected"
+            (!snapshot.dirty &&
+              snapshot.models.find((m) => m.sha256 === view.sha256)?.sources[view.vehicle] ===
+                "detected")
           }
           onClick={() => void gear.reset()}
         >
@@ -338,14 +346,14 @@ export const RunningGearPanel = memo(function RunningGearPanel({
   );
   const options = snapshot.models.flatMap((model) =>
     Array.from({ length: model.vehicles }, (_, v) => ({
-      key: `${model.name}#${v}`,
-      model: model.name,
+      key: `${model.sha256}#${v}`,
+      sha256: model.sha256,
       vehicle: v,
-      label: `${model.name}${model.vehicles > 1 ? ` vehicle ${v + 1}` : ""}${SOURCE_LABELS[model.sources[v] ?? "detected"]}`,
+      label: `${model.label}${model.vehicles > 1 ? ` vehicle ${v + 1}` : ""}${SOURCE_LABELS[model.sources[v] ?? "detected"]}`,
     })),
   );
   const selectedKey = snapshot.selected
-    ? `${snapshot.selected.model}#${snapshot.selected.vehicle}`
+    ? `${snapshot.selected.sha256}#${snapshot.selected.vehicle}`
     : "";
   return (
     <details className="gear-panel">
@@ -354,7 +362,7 @@ export const RunningGearPanel = memo(function RunningGearPanel({
         value={selectedKey}
         onChange={(event) => {
           const option = options.find((o) => o.key === event.target.value);
-          if (option) gear.select(option.model, option.vehicle);
+          if (option) gear.select(option.sha256, option.vehicle);
         }}
       >
         <option value="" disabled>

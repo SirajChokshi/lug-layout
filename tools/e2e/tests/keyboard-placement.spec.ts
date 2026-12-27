@@ -43,9 +43,15 @@ async function tabTo(page: Page, selector: string): Promise<void> {
   throw new Error(`Tab never reached ${selector}`);
 }
 
+async function expectCursorAimed(page: Page): Promise<void> {
+  await expect(page.locator("#layout")).toBeFocused();
+  await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
+}
+
 async function expectHeld(page: Page, item: string): Promise<void> {
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", item);
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-tables", "ready");
+  await expectCursorAimed(page);
 }
 
 async function holdFromLibrary(page: Page, item: string): Promise<void> {
@@ -119,11 +125,6 @@ test("a held part is moved, turned and placed with the keyboard alone, from a li
 });
 
 const OTHER_BASEPLATE = "ldraw:4186@2";
-
-async function expectCursorAimed(page: Page): Promise<void> {
-  await expect(page.locator("#layout")).toBeFocused();
-  await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
-}
 
 async function dropHeld(page: Page): Promise<void> {
   await page.keyboard.press("Escape");

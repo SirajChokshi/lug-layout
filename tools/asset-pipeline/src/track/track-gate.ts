@@ -21,6 +21,7 @@ export interface GateCandidate {
 const GatedEnd = v.object({
   bands: v.number(),
   riders: v.array(v.string()),
+  libraryRiders: v.array(v.string()),
   reason: v.string(),
 });
 type GatedEnd = v.InferOutput<typeof GatedEnd>;
@@ -41,6 +42,7 @@ export type TrackGate = v.InferOutput<typeof TrackGate>;
 
 export interface TrackGatePaths {
   readonly ldraw: string;
+  readonly rideLibrary: string;
   readonly palette: string;
   readonly primitives: string;
 }
@@ -117,6 +119,8 @@ export function runTrackGate(
         "--",
         "--ldraw",
         paths.ldraw,
+        "--ride-library",
+        paths.rideLibrary,
         "--palette",
         paths.palette,
         "--primitives",

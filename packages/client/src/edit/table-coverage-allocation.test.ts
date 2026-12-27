@@ -1,13 +1,16 @@
 import { allocationWindows } from "@brr/config/allocation";
 import { afterEach, expect, it, vi } from "vitest";
-import { startAimedEditor, type AimedBackend } from "./aimed-editor.test-support.ts";
-import { chosen } from "./editor-choice.test-support.ts";
+import {
+  importUsersBricks,
+  placeAt,
+  startAimedEditor,
+  type AimedBackend,
+} from "./aimed-editor.test-support.ts";
 import { Editor } from "./editor.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
 
 type Ground = readonly [number, number];
 
-const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const SPUR_STRAIGHTS = 3;
 const STRAIGHT_LENGTH_LDU = 320;
 const SPUR_AT: Ground = [0, 0];
@@ -27,19 +30,6 @@ async function concreteEditor(): Promise<{ editor: Editor; backend: AimedBackend
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-function usersModel(name: string, lines: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      `0 ${name}, a user's own model`,
-      `0 Name: ${name}`,
-      "0 Author: lug-layout test",
-      `0 !LICENSE ${CC_BY_4}`,
-      ...lines,
-      "",
-    ].join("\n"),
-  );
-}
 
 function spurOfStraights(): ReadonlyArray<string> {
   return Array.from({ length: SPUR_STRAIGHTS }, (_, straight) => {
@@ -61,14 +51,7 @@ async function placeUsersModel(
   lines: ReadonlyArray<string>,
   at: Ground,
 ): Promise<void> {
-  expect(await editor.importModelFile({ name, bytes: usersModel(name, lines) })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  const item = editor.snapshot().modelImport?.item;
-  if (!item) throw new Error(`${name} didn't import`);
-  await chosen(editor, item);
-  backend.aim(...at);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
+  await placeAt(editor, backend, await importUsersBricks(editor, name, lines), ...at);
   editor.chooseItem(null);
 }
 

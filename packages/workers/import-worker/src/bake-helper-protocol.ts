@@ -1,4 +1,5 @@
 import type { BakeOutcome, BakeRequest, FreshBake } from "@brr/import";
+import type { CompilerFlexibleDonors } from "@brr/schema/bundle";
 
 export interface LibraryDelta {
   readonly key: string;
@@ -16,6 +17,7 @@ export interface BakeHelperRequest {
   readonly request: BakeRequest;
   readonly library: LibraryDelta;
   readonly records: RecordDelta | null;
+  readonly flexibleDonors: CompilerFlexibleDonors | null;
 }
 
 export type BakeHelperReply =

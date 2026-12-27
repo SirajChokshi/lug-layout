@@ -8,11 +8,10 @@ export function useLatestOutcome(
   outcomes: IOutcomes,
   surface: OutcomeSurface,
 ): ReportedOutcome | null {
-  const recent = useSyncExternalStore(
+  return useSyncExternalStore(
     (listener) => outcomes.subscribe(listener),
-    () => outcomes.recent(),
+    () => outcomes.latestOn(surface),
   );
-  return recent.findLast((reported) => reported.surface === surface) ?? null;
 }
 
 export function useShownOutcome(

@@ -3,10 +3,13 @@ import type { MateReport } from "@brr/domain";
 const FIRST_STAMP = 1;
 const LAST_STAMP = 0x7fffffff;
 const INITIAL_PARTNERS = 16;
+const CELLS_PER_PARTNER = 2;
+const SPREAD = 0x9e3779b1;
+const SPREAD_FOLD = 15;
 
 export class PartnerCounts {
-  private stamps = new Int32Array(0);
-  private slots = new Int32Array(0);
+  private stamps = new Int32Array(INITIAL_PARTNERS * CELLS_PER_PARTNER);
+  private slots = new Int32Array(INITIAL_PARTNERS * CELLS_PER_PARTNER);
   private stamp = FIRST_STAMP;
   private partners = new Int32Array(INITIAL_PARTNERS);
   private counts = new Int32Array(INITIAL_PARTNERS);
@@ -27,22 +30,25 @@ export class PartnerCounts {
   }
 
   add(partner: number, joints: number): void {
-    if (partner >= this.stamps.length) this.reach(partner);
-    if (this.stamps[partner] === this.stamp) {
-      const slot = this.slots[partner] ?? 0;
+    let cell = this.cellOf(partner);
+    if (this.stamps[cell] === this.stamp) {
+      const slot = this.slots[cell] ?? 0;
       this.counts[slot] = (this.counts[slot] ?? 0) + joints;
       return;
     }
-    if (this.filled === this.partners.length) this.widen();
-    this.stamps[partner] = this.stamp;
-    this.slots[partner] = this.filled;
+    if (this.filled === this.partners.length) {
+      this.widen();
+      cell = this.cellOf(partner);
+    }
+    this.stamps[cell] = this.stamp;
+    this.slots[cell] = this.filled;
     this.partners[this.filled] = partner;
     this.counts[this.filled] = joints;
     this.filled++;
   }
 
   has(partner: number): boolean {
-    return partner < this.stamps.length && this.stamps[partner] === this.stamp;
+    return this.stamps[this.cellOf(partner)] === this.stamp;
   }
 
   partnerAt(k: number): number {
@@ -53,14 +59,14 @@ export class PartnerCounts {
     return this.counts[k] ?? 0;
   }
 
-  private reach(partner: number): void {
-    const capacity = Math.max(partner + 1, this.stamps.length * 2);
-    const stamps = new Int32Array(capacity);
-    stamps.set(this.stamps);
-    const slots = new Int32Array(capacity);
-    slots.set(this.slots);
-    this.stamps = stamps;
-    this.slots = slots;
+  private cellOf(partner: number): number {
+    const mask = this.stamps.length - 1;
+    const spread = Math.imul(partner, SPREAD);
+    let cell = (spread ^ (spread >>> SPREAD_FOLD)) & mask;
+    while (this.stamps[cell] === this.stamp && this.partners[this.slots[cell] ?? 0] !== partner) {
+      cell = (cell + 1) & mask;
+    }
+    return cell;
   }
 
   private widen(): void {
@@ -71,6 +77,14 @@ export class PartnerCounts {
     counts.set(this.counts);
     this.partners = partners;
     this.counts = counts;
+    this.stamps = new Int32Array(capacity * CELLS_PER_PARTNER);
+    this.slots = new Int32Array(capacity * CELLS_PER_PARTNER);
+    this.stamp = FIRST_STAMP;
+    for (let slot = 0; slot < this.filled; slot++) {
+      const cell = this.cellOf(partners[slot] ?? 0);
+      this.stamps[cell] = this.stamp;
+      this.slots[cell] = slot;
+    }
   }
 }
 

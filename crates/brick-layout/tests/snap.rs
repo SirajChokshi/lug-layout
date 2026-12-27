@@ -4,7 +4,8 @@ use brick_layout::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
 use brick_layout::{
     Candidate, Connector, ConnectorKind, HoldError, LatticeId, LatticePose, Layout, LayoutError,
     LayoutPlugin, LayoutPlugins, MatingError, MatingRule, PartKey, PlaceError, PlacementId,
-    PluginRefusal, Pose, PoseLattice, QuarterTurn, RecordFace, SnapQuery, Turns, CANDIDATES,
+    PluginRefusal, Pose, PoseLattice, QuarterTurn, RecordFace, ScreenReach, SnapQuery, Turns,
+    CANDIDATES,
 };
 use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
@@ -108,6 +109,7 @@ fn query(cursor: Pose, anchor: Option<usize>) -> SnapQuery {
         reach_behind: REACH,
         rise: i64::MAX,
         target: None,
+        screen: None,
     }
 }
 
@@ -209,6 +211,41 @@ fn reaches_less_far_behind_an_end_than_ahead_of_it() {
     let behind = Pose::new(at(-2 * STUD, 0), 0, 0);
     assert_eq!(snapped(&mut layout, &narrow(ahead)).len(), 1);
     assert!(snapped(&mut layout, &narrow(behind)).is_empty());
+}
+
+#[test]
+fn reaches_as_far_on_screen_along_a_foreshortened_end_as_across_it() {
+    let mut layout = layout();
+    layout
+        .place(PlacementId(1), &[end(&layout, 0, 0, 0)])
+        .unwrap();
+    let held = [end(&layout, 0, 0, HALF_TURN)];
+    layout.hold(plugin_lattice(&layout), &held).unwrap();
+    let px_per_stud = 3.0 / STUD as f64;
+    let foreshortened = ScreenReach {
+        x_to_x: 0.0,
+        z_to_x: px_per_stud,
+        x_to_y: px_per_stud / 8.0,
+        z_to_y: 0.0,
+        px: 12.0,
+    };
+    let mut aimed = |x: i64, z: i64| {
+        snapped(
+            &mut layout,
+            &SnapQuery {
+                screen: Some(foreshortened),
+                ..query(Pose::new(at(x, z), 0, 0), Some(0))
+            },
+        )
+        .len()
+    };
+
+    assert_eq!(aimed(30 * STUD, 0), 1);
+    assert_eq!(aimed(34 * STUD, 0), 0);
+    assert_eq!(aimed(0, 4 * STUD), 1);
+    assert_eq!(aimed(0, 5 * STUD), 0);
+    assert_eq!(aimed(-3 * STUD, 0), 1);
+    assert_eq!(aimed(-5 * STUD, 0), 0);
 }
 
 #[test]

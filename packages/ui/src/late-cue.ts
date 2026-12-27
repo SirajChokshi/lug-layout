@@ -20,6 +20,7 @@ function useAfter(text: string | null, delayMs: number): string | null {
 }
 
 export function pendingSearch(snapshot: EditorSnapshot): string | null {
+  if (snapshot.pickCue !== null) return snapshot.pickCue.name;
   if (snapshot.pendingItem !== null) return snapshot.pendingItem;
   const pose = snapshot.hover?.placement?.pose;
   if (!pose) return null;

@@ -79,7 +79,7 @@ pub fn profile() -> Result<Profile, ProfileError> {
         brick_pins::DESCRIPTOR,
         #[cfg(feature = "roads")]
         brick_roads::DESCRIPTOR,
-        #[cfg(feature = "track")]
+        #[cfg(any(feature = "track", feature = "track-facts"))]
         brick_track::DESCRIPTOR,
     ])
 }

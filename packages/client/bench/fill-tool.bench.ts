@@ -12,15 +12,14 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
-import { getHeapSpaceStatistics } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR } from "../src/tokens.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { settle, youngGenerationBytes } from "./heap-probe.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RAY_HEIGHT_LDU = 10_000;
-const SETTLE_MS = 50;
 const PREVIEW_WARMUP = 20;
 const PREVIEW_MOVES = 200;
 const COMMITS = 5;
@@ -30,7 +29,6 @@ const HELD = [
   { item: "ldraw:3811@2", label: "32 × 32 baseplate, 32-stud grid", gridPresses: 2 },
   { item: "ldraw:44336p04@72", label: "32 × 32 road straight, 32-stud grid", gridPresses: 2 },
 ] as const;
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -75,6 +73,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -88,6 +87,7 @@ class HeadlessBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -139,18 +139,6 @@ const observer = new PerformanceObserver((list) => {
   collections += list.getEntries().length;
 });
 observer.observe({ entryTypes: ["gc"] });
-
-function youngGenerationBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-}
 
 function median(values: ReadonlyArray<number>): number {
   const sorted = values.toSorted((a, b) => a - b);
@@ -206,7 +194,7 @@ async function measure(
   held: string,
   side: number,
 ): Promise<Row> {
-  const reach = editor.snapshot().fillGridStuds * STUD_LDU * side - STUD_LDU;
+  const reach = editor.snapshot().fillGridStuds * STUD_LDU * (side - 1) - STUD_LDU;
   press(editor, backend, 0, 0);
   for (let i = 0; i < PREVIEW_WARMUP; i++) {
     const sign = i % 2 === 0 ? 1 : -1;

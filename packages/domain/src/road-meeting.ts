@@ -11,18 +11,4 @@ export class RoadMeeting {
   readonly stepped = new Int32Array(NAMED_PARTNERS);
   readonly stepSixteenths = new Int32Array(NAMED_PARTNERS);
   readonly unevenSteps = new Uint8Array(NAMED_PARTNERS);
-
-  get mismatchedCells(): number {
-    return sum(this.mismatched, this.rows);
-  }
-
-  get endedCells(): number {
-    return sum(this.ends, this.rows);
-  }
-}
-
-function sum(counts: Int32Array, rows: number): number {
-  let total = 0;
-  for (let row = 0; row < rows; row++) total += counts[row] ?? 0;
-  return total;
 }

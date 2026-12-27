@@ -1,9 +1,11 @@
 import {
   EDITOR,
+  EDITOR_CAMERA,
   HOTBAR,
   OUTCOMES,
   mainThreadModules,
   TRAIN_PLAY,
+  type CatalogItemView,
   type EditorActionId,
   type EditorSnapshot,
   type HoverRefusalHit,
@@ -17,7 +19,7 @@ import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlacementToolbar } from "./editor-panels.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
-import { ToolStatus } from "./tool-hud.tsx";
+import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -25,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.useRealTimers();
 });
 
@@ -79,7 +82,7 @@ const REFUSED: PlacementHover = {
   trackJoins: 0,
 };
 
-function services() {
+function services(held?: Partial<EditorSnapshot>) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -88,11 +91,14 @@ function services() {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  const editor = container.get(EDITOR);
+  if (held) vi.spyOn(editor, "snapshot").mockReturnValue({ ...editor.snapshot(), ...held });
   return {
-    editor: container.get(EDITOR),
+    editor,
     play: container.get(TRAIN_PLAY).snapshot(),
     hotbar: container.get(HOTBAR),
     outcomes: container.get(OUTCOMES),
+    camera: container.get(EDITOR_CAMERA),
   };
 }
 
@@ -118,6 +124,7 @@ function placing(
       cause: null,
       waiting,
       pastStage: false,
+      trackRoom: null,
       placement: hovered,
       plan: [],
       streetFacing: null,
@@ -130,7 +137,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play } = services();
+  const { editor, play, camera } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -144,6 +151,14 @@ function hintScene(
         snapshot,
         play,
         shellMode: "build",
+        toolTips: {
+          subscribe: () => () => undefined,
+          shown: () => null,
+          enter: () => undefined,
+          dismiss: () => undefined,
+        },
+        welcomeOpen: false,
+        camera,
         onTryAgain: () => editor.retryStart(),
       }),
       createElement(PlacementChip, { snapshot }),
@@ -518,5 +533,82 @@ it("is a switch named Precise placement whose state is the chosen mode, describe
     },
     precise: { checked: "true", description: null, shortcut: "a", disabled: false },
     playing: { checked: "false", description: null, shortcut: "a", disabled: true },
+  });
+});
+
+function plate(id: string): CatalogItemView {
+  return {
+    id,
+    label: id,
+    shortLabel: id,
+    group: id,
+    groupLabel: id,
+    color: null,
+    kind: "model",
+    parts: 1,
+    studsWide: 32,
+    studsDeep: 32,
+    size: { kind: "field", studs: [32, 32], reachLdu: [640, 640] },
+    thumbnail: null,
+    aliases: [],
+    elements: [],
+    displayColor: false,
+    draggable: true,
+    toggleable: false,
+    listedUnder: null,
+    customParts: 0,
+    shelf: null,
+  };
+}
+
+function pinButton(label: string): HTMLButtonElement {
+  return screen.getByRole<HTMLButtonElement>("button", { name: `Pin ${label}` });
+}
+
+function pinShown(label: string) {
+  const button = pinButton(label);
+  const { title, disabled } = button;
+  return { title, disabled, pinned: button.getAttribute("aria-pressed") };
+}
+
+it("offers no pin a full hotbar would refuse, says one of the five pins isn't in this world, and offers it again once a pin here is taken off", () => {
+  const pins = ["Road", "Park", "Yard", "Pier", "Mine from another world"];
+  localStorage.setItem(
+    "brr.hotbar",
+    JSON.stringify({
+      version: 1,
+      clock: 6,
+      slots: [...pins, "Tree"].map((item, at) => ({
+        item,
+        pick: item,
+        lastUsed: at + 1,
+        pinned: item !== "Tree",
+      })),
+    }),
+  );
+  const { editor, hotbar, outcomes } = services({
+    status: "ready",
+    catalog: ["Road", "Park", "Yard", "Pier", "Tree"].map(plate),
+  });
+  render(
+    createElement(HotbarDock, {
+      editor,
+      snapshot: editor.snapshot(),
+      hotbar,
+      outcomes,
+      shellMode: "build",
+      driving: null,
+    }),
+  );
+
+  const full = pinShown("Tree");
+  act(() => pinButton("Road").click());
+  const freed = pinShown("Tree");
+  act(() => pinButton("Tree").click());
+
+  expect({ full, freed, after: pinShown("Tree") }).toEqual({
+    full: { title: "5 slots pinned, 1 not in this world", disabled: true, pinned: "false" },
+    freed: { title: "Pin Tree", disabled: false, pinned: "false" },
+    after: { title: "Unpin Tree", disabled: false, pinned: "true" },
   });
 });

@@ -55,7 +55,7 @@ export interface LatticeSpot {
   rot: number;
 }
 
-export interface ConnectorAim {
+export interface ConnectorAim extends Pick<SnapAim, "targetPlacement" | "target" | "screen"> {
   xLdu: number;
   zLdu: number;
   yPlates: number;
@@ -64,8 +64,6 @@ export interface ConnectorAim {
   reachLdu: number;
   behindLdu: number;
   risePlates: number;
-  targetPlacement: number;
-  target: number;
 }
 
 export interface IConnectorSnap {
@@ -178,6 +176,7 @@ export class ConnectorSnap implements IConnectorSnap {
     riseSixteenths: 0,
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
+    screen: null,
   };
 
   constructor(
@@ -208,6 +207,7 @@ export class ConnectorSnap implements IConnectorSnap {
     );
     staged.targetPlacement = aim.targetPlacement;
     staged.target = aim.target;
+    staged.screen = aim.screen;
     return kernel.snap(staged);
   }
 

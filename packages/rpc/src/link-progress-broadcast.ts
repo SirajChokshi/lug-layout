@@ -29,7 +29,10 @@ class LinkProgressBroadcast {
   private readonly endpoint: RpcEndpoint<LinkProgressShared, LinkProgressShared>;
   private readonly listeners: Array<() => void> = [];
 
-  constructor(port: RpcPort) {
+  constructor(
+    port: RpcPort,
+    private readonly channel: BroadcastChannel,
+  ) {
     this.endpoint = new RpcEndpoint(port, LINK_PROGRESS_PROTOCOL);
     this.endpoint.listen(() => {
       for (const listener of this.listeners) listener();
@@ -43,9 +46,15 @@ class LinkProgressBroadcast {
   listen(listener: () => void): void {
     this.listeners.push(listener);
   }
+
+  close(): void {
+    this.listeners.length = 0;
+    this.channel.close();
+  }
 }
 
 export function openLinkProgressBroadcast(): LinkProgressBroadcast {
   const { name, version } = LINK_PROGRESS_PROTOCOL;
-  return new LinkProgressBroadcast(linkProgressOnly(new BroadcastChannel(`${name}.v${version}`)));
+  const channel = new BroadcastChannel(`${name}.v${version}`);
+  return new LinkProgressBroadcast(linkProgressOnly(channel), channel);
 }

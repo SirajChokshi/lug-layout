@@ -36,16 +36,7 @@ function editorCamera() {
 }
 
 function verticalScroll(deltaY: number, eventTimeMs: number): WheelInput {
-  return {
-    deltaX: 0,
-    deltaY,
-    deltaMode: 0,
-    ctrlKey: false,
-    altKey: false,
-    eventTimeMs,
-    ndcX: 0,
-    ndcY: 0,
-  };
+  return wheel({ deltaY, eventTimeMs });
 }
 
 it("keeps a fast straight two-finger flick panning when the editor draws a frame a second and gets one wheel event a frame, and zooms on a mouse notch after three idle frames", () => {
@@ -265,4 +256,40 @@ it("brings a low 3D view back to the opening pitch on Fit all, keeping its headi
     remembered: 0,
     backIn3d: opening,
   });
+});
+
+it("with reduced motion on, Frame selection and the switch to the 2D plan show their view on the very next frame, the same view the glide ends on", () => {
+  const box = { minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 };
+  const moves = {
+    frame: (camera: ReturnType<typeof editorCamera>) => camera.focus(box),
+    plan: (camera: ReturnType<typeof editorCamera>) => camera.setMode("plan"),
+  };
+  const shown = (move: keyof typeof moves, reduced: boolean) => {
+    const camera = editorCamera();
+    camera.frame(0);
+    camera.frame(SETTLED_MS);
+    camera.setReducedMotion(reduced);
+    moves[move](camera);
+    camera.frame(SETTLED_MS + FRAME_MS);
+    const nextFrame = camera.savedView();
+    const settledAtOnce = camera.glideSettled();
+    camera.frame(SETTLED_MS * 2);
+    return { nextFrame, settledAtOnce, landed: camera.savedView() };
+  };
+
+  for (const move of ["frame", "plan"] as const) {
+    const glided = shown(move, false);
+    const jumped = shown(move, true);
+
+    expect({ move, settledAtOnce: glided.settledAtOnce, moving: glided.nextFrame }).not.toEqual({
+      move,
+      settledAtOnce: true,
+      moving: glided.landed,
+    });
+    expect({ move, settledAtOnce: jumped.settledAtOnce, nextFrame: jumped.nextFrame }).toEqual({
+      move,
+      settledAtOnce: true,
+      nextFrame: glided.landed,
+    });
+  }
 });

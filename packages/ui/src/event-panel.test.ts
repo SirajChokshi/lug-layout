@@ -19,7 +19,7 @@ function apply(): HTMLButtonElement {
   return button;
 }
 
-it("applies typed details as one undo step, holds Apply while a field has an issue, and shows the stored details again after undo", () => {
+function openPanel() {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -30,13 +30,44 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
   );
   const editor = container.get(EDITOR);
   const events = container.get(EVENT_DETAILS);
-  const { container: root } = render(
-    createElement(EventPanel, { events, size: container.get(LAYOUT_SIZE), editable: true }),
-  );
+  const panel = (world: number) =>
+    createElement(EventPanel, { events, size: container.get(LAYOUT_SIZE), world, editable: true });
+  const { container: root, rerender } = render(panel(1));
   const details = root.querySelector("details");
   if (!details) throw new Error("the panel has no details element");
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  const fold = (open: boolean) => {
+    details.open = open;
+    fireEvent(details, new Event("toggle"));
+  };
+  fold(true);
+  return { editor, events, details, fold, showWorld: (world: number) => rerender(panel(world)) };
+}
+
+it("drops details typed for one world when another opens", () => {
+  const { events, showWorld } = openPanel();
+  fireEvent.change(field("Title"), { target: { value: "Spring show" } });
+
+  act(() => events.restore(null));
+  showWorld(2);
+
+  expect({ title: field("Title").value, applyDisabled: apply().disabled }).toEqual({
+    title: "",
+    applyDisabled: true,
+  });
+});
+
+it("keeps typed details while the panel is folded", () => {
+  const { fold } = openPanel();
+  fireEvent.change(field("Title"), { target: { value: "Spring show" } });
+
+  fold(false);
+  fold(true);
+
+  expect(field("Title").value).toBe("Spring show");
+});
+
+it("applies typed details as one undo step, holds Apply while a field has an issue, and shows the stored details again after undo", () => {
+  const { editor, events, details } = openPanel();
 
   expect(screen.getByText("Nothing placed")).toBeTruthy();
   fireEvent.change(field("Title"), { target: { value: "Brickworld 2027" } });

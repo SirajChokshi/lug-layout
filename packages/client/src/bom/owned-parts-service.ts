@@ -49,7 +49,10 @@ export class OwnedPartsService implements IOwnedParts {
 
   load(): Promise<void> {
     this.loading ??= this.serially(async () => {
-      const stored = await this.repository.read();
+      const stored = await this.repository.read().catch((error: unknown) => {
+        this.loading = null;
+        throw error;
+      });
       if (!stored.ok) {
         this.publish({
           owned: null,

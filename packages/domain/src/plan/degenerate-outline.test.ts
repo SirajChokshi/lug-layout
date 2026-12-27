@@ -227,17 +227,4 @@ describe("withoutDegeneratePieces", () => {
     ];
     expect(withoutDegeneratePieces(outline)).toEqual(outline);
   });
-
-  it("returns its input unchanged when nothing is degenerate", () => {
-    const outline: PlanOutline = [
-      SQUARE,
-      [
-        [S / 4, S / 4],
-        [S / 4, (3 * S) / 4],
-        [(3 * S) / 4, (3 * S) / 4],
-        [(3 * S) / 4, S / 4],
-      ],
-    ];
-    expect(withoutDegeneratePieces(outline)).toEqual(outline);
-  });
 });

@@ -1,38 +1,20 @@
-import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
+import { MODEL_BOXES, type LayoutKernel } from "@brr/domain";
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
 
 export const PART_BOX_INTS = 6;
-const MAX = 3;
-
 export interface PartBoxes {
   readonly boxes: Int32Array;
 }
 
-function identifiedSixteenths(ldu: number): number | null {
-  const sixteenths = Math.round(ldu * SIXTEENTHS_PER_LDU);
-  const residual = Math.abs(ldu * SIXTEENTHS_PER_LDU - sixteenths) / SIXTEENTHS_PER_LDU;
-  return residual <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? sixteenths : null;
-}
-
-export function lowSixteenths(ldu: number): number {
-  return identifiedSixteenths(ldu) ?? Math.floor(ldu * SIXTEENTHS_PER_LDU);
-}
-
-export function highSixteenths(ldu: number): number {
-  return identifiedSixteenths(ldu) ?? Math.ceil(ldu * SIXTEENTHS_PER_LDU);
-}
-
-export function boxSixteenths(measured: ArrayLike<number>, from: number, out: Int32Array): void {
-  for (let k = 0; k < PART_BOX_INTS; k++) {
-    const ldu = measured[from + k] ?? 0;
-    out[from + k] = k < MAX ? lowSixteenths(ldu) : highSixteenths(ldu);
-  }
-}
-
-export function partBoxes(measured: ArrayLike<number>): PartBoxes {
+export function partBoxes(measured: ArrayLike<number>, kernel: LayoutKernel | null): PartBoxes {
   const count = Math.floor(measured.length / PART_BOX_INTS);
-  const boxes = new Int32Array(count * PART_BOX_INTS);
-  for (let i = 0; i < count; i++) boxSixteenths(measured, i * PART_BOX_INTS, boxes);
-  return { boxes };
+  if (count === 0) return { boxes: new Int32Array(0) };
+  if (kernel === null) throw new Error("a model's part boxes need the layout module");
+  const length = count * PART_BOX_INTS;
+  const { floats } = kernel.modelStage(1, length);
+  for (let k = 0; k < length; k++) floats[k] = measured[k] ?? 0;
+  kernel.modelCall(MODEL_BOXES, count);
+  return { boxes: kernel.modelResult() };
 }
 
 export function boxesInLdu(boxes: PartBoxes): Float64Array {

@@ -1,6 +1,9 @@
 const PROTOCOL_UNSTATED = 0;
 const HOST_MODULE = "brr";
 const HOST_CLOCK = "now";
+const NEARLY_FULL_MEMORY_BYTES = 3 * 2 ** 30;
+const OUT_OF_MEMORY_PANIC = /capacity overflow|memory allocation of/iu;
+const OUT_OF_MEMORY = "the file needs more memory than the importer has";
 
 interface ReactorExports {
   readonly memory: WebAssembly.Memory;
@@ -89,6 +92,15 @@ function panicText({ memory, panicLength, panicMessage }: ReactorExports): strin
   return new TextDecoder().decode(new Uint8Array(memory.buffer, panicMessage() >>> 0, length));
 }
 
+function trapText(error: unknown, panic: string, memoryBytes: number): string {
+  if (error instanceof WebAssembly.RuntimeError) {
+    const outOfMemory =
+      panic === "" ? memoryBytes >= NEARLY_FULL_MEMORY_BYTES : OUT_OF_MEMORY_PANIC.test(panic);
+    if (outOfMemory) return OUT_OF_MEMORY;
+  }
+  return panic === "" ? String(error) : `${String(error)}: ${panic}`;
+}
+
 export class CompilerReactor {
   private live: Instantiated;
   private instances = 1;
@@ -114,12 +126,10 @@ export class CompilerReactor {
       const from = exports.response() >>> 0;
       return new Uint8Array(exports.memory.buffer, from, length).slice();
     } catch (error) {
-      const panic = panicText(exports).trim();
+      const text = trapText(error, panicText(exports).trim(), exports.memory.buffer.byteLength);
       this.live = instantiate(this.module);
       this.instances++;
-      throw new Error(panic === "" ? String(error) : `${String(error)}: ${panic}`, {
-        cause: error,
-      });
+      throw new Error(text, { cause: error });
     }
   }
 }

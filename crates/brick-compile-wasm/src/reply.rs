@@ -6,6 +6,7 @@ use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::colour_json::{hex_rgb, material_json};
 use brick_compile::inline::InlineComparison;
+use brick_compile::layout_frames::Layout as LayoutFrames;
 use brick_compile::vehicle::Vehicle;
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
@@ -122,6 +123,66 @@ impl From<AuthoredColumns> for AuthoredIdentification {
     }
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unseatable {
+    pub sites: Vec<UnseatableSite>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnseatableSite {
+    pub male: bool,
+    pub origin: [f64; 3],
+    pub axis: [f64; 3],
+    pub caps: u8,
+    pub slide: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub sections: Vec<UnseatableSection>,
+}
+
+#[derive(Serialize)]
+pub struct UnseatableSection {
+    pub code: u8,
+    pub size: f64,
+    pub length: f64,
+}
+
+impl Unseatable {
+    pub fn is_empty(&self) -> bool {
+        self.sites.is_empty()
+    }
+}
+
+impl From<&brick_compile::unseatable::Unseatable> for Unseatable {
+    fn from(found: &brick_compile::unseatable::Unseatable) -> Self {
+        Self {
+            sites: found
+                .sites
+                .iter()
+                .map(|site| UnseatableSite {
+                    male: site.male,
+                    origin: site.origin,
+                    axis: site.axis,
+                    caps: site.caps,
+                    slide: site.slide,
+                    group: site.group.clone(),
+                    sections: site
+                        .sections
+                        .iter()
+                        .map(|section| UnseatableSection {
+                            code: section.code,
+                            size: section.size,
+                            length: section.length,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all_fields = "camelCase")]
 pub enum Reply {
@@ -135,6 +196,7 @@ pub enum Reply {
         damaged_lines: Vec<usize>,
         file_colors: Vec<FileColor>,
         instances: usize,
+        shape: Option<String>,
         lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
         authored_identification: Option<AuthoredIdentification>,
@@ -165,6 +227,8 @@ pub enum Reply {
     BlueBrickRejected { kind: &'static str, message: String },
     #[serde(rename = "relayed")]
     BlueBrickRelayed { relay: Relay },
+    #[serde(rename = "framed")]
+    LayoutFramed { layout: LayoutFrames },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,
@@ -175,6 +239,8 @@ pub enum Reply {
     Need { paths: Vec<String> },
     #[serde(rename = "complete")]
     Complete,
+    #[serde(rename = "written")]
+    LayoutWritten { text: String },
     #[serde(rename = "baked")]
     Baked {
         instances: usize,
@@ -182,11 +248,15 @@ pub enum Reply {
         resumed_parts: usize,
         lattice: Option<Lattice>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        origin_frame: Option<brick_compile::layout_frames::OriginFrame>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_reason: Option<Box<Reason>>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seat_refusals: Vec<SeatRefusal>,
+        #[serde(skip_serializing_if = "Unseatable::is_empty")]
+        unseatable: Unseatable,
         cover: Cover,
         #[serde(skip_serializing_if = "Option::is_none")]
         vehicles: Option<Vec<Vehicle<Range>>>,
@@ -198,6 +268,8 @@ pub enum Reply {
         glyph_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         kept_authored: Option<KeptAuthored>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        off_grid_instances: Vec<brick_compile::layout_frames::OffGridInstance>,
         phases: BakePhases,
         blobs: Blobs,
     },
@@ -263,6 +335,10 @@ pub struct CustomFileReply {
 pub struct LsynthGroup {
     pub label: String,
     pub color: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unverified: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub provenance: Vec<String>,
 }
 
 #[derive(Serialize)]

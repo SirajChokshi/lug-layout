@@ -1,20 +1,18 @@
 import {
-  AXIS_POS_Y,
   CandidatePoses,
+  type EditCheckOp,
   MateReport,
   NO_PARTNER,
   NO_PART_INSTANCE,
   ProposalProgress,
-  REST_RESTS,
-  REST_UNTOUCHED,
   ModelConnectors,
   type CellVolumes,
   type ConnectionSolver,
   type ConnectorTable,
+  type KernelModelTable,
   type LatticePose,
   type OverlapHit,
   type PartInstances,
-  type RestAnswer,
   type SnapMating,
   type SnapWindow,
   type ModelTrackPiece,
@@ -39,11 +37,10 @@ import {
   type SearchBody,
   type TableCellCovered,
 } from "./body-index.ts";
-import { Candidates, ConnectorBoxes } from "./connector-boxes.ts";
-import { TRACK_FAMILY } from "./finders.ts";
+import { KernelEditChecks } from "../layout/kernel-edit-checks.ts";
 import { placementBefore } from "./placement-order.ts";
 import type { FrozenVolumes } from "./placeable-volumes.ts";
-import { PosedCells, posedCellX, posedCellZ } from "./posed-cells.ts";
+import { PosedCells } from "./posed-cells.ts";
 import type { RestFaces } from "./rest-faces.ts";
 import {
   KernelPlacementCheck,
@@ -52,11 +49,6 @@ import {
 } from "../layout/kernel-placement-check.ts";
 import { KernelPlacementWalk, type WalkScratch } from "../layout/kernel-placement-walk.ts";
 
-const EXTENT_X0 = 0;
-const EXTENT_Z0 = 1;
-const EXTENT_X1 = 2;
-const EXTENT_Z1 = 3;
-const EXTENT_INTS = 4;
 const NO_PLACEMENT = -1;
 const ANY_TABLE_Y_PLATES = 0;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
@@ -129,6 +121,7 @@ export interface IPlacementSearch {
     instances: PartInstances,
     trackEnds: ReadonlyArray<TrackEnd>,
     trackPieces?: ReadonlyArray<ModelTrackPiece>,
+    table?: KernelModelTable,
   ): ModelConnectors;
   add(placement: number, body: PlacementBody, pose: LatticePose, item: string): void;
   remove(placement: number): void;
@@ -176,6 +169,8 @@ export interface IPlacementSearch {
   has(placement: number): boolean;
   holdingMates(placement: number, holders?: Set<number>): number;
   matedPartners(placement: number, out: Set<number>): void;
+  matedPartnersOf(placements: ReadonlySet<number>, out: Set<number>): void;
+  heldBy(asked: Int32Array, count: number, connections: Int32Array): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
   connectorCount(placement: number): number;
@@ -193,24 +188,7 @@ interface Placed {
   readonly item: string;
   readonly body: PlacementBody;
   readonly model: ModelConnectors;
-  readonly volumes: FrozenVolumes;
   readonly pose: LatticePose;
-  readonly cellX0: number;
-  readonly cellZ0: number;
-  readonly cellX1: number;
-  readonly cellZ1: number;
-  readonly sequence: number;
-}
-
-function candidatesHold(candidates: Candidates, owner: number): boolean {
-  for (let c = 0; c < candidates.count; c++) if (candidates.list[c] === owner) return true;
-  return false;
-}
-
-function footprintsMeet(a: Placed, b: Placed): boolean {
-  return (
-    a.cellX0 <= b.cellX1 && b.cellX0 <= a.cellX1 && a.cellZ0 <= b.cellZ1 && b.cellZ0 <= a.cellZ1
-  );
 }
 
 interface PosedConnectors {
@@ -250,6 +228,11 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly answer = new PlacementCheckAnswer();
   private checker: KernelPlacementCheck | null = null;
   private walker: KernelPlacementWalk | null = null;
+  private editChecks: KernelEditChecks | null = null;
+  private editPayload = new Int32Array(16);
+  private payloadAt = 1;
+  private readonly stageId = (id: number): void => void (this.editPayload[this.payloadAt++] = id);
+  private readonly onePartner = new Set<number>();
   private readonly walkScratch: WalkScratch = {
     cursor: new MateReport(),
     at: new MateReport(),
@@ -265,11 +248,9 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
   private readonly passedPose = new Pose();
-  private readonly extent = new Int32Array(EXTENT_INTS);
   private withheld = NO_PLACEMENTS;
   private readonly withdrawing: Array<[number, PosedConnectors]> = [];
   private withdrawingCount = 0;
-  private readonly rest: RestAnswer = { verdict: REST_UNTOUCHED, owners: [] };
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
@@ -281,6 +262,7 @@ export class PlacementSearch implements IPlacementSearch {
   ) {
     trackNetwork.onLaidChange(() => {
       this.edits++;
+      this.editChecks?.networkChanged();
     });
   }
 
@@ -291,12 +273,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private readonly restingPlaced: Array<Placed | undefined> = [];
-  private readonly connectorBoxes = new ConnectorBoxes();
-  private readonly strandCandidates = new Candidates();
   private readonly strandedResults: Array<Stranding | undefined> = [];
-  private strandRemoved: ReadonlySet<number> = NO_PLACEMENTS;
-  private strandReach = 0;
-  private sequence = 0;
 
   private readonly requirePlaced = (placement: number): void => {
     if (!this.placed.has(placement) && !this.fixed.has(placement)) {
@@ -310,35 +287,17 @@ export class PlacementSearch implements IPlacementSearch {
 
   private readonly restoreRest = (placement: number): void => {
     const placed = this.records[placement];
-    if (placed) this.rests.insert(placed.volumes, placed.pose, placement);
-  };
-
-  private readonly collectStrandCandidates = (removed: number): void => {
-    const removing = this.strandRemoved;
-    const candidates = this.strandCandidates;
-    const report = this.report;
-    const fixed = this.fixed.get(removed);
-    if (fixed) {
-      this.solver.evaluate(fixed.model, FIXED_POSE, report);
-    } else {
-      this.connectorBoxes.collectReaching(removed, this.strandReach, removing, candidates);
-      const placed = this.records[removed];
-      if (placed) this.collectRestingOn(removed, placed, removing, candidates);
-      if (!placed || placed.model.trackEndCount === 0) return;
-      this.solver.familyMates(TRACK_FAMILY, placed.model, placed.pose, report);
-    }
-    for (let k = 0; k < report.count; k++) {
-      this.connectorBoxes.collect(report.partner[k] ?? NO_PARTNER, removing, candidates);
-    }
+    if (placed) this.rests.insert(placed.body.volumes, placed.pose, placement);
   };
 
   model(
     parts: ReadonlyArray<ConnectorTable | null>,
     instances: PartInstances,
-    trackEnds: ReadonlyArray<TrackEnd>,
-    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
+    ends: ReadonlyArray<TrackEnd>,
+    pieces: ReadonlyArray<ModelTrackPiece> = [],
+    table = ModelConnectors.table(this.solver.engine.kernel, parts, instances, this.mating.shapes),
   ): ModelConnectors {
-    return ModelConnectors.fromParts(parts, instances, this.mating, trackEnds, trackPieces);
+    return ModelConnectors.fromTable(table, parts, instances, this.mating.shapes, ends, pieces);
   }
 
   add(placement: number, body: PlacementBody, pose: LatticePose, item: string): void {
@@ -350,21 +309,13 @@ export class PlacementSearch implements IPlacementSearch {
     this.edits++;
     this.solver.insert(model, at, placement);
     this.holes.insert(placement, model, at);
-    this.connectorBoxes.add(placement, model, at);
     this.rests.insert(volumes, at, placement);
-    this.posedExtent(volumes, at);
-    const extent = this.extent;
+    this.editEngine().track(placement, model);
     const placed: Placed = {
       item,
       body,
       model,
-      volumes,
       pose: at,
-      cellX0: extent[EXTENT_X0] ?? 0,
-      cellZ0: extent[EXTENT_Z0] ?? 0,
-      cellX1: extent[EXTENT_X1] ?? -1,
-      cellZ1: extent[EXTENT_Z1] ?? -1,
-      sequence: this.sequence++,
     };
     this.placed.set(placement, placed);
     while (this.records.length < placement) this.records.push(undefined);
@@ -374,6 +325,7 @@ export class PlacementSearch implements IPlacementSearch {
   insertFixed(owner: number, model: ModelConnectors): void {
     if (this.fixed.has(owner)) throw new RangeError(`fixed connectors ${owner} are already in`);
     this.solver.insert(model, FIXED_POSE, owner);
+    this.editEngine().track(owner, model);
     this.fixed.set(owner, { model, pose: FIXED_POSE });
     this.edits++;
   }
@@ -382,19 +334,19 @@ export class PlacementSearch implements IPlacementSearch {
     const fixed = this.fixed.get(owner);
     if (!fixed) throw new RangeError(`fixed connectors ${owner} aren't in`);
     this.solver.remove(fixed.model, FIXED_POSE, owner);
+    this.editChecks?.untrack(owner);
     this.fixed.delete(owner);
     this.edits++;
   }
 
   remove(placement: number): void {
-    const placed = this.placed.get(placement);
-    if (!placed) throw new RangeError(`placement ${placement} is not placed`);
+    const placed = this.placedAt(placement);
     this.bodies.remove(placement);
     this.edits++;
     this.rests.remove(placement);
     this.solver.remove(placed.model, placed.pose, placement);
     this.holes.remove(placement);
-    this.connectorBoxes.remove(placement);
+    this.editChecks?.untrack(placement);
     this.placed.delete(placement);
     this.records[placement] = undefined;
   }
@@ -405,7 +357,7 @@ export class PlacementSearch implements IPlacementSearch {
       this.solver.clear();
       this.holes.clear();
       this.rests.clear();
-      this.connectorBoxes.clear();
+      this.editChecks?.clear();
       this.placed.clear();
       this.fixed.clear();
       this.edits++;
@@ -522,26 +474,6 @@ export class PlacementSearch implements IPlacementSearch {
     return checker;
   }
 
-  private posedExtent(volumes: FrozenVolumes, pose: LatticePose): void {
-    const { minCellX: x0, minCellZ: z0, maxCellX: x1, maxCellZ: z1 } = volumes;
-    const extent = this.extent;
-    if (x1 < x0 || z1 < z0) {
-      extent[EXTENT_X0] = 0;
-      extent[EXTENT_Z0] = 0;
-      extent[EXTENT_X1] = -1;
-      extent[EXTENT_Z1] = -1;
-      return;
-    }
-    const ax = posedCellX(x0, z0, pose);
-    const az = posedCellZ(x0, z0, pose);
-    const bx = posedCellX(x1, z1, pose);
-    const bz = posedCellZ(x1, z1, pose);
-    extent[EXTENT_X0] = Math.min(ax, bx);
-    extent[EXTENT_Z0] = Math.min(az, bz);
-    extent[EXTENT_X1] = Math.max(ax, bx);
-    extent[EXTENT_Z1] = Math.max(az, bz);
-  }
-
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     this.solver.evaluate(model, this.whole(pose), out);
   }
@@ -597,90 +529,39 @@ export class PlacementSearch implements IPlacementSearch {
     return other !== undefined && placementBefore(placed.pose, placed.item, other.pose, other.item);
   }
 
+  private editEngine(): KernelEditChecks {
+    const index = this.bodies.checkIndex();
+    let edits = this.editChecks;
+    if (edits?.bodies !== index) {
+      edits = new KernelEditChecks(index.kernel, this.solver, index, this.rests.kernel);
+      this.editChecks = edits;
+    }
+    return edits;
+  }
+
+  private payload(length: number): Int32Array {
+    if (this.editPayload.length < length) this.editPayload = new Int32Array(length * 2);
+    return this.editPayload;
+  }
+
+  private editCheck(op: EditCheckOp, length: number): Int32Array {
+    if (this.withheld.size === 0) this.solver.reinsertWithdrawn();
+    return this.editEngine().run(op, this.editPayload, length);
+  }
+
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding {
     placements.forEach(this.requirePlaced);
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const candidates = this.strandCandidates;
-    candidates.count = 0;
-    this.strandRemoved = placements;
-    this.strandReach = this.solver.reach();
-    this.connectorBoxes.beginCollecting();
-    try {
-      placements.forEach(this.collectStrandCandidates);
-    } finally {
-      this.strandRemoved = NO_PLACEMENTS;
+    this.payload(placements.size + 1)[0] = placements.size;
+    this.payloadAt = 1;
+    placements.forEach(this.stageId);
+    const stranded = this.editCheck("strand", this.payloadAt);
+    const count = this.editEngine().answered;
+    for (let c = 0; c < count; c++) {
+      const other = stranded[c] ?? NO_PLACEMENT;
+      if (!restsOnTable(other)) return this.strandedResult(other);
     }
-    let restsOnRemoved = 0;
-    let held = 0;
-    for (let c = 0; c < candidates.count; c++) {
-      const other = candidates.list[c] ?? NO_PLACEMENT;
-      const placed = this.records[other];
-      if (!placed) continue;
-      this.solver.evaluate(placed.model, placed.pose, this.report);
-      if (this.report.count > 0 && this.matesOutside(placements)) continue;
-      this.rests.rests(placed.volumes, placed.pose, other, this.rest);
-      if (this.rest.verdict === REST_RESTS && !this.restOwnersAmong(placements)) continue;
-      if (this.report.count === 0 && this.rest.verdict !== REST_RESTS) continue;
-      if (this.rest.verdict === REST_RESTS) restsOnRemoved++;
-      candidates.list[held++] = other;
-    }
-    candidates.count = held;
-    if (restsOnRemoved > 0) placements.forEach(this.withdrawRest);
-    let stranded = NO_PLACEMENT;
-    let strandedPlaced: Placed | undefined;
-    for (let c = 0; c < candidates.count; c++) {
-      const other = candidates.list[c] ?? NO_PLACEMENT;
-      const placed = this.records[other];
-      if (!placed) continue;
-      if (strandedPlaced !== undefined && !this.strandsBefore(placed, strandedPlaced)) continue;
-      if (restsOnTable(other)) continue;
-      if (restsOnRemoved > 0) {
-        this.rests.rests(placed.volumes, placed.pose, other, this.rest);
-        if (this.rest.verdict === REST_RESTS) continue;
-      }
-      stranded = other;
-      strandedPlaced = placed;
-    }
-    if (restsOnRemoved > 0) placements.forEach(this.restoreRest);
-    return stranded === NO_PLACEMENT ? NOT_STRANDED : this.strandedResult(stranded);
-  }
-
-  private collectRestingOn(
-    removed: number,
-    placed: Placed,
-    removing: ReadonlySet<number>,
-    candidates: Candidates,
-  ): void {
-    const records = this.records;
-    for (let other = 0; other < records.length; other++) {
-      const resting = records[other];
-      if (!resting || removing.has(other) || !footprintsMeet(resting, placed)) continue;
-      this.rests.rests(resting.volumes, resting.pose, other, this.rest);
-      if (this.rest.verdict !== REST_RESTS || !this.rest.owners.includes(removed)) continue;
-      if (!candidatesHold(candidates, other)) candidates.push(other);
-    }
-  }
-
-  private restOwnersAmong(removed: ReadonlySet<number>): boolean {
-    const owners = this.rest.owners;
-    for (let o = 0; o < owners.length; o++) {
-      if (removed.has(owners[o] ?? NO_PLACEMENT)) return true;
-    }
-    return false;
-  }
-
-  private matesOutside(removed: ReadonlySet<number>): boolean {
-    const report = this.report;
-    for (let k = 0; k < report.count; k++) {
-      if (!removed.has(report.partner[k] ?? NO_PARTNER)) return true;
-    }
-    return false;
-  }
-
-  private strandsBefore(placed: Placed, other: Placed): boolean {
-    if (placementBefore(placed.pose, placed.item, other.pose, other.item)) return true;
-    if (placementBefore(other.pose, other.item, placed.pose, placed.item)) return false;
-    return placed.sequence < other.sequence;
+    return NOT_STRANDED;
   }
 
   private strandedResult(placement: number): Stranding {
@@ -738,23 +619,39 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   holdingMates(placement: number, holders?: Set<number>): number {
-    const { model, pose } = this.placedAt(placement);
-    const report = this.report;
-    this.solver.evaluate(model, this.whole(pose), report);
-    let holding = 0;
-    for (let k = 0; k < report.count; k++) {
-      const axis = model.axis[report.connector[k] ?? 0];
-      if (report.family[k] === TRACK_FAMILY || axis === AXIS_POS_Y) continue;
-      holders?.add(report.partner[k] ?? NO_PARTNER);
-      holding++;
-    }
-    return holding;
+    this.placedAt(placement);
+    this.payload(1)[0] = placement;
+    const found = this.editCheck("holders", 1);
+    const count = this.editEngine().answered;
+    if (holders) for (let k = 1; k < count; k++) holders.add(found[k] ?? NO_PARTNER);
+    return count - 1;
   }
 
   matedPartners(placement: number, out: Set<number>): void {
-    const { model, pose } = this.placedAt(placement);
-    this.solver.evaluate(model, this.whole(pose), this.report);
-    for (let k = 0; k < this.report.count; k++) out.add(this.report.partner[k] ?? NO_PARTNER);
+    this.onePartner.clear();
+    this.onePartner.add(placement);
+    this.matedPartnersOf(this.onePartner, out);
+  }
+
+  matedPartnersOf(placements: ReadonlySet<number>, out: Set<number>): void {
+    const payload = this.payload(placements.size + 1);
+    payload[0] = placements.size;
+    let at = 1;
+    for (const id of placements) {
+      this.placedAt(id);
+      payload[at++] = id;
+    }
+    const partners = this.editCheck("partners", at);
+    const count = this.editEngine().answered;
+    for (let k = 0; k < count; k++) out.add(partners[k] ?? NO_PARTNER);
+  }
+
+  heldBy(asked: Int32Array, count: number, connections: Int32Array): void {
+    const payload = this.payload(count * 2 + 1);
+    payload[0] = count;
+    for (let i = 0; i < count * 2; i++) payload[i + 1] = asked[i] ?? 0;
+    const answered = this.editCheck("support", count * 2 + 1);
+    for (let i = 0; i < count; i++) connections[i] = answered[i] ?? 0;
   }
 
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {
@@ -786,28 +683,20 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   connections(placement: number): number {
-    const { model, pose } = this.placedAt(placement);
-    return this.connectionsAt(model, pose);
+    this.placedAt(placement);
+    this.payload(1)[0] = placement;
+    return this.editCheck("holders", 1)[0] ?? 0;
   }
 
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean {
-    const { model, pose } = this.placedAt(placement);
-    return this.withdrawn(new Set([placement]), () => {
-      const now = this.connectionsAt(model, pose);
-      if (now === 0) return true;
-      const moved = { x: pose.x + dxLdu, z: pose.z + dzLdu, yPlates: pose.yPlates, rot: pose.rot };
-      return this.connectionsAt(model, moved) >= now;
-    });
-  }
-
-  private connectionsAt(model: ModelConnectors, pose: LatticePose): number {
-    const report = this.report;
-    this.solver.evaluate(model, this.whole(pose), report);
-    let connections = 0;
-    for (let k = 0; k < report.count; k++) {
-      if (report.family[k] !== TRACK_FAMILY) connections++;
-    }
-    return connections;
+    this.placedAt(placement);
+    if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
+    const payload = this.payload(4);
+    payload[0] = 1;
+    payload[1] = placement;
+    payload[2] = dxLdu;
+    payload[3] = dzLdu;
+    return this.editCheck("keeps", 4)[0] === 1;
   }
 
   overlapOf(placement: number): number {
@@ -828,7 +717,7 @@ export class PlacementSearch implements IPlacementSearch {
   standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
     return this.bodies.standsOnTable(
-      this.held(placed.volumes, placed.pose),
+      this.held(placed.body.volumes, placed.pose),
       placement,
       tableYPlates * PLATE_LDU,
       covered,

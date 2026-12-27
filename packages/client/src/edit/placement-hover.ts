@@ -1,9 +1,10 @@
 import type { LatticePose } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
+import type { RailMismatch } from "./track-drag.ts";
 
 export type ConnectorGender = "male" | "female";
 
-export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger";
+export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger" | "sphere" | "box";
 
 export interface ConnectorSectionView {
   readonly profile: SectionProfile;
@@ -73,17 +74,24 @@ export interface AssistNeighbourhood {
 }
 
 export interface TrackMissed {
-  readonly trackMiss: Reason;
+  readonly trackMiss: ReadonlyArray<Reason>;
+  readonly trackFit: LatticePose | null;
 }
 
 export interface SeamShortfall {
   readonly partner: PlacedModelView | null;
   readonly pinsMet: number;
   readonly pinPlaces: number;
+  readonly endsJoined: number;
   readonly endsMissed: number;
+  readonly missSource: "near" | "pinned";
   readonly missAlongLdu: number;
   readonly missAsideLdu: number;
   readonly missPlates: number;
+}
+
+export interface TrackMixed {
+  readonly mixedRails: RailMismatch;
 }
 
 export interface PlacementHover {
@@ -97,6 +105,7 @@ export interface PlacementHover {
   readonly restsOn: ReadonlyArray<PlacedModelView>;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly refills?: number | undefined;
+  readonly replacesTrack?: number | undefined;
   readonly turnBlocksSnap: boolean;
   readonly turnMates: ReadonlyArray<HoverMateCount>;
   readonly turnJoints: number;
@@ -109,8 +118,10 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
   readonly trackEnds: number;
   readonly trackJoins: number;
-  readonly trackMiss?: Reason;
+  readonly trackMiss?: ReadonlyArray<Reason>;
+  readonly trackFit?: LatticePose | null;
   readonly seam?: ReadonlyArray<SeamShortfall>;
+  readonly mixedRails?: RailMismatch;
 }
 
 export interface LeftJoinView {

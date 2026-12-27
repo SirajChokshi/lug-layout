@@ -25,6 +25,29 @@ const SCENERY = {
 const PLAN = { id: 9, name: "Tables", kind: "plan", visible: true, locked: false, opacity: 100 };
 
 describe("LayerTable", () => {
+  it("removes an unlocked layer and keeps the others in order, refusing the base layer, a locked layer, the only notes layer and an unlisted id", () => {
+    const notes = { ...PLAN, id: 3, name: "Notes", kind: "notes" };
+    const full = table([BASE_LAYER, notes, SCENERY, PLAN]);
+    const removed = full.removed(PLAN.id);
+
+    expect(removed.ok && removed.value.layers.map((layer) => layer.id)).toEqual([
+      BASE_LAYER_ID,
+      notes.id,
+      SCENERY.id,
+    ]);
+    expect(
+      [BASE_LAYER_ID, SCENERY.id, notes.id, 7].map((id) => {
+        const result = full.removed(id);
+        return result.ok ? "removed" : result.issues[0]?.message;
+      }),
+    ).toEqual([
+      "is the base layer, which every world keeps",
+      "is locked; unlock it before removing it",
+      "is the only notes layer, which every world keeps",
+      "isn't in the layer table",
+    ]);
+  });
+
   it("adds a layer on top, shown, unlocked and opaque, with the next id and its name trimmed", () => {
     const { table: grown, id } = created(table([BASE_LAYER, SCENERY, PLAN]), "  Track  ");
 

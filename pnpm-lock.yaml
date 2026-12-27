@@ -519,6 +519,9 @@ importers:
 
   packages/workers/sim-worker:
     dependencies:
+      '@brr/domain':
+        specifier: workspace:*
+        version: link:../../domain
       '@brr/rpc':
         specifier: workspace:*
         version: link:../../rpc
@@ -532,9 +535,6 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../../config
-      '@brr/domain':
-        specifier: workspace:*
-        version: link:../../domain
       '@brr/math':
         specifier: workspace:*
         version: link:../../math

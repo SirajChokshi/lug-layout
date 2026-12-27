@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { forwardedTo } from "../decode/index.ts";
 import {
   Count,
   LatticeLdu,
@@ -124,13 +125,13 @@ export const RulerNoteV2 = v.pipe(
     { kind: v.literal("ruler"), ...NoteFields, from: RulerEndV2, to: RulerEndV2, color: Rgb },
     strictMessage,
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["from"], ["to"]],
       (ruler) => !sameEnd(ruler.from, ruler.to),
       "is the same end as from: the ruler measures nothing",
     ),
-    ["to"],
+    "to",
   ),
 );
 export type RulerNoteV2 = v.InferOutput<typeof RulerNoteV2>;
@@ -212,13 +213,13 @@ export const NoteShardV2 = v.pipe(
     strictMessage,
   ),
   v.check((shard) => shard.notes.length > 0, "must hold a note"),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["notes"]],
       (shard) => notesInside(shard.superChunk, shard.notes),
       "must all be anchored inside the shard's super-chunk",
     ),
-    ["notes"],
+    "notes",
   ),
 );
 export type NoteShardV2 = v.InferOutput<typeof NoteShardV2>;

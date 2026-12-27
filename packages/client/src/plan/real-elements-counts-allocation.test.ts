@@ -31,6 +31,13 @@ const usersStation: RealElements = {
       expandedFrom: null,
       reason: "custom",
     },
+    {
+      part: "ldraw:2454",
+      ldrawColor: WHITE,
+      quantity: 3,
+      expandedFrom: null,
+      reason: "part",
+    },
   ],
 };
 
@@ -47,8 +54,8 @@ it("counts a placeable's real elements once, and reads them on every later fact 
   const counts = new PlaceableElementCounts();
   const placeable = {};
   expect(counts.known(placeable)).toBeUndefined();
-  expect(counts.remember(placeable, usersStation, signStandIn)).toEqual(
-    elementCounts(usersStation, signStandIn),
+  expect(counts.remember(placeable, usersStation, signStandIn, null)).toEqual(
+    elementCounts(usersStation, signStandIn, null),
   );
 
   const windows = allocationWindows(
@@ -59,7 +66,7 @@ it("counts a placeable's real elements once, and reads them on every later fact 
   );
 
   expect({ counts: counts.known(placeable), windows }).toEqual({
-    counts: { neverProduced: 0, explained: 1, unverifiable: 1 },
+    counts: { neverProduced: 0, setDrawn: 0, explained: 1, unverifiable: 1 },
     windows: Array.from({ length: MEASURED_WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
   });
 });

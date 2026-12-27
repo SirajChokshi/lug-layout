@@ -16,18 +16,13 @@ import {
 } from "./shapes.ts";
 
 const CURVE_CENTER: Point = [16, 16];
-const SWITCH_CENTER: Point = [20, 16];
 const RAIL = 2;
 const SLEEPER = 1.6;
 const SLEEPERS_SMALL = [196, 218, 240, 262] as const;
-const SLEEPERS_LARGE = [192, 208, 224, 240, 256] as const;
 
 const CURVED_TRACK: Glyph = [
   ...SLEEPERS_SMALL.map((degrees) =>
     radialBar(CURVE_CENTER, 5.5, 15.5, degrees, SLEEPER, "wood", { sizes: [16, 20] }),
-  ),
-  ...SLEEPERS_LARGE.map((degrees) =>
-    radialBar(CURVE_CENTER, 5.5, 15.5, degrees, SLEEPER, "wood", { sizes: [24] }),
   ),
   arcBand(CURVE_CENTER, 7, 7 + RAIL, 180, 270, "steel"),
   arcBand(CURVE_CENTER, 12, 12 + RAIL, 180, 270, "steel"),
@@ -191,17 +186,6 @@ export const ICON_GLYPHS = {
     rect(4, 1, RAIL, 14, "steel"),
     rect(10, 1, RAIL, 14, "steel"),
   ],
-  switch: [
-    rect(1, 12, 10, 2, "wood"),
-    rect(1, 7, 12, 2, "wood"),
-    rect(1, 2, 14, 2, "wood"),
-    rect(2, 1, RAIL, 15, "steel"),
-    rect(7, 1, RAIL, 15, "steel"),
-    arcBand(SWITCH_CENTER, 16, 16 + RAIL, 180, 232, "accent"),
-    arcBand(SWITCH_CENTER, 11, 11 + RAIL, 180, 240, "accent"),
-    circle(13, 13, 3, "ink", { sizes: [20, 24] }),
-    circle(13, 13, 2, "warn", { sizes: [20, 24] }),
-  ],
   train: [
     rect(2, 2, 3, 4, "ink"),
     rect(6, 4, 2, 2, "ink"),
@@ -223,7 +207,6 @@ export const ICON_GLYPHS = {
       [4, 14],
     ]),
   ],
-  stop: [rect(3, 3, 10, 10, "stop", { radius: 1 })],
   all: [
     rect(2, 2, 5, 5, "ink", { radius: 1 }),
     rect(9, 2, 5, 5, "tone", { radius: 1 }),
@@ -248,9 +231,6 @@ export const ICON_GLYPHS = {
     rect(1, 1, 14, 14, "go", { radius: 1 }),
     ...[5, 11].flatMap((y) =>
       [5, 11].map((x) => circle(x, y, 2, "paper", { opacity: 0.45, sizes: [16, 20] })),
-    ),
-    ...[4, 8, 12].flatMap((y) =>
-      [4, 8, 12].map((x) => circle(x, y, 1.5, "paper", { opacity: 0.45, sizes: [24] })),
     ),
   ],
   set: [
@@ -356,9 +336,30 @@ export const ICON_GLYPHS = {
     rect(6, 3, 1, 2, "ink"),
     rect(1, 14, 14, 1, "ink"),
   ],
+  "sound-on": [
+    rect(2, 6, 3, 4, "ink"),
+    poly("ink", [
+      [5, 6],
+      [9, 2],
+      [9, 14],
+      [5, 10],
+    ]),
+    arcBand([9, 8], 2.2, 3.4, -50, 50, "accent"),
+    arcBand([9, 8], 4.6, 5.8, -50, 50, "accent"),
+  ],
+  "sound-off": [
+    rect(2, 6, 3, 4, "ink"),
+    poly("ink", [
+      [5, 6],
+      [9, 2],
+      [9, 14],
+      [5, 10],
+    ]),
+    bar([10.5, 5.5], [14.5, 10.5], 1.4, "tone"),
+    bar([14.5, 5.5], [10.5, 10.5], 1.4, "tone"),
+  ],
   focus: [...frameCorners(), rect(5, 5, 6, 6, "accent", { radius: 1 }), rect(7, 7, 2, 2, "tint")],
   "zoom-in": [...magnifier("paper"), rect(4, 6, 5, 1, "ink"), rect(6, 4, 1, 5, "ink")],
-  "zoom-out": [...magnifier("paper"), rect(4, 6, 5, 1, "ink")],
   showcase: [
     rect(1, 2, 14, 12, "ink", { radius: 1 }),
     rect(2, 3, 12, 10, "tint"),
@@ -386,13 +387,6 @@ export const ICON_GLYPHS = {
     rect(3, 5, 2, 1, "accent"),
     rect(3, 7, 2, 1, "accent"),
     rect(3, 9, 2, 1, "accent"),
-  ],
-  minimap: [
-    rect(1, 1, 14, 14, "ink", { radius: 1 }),
-    rect(2, 2, 12, 12, "go"),
-    rect(2, 10, 12, 2, "tone"),
-    rect(7, 4, 6, 5, "accent"),
-    rect(8, 5, 4, 3, "go"),
   ],
   world: [
     poly("ink", [

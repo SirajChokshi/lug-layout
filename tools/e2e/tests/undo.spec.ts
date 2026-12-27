@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type Pose } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseFromFileMenu,
+  newWorldFromFileMenu,
+  startEmpty,
+  type Pose,
+} from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const MARKET_STREET = "omr:10190-1";
@@ -151,4 +158,58 @@ test("the Edit menu keeps a long Redo label inside it without scrolling sideways
       return { sideways: list.scrollWidth - list.clientWidth, clippedKeys: clipped.length };
     }),
   ).toEqual({ sideways: 0, clippedKeys: 0 });
+});
+
+const OWN_MODULE = "my-pin-module.ldr";
+
+function ownModule(): string {
+  return [
+    "0 My pin module, a user's own model built from official parts",
+    `0 Name: ${OWN_MODULE}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "",
+  ].join("\n");
+}
+
+test("a world's undo and redo stay with it across opening another world and back and across a reload", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const modelFile = test.info().outputPath(OWN_MODULE);
+  await writeFile(modelFile, ownModule());
+  const model = await editor.importModel(modelFile);
+  expect(model.status, model.text).toBe("placeable");
+  await editor.escape();
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
+  await editor.placeAt(model.item, { x: 640, z: 0 });
+  await editor.escape();
+  const edited = await editor.poses();
+  expect(edited).toHaveLength(2);
+  const first = (await page.locator(".world-title").getAttribute("data-world-id")) ?? "";
+  const undoButton = page.locator('[data-action="undo"]');
+  const redoButton = page.locator('[data-action="redo"]');
+
+  await newWorldFromFileMenu(page, "Second");
+  await startEmpty(page);
+  await expect(undoButton).toBeDisabled();
+  await chooseFromFileMenu(page, "open-world");
+  await page
+    .locator(`.worlds-dialog [data-world-row="${first}"]`)
+    .getByRole("button", { name: "Open" })
+    .click();
+  await expect(page.locator(".world-title")).toHaveAttribute("data-world-id", first);
+  await expect(page.locator(".worlds-dialog")).toHaveCount(0);
+  await expect(undoButton).toBeEnabled();
+  await editor.undo();
+  expect(await editor.poses()).toHaveLength(1);
+  await expect(redoButton).toBeEnabled();
+
+  await editor.reload();
+  await expect(redoButton).toBeEnabled();
+  await editor.redo();
+  expect(await editor.poses()).toEqual(edited);
 });

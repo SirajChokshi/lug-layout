@@ -1,7 +1,25 @@
 mod clock;
+#[cfg(feature = "plugins")]
+mod facts;
+#[cfg(not(feature = "plugins"))]
+mod facts {
+    pub fn handles(_: &serde_json::Value) -> bool {
+        false
+    }
+
+    pub fn measure(
+        _: &serde_json::Value,
+        _: &crate::tracking::TrackingLibrary,
+        _: &brick_compile::bake::RecordShelf,
+        _: Option<&brick_compile::bake::KeptParts>,
+    ) -> Result<serde_json::Value, String> {
+        Err("this compiler ships no part facts".to_string())
+    }
+}
 mod connectors;
 mod faces;
 mod frame;
+mod layout_file;
 mod reply;
 mod request;
 mod session;

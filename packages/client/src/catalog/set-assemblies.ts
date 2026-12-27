@@ -1,15 +1,17 @@
 import type { DirectAssembly } from "@brr/domain";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import {
+  ownOrFiledQuality,
   phraseScore,
-  scoredQuality,
   searchWords,
   spaced,
   textScore,
   weaker,
+  withSizeForms,
   withStems,
   type MatchQuality,
   type MatchScores,
+  type OwnAndFiledScore,
 } from "./search-text.ts";
 
 export interface SetAssemblies {
@@ -76,9 +78,13 @@ export class AssemblyIndex {
 
   constructor(private readonly assemblies: ReadonlyArray<SetAssemblyView>) {
     this.titleText = assemblies.map(({ title }) => spaced(searchWords(title)));
-    this.titleStems = assemblies.map(({ title }) => spaced(withStems(searchWords(title))));
+    this.titleStems = assemblies.map(({ title }) =>
+      spaced(withStems(withSizeForms(searchWords(title)))),
+    );
     this.setText = assemblies.map(({ setLabel }) => spaced(searchWords(setLabel)));
-    this.setStems = assemblies.map(({ setLabel }) => spaced(withStems(searchWords(setLabel))));
+    this.setStems = assemblies.map(({ setLabel }) =>
+      spaced(withStems(withSizeForms(searchWords(setLabel)))),
+    );
   }
 
   search(query: LibraryQuery): ReadonlyArray<SetAssemblyHit> {
@@ -86,14 +92,15 @@ export class AssemblyIndex {
     const hits: Array<SetAssemblyHit & { readonly score: number }> = [];
     this.assemblies.forEach((assembly, index) => {
       let score = 0;
-      let quality: MatchQuality = "exact";
+      let quality: MatchQuality = "named";
       for (const term of query.terms) {
-        const own = this.termScore(index, term);
-        if (term.negated ? own > 0 : own === 0) return;
+        const scores = this.termScore(index, term);
+        const best = Math.max(scores.own, scores.filed);
+        if (term.negated ? best > 0 : best === 0) return;
         if (term.negated) continue;
-        score += own;
+        score += best;
         const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
-        quality = weaker(quality, scoredQuality(own / words, SET_WORD.exact, SET_WORD.prefix));
+        quality = weaker(quality, ownOrFiledQuality(scores, words, TITLE_WORD, SET_WORD));
       }
       if (score > 0) hits.push({ assembly, quality, score });
     });
@@ -102,23 +109,23 @@ export class AssemblyIndex {
       .map(({ assembly, quality }) => ({ assembly, quality }));
   }
 
-  private termScore(index: number, term: QueryTerm): number {
+  private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
     switch (term.kind) {
       case "word":
-        return Math.max(
-          textScore(this.titleStems[index] ?? "", term.word, TITLE_WORD),
-          textScore(this.setStems[index] ?? "", term.word, SET_WORD),
-        );
+        return {
+          own: textScore(this.titleStems[index] ?? "", term.word, TITLE_WORD),
+          filed: textScore(this.setStems[index] ?? "", term.word, SET_WORD),
+        };
       case "number":
-        return Math.max(
-          textScore(this.titleText[index] ?? "", term.number, TITLE_WORD),
-          textScore(this.setText[index] ?? "", term.number, SET_WORD),
-        );
+        return {
+          own: textScore(this.titleText[index] ?? "", term.number, TITLE_WORD),
+          filed: textScore(this.setText[index] ?? "", term.number, SET_WORD),
+        };
       case "phrase":
-        return Math.max(
-          phraseScore(this.titleText[index] ?? "", term.words, TITLE_WORD),
-          phraseScore(this.setText[index] ?? "", term.words, SET_WORD),
-        );
+        return {
+          own: phraseScore(this.titleText[index] ?? "", term.words, TITLE_WORD),
+          filed: phraseScore(this.setText[index] ?? "", term.words, SET_WORD),
+        };
       default: {
         const unhandled: never = term;
         throw new Error(`unhandled query term ${String(unhandled)}`);

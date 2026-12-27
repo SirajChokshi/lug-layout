@@ -9,15 +9,14 @@ import {
   Quaternion,
   Scene,
   Sphere,
-  StandardDrawingPipeline,
   Vector3,
   WebGPUCoordinateSystem,
   type Camera,
-  type Object3D,
 } from "three/webgpu";
 import { expect, it } from "vitest";
+import { threesRenderList } from "./draw-order.test-support.ts";
 import { ProjectedTransparentOrder } from "./projected-transparent-order.ts";
-import { transparentSort, type RenderSortKey } from "./tie-order.ts";
+import { transparentSort } from "./tie-order.ts";
 
 const PART_SPHERES: readonly [Sphere, ...Sphere[]] = [
   new Sphere(new Vector3(15, 44, 0), 18.4),
@@ -82,38 +81,10 @@ function threesDrawOrder(
     mesh.userData["index"] = index;
     group.add(mesh);
   }
-  const pushed: Array<RenderSortKey & { readonly index: number }> = [];
-  const renderList = {
-    push: (
-      object: Object3D,
-      _geometry: unknown,
-      _material: unknown,
-      groupOrder: number,
-      z: number,
-    ) =>
-      pushed.push({
-        index: Number(object.userData["index"]),
-        groupOrder,
-        renderOrder: object.renderOrder,
-        z: camera.reversedDepth ? -z : z,
-      }),
-  };
-  const pipeline = new StandardDrawingPipeline();
-  Object.assign(pipeline, { renderer: { sortObjects: true } });
-  const project = pipeline.project.bind(pipeline) as unknown as (
-    object: Object3D,
-    camera: Camera,
-    groupOrder: number,
-    list: typeof renderList,
-    clippingContext: null,
-  ) => void;
-  const begin = pipeline.begin.bind(pipeline) as unknown as (
-    camera: Camera,
-    renderContext: object,
-  ) => void;
-  begin(camera, {});
-  project(scene, camera, 0, renderList, null);
-  return pushed.toSorted(transparentSort).map(({ index }) => index);
+  return threesRenderList(scene, camera)
+    .map((item) => ({ ...item, z: camera.reversedDepth ? -item.z : item.z }))
+    .toSorted(transparentSort)
+    .map(({ object }) => Number(object.userData["index"]));
 }
 
 function perspectiveCamera(random: () => number): PerspectiveCamera {
@@ -124,8 +95,7 @@ function perspectiveCamera(random: () => number): PerspectiveCamera {
   return camera;
 }
 
-function webGpuCamera(random: () => number): Camera {
-  const camera = perspectiveCamera(random);
+function webGpu(camera: PerspectiveCamera): Camera {
   camera.coordinateSystem = WebGPUCoordinateSystem;
   camera.updateProjectionMatrix();
   return camera;
@@ -136,13 +106,6 @@ function cuttingCamera(random: () => number): PerspectiveCamera {
   camera.position.set((random() - 0.5) * 1500, 40 + random() * 60, (random() - 0.5) * 1500);
   camera.lookAt((random() - 0.5) * 4000, 30, (random() - 0.5) * 4000);
   camera.updateMatrixWorld();
-  return camera;
-}
-
-function webGpuCuttingCamera(random: () => number): Camera {
-  const camera = cuttingCamera(random);
-  camera.coordinateSystem = WebGPUCoordinateSystem;
-  camera.updateProjectionMatrix();
   return camera;
 }
 
@@ -181,9 +144,9 @@ it("culls and orders items exactly as three's drawing pipeline and the transpare
     const cameras = [
       perspectiveCamera(random),
       planCamera(random),
-      webGpuCamera(random),
+      webGpu(perspectiveCamera(random)),
       cuttingCamera(random),
-      webGpuCuttingCamera(random),
+      webGpu(cuttingCamera(random)),
       levelOrthographicCamera(random),
       reversed(perspectiveCamera(random)),
       reversed(cuttingCamera(random)),

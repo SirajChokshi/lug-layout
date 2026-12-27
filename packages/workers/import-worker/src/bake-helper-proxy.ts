@@ -28,8 +28,15 @@ export class BakeHelperProxy {
     port.start();
   }
 
+  private flexibleDonors: BakeHelperRequest["flexibleDonors"] = null;
+
   helper(): IBakeHelper {
-    return { bake: (request, library, records) => this.bake(request, library, records) };
+    return {
+      bake: (request, library, records) => this.bake(request, library, records),
+      useFlexibleDonors: (donors) => {
+        this.flexibleDonors = donors;
+      },
+    };
   }
 
   private async bake(
@@ -42,6 +49,7 @@ export class BakeHelperProxy {
         request,
         library: this.delta(library),
         records: records === null ? null : this.recordDelta(records),
+        flexibleDonors: this.flexibleDonors,
       }),
       this.broken,
     ]);

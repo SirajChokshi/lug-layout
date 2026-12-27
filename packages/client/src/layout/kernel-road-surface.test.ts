@@ -82,7 +82,7 @@ function boxesOf(parts: ReadonlyArray<PartShapeAsset>, instances: ReadonlyArray<
   return boxes;
 }
 
-function read(
+function surfaceOf(
   parts: ReadonlyArray<PartShapeAsset>,
   instances: ReadonlyArray<Instance>,
   grid: SurfaceGrid,
@@ -99,23 +99,20 @@ function read(
     boxesOf(parts, instances),
     grid,
     parts,
-  ).road;
+  );
+}
+
+function read(
+  parts: ReadonlyArray<PartShapeAsset>,
+  instances: ReadonlyArray<Instance>,
+  grid: SurfaceGrid,
+) {
+  return surfaceOf(parts, instances, grid).road;
 }
 
 function skippedOf(parts: ReadonlyArray<PartShapeAsset>, instances: ReadonlyArray<Instance>) {
-  const matrices = new Float64Array(instances.length * 12);
-  instances.forEach(({ transform }, i) => matrices.set(transform, i * 12));
-  return roadSurfaceOf(
-    testRoads,
-    {
-      count: instances.length,
-      partIndex: Uint16Array.from(instances.map(({ part: index }) => index)),
-      matrices,
-    },
-    boxesOf(parts, instances),
-    { cellX0: -1, cellZ0: -1, width: 2, depth: 2 },
-    parts,
-  ).skippedRoadParts;
+  return surfaceOf(parts, instances, { cellX0: -1, cellZ0: -1, width: 2, depth: 2 })
+    .skippedRoadParts;
 }
 
 function onePart(shape: PartShapeAsset) {
@@ -262,26 +259,23 @@ describe("roadSurfaceOf", () => {
     ).not.toBeNull();
   });
 
-  it("presents no road for an instance mirrored in x or z, and presents it for the same tile unmirrored", () => {
+  it("reads a mirrored instance's cells as the mirror image of the same tile's plain ones", () => {
     const corner = part("corner tile 2 x 2", {
       min: [-20, 0, -20],
       max: [20, TILE, 20],
       cells: ["f.", "ff"],
     });
     const grid = { cellX0: -1, cellZ0: -1, width: 2, depth: 2 };
-    const plain = read([corner], [{ part: 0, transform: turned(0, [0, 0, 0]) }], grid);
-    const inX = read(
-      [corner],
-      [{ part: 0, transform: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }],
-      grid,
+    const plain = rowsOf(read([corner], [{ part: 0, transform: turned(0, [0, 0, 0]) }], grid));
+    const inX = rowsOf(
+      read([corner], [{ part: 0, transform: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }], grid),
     );
-    const inZ = read(
-      [corner],
-      [{ part: 0, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0] }],
-      grid,
+    const inZ = rowsOf(
+      read([corner], [{ part: 0, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0] }], grid),
     );
-    expect(rowsOf(plain)).toEqual(["R.", "RR"]);
-    expect([inX, inZ]).toEqual([null, null]);
+    expect(plain).toEqual(["R.", "RR"]);
+    expect(inX).toEqual(plain.map((row) => [...row].toReversed().join("")));
+    expect(inZ).toEqual(plain.toReversed());
   });
 
   it("presents no road for a tile half a stud off the grid, whose flat cells sit on no cell of it", () => {

@@ -53,7 +53,6 @@ interface MemberTemplate {
 
 interface Placement {
   readonly model: ModelConnectors;
-  readonly firstRun: number;
   readonly members: ReadonlyArray<MemberRecord>;
   owner: number;
   x: number;
@@ -276,7 +275,6 @@ export class TrackEndFinder implements PluginMateFinder {
     this.nextRunFrame += runsOf(model);
     return {
       model,
-      firstRun,
       members: this.templatesOf(model).map((template) => ({
         owner: 0,
         piece: template.piece,

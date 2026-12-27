@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD } from "./editor-page.ts";
+import { EditorPage, STUD, TRACK_ITEM } from "./editor-page.ts";
 
 const PLATE_LDU = 4 * STUD;
 const PLATES = 6;
 const AT = { x: 20 * STUD, z: 8 * STUD };
 const PHONE_LANDSCAPE = { width: 852, height: 393 };
+const PHONE_UPRIGHT = { width: 390, height: 844 };
 const LAPTOP = { width: 1024, height: 768 };
 const LONG_NAME =
   "riverside-station-modular-with-platform-canopy-and-goods-shed-final-version-3-for-club-show.ldr";
@@ -136,4 +137,19 @@ test("an outcome too long for one row stays on one row with its full text, and F
     painted: reading.painted,
     coveredProbes: reading.coveredProbes,
   }).toEqual({ fullName: true, rows: 1, painted: true, coveredProbes: 0 });
+});
+
+test("a refusal too long for an upright phone wraps, so all of it can be read", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -160, z: 0 }, { x: 160, z: 0 });
+  await editor.escape();
+  await page.setViewportSize(PHONE_UPRIGHT);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  const outcome = page.locator(".tool-outcome");
+  await expect(outcome).toContainText("no train is on the rails");
+
+  expect(await outcome.evaluate((card) => card.scrollWidth - card.clientWidth)).toBe(0);
 });

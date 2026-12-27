@@ -425,6 +425,7 @@ impl LiftRefill {
             let mut open = OpenCells {
                 open: &mut self.open,
                 width,
+                excluded: &[],
             };
             if !tile_exactly(&mut open, &self.sizes, &mut self.placed, &mut self.budget) {
                 return false;

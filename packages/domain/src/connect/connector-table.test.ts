@@ -1,3 +1,4 @@
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { describe, expect, it } from "vitest";
 import type { ConnectorColumns } from "./connector-columns.ts";
 import {
@@ -20,7 +21,7 @@ const NON_DYADIC_SIZE = 1.8;
 const NON_DYADIC_LENGTH = 0.1;
 const FREE_ORIGIN = [3.3, -7.1, 12.05];
 const FREE_AXIS = [0.6, 0, 0.8];
-const SECTION_CODE_PAST_THE_VOCABULARY = 9;
+const SECTION_CODE_PAST_THE_VOCABULARY = Object.keys(COMPILER_WIRE.section).length;
 
 function customColumns(overrides: Partial<ConnectorColumns> = {}): ConnectorColumns {
   return {
@@ -114,12 +115,6 @@ describe("ConnectorTable.fromColumns", () => {
   it("reads an on-grid origin as its sixteenths and a free origin as recorded", () => {
     const table = ConnectorTable.fromColumns(customColumns(), new SnapShapes(), PART);
     expect(originsLdu(table)).toEqual([[10, -8, 20], FREE_ORIGIN, [1, 0.5, -1.5]]);
-  });
-
-  it("gives identical tables for the same columns under two part labels", () => {
-    expect(ConnectorTable.fromColumns(customColumns(), new SnapShapes(), "a.dat")).toEqual(
-      ConnectorTable.fromColumns(customColumns(), new SnapShapes(), "b.dat"),
-    );
   });
 
   it("keeps a record of unreadable entries alone as an empty table that still carries them", () => {

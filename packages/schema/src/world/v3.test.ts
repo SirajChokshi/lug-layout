@@ -12,7 +12,7 @@ import richShard from "../../../test-fixtures/world-schema/v2/shards/0_0.json" w
 import richManifestV3 from "../../../test-fixtures/world-schema/v3/manifest.json" with { type: "json" };
 import richShardV3 from "../../../test-fixtures/world-schema/v3/shards/0_0.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
-import { decode } from "../decode/index.ts";
+import { decode, issueText } from "../decode/index.ts";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
@@ -80,6 +80,74 @@ function pose(heading: number, position: ReadonlyArray<number>, height: number) 
 const AT_ORIGIN = [0, 0, 0, 0, 0, 0, 0, 0];
 
 describe("world schema v3", () => {
+  it("keeps stations in their own versioned file, leaves the manifest and notes as they were, and keeps a stations file of a newer version as it was written", () => {
+    const stations = {
+      format: "brr.stations",
+      schemaVersion: 1,
+      nextId: 8,
+      stations: [
+        {
+          id: 7,
+          piece: {
+            on: "track",
+            ref: "ldraw:53401",
+            heading: 0,
+            position: AT_ORIGIN.map(String),
+            yPlates: 0,
+          },
+          route: 0,
+          direction: "backward",
+          offsetSixteenths: 1280,
+          stopSide: "left",
+          dwellTicks: 180,
+        },
+      ],
+      routes: [
+        {
+          train: {
+            on: "track",
+            ref: "ldraw:53401",
+            heading: 0,
+            position: AT_ORIGIN.map(String),
+            yPlates: 0,
+          },
+          stops: [7],
+        },
+      ],
+    } as const;
+    const files = new Map(RICH_V3);
+    files.set("stations.json", JSON.stringify(stations));
+    const read = readOk(files);
+    expect(read.stations).toEqual(stations);
+    const back = written(read);
+    expect(JSON.parse(back.get("stations.json") ?? "null")).toEqual(stations);
+    back.delete("stations.json");
+    expect(back).toEqual(RICH_V3);
+
+    const newerText = JSON.stringify({ ...stations, schemaVersion: 2, platforms: [] }, null, 2);
+    const newer = new Map(RICH_V3);
+    newer.set("stations.json", newerText);
+    const newerRead = readOk(newer);
+    expect(newerRead.stations).toEqual({ keptStations: newerText, schemaVersion: 2 });
+    expect(written(newerRead).get("stations.json")).toBe(newerText);
+
+    const { nextId: _nextId, ...older } = stations;
+    const beforeNextId = new Map(RICH_V3);
+    beforeNextId.set("stations.json", JSON.stringify(older));
+    expect(readOk(beforeNextId).stations).toEqual(older);
+
+    const reused = new Map(RICH_V3);
+    reused.set("stations.json", JSON.stringify({ ...stations, nextId: 7 }));
+    expect(readWorldFiles(reused).ok).toBe(false);
+
+    const dangling = new Map(RICH_V3);
+    dangling.set(
+      "stations.json",
+      JSON.stringify({ ...stations, routes: [{ ...stations.routes[0], stops: [8] }] }),
+    );
+    expect(readWorldFiles(dangling).ok).toBe(false);
+  });
+
   it("reads a v2 world and its v3 golden as the same world, and writes the golden back byte for byte", () => {
     expect(readOk(RICH_V3)).toEqual(readOk(RICH_V2));
     expect(written(readOk(RICH_V3))).toEqual(RICH_V3);
@@ -260,4 +328,59 @@ describe("world schema v3 poses that can't be read", () => {
       },
     ]);
   });
+});
+
+function firstRefusal(coefficient: string): string | undefined {
+  const position = CURVE.pose.position.map((kept, i) => (i === 3 ? coefficient : kept));
+  const [first] = shardIssues([BRICK], [{ ...CURVE, pose: { ...CURVE.pose, position } }]);
+  return first === undefined ? undefined : `${first.path}: ${first.message}`;
+}
+
+describe("a coefficient far too long to be a number this app stores", () => {
+  it("refuses a track coefficient twenty million digits long as outside the int64 range, without working the number out", () => {
+    expect(firstRefusal("9".repeat(20_000_000))).toBe(
+      `${SHARD_FILE}.track.0.pose.position.3: is outside the int64 range`,
+    );
+  }, 5_000);
+
+  it("still reads the longest coefficients an int64 holds, which the pose then refuses as further than a world reaches", () => {
+    const tooFar = `${SHARD_FILE}.track.0.pose.position: is outside the int32 LDU range`;
+    const tooLong = `${SHARD_FILE}.track.0.pose.position.3: is outside the int64 range`;
+
+    expect(
+      [
+        "-9223372036854775808",
+        "9223372036854775807",
+        "-9223372036854775809",
+        "9223372036854775808",
+      ].map(firstRefusal),
+    ).toEqual([tooFar, tooFar, tooLong, tooLong]);
+  });
+});
+
+describe("a shard filled with things that aren't records", () => {
+  it("names every one of 200,000 entries that isn't a placement without the work growing with the square of their number", () => {
+    const junk = { ...richShardV3, placements: Array.from({ length: 200_000 }, () => 0) };
+
+    const decoded = decodeWorldShard(junk, "shards/0_0.json");
+
+    expect(decoded.ok ? [] : [decoded.issues.length, decoded.issues.at(-1)]).toEqual([
+      200_000,
+      { path: "shards/0_0.json.placements.199999", message: "must be an object" },
+    ]);
+  }, 5_000);
+
+  it("refuses a world file whose shard lists 250,000 things that aren't placements, naming the first hundred and counting the rest", () => {
+    const junk = { ...richShardV3, placements: Array.from({ length: 250_000 }, () => 0) };
+
+    const read = readWorldFiles(new Map([...RICH_V3, ["shards/0_0.json", JSON.stringify(junk)]]));
+    const told = read.ok ? [] : issueText(read.issues).split("; ");
+
+    expect([told.length, told[0], told[99], told[100]]).toEqual([
+      101,
+      "shards/0_0.json.placements.0: must be an object",
+      "shards/0_0.json.placements.99: must be an object",
+      "and 249900 more",
+    ]);
+  }, 5_000);
 });

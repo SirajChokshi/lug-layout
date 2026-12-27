@@ -8,10 +8,12 @@ import {
 } from "./connector-table.ts";
 import { SnapMating } from "./mating.ts";
 import { ModelConnectors } from "./model-connectors.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { CAP_ROOT, SECTION_ROUND, SnapShapes } from "./snap-shapes.ts";
 
 const shapes = new SnapShapes();
-const mating = new SnapMating(shapes);
+const kernel = freshLayoutKernel();
+const mating = new SnapMating(kernel.bindShapes(shapes));
 const STUD = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [6], [4]);
 const IDENTITY = Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
 
@@ -33,6 +35,6 @@ export function studs(count: number): ModelConnectors {
       ),
     ],
     { count: 1, partIndex: [0], matrices: IDENTITY },
-    mating,
+    { kernel, shapes: mating.shapes },
   );
 }

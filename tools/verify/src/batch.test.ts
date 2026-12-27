@@ -25,8 +25,12 @@ function commit(files: Readonly<Record<string, string>>, message: string): strin
   return git("rev-parse", "HEAD");
 }
 
-function pullRequest(number: number, files: Readonly<Record<string, string>>): Candidate {
-  git("checkout", "--quiet", "-b", `pull-${number}`, "main");
+function pullRequest(
+  number: number,
+  files: Readonly<Record<string, string>>,
+  from = "main",
+): Candidate {
+  git("checkout", "--quiet", "-b", `pull-${number}`, from);
   const head = commit(files, `work on ${number}`);
   git("checkout", "--quiet", "main");
   return { number, head, title: `Change ${number}`, message: `Why ${number}` };
@@ -49,13 +53,23 @@ function tested(runs: string[] = []): (landings: ReadonlyArray<Landing>) => Prom
   };
 }
 
-function mainThatSquashes(before: (candidate: Candidate) => void = () => {}): MainBranch {
+function mainThatMerges(
+  before: (candidate: Candidate) => void = () => {},
+  mergedTree: (landing: Landing) => string = ({ head }) =>
+    git("merge-tree", "--write-tree", "main", head),
+): MainBranch {
   return {
     tip: () => git("rev-parse", "main"),
+    mergedTree: async (landing) => mergedTree(landing),
     merge: async (landing) => {
       before(landing);
-      git("merge", "--quiet", "--squash", "--no-stat", landing.head);
-      git("commit", "--quiet", "--message", `${landing.title} (#${landing.number})`);
+      const subject = `${landing.title} (#${landing.number})`;
+      if (landing.method === "merge") {
+        git("merge", "--quiet", "--no-ff", "--no-stat", "--message", subject, landing.head);
+      } else {
+        git("merge", "--quiet", "--squash", "--no-stat", landing.head);
+        git("commit", "--quiet", "--message", subject);
+      }
       return git("rev-parse", "main");
     },
   };
@@ -67,7 +81,7 @@ async function landedInGroups(pulls: ReadonlyArray<Candidate>): Promise<Readonly
   while (waiting.length > 0) {
     const base = git("rev-parse", "main");
     const group = await passingBatch(repository, base, waiting, tested());
-    await landBatch(repository, base, group.landings, mainThatSquashes(), () => {});
+    await landBatch(repository, base, group.landings, mainThatMerges(), () => {});
     leftOut.push(...group.leftOut);
     waiting = group.later;
   }
@@ -75,7 +89,7 @@ async function landedInGroups(pulls: ReadonlyArray<Candidate>): Promise<Readonly
 }
 
 function subjectsSince(base: string): ReadonlyArray<string> {
-  const log = git("log", "--reverse", "--format=%s", `${base}..main`);
+  const log = git("log", "--reverse", "--first-parent", "--format=%s", `${base}..main`);
   return log === "" ? [] : log.split("\n");
 }
 
@@ -101,7 +115,7 @@ describe("a group of pull requests", { timeout: 60_000 }, () => {
     const base = commit({ "other.txt": "define seat\n" }, "main moves");
     const runs: string[] = [];
     const { landings, leftOut, later } = await passingBatch(repository, base, pulls, tested(runs));
-    await landBatch(repository, base, landings, mainThatSquashes(), () => {});
+    await landBatch(repository, base, landings, mainThatMerges(), () => {});
 
     expect([leftOut, later]).toEqual([[], []]);
     expect(subjectsSince(base)).toEqual(["Change 1 (#1)", "Change 2 (#2)", "Change 3 (#3)"]);
@@ -120,7 +134,9 @@ describe("a group of pull requests", { timeout: 60_000 }, () => {
     const { landings, leftOut, later } = await passingBatch(repository, base, pulls, tested());
 
     expect(landings.map(({ number }) => number)).toEqual([1, 2]);
-    expect(leftOut).toEqual([{ number: 3, why: "fails its tests on top of main, #1, #2" }]);
+    expect(leftOut.map(({ number, why }) => [number, why])).toEqual([
+      [3, "fails its tests on top of main, #1, #2"],
+    ]);
     expect(later.map(({ number }) => number)).toEqual([4, 5]);
     expect(everyCallResolves(landings.at(-1)?.commit ?? "")).toBe(true);
   });
@@ -141,7 +157,7 @@ describe("a group of pull requests", { timeout: 60_000 }, () => {
     expect(new Map(leftOut.map(({ number, why }) => [number, why]))).toEqual(
       new Map([
         [2, "fails its tests on top of main, #1"],
-        [4, "conflicts with main, #3"],
+        [4, "conflicts with #3; merge main into it once that is in, and push"],
         [5, "fails its tests on top of main, #3"],
         [7, "changes nothing on top of main, #6"],
       ]),
@@ -150,15 +166,120 @@ describe("a group of pull requests", { timeout: 60_000 }, () => {
     expect(everyCallResolves("main")).toBe(true);
   });
 
+  it("lands a pull request in the same group as the one its branch is built on", async () => {
+    const first = pullRequest(1, { "notes.txt": "first, then one\n" });
+    const pulls = [
+      first,
+      pullRequest(2, { "notes.txt": "first, then one, then two\n" }, first.head),
+      pullRequest(3, { "three.txt": "call snap\n" }),
+    ];
+    const base = commit({ "other.txt": "define seat\n" }, "main moves");
+    const runs: string[] = [];
+    const { landings, leftOut, later } = await passingBatch(repository, base, pulls, tested(runs));
+    await landBatch(repository, base, landings, mainThatMerges(), () => {});
+
+    expect([leftOut, later]).toEqual([[], []]);
+    expect(landings.map(({ method }) => method)).toEqual(["merge", "squash", "squash"]);
+    expect(subjectsSince(base)).toEqual(["Change 1 (#1)", "Change 2 (#2)", "Change 3 (#3)"]);
+    expect(runs).toEqual([git("rev-parse", "main^{tree}")]);
+    expect(git("show", "main:notes.txt")).toBe("first, then one, then two");
+  });
+
+  it("leaves out a pull request built on one that was left out, so its commits can't land under another name", async () => {
+    const broken = pullRequest(1, { "one.txt": "call missing\n" });
+    const pulls = [
+      broken,
+      pullRequest(2, { "two.txt": "call snap\n" }, broken.head),
+      pullRequest(3, { "three.txt": "call snap\n" }, git("rev-parse", "pull-2")),
+      pullRequest(4, { "four.txt": "call snap\n" }),
+    ];
+    const base = git("rev-parse", "main");
+    const leftOut = await landedInGroups(pulls);
+
+    expect(new Map(leftOut.map(({ number, why }) => [number, why]))).toEqual(
+      new Map([
+        [1, "fails its tests on top of main"],
+        [2, "is built on #1, which was left out"],
+        [3, "is built on #1, which was left out"],
+      ]),
+    );
+    expect(subjectsSince(base)).toEqual(["Change 4 (#4)"]);
+  });
+
+  it("holds back what is built on a refused pull request, and nothing else", async () => {
+    const refused = { ...pullRequest(1, { "one.txt": "call snap\n" }), refused: "isn't open" };
+    const pulls = [
+      refused,
+      pullRequest(2, { "two.txt": "call snap\n" }, refused.head),
+      pullRequest(3, { "three.txt": "call snap\n" }),
+    ];
+    const base = git("rev-parse", "main");
+    const leftOut = await landedInGroups(pulls);
+
+    expect(leftOut).toEqual([
+      { number: 1, why: "isn't open" },
+      { number: 2, why: "is built on #1, which was left out" },
+    ]);
+    expect(subjectsSince(base)).toEqual(["Change 3 (#3)"]);
+  });
+
+  it("still lands one of two pull requests built on the same one when the other fails", async () => {
+    const shared = pullRequest(1, { "notes.txt": "first, then one\n" });
+    const pulls = [
+      shared,
+      pullRequest(2, { "two.txt": "call missing\n" }, shared.head),
+      pullRequest(3, { "notes.txt": "first, then one, then three\n" }, shared.head),
+    ];
+    const base = git("rev-parse", "main");
+    const leftOut = await landedInGroups(pulls);
+
+    expect(leftOut).toEqual([{ number: 2, why: "fails its tests on top of main, #1" }]);
+    expect(subjectsSince(base)).toEqual(["Change 1 (#1)", "Change 3 (#3)"]);
+    expect(git("show", "main:notes.txt")).toBe("first, then one, then three");
+  });
+
+  it("lands a pull request built on an older head of one that has since moved on", async () => {
+    const olderHead = pullRequest(1, { "notes.txt": "first, then one\n" }).head;
+    const second = pullRequest(2, { "notes.txt": "first, then one, then two\n" }, olderHead);
+    git("checkout", "--quiet", "pull-1");
+    const first = { number: 1, head: commit({ "one.txt": "call snap\n" }, "more work on 1") };
+    git("checkout", "--quiet", "main");
+    const pulls = [{ ...first, title: "Change 1", message: "Why 1" }, second];
+    const base = git("rev-parse", "main");
+    const leftOut = await landedInGroups(pulls);
+
+    expect(leftOut).toEqual([]);
+    expect(subjectsSince(base)).toEqual(["Change 1 (#1)", "Change 2 (#2)"]);
+    expect(git("show", "main:notes.txt")).toBe("first, then one, then two");
+  });
+
+  it("merges nothing when GitHub's merge of a pull request isn't the files that were tested", async () => {
+    const base = git("rev-parse", "main");
+    const pulls = [
+      pullRequest(1, { "one.txt": "call snap\n" }),
+      pullRequest(2, { "two.txt": "call snap\n" }),
+    ];
+    const { landings } = await passingBatch(repository, base, pulls, tested());
+    const main = mainThatMerges(
+      () => {},
+      () => git("rev-parse", "main^{tree}"),
+    );
+
+    await expect(landBatch(repository, base, landings, main, () => {})).rejects.toThrow(
+      /GitHub would merge #1 into files that aren't the ones tested/,
+    );
+    expect(subjectsSince(base)).toEqual([]);
+  });
+
   it("lands nothing once main has moved past the commit it was tested on", async () => {
     const base = git("rev-parse", "main");
     const pulls = [pullRequest(1, { "one.txt": "call snap\n" })];
     const { landings } = await passingBatch(repository, base, pulls, tested());
     commit({ "other.txt": "define seat\n" }, "someone else lands");
 
-    await expect(
-      landBatch(repository, base, landings, mainThatSquashes(), () => {}),
-    ).rejects.toThrow(/main moved/);
+    await expect(landBatch(repository, base, landings, mainThatMerges(), () => {})).rejects.toThrow(
+      /main moved/,
+    );
     expect(subjectsSince(base)).toEqual(["someone else lands"]);
   });
 
@@ -169,7 +290,7 @@ describe("a group of pull requests", { timeout: 60_000 }, () => {
       pullRequest(2, { "two.txt": "call snap\n" }),
     ];
     const { landings } = await passingBatch(repository, base, pulls, tested());
-    const main = mainThatSquashes(() => commit({ "other.txt": "define seat\n" }, "a racing push"));
+    const main = mainThatMerges(() => commit({ "other.txt": "define seat\n" }, "a racing push"));
 
     await expect(landBatch(repository, base, landings, main, () => {})).rejects.toThrow(
       /#1 landed as .* aren't the ones tested/,

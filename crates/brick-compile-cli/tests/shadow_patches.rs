@@ -410,3 +410,66 @@ fn a_square_socket_already_centred_off_the_grid_along_its_axis_or_wider_than_its
         .manifest(json!([position_entry("socket")]), json!([]));
     assert!(failure(&wide.run()).contains("socket is 14 LDU wide along x, not 12"));
 }
+
+fn cv_scenario(name: &str) -> Scenario {
+    let scenario = Scenario::new(name);
+    let parts = scenario.root.join("ldraw/parts");
+    let linked = parts.join("s");
+    let bundle = fs::read_link(&linked).expect("linked bundle subparts");
+    fs::remove_file(&linked).expect("unlink bundle subparts");
+    fs::create_dir_all(&linked).expect("scratch subparts");
+    for entry in fs::read_dir(bundle).expect("bundle subparts") {
+        let entry = entry.expect("readable entry");
+        symlink(entry.path(), linked.join(entry.file_name())).expect("link subpart");
+    }
+    let model =
+        fs::read_to_string(repo().join("packages/test-fixtures/user-files/my-cv-joints.mpd"))
+            .expect("the user's CV joints");
+    for section in model.split("0 FILE ").skip(1) {
+        let (name, body) = section.split_once('\n').expect("a section name");
+        let name = name.trim().replace('\\', "/");
+        if !name.ends_with(".dat") {
+            continue;
+        }
+        let body = body.split("0 NOFILE").next().unwrap_or_default();
+        fs::write(parts.join(name), body).expect("copy CV joint part");
+    }
+    fs::write(
+        scenario.root.join("shadow/parts/77590.dat"),
+        "0 !LDCAD SNAP_CLEAR\n0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]\n",
+    )
+    .expect("77590's declared CV joint snap");
+    scenario
+}
+
+#[test]
+fn a_users_own_cv_socket_is_patched_where_its_drawn_cup_is_centred() {
+    let scenario = cv_scenario("cv-socket");
+    let own = "0 My CV Socket\n0 BFC CERTIFY CCW\n1 16 20 0 40 1 0 0 0 1 0 0 0 1 4192.dat\n";
+    scenario.part("my-cv-socket", own, "").manifest(
+        json!([{ "added": "2026-12-22", "feature": "measuredSpheres", "part": "my-cv-socket", "status": "unverified" }]),
+        json!([]),
+    );
+    succeeds(&scenario.run());
+    let snaps: Vec<String> = scenario
+        .written("parts/my-cv-socket.dat")
+        .lines()
+        .filter(|line| line.starts_with("0 !LDCAD"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        snaps,
+        ["0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=20 0 40] [ori=1 0 0 0 1 0 0 0 1]"]
+    );
+    let manifest: Value =
+        serde_json::from_str(&scenario.written("manifest.json")).expect("manifest json");
+    let sphere = &manifest["patches"][0]["measured"]["spheres"][0];
+    assert_eq!(sphere["declared"]["part"], "parts/77590.dat");
+    assert_eq!(manifest["patches"][0]["status"], "unverified");
+    let held = cv_scenario("cv-held");
+    held.manifest(
+        json!([{ "added": "2026-12-22", "feature": "measuredSpheres", "part": "77590", "status": "unverified" }]),
+        json!([]),
+    );
+    assert!(failure(&held.run()).contains("already holds a sphere"));
+}

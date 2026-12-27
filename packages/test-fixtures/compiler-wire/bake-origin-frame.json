@@ -1,0 +1,124 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [32,20],
+      "columnTop": [52,20],
+      "flat": [32,0],
+      "footingCell": [104,32],
+      "footingInstance": [72,32],
+      "footprint": [0,32],
+      "partAims": [980,0],
+      "partBoxes": [344,624],
+      "partCell": [136,104],
+      "partInstance": [240,104],
+      "partSurfaceIndices": [968,0],
+      "partSurfaceInstanceMatrix": [980,0],
+      "partSurfaceInstanceMesh": [968,12],
+      "partSurfaceMeshes": [968,0],
+      "partSurfaceVertices": [968,0],
+      "unenclosed": [32,0],
+      "visibleBits": [980,4]
+    },
+    "cover": {
+      "cells": {"bottomY":0.0,"fieldStuds":[4,2],"origin":[-40.0,-20.0],"size":[5,2]},
+      "coveredStuds": 5,
+      "keptOpenBelow": 4,
+      "studs": 17
+    },
+    "instances": 3,
+    "lattice": {
+      "aabb": {"max":[40.5,56.0,20.0],"min":[-39.5,0.0,-20.0]},
+      "framed": true,
+      "phase": [10,10],
+      "phaseLayerAgreeing": 0,
+      "phaseLayerStuds": 0,
+      "phaseLayerY": 0.0
+    },
+    "offGridInstances": [
+      {"at":[8,384,0],"heading":0,"instance":0},
+      {"at":[8,768,0],"heading":0,"instance":1},
+      {"at":[168,896,160],"heading":0,"instance":2}
+    ],
+    "originFrame": {"offset":[0.5,0.0,0.0],"wrapper":true},
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 1,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "2-4cyli.dat",
+        "2-4edge.dat",
+        "box4t.dat",
+        "box5.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/2-4cyli.dat",
+        "parts/2-4edge.dat",
+        "parts/box4t.dat",
+        "parts/box5.dat"
+      ],
+      "files": [
+        {"bytes":[1112,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[1918,480],"path":"p/1-8edge.dat"},
+        {"bytes":[2398,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3941,683],"path":"p/2-4edge.dat"},
+        {"bytes":[4624,963],"path":"p/box4t.dat"},
+        {"bytes":[5587,963],"path":"p/box5.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "records": {
+      "files": [
+        {"bytes":[6550,8646],"reference":"3001.dat"},
+        {"bytes":[15196,157],"reference":"corpus-wide.dat"}
+      ],
+      "key": "compiler-wire-corpus-records",
+      "references": ["3001.dat","corpus-wide.dat"]
+    },
+    "request": {
+      "authoredPoseParts": ["74746"],
+      "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
+      "freeConnectors": [
+        {
+          "axis": [0.0,0.9659258262890683,0.25881904510252074],
+          "caps": 1,
+          "group": "peg",
+          "male": true,
+          "origin": [0.0,0.0,0.0],
+          "part": 0,
+          "sections": [{"code":0,"length":6.0,"size":2.0}],
+          "slide": false
+        }
+      ],
+      "glyph": true,
+      "keepParts": true,
+      "omrAuthoringIdentification": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [198,3],
+      "faceCaps": [519,21],
+      "faceDirections": [477,21],
+      "faceGenders": [498,21],
+      "faceGroups": [561,64],
+      "faceParts": [201,12],
+      "facePieces": [1070,42],
+      "faceSectionCodes": [713,21],
+      "faceSectionLengths": [902,168],
+      "faceSectionSizes": [734,168],
+      "faceSectionStarts": [625,88],
+      "faceSixteenths": [225,252],
+      "faceSlides": [540,21],
+      "faceStarts": [213,12],
+      "source": [0,198]
+    }
+  }
+}

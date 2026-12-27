@@ -163,3 +163,40 @@ it("refuses a file the BlueBrick reader refuses, with the reader's reason", asyn
     "this map was saved by a newer BlueBrick (data version 99)",
   );
 });
+
+it("refuses a map with one damaged character in a closing tag with the start and end of the reader's reason, however much of the file the reader quotes", async () => {
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
+  const source = { repo: "", commit: "", root: "" };
+  const unasked = new LdrawMirror(source, () => Promise.reject(new Error("the mirror is asked")));
+  const town = await readFile(new URL("club-town.bbm", blueBrickFixtures), "utf8");
+  const damaged = town.replace("</Version>", "</Version'>");
+  const refusalOf = async (map: string): Promise<string> => {
+    const refusal: unknown = await blueBrickLayout(
+      compiler,
+      unasked,
+      new TextEncoder().encode(map),
+      {
+        source,
+        colors: [],
+        omrModels: [],
+        bricklinkParts: {},
+        aliases: {},
+        track: { trackCatalog: { n: 16, pieces: [] }, trackShapes: [] },
+      },
+    ).catch((error: unknown) => error);
+    return refusal instanceof Error ? refusal.message : "";
+  };
+  const read = compiler.readBlueBrick(new TextEncoder().encode(damaged));
+  const quoted = read.status === "rejected" ? read.message : "";
+
+  const reason = await refusalOf(damaged);
+  const longer = await refusalOf(damaged.replace("<Comment>", `<Comment>${"a ".repeat(500_000)}`));
+
+  expect(quoted.length).toBeGreaterThan(700);
+  expect(reason).toBe(
+    `${quoted.slice(0, 400)} … (${quoted.length - 520} characters left out) … ${quoted.slice(-120)}`,
+  );
+  expect(longer).toBe(
+    `${quoted.slice(0, 400)} … (${(quoted.length + 1_000_000 - 520).toLocaleString("en-US")} characters left out) … ${quoted.slice(-120)}`,
+  );
+});

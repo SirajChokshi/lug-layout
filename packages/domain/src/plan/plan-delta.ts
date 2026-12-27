@@ -6,32 +6,12 @@ import { NO_MEETINGS } from "./seam-meetings.ts";
 import { TrackIssueRows } from "./track-issue-rows.ts";
 import type { TrackOutline } from "./track-outline.ts";
 import type { CarriedTrack } from "./plan-rules.ts";
+import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
 
 export const WRITE_ADD = 0;
 export const WRITE_UPDATE = 1;
 
 const INITIAL_ENTRIES = 16;
-
-function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<ArrayBuffer> {
-  if (array.length >= length) return array;
-  const grown = new Uint8Array(Math.max(length, array.length * 2));
-  grown.set(array);
-  return grown;
-}
-
-function roomInt32(array: Int32Array<ArrayBuffer>, length: number): Int32Array<ArrayBuffer> {
-  if (array.length >= length) return array;
-  const grown = new Int32Array(Math.max(length, array.length * 2));
-  grown.set(array);
-  return grown;
-}
-
-function roomFloat64(array: Float64Array<ArrayBuffer>, length: number): Float64Array<ArrayBuffer> {
-  if (array.length >= length) return array;
-  const grown = new Float64Array(Math.max(length, array.length * 2));
-  grown.set(array);
-  return grown;
-}
 
 export class PlanDelta {
   cleared = false;
@@ -64,6 +44,7 @@ export class PlanDelta {
   trackRunsWritten = false;
   trackRunCount = 0;
   trackRuns = new Int32Array(INITIAL_ENTRIES);
+  trackRunScopes = new Uint8Array(INITIAL_ENTRIES);
 
   reset(): void {
     this.cleared = false;
@@ -75,6 +56,8 @@ export class PlanDelta {
 
   writeTrackRuns(pieces: number): Int32Array {
     this.trackRuns = roomInt32(this.trackRuns, pieces);
+    this.trackRunScopes = roomUint8(this.trackRunScopes, pieces);
+    this.trackRunScopes.fill(0, 0, pieces);
     this.trackRunCount = pieces;
     this.trackRunsWritten = true;
     return this.trackRuns;

@@ -24,14 +24,6 @@ export const NO_MIXED_POWER_LOOPS = new MixedPowerLoops(
   new Int32Array(0),
 );
 
-function mixedPowerLoops(
-  jointEnd: Int32Array,
-  placementStart: Int32Array,
-  placements: Int32Array,
-): MixedPowerLoops {
-  return new MixedPowerLoops(jointEnd, placementStart, placements);
-}
-
 const NO_RAILS = new Uint8Array(0);
 
 export class MixedPowerLoopFinder extends LinkBlockFinder {
@@ -43,7 +35,7 @@ export class MixedPowerLoopFinder extends LinkBlockFinder {
     this.endPlacement = graph.endPlacement;
     this.searchBlocks(graph);
     this.rails = NO_RAILS;
-    return this.sections(NO_MIXED_POWER_LOOPS, mixedPowerLoops);
+    return this.sections(NO_MIXED_POWER_LOOPS, (a, b, c) => new MixedPowerLoops(a, b, c));
   }
 
   protected prepare(): void {}

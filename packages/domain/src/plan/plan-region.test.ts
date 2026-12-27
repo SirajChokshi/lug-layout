@@ -1,12 +1,28 @@
 import { expect, it } from "vitest";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import {
   mmRectFromWorld,
   mmRectInWorld,
   regionAround,
+  type BoundsGrower,
   roomRect,
   type LduRect,
   type PlanRegion,
 } from "./plan-region.ts";
+
+const kernel = freshLayoutKernel();
+const grow: BoundsGrower = (room, wanted, step) =>
+  kernel.boundsGrow(
+    room.minX,
+    room.maxX,
+    wanted.minX,
+    wanted.maxX,
+    room.minZ,
+    room.maxZ,
+    wanted.minZ,
+    wanted.maxZ,
+    step,
+  );
 
 const region: PlanRegion = {
   id: "plan-1",
@@ -56,7 +72,7 @@ it.each<[string, LduRect, LduRect]>([
 ])(
   "grows the room just enough around a rect %s, in whole chunks, without moving anything already in the world",
   (_, rect, room) => {
-    const grown = regionAround(region, rect);
+    const grown = regionAround(region, rect, grow);
     expect(roomRect(grown)).toEqual(room);
     for (const kind of ["rooms", "tables", "obstacles", "aisles"] as const) {
       expect(grown.footprint[kind].map((item) => mmRectInWorld(grown, item.rect))).toEqual(

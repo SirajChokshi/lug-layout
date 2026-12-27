@@ -3,7 +3,11 @@ import type { NoteRecordV2 } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
 import {
   EditHistory,
+  KEPT_HISTORY_STEPS,
+  NO_TRACK_CHANGE,
   type AppliedEdit,
+  type HistoryBinding,
+  type HistoryNames,
   type ConsistRef,
   type PlacementRef,
   type TrackPieceAt,
@@ -16,8 +20,15 @@ import {
   type GroupTagged,
 } from "./groups/group-table.ts";
 import { LayerTable } from "./layers/layer-table.ts";
-import { ConsistLayout, namedConsist } from "./rail/consist-layout.ts";
+import {
+  ConsistLayout,
+  consistMembers,
+  namedConsist,
+  type ConsistPose,
+} from "./rail/consist-layout.ts";
 import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
+import type { PlacementHandle } from "./world.ts";
+import { lcg } from "./random.test-support.ts";
 
 function livePlacements(world: World): string[] {
   const rows: string[] = [];
@@ -58,6 +69,8 @@ function liveConsists(layout: ConsistLayout): string[] {
     .toSorted();
 }
 
+const POSE = { refId: 1, colorId: 0, x: 0, z: 0, yPlates: 0, rot: 0, layer: 0, group: null };
+
 const TEXT_NOTE: NoteRecordV2 = {
   kind: "text",
   index: 0,
@@ -69,14 +82,6 @@ const TEXT_NOTE: NoteRecordV2 = {
   heightStuds: 2,
   color: "#000000",
 };
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
 
 function straightAt(index: number, x: bigint): TrackPieceAt {
   return {
@@ -268,19 +273,99 @@ describe("EditHistory", () => {
     LONG_SESSION_TIMEOUT_MS,
   );
 
+  it(
+    "keeps a moved or coupled train's place among the trains, and undo and redo put every train back in the order they stood, through a long session of placing, moving, coupling, removing, undoing and redoing",
+    () => {
+      const trains = new ConsistLayout();
+      const history = new EditHistory(new World(), trains);
+      const next = lcg(57);
+      const placed: ConsistRef[] = [];
+      const standing = () => trains.consists().map(({ pose }) => pose);
+      const placeOf = (train: ConsistRef) =>
+        trains.consists().findIndex((handle) => handle === train.handle);
+      const anchor = () => ({
+        track: {
+          kind: "laid" as const,
+          piece: next() % 5,
+          placement: POSE16_IDENTITY,
+          yPlates: 0,
+        },
+        route: next() % 2,
+        reversed: next() % 2 === 0,
+        offsetLdu: next() % 320,
+      });
+      const states = [standing()];
+      const walkedTo: ConsistPose[][] = [];
+      const stoodThere: ConsistPose[][] = [];
+      const strayed: number[] = [];
+      const walked = { undo: 0, redo: 0, removedTogether: 0, joined: 0 };
+      for (let step = 0; step < 600; step++) {
+        const choice = next() % 10;
+        const live = placed.filter((train) => train.handle !== null);
+        const train = live[next() % Math.max(1, live.length)];
+        const other = live[next() % Math.max(1, live.length)];
+        if (choice < 3) {
+          const stepped = choice === 2 ? history.redo() : history.undo();
+          if (stepped) walked[choice === 2 ? "redo" : "undo"] += 1;
+          walkedTo.push(standing());
+          stoodThere.push(states[history.undoDepth] ?? []);
+          continue;
+        }
+        if (choice === 3 || !train?.handle) {
+          const consist = history.placeConsist({
+            refId: next() % 7,
+            colorId: 0,
+            leadReversed: next() % 2 === 0,
+            anchor: anchor(),
+            coupled: [],
+          }).consists[0]?.consist;
+          if (consist) placed.push(consist);
+        } else if (choice === 4) {
+          history.removeConsist(train);
+        } else if (choice === 5 && other && other !== train) {
+          history.commit("remove", [], NO_TRACK_CHANGE, null, null, null, [
+            { consist: train, to: null },
+            { consist: other, to: null },
+          ]);
+          walked.removedTogether += 1;
+        } else if (choice === 6 && other?.handle && other !== train) {
+          const at = placeOf(other) - (placeOf(train) < placeOf(other) ? 1 : 0);
+          const { pose } = other.handle;
+          const joined = [...pose.coupled, ...consistMembers(train.handle.pose)];
+          history.commit("move", [], NO_TRACK_CHANGE, null, null, null, [
+            { consist: train, to: null },
+            { consist: other, to: { ...pose, anchor: anchor(), coupled: joined } },
+          ]);
+          if (placeOf(other) !== at) strayed.push(step);
+          walked.joined += 1;
+        } else {
+          const at = placeOf(train);
+          const { pose } = train.handle;
+          const wagon = { refId: next() % 7, colorId: 0, reversed: next() % 2 === 0 };
+          const coupled = choice === 7 ? [...pose.coupled, wagon] : pose.coupled;
+          history.replaceConsist(train, { ...pose, anchor: anchor(), coupled }, "move");
+          if (placeOf(train) !== at) strayed.push(step);
+        }
+        states.length = history.undoDepth;
+        states.push(standing());
+      }
+
+      expect(trains.size).toBeGreaterThan(1);
+      expect(Math.min(...Object.values(walked))).toBeGreaterThan(0);
+      expect(strayed).toEqual([]);
+      expect(walkedTo).toEqual(stoodThere);
+      while (history.undo()) expect(standing()).toEqual(states[history.undoDepth]);
+      expect(trains.size).toBe(0);
+      while (history.redo()) expect(standing()).toEqual(states[history.undoDepth]);
+      expect(history.undoDepth).toBe(states.length - 1);
+    },
+    LONG_SESSION_TIMEOUT_MS,
+  );
+
   it("reports what each step removed and added so a view can follow the placement", () => {
     const world = new World();
     const history = new EditHistory(world);
-    const placed = history.place({
-      refId: 3,
-      colorId: 2,
-      x: 40,
-      z: -60,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    const placed = history.place({ ...POSE, refId: 3, colorId: 2, x: 40, z: -60 });
     const placement = placed.changes[0]?.placement;
     if (!placement) throw new Error("place reported no change");
     const firstHandle = placement.handle;
@@ -497,16 +582,7 @@ describe("EditHistory", () => {
     const history = new EditHistory(world, new ConsistLayout(), {
       follow: (changes) => (changes.some((change) => change.before !== null) ? followed : null),
     });
-    const placed = history.place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    const placed = history.place(POSE);
     const placement = placed.changes[0]?.placement ?? null;
 
     const moved = history.commit("move", [
@@ -553,27 +629,9 @@ describe("EditHistory", () => {
     const world = new World();
     const history = new EditHistory(world);
     history.place({ refId: 1, colorId: 0, x: 0, z: 0, yPlates: 0, rot: 0, layer: 0, group: null });
-    history.place({
-      refId: 2,
-      colorId: 0,
-      x: 640,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    history.place({ ...POSE, refId: 2, x: 640 });
     history.undo();
-    history.place({
-      refId: 3,
-      colorId: 0,
-      x: 0,
-      z: 640,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    history.place({ ...POSE, refId: 3, z: 640 });
 
     expect(history.redoDepth).toBe(0);
     expect(history.redo()).toBeNull();
@@ -583,16 +641,7 @@ describe("EditHistory", () => {
   it("refuses an edit with an invalid pose without touching the world or the history", () => {
     const world = new World();
     const history = new EditHistory(world);
-    const placement = history.place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    }).changes[0]?.placement;
+    const placement = history.place(POSE).changes[0]?.placement;
     if (!placement) throw new Error("place reported no change");
     const before = livePlacements(world);
 
@@ -660,29 +709,39 @@ describe("EditHistory", () => {
     expect(history.undoDepth).toBe(1);
   });
 
+  it("refuses a train pose that can't stand, keeping the train, the undo steps and the redo steps", () => {
+    const trains = new ConsistLayout();
+    const history = new EditHistory(new World(), trains);
+    const pose: ConsistPose = {
+      refId: 3,
+      colorId: 1,
+      leadReversed: false,
+      anchor: {
+        track: { kind: "laid", piece: 2, placement: POSE16_IDENTITY, yPlates: 0 },
+        route: 0,
+        reversed: false,
+        offsetLdu: 40,
+      },
+      coupled: [],
+    };
+    const consist = history.placeConsist(pose).consists[0]?.consist;
+    if (!consist) throw new Error("the train wasn't placed");
+    history.placeConsist({ ...pose, refId: 4 });
+    history.undo();
+    const betweenLdu = { ...pose, anchor: { ...pose.anchor, offsetLdu: 0.5 } };
+
+    expect(() => history.replaceConsist(consist, betweenLdu, "move")).toThrow(RangeError);
+    expect(() => history.placeConsist(betweenLdu)).toThrow(RangeError);
+    expect(trains.consists().map((handle) => handle.pose)).toEqual([pose]);
+    expect({ undo: history.undoDepth, redo: history.redoDepth }).toEqual({ undo: 1, redo: 1 });
+    expect(history.removeConsist(consist).consists[0]?.from).toEqual(pose);
+  });
+
   it("refuses placements it does not hold in the world", () => {
     const world = new World();
     const history = new EditHistory(world);
-    const placement = history.place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    }).changes[0]?.placement;
-    const foreign = new EditHistory(new World()).place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    }).changes[0]?.placement;
+    const placement = history.place(POSE).changes[0]?.placement;
+    const foreign = new EditHistory(new World()).place(POSE).changes[0]?.placement;
     if (!placement || !foreign) throw new Error("place reported no change");
 
     expect(() => history.rotate(foreign)).toThrow(/another edit history/u);
@@ -694,16 +753,7 @@ describe("EditHistory", () => {
   });
 });
 
-const STRAIGHT = {
-  refId: 1,
-  colorId: 0,
-  x: 40,
-  z: -60,
-  yPlates: 0,
-  rot: 1,
-  layer: 0,
-  group: null,
-};
+const STRAIGHT = { ...POSE, x: 40, z: -60, rot: 1 };
 const labelled = (world: World) =>
   [...world.chunks()].flatMap((view) => {
     const name = world.nameIn(view);
@@ -752,5 +802,71 @@ describe("placement names and owners", () => {
     expect(() => history.relabel([{ placement, labels: { name: "  " } }])).toThrow(RangeError);
     expect(() => history.relabel([{ placement, labels: { name: " Maria " } }])).toThrow(RangeError);
     expect(labelled(world)).toEqual(["680,-60 5 -"]);
+  });
+});
+
+function bindingOf(
+  handles: ReadonlyArray<PlacementHandle>,
+  trains: ConsistLayout,
+  history: EditHistory,
+): HistoryBinding {
+  return {
+    placementRef: (handle) => history.adopt(handle),
+    consists: () => trains.consists(),
+    consistRef: (handle) => history.adoptConsist(handle),
+  };
+}
+
+describe("kept history", () => {
+  const names: HistoryNames = {
+    refName: (refId) => `ref-${refId}`,
+    refId: (name) => Number(name.slice(4)),
+    pieceName: (piece) => `piece-${piece}`,
+    pieceIndex: (name) => Number(name.slice(6)),
+  };
+
+  it("keeps only the newest 200 steps, dropping the oldest", () => {
+    const world = new World();
+    const trains = new ConsistLayout();
+    const history = new EditHistory(world, trains);
+    const extra = 5;
+    const handles: PlacementHandle[] = [];
+    for (let step = 0; step < KEPT_HISTORY_STEPS + extra; step++) {
+      const edit = history.commit("place", [
+        {
+          placement: null,
+          to: {
+            refId: 0,
+            colorId: 0,
+            x: step * STUD_LDU,
+            z: 0,
+            yPlates: 0,
+            rot: 0,
+            layer: 0,
+            group: null,
+          },
+        },
+      ]);
+      const added = edit.changes[0]?.added;
+      if (added) handles.push(added);
+    }
+    history.undo();
+    history.undo();
+    const live = handles.slice(0, handles.length - 2);
+    const kept = history.stored(names, bindingOf(live, trains, history));
+    expect(kept).not.toBeNull();
+    if (!kept) return;
+    expect(kept.done.length + kept.undone.length).toBe(KEPT_HISTORY_STEPS);
+    expect(kept.undone).toHaveLength(2);
+    expect(kept.done[0]?.changes[0]?.after?.x).toBe(extra * STUD_LDU);
+    expect(kept.done.at(-1)?.changes[0]?.after?.x).toBe(
+      (KEPT_HISTORY_STEPS + extra - 3) * STUD_LDU,
+    );
+
+    const reopened = new EditHistory(world, trains);
+    const oversized = { ...kept, done: [...kept.done.slice(0, extra), ...kept.done] };
+    expect(reopened.restoreStored(oversized, names, bindingOf(live, trains, reopened))).toBe(true);
+    expect(reopened.undoDepth + reopened.redoDepth).toBe(KEPT_HISTORY_STEPS);
+    expect(reopened.redoDepth).toBe(2);
   });
 });

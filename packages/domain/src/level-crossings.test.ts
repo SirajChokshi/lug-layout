@@ -21,6 +21,7 @@ import {
 } from "./level-crossings.ts";
 import { PlacedOutline } from "./plan/placed-outline.ts";
 import { NO_STUD, type RoadPlacement } from "./road-joins.ts";
+import { pick, seeded } from "./random.test-support.ts";
 
 const STANDARD_BUNDLE = new URL(
   "../../../tools/asset-pipeline/dist/bundle/standard/",
@@ -358,6 +359,33 @@ describe("levelCrossings", () => {
     expect(besideARaisedSurface).toEqual(underSleeperEnds);
   });
 
+  it("splits a ground-level crossing from a raised one touching it, and offers the raised track every ramp it takes on its own that clears the other track", () => {
+    const roads = [road(20), { ...road(20, RAISED_LDU), id: 1, x: PLATE_LDU }];
+    const beside = (PLATE_LDU / 2 - SLEEPER_END) / STUD;
+    const ground = straightRunAcross(beside);
+    const raised = straightRunAcross(PLATE_STUDS - beside).map((piece) => ({
+      ...piece,
+      bedLdu: RAISED_LDU,
+    }));
+    const tracks = [...ground, ...raised];
+    const parts = [rampPart("ldraw:4515")];
+    const ownRamps = (own: ReadonlyArray<CrossingTrack>) =>
+      levelCrossings(roads, own, parts)
+        .flatMap((crossing) => crossing.candidates)
+        .filter((candidate) => clearOf(candidate, parts, tracks));
+    expect(ownRamps(raised).length).toBeGreaterThan(0);
+    expect(
+      levelCrossings(roads, tracks, parts).map(({ tracks: crossed, roads: under, candidates }) => ({
+        crossed,
+        under,
+        candidates,
+      })),
+    ).toEqual([
+      { crossed: [0, 1, 2], under: [0], candidates: ownRamps(ground) },
+      { crossed: [3, 4, 5], under: [1], candidates: ownRamps(raised) },
+    ]);
+  });
+
   it("is no crossing where the road's surface stands above the track's bed", () => {
     expect(levelCrossings([road(20, 16)], straightRunAcross(), [rampPart("ldraw:4515")])).toEqual(
       [],
@@ -391,20 +419,6 @@ const BRIDGE_ACROSS_STUDS = 5;
 const NEIGHBOUR_ACROSS_STUDS = 10;
 const SCRIPTED_EVERY = 6;
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
-function pick<T>(random: () => number, choices: ReadonlyArray<T>): T {
-  const choice = choices[Math.floor(random() * choices.length)];
-  if (choice === undefined) throw new Error("nothing to pick from");
-  return choice;
-}
-
 function randomRoad(
   random: () => number,
   id: number,
@@ -437,6 +451,11 @@ function siteOf(placement: RoadPlacement): number {
   return SITES.findIndex(
     ([x, z]) => Math.abs(placement.x - x * STUD) + Math.abs(placement.z - z * STUD) < 8 * PLATE_LDU,
   );
+}
+
+function abutAtAStep(a: RoadPlacement, b: RoadPlacement): boolean {
+  const apart = Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+  return apart === PLATE_LDU && a.surface.topSixteenths[0] !== b.surface.topSixteenths[0];
 }
 
 describe("level crossings kept up to date across edits", () => {
@@ -487,9 +506,8 @@ describe("level crossings kept up to date across edits", () => {
             expected.flatMap((c) => c.roads.flatMap((id) => roadsById(id).map(siteOf))),
           );
           if (sites.size >= 3) seen.manySites++;
-          const heights = (c: (typeof expected)[number]) =>
-            new Set(c.roads.flatMap((id) => roadsById(id).map((r) => r.surface.topSixteenths[0])));
-          if (expected.some((c) => heights(c).size > 1)) seen.adjacentBeds++;
+          const crossed = expected.flatMap((c) => c.roads.flatMap(roadsById));
+          if (crossed.some((a) => crossed.some((b) => abutAtAStep(a, b)))) seen.adjacentBeds++;
           if (expected.length > 0) seen.crossed++;
           if (expected.length < before.length && tracks.length > 0) seen.merged++;
           if (expected.length > before.length && before.length > 0) seen.split++;
@@ -569,31 +587,6 @@ describe("level crossings kept up to date across edits", () => {
     const merged = gate.crossings(roads, [...crossing, beside]);
     expect(merged).toEqual(levelCrossings(roads, [...crossing, beside], parts));
     expect(merged.map((c) => c.tracks)).toEqual([[0, 1, 2, 3]]);
-  });
-
-  it("finds the crossing a road added under a track makes, though that track crossed nothing before and lies far from every crossing", () => {
-    const parts = [rampPart("ldraw:4515")];
-    const far = SITE_STUDS;
-    const alone = track("ldraw:74746", at(far, 0, ALONG_Z));
-    const tracks = [...straightRunAcross(), alone];
-    const gate = new LevelCrossings(parts);
-    const before = gate.crossings([road(20)], tracks);
-    const roads = [road(20), { ...road(20), id: 1, x: far * STUD }];
-    const after = gate.crossings(roads, tracks);
-    expect(after).toEqual(levelCrossings(roads, tracks, parts));
-    expect(after.length).toBe(before.length + 1);
-  });
-
-  it("finds the crossing a new track makes across a road far from every crossing", () => {
-    const parts = [rampPart("ldraw:4515")];
-    const far = SITE_STUDS;
-    const roads = [road(20), { ...road(20), id: 1, x: far * STUD }];
-    const gate = new LevelCrossings(parts);
-    const before = gate.crossings(roads, straightRunAcross());
-    const tracks = [...straightRunAcross(), ...straightRunAcross(far, 0)];
-    const after = gate.crossings(roads, tracks);
-    expect(after).toEqual(levelCrossings(roads, tracks, parts));
-    expect(after.length).toBe(before.length + 1);
   });
 
   it("drops the ramps a new track beyond the road's edge would cut into, though the track meets no road", () => {

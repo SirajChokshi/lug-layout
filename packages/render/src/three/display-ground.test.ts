@@ -7,6 +7,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+interface FakeBitmap {
+  readonly width: number;
+  readonly height: number;
+  closed: boolean;
+  close(): void;
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+}
+
+function fakeBitmaps() {
+  const made: FakeBitmap[] = [];
+  const bitmap = (width: number, height: number): FakeBitmap => {
+    const fake: FakeBitmap = {
+      width,
+      height,
+      closed: false,
+      close() {
+        fake.closed = true;
+      },
+    };
+    made.push(fake);
+    return fake;
+  };
+  return { made, bitmap };
+}
+
 describe("floor-plan underlay on the ground", () => {
   it("tries an image it can't decode once, however the view moves, and reports it undrawn", async () => {
     const decodes: Blob[] = [];
@@ -32,51 +60,25 @@ describe("floor-plan underlay on the ground", () => {
     ground.configure({ ...settings, underlay: corrupt });
     for (let move = 0; move < 10; move++) {
       ground.anchor(move * 640, 0);
-      await Promise.resolve();
-      await Promise.resolve();
+      await settle();
     }
     ground.configure({ ...settings, underlay: { ...corrupt, opacity: 0.8 } });
     ground.anchor(0, 0);
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect({ decodes: decodes.length, undrawn }).toEqual({ decodes: 1, undrawn: 1 });
 
     const replaced = { ...corrupt, image: new Blob([new Uint8Array([0xff, 0xd8, 0xff])]) };
     ground.configure({ ...settings, underlay: replaced });
     ground.anchor(0, 0);
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     ground.anchor(640, 0);
     expect({ decodes, undrawn }).toEqual({ decodes: [corrupt.image, replaced.image], undrawn: 2 });
   });
 });
 
-interface FakeBitmap {
-  readonly width: number;
-  readonly height: number;
-  closed: boolean;
-  close(): void;
-}
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 4; i++) await Promise.resolve();
-}
-
 describe("floor-plan underlay texture", () => {
   it("is drawn no larger than the GPU's texture limit and is freed when the ground is torn down", async () => {
-    const made: FakeBitmap[] = [];
-    const bitmap = (width: number, height: number): FakeBitmap => {
-      const fake: FakeBitmap = {
-        width,
-        height,
-        closed: false,
-        close() {
-          fake.closed = true;
-        },
-      };
-      made.push(fake);
-      return fake;
-    };
+    const { made, bitmap } = fakeBitmaps();
     vi.stubGlobal(
       "createImageBitmap",
       (source: Blob | FakeBitmap, options?: { resizeWidth: number; resizeHeight: number }) =>
@@ -123,19 +125,7 @@ describe("floor-plan underlay texture", () => {
       finishSecond: (value: FakeBitmap) => void;
     } = { failFirst: () => undefined, finishSecond: () => undefined };
     let calls = 0;
-    const made: FakeBitmap[] = [];
-    const bitmap = (width: number, height: number): FakeBitmap => {
-      const fake: FakeBitmap = {
-        width,
-        height,
-        closed: false,
-        close() {
-          fake.closed = true;
-        },
-      };
-      made.push(fake);
-      return fake;
-    };
+    const { made, bitmap } = fakeBitmaps();
     vi.stubGlobal(
       "createImageBitmap",
       (_source: Blob | FakeBitmap, options?: { resizeWidth: number; resizeHeight: number }) => {

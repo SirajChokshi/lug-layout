@@ -1,6 +1,7 @@
 import type { BundleSearchHit } from "@brr/schema/catalog-api";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { CatalogSearchStatus, CatalogSearchView } from "./catalog-search.ts";
+import type { LibraryPartHit } from "./library-part-index.ts";
 import type { LibraryQuery } from "./library-query.ts";
 import type { MatchQuality } from "./search-text.ts";
 import {
@@ -41,17 +42,41 @@ export function workerHitsFor(
   return remote.query === query.remoteText ? remote.hits : null;
 }
 
+export interface LaidMatches {
+  readonly entryOfPart: ReadonlyMap<string, string>;
+  readonly hits: ReadonlyArray<LibraryPartHit>;
+}
+
+const NOTHING_LAID: LaidMatches = { entryOfPart: new Map(), hits: [] };
+
+export function paletteHits(
+  index: PaletteIndex,
+  query: LibraryQuery,
+  laid: LaidMatches,
+): ReadonlyArray<PaletteHit> {
+  const own = index.search(query, "all");
+  const listed = new Set(own.map((hit) => hit.entry.key));
+  const added = laid.hits.flatMap(({ part, quality }): PaletteHit[] => {
+    const entry = index.entry(laid.entryOfPart.get(part.id) ?? "");
+    if (entry === undefined || listed.has(entry.key)) return [];
+    listed.add(entry.key);
+    return [{ entry, items: entry.items, score: 0, quality }];
+  });
+  return [...own, ...added];
+}
+
 function merged(
   index: PaletteIndex,
   query: LibraryQuery,
   remote: ReadonlyArray<BundleSearchHit>,
+  laid: LaidMatches,
 ): {
   readonly hits: ReadonlyArray<PaletteHit>;
   readonly remoteOnly: ReadonlyArray<BundleSearchHit>;
 } {
   const byId = locate(index);
   const hits = new Map<string, PaletteHit>(
-    index.search(query, "all").map((hit) => [hit.entry.key, hit]),
+    paletteHits(index, query, laid).map((hit) => [hit.entry.key, hit]),
   );
   const remoteOnly: BundleSearchHit[] = [];
   for (const hit of remote) {
@@ -82,9 +107,10 @@ export function paletteResults(
   query: LibraryQuery,
   filter: PaletteFilter,
   remote: CatalogSearchView,
+  laid: LaidMatches = NOTHING_LAID,
 ): PaletteResults {
   const workerHits = workerHitsFor(query, remote);
-  const all = merged(index, query, workerHits ?? []);
+  const all = merged(index, query, workerHits ?? [], laid);
   const counts = new Map<PaletteFilter, number>([
     ["all", all.hits.length],
     ...PALETTE_CATEGORIES.map(

@@ -8,6 +8,7 @@ const crosswalk = new BricklinkPartsCrosswalk({
   "92338": ["ldraw:92338-f1", "ldraw:92338-f2"],
   "3001": ["ldraw:3556", "ldraw:72841"],
   "60219": ["ldraw:60219b"],
+  "60219x": ["ldraw:60219"],
   "7302": ["ldraw:7302a"],
   "7674": ["ldraw:7674"],
 });
@@ -27,7 +28,10 @@ function archive(lines: ReadonlyArray<string>): StudioArchive {
     unconvertedLines: [],
     bricklinkIds: { "92338c01.dat": "92338", "7674.dat": "7674" },
     customParts: ["legleftredbrown.dat"],
-    customFiles: [],
+    customFiles: [
+      { name: "legleftredbrown.dat", text: "0 Left leg\n" },
+      { name: "bl_60219x.dat", text: "0 Wing from CustomParts/parts\n" },
+    ],
   };
 }
 
@@ -44,7 +48,9 @@ describe("mapStudioParts", () => {
         `1 4 ${MATRIX} 3001.dat`,
         `1 4 ${MATRIX} 60219.dat`,
         `1 100241 ${MATRIX} legleftredbrown.dat`,
+        `1 4 ${MATRIX} bl_60219x.dat`,
         `1 16 ${MATRIX} 4079b.dat`,
+        `1 16 ${MATRIX} constructor`,
         `1 16 ${MATRIX} wing`,
       ]),
       crosswalk,
@@ -62,7 +68,9 @@ describe("mapStudioParts", () => {
       `1 4 ${MATRIX} 3001.dat`,
       `1 4 ${MATRIX} 60219.dat`,
       `1 100241 ${MATRIX} legleftredbrown.dat`,
+      `1 4 ${MATRIX} bl_60219x.dat`,
       `1 16 ${MATRIX} 4079b.dat`,
+      `1 16 ${MATRIX} constructor`,
       `1 16 ${MATRIX} wing`,
     ]);
     expect(Object.fromEntries(mapping.parts.map((p) => [p.studio, p.outcome]))).toEqual({
@@ -73,7 +81,9 @@ describe("mapStudioParts", () => {
       "7302.dat": { kind: "crosswalkTargetMissing", ldraw: "7302a" },
       "60219.dat": { kind: "kept" },
       "92338c01.dat": { kind: "ambiguous", candidates: ["92338-f1", "92338-f2"] },
+      "bl_60219x.dat": { kind: "custom" },
       "bl_7674.dat": { kind: "bricklinkCrosswalk", ldraw: "7674" },
+      constructor: { kind: "kept" },
       "legleftredbrown.dat": { kind: "custom" },
     });
     expect(
@@ -84,6 +94,7 @@ describe("mapStudioParts", () => {
       "bl_7674.dat": "7674 studioMetadata",
       "92338c01.dat": "92338 studioMetadata",
       "4079b.dat": "4079b fileName",
+      constructor: "constructor fileName",
     });
     expect(mapping.unknownColors).toEqual([{ code: 100241, instances: 1 }]);
   });

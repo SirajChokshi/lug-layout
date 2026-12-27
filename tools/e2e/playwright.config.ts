@@ -6,6 +6,23 @@ const chromePath = process.env["CHROME"];
 const appDir = process.env["E2E_APP_DIR"];
 const appUrl = process.env["E2E_APP_URL"];
 const SWIFTSHADER_PIXEL_RATIO = 0.5;
+const UTF8_LOCALE = /utf-?8/iu;
+const UTF8_LOCALE_NAME = "C.UTF-8";
+
+function chromeReadsEveryFileName(): boolean {
+  if (process.platform !== "linux") return true;
+  const locale = process.env["LC_ALL"] || process.env["LC_CTYPE"] || process.env["LANG"] || "";
+  return UTF8_LOCALE.test(locale);
+}
+
+function environmentWithUtf8Locale(): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined) environment[name] = value;
+  }
+  environment["LC_ALL"] = UTF8_LOCALE_NAME;
+  return environment;
+}
 
 export default defineConfig({
   testDir: "tests",
@@ -29,6 +46,7 @@ export default defineConfig({
     launchOptions: {
       ...(chromePath ? { executablePath: chromePath } : { channel: "chrome" }),
       args: ["--ignore-gpu-blocklist", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+      ...(chromeReadsEveryFileName() ? {} : { env: environmentWithUtf8Locale() }),
     },
   },
   ...(appUrl === undefined

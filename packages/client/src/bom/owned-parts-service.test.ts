@@ -1,7 +1,7 @@
-import { INDEXED_DB } from "@brr/storage";
+import { INDEXED_DB, OWNED_PARTS_REPOSITORY } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { OWNED_PARTS } from "../tokens.ts";
 import type { IOwnedParts, TextFile } from "./owned-parts-service.ts";
@@ -12,11 +12,15 @@ function csvFile(name: string, text: string): TextFile {
   return { name, text: async () => text };
 }
 
-async function openApp(browser: IDBFactory): Promise<IOwnedParts> {
+function appOn(browser: IDBFactory): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(INDEXED_DB).toConstantValue(browser);
-  const owned = container.get(OWNED_PARTS);
+  return container;
+}
+
+async function openApp(browser: IDBFactory): Promise<IOwnedParts> {
+  const owned = appOn(browser).get(OWNED_PARTS);
   await owned.load();
   return owned;
 }
@@ -56,4 +60,24 @@ it("keeps the parts it has, saved and shown, when a file without the three colum
     problem: "other.csv: the first row must name the columns Part, Color and Quantity",
   });
   expect((await openApp(browser)).view().owned?.name).toBe("mine.csv");
+});
+
+it("reads the saved parts the next time the panel opens, after a read that failed", async () => {
+  const browser = new IDBFactory();
+  await (await openApp(browser)).importFile(csvFile("mine.csv", OWNED_CSV));
+  const app = appOn(browser);
+  vi.spyOn(app.get(OWNED_PARTS_REPOSITORY), "read").mockRejectedValueOnce(
+    new DOMException("The database couldn't be opened.", "UnknownError"),
+  );
+  const owned = app.get(OWNED_PARTS);
+
+  await owned.load();
+  expect(owned.view()).toEqual({
+    loaded: true,
+    owned: null,
+    problem: "The database couldn't be opened.",
+  });
+
+  await owned.load();
+  expect(owned.view()).toMatchObject({ owned: { name: "mine.csv", total: 6 }, problem: null });
 });

@@ -5,8 +5,7 @@ export function InspectorSection({
   title,
   glance,
   className,
-  defaultOpen = true,
-  open,
+  open = true,
   onOpenChange,
   actions,
   ref,
@@ -15,7 +14,6 @@ export function InspectorSection({
   readonly title: string;
   readonly glance?: ReactNode;
   readonly className: string;
-  readonly defaultOpen?: boolean;
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
   readonly actions?: ReactNode;
@@ -27,7 +25,7 @@ export function InspectorSection({
       ref={ref}
       className={`inspector-section ${className}`}
       aria-label={title}
-      open={open ?? defaultOpen}
+      open={open}
       onToggle={(event) => onOpenChange?.(event.currentTarget.open)}
     >
       <summary className="inspector-section-head">

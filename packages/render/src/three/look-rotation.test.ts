@@ -1,6 +1,7 @@
 import { Matrix4, Vector3 } from "three/webgpu";
 import { expect, it } from "vitest";
 import { writeLookRotation } from "./look-rotation.ts";
+import { bitwiseEqual } from "./overlay-slots.test-support.ts";
 
 const ROTATION_ELEMENTS = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 const Y_UP = new Vector3(0, 1, 0);
@@ -38,10 +39,6 @@ const LOOKS: ReadonlyArray<Look> = [
 
 function rotationOf(matrix: Matrix4): ReadonlyArray<number> {
   return ROTATION_ELEMENTS.map((index) => matrix.elements[index] ?? Number.NaN);
-}
-
-function bitwiseEqual(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
-  return a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
 }
 
 it("writes the rotation three's Matrix4.lookAt writes, bit for bit, including when up and the view line are parallel", () => {

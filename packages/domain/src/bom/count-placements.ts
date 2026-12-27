@@ -1,5 +1,4 @@
 import { CHUNK_LDU } from "@brr/math";
-import { ChunkQueryCache } from "../chunk-query-cache.ts";
 import { SLOT_LIVE, type ChunkView, type World } from "../world.ts";
 import type { BomCounter } from "./bom-counter.ts";
 
@@ -58,9 +57,14 @@ function placeableCounts(chunk: ChunkView): ReadonlyMap<number, number> {
   return counts;
 }
 
+interface ChunkCounts {
+  readonly revision: number;
+  readonly counts: ReadonlyMap<number, number>;
+}
+
 export class PlacedCounts {
   private world: World | null = null;
-  private readonly byChunk = new ChunkQueryCache(placeableCounts);
+  private readonly byChunk = new Map<number, ChunkCounts>();
   private totals: ReadonlyMap<number, number> = new Map();
   private totalsAt = -1;
 
@@ -73,7 +77,12 @@ export class PlacedCounts {
     if (this.totalsAt === world.revision) return this.totals;
     const totals = new Map<number, number>();
     for (const chunk of world.chunks()) {
-      for (const [refId, count] of this.byChunk.read(chunk)) {
+      let kept = this.byChunk.get(chunk.key);
+      if (kept?.revision !== chunk.revision) {
+        kept = { revision: chunk.revision, counts: placeableCounts(chunk) };
+        this.byChunk.set(chunk.key, kept);
+      }
+      for (const [refId, count] of kept.counts) {
         totals.set(refId, (totals.get(refId) ?? 0) + count);
       }
     }

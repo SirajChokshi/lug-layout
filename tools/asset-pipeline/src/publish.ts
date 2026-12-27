@@ -29,6 +29,7 @@ import {
   rollingDiagnosticsFit,
   type RollingDiagnosticsRef,
   SectionVocabularyFile,
+  CompilerFlexibleDonors,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
 import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
@@ -49,6 +50,7 @@ const LIBRARY_PARTS_FILE = "library-parts.json";
 const OMR_SETS_FILE = "omr-sets.json";
 const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
+export const FLEXIBLE_DONORS_BUNDLE_FILE = "flexible-donors.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 const LIBRARY_FILES_FILE = "library-files.json";
 const ELEMENT_EXISTENCE_FILE = "element-existence.json";
@@ -318,6 +320,26 @@ export async function attachSectionVocabulary(
   await writeFile(
     manifestPath,
     `${JSON.stringify({ ...compiled, compiler: { ...compiler, sectionVocabulary } }, null, 2)}\n`,
+  );
+}
+
+export async function attachFlexibleDonors(directory: string, donorsPath: string): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const { compiler } = compiled;
+  if (compiler === null) return;
+  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
+  const bytes = await readFile(donorsPath);
+  decodedOrThrow(decode(CompilerFlexibleDonors, JSON.parse(bytes.toString("utf8"))), donorsPath);
+  await writeFile(join(directory, FLEXIBLE_DONORS_BUNDLE_FILE), bytes);
+  const flexibleDonors: SectionVocabularyRef = {
+    file: FLEXIBLE_DONORS_BUNDLE_FILE,
+    sha256: sha256(bytes),
+  };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, compiler: { ...compiler, flexibleDonors } }, null, 2)}\n`,
   );
 }
 
@@ -592,6 +614,18 @@ export async function publishBundle(
   const connectivity = indexes.get("connectivity");
   if (manifest.compiler !== null && connectivity !== undefined) {
     await publishSectionVocabulary(manifest.compiler.sectionVocabulary, connectivity);
+  }
+  if (manifest.compiler?.flexibleDonors !== undefined) {
+    const ref = manifest.compiler.flexibleDonors;
+    const bytes = await readFile(join(directory, ref.file));
+    decodedOrThrow(decode(CompilerFlexibleDonors, JSON.parse(bytes.toString("utf8"))), ref.file);
+    const digest = sha256(bytes);
+    if (digest !== ref.sha256) {
+      throw new Error(
+        `${ref.file}: its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`,
+      );
+    }
+    await publish(ref.file);
   }
   await publishJson(CreditTableFile, manifest.creditTable.file);
   const published = new Set(renamed.values());

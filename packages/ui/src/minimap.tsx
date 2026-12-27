@@ -314,6 +314,8 @@ function MinimapCanvas({
       originX: Number.NaN,
       originZ: Number.NaN,
     };
+    let pixelRatio = Number.NaN;
+    let dragging: number | null = null;
     let layerStale = true;
     let drawn: MapContent | null = null;
     const layOut = (): boolean =>
@@ -324,7 +326,7 @@ function MinimapCanvas({
         footprint[FOOTPRINT_FLOATS - 1] ?? 0,
       );
     const fitCanvas = (): void => {
-      const pixelRatio = window.devicePixelRatio;
+      pixelRatio = window.devicePixelRatio;
       map.widthPx = canvas.clientWidth;
       map.heightPx = canvas.clientHeight;
       canvas.width = Math.round(map.widthPx * pixelRatio);
@@ -342,10 +344,11 @@ function MinimapCanvas({
     let frame = 0;
     const draw = (): void => {
       frame = requestAnimationFrame(draw);
+      if (window.devicePixelRatio !== pixelRatio) fitCanvas();
       if (!hasArea(map)) return;
       const moved = camera.viewFootprint(footprint);
       const shown = content.current;
-      const relayout = layOut() || layerStale || shown !== drawn;
+      const relayout = (dragging === null && layOut()) || layerStale || shown !== drawn;
       if (!relayout && !moved) return;
       if (relayout) {
         drawContent(
@@ -372,7 +375,6 @@ function MinimapCanvas({
         map.originZ + (event.clientY - rect.top) / map.scale,
       ];
     };
-    let dragging: number | null = null;
     let gestureLastScale = 1;
     const onPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;

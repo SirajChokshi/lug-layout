@@ -1,15 +1,13 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import type { LayoutKernel } from "@brr/domain";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, vi } from "vitest";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { NO_LOOK } from "../edit/aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { PosedPlaceable, type ClashOut, type PartClash } from "./part-clash.ts";
@@ -21,14 +19,6 @@ export const SIDING_AT_JOINT_X = 160;
 const RUN_FIRST_STRAIGHT_X = 480;
 export const TURNED_ABOUT = 2;
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 function sidingFile(plate: string): Uint8Array {
   return new TextEncoder().encode(
@@ -92,10 +82,6 @@ export async function importedSiding(plate: string): Promise<ImportedSiding> {
     laidSkip: new Set(others),
     heldSkip: new Set([straight]),
   };
-}
-
-export async function layoutKernel(): Promise<LayoutKernel> {
-  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
 
 export class SidingAtRun {

@@ -4,6 +4,7 @@ import { rebrickableCsv } from "./export-formats.ts";
 import {
   EXACT_PARTS_ONLY,
   ownVsBuy,
+  partsLedger,
   readOwnedPartsCsv,
   type OwnedEquivalents,
   type OwnedParts,
@@ -20,7 +21,7 @@ const crosswalk: Crosswalk = {
     [
       "ldraw:hose",
       {
-        rebrickable: "hose-assembly",
+        rebrickable: null,
         bricklink: null,
         components: [
           { part: "ldraw:hose-end", color: 16 },
@@ -29,6 +30,7 @@ const crosswalk: Crosswalk = {
       },
     ],
     ["ldraw:hose-end", { rebrickable: "end", bricklink: "end" }],
+    ["ldraw:hose-moulded", { rebrickable: "hose-assembly", bricklink: null }],
   ]),
   colors: new Map([
     [0, { rebrickable: 0, bricklink: 11 }],
@@ -38,6 +40,27 @@ const crosswalk: Crosswalk = {
   ]),
 };
 
+const minifig: Crosswalk = {
+  ...crosswalk,
+  parts: new Map(
+    ["hips", "leg", "tile-a", "hips-and-legs"].map((part) => [
+      `ldraw:${part}`,
+      { rebrickable: part, bricklink: part },
+    ]),
+  ),
+};
+
+const minifigParts: OwnedEquivalents = {
+  mouldOf: (part) => (part === "tile-b" ? "tile-a" : part),
+  compositionOf: (part) =>
+    part === "hips-and-legs"
+      ? [
+          { part: "hips", color: null, quantity: 1 },
+          { part: "leg", color: 0, quantity: 2 },
+        ]
+      : undefined,
+};
+
 function owning(csv: string): OwnedParts {
   const read = readOwnedPartsCsv("mine.csv", csv);
   if (!read.ok) throw new Error(read.problem);
@@ -45,6 +68,34 @@ function owning(csv: string): OwnedParts {
 }
 
 describe("readOwnedPartsCsv", () => {
+  it.each([
+    ["semicolons", ";"],
+    ["tabs", "\t"],
+  ])("reads a list a spreadsheet saved again with %s", (_name, delimiter) => {
+    const rows = [
+      ["Part", "Color", "Quantity", "Note"],
+      ["3001", "4", "6", "red, bright"],
+    ];
+    expect(owning(rows.map((row) => row.join(delimiter)).join("\n")).parts).toEqual([
+      { part: "3001", color: 4, quantity: 6 },
+    ]);
+  });
+
+  it("reads every row after a cell with an inch mark in it", () => {
+    const owned = owning('Part,Color,Quantity,Note\n3001,4,6,Box 12" wide\n3811,2,3,Shelf\n');
+    expect([owned.total, owned.rejected]).toEqual([9, []]);
+  });
+
+  it("refuses a file with a quote that never closes instead of losing the rows after it", () => {
+    expect(
+      readOwnedPartsCsv("mine.csv", 'Part,Color,Quantity,Note\n3001,4,6,"Box\n3811,2,3,Shelf\n'),
+    ).toEqual({
+      ok: false,
+      problem:
+        "mine.csv: line 2 opens a quote that is never closed, so the rows after it can't be read",
+    });
+  });
+
   it("reads Part, Color and Quantity in any column order and case, sums repeated rows and lists the rows it can't read by line", () => {
     const read = readOwnedPartsCsv(
       "mine.csv",
@@ -208,25 +259,6 @@ describe("ownVsBuy", () => {
   });
 
   it("owns a part in another mould of the same colour, and the parts of an owned assembly no line takes whole, each owned piece once", () => {
-    const minifig: Crosswalk = {
-      ...crosswalk,
-      parts: new Map(
-        ["hips", "leg", "tile-a", "hips-and-legs"].map((part) => [
-          `ldraw:${part}`,
-          { rebrickable: part, bricklink: part },
-        ]),
-      ),
-    };
-    const equivalents: OwnedEquivalents = {
-      mouldOf: (part) => (part === "tile-b" ? "tile-a" : part),
-      compositionOf: (part) =>
-        part === "hips-and-legs"
-          ? [
-              { part: "hips", color: null, quantity: 1 },
-              { part: "leg", color: 0, quantity: 2 },
-            ]
-          : undefined,
-    };
     const lines = resolveLines(
       [
         { part: "ldraw:hips-and-legs", ldrawColor: 4, quantity: 1 },
@@ -243,7 +275,7 @@ describe("ownVsBuy", () => {
       lines,
       minifig,
       owning("Part,Color,Quantity\nhips-and-legs,4,3\ntile-a,2,1\ntile-b,2,3"),
-      equivalents,
+      minifigParts,
     );
 
     expect(
@@ -263,5 +295,28 @@ describe("ownVsBuy", () => {
       ["ldraw:tile-a", 14, 0, 1, []],
     ]);
     expect(result.unknown).toEqual([]);
+  });
+});
+
+describe("partsLedger", () => {
+  it("credits a tile that is itself an owned, unsplit assembly until the layout uses it whole", () => {
+    const ledger = partsLedger(
+      minifig,
+      owning("Part,Color,Quantity\nhips-and-legs,4,1"),
+      minifigParts,
+    );
+    const assembly = resolveLines(
+      [{ part: "ldraw:hips-and-legs", ldrawColor: 4, quantity: 1 }],
+      minifig,
+    );
+
+    const owned = ledger.budget().costOf(assembly, 0, true);
+    ledger.use(assembly, 1);
+    const used = ledger.budget().costOf(assembly, 0, true);
+
+    expect({ owned, used }).toEqual({
+      owned: { parts: 1, toBuy: 0, unbuyable: 0, left: 1 },
+      used: { parts: 1, toBuy: 1, unbuyable: 0, left: 0 },
+    });
   });
 });

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use brick_connect::{
     engaged_offset, FacePose, FaceSection, Gender, Mate, PosedFace, ShapeError, SnapShape, ROUND,
+    SPHERE,
 };
 use brick_math::units::{REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU};
 use serde_json::Value;
@@ -307,4 +308,39 @@ fn a_connector_longer_than_the_world_reaches_is_refused_and_the_longest_allowed_
         Mate::new(&stud, &longest).offsets().ranges(),
         [[1 - REACH_SIXTEENTHS, ends_inside]]
     );
+}
+
+#[test]
+fn a_ball_seats_in_a_socket_of_its_size_whatever_way_either_turns() {
+    let ball = sectioned(0, false, &[(SPHERE, 8.0, 0.0)]);
+    let socket = sectioned(0, false, &[(SPHERE, 8.0, 0.0)]);
+    let larger = sectioned(0, false, &[(SPHERE, 10.0, 0.0)]);
+    let stud = sectioned(0, false, &[(ROUND, 8.0, 0.0)]);
+    let at = |gender, shape, sixteenths, direction| PosedFace {
+        gender,
+        pose: FacePose {
+            sixteenths,
+            direction,
+        },
+        shape,
+    };
+    let centre = [160, -64, 320];
+    for male_axis in 0..6 {
+        for female_axis in 0..6 {
+            let male = at(Gender::Male, &ball, centre, male_axis);
+            assert_eq!(
+                engaged_offset(male, at(Gender::Female, &socket, centre, female_axis)),
+                Some(0)
+            );
+            assert!(
+                engaged_offset(male, at(Gender::Female, &larger, centre, female_axis)).is_none()
+            );
+            assert!(engaged_offset(male, at(Gender::Female, &stud, centre, female_axis)).is_none());
+            assert!(engaged_offset(
+                male,
+                at(Gender::Female, &socket, [160, -48, 320], female_axis)
+            )
+            .is_none());
+        }
+    }
 }

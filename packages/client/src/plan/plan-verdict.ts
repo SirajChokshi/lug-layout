@@ -60,14 +60,6 @@ function tableScope(contents: PlanContents): CoverageScope {
 
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {
-    id: "runFrameTrack",
-    label: "Track inside a model, off the track grid",
-    detail:
-      "Track a model carries off the track grid is judged like its other parts, by its footing and box, so a seam or overhang row can name it where its real outline would pass.",
-    blocks: true,
-    scope: (contents) => scopeOf(contents.offGridTrackModels, "model", "models"),
-  },
-  {
     id: "aisleWidth",
     label: "Aisle width",
     detail:

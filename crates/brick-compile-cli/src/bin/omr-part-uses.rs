@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use brick_compile::shortcut::component_placements;
 use brick_compile_cli::{stem, PART_EXTENSION, PART_FOLDER};
 use brick_ldraw::ldraw::{recolored_subfile_line, rereferenced_subfile_line};
-use brick_ldraw::model::{model_part_uses, PartUse};
+use brick_ldraw::model::{model_part_uses_with, PartUse};
 use serde_json::{json, Value};
 
 const PART_ID_PREFIX: &str = "ldraw:";
@@ -48,7 +48,8 @@ fn model_uses(model: &Value) -> Result<Value, String> {
     let path = text(model, "path")?;
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let source = String::from_utf8_lossy(&bytes);
-    let uses = model_part_uses(&source).map_err(|e| format!("{name}: {e}"))?;
+    let uses = model_part_uses_with(&source, brick_compile_cli::flexible_donors())
+        .map_err(|e| format!("{name}: {e}"))?;
     let lines: Vec<&str> = source.lines().collect();
     Ok(json!({
         "name": name,

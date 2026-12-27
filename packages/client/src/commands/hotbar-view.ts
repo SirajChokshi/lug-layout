@@ -83,7 +83,7 @@ export function hotbarView(
   const hotbar = hotbarInCatalog(kept, catalog);
   const items = hotbar.slots.map((slot) => slotItem(slot, catalog));
   const longest = Math.max(0, ...items.map((item) => (item?.sketch ? 0 : longestSide(item))));
-  const pinsLeft = canPin(hotbar);
+  const pinsLeft = canPin(kept);
   return hotbar.slots.map(({ item: id, pick, pinned }, slot) => {
     const item = items[slot];
     return {

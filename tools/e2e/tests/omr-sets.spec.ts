@@ -33,6 +33,21 @@ interface ShippedSets {
   readonly unmodelled: string;
 }
 
+function otherPalette(palette: OmrSetsFile["palette"], sha256: string): OmrSetsFile["palette"] {
+  const kept = (at: number): boolean => palette.sha256[at] !== sha256;
+  const keep = <T>(column: ReadonlyArray<T>): T[] => column.filter((_, at) => kept(at));
+  return {
+    file: keep(palette.file),
+    variant: keep(palette.variant),
+    set: keep(palette.set),
+    sha256: keep(palette.sha256),
+    shape: keep(palette.shape),
+    name: keep(palette.name),
+    year: keep(palette.year),
+    theme: keep(palette.theme),
+  };
+}
+
 async function bundleJson(file: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(file, STANDARD_BUNDLE), "utf8"));
 }
@@ -130,7 +145,12 @@ test("the editor fetches the real-set inputs only once a More sets pick has down
       sha256: [...index.models.sha256, sha256],
       bytes: [...index.models.bytes, bytes.length],
       set: [...index.models.set, set],
+      shape: [
+        ...index.models.shape,
+        index.palette.shape[index.palette.sha256.indexOf(sha256)] ?? null,
+      ],
     },
+    palette: otherPalette(index.palette, sha256),
   };
   let downloaded = false;
   const inputRequests: Array<{ readonly afterDownload: boolean }> = [];
@@ -190,6 +210,92 @@ test("the Sets tab browses a theme and a part of it with no query, says which se
   await hidden.locator("button").click();
   await expect(unmodelled.first()).toBeVisible();
   await expect(hidden).toHaveCount(0);
+});
+
+const STATION = "2150-1";
+const STATION_FILE = new URL(`../../../.cache/omr/${STATION}.mpd`, import.meta.url);
+const STATION_LABEL = "2150-1 Train Station (1996)";
+
+function plainCopy(source: string): string {
+  const sections: Array<{ name: string; lines: string[] }> = [];
+  const names = new Map<string, string>();
+  for (const line of source.replaceAll("\r\n", "\n").split("\n")) {
+    if (line.startsWith("0 FILE ")) {
+      const name = line.slice("0 FILE ".length).trim();
+      names.set(name.toLowerCase(), `my-part-${names.size + 1}.ldr`);
+      sections.push({ name, lines: [] });
+    } else {
+      sections.at(-1)?.lines.push(line);
+    }
+  }
+  const renamed = (name: string): string => names.get(name.trim().toLowerCase()) ?? name;
+  const out = [
+    "0 FILE my-station.ldr",
+    "0 My own copy",
+    "0 Author: club builder",
+    "0 !LDRAW_ORG Model",
+    `1 16 400 0 -300 0 0 -1 0 1 0 1 0 0 ${renamed(sections[0]?.name ?? "")}`,
+  ];
+  for (const section of sections) {
+    out.push(`0 FILE ${renamed(section.name)}`);
+    for (const line of section.lines.toReversed()) {
+      const parts = line.split(/\s+/u);
+      out.push(
+        parts[0] === "1" && parts.length >= 15
+          ? [...parts.slice(0, 14), renamed(parts.slice(14).join(" "))].join(" ")
+          : line,
+      );
+    }
+  }
+  return `${out.join("\n")}\n`;
+}
+
+test("a builder's own copy of a known set, renamed, turned and moved, is recognised as that set, and a copy with a recoloured part is not", async ({
+  page,
+}) => {
+  const copy = plainCopy(await readFile(STATION_FILE, "utf8"));
+  const mine = test.info().outputPath("my-station.mpd");
+  await writeFile(mine, copy);
+  const recoloured = test.info().outputPath("my-recoloured-station.mpd");
+  await writeFile(recoloured, copy.replace(/^1 (?!4 )\d+ (.*\.dat)$/mu, "1 4 $1"));
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const recognised = await editor.importModel(mine);
+  expect(recognised.status, recognised.text).toBe("placeable");
+  expect(recognised.text).toContain(`my-station.mpd added as ${STATION_LABEL}`);
+  await editor.searchPalette("my-station");
+  await expect(page.locator(`.palette [data-item="${recognised.item}"]`)).toHaveCount(0);
+
+  const edited = await editor.importModel(recoloured);
+  expect(edited.status, edited.text).toBe("placeable");
+  expect(edited.text).toMatch(/^my-recoloured-station\.mpd added(?! as )/u);
+});
+
+const MORE_SETS_WAGON = "10170-1";
+const MORE_SETS_WAGON_FILE = new URL(`../../../.cache/omr/${MORE_SETS_WAGON}.mpd`, import.meta.url);
+
+test("a set picked from More sets is shelved with its theme like the palette's sets, not under Your models", async ({
+  page,
+}) => {
+  const sets = await shippedSets();
+  const bytes = await readFile(MORE_SETS_WAGON_FILE);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page
+    .context()
+    .route(`${sets.baseUrl}**`, (route) => route.fulfill({ status: 200, body: bytes }));
+  await editor.searchSets(MORE_SETS_WAGON);
+  expect(await editor.pickOmrModel(`${MORE_SETS_WAGON}.mpd`)).toBeNull();
+  await editor.escape();
+  await page.locator(".palette-search").fill("");
+  const shelved = page.locator(`.palette [data-item^="import:"]`, { hasText: MORE_SETS_WAGON });
+  await expect(shelved).toHaveCount(1, { timeout: IMPORTED_TIMEOUT_MS });
+  const shelf = await shelved.evaluate(
+    (row) => row.closest("[data-shelf]")?.getAttribute("data-shelf") ?? "",
+  );
+  expect(shelf).toBe("trains");
+  await expect(page.locator('.palette [data-shelf="yours"]')).toHaveCount(0);
 });
 
 test("a set's download keeps the aim its own pick came from, whatever the builder picks while it downloads", async ({

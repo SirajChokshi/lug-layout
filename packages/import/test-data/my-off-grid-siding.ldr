@@ -1,0 +1,14 @@
+0 My off-grid siding
+0 Name: my-off-grid-siding.ldr
+0 Author: Brick Railroad tests, a user's own 9V siding turned off the stud grid, placed by hand
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+
+1 4 -200 -24 400 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 -120 -24 400 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 -40 -24 400 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 40 -24 400 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 120 -24 400 1 0 0 0 1 0 0 0 1 3001.dat
+1 72 0.000 0 -0.000 0.924 0 0.383 0 1 0 -0.383 0 0.924 74746.dat
+1 72 295.641 0 -122.459 0.924 0 0.383 0 1 0 -0.383 0 0.924 74746.dat
+1 72 591.283 0 -244.917 0.924 0 0.383 0 1 0 -0.383 0 0.924 74746.dat
+1 72 886.924 0 -367.376 0.924 0 0.383 0 1 0 -0.383 0 0.924 74746.dat

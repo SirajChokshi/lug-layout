@@ -128,9 +128,15 @@ function onSheetsText({ stickers, sheets }: StickerFold): string {
 
 function foldDifferenceClause(fold: StickerFold, basis: StickerFold): string {
   const difference = foldReduction(fold) - foldReduction(basis);
-  if (difference === 0) return "";
+  if (difference === 0 || fold.stickers === 0) return "";
   const fewerOrMore = difference > 0 ? "fewer" : "more";
   return ` and counts ${stickersText(fold.stickers)} as ${sheetsText(fold.sheets)}, ${integer.format(Math.abs(difference))} ${fewerOrMore}`;
+}
+
+function soldWholeClause(soldWhole: number): string {
+  if (soldWhole === 0) return "";
+  const fewerOrMore = soldWhole > 0 ? "fewer" : "more";
+  return ` and counts each assembly BrickLink sells whole as one, ${integer.format(Math.abs(soldWhole))} ${fewerOrMore}`;
 }
 
 function plainClause(toBuy: string, plainParts: number, fold: StickerFold): string {
@@ -138,20 +144,28 @@ function plainClause(toBuy: string, plainParts: number, fold: StickerFold): stri
   return `the spreadsheet lists them all, with the ${onSheetsText(fold)} one by one, so it counts ${integer.format(plainParts)}`;
 }
 
-function toBuyText({ buy, inFiles, leftOut, folded, plainParts }: OwnVsBuyReport): string {
+function toBuyText({
+  buy,
+  inFiles,
+  leftOut,
+  folded,
+  soldWhole,
+  plainParts,
+}: OwnVsBuyReport): string {
   const toBuy = integer.format(buy);
   const plain = plainClause(toBuy, plainParts, folded.rebrickable);
   if (
     inFiles.rebrickable === inFiles.bricklink &&
     leavesNothingOut(leftOut.rebrickable) &&
     leavesNothingOut(leftOut.bricklink) &&
-    foldReduction(folded.bricklink) === foldReduction(folded.rebrickable)
+    foldDifferenceClause(folded.bricklink, folded.rebrickable) === "" &&
+    soldWhole === 0
   ) {
     const both = `Of the ${toBuy} to buy, ${integer.format(inFiles.rebrickable)} are in both to-buy files`;
     return foldReduction(folded.rebrickable) === 0 ? `${both}.` : `${both}; ${plain}.`;
   }
   const rebrickable = `the Rebrickable to-buy file has ${integer.format(inFiles.rebrickable)}${leftOutClause("Rebrickable", leftOut.rebrickable)}`;
-  const bricklink = `the BrickLink one has ${integer.format(inFiles.bricklink)}${leftOutClause("BrickLink", leftOut.bricklink)}${foldDifferenceClause(folded.bricklink, folded.rebrickable)}`;
+  const bricklink = `the BrickLink one has ${integer.format(inFiles.bricklink)}${leftOutClause("BrickLink", leftOut.bricklink)}${foldDifferenceClause(folded.bricklink, folded.rebrickable)}${soldWholeClause(soldWhole)}`;
   return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; ${plain}.`;
 }
 
@@ -311,6 +325,12 @@ function Report({
           {integer.format(report.custom)} custom {report.custom === 1 ? "part" : "parts"} from your
           own files can't be bought, so {report.custom === 1 ? "it isn't" : "they aren't"} counted
           here.
+        </p>
+      )}
+      {!report.equivalentsRead && (
+        <p className="bom-note">
+          Only exact part numbers were compared: the list of assemblies and other moulds didn't
+          load.
         </p>
       )}
       {report.unknown.length > 0 && (

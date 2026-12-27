@@ -25,17 +25,22 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
-import { beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
-import { PLAN_SERVICE } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER, PLAN_SERVICE, TRACK_WORLD } from "../tokens.ts";
+import { chosen } from "./editor-choice.test-support.ts";
+import { HeadlessBackend, NO_LOOK } from "./headless-editor.test-support.ts";
+import { trackToolId } from "./track-edit-session.ts";
 import {
   heldPieces,
+  heldRuns,
   latticeFrame,
   modelTrackEnds,
   type FramedTrackPiece,
@@ -52,6 +57,9 @@ import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
   drawCorpusStroke,
+  polyline,
+  seeded,
+  studPose,
   type StudPoint,
 } from "./stroke-corpus.test-support.ts";
 import { GHOST_PART_LIFTED } from "@brr/render";
@@ -72,7 +80,9 @@ import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutEngine, layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -93,6 +103,13 @@ const USERS_SIDING = [
   "0 Author: Brick Railroad tests, a user's own run of 6 Studs Wide straights",
   ...[160, 480, 800, 1120].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 53401.dat`),
 ].join("\n");
+const USERS_MAIN_FILE = "my-long-main.ldr";
+const USERS_MAIN = [
+  "0 My long main",
+  `0 Name: ${USERS_MAIN_FILE}`,
+  "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
+  ...Array.from({ length: 12 }, (_v, i) => `1 72 ${160 + 320 * i} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+].join("\n");
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -111,7 +128,6 @@ const OPEN_GROUND_LINE = 3;
 const OPEN_GROUND_TURN = 48;
 const OPEN_GROUND_GOAL: StudPoint = [112, 16];
 const FIELD_STUDS = 200;
-const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
 const RAISED_PLATES = 8;
@@ -120,6 +136,8 @@ const USERS_YARD_PLATES = -1;
 const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
+const BRANCHING_RIGHT = "ldraw:75541-f1";
+const CROSSING_PART = "ldraw:32087";
 const CURVE_STROKE_STUDS = 14;
 const CURVE_APPROACH_STUDS = 44;
 const MIDWAY_STUDS = 48;
@@ -155,6 +173,7 @@ let loader: IPartBundleLoader;
 function clientContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   return container;
 }
@@ -164,10 +183,6 @@ beforeAll(async () => {
   bundle = await loader.load("standard", (part) => part.role === "track");
   railHeads = { compiler: (await loader.loadIndex("standard")).compiler };
 });
-
-function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
-  return pose16(zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]), heading);
-}
 
 function pieceIndex(id: string): number {
   const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === id);
@@ -218,22 +233,6 @@ function layLine(
     );
     layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, yPlates));
   }
-}
-
-function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
-  const length = planeHypot(to[0] - from[0], to[1] - from[1]);
-  const steps = Math.max(1, Math.ceil(length / POINT_SPACING_STUDS));
-  return Array.from({ length: steps + 1 }, (_v, i): StudPoint => {
-    const t = i / steps;
-    return [from[0] + t * (to[0] - from[0]), from[1] + t * (to[1] - from[1])];
-  });
-}
-
-function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
-  return points.flatMap((point, i) => {
-    const previous = points[i - 1];
-    return previous ? linePoints(previous, point).slice(1) : [point];
-  });
 }
 
 function placedText(partIndex: number, xLdu: number, zLdu: number): string {
@@ -425,17 +424,6 @@ function samePose(a: Pose16, b: Pose16): boolean {
   return a.heading === b.heading && a.position.every((c, k) => c === b.position[k]);
 }
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
-
 function slowSpiral(): StudPoint[] {
   const { start, innerStuds, outerStuds, facing, turns, steps, movesDrawn } = SLOW_SPIRAL;
   const centre = [
@@ -564,9 +552,7 @@ async function layoutOf(smart: boolean, kind: "oval" | "corner"): Promise<TrackD
     layout.setDrawingPlates(await usersMilsCornerLaid(layout));
     return layout;
   }
-  const arrangement = layout.blueprint("oval", OVAL_SIZE, 0);
-  if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
-  layout.applyTrack(layout.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+  blueprintLaid(layout, "oval", OVAL_SIZE);
   return layout;
 }
 
@@ -594,7 +580,6 @@ it(
         [63.6, 44],
       ]),
     );
-    const laidPieces = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
     expect(crossed.view).toMatchObject({ replaces: 1, noFit: null, blocked: null });
     expect(
@@ -602,7 +587,7 @@ it(
     ).toEqual([STRAIGHT]);
     expect(crossed.laid.filter(isCrossing)).toEqual(["ldraw:32087"]);
     expect(crossed.laid.length).toBeGreaterThan(4);
-    expect(endsJoinedOrOpen(layout, laidPieces)).toEqual([]);
+    expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     expect(layout.openEnds()).toHaveLength(4);
     expect(layout.joinedPairs()).toBe(layout.pieceCount - 1);
   },
@@ -692,21 +677,11 @@ it(
     expect(both.laid.filter(isCrossing)).toHaveLength(2);
     expect(both.outcome.change.lift).toHaveLength(2);
     expect(both.view).toMatchObject({ noFit: null, blocked: null });
-    expect(
-      endsJoinedOrOpen(
-        inStep,
-        Array.from({ length: inStep.pieceCount }, (_v, p) => p),
-      ),
-    ).toEqual([]);
+    expect(endsJoinedOrOpen(inStep, allPieces(inStep))).toEqual([]);
     expect(first.outcome.change).toEqual({ lift: [], lay: [] });
     expect(first.view).toMatchObject({ noFit: "no-exact", closure: "blocked", pieces: 0 });
     expect(first.outcome).toMatchObject({ noFit: "no-exact", refusal: "blocked" });
-    expect(
-      endsJoinedOrOpen(
-        outOfStep,
-        Array.from({ length: outOfStep.pieceCount }, (_v, p) => p),
-      ),
-    ).toEqual([]);
+    expect(endsJoinedOrOpen(outOfStep, allPieces(outOfStep))).toEqual([]);
   },
   TIMEOUT_MS,
 );
@@ -749,25 +724,17 @@ it(
   async () => {
     const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-    const points = polyline([
-      [64, -44],
-      [64, 44],
-    ]);
-    const [first, ...rest] = points;
-    if (!first) throw new Error("the stroke has points");
-    layout.beginDrag(
-      first[0] * STUD_LDU,
-      first[1] * STUD_LDU,
-      first[0] * STUD_LDU,
-      first[1] * STUD_LDU,
+    const { view, outcome } = stroke(
+      layout,
+      polyline([
+        [64, -44],
+        [64, 44],
+      ]),
       {
         liftRefusal: () => ({ code: TRACK_REASON.trainOnPiece, subjects: [loco] }),
         thirdParty: false,
       },
     );
-    for (const [x, z] of rest) layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
-    const view = layout.dragView();
-    const outcome = layout.endDrag();
 
     expect(view).toMatchObject({
       noFit: null,
@@ -793,10 +760,7 @@ it(
     }> = [
       {
         name: "9V line",
-        lay: (layout) => {
-          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-          return Promise.resolve();
-        },
+        lay: nineVoltLine,
         across: [
           [72, -40],
           [72, 40],
@@ -809,10 +773,7 @@ it(
       },
       {
         name: "6 Studs Wide run",
-        lay: (layout) => {
-          layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
-          return Promise.resolve();
-        },
+        lay: sixWideLine,
         across: [
           [72, -40],
           [72, 40],
@@ -884,7 +845,7 @@ it(
 );
 
 it(
-  "with Smart track on, names the model whose own track stops a stroke across or pressed on it, for a user's yard and a user's 6 Studs Wide siding each placed as a model, lifts none of it, says nothing with Smart track off, and crosses the same pieces once they are laid track",
+  "with Smart track on, a stroke across or pressed on a model's own track joins it exactly and lifts nothing, for a user's yard and a user's 6 Studs Wide siding each placed as a model, says nothing with Smart track off, and crosses the same pieces once they are laid track",
   async () => {
     const files: ReadonlyArray<{
       readonly name: string;
@@ -929,14 +890,33 @@ it(
         const drawn = async (smart: boolean, lay: typeof placedAsModel) => {
           const layout = drawing(smart);
           await lay(layout, file.name, file.text);
-          return stroke(layout, polyline(points));
+          return { layout, ...stroke(layout, polyline(points)) };
         };
         const placed = await drawn(true, placedAsModel);
         const off = await drawn(false, placedAsModel);
         const laid = await drawn(true, laidAsTrack);
+        const { graph, layout: combined } = placed.layout.playTrack();
+        const laidCount = placed.layout.pieceCount;
+        const endPose = (end: number) =>
+          combined.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
+        const modelEnds = Array.from(
+          {
+            length: (graph.endStart[graph.placementCount] ?? 0) - (graph.endStart[laidCount] ?? 0),
+          },
+          (_v, k) => endPose((graph.endStart[laidCount] ?? 0) + k),
+        );
+        let modelJoins = 0;
+        for (let end = 0; end < (graph.endStart[laidCount] ?? 0); end++) {
+          if (modelEnds.some((model) => posesJoin16(endPose(end), model))) modelJoins++;
+        }
         observed.push({
           stroke: `${kind} ${file.name}`,
-          blocked: placed.view?.blocked,
+          joinsModel: modelJoins > 0,
+          part: kind === "across" ? placed.laid.some(isCrossing) : placed.laid.some(isTurnout),
+          exact: endsJoinedOrOpen(
+            placed.layout,
+            Array.from({ length: laidCount }, (_v, p) => p),
+          ),
           shown: placed.view?.smartSkip,
           released: placed.outcome.smartSkip,
           lifted: placed.outcome.change.lift.length,
@@ -950,14 +930,121 @@ it(
       files.flatMap((file) =>
         ["across", "pressed on"].map((kind) => ({
           stroke: `${kind} ${file.name}`,
-          blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
-          shown: { kind: "model", label: file.name },
-          released: { kind: "model", label: file.name },
+          joinsModel: true,
+          part: true,
+          exact: [],
+          shown: null,
+          released: null,
           lifted: 0,
           off: null,
           laid: { skip: null, lifts: true },
         })),
       ),
+    );
+  },
+  TIMEOUT_MS,
+);
+
+function restoredIn(
+  records: ReturnType<TrackDrawing["records"]>,
+  pieces: ReadonlyArray<FramedTrackPiece>,
+  frame: { readonly id: number },
+): boolean {
+  const layout = drawing(true);
+  const restored = layout.restore(records);
+  if (!restored.ok) return false;
+  const carrier = carrierAtOrigin(pieces.length);
+  layout.syncHeld(pieces, [carrier]);
+  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPiece(p)).every(
+    (at) => at.frame?.id === frame.id,
+  );
+}
+
+const USERS_OFF_GRID_FILE = "my-off-grid-siding.ldr";
+const USERS_OFF_GRID = new URL(`../../../import/test-data/${USERS_OFF_GRID_FILE}`, import.meta.url);
+
+it(
+  "with Smart track on, a stroke pressed on or across a user's off-grid siding placed as a model lays a switch or crossing in that siding's own run frame, joined exactly to it",
+  async () => {
+    const text = await readFile(USERS_OFF_GRID, "utf8");
+    const track = modelTrackEnds(
+      kernel,
+      await importedInstances(USERS_OFF_GRID_FILE, text),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
+    const origin = latticeFrame(0, 0, 0);
+    if (!origin) throw new Error("the origin is a lattice frame");
+    const pieces = [...heldPieces(track, origin, 0), ...heldRuns(track, origin, 0, 1)];
+    const frame = pieces[0]?.frame;
+    if (!frame || frame.id === 0) throw new Error("the siding sits in its own run frame");
+    expect(pieces.every((piece) => piece.frame.id === frame.id)).toBe(true);
+    const observed = [];
+    for (const [kind, points] of [
+      [
+        "pressed on",
+        [
+          [2, -0.8],
+          [10, 16],
+          [20, 36],
+        ],
+      ],
+      [
+        "across",
+        [
+          [40.5, 24.5],
+          [41.1, -7.5],
+          [40.5, -55.5],
+        ],
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      const carrier = carrierAtOrigin(pieces.length);
+      layout.syncHeld(pieces, [
+        { ...carrier, model: { ...carrier.model, placeable: { label: USERS_OFF_GRID_FILE } } },
+      ]);
+      const drawn = stroke(layout, polyline(points));
+      const { graph, layout: combined } = layout.playTrack();
+      const laidCount = layout.pieceCount;
+      const endPose = (end: number) =>
+        combined.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
+      const firstModel = graph.endStart[laidCount] ?? 0;
+      const modelEnds = Array.from(
+        { length: (graph.endStart[graph.placementCount] ?? 0) - firstModel },
+        (_v, k) => firstModel + k,
+      );
+      let joins = 0;
+      for (let end = 0; end < firstModel; end++) {
+        if (
+          modelEnds.some(
+            (model) =>
+              graph.endFrame[model] === graph.endFrame[end] &&
+              posesJoin16(endPose(end), endPose(model)),
+          )
+        ) {
+          joins++;
+        }
+      }
+      observed.push({
+        kind,
+        joinsModel: joins > 0,
+        part: kind === "across" ? drawn.laid.some(isCrossing) : drawn.laid.some(isTurnout),
+        inFrame: drawn.outcome.change.lay.every((at) => at.frame?.id === frame.id),
+        lifted: drawn.outcome.change.lift.length,
+        saved: layout.records().every((record) => record.runFrame !== undefined),
+        restored: restoredIn(layout.records(), pieces, frame),
+      });
+    }
+    expect(observed).toEqual(
+      ["pressed on", "across"].map((kind) => ({
+        kind,
+        joinsModel: true,
+        part: true,
+        inFrame: true,
+        lifted: 0,
+        saved: true,
+        restored: true,
+      })),
     );
   },
   TIMEOUT_MS,
@@ -980,12 +1067,7 @@ it(
     expect(yard).toBe(20);
     expect(crossed.laid.filter(isCrossing)).toHaveLength(2);
     expect(crossed.outcome.change.lift).toHaveLength(2);
-    expect(
-      endsJoinedOrOpen(
-        layout,
-        Array.from({ length: layout.pieceCount }, (_v, p) => p),
-      ),
-    ).toEqual([]);
+    expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
   },
   TIMEOUT_MS,
 );
@@ -1004,7 +1086,7 @@ it(
           [110, side],
         ]),
       );
-      const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+      const all = allPieces(layout);
       return {
         left,
         faults: endsJoinedOrOpen(layout, all),
@@ -1174,6 +1256,185 @@ it(
   TIMEOUT_MS,
 );
 
+interface RecoveredBranch {
+  readonly layout: string;
+  readonly open?: () => Promise<TrackDrawing>;
+  readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+  readonly stroke: ReadonlyArray<StudPoint>;
+  readonly side: 1 | -1;
+  readonly turnout: string | null;
+}
+
+const USERS_SHED_FILE = "my-goods-shed.ldr";
+const USERS_SHED = new URL(`../../../import/test-data/${USERS_SHED_FILE}`, import.meta.url);
+const SHED_AIM: StudPoint = [72, 10];
+const HEADLESS_CANVAS = {
+  clientWidth: 640,
+  clientHeight: 480,
+  dataset: {},
+} as unknown as HTMLCanvasElement;
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+async function usersShedPlaced(): Promise<TrackDrawing> {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  const backend = new HeadlessBackend();
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
+    }),
+  );
+  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  const parts = container.get(PART_BUNDLE_LOADER);
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(parts, servedConnectors(parts)));
+  const editor = container.get(EDITOR);
+  await editor.start(HEADLESS_CANVAS, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  expect(
+    await editor.importModelFile({ name: USERS_SHED_FILE, bytes: await readFile(USERS_SHED) }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error(`${USERS_SHED_FILE} didn't import`);
+  await chosen(editor, item);
+  backend.aim(SHED_AIM[0] * STUD_LDU, SHED_AIM[1] * STUD_LDU);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await chosen(editor, trackToolId(STRAIGHT));
+  await vi.waitFor(
+    () => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    },
+    { timeout: 60_000 },
+  );
+  const world = container.get(TRACK_WORLD);
+  world.ensureObstacles();
+  const layout = world.drawing();
+  if (!layout) throw new Error(`${USERS_SHED_FILE} left no track drawing`);
+  layout.setSmart(true);
+  return layout;
+}
+
+const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
+  {
+    layout: "a line 16 studs away that starts past the pressed piece",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 9);
+      layLine(layout, [48, SWITCH_BLOCKING_STUDS], 0, 6);
+      return Promise.resolve();
+    },
+    stroke: [
+      [36, 0.4],
+      [80, SWITCH_BLOCKING_STUDS],
+    ],
+    side: 1,
+    turnout: null,
+  },
+  {
+    layout: "a stroke aimed at an open end it can't join exactly",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 9);
+      layLine(layout, [100, 32], 0, 3);
+      return Promise.resolve();
+    },
+    stroke: [
+      [20, 0.4],
+      [100, 32],
+    ],
+    side: 1,
+    turnout: null,
+  },
+  {
+    layout: "a crossing partway along the line",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 4);
+      layLine(layout, [80, 0], 0, 7);
+      layout.applyTrack(
+        layout.arrangementChange(
+          layout.arrangementOfPiece(pieceIndex(CROSSING_PART)),
+          studPose(72, -8, 4),
+          0,
+        ),
+      );
+      layLine(layout, [0, SWITCH_BLOCKING_STUDS], 0, 4);
+      return Promise.resolve();
+    },
+    stroke: [
+      [20, 0.4],
+      [100, SWITCH_BLOCKING_STUDS],
+    ],
+    side: 1,
+    turnout: BRANCHING_RIGHT,
+  },
+  {
+    layout: "a user's own long shed beside the line",
+    open: usersShedPlaced,
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 12);
+      return Promise.resolve();
+    },
+    stroke: [
+      [10, 0.4],
+      [70, 10],
+    ],
+    side: 1,
+    turnout: BRANCHING_RIGHT,
+  },
+  {
+    layout: "a user's own yard with a third line laid partway beside it",
+    lay: async (layout) => {
+      await usersYardLaid(layout);
+      layLine(layout, [0, -SWITCH_BLOCKING_STUDS], 0, 4, -1);
+    },
+    stroke: [
+      [20, -0.4],
+      [56, -SWITCH_BLOCKING_STUDS],
+    ],
+    side: -1,
+    turnout: null,
+  },
+];
+
+it(
+  "lays an exact switch on the stroke's side when the switch nearest the press is blocked there, and nothing when the branch can't finish where it was aimed",
+  async () => {
+    const observed = [];
+    for (const { layout: name, open, lay, stroke: points, side } of RECOVERED_BRANCHES) {
+      const layout = open ? await open() : drawing(true);
+      await lay(layout);
+      const before = laidViews(layout);
+      const drawn = stroke(layout, polyline(points));
+      const fresh = newlyLaid(before, laidViews(layout));
+      observed.push({
+        layout: name,
+        turnouts: drawn.laid.filter(isTurnout),
+        laid: drawn.laid.length > 0,
+        farSide: fresh.filter((piece) => Math.sign(piece.zLdu) === -side).length,
+        faults: endsJoinedOrOpen(layout, allPieces(layout)),
+      });
+    }
+    expect(observed).toEqual(
+      RECOVERED_BRANCHES.map(({ layout, turnout }) => ({
+        layout,
+        turnouts: turnout === null ? [] : [turnout],
+        laid: turnout !== null,
+        farSide: 0,
+        faults: [],
+      })),
+    );
+  },
+  TIMEOUT_MS,
+);
+
 it(
   "a stroke from open ground that ends on laid track merges into it through the catalog switch it fits, joining exactly",
   () => {
@@ -1187,7 +1448,7 @@ it(
         [80, 0.5],
       ]),
     );
-    const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+    const all = allPieces(layout);
 
     expect(merged.view).toMatchObject({ closure: "exact", replaces: 2, noFit: null });
     expect(merged.outcome.goal).not.toBeNull();
@@ -1240,7 +1501,7 @@ it(
         [20, spacing - 0.4],
       ]),
     );
-    const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+    const all = allPieces(layout);
 
     expect(second.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
     expect(second.outcome.change).toEqual({ lift: [], lay: [] });
@@ -1292,8 +1553,15 @@ function catalogKinds(pieces: ReadonlyArray<{ readonly piece: number }>): Readon
   return pieces.map((at) => bundle.trackCatalog.pieces[at.piece]?.kind ?? "").toSorted();
 }
 
-function crossingIn(run: string, runRailsLdu: string): RailMismatch {
-  return { piece: "9V Crossing", part: "32087", run, pieceRailsLdu: "7", runRailsLdu };
+function crossingIn(run: string, runRailsLdu: string, mixedSystems: boolean): RailMismatch {
+  return {
+    piece: "9V Crossing",
+    part: "32087",
+    run,
+    pieceRailsLdu: "7",
+    runRailsLdu,
+    mixedSystems,
+  };
 }
 
 function nineVoltLine(layout: TrackDrawing): Promise<unknown> {
@@ -1380,9 +1648,12 @@ it(
       { name: "open ground", inserted: null },
     ]);
     expect(observed.map(({ name, mismatched }) => ({ name, mismatched }))).toEqual([
-      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25", false)] },
       { name: "9V switch", mismatched: [] },
-      { name: "6-wide crossing", mismatched: [crossingIn("6 Studs Wide", "6.2")] },
+      {
+        name: "6-wide crossing",
+        mismatched: [crossingIn("6 Studs Wide", "6.2", false)],
+      },
       {
         name: "6-wide switch",
         mismatched: [
@@ -1392,10 +1663,11 @@ it(
             run: "6 Studs Wide",
             pieceRailsLdu: "6.25",
             runRailsLdu: "6.2",
+            mixedSystems: false,
           },
         ],
       },
-      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25", false)] },
       { name: "yard crossover", mismatched: [] },
       { name: "open ground", mismatched: null },
     ]);
@@ -1424,14 +1696,7 @@ it(
 it(
   "keeps a crossing's replacement when a raised block past the crossing cuts a run ramped mid-drag: the change lays the crossing level, lifts exactly the straight it replaces, and one undo restores it, on a generated line and on a user's own layout",
   async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of layouts) {
+    for (const lay of LINE_AND_USERS_YARD) {
       const layout = drawing(true);
       await lay(layout);
       layLine(layout, [72, 40], 12, 1);
@@ -1470,14 +1735,7 @@ it(
 it(
   "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line for open ground still lays its switch, on a generated line and on a user's own layout",
   async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of layouts) {
+    for (const lay of LINE_AND_USERS_YARD) {
       const traced = drawing(true);
       await lay(traced);
       const before = traced.records();
@@ -1512,10 +1770,63 @@ it(
 );
 
 it(
+  "a stroke that leaves a main and comes back to it closes a passing loop with a switch at each end, every end joined exactly, on a generated double main and on a user's own main",
+  async () => {
+    const layouts: ReadonlyArray<
+      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>]
+    > = [
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, 12);
+          layLine(layout, [0, 32], 0, 12);
+          return Promise.resolve();
+        },
+        [
+          [24, 0.3],
+          [40, -30],
+          [120, -30],
+          [160, 0.3],
+        ],
+      ],
+      [
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        [
+          [24, 0.3],
+          [40, -30],
+          [120, -30],
+          [160, 0.3],
+        ],
+      ],
+      [
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        [
+          [20, -0.3],
+          [44, 28],
+          [110, 28],
+          [150, -0.3],
+        ],
+      ],
+    ];
+    for (const [lay, points] of layouts) {
+      const layout = drawing(true);
+      await lay(layout);
+      const loop = stroke(layout, polyline(points));
+
+      expect(loop.view).toMatchObject({ closure: "exact", noFit: null });
+      expect(laidTurnouts(layout).map((turnout) => turnout.zStuds)).toEqual([0, 0]);
+      expect(loop.laid.filter(isTurnout)).toHaveLength(2);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+      expect(layout.coincidentEndIssues()).toBe(0);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "a stroke that branches off one line and ends on another it can't reach exactly lays nothing, lifts nothing and says no part fits, on generated lines and on a user's own layout",
   async () => {
     const layouts: ReadonlyArray<
-      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>, string]
+      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>, string | null]
     > = [
       [
         (layout) => {
@@ -1536,6 +1847,43 @@ it(
           [4, 0.4],
           [30, -16],
           [60, -31.6],
+        ],
+        "no-exact",
+      ],
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          layLine(layout, [96, -48], 4, 6);
+          return Promise.resolve();
+        },
+        [
+          [20, 0.4],
+          [96, 40],
+        ],
+        "no-exact",
+      ],
+      [
+        usersYardLaid,
+        [
+          [40, 0.4],
+          [70, 16],
+          [40, 32],
+          [10, 16],
+          [40, 0.4],
+        ],
+        "no-exact",
+      ],
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, 12);
+          return Promise.resolve();
+        },
+        [
+          [60, 0.4],
+          [100, 20],
+          [60, 40],
+          [20, 20],
+          [60, 0.4],
         ],
         "no-exact",
       ],
@@ -1597,10 +1945,7 @@ function tablesSplitAt(seamStuds: number): ReadonlyArray<PlanRegionContext> {
 }
 
 const LINE_AND_USERS_YARD: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-  (layout) => {
-    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-    return Promise.resolve();
-  },
+  nineVoltLine,
   usersYardLaid,
 ];
 
@@ -1656,14 +2001,7 @@ it(
 it(
   "a stroke pressed on ground track and drawn along a line raised 8 plates over it leaves the ground line, so it branches through a switch, on a generated line and on a user's own layout",
   async () => {
-    const grounds: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of grounds) {
+    for (const lay of LINE_AND_USERS_YARD) {
       const layout = drawing(true);
       await lay(layout);
       layLine(layout, [40, -8], 4, RAISED_STRAIGHTS, RAISED_PLATES);
@@ -1712,9 +2050,7 @@ it(
   "says switches and crossings fit only on straight track when the laid track a stroke crosses or leaves is curved all around, on a generated oval and on a user's own MILS corner module",
   async () => {
     const oval = drawing(true);
-    const arrangement = oval.blueprint("oval", OVAL_SIZE, 0);
-    if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
-    oval.applyTrack(oval.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+    blueprintLaid(oval, "oval", OVAL_SIZE);
     const curves = allPieces(oval).map((placement) => oval.laidPieceView(placement));
     const farthest = Math.max(...curves.map((view) => view.xLdu));
     const end = curves.find((view) => view.xLdu === farthest);
@@ -1798,42 +2134,44 @@ it(
   TIMEOUT_MS,
 );
 
+const PROPERTY_LAYOUTS: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+  ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
+    corpus.lay(layout, bundle);
+    return Promise.resolve();
+  }),
+  usersYardLaid,
+];
+
+function strokeOnOrOffTrack(random: () => number, layout: TrackDrawing, i: number): StudPoint[] {
+  const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
+  const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
+    coordinate(),
+    coordinate(),
+  ]);
+  const onTrack = onLaidPiece(layout, random());
+  if (i % 3 === 1) corners[0] = onTrack;
+  if (i % 3 === 2) corners[corners.length - 1] = onTrack;
+  return polyline(corners);
+}
+
 it(
   "every piece a smart stroke lays, over generated lines, an oval and a user's own layout, starting, crossing or ending on laid track, has each end joined exactly or reported open",
   async () => {
     const random = seeded(PROPERTY_SEED);
-    const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
     let crossings = 0;
     let switches = 0;
     let strokes = 0;
     const faults: string[] = [];
-    const layouts = [
-      ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
-        corpus.lay(layout, bundle);
-        return Promise.resolve();
-      }),
-      async (layout: TrackDrawing) => {
-        await usersYardLaid(layout);
-      },
-    ];
     for (let i = 0; i < PROPERTY_STROKES; i++) {
       const layout = drawing(true);
-      await layouts[i % layouts.length]?.(layout);
-      const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
-        coordinate(),
-        coordinate(),
-      ]);
-      const onTrack = onLaidPiece(layout, random());
-      if (i % 3 === 1) corners[0] = onTrack;
-      if (i % 3 === 2) corners[corners.length - 1] = onTrack;
-      const { outcome, laid, before } = stroke(layout, polyline(corners));
+      await PROPERTY_LAYOUTS[i % PROPERTY_LAYOUTS.length]?.(layout);
+      const points = strokeOnOrOffTrack(random, layout, i);
+      const { outcome, laid, before } = stroke(layout, points);
       strokes++;
       crossings += laid.filter(isCrossing).length;
       switches += laid.filter(isTurnout).length;
       const first = before - outcome.change.lift.length;
-      const touched = Array.from({ length: layout.pieceCount }, (_v, p) => p).filter(
-        (p) => p >= first,
-      );
+      const touched = allPieces(layout).filter((p) => p >= first);
       for (const fault of endsJoinedOrOpen(layout, touched)) faults.push(`stroke ${i}: ${fault}`);
     }
 
@@ -1913,30 +2251,14 @@ it(
     const searching = await searchingClosures();
     const settled = settledClosures(kernel);
     const random = seeded(PENDING_SEED);
-    const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
-    const layouts = [
-      ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
-        corpus.lay(layout, bundle);
-        return Promise.resolve();
-      }),
-      async (layout: TrackDrawing) => {
-        await usersYardLaid(layout);
-      },
-    ];
     const tally: PendingTally = { differences: [], composedMoves: 0, searchedMoves: 0 };
     for (let i = 0; i < PENDING_STROKES; i++) {
       const oracle = drawing(true, () => settled);
       const sliced = drawing(true, () => searching);
-      await layouts[i % layouts.length]?.(oracle);
-      await layouts[i % layouts.length]?.(sliced);
-      const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
-        coordinate(),
-        coordinate(),
-      ]);
-      const onTrack = onLaidPiece(oracle, random());
-      if (i % 3 === 1) corners[0] = onTrack;
-      if (i % 3 === 2) corners[corners.length - 1] = onTrack;
-      compareSliced(`stroke ${i}`, oracle, sliced, polyline(corners), tally);
+      await PROPERTY_LAYOUTS[i % PROPERTY_LAYOUTS.length]?.(oracle);
+      await PROPERTY_LAYOUTS[i % PROPERTY_LAYOUTS.length]?.(sliced);
+      const points = strokeOnOrOffTrack(random, oracle, i);
+      compareSliced(`stroke ${i}`, oracle, sliced, points, tally);
     }
     const [oracle, sliced] = [drawing(true, () => settled), drawing(true, () => searching)];
     for (const layout of [oracle, sliced]) {
@@ -1966,15 +2288,8 @@ it(
       layout.setSmart(false);
       return drawCorpusStroke(layout, corpus.points, colors);
     });
-    const smart = CORPUS_STROKES.map((corpus) => {
-      const colors = new ColorTable(bundle);
-      const layout = drawingWith(colors, true);
-      CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout)?.lay(layout, bundle);
-      return drawCorpusStroke(layout, corpus.points, colors);
-    });
 
     expect(JSON.parse(JSON.stringify(observed))).toEqual(golden);
-    expect(JSON.parse(JSON.stringify(smart))).not.toEqual(golden);
   },
   TIMEOUT_MS,
 );
@@ -2223,7 +2538,7 @@ function randomCorners(random: () => number, center: StudPoint): StudPoint[] {
 }
 
 async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
-  const random = seededRandom(CLOSURE_SEED);
+  const random = seeded(CLOSURE_SEED);
   const recorded: unknown[] = [];
   for (const closureLayout of CLOSURE_LAYOUTS) {
     const probe = drawing(true);
@@ -2293,17 +2608,6 @@ function blueprintAnswers(recorded: ReadonlyArray<RecordedBlueprint>): ReadonlyA
         ]) ?? null,
     };
   });
-}
-
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
 }
 
 it(

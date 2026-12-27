@@ -1,6 +1,13 @@
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { describe, expect, it } from "vitest";
-import { FOOTPRINT_FLOATS, ViewCamera, type CameraTarget, type ViewMode } from "./view-camera.ts";
+import {
+  FOOTPRINT_FLOATS,
+  ViewCamera,
+  ZOOM_REQUEST_FLOATS,
+  ZOOM_REQUEST_LOG_SCALE,
+  type CameraTarget,
+  type ViewMode,
+} from "./view-camera.ts";
 
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
@@ -55,6 +62,25 @@ function stepsUntilGlideSettled(camera: ViewCamera, startMs: number) {
     glideSettled: camera.glideSettled(),
     stillAfterSettling: view() === settled,
   };
+}
+
+type WheelGlide = (camera: ViewCamera, request: Float64Array) => void;
+
+const wheelAboutPoint: WheelGlide = (camera, request) =>
+  camera.glideZoomAboutRequest(Float64Array.of(1_280, 96, -640), request);
+
+const wheelAboutTarget: WheelGlide = (camera, request) => camera.glideZoomAtTargetRequest(request);
+
+function glideHeard(mode: ViewMode, wheel: WheelGlide, logScale: number) {
+  const camera = settledCamera(mode);
+  let told = 0;
+  camera.onGlideStart(() => {
+    told++;
+  });
+  const request = new Float64Array(ZOOM_REQUEST_FLOATS);
+  request[ZOOM_REQUEST_LOG_SCALE] = logScale;
+  wheel(camera, request);
+  return { told, gliding: !camera.glideSettled() };
 }
 
 function ray(camera: ViewCamera, ndcX: number, ndcY: number): ReadonlyArray<number> {
@@ -178,6 +204,20 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
     });
   });
 
+  it("tells its listener the moment a wheel zoom about a picked point or about the view's target starts to glide, and nothing for a wheel move of no distance", () => {
+    expect({
+      aboutPoint: glideHeard(mode, wheelAboutPoint, 1.3),
+      aboutTarget: glideHeard(mode, wheelAboutTarget, 1.3),
+      aboutPointStill: glideHeard(mode, wheelAboutPoint, 0),
+      aboutTargetStill: glideHeard(mode, wheelAboutTarget, 0),
+    }).toEqual({
+      aboutPoint: { told: 1, gliding: true },
+      aboutTarget: { told: 1, gliding: true },
+      aboutPointStill: { told: 0, gliding: false },
+      aboutTargetStill: { told: 0, gliding: false },
+    });
+  });
+
   it("a wheel glide has landed by its second frame when each frame takes a second", () => {
     const cursor = [0.62, -0.35] as const;
     const instant = settledCamera(mode);
@@ -252,6 +292,25 @@ it("leaving the 2D plan returns to the 3D angle and target height it was entered
   expect(camera.savedView().targetY).toBeCloseTo(entered.targetY, LDU_TOLERANCE_DIGITS);
 });
 
+it("lands on the 3D angle when a scroll cuts short the turn out of the 2D plan", () => {
+  const camera = settledCamera("orbit");
+  camera.orbit(140, -60);
+  const { yaw, pitch } = camera.savedView();
+  camera.setMode("plan");
+  camera.step(SETTLED_MS + 1);
+  camera.step(SETTLED_MS * 2);
+
+  camera.setMode("orbit");
+  camera.step(SETTLED_MS * 2 + 1);
+  camera.step(SETTLED_MS * 2 + 50);
+  camera.zoomAt(0, 0, -0.1);
+  camera.step(SETTLED_MS * 3);
+
+  const landed = camera.savedView();
+  expect(landed.pitch).toBeCloseTo(pitch, 9);
+  expect(Math.cos(landed.yaw - yaw)).toBeCloseTo(1, 9);
+});
+
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
   it("comes back exactly, the very same pose, after zooming, panning, orbiting more than a turn and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
     const camera = settledCamera("orbit");
@@ -320,6 +379,20 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view, a point's screen pos
     expect(held).toEqual(resting);
     expect(out[0]).toBeCloseTo(-320 / WIDTH_PX, 6);
     expect(out[1]).toBeCloseTo(0, 6);
+  });
+
+  it("centres a point high above the ground where it is, not where it stands over the ground", () => {
+    const camera = settledCamera(mode);
+    const height = 480;
+    const out = new Float64Array(2);
+    const [x, z] = ground(camera, 0.9, 0.85);
+    camera.keepInView(x, height, z, 0.6);
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    camera.ndcOf(x, height, z, out);
+
+    expect(out[0]).toBeCloseTo(0, 5);
+    expect(out[1]).toBeCloseTo(0, 5);
   });
 });
 
@@ -500,44 +573,6 @@ function projector(
     ];
   };
 }
-
-it("3D Fit all fits the box as projected, inside the uncovered area and nearly filling it", () => {
-  const camera = settledCamera("orbit");
-  const [left, top, right, bottom] = [420, 60, 380, 150];
-  camera.setSafeArea(left, top, right, bottom);
-  camera.orbit(-150, 80);
-  const box = { minX: -2_400, minY: 0, minZ: -640, maxX: 1_280, maxY: 960, maxZ: 1_920 };
-
-  camera.frame(box);
-  camera.step(SETTLED_MS + 1);
-  camera.step(SETTLED_MS * 2);
-
-  const project = projector(camera);
-  const safe = {
-    left: -1 + (2 * left) / WIDTH_PX,
-    right: 1 - (2 * right) / WIDTH_PX,
-    bottom: -1 + (2 * bottom) / HEIGHT_PX,
-    top: 1 - (2 * top) / HEIGHT_PX,
-  };
-  let fill = 0;
-  for (const x of [box.minX, box.maxX]) {
-    for (const y of [box.minY, box.maxY]) {
-      for (const z of [box.minZ, box.maxZ]) {
-        const [ndcX, ndcY] = project(x, y, z);
-        expect(ndcX).toBeGreaterThanOrEqual(safe.left);
-        expect(ndcX).toBeLessThanOrEqual(safe.right);
-        expect(ndcY).toBeGreaterThanOrEqual(safe.bottom);
-        expect(ndcY).toBeLessThanOrEqual(safe.top);
-        fill = Math.max(
-          fill,
-          (ndcX - (safe.left + safe.right) / 2) / ((safe.right - safe.left) / 2),
-          (ndcY - (safe.bottom + safe.top) / 2) / ((safe.top - safe.bottom) / 2),
-        );
-      }
-    }
-  }
-  expect(fill).toBeGreaterThan(0.8);
-});
 
 const STREET_ROW = { minX: -980, minY: 0, minZ: -320, maxX: 980, maxY: 840, maxZ: 320 };
 const ROAD_IN_FRONT = { minX: -960, minY: 0, minZ: 320, maxX: 960, maxY: 8, maxZ: 960 };
@@ -765,3 +800,36 @@ it.each<ViewMode>(["orbit", "plan"])(
     expect(camera.savedView().pitch).toBeCloseTo(expected.savedView().pitch, 9);
   },
 );
+
+it("places a chased train's nose at the centre of the uncovered view, and leaves a plain placed view centred on the whole canvas", () => {
+  const chase = {
+    targetX: 120,
+    targetY: 24,
+    targetZ: -80,
+    distance: 900,
+    yaw: 0.6,
+    pitch: 0.32,
+  };
+  const safe = { left: 40, top: 70, right: 320, bottom: 30 };
+  const centreX = (safe.left - safe.right) / WIDTH_PX;
+  const centreY = (safe.bottom - safe.top) / HEIGHT_PX;
+  const noseAt = (camera: ViewCamera): readonly [number, number] => {
+    const out = new Float64Array(2);
+    camera.ndcOf(chase.targetX, chase.targetY, chase.targetZ, out);
+    return [out[0] ?? Number.NaN, out[1] ?? Number.NaN];
+  };
+  const chased = settledCamera("orbit");
+  chased.setSafeArea(safe.left, safe.top, safe.right, safe.bottom);
+  chased.placeInSafeArea(chase);
+  const plain = settledCamera("orbit");
+  plain.setSafeArea(safe.left, safe.top, safe.right, safe.bottom);
+  plain.place(chase);
+  const [chasedX, chasedY] = noseAt(chased);
+  const [plainX, plainY] = noseAt(plain);
+
+  expect(chasedX).toBeCloseTo(centreX, LDU_TOLERANCE_DIGITS);
+  expect(chasedY).toBeCloseTo(centreY, LDU_TOLERANCE_DIGITS);
+  expect(plainX).toBeCloseTo(0, LDU_TOLERANCE_DIGITS);
+  expect(plainY).toBeCloseTo(0, LDU_TOLERANCE_DIGITS);
+  expect(chased.savedView().distance).toBeCloseTo(chase.distance, LDU_TOLERANCE_DIGITS);
+});

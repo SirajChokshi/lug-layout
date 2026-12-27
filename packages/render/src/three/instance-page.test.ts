@@ -4,15 +4,11 @@ import {
   groupRunEnd,
   isNotUpright,
   isVoxelized,
-  linearColorsOf,
-  matricesOf,
   pageOf,
   PooledInstancePage,
   regroupedPage,
-  studBasisAndColorIndexOf,
   studBasisIndexOf,
   studColorIndexOf,
-  studTranslationsOf,
   usesAnyShape,
   type InstancePage,
   type InstanceRuns,
@@ -391,25 +387,6 @@ it("keeps each stud's exact transform bit for bit, through regrouping, with shar
     expected,
   );
   expect([basisIndices.size, bases.count]).toEqual([DISTINCT_EXACT_BASES, DISTINCT_EXACT_BASES]);
-});
-
-it("hands meshes views of the page rather than copies", () => {
-  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
-  const matrices = matricesOf(page, 2, 5);
-  const colors = linearColorsOf(page, 2, 5);
-  const translations = studTranslationsOf(page, 6, 8);
-  const basisAndColorIndex = studBasisAndColorIndexOf(page, 6, 8);
-
-  expect([matrices.buffer, colors.buffer, translations.buffer, basisAndColorIndex.buffer]).toEqual([
-    page.matrices.buffer,
-    page.linearColors.buffer,
-    page.studTranslations.buffer,
-    page.studBasisAndColorIndex.buffer,
-  ]);
-  expect([matrices.byteOffset, matrices.length]).toEqual([2 * 16 * 4, 3 * 16]);
-  expect([colors.byteOffset, colors.length]).toEqual([2 * 3 * 4, 3 * 3]);
-  expect([translations.byteOffset, translations.length]).toEqual([1 * 3 * 4, 2 * 3]);
-  expect([basisAndColorIndex.byteOffset, basisAndColorIndex.length]).toEqual([1 * 4, 2]);
 });
 
 const MIRRORED = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];

@@ -6,7 +6,6 @@ import {
   type SessionWindows,
 } from "@brr/config/allocation";
 import { CHUNK_LDU } from "@brr/math";
-import type { WebGPURenderer } from "three/webgpu";
 import { afterEach, expect, it } from "vitest";
 import {
   VIEW_EYE_X,
@@ -14,8 +13,8 @@ import {
   VIEW_FLOATS,
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
-  type FrameStats,
 } from "../scene-backend.ts";
+import { frameStats, stubRenderer } from "./drawn-frame.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const CANVAS_WIDTH_PX = 640;
@@ -56,28 +55,6 @@ const OUTSIDE_THE_ORIGIN_CHUNK: Orbit = { centreX: 1234.5, centreZ: -987.25, rad
 afterEach(() => {
   Reflect.deleteProperty(performance, "now");
 });
-
-function stubRenderer(): WebGPURenderer {
-  return {
-    shadowMap: { enabled: false },
-    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
-    render: () => undefined,
-  } as unknown as WebGPURenderer;
-}
-
-function frameStats(): FrameStats {
-  return {
-    drawCalls: 0,
-    triangles: 0,
-    nearChunks: 0,
-    midChunks: 0,
-    farChunks: 0,
-    nearestStudPitchPx: 0,
-    renderOriginChunkX: 0,
-    renderOriginChunkZ: 0,
-    rebaseCount: 0,
-  };
-}
 
 function lookingAt(centreX: number, centreZ: number): Float64Array {
   return writePerspectiveView(

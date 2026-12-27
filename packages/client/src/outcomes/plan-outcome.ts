@@ -1,5 +1,6 @@
 import {
   mmRectInWorld,
+  NO_COVERAGE_KERNEL,
   regionContext,
   survivingTables,
   type LduRect,
@@ -94,11 +95,16 @@ function overlaps(box: PlanBox, rect: LduRect): boolean {
 }
 
 function surfacesOf(regions: ReadonlyArray<PlanRegion>): LduRect[] {
-  return regions.flatMap((region) => regionContext(region).tables.map((table) => table.surface));
+  return regions.flatMap((region) =>
+    regionContext(region, NO_COVERAGE_KERNEL).tables.map((table) => table.surface),
+  );
 }
 
 function tableSurface(region: PlanRegion, id: string): LduRect | null {
-  return regionContext(region).tables.find((table) => table.id === id)?.surface ?? null;
+  return (
+    regionContext(region, NO_COVERAGE_KERNEL).tables.find((table) => table.id === id)?.surface ??
+    null
+  );
 }
 
 function tableSubject(table: PlanTable): Subject {

@@ -12,15 +12,16 @@ function chosenFile(file: File, folder: boolean): ChosenFile {
   };
 }
 
+export function chosenFiles(files: Iterable<File>): ReadonlyArray<ChosenFile> {
+  return [...files].map((file) => chosenFile(file, false));
+}
+
 export function importModelFiles(
   editor: IEditor,
   files: Iterable<File>,
   fromKeyboard = editor.keyboardPickNow(),
 ): Promise<ImportedFiles> {
-  return editor.importModelFiles(
-    [...files].map((file) => chosenFile(file, false)),
-    fromKeyboard,
-  );
+  return editor.importModelFiles(chosenFiles(files), fromKeyboard);
 }
 
 function isDirectory(item: DataTransferItem | undefined): boolean {

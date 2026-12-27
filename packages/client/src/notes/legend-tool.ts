@@ -74,7 +74,7 @@ export class LegendTool implements NoteTool {
   release(pointer: NotePointer | null): void {
     if (pointer) this.drag(pointer);
     const { moving, placing } = this;
-    this.cancel();
+    this.dropPress();
     if (placing) this.place(placing);
     if (!moving) return;
     const { entry, legend, dx, dz } = moving;
@@ -85,10 +85,14 @@ export class LegendTool implements NoteTool {
     }
   }
 
-  cancel(): boolean {
-    const moving = this.moving !== null;
+  dropPress(): void {
     this.moving = null;
     this.placing = null;
+  }
+
+  cancel(): boolean {
+    const moving = this.moving !== null;
+    this.dropPress();
     return moving;
   }
 

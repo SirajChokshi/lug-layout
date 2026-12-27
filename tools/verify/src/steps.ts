@@ -1,4 +1,5 @@
 import browserSeconds from "../../e2e/test-seconds.json" with { type: "json" };
+import { packageShards, workspacePackages } from "./packages.ts";
 import type { Scope } from "./scope.ts";
 
 export interface Change {
@@ -35,7 +36,7 @@ function browserShards(change: Change): number {
 const LANES = {
   lint: { early: true, terraform: true },
   build: {},
-  packages: {},
+  packages: { shards: ({ files }) => packageShards(files, workspacePackages()) },
   client: { shards: 12 },
   browser: { shards: browserShards, bake: true },
   webgpu: { bake: true, vulkan: true },
@@ -294,8 +295,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   {
     id: "package-tests",
     lane: "packages",
-    command: ({ base }) =>
-      `pnpm turbo run test --concurrency=1 --filter=...[${base}] --filter=!@brr/client`,
+    command: ({ base }) => `node tools/verify/src/package-tests.ts ${base}`,
     when: code,
   },
   {

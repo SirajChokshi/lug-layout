@@ -5,9 +5,13 @@ import {
   StrokePath,
   StrokeRouter,
   TrackClearance,
+  drawingKit,
   layMoves,
+  poseLdu,
   runMoves,
   type ClosureResult,
+  type ClosureSite,
+  type MoveFrame,
   type FollowedRun,
   type StrokeGoal,
   type StrokeSite,
@@ -15,8 +19,16 @@ import {
   type TrackMove,
   type TrackRun,
 } from "@brr/domain";
-import { HALF_TURN_16, normalizeHeading16, pose16, zeta16, type Pose16 } from "@brr/math";
-import { beforeAll, expect, it } from "vitest";
+import {
+  HALF_TURN_16,
+  ZETA16_ORDER,
+  normalizeHeading16,
+  pose16,
+  zeta16,
+  zeta16ToStuds,
+  type Pose16,
+} from "@brr/math";
+import { beforeAll, expect, it, vi } from "vitest";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
@@ -41,6 +53,7 @@ interface Fixture {
 }
 
 let fixture: Fixture;
+let fixtureKits: ReadonlyArray<{ readonly kit: DrawingKit; readonly outlines: KitOutlines }> = [];
 
 function strokeAlongX(lengthLdu: number): StrokePath {
   const stroke = new StrokePath(0, 0, STROKE_SPACING_LDU);
@@ -100,6 +113,20 @@ beforeAll(async () => {
     const outline = outlineById.get(piece.id);
     if (!outline) throw new Error(`${piece.id} has no outline`);
     return outline;
+  });
+  const systems = new Set(bundle.trackCatalog.pieces.map((piece) => piece.system));
+  fixtureKits = [...systems].flatMap((system) => {
+    const parts = bundle.trackCatalog.pieces.filter((piece) => piece.system === system);
+    const result = drawingKit(
+      parts.map((piece) => ({ id: piece.id, connectors: piece.connectors.map((c) => c.pose) })),
+    );
+    if (result.kind !== "kit") return [];
+    const kitOutlines = new KitOutlines(result.kit, (piece) => {
+      const outline = outlineById.get(piece.id) ?? outlineById.get(kit.straight.piece.id);
+      if (!outline) throw new Error(`${piece.id} has no outline`);
+      return outline;
+    });
+    return [{ kit: result.kit, outlines: kitOutlines }];
   });
   const origin = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
   const ahead = endOf(kit, origin, straights(1));
@@ -221,4 +248,226 @@ it("a reused router's follow, join and studless scan equal a fresh router's at e
     expect(scan).toEqual(fresh().studlessScan(start, run.moves, stepSite, goal.owner));
     expect(reused.studlessScan(start, run.moves, stepSite, goal.owner)).toBe(scan);
   }
+});
+
+interface AskedPlacement {
+  readonly frame: MoveFrame;
+  readonly xStuds: number;
+  readonly zStuds: number;
+  readonly heading: number;
+}
+
+function expectedPlacement(start: Pose16, move: TrackMove): Omit<AskedPlacement, "frame"> {
+  const placed = layMoves(start, [move]).placed[0];
+  if (!placed) throw new Error(`${move.piece.id} was not laid`);
+  const studs = zeta16ToStuds(placed.placement.position);
+  return { xStuds: studs.x, zStuds: studs.z, heading: placed.placement.heading };
+}
+
+function samePlacement(
+  asked: Omit<AskedPlacement, "frame">,
+  expected: Omit<AskedPlacement, "frame">,
+) {
+  return (
+    asked.heading === expected.heading &&
+    Math.abs(asked.xStuds - expected.xStuds) < 1e-9 &&
+    Math.abs(asked.zStuds - expected.zStuds) < 1e-9
+  );
+}
+
+it("asks whether a model clears with the laid placement of every fixture-kit frame at every heading", () => {
+  const covered: string[] = [];
+  const expectedCover: string[] = [];
+  for (const [k, { kit, outlines }] of fixtureKits.entries()) {
+    for (let heading = 0; heading < ZETA16_ORDER; heading++) {
+      const start = pose16(zeta16([3n, -2n, 1n, 0n, 1n, 0n, -1n, 2n]), heading);
+      const origin = poseLdu(start);
+      const asked: AskedPlacement[] = [];
+      const solid = clearanceOf([[origin.x - 400, origin.z - 400, origin.x + 400, origin.z + 400]]);
+      const blocked: ClosureSite = {
+        clearance: solid,
+        support: {
+          studlessTops: clearanceOf([]),
+          supported: () => true,
+          clears: (_id, frame, xStuds, zStuds, placedHeading) => {
+            asked.push({ frame, xStuds, zStuds, heading: placedHeading });
+            return true;
+          },
+        },
+        outlines,
+        startOwner: NO_OBSTACLE,
+        goalOwner: NO_OBSTACLE,
+      };
+      for (const [f, frame] of outlines.frames.entries()) {
+        const goal = endOf(kit, start, runOf(kit, frame.move));
+        const job = closures.begin(kit, start, goal, blocked, {
+          run: runOf(kit, frame.move),
+          fewestPieces: 1,
+          withinTurns: [runOf(kit, frame.move)],
+        });
+        job.advance(Number.MAX_SAFE_INTEGER);
+        job.drop();
+        const expected = expectedPlacement(start, frame.move);
+        const key = `${k}:${f}:${heading}`;
+        expectedCover.push(key);
+        if (asked.some((one) => one.frame === frame && samePlacement(one, expected))) {
+          covered.push(key);
+        }
+      }
+    }
+  }
+  expect(fixtureKits.length).toBeGreaterThan(0);
+  expect(covered).toEqual(expectedCover);
+});
+
+function runOf(kit: DrawingKit, move: TrackMove): TrackRun {
+  if (move === kit.straight) return straights(1);
+  return { segments: [{ kind: "turn", sign: move === kit.left ? 1 : -1, curves: 1 }], pieces: 1 };
+}
+it("lays a piece across two models that each clear it, asking each once", () => {
+  const { outlines, starts, followStroke } = fixture;
+  const start = starts[0];
+  if (!start) throw new Error("no start");
+  const length = outlines.frameFor(outlines.kit.straight).lengthLdu;
+  const clearance = clearanceOf([
+    [1.2 * length, -10, 1.4 * length, 10],
+    [1.5 * length, -10, 1.7 * length, 10],
+  ]);
+  let asks = 0;
+  const base = site([], []);
+  const run = new StrokeRouter(outlines, onClosures).follow(start, followStroke, {
+    ...base,
+    clearance,
+    support: {
+      ...base.support,
+      clears: (id, _frame, _xStuds, _zStuds, _placedHeading, skips) => {
+        asks++;
+        if (asks > clearance.count) return false;
+        skips.push(id);
+        return true;
+      },
+    },
+  });
+  const clear = new StrokeRouter(outlines, onClosures).follow(start, followStroke, site([], []));
+  expect({ moves: run.moves, blocker: run.blocker, asks }).toEqual({
+    moves: clear.moves,
+    blocker: NO_OBSTACLE,
+    asks: 2,
+  });
+});
+
+it("clears a model of two outline boxes in one ask, from the piece's placement", () => {
+  const { outlines, starts, followStroke } = fixture;
+  const start = starts[0];
+  if (!start) throw new Error("no start");
+  const length = outlines.frameFor(outlines.kit.straight).lengthLdu;
+  const clearance = clearanceOf([
+    [1.2 * length, -10, 1.4 * length, 10],
+    [1.5 * length, -10, 1.7 * length, 10],
+  ]);
+  const asked: number[][] = [];
+  const base = site([], []);
+  const run = new StrokeRouter(outlines, onClosures).follow(start, followStroke, {
+    ...base,
+    clearance,
+    support: {
+      ...base.support,
+      clears: (id, frame, xStuds, zStuds, placedHeading, skips) => {
+        asked.push([id, outlines.frames.indexOf(frame), xStuds, zStuds, placedHeading]);
+        if (asked.length > clearance.count) return false;
+        for (let box = 0; box < clearance.count; box++) skips.push(box);
+        return true;
+      },
+    },
+  });
+  const clear = new StrokeRouter(outlines, onClosures).follow(start, followStroke, site([], []));
+  expect({ moves: run.moves, blocker: run.blocker, asks: asked.length }).toEqual({
+    moves: clear.moves,
+    blocker: NO_OBSTACLE,
+    asks: 1,
+  });
+  expect(asked[0]?.[0]).toBe(0);
+  expect(outlines.frames[asked[0]?.[1] ?? -1]?.move).toBe(run.moves[1]);
+});
+
+it("mirrors a clearance into the layout module within the closure's work budget", () => {
+  const budgeted = new KernelClearClosure(kernel);
+  const clearance = new TrackClearance();
+  for (let i = 0; i < 100; i++) clearance.addRect(i * 40, 0, i * 40 + 20, 20);
+  const added = vi.spyOn(budgeted.engine, "clearanceAdd");
+  try {
+    const ready = budgeted.prepare(clearance, new TrackClearance(), 1);
+    expect({ ready, withinBudget: added.mock.calls.length <= 8 }).toEqual({
+      ready: false,
+      withinBudget: true,
+    });
+  } finally {
+    added.mockRestore();
+  }
+});
+
+it("lays a piece across two models that each clear it, asking each once", () => {
+  const { outlines, starts, followStroke } = fixture;
+  const start = starts[0];
+  if (!start) throw new Error("no start");
+  const length = outlines.frameFor(outlines.kit.straight).lengthLdu;
+  const clearance = clearanceOf([
+    [1.2 * length, -10, 1.4 * length, 10],
+    [1.5 * length, -10, 1.7 * length, 10],
+  ]);
+  let asks = 0;
+  const base = site([], []);
+  const run = new StrokeRouter(outlines, onClosures).follow(start, followStroke, {
+    ...base,
+    clearance,
+    support: {
+      ...base.support,
+      clears: (id, _frame, _xStuds, _zStuds, _placedHeading, skips) => {
+        asks++;
+        if (asks > clearance.count) return false;
+        skips.push(id);
+        return true;
+      },
+    },
+  });
+  const clear = new StrokeRouter(outlines, onClosures).follow(start, followStroke, site([], []));
+  expect({ moves: run.moves, blocker: run.blocker, asks }).toEqual({
+    moves: clear.moves,
+    blocker: NO_OBSTACLE,
+    asks: 2,
+  });
+});
+
+it("clears a model of two outline boxes in one ask, from the piece's placement", () => {
+  const { outlines, starts, followStroke } = fixture;
+  const start = starts[0];
+  if (!start) throw new Error("no start");
+  const length = outlines.frameFor(outlines.kit.straight).lengthLdu;
+  const clearance = clearanceOf([
+    [1.2 * length, -10, 1.4 * length, 10],
+    [1.5 * length, -10, 1.7 * length, 10],
+  ]);
+  const asked: number[][] = [];
+  const base = site([], []);
+  const run = new StrokeRouter(outlines, onClosures).follow(start, followStroke, {
+    ...base,
+    clearance,
+    support: {
+      ...base.support,
+      clears: (id, frame, xStuds, zStuds, placedHeading, skips) => {
+        asked.push([id, outlines.frames.indexOf(frame), xStuds, zStuds, placedHeading]);
+        if (asked.length > clearance.count) return false;
+        for (let box = 0; box < clearance.count; box++) skips.push(box);
+        return true;
+      },
+    },
+  });
+  const clear = new StrokeRouter(outlines, onClosures).follow(start, followStroke, site([], []));
+  expect({ moves: run.moves, blocker: run.blocker, asks: asked.length }).toEqual({
+    moves: clear.moves,
+    blocker: NO_OBSTACLE,
+    asks: 1,
+  });
+  expect(asked[0]?.[0]).toBe(0);
+  expect(outlines.frames[asked[0]?.[1] ?? -1]?.move).toBe(run.moves[1]);
 });

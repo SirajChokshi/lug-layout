@@ -1,0 +1,342 @@
+use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
+use brick_ldraw::model::{bake_model_with, path_sources, BakeOptions, BakedModel, PATH_PART_META};
+use brick_math::affine::Affine;
+
+const MY_HOSE_YARD: &str = include_str!("../../../packages/import/test-data/my-hose-yard.mpd");
+
+fn donor(donor: &str, part: &str, placement: [f64; 12]) -> FlexibleDonor {
+    FlexibleDonor {
+        donor: donor.into(),
+        pieces: vec![DonorPiece {
+            part: part.into(),
+            placement: Affine { m: placement },
+            inverted: false,
+        }],
+        donor_from: 0.0,
+        donor_to: 1.0,
+        provenance: format!("{donor} from {part}"),
+        unverified: true,
+    }
+}
+
+const SAME: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+
+fn donors() -> FlexibleDonors {
+    FlexibleDonors {
+        donors: vec![
+            donor("ldcrigid3mmhosecap.dat", "u9053.dat", SAME),
+            donor("ldcrigid3mmhoseseg.dat", "77.dat", SAME),
+            donor("ldctechflexsyscableseg.dat", "343.dat", SAME),
+            donor(
+                "ldcrubberbandsqseg.dat",
+                "box4o8a.dat",
+                [2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+            ),
+        ],
+        fallback_primitives: vec!["4-4cyli.dat".into(), "box4o8a.dat".into()],
+        private_donor_prefixes: vec!["ldc".into()],
+    }
+}
+
+fn bake(text: &str, donors: &FlexibleDonors) -> BakedModel {
+    bake_model_with(
+        text,
+        BakeOptions {
+            flexible_donors: Some(donors),
+            ..BakeOptions::default()
+        },
+    )
+    .expect("the model reads")
+}
+
+struct Piece {
+    part: String,
+    ends: [[f64; 3]; 2],
+}
+
+fn pieces(source: &str) -> Vec<Piece> {
+    source
+        .lines()
+        .filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if words.first() != Some(&"1") {
+                return None;
+            }
+            let n: Vec<f64> = words[2..14]
+                .iter()
+                .map(|w| w.parse().expect("a number"))
+                .collect();
+            let start = [n[0], n[1], n[2]];
+            let end = [n[0] + n[4], n[1] + n[7], n[2] + n[10]];
+            Some(Piece {
+                part: words[14].to_string(),
+                ends: [start, end],
+            })
+        })
+        .collect()
+}
+
+fn gap(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn joined(a: &Piece, b: &Piece) -> bool {
+    a.ends
+        .iter()
+        .flat_map(|x| b.ends.iter().map(move |y| gap(*x, *y)))
+        .fold(f64::INFINITY, f64::min)
+        < 1e-4
+}
+
+fn chained(pieces: &[Piece]) -> bool {
+    pieces.windows(2).all(|pair| joined(&pair[0], &pair[1]))
+}
+
+fn path_instances(model: &BakedModel) -> Vec<&str> {
+    model
+        .instances
+        .iter()
+        .filter_map(|instance| instance.inline.as_deref())
+        .filter(|name| name.starts_with("my-"))
+        .collect()
+}
+
+#[test]
+fn each_ldcad_path_is_one_element_whose_part_holds_the_rebuilt_mesh() {
+    let donors = donors();
+    let model = bake(MY_HOSE_YARD, &donors);
+
+    assert_eq!(
+        path_instances(&model),
+        ["my-curved-hose.ldr", "my-cable.ldr", "my-band.ldr"]
+    );
+    assert_eq!(model.instances.len(), 8);
+    assert!(model
+        .instances
+        .iter()
+        .all(|i| !["u9053.dat", "77.dat", "343.dat", "box4o8a.dat"].contains(&i.part.as_str())));
+    assert_eq!(model.lsynth.labels.len(), 3);
+    assert_eq!(model.lsynth.unverified, [true, false, true]);
+    assert!(!model.lsynth.provenance[0].is_empty());
+    let tagged: Vec<i32> = model
+        .instances
+        .iter()
+        .zip(&model.lsynth.instance_element)
+        .filter(|(instance, _)| instance.inline.is_some())
+        .map(|(_, element)| *element)
+        .collect();
+    assert_eq!(tagged, [0, 1, 2]);
+    assert!(model.loose_geometry.is_empty());
+
+    let sources = path_sources(MY_HOSE_YARD, &donors);
+    let hose = pieces(&sources["my-curved-hose.ldr"]);
+    let parts: Vec<&str> = hose.iter().map(|p| p.part.as_str()).collect();
+    assert_eq!(parts.first(), Some(&"u9053.dat"));
+    assert_eq!(parts.last(), Some(&"u9053.dat"));
+    assert!(parts[1..parts.len() - 1].iter().all(|p| *p == "77.dat"));
+    assert!(chained(&hose));
+    let start = hose[0].ends;
+    assert!(gap(start[0], [0.0, 0.0, 0.0]).min(gap(start[1], [0.0, 0.0, 0.0])) < 1e-6);
+    let finish = hose[hose.len() - 1].ends;
+    assert!(gap(finish[0], [200.0, 0.0, 0.0]).min(gap(finish[1], [200.0, 0.0, 0.0])) < 1e-6);
+
+    let band = pieces(&sources["my-band.ldr"]);
+    assert!(band.len() > 2);
+    assert!(band.iter().all(|p| p.part == "box4o8a.dat"));
+    assert!(chained(&band));
+    assert!(joined(&band[0], &band[band.len() - 1]));
+
+    for source in sources.values() {
+        assert!(source.lines().any(|line| line == PATH_PART_META));
+    }
+}
+
+#[test]
+fn a_builders_own_ldcad_mesh_is_drawn_as_authored() {
+    let donors = donors();
+    let sources = path_sources(MY_HOSE_YARD, &donors);
+    let cable = &sources["my-cable.ldr"];
+    assert!(pieces(cable).is_empty());
+    assert!(cable.contains("4 16 0 -2 -2 0 -2 2 200 -2 2 200 -2 -2"));
+    assert!(cable.contains("4 16 0 2 -2 0 2 2 200 2 2 200 2 -2"));
+}
+
+#[test]
+fn an_ldcad_path_whose_sections_are_already_placed_keeps_them() {
+    let placed = MY_HOSE_YARD
+        .replace("donPlace=deform", "donPlace=refsStat")
+        .replace(
+            "0 !LDCAD GENERATED [generator=LDCad 1.6c]\n4 16 0 -2 -2 0 -2 2 200 -2 2 200 -2 -2\n4 16 0 2 -2 0 2 2 200 2 2 200 2 -2\n",
+            "0 !LDCAD GENERATED [generator=LDCad 1.6c]\n1 16 0 0 0 0 200 0 1 0 0 0 0 1 343.dat\n",
+        );
+    let donors = donors();
+    let model = bake(&placed, &donors);
+    let cable = path_sources(&placed, &donors);
+    let kept = cable.get("my-cable.ldr").map(|source| pieces(source));
+    if let Some(kept) = kept {
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].part, "343.dat");
+    } else {
+        assert_eq!(
+            model
+                .instances
+                .iter()
+                .filter(|i| i.part == "343.dat")
+                .count(),
+            1
+        );
+    }
+}
+
+fn path_model(points: &str, extra: &str) -> String {
+    format!(
+        "0 FILE yard.ldr\n0 Yard\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-path.ldr\n0 FILE my-path.ldr\n0 My path\n0 !COLOUR Mine CODE 300 VALUE #123456 EDGE #000000\n0 !LDCAD CONTENT [type=path] [looped=false]\n{points}0 !LDCAD PATH_SKIN [donCol=300] [donPart=ldcRigid3mmHoseSeg.dat] [donPlace=deform]\n{extra}"
+    )
+}
+
+const STRAIGHT: &str = "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]\n";
+
+#[test]
+fn a_circle_hands_its_path_to_a_point_along_its_travel() {
+    let points = "0 !LDCAD PATH_POINT [type=circle] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [prevCPDist=10] [nextCPDist=10] [cirR=20] [cirDir=xyCW]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]\n";
+    let sources = path_sources(&path_model(points, ""), &donors());
+    let hose = pieces(&sources["my-path.ldr"]);
+    assert!(hose.len() > 1);
+    assert!(chained(&hose));
+    let radius = |p: [f64; 3]| gap(p, [0.0, 0.0, 0.0]);
+    let mut from = [-20.0, 0.0, 0.0];
+    let mut leaving = None;
+    for piece in &hose {
+        let to = if gap(piece.ends[0], from) < 1e-3 {
+            piece.ends[1]
+        } else {
+            piece.ends[0]
+        };
+        if radius(from) < 20.5 && radius(to) > 20.5 {
+            leaving = Some((from, to));
+            break;
+        }
+        from = to;
+    }
+    let (exit, next) = leaving.expect("a piece leaves the ring");
+    let travel = [exit[1] / 20.0, -exit[0] / 20.0, 0.0];
+    let step = [next[0] - exit[0], next[1] - exit[1], next[2] - exit[2]];
+    let along = step[0] * travel[0] + step[1] * travel[1] + step[2] * travel[2];
+    assert!(
+        along > 0.0,
+        "the piece leaving the ring runs against xyCW travel: exit {exit:?} next {next:?}"
+    );
+    let last = hose[hose.len() - 1].ends;
+    assert!(gap(last[0], [100.0, 0.0, 0.0]).min(gap(last[1], [100.0, 0.0, 0.0])) < 1e-3);
+    let lengths: f64 = hose.iter().map(|p| gap(p.ends[0], p.ends[1])).sum();
+    assert!(lengths < 100.0 + 2.0 * std::f64::consts::PI * 20.0);
+}
+
+#[test]
+fn my_cable_yard_lists_its_cap_once_beside_one_hose_element() {
+    let text = include_str!("../../../packages/import/test-data/my-cable-yard.mpd");
+    let model = bake(text, &donors());
+    let caps: Vec<_> = model
+        .instances
+        .iter()
+        .zip(&model.lsynth.instance_element)
+        .filter(|(i, _)| i.part == "3005.dat")
+        .collect();
+    assert_eq!(caps.len(), 1);
+    assert_eq!(caps[0].0.color, 14);
+    assert_eq!(*caps[0].1, -1);
+    assert_eq!(model.lsynth.labels, ["Twisted yard cable"]);
+}
+
+#[test]
+fn caps_are_drawn_once_whether_or_not_the_path_is_marked_generated() {
+    let cap = "0 !LDCAD PATH_CAP [part=u9053.dat] [color=16] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [group=start]\n";
+    let placed = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 u9053.dat\n";
+    for extra in [
+        cap.to_string(),
+        format!("{cap}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n"),
+        format!("{cap}{placed}"),
+        format!("{cap}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n{placed}"),
+    ] {
+        let text = path_model(STRAIGHT, &extra);
+        let sources = path_sources(&text, &donors());
+        let inside = pieces(&sources["my-path.ldr"])
+            .iter()
+            .filter(|p| p.part == "u9053.dat")
+            .count();
+        let model = bake(&text, &donors());
+        let placed: Vec<_> = model
+            .instances
+            .iter()
+            .zip(&model.lsynth.instance_element)
+            .filter(|(i, _)| i.part == "u9053.dat")
+            .collect();
+        assert_eq!(inside, 0, "{extra}");
+        assert_eq!(placed.len(), 1, "{extra}");
+        assert_eq!(*placed[0].1, -1, "{extra}");
+        assert_eq!(model.lsynth.labels.len(), 1, "{extra}");
+    }
+}
+
+#[test]
+fn placed_sections_named_by_their_library_copy_are_kept() {
+    let placed = "0 !LDCAD GENERATED [generator=LDCad 1.6c]\n1 16 0 0 0 0 100 0 1 0 0 0 0 1 42057-1 - 77.dat\n";
+    let model = bake(&path_model(STRAIGHT, placed), &donors());
+    let sources = path_sources(&path_model(STRAIGHT, placed), &donors());
+    let rebuilt = sources
+        .get("my-path.ldr")
+        .map_or(0, |source| pieces(source).len());
+    let kept = model
+        .instances
+        .iter()
+        .filter(|i| i.part.ends_with("77.dat"))
+        .count();
+    assert_eq!(rebuilt + kept, 1);
+}
+
+#[test]
+fn a_path_part_keeps_the_colours_its_section_defines() {
+    let sources = path_sources(&path_model(STRAIGHT, ""), &donors());
+    let source = &sources["my-path.ldr"];
+    assert!(source.contains("0 !COLOUR Mine CODE 300 VALUE #123456 EDGE #000000"));
+    assert!(source.lines().any(|line| line.starts_with("1 0x2123456 ")));
+    assert!(!source.lines().any(|line| line.starts_with("1 300 ")));
+}
+
+#[test]
+fn authored_roll_twists_the_rebuilt_path() {
+    let twisted = STRAIGHT.replacen(
+        "[prevCPDist=10] [nextCPDist=10]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100",
+        "[prevCPDist=10] [nextCPDist=10] [nextYRoll=0]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100",
+        1,
+    );
+    let twisted = twisted.replace(
+        "[posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+        "[posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10] [prevYRoll=90]",
+    );
+    let plain = path_sources(&path_model(STRAIGHT, ""), &donors());
+    let rolled = path_sources(&path_model(&twisted, ""), &donors());
+    let last_line = |source: &str| {
+        source
+            .lines()
+            .rfind(|line| line.starts_with("1 "))
+            .expect("a piece")
+            .to_string()
+    };
+    assert_ne!(
+        last_line(&plain["my-path.ldr"]),
+        last_line(&rolled["my-path.ldr"])
+    );
+}
+
+#[test]
+fn part_uses_name_the_path_by_its_placement() {
+    let model = path_model(STRAIGHT, "").replace(
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-path.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-path.ldr",
+    );
+    let uses = brick_ldraw::model::model_part_uses_with(&model, &donors()).expect("uses");
+    assert_eq!(uses.len(), 1);
+    assert_eq!(uses[0].part, "my-path.ldr");
+    assert_eq!(uses[0].lines, [3]);
+}

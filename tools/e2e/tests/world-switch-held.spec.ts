@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-import { EditorPage, chooseFromFileMenu, newWorldFromFileMenu, startEmpty } from "./editor-page.ts";
+import {
+  EditorPage,
+  serveLdrawLibrary,
+  chooseFromFileMenu,
+  newWorldFromFileMenu,
+  startEmpty,
+} from "./editor-page.ts";
 import { showStarters } from "./starter-walk.ts";
 
 const CUSTOM_PILE = fileURLToPath(
@@ -63,6 +69,7 @@ test("a user's own model held in one world is put down when another world, a sta
   await openWorld(page, first);
   await editor.choose(pile.item);
   expect(await heldState(page)).toEqual({ mode: "place", held: pile.item });
+  await serveLdrawLibrary(page.context());
   await showStarters(page);
   await page.locator('[data-starter="train-loop"]').first().click();
   await expect(page.locator(".world-title-name")).toHaveText(/Train loop/u);

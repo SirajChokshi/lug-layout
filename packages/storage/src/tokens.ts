@@ -6,6 +6,7 @@ import type { IPersistenceRequests } from "./persistence-requests.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import type { IStoredData } from "./stored-data.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
+import type { IWorldDeletions } from "./world-deletions.ts";
 import type { IWorldLocks } from "./world-locks.ts";
 import type { IWorldRepository } from "./world-repository.ts";
 import type { IWorldSaves } from "./world-saves.ts";
@@ -22,6 +23,9 @@ export const WORLD_REPOSITORY: ServiceIdentifier<IWorldRepository> = Symbol.for(
 );
 export const WORLD_LOCKS: ServiceIdentifier<IWorldLocks> = Symbol.for("brr.storage.WorldLocks");
 export const WORLD_SAVES: ServiceIdentifier<IWorldSaves> = Symbol.for("brr.storage.WorldSaves");
+export const WORLD_DELETIONS: ServiceIdentifier<IWorldDeletions> = Symbol.for(
+  "brr.storage.WorldDeletions",
+);
 export const OWNED_PARTS_REPOSITORY: ServiceIdentifier<IOwnedPartsRepository> = Symbol.for(
   "brr.storage.OwnedPartsRepository",
 );

@@ -1,24 +1,22 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
 import { WORLD_TRACK_FRAME, type PlacementHandle } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER, pose16, zeta16 } from "@brr/math";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import { mainThreadModules } from "../client.module.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
+import { PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import type { IEditor } from "./editor.ts";
-import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { startBundleEditor } from "./bundle-editor.test-support.ts";
 import { PierGround } from "./pier-ground.ts";
 import { pierKits } from "./pier-kit.ts";
 import { PierSites, pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
 const NINE_VOLT_CURVE = "ldraw:74747";
@@ -30,14 +28,6 @@ const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const WINDOW_SEARCHES = 200;
 const WARM_WINDOWS = 20;
 const MEASURED_WINDOWS = 20;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const MY_PIER = `0 My viaduct pier
 0 Name: my-viaduct-pier.ldr
 0 Author: A Builder
@@ -60,7 +50,12 @@ async function groundOf(
   catalog: IPlaceableCatalog,
   plates: ReadonlyArray<readonly [string, number, number]>,
 ): Promise<PierGround> {
-  const placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  const placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    planTestKernel,
+  );
   const handles: GroundHandle[] = [];
   for (const [item, x, z] of plates) {
     const refId = catalog.itemRefId(item);
@@ -106,27 +101,7 @@ async function importedPier(
 }
 
 it("searches a user's own pier's sites under raised 9V straights, and a user's own tile-topped pier's under raised 9V curves, ranking both by how much of each site stands on studs, without allocating: every window of kit lookups, site rankings with grounding and reads of every ranked site allocates nothing in either generation and runs no collection, even when V8 inlines nothing", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const { container, editor } = await startBundleEditor({ connectors: false });
   const catalog = container.get(PLACEABLE_CATALOG);
   const pier = await importedPier(editor, catalog, "my-viaduct-pier.ldr", MY_PIER);
   const tiled = await importedPier(editor, catalog, "my-tiled-pier.ldr", MY_TILED_PIER);

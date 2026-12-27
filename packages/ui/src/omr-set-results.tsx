@@ -1,12 +1,14 @@
 import type {
   IEditor,
   IOmrSetPlacer,
+  IPaletteDrag,
   OmrModelView,
   OmrPlacementView,
   OmrSetView,
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { importModelFiles, MODEL_FILE_ACCEPT } from "./model-files.ts";
+import { pickDragProps } from "./palette-drag.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const KB = 1024;
@@ -62,6 +64,7 @@ export function useOmrPlacement(placer: IOmrSetPlacer): OmrPlacementView {
 export function OmrSetRow({
   set,
   placer,
+  drag,
   placement,
   editor,
   readOnly,
@@ -69,6 +72,7 @@ export function OmrSetRow({
 }: {
   readonly set: OmrSetView;
   readonly placer: IOmrSetPlacer;
+  readonly drag: IPaletteDrag;
   readonly placement: OmrPlacementView;
   readonly editor: IEditor;
   readonly readOnly: boolean;
@@ -80,6 +84,8 @@ export function OmrSetRow({
     ? placement.refused
     : null;
   const place = (model: OmrModelView): void => void placer.place(set, model);
+  const dragged = (model: OmrModelView) =>
+    readOnly ? {} : pickDragProps(drag, model.file, () => placer.place(set, model));
   const loading = (model: OmrModelView): string =>
     placement.pending === model.file ? "loading…" : modelLabel(model);
   const heading = (
@@ -113,8 +119,6 @@ export function OmrSetRow({
       data-omr-set={set.number}
       data-modelled={main !== undefined}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       {main ? (
         <button
@@ -125,6 +129,7 @@ export function OmrSetRow({
           aria-busy={placement.pending === main.file}
           title={`Download the LDraw model of ${set.name} and place it`}
           onClick={() => place(main)}
+          {...dragged(main)}
         >
           {heading}
         </button>
@@ -142,6 +147,7 @@ export function OmrSetRow({
               disabled={busy}
               aria-busy={placement.pending === model.file}
               onClick={() => place(model)}
+              {...dragged(model)}
             >
               {loading(model)}
             </button>

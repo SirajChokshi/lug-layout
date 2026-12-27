@@ -9,17 +9,13 @@ const STORAGE_KEY = "brr.smart-track";
 const ON = "on";
 const OFF = "off";
 
-function readSmartTrack(raw: string | null): boolean {
-  return raw !== OFF;
-}
-
 @injectable()
 export class LocalStorageSmartTrackStore implements ISmartTrackStore {
   load(): boolean {
     try {
-      return readSmartTrack(globalThis.localStorage?.getItem(STORAGE_KEY) ?? null);
+      return globalThis.localStorage?.getItem(STORAGE_KEY) !== OFF;
     } catch {
-      return readSmartTrack(null);
+      return true;
     }
   }
 

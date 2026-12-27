@@ -3,17 +3,16 @@ import {
   Color,
   Group,
   InstancedBufferGeometry,
-  InterleavedBufferAttribute,
   Matrix3,
   Mesh,
   PerspectiveCamera,
   Scene,
   Vector3,
-  type BufferGeometry,
   type Camera,
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { TrackEndKind, TrackEndMarker } from "../scene-backend.ts";
+import { bitwiseEqual, slotBuffer, slotRecord } from "./overlay-slots.test-support.ts";
 import { TRACK_END_HEAD_SHAPES, TrackEndArrows, type TrackEndScale } from "./track-end-arrows.ts";
 
 const POST = TRACK_END_HEAD_SHAPES.length;
@@ -139,12 +138,6 @@ function headFootprint(kind: TrackEndKind): { readonly along: number; readonly a
   };
 }
 
-function slotBuffer(geometry: BufferGeometry): InterleavedBufferAttribute["data"] {
-  const part = geometry.getAttribute("slotPart");
-  if (!(part instanceof InterleavedBufferAttribute)) throw new Error("slots aren't interleaved");
-  return part.data;
-}
-
 const ARROW_SLOT_FLOATS = 29;
 
 function posedLikeMeshesInGroups(arrow: TrackEndMarker, originX: number, originZ: number) {
@@ -167,28 +160,6 @@ function posedLikeMeshesInGroups(arrow: TrackEndMarker, originX: number, originZ
     normal: [...new Matrix3().getNormalMatrix(head.matrixWorld).elements].map(Math.fround),
     color: [...new Color(ARROW_COLORS_SRGB[arrow.kind]).toArray()].map(Math.fround),
   };
-}
-
-function slotRecord(geometry: BufferGeometry, slot: number) {
-  const read = (name: string, size: number): number[] => {
-    const attribute = geometry.getAttribute(name);
-    return [
-      attribute.getX(slot),
-      attribute.getY(slot),
-      attribute.getZ(slot),
-      attribute.getW(slot),
-    ].slice(0, size);
-  };
-  return {
-    world: [0, 1, 2, 3].flatMap((column) => read(`slotWorld${column}`, 4)),
-    normal: [0, 1, 2].flatMap((column) => read(`slotNormal${column}`, 3)),
-    color: read("slotColor", 3),
-    part: geometry.getAttribute("slotPart").getX(slot),
-  };
-}
-
-function bitwiseEqual(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
-  return a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
 }
 
 it("draws each arrow's head and post as their own items, farthest first, so another arrow can fall between an arrow's head and its post, and leaves out arrows behind the camera", () => {
@@ -228,7 +199,8 @@ it("gives every item, after a rebase too, the world matrix, normal matrix and co
       );
       const expected = posedLikeMeshesInGroups(arrow, originX, originZ);
       const records = [slotRecord(geometry, 0), slotRecord(geometry, 1)];
-      const posts = records.filter((record) => record.part === POST).length;
+      const part = geometry.getAttribute("slotPart");
+      const posts = [0, 1].filter((slot) => part.getX(slot) === POST).length;
       const same = records.every(
         (record) =>
           bitwiseEqual(record.world, expected.world) &&
@@ -312,7 +284,7 @@ it("writes and uploads the slots a view draws, follows a rebase, a moved camera 
   }> = [];
   const draw = (camera: Camera): void => {
     const geometry = drawn(arrows, camera);
-    const slots = slotBuffer(geometry);
+    const slots = slotBuffer(geometry, "slotPart");
     draws.push(slotNames(geometry));
     versions.push(slots.version);
     pendingUploads.push({

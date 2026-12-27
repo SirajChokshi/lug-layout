@@ -58,9 +58,10 @@ export function serveBakes(
     const held = snapshotWith(request.library);
     const shelved = recordsWith(request.records);
     compilerFor()
-      .then(({ compiler, key }) =>
-        new BakeCache(key, cache).bake(compiler, request.request, held, shelved),
-      )
+      .then(({ compiler, key }) => {
+        compiler.useFlexibleDonors(request.flexibleDonors);
+        return new BakeCache(key, cache).bake(compiler, request.request, held, shelved);
+      })
       .then(
         ({ outcome, cached, fresh }) =>
           endpoint.reply(id, { kind: "settled", outcome, cached, fresh }, [

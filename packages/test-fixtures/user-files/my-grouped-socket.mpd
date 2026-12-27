@@ -1,0 +1,18 @@
+0 FILE my-grouped-socket.mpd
+0 my-grouped-socket.mpd, a user's own mount carrying a custom grouped socket
+0 Name: my-grouped-socket.mpd
+0 !LDRAW_ORG Model
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat
+1 1 -40 -12 0 1 0 0 0 1 0 0 0 1 my-grouped-socket.dat
+0 NOFILE
+0 FILE my-grouped-socket.dat
+0 my-grouped-socket.dat, a user's own grouped socket
+0 Name: my-grouped-socket.dat
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=F] [bounding=sph 6]
+0 BFC CERTIFY CCW
+1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat
+0 NOFILE

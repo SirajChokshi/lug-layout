@@ -161,7 +161,11 @@ export function EditorCanvas({
     const onPointerDown = (event: PointerEvent): void => {
       readView(canvas, view);
       if (input.pointerDown(readPointer(pointer, event))) {
-        canvas.setPointerCapture(event.pointerId);
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          return;
+        }
       }
     };
     const onPointerMove = (event: PointerEvent): void => {

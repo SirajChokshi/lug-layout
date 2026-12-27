@@ -16,12 +16,15 @@ const OBSOLETE_PREFIX = "~";
 const OBSOLETE_TITLE_SUFFIX = /\s*\(Obsolete\)\s*$/u;
 const OBSOLETE_CATEGORY = "Obsolete";
 const LEADING_NUMBER = /^\d+/u;
+const MOULD_DETAIL = / with(?:out)? .*$/u;
 const VARIANT_LETTER = /^[a-z]$/u;
 const MIN_AGREEING_VARIANTS = 2;
 const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
+const HISTORY_SEPARATOR = /[\s,;:()]+/u;
+const STICKER_SHORTCUT_CATEGORY = "Sticker Shortcut";
 
 export interface ApiPart {
   readonly r: string;
@@ -49,6 +52,8 @@ export interface LdrawPartFacts {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly components: ReadonlyArray<LdrawComponent>;
+  readonly history?: ReadonlyArray<string>;
+  readonly aliasOf?: string;
 }
 
 export interface CrosswalkInputs {
@@ -69,16 +74,20 @@ const REBRICKABLE_PLACEHOLDER_COLORS: ReadonlySet<number> = new Set([
 ]);
 const EXPANDED_ORG_KINDS: ReadonlySet<string> = new Set(["Shortcut", "Alias"]);
 
-function keywordIds(facts: LdrawPartFacts | undefined, system: string): string[] {
-  if (!facts) return [];
+function idsNamedBy(keywords: ReadonlyArray<string>, system: string): string[] {
   const wanted = system.toLowerCase();
-  return facts.keywords.flatMap((keyword) => {
+  return keywords.flatMap((keyword) => {
     const [name, id, ...rest] = keyword.split(/\s+/u);
     return name?.toLowerCase() === wanted && id !== undefined && rest.length === 0 ? [id] : [];
   });
 }
 
+function keywordIds(facts: LdrawPartFacts | undefined, system: string): string[] {
+  return idsNamedBy(facts?.keywords ?? [], system);
+}
+
 export function expandsToComponents(facts: LdrawPartFacts | undefined): boolean {
+  if (facts?.category === STICKER_SHORTCUT_CATEGORY) return true;
   return (facts?.ldrawOrg.split(/\s+/u) ?? []).some((kind) => EXPANDED_ORG_KINDS.has(kind));
 }
 
@@ -106,6 +115,70 @@ function replacementTitle(title: string): string {
 function replacementKey(id: string, title: string): string | undefined {
   const number = LEADING_NUMBER.exec(id)?.[0];
   return number === undefined ? undefined : `${number}\u0000${replacementTitle(title)}`;
+}
+
+function withoutVariantLetter(id: string): string {
+  return VARIANT_LETTER.test(id.slice(-1)) ? id.slice(0, -1) : id;
+}
+
+function describesSameShape(obsoleteTitle: string, currentTitle: string): boolean {
+  const shape = replacementTitle(obsoleteTitle).replace(MOULD_DETAIL, "");
+  return `${replacementTitle(currentTitle)} `.startsWith(`${shape} `);
+}
+
+const SHOP_KEYWORDS = [REBRICKABLE_KEYWORD, BRICKLINK_KEYWORD] as const;
+
+function namesSheet(system: string, id: string): boolean {
+  return system !== BRICKLINK_KEYWORD || BRICKLINK_STICKER_SHEET.test(id);
+}
+
+function sheetIdsBySystem(inputs: CrosswalkInputs): ReadonlyMap<string, ReadonlySet<string>> {
+  const stickers = [...inputs.stickers].map((id) => inputs.ldrawParts.get(id));
+  return new Map(
+    SHOP_KEYWORDS.map((system) => [
+      system,
+      new Set(
+        stickers
+          .flatMap((sticker) => keywordIds(sticker, system))
+          .filter((id) => namesSheet(system, id)),
+      ),
+    ]),
+  );
+}
+
+function withSheetIdsOnStickers(inputs: CrosswalkInputs): CrosswalkInputs {
+  const { ldrawParts, stickers } = inputs;
+  const sheets = sheetIdsBySystem(inputs);
+  const isSheetKeyword = (keyword: string): boolean =>
+    SHOP_KEYWORDS.some((system) =>
+      idsNamedBy([keyword], system).some((id) => sheets.get(system)?.has(id) ?? false),
+    );
+  const placedStickers = (facts: LdrawPartFacts): string[] =>
+    sortedUnique(facts.components.map(({ id }) => canonicalTarget(id, ldrawParts))).filter((id) =>
+      stickers.has(id),
+    );
+  const parts = new Map(ldrawParts);
+  const sheetsPlacedWith = new Map<string, string[]>();
+  for (const [id, facts] of ldrawParts) {
+    const placed = stickers.has(id) ? [] : placedStickers(facts);
+    const stripped = facts.keywords.filter(isSheetKeyword);
+    if (placed.length === 0 || stripped.length === 0) continue;
+    const keywords = facts.keywords.filter((keyword) => !stripped.includes(keyword));
+    parts.set(id, { ...facts, keywords });
+    for (const sticker of placed) {
+      pushTo(sheetsPlacedWith, sticker, stripped.toSorted().join("\n"));
+    }
+  }
+  for (const [sticker, placings] of sheetsPlacedWith) {
+    const facts = parts.get(sticker);
+    const [sheet = "", ...others] = sortedUnique(placings);
+    const keywords = sheet.split("\n");
+    const named = SHOP_KEYWORDS.some((system) => keywordIds(facts, system).length > 0);
+    const inBothShops = SHOP_KEYWORDS.every((system) => idsNamedBy(keywords, system).length > 0);
+    if (facts === undefined || named || others.length > 0 || !inBothShops) continue;
+    parts.set(sticker, { ...facts, keywords: [...facts.keywords, ...keywords] });
+  }
+  return { ...inputs, ldrawParts: parts };
 }
 
 function sortedUnique<T extends string | number>(values: Iterable<T>): T[] {
@@ -225,12 +298,22 @@ function isUnresolved(part: CrosswalkPart): boolean {
   );
 }
 
+function rejectsIdsOf(part: CrosswalkPart, other: CrosswalkPart): boolean {
+  const { rebrickable = [], bricklink = [] } = part.rejectedAssemblyIds ?? {};
+  return (
+    (other.rebrickable !== null && rebrickable.includes(other.rebrickable)) ||
+    (other.bricklink !== null && bricklink.includes(other.bricklink))
+  );
+}
+
 class PartResolver {
   private readonly rebrickableByLdraw = new Map<string, string[]>();
   private readonly bricklinkByRebrickable = new Map<string, ReadonlyArray<string>>();
   private readonly rebrickableByBrickLink = new Map<string, string[]>();
   private readonly replacementsByTitle = new Map<string, string[]>();
+  private readonly currentByTitle = new Map<string, string[]>();
   private readonly variantsByName = new Map<string, string[]>();
+  private readonly canonicalByTitle = new Map<string, string[]>();
   private readonly inputs: CrosswalkInputs;
   private readonly assemblyIds: AssemblyIdsByPiece;
 
@@ -248,6 +331,8 @@ class PartResolver {
       if (fileKind(facts) !== "canonical") continue;
       const key = replacementKey(id, facts.title);
       if (key !== undefined) pushTo(this.replacementsByTitle, key, id);
+      pushTo(this.canonicalByTitle, replacementTitle(facts.title).toLowerCase(), id);
+      pushTo(this.currentByTitle, replacementTitle(facts.title), id);
       if (VARIANT_LETTER.test(id.slice(-1))) pushTo(this.variantsByName, id.slice(0, -1), id);
     }
   }
@@ -298,17 +383,99 @@ class PartResolver {
   }
 
   resolve(id: string): CrosswalkPart {
-    const direct = this.resolveDirect(id);
-    if (!isUnresolved(direct) || !isObsolete(this.inputs.ldrawParts.get(id))) return direct;
-    return this.fromReplacement(id) ?? this.fromAgreeingVariants(id) ?? direct;
+    const own = this.resolveFile(id);
+    const target = canonicalTarget(id, this.inputs.ldrawParts);
+    return target === id ? own : this.completedByMove(own, target);
   }
 
-  private fromReplacement(id: string): CrosswalkPart | null {
+  private completedByMove(own: CrosswalkPart, target: string): CrosswalkPart {
+    const moved = this.resolveFile(target);
+    const agrees = (["rebrickable", "bricklink"] as const).every(
+      (system) => own[system] === null || own[system] === moved[system],
+    );
+    if (!agrees || own.components !== undefined || rejectsIdsOf(own, moved)) return own;
+    return {
+      ...moved,
+      via: {
+        rebrickable: own.via.rebrickable ?? (moved.rebrickable === null ? null : `moved:${target}`),
+        bricklink: moved.via.bricklink,
+      },
+    };
+  }
+
+  private resolveFile(id: string): CrosswalkPart {
+    const direct = this.resolveDirect(id);
+    if (!isUnresolved(direct) || !isObsolete(this.inputs.ldrawParts.get(id))) return direct;
+    return (
+      this.fromReplacement(id, this.sameTitleReplacement(id)) ??
+      this.fromReplacement(id, this.sameNumberReplacement(id)) ??
+      this.fromReplacement(id, this.renumberedReplacement(id)) ??
+      this.fromAgreeingVariants(id) ??
+      this.fromReplacement(id, this.linkedReplacement(id)) ??
+      direct
+    );
+  }
+
+  private sameTitleReplacement(id: string): string | undefined {
     const facts = this.inputs.ldrawParts.get(id);
     const key = facts === undefined ? undefined : replacementKey(id, facts.title);
     const candidates = key === undefined ? [] : (this.replacementsByTitle.get(key) ?? []);
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+
+  private sameNumberReplacement(id: string): string | undefined {
+    const title = this.inputs.ldrawParts.get(id)?.title ?? "";
+    const number = withoutVariantLetter(id);
+    const sold = sortedUnique(this.variantsByName.get(number) ?? []).flatMap((variant) => {
+      const { rebrickable } = this.resolveDirect(variant);
+      return rebrickable === null ? [] : [{ variant, rebrickable }];
+    });
+    const agree = sold.every(
+      ({ variant, rebrickable }) =>
+        rebrickable === number &&
+        describesSameShape(title, this.inputs.ldrawParts.get(variant)?.title ?? ""),
+    );
+    return agree ? sold[0]?.variant : undefined;
+  }
+
+  private renumberedReplacement(id: string): string | undefined {
+    const title = this.inputs.ldrawParts.get(id)?.title;
+    const titled =
+      title === undefined ? [] : (this.currentByTitle.get(replacementTitle(title)) ?? []);
+    const [only] = titled;
+    if (titled.length !== 1 || only === undefined) return undefined;
+    const { rebrickable, bricklink } = this.resolveDirect(only);
+    return rebrickable === id || bricklink === id ? only : undefined;
+  }
+
+  private linkedReplacement(id: string): string | undefined {
+    const facts = this.inputs.ldrawParts.get(id);
+    if (facts === undefined) return undefined;
+    const candidates = this.canonicalByTitle.get(replacementTitle(facts.title).toLowerCase()) ?? [];
     const [replacement] = candidates;
-    if (candidates.length !== 1 || replacement === undefined) return null;
+    if (candidates.length !== 1 || replacement === undefined) return undefined;
+    return this.linksTo(id, facts, replacement) ? replacement : undefined;
+  }
+
+  private linksTo(id: string, facts: LdrawPartFacts, replacement: string): boolean {
+    if (facts.aliasOf === replacement) return true;
+    const target = this.inputs.ldrawParts.get(replacement);
+    if (
+      keywordIds(target, BRICKLINK_KEYWORD).includes(id) ||
+      keywordIds(target, REBRICKABLE_KEYWORD).includes(id)
+    ) {
+      return true;
+    }
+    return (target?.history ?? []).some((line) =>
+      line
+        .toLowerCase()
+        .split(HISTORY_SEPARATOR)
+        .some((word) => word.replace(/\.+$/u, "").replace(/\.dat$/u, "") === id),
+    );
+  }
+
+  private fromReplacement(id: string, replacement: string | undefined): CrosswalkPart | null {
+    if (replacement === undefined) return null;
     const { rebrickable, bricklink } = this.resolveDirect(replacement);
     if (rebrickable === null && bricklink === null) return null;
     const rejections = new AssemblyRejections(id, this.assemblyIds);
@@ -381,7 +548,7 @@ class PartResolver {
       ...(rebrickableAlternatives.length > 0 ? { rebrickableAlternatives } : {}),
       ...(bricklinkAlternatives.length > 0 ? { bricklinkAlternatives } : {}),
       ...rejections.summary(),
-      ...this.components(id, rebrickable, bricklink),
+      ...this.components(id, rebrickable),
       ...(this.namesItsSheet(id, via, rebrickable, bricklink)
         ? { stickerSheet: true as const }
         : {}),
@@ -411,13 +578,9 @@ class PartResolver {
     return bothFromItsKeywords || onlyBrickLinksSheet;
   }
 
-  private components(
-    id: string,
-    rebrickable: string | null,
-    bricklink: string | null,
-  ): Pick<CrosswalkPart, "components"> {
+  private components(id: string, rebrickable: string | null): Pick<CrosswalkPart, "components"> {
     const facts = this.inputs.ldrawParts.get(id);
-    if (rebrickable !== null || bricklink !== null || !expandsToComponents(facts)) return {};
+    if (rebrickable !== null || !expandsToComponents(facts)) return {};
     const components = facts?.components ?? [];
     if (components.length === 0) return {};
     return {
@@ -568,9 +731,10 @@ function sheetColor(
 }
 
 export function deriveCrosswalk(
-  inputs: CrosswalkInputs,
+  pinned: CrosswalkInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): CrosswalkFile {
+  const inputs = withSheetIdsOnStickers(pinned);
   const assemblyIds = assemblyIdsByPiece(inputs);
   const resolver = new PartResolver(inputs, assemblyIds);
   const ldrawIds = [

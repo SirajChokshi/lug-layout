@@ -37,6 +37,16 @@ import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 
 const kernel = freshLayoutKernel();
 
+function insertionsOf(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  through: number,
+  arrangement: TrackArrangement,
+): ReadonlyArray<TrackInsertion> {
+  return trackInsertions(kernel, graph, layout, liftable, through, [arrangement])[0] ?? [];
+}
+
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
 const catalog = decodedOrThrow(decode(TrackCatalog, catalogJson), "track-catalog.json");
@@ -99,7 +109,7 @@ function laid(arrangement: TrackArrangement, frame: Pose16, layout = new TrackLa
 function insertedInRun(arrangement: TrackArrangement) {
   const run = straightRun(RUN);
   const graph = TrackGraph.of(run, kernel);
-  const [insertion] = trackInsertions(graph, run, run.count, RUN / 2, arrangement);
+  const [insertion] = insertionsOf(graph, run, run.count, RUN / 2, arrangement);
   if (!insertion) return null;
   const after = new TrackLayout(specs);
   for (let p = 0; p < run.count; p++) {
@@ -194,7 +204,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
     expect(offsets.flat().every((coefficient) => coefficient === 0n)).toBe(true);
 
     const layout = doubleTrack(apart);
-    const insertion = trackInsertions(
+    const insertion = insertionsOf(
       TrackGraph.of(layout, kernel),
       layout,
       layout.count,
@@ -217,13 +227,9 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const closer = doubleTrack(apart - kit.straightStuds * BigInt(Math.sign(Number(apart))));
     expect(
-      trackInsertions(
-        TrackGraph.of(closer, kernel),
-        closer,
-        closer.count,
-        RUN / 2,
-        crossover,
-      ).filter(reachesBesideLine),
+      insertionsOf(TrackGraph.of(closer, kernel), closer, closer.count, RUN / 2, crossover).filter(
+        reachesBesideLine,
+      ),
     ).toEqual([]);
   }
 });
@@ -369,7 +375,7 @@ function crossoversBetweenLoops(layout: TrackLayout, innerPieces: number) {
   return [RIGHT, LEFT].map((hand) => {
     const crossover = arranged(crossoverBlueprint(kit, hand), indexOf);
     for (let through = 0; through < innerPieces; through++) {
-      const insertion = trackInsertions(graph, layout, layout.count, through, crossover).find(
+      const insertion = insertionsOf(graph, layout, layout.count, through, crossover).find(
         (found) => [...found.replaces].some((placement) => placement >= innerPieces),
       );
       if (!insertion) continue;

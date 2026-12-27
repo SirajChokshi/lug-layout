@@ -7,6 +7,7 @@ import type {
 } from "./connector-records.ts";
 import {
   BundleLod,
+  type UnseatableConnectors,
   type BundleIndex,
   type BundleManifest,
   type AuthoredIdentification,
@@ -14,6 +15,7 @@ import {
   type CatalogPart,
   type CompilerColor,
   type BundleSource,
+  type CompilerFlexibleDonors,
   type CompilerVehicles,
   type ElementExistenceFile,
   type LibraryBakeIndexRef,
@@ -26,6 +28,7 @@ import {
   type ManifestPart,
   type ModelSection,
   type ModelVehicle,
+  type MeasuredPierCourse,
   type PartRole,
   type PartRolling,
   type PartTechnic,
@@ -37,6 +40,7 @@ import {
   type RollingDiagnosticsFile,
   type SectionVocabulary,
   type TrackInterlock,
+  type OffGridInstance,
   type Vec3,
 } from "@brr/schema/bundle";
 
@@ -95,6 +99,29 @@ export interface ModelRecord {
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
   readonly identification: AuthoredIdentification | null;
+  readonly undrawnSource: string | null;
+  readonly undrawn: UndrawnParts | null;
+}
+
+export interface UndrawnParts {
+  readonly sections: string;
+  readonly names: ReadonlyArray<string>;
+  readonly at: Uint32Array;
+  readonly part: Uint16Array;
+  readonly ldrawColor: Uint32Array;
+  readonly matrices: Float32Array;
+  readonly partTransforms: Float64Array;
+  readonly submodel: Int32Array;
+  readonly rest: ReadonlyArray<UndrawnRest>;
+  readonly lattice: PartModelLattice | null;
+  readonly studCover: ModelStudCover;
+  readonly cells: ModelCells | null;
+}
+
+export interface UndrawnRest {
+  readonly boundsMin: Vec3;
+  readonly boundsMax: Vec3;
+  readonly studMatrices: Float32Array;
 }
 
 export type FetchPriority = "high" | "low";
@@ -127,7 +154,7 @@ export interface PartModelLattice {
 
 export const NO_SEAT_OFFSET: readonly [number, number] = [0, 0];
 
-export { EMPTY_COLUMN } from "@brr/schema/bundle";
+export { EMPTY_COLUMN, type UnseatableConnectors } from "@brr/schema/bundle";
 
 export type { ModelPartCells } from "./model-part-cells.ts";
 
@@ -145,6 +172,7 @@ export interface ModelCells {
   readonly footing: InstanceFooting;
   readonly partCells: ModelPartCells | null;
   readonly fieldStuds: readonly [number, number] | null;
+  readonly unseatable?: UnseatableConnectors;
 }
 
 export interface InstanceFooting {
@@ -166,6 +194,14 @@ interface PartModelSubmodels {
   readonly names: ReadonlyArray<string>;
 }
 
+export interface PartModelLsynth {
+  readonly label: string;
+  readonly color: number;
+  readonly unverified: boolean;
+  readonly provenance: ReadonlyArray<string>;
+  readonly instances: ReadonlyArray<number>;
+}
+
 export interface PartModel {
   readonly sections: ReadonlyArray<ModelSection>;
   readonly lattice: PartModelLattice | null;
@@ -176,9 +212,11 @@ export interface PartModel {
   readonly ldrawColor: Uint32Array;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
+  readonly offGridInstances?: ReadonlyArray<OffGridInstance>;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly vehicleIssue?: string;
+  readonly lsynth?: ReadonlyArray<PartModelLsynth>;
   readonly glyph?: Uint8Array;
 }
 
@@ -225,8 +263,24 @@ export interface ImportTrackRail {
   readonly heads: ReadonlyArray<readonly [string, string]>;
 }
 
+export interface ImportPierCourses {
+  readonly courses: ReadonlyArray<MeasuredPierCourse>;
+  readonly caps: ReadonlyArray<MeasuredPierCourse>;
+}
+
+export interface ImportTrackCarrier {
+  readonly part: string;
+  readonly kind: string;
+  readonly radiusStuds: number | null;
+  readonly turnSteps: number | null;
+  readonly straightStuds: number | null;
+  readonly railColors: ReadonlyArray<number | null>;
+  readonly railJoint?: true;
+}
+
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
+  readonly catalogCarriers: ReadonlyArray<ImportTrackCarrier>;
   readonly contactColors: ReadonlyArray<number>;
   readonly rails: ReadonlyArray<ImportTrackRail>;
   readonly railwayWheelsets: ReadonlyArray<{
@@ -236,6 +290,9 @@ export interface ImportTrackContext {
   readonly interlock: TrackInterlock;
   readonly endFaceParts: ReadonlyArray<string>;
   readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
+  readonly pierCourses?: ImportPierCourses;
+  readonly subplacements: ReadonlyArray<unknown>;
+  readonly looseRails: ReadonlyArray<string>;
 }
 
 export interface ImportContext {
@@ -247,6 +304,7 @@ export interface ImportContext {
   readonly studPrimitiveNames: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
   readonly sectionVocabulary: PinnedSectionVocabulary;
+  readonly flexibleDonors: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
   readonly partIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;

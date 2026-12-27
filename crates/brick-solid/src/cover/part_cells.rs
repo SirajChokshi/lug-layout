@@ -21,6 +21,89 @@ pub struct PartCells {
     pub cell: Vec<u32>,
     pub instance: Vec<u32>,
     pub boxes: Vec<i32>,
+    pub surface_start: Vec<u32>,
+    pub surfaces: Vec<f32>,
+    pub aims: Vec<i32>,
+    pub surface_meshes: SurfaceMeshes,
+}
+
+pub const SURFACE_MESH_WORDS: usize = 4;
+pub const NO_MESH: u32 = u32::MAX;
+const LOOSE_SLANT: f64 = 0.25;
+const LOOSE_FILL: f64 = 0.625;
+const SLANT_LIMIT: f64 = 1e-3;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SurfaceMeshes {
+    pub vertices: Vec<f32>,
+    pub indices: Vec<u32>,
+    pub meshes: Vec<u32>,
+    pub instance_mesh: Vec<u32>,
+    pub instance_matrix: Vec<f32>,
+}
+
+impl SurfaceMeshes {
+    fn push_mesh(&mut self, solid: &PartSolid) -> u32 {
+        let mesh = (self.meshes.len() / SURFACE_MESH_WORDS) as u32;
+        let vertex_start = (self.vertices.len() / 3) as u32;
+        let index_start = self.indices.len() as u32;
+        let mut welded: FxHashMap<[u32; 3], u32> = FxHashMap::default();
+        for triangle in &solid.triangles {
+            for point in triangle {
+                let bits = point.map(|v| (v as f32).to_bits());
+                let next = (self.vertices.len() / 3) as u32 - vertex_start;
+                let index = *welded.entry(bits).or_insert_with(|| {
+                    self.vertices.extend(point.map(|v| v as f32));
+                    next
+                });
+                self.indices.push(index);
+            }
+        }
+        self.meshes.extend([
+            vertex_start,
+            (self.vertices.len() / 3) as u32,
+            index_start,
+            self.indices.len() as u32,
+        ]);
+        mesh
+    }
+
+    fn push_instance(&mut self, mesh: u32, m: &[f64; 12], grid: &PartCellGrid) {
+        let mut placed = *m;
+        placed[3] -= grid.origin[0];
+        placed[7] -= grid.bottom_y;
+        placed[11] -= grid.origin[1];
+        self.instance_mesh.push(mesh);
+        self.instance_matrix.extend(placed.map(|v| v as f32));
+    }
+}
+
+pub const SURFACE_FLOATS: usize = 9;
+
+fn instance_surfaces(
+    solid: &PartSolid,
+    matrix: &[f64; 12],
+    grid: &PartCellGrid,
+    out: &mut Vec<f32>,
+) {
+    let m = matrix;
+    let place = |p: &Vec3| -> Vec3 {
+        [
+            m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3] - grid.origin[0],
+            m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7] - grid.bottom_y,
+            m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11] - grid.origin[1],
+        ]
+    };
+    let placed: Vec<[Vec3; 3]> = solid
+        .triangles
+        .iter()
+        .map(|triangle| triangle.map(|p| place(&p)))
+        .collect();
+    for triangle in placed {
+        for point in triangle {
+            out.extend(point.map(|v| v as f32));
+        }
+    }
 }
 
 impl PartCells {
@@ -118,6 +201,7 @@ pub struct PartCellGrid {
     pub width: usize,
     pub depth: usize,
     pub bottom_y: f64,
+    pub stud_rise: f64,
 }
 
 fn sixteenths() -> f64 {
@@ -337,11 +421,25 @@ fn local_extents(
                         continue;
                     }
                     let extent = cells.entry((i, j, slab)).or_insert(Extent::EMPTY);
-                    extent.cut_low[0] |= lo_x < edge_x + WELD_EPSILON_LDU;
-                    extent.cut_high[0] |= hi_x > edge_x + STUD_LDU - WELD_EPSILON_LDU;
-                    extent.cut_low[1] |= lo_z < edge_z + WELD_EPSILON_LDU;
-                    extent.cut_high[1] |= hi_z > edge_z + STUD_LDU - WELD_EPSILON_LDU;
                     let (points, len) = inside;
+                    let piece = &points[..len];
+                    let reaches = |axis: usize, edge: f64, low_side: bool| {
+                        piece.iter().any(|p| {
+                            if low_side {
+                                p[axis] <= edge + WELD_EPSILON_LDU
+                            } else {
+                                p[axis] >= edge - WELD_EPSILON_LDU
+                            }
+                        })
+                    };
+                    extent.cut_low[0] |= lo_x < edge_x + WELD_EPSILON_LDU
+                        && reaches(0, edge_x + WELD_EPSILON_LDU, true);
+                    extent.cut_high[0] |= hi_x > edge_x + STUD_LDU - WELD_EPSILON_LDU
+                        && reaches(0, edge_x + STUD_LDU - WELD_EPSILON_LDU, false);
+                    extent.cut_low[1] |= lo_z < edge_z + WELD_EPSILON_LDU
+                        && reaches(2, edge_z + WELD_EPSILON_LDU, true);
+                    extent.cut_high[1] |= hi_z > edge_z + STUD_LDU - WELD_EPSILON_LDU
+                        && reaches(2, edge_z + STUD_LDU - WELD_EPSILON_LDU, false);
                     for point in &points[..len] {
                         extent.grow([point[0] - edge_x, point[1], point[2] - edge_z]);
                     }
@@ -359,6 +457,330 @@ fn local_extents(
     )
 }
 
+pub const NO_AIM: i32 = i32::MIN;
+const SEATING_SHARE: f64 = 0.25;
+
+fn flat_height(face: &[[f64; 3]; 3]) -> Option<f64> {
+    let y = face[0][1];
+    face.iter()
+        .all(|p| (p[1] - y).abs() <= WELD_EPSILON_LDU)
+        .then_some(y)
+}
+
+fn rise(face: &[[f64; 3]; 3]) -> f64 {
+    let [a, b, c] = *face;
+    (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+}
+
+fn corners(face: &[[f64; 3]; 3]) -> [[u64; 3]; 3] {
+    let mut key = face.map(|p| p.map(|v| if v == 0.0 { 0 } else { v.to_bits() }));
+    key.sort_unstable();
+    key
+}
+
+fn volume_of(face: &[[f64; 3]; 3]) -> f64 {
+    let [a, b, c] = *face;
+    a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+}
+
+fn entry_aims(cells: &PartCells, grid: &PartCellGrid, loose: &[bool], stud_rise: f64) -> Vec<i32> {
+    let sixteenth = sixteenths();
+    let face_at = |f: usize| -> [[f64; 3]; 3] {
+        let at = f * SURFACE_FLOATS;
+        [0, 1, 2].map(|k| [0, 1, 2].map(|axis| f64::from(cells.surfaces[at + k * 3 + axis])))
+    };
+    let mut aims = Vec::with_capacity(cells.cell.len());
+    let mut sheets: rustc_hash::FxHashSet<[[u64; 3]; 3]> = rustc_hash::FxHashSet::default();
+    let mut outward = 1.0;
+    let mut distinct_of = usize::MAX;
+    for (k, (&cell, &instance)) in cells.cell.iter().zip(&cells.instance).enumerate() {
+        let b = &cells.boxes[k * PART_BOX_INTS..(k + 1) * PART_BOX_INTS];
+        let top = b[BOX_TOP];
+        let instance = instance as usize;
+        if !loose[instance] {
+            aims.push(NO_AIM);
+            continue;
+        }
+        let (from, to) = match (
+            cells.surface_start.get(instance),
+            cells.surface_start.get(instance + 1),
+        ) {
+            (Some(&from), Some(&to)) if to > from => (from as usize, to as usize),
+            _ => {
+                aims.push(NO_AIM);
+                continue;
+            }
+        };
+        let cell_x = (cell as usize % grid.width) as f64 * STUD_LDU;
+        let cell_z = (cell as usize / grid.width) as f64 * STUD_LDU;
+        let low = [
+            cell_x + f64::from(b[BOX_X0]) / sixteenth,
+            f64::from(b[BOX_BOTTOM]) / sixteenth,
+            cell_z + f64::from(b[BOX_Z0]) / sixteenth,
+        ];
+        let high = [
+            cell_x + f64::from(b[BOX_X1]) / sixteenth,
+            f64::from(top) / sixteenth,
+            cell_z + f64::from(b[BOX_Z1]) / sixteenth,
+        ];
+        if distinct_of != instance {
+            sheets.clear();
+            let mut first: FxHashMap<[[u64; 3]; 3], [[f64; 3]; 3]> = FxHashMap::default();
+            let mut volume = 0.0;
+            for f in from..to {
+                let face = face_at(f);
+                let key = corners(&face);
+                match first.get(&key) {
+                    Some(known) => {
+                        if rise(known) * rise(&face) < 0.0 {
+                            sheets.insert(key);
+                        }
+                    }
+                    None => {
+                        volume += volume_of(&face);
+                        first.insert(key, face);
+                    }
+                }
+            }
+            outward = if volume < 0.0 { -1.0 } else { 1.0 };
+            distinct_of = instance;
+        }
+        let mut levels: Vec<(i32, f64)> = Vec::new();
+        for f in from..to {
+            let face = face_at(f);
+            let Some(y) = flat_height(&face) else {
+                continue;
+            };
+            if y < low[1] - WELD_EPSILON_LDU || y > high[1] + WELD_EPSILON_LDU {
+                continue;
+            }
+            if rise(&face) * outward < 0.0 && !sheets.contains(&corners(&face)) {
+                continue;
+            }
+            let area = polygon_area(&clip_to_box(&face, low, high));
+            if area <= 0.0 {
+                continue;
+            }
+            let level = high_sixteenths(y).min(top);
+            match levels.iter_mut().find(|(known, _)| *known == level) {
+                Some((_, total)) => *total += area,
+                None => levels.push((level, area)),
+            }
+        }
+        let widest = levels.iter().map(|&(_, area)| area).fold(0.0, f64::max);
+        let seat = if widest < SEATING_SHARE * STUD_LDU * STUD_LDU {
+            NO_AIM
+        } else {
+            levels
+                .iter()
+                .filter(|&&(level, area)| area * 2.0 >= widest && level > b[BOX_BOTTOM])
+                .map(|&(level, _)| level)
+                .max()
+                .unwrap_or(NO_AIM)
+        };
+        aims.push(seat);
+    }
+    let mut carried: FxHashMap<(u32, u32), i32> = FxHashMap::default();
+    for (k, (&cell, &instance)) in cells.cell.iter().zip(&cells.instance).enumerate() {
+        let top = cells.boxes[k * PART_BOX_INTS + BOX_TOP];
+        let seat = aims[k];
+        let known = carried.get(&(cell, instance)).copied().unwrap_or(NO_AIM);
+        let seat = seat.max(known);
+        carried.insert((cell, instance), seat);
+        aims[k] = if seat != NO_AIM && f64::from(top - seat) / sixteenth > stud_rise {
+            seat
+        } else {
+            NO_AIM
+        };
+    }
+    aims
+}
+
+const FILL_SAMPLES: usize = 4;
+const NEAR_SURFACE_LDU: f64 = 2.0;
+
+fn distance_to_face(face: &[[f64; 3]; 3], p: [f64; 3]) -> f64 {
+    let [a, b, c] = *face;
+    let sub = |x: [f64; 3], y: [f64; 3]| [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
+    let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    let at = |q: [f64; 3]| {
+        let d = sub(p, q);
+        dot(d, d).sqrt()
+    };
+    let along =
+        |o: [f64; 3], d: [f64; 3], t: f64| [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return at(a);
+    }
+    let bp = sub(p, b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return at(b);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return at(along(a, ab, d1 / (d1 - d3)));
+    }
+    let cp = sub(p, c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return at(c);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return at(along(a, ac, d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return at(along(b, sub(c, b), t));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let (v, w) = (vb * denom, vc * denom);
+    at(along(along(a, ab, v), ac, w))
+}
+
+fn filled(faces: &[[[f64; 3]; 3]], cells: &PartCells, entries: &[usize], width: usize) -> f64 {
+    let sixteenth = sixteenths();
+    let mut volume = 0.0;
+    let n = FILL_SAMPLES as f64;
+    for &k in entries {
+        let b = &cells.boxes[k * PART_BOX_INTS..(k + 1) * PART_BOX_INTS];
+        let cell = cells.cell[k] as usize;
+        let low = [
+            (cell % width) as f64 * STUD_LDU + f64::from(b[BOX_X0]) / sixteenth,
+            f64::from(b[BOX_BOTTOM]) / sixteenth,
+            (cell / width) as f64 * STUD_LDU + f64::from(b[BOX_Z0]) / sixteenth,
+        ];
+        let size = [
+            f64::from(b[BOX_X1] - b[BOX_X0]) / sixteenth,
+            f64::from(b[BOX_TOP] - b[BOX_BOTTOM]) / sixteenth,
+            f64::from(b[BOX_Z1] - b[BOX_Z0]) / sixteenth,
+        ];
+        let share = size[0] * size[1] * size[2] / (n * n * n);
+        let near: Vec<&[[f64; 3]; 3]> = faces
+            .iter()
+            .filter(|face| {
+                (0..3).all(|axis| {
+                    let lo = face.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+                    let hi = face
+                        .iter()
+                        .map(|p| p[axis])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    lo <= low[axis] + size[axis] + NEAR_SURFACE_LDU
+                        && hi >= low[axis] - NEAR_SURFACE_LDU
+                })
+            })
+            .collect();
+        for i in 0..FILL_SAMPLES {
+            for j in 0..FILL_SAMPLES {
+                for m in 0..FILL_SAMPLES {
+                    let p = [
+                        low[0] + size[0] * (i as f64 + 0.5) / n,
+                        low[1] + size[1] * (j as f64 + 0.5) / n,
+                        low[2] + size[2] * (m as f64 + 0.5) / n,
+                    ];
+                    if near
+                        .iter()
+                        .any(|face| distance_to_face(face, p) <= NEAR_SURFACE_LDU)
+                    {
+                        volume += share;
+                    }
+                }
+            }
+        }
+    }
+    volume
+}
+
+fn loose_instances(cells: &PartCells, instances: usize, width: usize) -> Vec<bool> {
+    let sixteenth = sixteenths();
+    let mut boxed = vec![0.0; instances];
+    for (k, &instance) in cells.instance.iter().enumerate() {
+        let b = &cells.boxes[k * PART_BOX_INTS..(k + 1) * PART_BOX_INTS];
+        let side = |from: usize, to: usize| f64::from(b[to] - b[from]) / sixteenth;
+        boxed[instance as usize] +=
+            side(BOX_X0, BOX_X1) * side(BOX_Z0, BOX_Z1) * side(BOX_BOTTOM, BOX_TOP);
+    }
+    let mut entries_of: Vec<Vec<usize>> = vec![Vec::new(); instances];
+    for (k, &instance) in cells.instance.iter().enumerate() {
+        entries_of[instance as usize].push(k);
+    }
+    (0..instances)
+        .map(|instance| {
+            let from = cells.surface_start[instance] as usize;
+            let to = cells.surface_start[instance + 1] as usize;
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut distinct = Vec::new();
+            let (mut total, mut slanted) = (0.0, 0.0);
+            for f in from..to {
+                let at = f * SURFACE_FLOATS;
+                let face = [0, 1, 2]
+                    .map(|k| [0, 1, 2].map(|axis| f64::from(cells.surfaces[at + k * 3 + axis])));
+                if !seen.insert(corners(&face)) {
+                    continue;
+                }
+                distinct.push(face);
+                let [a, b, c] = face;
+                let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if len <= 0.0 {
+                    continue;
+                }
+                total += len / 2.0;
+                let up = (n[1] / len).abs();
+                if up > SLANT_LIMIT && up < 1.0 - SLANT_LIMIT {
+                    slanted += len / 2.0;
+                }
+            }
+            total > 0.0
+                && slanted >= LOOSE_SLANT * total
+                && filled(&distinct, cells, &entries_of[instance], width)
+                    < LOOSE_FILL * boxed[instance]
+        })
+        .collect()
+}
+
+fn keep_loose_meshes(meshes: &mut SurfaceMeshes, loose: &[bool]) {
+    let mut kept = SurfaceMeshes::default();
+    let mut remap: FxHashMap<u32, u32> = FxHashMap::default();
+    for (instance, &mesh) in meshes.instance_mesh.iter().enumerate() {
+        if !loose[instance] {
+            kept.instance_mesh.push(NO_MESH);
+            continue;
+        }
+        let mapped = *remap.entry(mesh).or_insert_with(|| {
+            let at = mesh as usize * SURFACE_MESH_WORDS;
+            let [vs, ve, is, ie] = [0, 1, 2, 3].map(|k| meshes.meshes[at + k] as usize);
+            let vertex_start = (kept.vertices.len() / 3) as u32;
+            let index_start = kept.indices.len() as u32;
+            kept.vertices
+                .extend_from_slice(&meshes.vertices[vs * 3..ve * 3]);
+            kept.indices.extend_from_slice(&meshes.indices[is..ie]);
+            kept.meshes.extend([
+                vertex_start,
+                (kept.vertices.len() / 3) as u32,
+                index_start,
+                kept.indices.len() as u32,
+            ]);
+            (kept.meshes.len() / SURFACE_MESH_WORDS - 1) as u32
+        });
+        kept.instance_mesh.push(mapped);
+        kept.instance_matrix
+            .extend_from_slice(&meshes.instance_matrix[instance * 12..instance * 12 + 12]);
+    }
+    *meshes = kept;
+}
+
 pub fn part_cells(
     instances: &[CoverInstance],
     solids: &[PartSolid],
@@ -366,8 +788,19 @@ pub fn part_cells(
 ) -> PartCells {
     let mut shapes: FxHashMap<ShapeKey, CellExtents> = FxHashMap::default();
     let mut entries: Vec<(u32, u32, [i32; PART_BOX_INTS])> = Vec::new();
+    let mut surface_start = Vec::with_capacity(instances.len() + 1);
+    let mut surfaces = Vec::new();
+    surface_start.push(0);
+    let mut surface_meshes = SurfaceMeshes::default();
+    let mut mesh_of_part: FxHashMap<usize, u32> = FxHashMap::default();
     for (index, instance) in instances.iter().enumerate() {
         let m = &instance.matrix.m;
+        instance_surfaces(&solids[instance.part], m, grid, &mut surfaces);
+        let mesh = *mesh_of_part
+            .entry(instance.part)
+            .or_insert_with(|| surface_meshes.push_mesh(&solids[instance.part]));
+        surface_meshes.push_instance(mesh, m, grid);
+        surface_start.push((surfaces.len() / SURFACE_FLOATS) as u32);
         let linear = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
         let cell_x = cell_of(m[3] - grid.origin[0]);
         let cell_z = cell_of(m[11] - grid.origin[1]);
@@ -414,11 +847,189 @@ pub fn part_cells(
         cell: Vec::with_capacity(entries.len()),
         instance: Vec::with_capacity(entries.len()),
         boxes: Vec::with_capacity(entries.len() * PART_BOX_INTS),
+        surface_start,
+        surfaces,
+        aims: Vec::new(),
+        surface_meshes,
     };
     for (cell, instance, part_box) in entries {
         cells.cell.push(cell);
         cells.instance.push(instance);
         cells.boxes.extend_from_slice(&part_box);
     }
+    let loose = loose_instances(&cells, instances.len(), grid.width);
+    let aims = entry_aims(&cells, grid, &loose, grid.stud_rise);
+    cells.aims = aims
+        .iter()
+        .enumerate()
+        .filter(|&(_, &aim)| aim != NO_AIM)
+        .flat_map(|(entry, &aim)| [entry as i32, aim])
+        .collect();
+    keep_loose_meshes(&mut cells.surface_meshes, &loose);
+    cells.surface_start.clear();
+    cells.surfaces.clear();
     cells
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brick_ldraw::flatten::{Triangle, INHERIT_COLOR};
+    use brick_math::affine::Affine;
+
+    const STUD_RISE: f64 = 4.0;
+
+    fn face(out: &mut Vec<Triangle>, points: [Vec3; 3]) {
+        out.push(Triangle {
+            color: INHERIT_COLOR,
+            points,
+            double_sided: false,
+        });
+    }
+
+    fn quad(out: &mut Vec<Triangle>, [a, b, c, d]: [Vec3; 4]) {
+        face(out, [a, b, c]);
+        face(out, [a, c, d]);
+    }
+
+    fn block(out: &mut Vec<Triangle>, [x0, y0, z0]: Vec3, [x1, y1, z1]: Vec3) {
+        quad(
+            out,
+            [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+        );
+        quad(
+            out,
+            [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+        );
+        quad(
+            out,
+            [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
+        );
+        quad(
+            out,
+            [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+        );
+        quad(
+            out,
+            [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
+        );
+        quad(
+            out,
+            [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+        );
+    }
+
+    fn wedge(out: &mut Vec<Triangle>, low: f64, high: f64) {
+        let (a, b, c, d) = (
+            [0.0, low, 0.0],
+            [20.0, low, 0.0],
+            [20.0, low, 20.0],
+            [0.0, low, 20.0],
+        );
+        let (e, f) = ([20.0, high, 20.0], [0.0, high, 20.0]);
+        quad(out, [a, b, c, d]);
+        quad(out, [a, f, e, b]);
+        quad(out, [d, c, e, f]);
+        face(out, [a, d, f]);
+        face(out, [b, e, c]);
+    }
+
+    fn canopy(out: &mut Vec<Triangle>) {
+        face(
+            out,
+            [[0.0, 10.0, 0.0], [20.0, 60.0, 20.0], [0.0, 60.0, 20.0]],
+        );
+        face(
+            out,
+            [[0.0, 10.0, 20.0], [20.0, 60.0, 0.0], [0.0, 60.0, 0.0]],
+        );
+    }
+
+    fn aims_of(triangles: &[Triangle]) -> Vec<i32> {
+        let cells = cells_of(triangles);
+        assert_ne!(cells.surface_meshes.instance_mesh, vec![NO_MESH]);
+        let mut aims = vec![NO_AIM; cells.cell.len()];
+        for &[entry, aim] in cells.aims.as_chunks::<2>().0 {
+            aims[entry as usize] = aim;
+        }
+        aims
+    }
+
+    fn cells_of(triangles: &[Triangle]) -> PartCells {
+        let solid = PartSolid::from_mesh(&crate::mesh::build(triangles, &[]));
+        let instance = CoverInstance {
+            matrix: &Affine::IDENTITY,
+            color: 0,
+            part: 0,
+            studs: &[],
+        };
+        let grid = PartCellGrid {
+            origin: [0.0, 0.0],
+            width: 1,
+            depth: 1,
+            bottom_y: 0.0,
+            stud_rise: STUD_RISE,
+        };
+        part_cells(&[instance], &[solid], &grid)
+    }
+
+    #[test]
+    fn an_underside_under_a_sloped_top_is_no_seat() {
+        let mut triangles = Vec::new();
+        block(&mut triangles, [9.0, 0.0, 9.0], [11.0, 8.0, 11.0]);
+        wedge(&mut triangles, 8.0, 10.0);
+        canopy(&mut triangles);
+        assert!(aims_of(&triangles).iter().all(|&aim| aim == NO_AIM));
+    }
+
+    #[test]
+    fn a_cell_whose_box_rises_no_more_than_a_stud_above_its_seat_keeps_its_box_top() {
+        let mut triangles = Vec::new();
+        block(&mut triangles, [4.0, 7.0, 4.0], [16.0, 8.0, 16.0]);
+        face(
+            &mut triangles,
+            [[0.0, 8.0, 0.0], [20.0, 12.0, 20.0], [0.0, 12.0, 20.0]],
+        );
+        face(
+            &mut triangles,
+            [[0.0, 8.0, 20.0], [20.0, 12.0, 0.0], [0.0, 12.0, 0.0]],
+        );
+        let solid = PartSolid::from_mesh(&crate::mesh::build(&triangles, &[]));
+        let grid = PartCellGrid {
+            origin: [0.0, 0.0],
+            width: 1,
+            depth: 1,
+            bottom_y: 0.0,
+            stud_rise: STUD_RISE,
+        };
+        let mut cells = cells_of(&triangles);
+        cells.surface_start = vec![0, solid.triangles.len() as u32];
+        for triangle in &solid.triangles {
+            for point in triangle {
+                cells.surfaces.extend(point.map(|v| v as f32));
+            }
+        }
+        let tops: Vec<i32> = cells
+            .boxes
+            .as_chunks::<PART_BOX_INTS>()
+            .0
+            .iter()
+            .map(|b| b[BOX_TOP])
+            .collect();
+        assert_eq!(tops.iter().copied().max(), Some(12 * 16));
+        let aims = entry_aims(&cells, &grid, &[true], STUD_RISE);
+        assert!(aims.iter().all(|&aim| aim == NO_AIM));
+        let lower = entry_aims(&cells, &grid, &[true], STUD_RISE / 2.0);
+        assert!(lower.contains(&(8 * 16)));
+    }
+
+    #[test]
+    fn a_flat_top_under_a_sloped_canopy_is_the_seat() {
+        let mut triangles = Vec::new();
+        block(&mut triangles, [4.0, 7.0, 4.0], [16.0, 8.0, 16.0]);
+        canopy(&mut triangles);
+        let aims = aims_of(&triangles);
+        assert!(aims.contains(&(8 * 16)));
+        assert!(aims.iter().all(|&aim| aim == NO_AIM || aim == 8 * 16));
+    }
 }

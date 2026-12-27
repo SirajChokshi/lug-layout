@@ -1,4 +1,4 @@
-import { mmRectInWorld, type PlanRegion, type PlanTable, type TablePair } from "./plan-region.ts";
+import { mmRectInWorld, type LduRect, type PlanRegion, type TablePair } from "./plan-region.ts";
 import { butts } from "./plan-table-edges.ts";
 
 export interface TableJoint {
@@ -21,15 +21,16 @@ function rootOf(parent: Int32Array, at: number): number {
 }
 
 export function topOfEachTable(
-  tables: ReadonlyArray<Pick<PlanTable, "number">>,
+  tables: ReadonlyArray<{ readonly number: number; readonly surface: LduRect }>,
   joined: ReadonlyArray<TablePair>,
 ): Int32Array {
   const parent = Int32Array.from(tables, (_, i) => i);
-  const indexOf = new Map(tables.map((table, i) => [table.number, i]));
   for (const [low, high] of joined) {
-    const a = indexOf.get(low);
-    const b = indexOf.get(high);
-    if (a === undefined || b === undefined) continue;
+    const a = tables.findIndex((table) => table.number === low);
+    const b = tables.findIndex((table) => table.number === high);
+    const first = tables[a]?.surface;
+    const second = tables[b]?.surface;
+    if (!first || !second || !butts(first, second)) continue;
     const rootA = rootOf(parent, a);
     const rootB = rootOf(parent, b);
     if (rootA !== rootB) parent[Math.max(rootA, rootB)] = Math.min(rootA, rootB);

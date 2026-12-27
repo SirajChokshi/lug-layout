@@ -14,7 +14,10 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { latticeFrame } from "../connect/model-track-ends.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import {
+  installTestLayoutKernel,
+  layoutKernelForTests,
+} from "../layout/layout-module.test-support.ts";
 import { CONNECTION_SOLVER, SNAP_MATING } from "../tokens.ts";
 import {
   QUAD_FLOATS,
@@ -28,6 +31,8 @@ import {
   turnedAbout,
 } from "./group-transform.ts";
 
+const tableKernel = await layoutKernelForTests();
+
 function pose(x: number, z: number, rot: Rot90, yPlates = 0): PlacementPose {
   return { refId: 0, colorId: 0, x, z, yPlates, rot };
 }
@@ -40,7 +45,7 @@ async function poseChecks(): Promise<(pose: LatticePose) => number> {
   const model = ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    container.get(SNAP_MATING),
+    { kernel: tableKernel, shapes: container.get(SNAP_MATING).shapes },
   );
   return (checked) => solver.votes(model, checked);
 }

@@ -1,6 +1,5 @@
 import { cpus } from "node:os";
-import { PerformanceObserver, performance } from "node:perf_hooks";
-import { GCProfiler, getHeapSpaceStatistics } from "node:v8";
+import { performance } from "node:perf_hooks";
 import { NO_SWITCH } from "../src/track/track-graph.ts";
 import {
   placeSegments,
@@ -10,13 +9,14 @@ import {
 } from "../src/rail/route-geometry.ts";
 import { RAIL_SPOT_FLOATS, RailNetwork, SPOT_DISTANCE } from "../src/rail/rail-network.ts";
 import { backwardEdge, buildSimTrack, forwardEdge, type SimRoute } from "../src/rail/sim-track.ts";
+import { allocatedBy } from "./allocation.test-support.ts";
+import { collectionsSoFar, stopCounting } from "./collections.test-support.ts";
 
 const QUERIES = 200_000;
 const WARMUP_QUERIES = 20_000;
 const GAP_LDU = 450;
 const MAX_RADIUS_LDU = 300;
 const SPREAD_LDU = 4000;
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const SCAN_BYTES_FACTOR = 2;
 
 interface Layout {
@@ -126,47 +126,9 @@ function firstDisagreement(network: RailNetwork): number {
   return -1;
 }
 
-function youngGenerationBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function youngUsedIn(
-  spaces: ReadonlyArray<{ readonly spaceName: string; readonly spaceUsedSize: number }>,
-): number {
-  let bytes = 0;
-  for (const space of spaces) {
-    if (YOUNG_GENERATION_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
-  }
-  return bytes;
-}
-
-function youngBytesAllocatedBy(run: () => void): number {
-  const profiler = new GCProfiler();
-  profiler.start();
-  const before = youngGenerationBytes();
-  run();
-  const after = youngGenerationBytes();
-  let collected = 0;
-  for (const collection of profiler.stop().statistics) {
-    collected +=
-      youngUsedIn(collection.beforeGC.heapSpaceStatistics) -
-      youngUsedIn(collection.afterGC.heapSpaceStatistics);
-  }
-  return after - before + collected;
-}
-
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
 const collect: unknown = Reflect.get(globalThis, "gc");
 if (typeof collect !== "function") throw new Error("run the near-disk bench with --expose-gc");
-const idleBytes = youngBytesAllocatedBy(() => undefined);
+const idleBytes = allocatedBy(() => undefined).bytes;
 
 const rows: string[] = [];
 let failed = false;
@@ -176,24 +138,24 @@ for (const layout of layouts) {
   nearCountByScan(layout.network, WARMUP_QUERIES);
   collect();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const gcBefore = collections;
+  const gcBefore = collectionsSoFar();
   let near = 0;
   let nearDiskMs = 0;
   const bytes =
-    youngBytesAllocatedBy(() => {
+    allocatedBy(() => {
       const start = performance.now();
       near = nearCountByIndex(layout.network, QUERIES);
       nearDiskMs = performance.now() - start;
-    }) - idleBytes;
+    }).bytes - idleBytes;
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const gcs = collections - gcBefore;
+  const gcs = collectionsSoFar() - gcBefore;
   let scanMs = 0;
   const scanBytes =
-    youngBytesAllocatedBy(() => {
+    allocatedBy(() => {
       const start = performance.now();
       nearCountByScan(layout.network, QUERIES);
       scanMs = performance.now() - start;
-    }) - idleBytes;
+    }).bytes - idleBytes;
   rows.push(
     `| ${layout.name} | ${layout.routes} | ${near.toLocaleString("en-US")} | ${((nearDiskMs * 1e6) / QUERIES).toFixed(0)} | ${((scanMs * 1e6) / QUERIES).toFixed(0)} | ${(bytes / QUERIES).toFixed(1)} | ${(scanBytes / QUERIES).toFixed(1)} | ${gcs} |`,
   );
@@ -205,7 +167,7 @@ for (const layout of layouts) {
     failed = true;
   }
 }
-observer.disconnect();
+stopCounting();
 
 process.stdout.write(
   [

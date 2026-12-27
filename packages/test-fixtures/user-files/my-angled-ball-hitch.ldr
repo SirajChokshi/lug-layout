@@ -1,0 +1,6 @@
+0 my-angled-ball-hitch.ldr, a user's own hitch whose ball-joint plate is turned off the lattice about the ball's centre
+0 Name: my-angled-ball-hitch.ldr
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 7 38 -8 6 0.8 0 -0.6 0 1 0 0.6 0 0.8 14417.dat

@@ -1,3 +1,4 @@
+import { CHUNK_LDU } from "@brr/math";
 import { decode } from "@brr/schema/decode";
 import { GROUP_ID_MAX, PlacementRecordV2 } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
@@ -206,5 +207,55 @@ describe("World.regroup", () => {
     expect(() => world.regroup(removed, 1)).toThrow(/stale/u);
     expect(() => world.regroup(kept, GROUP_ID_MAX + 1)).toThrow(/not a group id/u);
     expect(kept.group).toBe(3);
+  });
+});
+
+function liveOf(world: World, index: number) {
+  const view = world.liveChunk(index);
+  if (!view) throw new Error(`no chunk ${index}`);
+  const slots = Array.from({ length: view.count }, (_, slot) => slot);
+  return {
+    view,
+    liveCount: view.liveCount,
+    models: slots
+      .filter((slot) => ((view.flags[slot] ?? 0) & SLOT_LIVE) !== 0)
+      .map((slot) => [view.refId[slot], view.x[slot], view.z[slot]]),
+  };
+}
+
+describe("World.liveChunk", () => {
+  it("keeps one view per chunk and shows a model added in a new chunk, a chunk whose last model is removed, and a chunk grown past its first slots", () => {
+    const world = new World();
+    expect(world.chunkCount()).toBe(0);
+    expect(world.liveChunk(0)).toBeUndefined();
+
+    const first = world.add(1, 0, 20, 20, 0, 0, 0, null);
+    const kept = world.liveChunk(0);
+    expect(liveOf(world, 0)).toMatchObject({ liveCount: 1, models: [[1, 20, 20]] });
+
+    world.add(2, 0, 20 + 2 * CHUNK_LDU, 20 - CHUNK_LDU, 0, 0, 0, null);
+    expect(world.chunkCount()).toBe(2);
+    expect(liveOf(world, 1)).toMatchObject({
+      liveCount: 1,
+      models: [[2, 20 + 2 * CHUNK_LDU, 20 - CHUNK_LDU]],
+    });
+    expect(world.liveChunk(1)?.key).toBe(world.chunks()[1]?.key);
+
+    const grown = [first];
+    for (let k = 1; k < 9; k++) grown.push(world.add(10 + k, 0, 20 + 40 * k, 60, 0, 0, 0, null));
+    expect(world.liveChunk(0)).toBe(kept);
+    expect(liveOf(world, 0)).toMatchObject({
+      liveCount: 9,
+      models: grown.map((handle) => [handle.refId, handle.x, handle.z]),
+    });
+
+    for (const handle of grown) world.remove(handle);
+    expect(world.liveChunk(0)).toBe(kept);
+    expect(liveOf(world, 0)).toMatchObject({ liveCount: 0, models: [] });
+    expect(liveOf(world, 1)).toMatchObject({ liveCount: 1 });
+
+    world.add(3, 0, 100, 100, 0, 0, 0, null);
+    expect(world.liveChunk(0)).toBe(kept);
+    expect(liveOf(world, 0)).toMatchObject({ liveCount: 1, models: [[3, 100, 100]] });
   });
 });

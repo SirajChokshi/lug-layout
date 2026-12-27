@@ -13,7 +13,6 @@ import {
 } from "three/tsl";
 import {
   BufferAttribute,
-  Color,
   DoubleSide,
   DynamicDrawUsage,
   Float32BufferAttribute,
@@ -27,6 +26,7 @@ import {
 } from "three/webgpu";
 import { CUE_JOINED_SRGB, CUE_SELECTION_HALO_SRGB } from "../design-tokens.ts";
 import type { TrackJoinMarker } from "../scene-backend.ts";
+import { linearColor } from "./plan-decks.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
 import { PLAN_JOIN_CORE_RENDER_ORDER, PLAN_JOIN_HALO_RENDER_ORDER } from "./render-orders.ts";
 
@@ -42,11 +42,6 @@ const JOIN_AT = "joinAt";
 const JOIN_TURN = "joinTurn";
 
 type OverlayMesh = Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>;
-
-function linearRgb(srgb: number): Node<"vec3"> {
-  const color = new Color(srgb);
-  return vec3(color.r, color.g, color.b);
-}
 
 function joinMaterial(halfThickPx: number, srgb: number, lduPerPx: Node<"float">) {
   const material = new MeshBasicNodeMaterial({
@@ -67,7 +62,7 @@ function joinMaterial(halfThickPx: number, srgb: number, lduPerPx: Node<"float">
     .add(across.mul(mix(halfWidth.negate(), halfWidth, corner.x)))
     .add(along.mul(select(corner.y.greaterThan(0.5), thick, thick.negate())));
   material.positionNode = vec3(point.x, at.z, point.y);
-  material.colorNode = linearRgb(srgb);
+  material.colorNode = linearColor(srgb);
   return material;
 }
 

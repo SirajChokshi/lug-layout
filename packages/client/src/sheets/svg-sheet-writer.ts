@@ -34,6 +34,7 @@ const DECIMALS = 1000;
 const SCALE_DIGITS = 12;
 const FIRST_PRINTABLE = 0x20;
 const XML_WHITESPACE = new Set([0x09, 0x0a, 0x0d]);
+const LAID_OUT_SPACES = /^ | $| {2}/u;
 
 function xmlCharacters(content: string): string {
   return [...content]
@@ -228,6 +229,7 @@ class SvgPage {
     if (item.turn === "counterclockwise") {
       attributes.push(`transform="rotate(-90 ${svgNumber(x)} ${svgNumber(y)})"`);
     }
+    if (LAID_OUT_SPACES.test(item.text)) attributes.push(`xml:space="preserve"`);
     return `<text ${attributes.join(" ")}>${escaped(item.text)}</text>`;
   }
 }

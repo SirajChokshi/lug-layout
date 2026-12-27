@@ -21,6 +21,7 @@ import {
   type TrainSpec,
 } from "./simulation.ts";
 import type { SimObstacles } from "./train-clearance.ts";
+import { boxTriangles } from "./box-triangles.test-support.ts";
 
 const RADIUS = 800;
 const ARC_STEPS = 16;
@@ -60,11 +61,15 @@ function ring(count: number): { successors: number[][]; switchOfEdge: number[] }
   return { successors, switchOfEdge: successors.map(() => NO_SWITCH) };
 }
 
-function circle(): SimScenario {
-  const routes = chain(
+function circleRoutes(): SimRoute[] {
+  return chain(
     { x: 0, z: -RADIUS, heading: 0 },
     Array.from({ length: ARC_STEPS }, () => ARC),
   );
+}
+
+function circle(): SimScenario {
+  const routes = circleRoutes();
   const { track } = buildSimTrack({ routes, ...ring(ARC_STEPS), switchCount: 0 });
   return {
     track,
@@ -104,6 +109,63 @@ describe("Simulation on a closed circle of arcs", () => {
     expect(worst).toBeLessThan(1e-9);
   });
 
+  it("runs itself to a station, waits there and moves on", () => {
+    const session = createSimSession(circle());
+    const sim = session.simulation;
+    const station = forwardEdge(8);
+    const stop = (sim.track.edgeLength[station] ?? 0) / 2;
+    expect(
+      session.apply({
+        kind: "station",
+        id: 4,
+        edge: station,
+        offsetLdu: stop,
+        dwellTicks: 3 * SIM_TICK_HZ,
+        on: true,
+      }),
+    ).toBe(true);
+    expect(session.apply({ kind: "autopilot", train: 0, on: true })).toBe(true);
+    let dwelled = 0;
+    let left = false;
+    for (let tick = 0; tick < 30 * SIM_TICK_HZ && !left; tick++) {
+      sim.step();
+      const atStation =
+        sim.trainEdge[0] === station && Math.abs((sim.trainOffset[0] ?? 0) - stop) <= 1;
+      if (atStation && sim.trainSpeed[0] === 0) dwelled++;
+      if (dwelled > 0 && sim.trainEdge[0] !== station) left = true;
+    }
+    expect(dwelled).toBeGreaterThan(SIM_TICK_HZ);
+    expect(left).toBe(true);
+  });
+
+  it("stops only at the stations its route names, and only in the station's direction", () => {
+    const session = createSimSession(circle());
+    const sim = session.simulation;
+    const named = forwardEdge(8);
+    const unnamed = forwardEdge(4);
+    const against = forwardEdge(12);
+    const stopAt = (id: number, edge: number) =>
+      session.apply({
+        kind: "station",
+        id,
+        edge,
+        offsetLdu: (sim.track.edgeLength[edge] ?? 0) / 2,
+        dwellTicks: 3 * SIM_TICK_HZ,
+        on: true,
+      });
+    expect(stopAt(1, named)).toBe(true);
+    expect(stopAt(2, unnamed)).toBe(true);
+    expect(stopAt(3, against + 1)).toBe(true);
+    expect(session.apply({ kind: "trainStops", train: 0, stops: [1, 3] })).toBe(true);
+    expect(session.apply({ kind: "autopilot", train: 0, on: true })).toBe(true);
+    const stoppedOn = new Set<number>();
+    for (let tick = 0; tick < 60 * SIM_TICK_HZ; tick++) {
+      sim.step();
+      if (tick > SIM_TICK_HZ && sim.trainSpeed[0] === 0) stoppedOn.add(sim.trainEdge[0] ?? -1);
+    }
+    expect([...stoppedOn]).toEqual([named]);
+  });
+
   it("covers distance at its top speed once accelerated", () => {
     const sim = createSimSession(circle()).simulation;
     sim.setThrottle(0, 600);
@@ -132,6 +194,45 @@ describe("Simulation on a closed circle of arcs", () => {
   });
 });
 
+const ARC_EDGE_MARGIN = 0.1;
+
+function wrapAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function shareAlong(route: SimRoute, x: number, z: number): number {
+  const from = Math.atan2(route.from.z, route.from.x);
+  const span = wrapAngle(Math.atan2(route.to.z, route.to.x) - from);
+  return wrapAngle(Math.atan2(z, x) - from) / span;
+}
+
+describe("Each vehicle's edge in the frame", () => {
+  it("is the arc under the vehicle's body in every frame while the train laps the circle", () => {
+    const routes = circleRoutes();
+    const session = createSimSession(circle());
+    session.apply({ kind: "throttle", train: 0, speedLduPerS: 600 });
+    const { vehicleEdgeStart, poseStart, vehicles } = session.layout;
+    let checked = 0;
+    for (let tick = 0; tick < 10 * SIM_TICK_HZ; tick++) {
+      session.simulation.step();
+      const frame = frameOf(session);
+      for (let v = 0; v < vehicles; v++) {
+        const pivots = poseStart + v * POSE_FLOATS_PER_VEHICLE;
+        const x = ((frame[pivots] ?? 0) + (frame[pivots + 2] ?? 0)) / 2;
+        const z = ((frame[pivots + 1] ?? 0) + (frame[pivots + 3] ?? 0)) / 2;
+        const under = routes.findIndex((route) => {
+          const share = shareAlong(route, x, z);
+          return share > ARC_EDGE_MARGIN && share < 1 - ARC_EDGE_MARGIN;
+        });
+        if (under < 0) continue;
+        expect(frame[vehicleEdgeStart + v]).toBe(forwardEdge(under));
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(vehicles * SIM_TICK_HZ);
+  });
+});
+
 describe("Placing a train", () => {
   it("puts every bogie at its distance behind the head at tick 0, wherever on the edge the head starts", () => {
     const arcLength = (2 * Math.PI * RADIUS) / ARC_STEPS;
@@ -153,7 +254,7 @@ describe("Placing a train", () => {
       expect(sim.reverse(0)).toBe(true);
       const reversed = new Float64Array(poses.length);
       sim.writeVehiclePoses(reversed);
-      for (let i = 0; i < poses.length; i++) expect(reversed[i]).toBeCloseTo(poses[i] ?? 0, 6);
+      for (let i = 0; i < poses.length; i++) expect(reversed[i]).toBeCloseTo(poses[i] ?? 0, 9);
     }
   });
 });
@@ -317,15 +418,17 @@ describe("Coupled running gear on a circle", () => {
     expect(backward.coupling).toBeLessThan(1e-6);
   });
 
-  it("leaves every body and bogie where it stood when a stopped train reverses", () => {
+  it("leaves every body and bogie where it stood when a stopped train reverses, and refuses while it moves", () => {
     const session = createSimSession(coupledCircle());
     const sim = session.simulation;
     sim.setThrottle(0, 500);
     run(sim, 6);
+    expect(sim.reverse(0)).toBe(false);
     sim.setThrottle(0, 0);
     run(sim, 4);
     const before = vehiclePoses(session);
     expect(sim.reverse(0)).toBe(true);
+    expect((sim.trainEdge[0] ?? 0) % 2).toBe(1);
     const after = vehiclePoses(session);
     let worst = 0;
     for (let v = 0; v < session.layout.vehicles; v++) {
@@ -443,24 +546,6 @@ describe("Simulation determinism", () => {
   });
 });
 
-describe("Reversing a stopped train", () => {
-  it("keeps every bogie where it stood and runs the other way", () => {
-    const sim = createSimSession(circle()).simulation;
-    sim.setThrottle(0, 400);
-    run(sim, 3);
-    expect(sim.reverse(0)).toBe(false);
-    sim.setThrottle(0, 0);
-    run(sim, 3);
-    const before = new Float64Array(2 * POSE_FLOATS_PER_VEHICLE);
-    const after = new Float64Array(2 * POSE_FLOATS_PER_VEHICLE);
-    sim.writeVehiclePoses(before);
-    expect(sim.reverse(0)).toBe(true);
-    sim.writeVehiclePoses(after);
-    for (let i = 0; i < before.length; i++) expect(after[i]).toBeCloseTo(before[i] ?? 0, 9);
-    expect((sim.trainEdge[0] ?? 0) % 2).toBe(1);
-  });
-});
-
 function stemWithLoop(): SimScenario {
   const stem = chain(
     { x: 0, z: 0, heading: 0 },
@@ -497,7 +582,7 @@ function stemWithLoop(): SimScenario {
 }
 
 describe("Switches and dead ends", () => {
-  it("returns down the stem in the opposite direction after a reversing loop", () => {
+  it("returns down the stem in the opposite direction after a reversing loop and brakes to a stop at its buffer without running past the track end, under the default open-end rule", () => {
     const sim = createSimSession(stemWithLoop()).simulation;
     sim.setThrottle(0, 500);
     const visited = new Set<number>();
@@ -509,6 +594,10 @@ describe("Switches and dead ends", () => {
     expect(visited.has(backwardEdge(5))).toBe(false);
     expect(sim.trainEdge[0]).toBe(backwardEdge(0));
     expect(sim.trainSpeed[0]).toBe(0);
+    expect(sim.trainOffset[0] ?? 0).toBeLessThanOrEqual(sim.track.edgeLength[backwardEdge(0)] ?? 0);
+    expect(sim.trainOffset[0] ?? 0).toBeGreaterThan(
+      (sim.track.edgeLength[backwardEdge(0)] ?? 0) - 5,
+    );
   });
 
   it("takes the other loop direction when the switch is thrown", () => {
@@ -522,17 +611,6 @@ describe("Switches and dead ends", () => {
     }
     expect(visited.has(backwardEdge(ARC_STEPS + 4))).toBe(true);
     expect(visited.has(forwardEdge(5))).toBe(false);
-  });
-
-  it("brakes to a stop at a buffer without running past the track end, under the default open-end rule", () => {
-    const sim = createSimSession(stemWithLoop()).simulation;
-    sim.setThrottle(0, 500);
-    run(sim, 40);
-    expect(sim.trainEdge[0]).toBe(backwardEdge(0));
-    expect(sim.trainOffset[0] ?? 0).toBeLessThanOrEqual(sim.track.edgeLength[backwardEdge(0)] ?? 0);
-    expect(sim.trainOffset[0] ?? 0).toBeGreaterThan(
-      (sim.track.edgeLength[backwardEdge(0)] ?? 0) - 5,
-    );
   });
 });
 
@@ -737,49 +815,37 @@ describe("Driving with a signed speed", () => {
   });
 });
 
-function boxTriangles(lo: readonly number[], hi: readonly number[]): number[] {
-  const corner = (i: number): number[] => [
-    i & 1 ? (hi[0] ?? 0) : (lo[0] ?? 0),
-    i & 2 ? (hi[1] ?? 0) : (lo[1] ?? 0),
-    i & 4 ? (hi[2] ?? 0) : (lo[2] ?? 0),
-  ];
-  return [
-    [0, 1, 5, 4],
-    [2, 6, 7, 3],
-    [0, 4, 6, 2],
-    [1, 3, 7, 5],
-    [0, 2, 3, 1],
-    [4, 5, 7, 6],
-  ].flatMap(([a = 0, b = 0, c = 0, d = 0]) => [a, b, c, a, c, d].flatMap(corner));
-}
-
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const BLOCK_LO = [-30, 0, -30];
 const BLOCK_HI = [30, 60, 30];
 const BODY_LO = [-150, 0, -30];
 const BODY_HI = [150, 60, 30];
 
+function solidsOf(lo: readonly number[], hi: readonly number[]): SimObstacles["solids"] {
+  const block = boxTriangles(lo, hi);
+  const body = boxTriangles(BODY_LO, BODY_HI);
+  return {
+    boxes: Float64Array.of(...lo, ...hi, ...BODY_LO, ...BODY_HI),
+    triangleStart: Int32Array.of(0, block.length / 9, (block.length + body.length) / 9),
+    bodyTriangles: Int32Array.of(block.length / 9, body.length / 9),
+    triangles: Float64Array.from([...block, ...body]),
+    studStart: Int32Array.of(0, 0, 0),
+    studFrames: new Float64Array(0),
+    studPrimitive: new Uint8Array(0),
+    primitiveStart: Int32Array.of(0),
+    primitiveBoxes: new Float64Array(0),
+    primitiveTriangles: new Float64Array(0),
+  };
+}
+
 function blockAt(x: number, z: number, half = BLOCK_HI[0] ?? 0): SimObstacles {
   const lo = [-half, BLOCK_LO[1] ?? 0, -half];
   const hi = [half, BLOCK_HI[1] ?? 0, half];
-  const block = boxTriangles(lo, hi);
-  const body = boxTriangles(BODY_LO, BODY_HI);
   const at = [...IDENTITY];
   at[3] = x;
   at[11] = z;
   return {
-    solids: {
-      boxes: Float64Array.of(...lo, ...hi, ...BODY_LO, ...BODY_HI),
-      triangleStart: Int32Array.of(0, block.length / 9, (block.length + body.length) / 9),
-      bodyTriangles: Int32Array.of(block.length / 9, body.length / 9),
-      triangles: Float64Array.from([...block, ...body]),
-      studStart: Int32Array.of(0, 0, 0),
-      studFrames: new Float64Array(0),
-      studPrimitive: new Uint8Array(0),
-      primitiveStart: Int32Array.of(0),
-      primitiveBoxes: new Float64Array(0),
-      primitiveTriangles: new Float64Array(0),
-    },
+    solids: solidsOf(lo, hi),
     modelMatrices: Float64Array.from(at),
     modelBoxes: Float64Array.of(x - half, 0, z - half, x + half, 60, z + half),
     modelSolid: Int32Array.of(0),
@@ -829,8 +895,6 @@ describe("A train running at a model's part", () => {
 
 function slabAt(angle: number, thickness: number): SimObstacles {
   const half = thickness / 2;
-  const slab = boxTriangles([-half, 0, -120], [half, 60, 120]);
-  const body = boxTriangles(BODY_LO, BODY_HI);
   const x = RADIUS * Math.sin(angle);
   const z = -RADIUS * Math.cos(angle);
   const c = Math.cos(angle);
@@ -840,18 +904,7 @@ function slabAt(angle: number, thickness: number): SimObstacles {
   const reachZ = Math.abs(s) * half + Math.abs(c) * 120;
   return {
     ...blockAt(0, 0),
-    solids: {
-      boxes: Float64Array.of(-half, 0, -120, half, 60, 120, ...BODY_LO, ...BODY_HI),
-      triangleStart: Int32Array.of(0, slab.length / 9, (slab.length + body.length) / 9),
-      bodyTriangles: Int32Array.of(slab.length / 9, body.length / 9),
-      triangles: Float64Array.from([...slab, ...body]),
-      studStart: Int32Array.of(0, 0, 0),
-      studFrames: new Float64Array(0),
-      studPrimitive: new Uint8Array(0),
-      primitiveStart: Int32Array.of(0),
-      primitiveBoxes: new Float64Array(0),
-      primitiveTriangles: new Float64Array(0),
-    },
+    solids: solidsOf([-half, 0, -120], [half, 60, 120]),
     modelMatrices: Float64Array.from(at),
     modelBoxes: Float64Array.of(x - reach, 0, z - reachZ, x + reach, 60, z + reachZ),
   };

@@ -4,6 +4,7 @@ import {
   IDENTITY,
   type Box,
   type DrawItem,
+  type GroupItem,
   type Paint,
   type Point,
   type Similarity,
@@ -62,8 +63,38 @@ function mapped(box: Box, transform: Similarity): Box {
   };
 }
 
+export interface Lattice {
+  readonly covered: Box;
+  readonly columns: number;
+  readonly rows: number;
+}
+
+interface Nest {
+  readonly group: GroupItem;
+}
+
+interface Leaf {
+  readonly order: number;
+  readonly item: Exclude<DrawItem, { kind: "group" }>;
+  readonly box: Box;
+  readonly nests: ReadonlyArray<Nest>;
+}
+
+function wholeCount(count: number): number {
+  return count >= 1 ? Math.floor(count) : 1;
+}
+
+function cellAlong(at: number, from: number, size: number, count: number): number {
+  const cell = Math.floor((at - from) / size);
+  return cell >= 1 ? Math.min(cell, count - 1) : 0;
+}
+
 export class DrawBounds {
   constructor(private readonly typeface: ISheetTypeface) {}
+
+  index(items: ReadonlyArray<DrawItem>, lattice: Lattice): CullIndex {
+    return new CullIndex(this, items, lattice);
+  }
 
   boxOf(item: DrawItem, transform: Similarity = IDENTITY): Box | null {
     if (item.kind === "group") {
@@ -158,6 +189,110 @@ export class DrawBounds {
             [x + below, y - start + margin],
           ];
     return pointsBox(corners, 0);
+  }
+}
+
+export class CullIndex {
+  private readonly leaves: Leaf[] = [];
+  private readonly cells: Leaf[][];
+  private readonly searched: Uint32Array;
+  private readonly left: number;
+  private readonly top: number;
+  private readonly cellWidth: number;
+  private readonly cellHeight: number;
+  private readonly columns: number;
+  private readonly rows: number;
+  private searches = 0;
+
+  constructor(bounds: DrawBounds, items: ReadonlyArray<DrawItem>, lattice: Lattice) {
+    const { covered } = lattice;
+    this.columns = wholeCount(lattice.columns);
+    this.rows = wholeCount(lattice.rows);
+    this.left = covered.x;
+    this.top = covered.y;
+    this.cellWidth = covered.width / this.columns;
+    this.cellHeight = covered.height / this.rows;
+    this.cells = Array.from({ length: this.columns * this.rows }, () => []);
+    this.add(bounds, items, IDENTITY, []);
+    this.searched = new Uint32Array(this.leaves.length);
+    for (const leaf of this.leaves) {
+      for (const cell of this.cellsOver(leaf.box)) cell.push(leaf);
+    }
+  }
+
+  culled(window: Box): DrawItem[] {
+    this.searches++;
+    const hits: Leaf[] = [];
+    for (const cell of this.cellsOver(window)) {
+      for (const leaf of cell) {
+        if (this.searched[leaf.order] === this.searches) continue;
+        this.searched[leaf.order] = this.searches;
+        if (boxesOverlap(leaf.box, window)) hits.push(leaf);
+      }
+    }
+    hits.sort((a, b) => a.order - b.order);
+    const kept: DrawItem[] = [];
+    gathered(hits, 0, 0, undefined, kept);
+    return kept;
+  }
+
+  private cellsOver(box: Box): Leaf[][] {
+    const columnA = cellAlong(box.x, this.left, this.cellWidth, this.columns);
+    const columnB = cellAlong(box.x + box.width, this.left, this.cellWidth, this.columns);
+    const rowA = cellAlong(box.y, this.top, this.cellHeight, this.rows);
+    const rowB = cellAlong(box.y + box.height, this.top, this.cellHeight, this.rows);
+    const over: Leaf[][] = [];
+    for (let row = Math.min(rowA, rowB); row <= Math.max(rowA, rowB); row++) {
+      for (
+        let column = Math.min(columnA, columnB);
+        column <= Math.max(columnA, columnB);
+        column++
+      ) {
+        const cell = this.cells[row * this.columns + column];
+        if (cell !== undefined) over.push(cell);
+      }
+    }
+    return over;
+  }
+
+  private add(
+    bounds: DrawBounds,
+    items: ReadonlyArray<DrawItem>,
+    transform: Similarity,
+    nests: ReadonlyArray<Nest>,
+  ): void {
+    for (const item of items) {
+      if (item.kind === "group") {
+        const inner = composed(transform, item.transform);
+        this.add(bounds, item.items, inner, [...nests, { group: item }]);
+        continue;
+      }
+      const box = bounds.boxOf(item, transform);
+      if (box) this.leaves.push({ order: this.leaves.length, item, box, nests });
+    }
+  }
+}
+
+function gathered(
+  leaves: ReadonlyArray<Leaf>,
+  from: number,
+  depth: number,
+  outer: Nest | undefined,
+  into: DrawItem[],
+): number {
+  let at = from;
+  for (;;) {
+    const leaf = leaves[at];
+    if (leaf === undefined || (depth > 0 && leaf.nests[depth - 1] !== outer)) return at;
+    const nest = leaf.nests[depth];
+    if (nest === undefined) {
+      into.push(leaf.item);
+      at++;
+    } else {
+      const items: DrawItem[] = [];
+      into.push({ ...nest.group, items });
+      at = gathered(leaves, at, depth + 1, nest, items);
+    }
   }
 }
 

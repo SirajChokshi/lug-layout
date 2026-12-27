@@ -5,7 +5,12 @@
   "exports": {
     ".": "./src/index.ts",
     "./placement-hover": "./src/edit/placement-hover.ts",
-    "./startup-shell": "./src/startup-shell.ts"
+    "./startup-shell": "./src/startup-shell.ts",
+    "./run-frame-judge": "./src/edit/run-frame-judge.ts",
+    "./layout-engine-testing": {
+      "types": "./src/layout/layout-engine.test-support.d.ts",
+      "default": "./src/layout/layout-engine.test-support.ts"
+    }
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p bench/tsconfig.json",

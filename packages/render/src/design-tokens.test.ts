@@ -20,6 +20,17 @@ import {
   CUE_WARNS_SRGB,
   PLAN_GROUND_SRGB,
   PLAN_TABLE_RIM_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_OUTSIDE_ROOM_SRGB,
+  DISPLAY_ROOM_BACKDROP_SRGB,
+  VERSION_ADDED_SRGB,
+  VERSION_MOVED_SRGB,
+  VERSION_REMOVED_SRGB,
 } from "./design-tokens.ts";
 
 const TOKENS_CSS = new URL("../../ui/src/tokens.css", import.meta.url);
@@ -43,11 +54,22 @@ const DRAWN_AS: ReadonlyArray<readonly [string, number]> = [
   ["--cue-selection-halo", CUE_SELECTION_HALO_SRGB],
   ["--cue-hover", CUE_HOVER_SRGB],
   ["--cue-ink", CUE_INK_SRGB],
+  ["--version-added", VERSION_ADDED_SRGB],
+  ["--version-removed", VERSION_REMOVED_SRGB],
+  ["--version-moved", VERSION_MOVED_SRGB],
   ["--cue-fits", CUE_FITS_SRGB],
   ["--cue-refused", CUE_REFUSED_SRGB],
   ["--cue-warns", CUE_WARNS_SRGB],
   ["--plan-ground", PLAN_GROUND_SRGB],
   ["--plan-table-rim", PLAN_TABLE_RIM_SRGB],
+  ["--display-skirt-slate", DISPLAY_SKIRT_SLATE_SRGB],
+  ["--display-skirt-black", DISPLAY_SKIRT_BLACK_SRGB],
+  ["--display-skirt-navy", DISPLAY_SKIRT_NAVY_SRGB],
+  ["--display-skirt-red", DISPLAY_SKIRT_RED_SRGB],
+  ["--display-skirt-green", DISPLAY_SKIRT_GREEN_SRGB],
+  ["--display-skirt-cream", DISPLAY_SKIRT_CREAM_SRGB],
+  ["--display-outside-room", DISPLAY_OUTSIDE_ROOM_SRGB],
+  ["--display-room-backdrop", DISPLAY_ROOM_BACKDROP_SRGB],
 ];
 
 function resolved(declarations: ReadonlyMap<string, string>, token: string): number {

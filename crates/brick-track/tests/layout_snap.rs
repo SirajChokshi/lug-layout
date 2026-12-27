@@ -90,6 +90,7 @@ fn aim(cursor: Pose, anchor: usize) -> SnapQuery {
         reach_behind: REACH,
         rise: i64::MAX,
         target: None,
+        screen: None,
     }
 }
 

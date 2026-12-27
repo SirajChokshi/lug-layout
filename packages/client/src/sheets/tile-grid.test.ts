@@ -4,6 +4,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { SHEET_TILER } from "../tokens.ts";
 import type { Box, Point } from "./draw-list.ts";
 import { columnName, type TileGrid } from "./tile-grid.ts";
+import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
 
 const container = new Container();
 container.load(
@@ -14,14 +15,6 @@ container.load(
   }),
 );
 const tiler = container.get(SHEET_TILER);
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
 
 const EXACT = 1e-9;
 const REACH = 0.45;

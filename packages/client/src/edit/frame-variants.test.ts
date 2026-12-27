@@ -16,6 +16,7 @@ class RecordingHost implements FrameVariantHost {
   readonly builds: Array<readonly [string, ReadonlyArray<number>]> = [];
   readonly held: Array<readonly [string, string]> = [];
   readonly refusals: string[] = [];
+  whenRefused: () => void = () => undefined;
 
   constructor(private readonly answer: (offset: ReadonlyArray<number>) => FrameVariantOutcome) {}
 
@@ -31,6 +32,7 @@ class RecordingHost implements FrameVariantHost {
 
   refused({ source, offsetSixteenths, reason }: FrameRefusal): void {
     this.refusals.push(`${source} ${[...offsetSixteenths].join(",")}: ${reason}`);
+    this.whenRefused();
   }
 }
 
@@ -40,8 +42,15 @@ function settled(): Promise<void> {
 
 function follow(variants: FrameVariants, held: string, residual: Int32Array): string | null {
   let found: FrameVariantLookup | null = null;
-  for (let move = 0; move < POINTER_MOVES; move++) found = variants.variantFor(held, residual);
+  for (let move = 0; move < POINTER_MOVES; move++) {
+    variants.startAim();
+    found = variants.variantFor(held, residual);
+  }
   return found?.kind === "variant" ? found.item : null;
+}
+
+function followOffEverySeat(variants: FrameVariants): void {
+  for (let move = 0; move < POINTER_MOVES; move++) variants.startAim();
 }
 
 describe("frame variants", () => {
@@ -76,6 +85,48 @@ describe("frame variants", () => {
       });
     },
   );
+
+  it("asks again for a variant the part library didn't answer for once the part comes back to that seat, from open table or from another seat: not while it stays there, nor for a click that waited for it and is replayed there as the refusal lands", async () => {
+    let answers = false;
+    const host = new RecordingHost((offset) =>
+      answers
+        ? { kind: "added", item: `variant:${offset.join(",")}` }
+        : { kind: "refused", reason: "no answer", retry: "network" },
+    );
+    const variants = new FrameVariants(host);
+    const asked = () => host.builds.filter(([, offset]) => offset.join() === SEAT.join()).length;
+    host.whenRefused = () => {
+      host.whenRefused = () => undefined;
+      follow(variants, PIN, SEAT);
+      followOffEverySeat(variants);
+    };
+
+    expect(follow(variants, PIN, SEAT)).toBeNull();
+    followOffEverySeat(variants);
+    await settled();
+    const clickReplayed = asked();
+    expect(follow(variants, PIN, SEAT)).toBeNull();
+    await settled();
+    expect(follow(variants, PIN, SEAT)).toBeNull();
+    const backFromOpenTableAndStayed = asked();
+    expect(follow(variants, PIN, OTHER_SEAT)).toBeNull();
+    await settled();
+    answers = true;
+    expect(follow(variants, PIN, SEAT)).toBeNull();
+    await settled();
+
+    expect({
+      held: follow(variants, PIN, SEAT),
+      clickReplayed,
+      backFromOpenTableAndStayed,
+      asked: asked(),
+    }).toEqual({
+      held: "variant:0,-32,0",
+      clickReplayed: 1,
+      backFromOpenTableAndStayed: 2,
+      asked: 3,
+    });
+  });
 
   it("builds every variant from the original file, so a seat found from a variant adds its offset to the variant's on the lattice", async () => {
     const host = new RecordingHost((offset) => ({

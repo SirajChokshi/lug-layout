@@ -1,21 +1,18 @@
+import { attachCoverage } from "../kernel-cover.ts";
 import { pose16, zeta16, type Pose16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
-import { ExactFrame } from "./exact-rect.ts";
+import { outlinePlanFindings, outlineSeamFindings } from "../kernel-track-plan.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { PLAN_MEETS_TABLE, PLAN_SEAM_JOINED } from "../layout-kernel.ts";
 import { ALONG_X, ALONG_Z } from "./plan-table-edges.ts";
 import type { LduRect } from "./plan-region.ts";
 import { OutlineEdges, TrackOutline } from "./track-outline.ts";
 
+const ON_KERNEL = { kernel: freshLayoutKernel() };
 const SIDE_LDU = 10;
 const SIDE = SIDE_LDU * OUTLINE_UNITS_PER_LDU;
-const SQUARE = new OutlineEdges([
-  [
-    [0, 0],
-    [SIDE, 0],
-    [SIDE, SIDE],
-    [0, SIDE],
-  ],
-]);
+const SQUARE = new OutlineEdges([squareRing(0, 0)]);
 const ORIGIN = zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
 const EIGHTH_TURN = 2;
 const NO_ENDS: ReadonlyArray<Pose16> = [];
@@ -36,14 +33,6 @@ function squareRing(x: number, z: number, side = SIDE): ReadonlyArray<readonly [
   ];
 }
 
-function bothWays(outline: TrackOutline, r: LduRect): boolean {
-  const exact = meetsExactly(outline, r);
-  const floats = meets(outline, r);
-  if (exact !== floats)
-    throw new Error(`the float and exact paths disagree on ${JSON.stringify(r)}`);
-  return floats;
-}
-
 function flatOutline(rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): TrackOutline {
   return new TrackOutline(new OutlineEdges(rings), pose16(ORIGIN, 0), NO_ENDS);
 }
@@ -53,16 +42,20 @@ function rect(minX: number, minZ: number, maxX: number, maxZ: number): LduRect {
 }
 
 function meets(outline: TrackOutline, r: LduRect): boolean {
-  return outline.meetsOpenRect(Float64Array.of(r.minX, r.minZ, r.maxX, r.maxZ), 0);
+  const coverage = attachCoverage(
+    { surfaceEdges: Float64Array.of(r.minX, r.minZ, r.maxX, r.maxZ), reachLdu: 0 },
+    ON_KERNEL,
+  );
+  return (outlinePlanFindings(outline, coverage, new Float64Array(0)) & PLAN_MEETS_TABLE) !== 0;
+}
+
+function jointOnSeam(outline: TrackOutline, edges: Float64Array): boolean {
+  const coverage = attachCoverage({ surfaceEdges: new Float64Array(0), reachLdu: 0 }, ON_KERNEL);
+  return ((outlineSeamFindings(outline, coverage, edges)[0] ?? 0) & PLAN_SEAM_JOINED) !== 0;
 }
 
 function seam(alongX: boolean, line: number, from: number, to: number): Float64Array {
   return Float64Array.of(alongX ? ALONG_X : ALONG_Z, line, from, to, 0);
-}
-
-function meetsExactly(outline: TrackOutline, r: LduRect): boolean {
-  const frame = new ExactFrame([r.minX, r.minZ, r.maxX, r.maxZ]);
-  return outline.meetsExactRect(frame.rect(r), frame.shift);
 }
 
 const square = new TrackOutline(SQUARE, pose16(ORIGIN, 0), NO_ENDS);
@@ -93,31 +86,18 @@ const diamondCases: ReadonlyArray<readonly [string, LduRect, boolean]> = [
 
 describe("a 10 LDU square outline at heading 0", () => {
   it.each(squareCases)("%s: %s", (_name, r, expected) => {
-    expect([meets(square, r), meetsExactly(square, r)]).toEqual([expected, expected]);
+    expect(meets(square, r)).toBe(expected);
   });
 });
 
 describe("the same square turned an eighth of a turn, a diamond on its corner", () => {
   it.each(diamondCases)("%s: %s", (_name, r, expected) => {
-    expect([meets(diamond, r), meetsExactly(diamond, r)]).toEqual([expected, expected]);
+    expect(meets(diamond, r)).toBe(expected);
   });
 });
 
 describe("an outline of two separate rings", () => {
-  const apart = new OutlineEdges([
-    [
-      [0, 0],
-      [SIDE, 0],
-      [SIDE, SIDE],
-      [0, SIDE],
-    ],
-    [
-      [3 * SIDE, 0],
-      [4 * SIDE, 0],
-      [4 * SIDE, SIDE],
-      [3 * SIDE, SIDE],
-    ],
-  ]);
+  const apart = new OutlineEdges([squareRing(0, 0), squareRing(3 * SIDE, 0)]);
   const two = new TrackOutline(apart, pose16(ORIGIN, 0), NO_ENDS);
 
   it("meets a rectangle over either ring and not one in the gap between them", () => {
@@ -168,28 +148,28 @@ describe("the ends of a straight-shaped outline, 16 studs long with joiner tabs 
 
   it("finds a joint on a seam through either end, facing across it, and none through its body", () => {
     expect([
-      along.jointOnSeam(seam(SEAM_ALONG_Z, 0, -100, 100), 0),
-      along.jointOnSeam(seam(SEAM_ALONG_Z, 320, -100, 100), 0),
-      along.jointOnSeam(seam(SEAM_ALONG_Z, 160, -100, 100), 0),
-      along.jointOnSeam(seam(SEAM_ALONG_Z, 1, -100, 100), 0),
+      jointOnSeam(along, seam(SEAM_ALONG_Z, 0, -100, 100)),
+      jointOnSeam(along, seam(SEAM_ALONG_Z, 320, -100, 100)),
+      jointOnSeam(along, seam(SEAM_ALONG_Z, 160, -100, 100)),
+      jointOnSeam(along, seam(SEAM_ALONG_Z, 1, -100, 100)),
     ]).toEqual([true, true, false, false]);
   });
 
   it("finds none when the end lies on the seam's line but outside its span, or the seam runs along the end's heading", () => {
     expect([
-      along.jointOnSeam(seam(SEAM_ALONG_Z, 0, 10, 100), 0),
-      along.jointOnSeam(seam(SEAM_ALONG_Z, 0, 0, 100), 0),
-      along.jointOnSeam(seam(SEAM_ALONG_X, 0, -100, 400), 0),
+      jointOnSeam(along, seam(SEAM_ALONG_Z, 0, 10, 100)),
+      jointOnSeam(along, seam(SEAM_ALONG_Z, 0, 0, 100)),
+      jointOnSeam(along, seam(SEAM_ALONG_X, 0, -100, 400)),
     ]).toEqual([false, true, false]);
   });
 
   it("turns its ends with it: a quarter turn faces them across a seam along x, an eighth turn faces none across an axis seam", () => {
     expect([
-      across.jointOnSeam(seam(SEAM_ALONG_X, 0, -100, 100), 0),
-      across.jointOnSeam(seam(SEAM_ALONG_X, 320, -100, 100), 0),
-      across.jointOnSeam(seam(SEAM_ALONG_Z, 0, -100, 100), 0),
-      diagonal.jointOnSeam(seam(SEAM_ALONG_Z, 0, -100, 100), 0),
-      diagonal.jointOnSeam(seam(SEAM_ALONG_X, 0, -100, 100), 0),
+      jointOnSeam(across, seam(SEAM_ALONG_X, 0, -100, 100)),
+      jointOnSeam(across, seam(SEAM_ALONG_X, 320, -100, 100)),
+      jointOnSeam(across, seam(SEAM_ALONG_Z, 0, -100, 100)),
+      jointOnSeam(diagonal, seam(SEAM_ALONG_Z, 0, -100, 100)),
+      jointOnSeam(diagonal, seam(SEAM_ALONG_X, 0, -100, 100)),
     ]).toEqual([true, true, false, false, false]);
   });
 });
@@ -206,7 +186,7 @@ describe("outline rings with the degenerate pieces that rounding to whole outlin
         [3.5 * S, 0],
       ],
     ]);
-    expect([bothWays(sliver, rect(34, -1, 36, 1)), bothWays(sliver, rect(2, 2, 3, 3))]).toEqual([
+    expect([meets(sliver, rect(34, -1, 36, 1)), meets(sliver, rect(2, 2, 3, 3))]).toEqual([
       false,
       true,
     ]);
@@ -222,7 +202,7 @@ describe("outline rings with the degenerate pieces that rounding to whole outlin
 
   it("a square inside another of the same direction is inside it", () => {
     const nested = flatOutline([squareRing(0, 0), squareRing(S / 4, S / 4, S / 2)]);
-    expect([bothWays(nested, rect(4, 4, 6, 6)), bothWays(nested, rect(1, 1, 2, 2))]).toEqual([
+    expect([meets(nested, rect(4, 4, 6, 6)), meets(nested, rect(1, 1, 2, 2))]).toEqual([
       true,
       true,
     ]);
@@ -240,7 +220,7 @@ describe("outline rings with the degenerate pieces that rounding to whole outlin
         [0, S],
       ],
     ]);
-    expect([bothWays(spiked, rect(12, 4, 18, 6)), bothWays(spiked, rect(8, 4, 9, 6))]).toEqual([
+    expect([meets(spiked, rect(12, 4, 18, 6)), meets(spiked, rect(8, 4, 9, 6))]).toEqual([
       false,
       true,
     ]);

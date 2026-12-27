@@ -45,7 +45,7 @@ const crosswalk: Crosswalk = {
     ["ldraw:3815", mappedTo("3815")],
     ["ldraw:973", mappedTo(null)],
     ["ldraw:30000", mappedTo("30000")],
-    ["ldraw:4159998c", mappedTo("41790")],
+    ["ldraw:4159998c", mappedTo("41790", { stickerSheet: true })],
     [
       "ldraw:76382",
       mappedTo(null, {
@@ -65,6 +65,7 @@ const crosswalk: Crosswalk = {
     [SPECKLE, color(null)],
   ]),
   thirdParty: new Map([["bbb:9v-curve", "bbb"]]),
+  stickerSheetColor: color(REBRICKABLE_ANY_COLOR),
 };
 
 function line(id: string, ldrawColor: number, quantity = 1): BomLine {
@@ -72,6 +73,11 @@ function line(id: string, ldrawColor: number, quantity = 1): BomLine {
 }
 
 describe("badge L1, real elements", () => {
+  it("checks a sticker's sheet at the sheet's own colour, whatever colour the sticker is placed in", () => {
+    const result = realElementsOf([line("ldraw:4159998c", SPECKLE)], crosswalk, existence);
+    expect([result.level, result.unverifiable]).toEqual(["real", []]);
+  });
+
   it("is real when every mapped pair was produced, counting a pair produced only as a print or mould relative", () => {
     expect(
       realElementsOf(

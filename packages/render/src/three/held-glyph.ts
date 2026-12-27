@@ -38,6 +38,7 @@ import {
   type GhostTone,
 } from "../scene-backend.ts";
 import {
+  ACCENT_SRGB,
   CUE_INK_SRGB,
   CUE_REFUSED_SRGB,
   CUE_SELECTION_HALO_SRGB,
@@ -45,6 +46,7 @@ import {
 } from "../design-tokens.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
 import { HATCHED, SOLID, hatchKept } from "./hatch.ts";
+import { linearColor } from "./plan-decks.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
 import { QUARTER_TURN_RADIANS, setQuarterTurns } from "./quarter-turn.ts";
 import {
@@ -62,15 +64,10 @@ const AFFINE_ZX = 2;
 const AFFINE_ZZ = 3;
 const AFFINE_TX = 4;
 const AFFINE_TZ = 5;
-const HALO_SRGB = CUE_SELECTION_HALO_SRGB;
-const INK_SRGB = CUE_INK_SRGB;
-const REFUSED_SRGB = CUE_REFUSED_SRGB;
 const WARNED_WASH_SRGB = 0xf0b400;
-const WARNED_INK_SRGB = CUE_WARNS_SRGB;
-const LIFTED_SRGB = 0x901f76;
+export const LIFTED_SRGB = 0x901f76;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
-const SIDE_SRGB = 0x1d63c9;
 const SIDE_INK_HALF_WIDTH_PX = 1.5;
 const SIDE_HALO_HALF_WIDTH_PX = 3.5;
 const PIN_LENGTH_PX = 12;
@@ -136,12 +133,12 @@ const SIDE_ATTRIBUTES = ["sideFrom", "sideTo"] as const;
 const SIDE_FROM = 0;
 const SIDE_TO = 1;
 
-const UNTONED_INK = new Color(INK_SRGB);
+const UNTONED_INK = new Color(CUE_INK_SRGB);
 const TONE_INK: Readonly<Record<GhostTone, Color>> = {
-  fits: new Color(INK_SRGB),
-  mates: new Color(INK_SRGB),
-  warns: new Color(WARNED_INK_SRGB),
-  refused: new Color(REFUSED_SRGB),
+  fits: new Color(CUE_INK_SRGB),
+  mates: new Color(CUE_INK_SRGB),
+  warns: new Color(CUE_WARNS_SRGB),
+  refused: new Color(CUE_REFUSED_SRGB),
 };
 
 interface MarkColor {
@@ -162,15 +159,15 @@ function markColors(colors: ReadonlyArray<MarkColor>): Float32Array {
 
 const MARK_TINTS = markColors([
   { mark: GHOST_PART_PLAIN, srgb: 0, amount: 0 },
-  { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: REFUSED_GLYPH_TINT },
+  { mark: GHOST_PART_REFUSED, srgb: CUE_REFUSED_SRGB, amount: REFUSED_GLYPH_TINT },
   { mark: GHOST_PART_WARNED, srgb: WARNED_WASH_SRGB, amount: WARNED_GLYPH_TINT },
   { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: LIFTED_GLYPH_TINT },
 ]);
 const MARK_INKS = markColors([
   { mark: GHOST_PART_PLAIN, srgb: 0, amount: 1 },
-  { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: 0 },
-  { mark: GHOST_PART_WARNED, srgb: WARNED_INK_SRGB, amount: 0 },
-  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 0 },
+  { mark: GHOST_PART_REFUSED, srgb: CUE_REFUSED_SRGB, amount: 0 },
+  { mark: GHOST_PART_WARNED, srgb: CUE_WARNS_SRGB, amount: 0 },
+  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 1 },
 ]);
 
 export interface HeldMembers {
@@ -196,11 +193,6 @@ export function quarterTurnAffine(
   out[at + AFFINE_ZZ] = c;
   out[at + AFFINE_TX] = x;
   out[at + AFFINE_TZ] = z;
-}
-
-function linearRgb(srgb: number): Node<"vec3"> {
-  const color = new Color(srgb);
-  return vec3(color.r, color.g, color.b);
 }
 
 function loopArea(vertices: Uint16Array, start: number, end: number): number {
@@ -426,13 +418,17 @@ interface PageGlyphs {
 export class HeldGlyph {
   readonly group = new Group();
   private readonly lduPerPxAndTint = uniform(new Vector2(1, 0));
-  private readonly ink = uniform(new Color(INK_SRGB));
-  private readonly refused = uniform(new Color(REFUSED_SRGB));
+  private readonly ink = uniform(new Color(CUE_INK_SRGB));
+  private readonly refused = uniform(new Color(CUE_REFUSED_SRGB));
   private readonly hatch = uniform(SOLID);
   private readonly segments = new InstanceBuffers(SEGMENT_ATTRIBUTES);
   private readonly halo = overlayMesh(
     this.segments.geometry,
-    segmentMaterial(HALO_HALF_WIDTH_PX, linearRgb(HALO_SRGB), this.lduPerPxAndTint.x),
+    segmentMaterial(
+      HALO_HALF_WIDTH_PX,
+      linearColor(CUE_SELECTION_HALO_SRGB),
+      this.lduPerPxAndTint.x,
+    ),
     HELD_HALO_RENDER_ORDER,
   );
   private readonly inked = overlayMesh(
@@ -451,12 +447,16 @@ export class HeldGlyph {
   private readonly sides = new InstanceBuffers(SIDE_ATTRIBUTES);
   private readonly sideHalo = overlayMesh(
     this.sides.geometry,
-    sideMaterial(SIDE_HALO_HALF_WIDTH_PX, linearRgb(HALO_SRGB), this.lduPerPxAndTint.x),
+    sideMaterial(
+      SIDE_HALO_HALF_WIDTH_PX,
+      linearColor(CUE_SELECTION_HALO_SRGB),
+      this.lduPerPxAndTint.x,
+    ),
     HELD_SIDE_HALO_RENDER_ORDER,
   );
   private readonly sideInk = overlayMesh(
     this.sides.geometry,
-    sideMaterial(SIDE_INK_HALF_WIDTH_PX, linearRgb(SIDE_SRGB), this.lduPerPxAndTint.x),
+    sideMaterial(SIDE_INK_HALF_WIDTH_PX, linearColor(ACCENT_SRGB), this.lduPerPxAndTint.x),
     HELD_SIDE_INK_RENDER_ORDER,
   );
   private readonly pages: Array<PageGlyphs | undefined> = [];

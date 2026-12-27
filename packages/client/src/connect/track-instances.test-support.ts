@@ -24,17 +24,11 @@ export function chainedPoses(
   start: Pose16,
   partIds: ReadonlyArray<string>,
 ): Array<readonly [string, Pose16]> {
-  const pieces: Array<readonly [string, Pose16]> = [];
-  for (const partId of partIds) {
-    const previous = pieces.at(-1);
-    const entry = catalogPieceOf(bundle, partId).connectors[0]?.pose;
-    const exit = previous ? catalogPieceOf(bundle, previous[0]).connectors[1]?.pose : undefined;
-    pieces.push([
-      partId,
-      previous && entry && exit ? attachPose16(entry, composePose16(previous[1], exit)) : start,
-    ]);
-  }
-  return pieces;
+  const [first, ...rest] = partIds;
+  if (first === undefined) return [];
+  const end = composePose16(start, connectorPose16(bundle, first, 1));
+  const steps = rest.map((partId): ChainStep => [partId, 0, 1]);
+  return [[first, start], ...laidFrom(bundle, end, steps)];
 }
 
 export type ChainStep = readonly [partId: string, entry: number, exit: number];
