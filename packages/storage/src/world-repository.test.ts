@@ -7,6 +7,8 @@ import {
   importRef,
   noteShards,
   shardEntry,
+  shardName,
+  shardToV3,
   worldManifest,
   worldShards,
   type ImportedFile,
@@ -1117,6 +1119,240 @@ it("keeps a newer stations file's stored text byte for byte when the world is sa
   expect(read.ok && read.value.stations).toEqual(newer);
   expect(afterSave.filter((text) => text.includes("brr.stations"))).toEqual([newerText]);
   expect(reread.ok && reread.value.stations).toEqual(newer);
+});
+
+it("saves a tab's edit after another tab saved only its camera, and refuses a stale tab after that edit", async () => {
+  const factory = new IDBFactory();
+  const first = repositoryOn(factory);
+  const second = repositoryOn(factory);
+  const shards = worldShards([{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const { id } = await first.create(HEADER, shards, []);
+  await first.read(id);
+  await second.read(id);
+  await first.save(id, {
+    header: { ...HEADER, view: { ...HEADER.view, distance: 2 } },
+    put: [],
+    drop: [],
+    ...NO_NOTES,
+  });
+  await second.save(id, {
+    header: HEADER,
+    put: [],
+    drop: shards.map((shard) => shard.superChunk),
+    ...NO_NOTES,
+  });
+  await expect(
+    first.save(id, { header: HEADER, put: shards, drop: [], ...NO_NOTES }),
+  ).rejects.toBeInstanceOf(WorldSavedElsewhere);
+  const stored = await second.read(id);
+  expect(stored.ok ? stored.value.manifest.placements : null).toBe(0);
+});
+
+it.each([
+  { name: "moves", x: 40, color: 2, camera: false },
+  { name: "moves", x: 40, color: 2, camera: true },
+  { name: "recolors", x: 0, color: 4, camera: false },
+  { name: "recolors", x: 0, color: 4, camera: true },
+])(
+  "refuses a stale tab when another tab $name an object within its chunk (camera changed: $camera)",
+  async ({ x, color, camera }) => {
+    const factory = new IDBFactory();
+    const first = repositoryOn(factory);
+    const second = repositoryOn(factory);
+    const original = worldShards(
+      [{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }],
+      [],
+    );
+    const changed = worldShards([{ ref: "ldraw:3811", color, x, z: 0, yPlates: 0, rot: 0 }], []);
+    expect(changed.map((shard) => shard.superChunk)).toEqual(
+      original.map((shard) => shard.superChunk),
+    );
+    const { id } = await first.create(HEADER, original, []);
+
+    await first.read(id);
+    await second.read(id);
+    expect((await second.checkStored(id, [])).savedElsewhere).not.toBe(true);
+
+    await first.save(id, {
+      header: { ...HEADER, view: { ...HEADER.view, distance: 2 } },
+      put: [],
+      drop: [],
+      ...NO_NOTES,
+    });
+    expect((await second.checkStored(id, [])).savedElsewhere).not.toBe(true);
+    await second.putSheetSets(id, { version: 1, plans: {} });
+    await second.putPicture(id, "picture");
+    expect((await second.checkStored(id, [])).savedElsewhere).not.toBe(true);
+    await first.read(id);
+
+    await first.save(id, {
+      header: { ...HEADER, view: { ...HEADER.view, distance: camera ? 3 : 2 } },
+      put: changed,
+      drop: [],
+      ...NO_NOTES,
+    });
+    expect((await first.checkStored(id, [])).savedElsewhere).not.toBe(true);
+    await first.save(id, {
+      header: { ...HEADER, view: { ...HEADER.view, distance: 4 } },
+      put: [],
+      drop: [],
+      ...NO_NOTES,
+    });
+
+    expect((await second.checkStored(id, [])).savedElsewhere).toBe(true);
+    await expect(
+      second.save(id, { header: HEADER, put: original, drop: [], ...NO_NOTES }),
+    ).rejects.toBeInstanceOf(WorldSavedElsewhere);
+    await expect(
+      second.putSheetSets(id, { version: 1, plans: { stale: true } }),
+    ).rejects.toBeInstanceOf(WorldSavedElsewhere);
+    await second.putPicture(id, "stale picture");
+    expect(await first.picture(id)).toBe("picture");
+    await expect(second.tombstone(id)).rejects.toBeInstanceOf(WorldSavedElsewhere);
+
+    const stored = await second.read(id);
+    expect(stored.ok ? stored.value.shards : null).toEqual(changed);
+    await second.save(id, {
+      header: { ...HEADER, name: "Edited after rereading" },
+      put: [],
+      drop: [],
+      ...NO_NOTES,
+    });
+    await expect(
+      first.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES }),
+    ).rejects.toBeInstanceOf(WorldSavedElsewhere);
+  },
+);
+
+it.each([
+  { name: "moves", x: 40, color: 2, camera: false },
+  { name: "moves", x: 40, color: 2, camera: true },
+  { name: "recolors", x: 0, color: 4, camera: false },
+  { name: "recolors", x: 0, color: 4, camera: true },
+])(
+  "refuses a stale tab when an older version $name an object within its chunk (camera changed: $camera)",
+  async ({ x, color, camera }) => {
+    const factory = new IDBFactory();
+    const tab = repositoryOn(factory);
+    const original = worldShards(
+      [{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }],
+      [],
+    );
+    const changed = worldShards([{ ref: "ldraw:3811", color, x, z: 0, yPlates: 0, rot: 0 }], []);
+    const { id } = await tab.create(HEADER, original, []);
+    await tab.read(id);
+    const db = await openDatabase(
+      factory,
+      worldDatabaseName(id),
+      [{ name: "manifest" }, { name: "shards" }, { name: "sheet-sets" }],
+      WORLD_DATABASE_VERSION,
+    );
+    try {
+      const olderSave = async (distance: number, put: typeof original): Promise<void> => {
+        const transaction = db.transaction(["manifest", "shards"], "readwrite");
+        const done = transactionDone(transaction);
+        const manifests = transaction.objectStore("manifest");
+        const text = await requestResult(manifests.get("manifest"));
+        const manifest = JSON.parse(String(text)) as { view: WorldHeader["view"] };
+        manifest.view = { ...manifest.view, distance };
+        manifests.put(canonicalJson(manifest), "manifest");
+        for (const shard of put) {
+          transaction
+            .objectStore("shards")
+            .put(canonicalJson(shardToV3(shard)), shardName(shard.superChunk));
+        }
+        await done;
+      };
+
+      await olderSave(2, []);
+      expect((await tab.checkStored(id, [])).savedElsewhere).not.toBe(true);
+      await tab.save(id, {
+        header: { ...HEADER, view: { ...HEADER.view, distance: 2 } },
+        put: original,
+        drop: [],
+        ...NO_NOTES,
+      });
+
+      await olderSave(camera ? 3 : 2, changed);
+      expect((await tab.checkStored(id, [])).savedElsewhere).toBe(true);
+      await expect(
+        tab.save(id, { header: HEADER, put: original, drop: [], ...NO_NOTES }),
+      ).rejects.toBeInstanceOf(WorldSavedElsewhere);
+      await expect(tab.putSheetSets(id, { version: 1, plans: {} })).rejects.toBeInstanceOf(
+        WorldSavedElsewhere,
+      );
+      await expect(tab.tombstone(id)).rejects.toBeInstanceOf(WorldSavedElsewhere);
+
+      const reopened = repositoryOn(factory);
+      const stored = await reopened.read(id);
+      expect(stored.ok ? stored.value.shards : null).toEqual(changed);
+      expect(db.version).toBe(WORLD_DATABASE_VERSION);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it("changes the stored manifest text on each content save so older tabs detect it, and keeps that marker across camera saves", async () => {
+  const factory = new IDBFactory();
+  const tab = repositoryOn(factory);
+  const other = repositoryOn(factory);
+  const original = worldShards(
+    [{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }],
+    [],
+  );
+  const moved = worldShards([{ ref: "ldraw:3811", color: 2, x: 40, z: 0, yPlates: 0, rot: 0 }], []);
+  const recolored = worldShards(
+    [{ ref: "ldraw:3811", color: 4, x: 40, z: 0, yPlates: 0, rot: 0 }],
+    [],
+  );
+  const { id } = await tab.create(HEADER, original, []);
+  const readManifest = async (): Promise<string> => {
+    const db = await openDatabase(
+      factory,
+      worldDatabaseName(id),
+      [{ name: "manifest" }, { name: "shards" }, { name: "sheet-sets" }],
+      WORLD_DATABASE_VERSION,
+    );
+    try {
+      return String(
+        await requestResult(db.transaction("manifest").objectStore("manifest").get("manifest")),
+      );
+    } finally {
+      db.close();
+    }
+  };
+  const initial = await readManifest();
+  let previous = initial;
+  for (const put of [moved, recolored, moved, original, moved]) {
+    await tab.save(id, { header: HEADER, put, drop: [], ...NO_NOTES });
+    const current = await readManifest();
+    expect(current).not.toBe(previous);
+    expect(JSON.parse(current)).toEqual(JSON.parse(initial));
+    expect(current.length).toBe(initial.length);
+    previous = current;
+  }
+
+  await other.read(id);
+  const camera = { ...HEADER, view: { ...HEADER.view, distance: 2 } };
+  await tab.save(id, { header: camera, put: [], drop: [], ...NO_NOTES });
+  const afterCamera = await readManifest();
+  expect(afterCamera.slice(afterCamera.trimEnd().length)).toBe(
+    previous.slice(previous.trimEnd().length),
+  );
+  expect((await other.checkStored(id, [])).savedElsewhere).not.toBe(true);
+
+  await tab.restore(id, camera, moved, []);
+  expect(await readManifest()).toBe(afterCamera);
+
+  await tab.remove(id);
+  await tab.restore(id, camera, moved, []);
+  const restored = await readManifest();
+  expect(restored).not.toBe(afterCamera);
+  expect(JSON.parse(restored)).toEqual(JSON.parse(afterCamera));
+  const read = await repositoryOn(factory).read(id);
+  expect(read.ok ? read.value.shards : null).toEqual(moved);
+  await tab.save(id, { header: camera, put: recolored, drop: [], ...NO_NOTES });
 });
 
 it("refuses to save a tab's stations over stations another tab saved since it read the world, and keeps them through that tab's other saves", async () => {
