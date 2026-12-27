@@ -18,7 +18,6 @@ import type {
 import type { WorldFileOpeningView } from "./world-session.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { smartTrackTurnedText } from "./smart-track-text.ts";
-import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -194,7 +193,7 @@ export function moduleUpdateText(update: ModuleUpdateView): string {
   if (replaced === null) return updatedModuleText(update);
   const done = `Updated ${placedCopies(replaced.replaced)} of ${update.earlierName}.`;
   if (replaced.kept.length === 0) return done;
-  const left = replaced.kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
+  const left = replaced.kept.map(({ location, reason }) => `the copy ${location}: ${reason}`);
   const again = copies === 0 ? "" : " Clear the way and update again.";
   return `${done} Left as ${replaced.kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.${again}`;
 }
@@ -213,7 +212,7 @@ function replacedText(
 ): string {
   const done = `Replaced ${placedCopies(replaced)} of ${name} with ${updatedFileText(numbered)}.`;
   if (kept.length === 0) return done;
-  const left = kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
+  const left = kept.map(({ location, reason }) => `the copy ${location}: ${reason}`);
   const them = kept.length === 1 ? "it" : "them";
   return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. The update stays offered for ${them}.`;
 }

@@ -55,7 +55,9 @@ test("the cursor says a picked set is loading, and a click made meanwhile places
   await page.mouse.move(point.sx, point.sy);
   await expect(page.locator(".placement-chip")).toContainText("Loading 10185-1 Green Grocer");
   await page.mouse.click(point.sx, point.sy);
-  await expect(page.locator(".tool-hud")).toContainText("Queued at -32, 0");
+  await expect(page.locator(".tool-hud")).toContainText(
+    "Queued 32 studs left from the layout's starting point",
+  );
   const whileLoading = { tables: await editor.heldTables(), poses: await editor.poses() };
   release();
 
