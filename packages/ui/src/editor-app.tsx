@@ -113,7 +113,7 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
-import { EditMenu, FileMenu, HelpMenu } from "./command-menus.tsx";
+import { EditMenu, FileMenu, HelpMenu, ViewMenu } from "./command-menus.tsx";
 import { useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
@@ -749,6 +749,7 @@ function EditorShell({
           {!narrow && (
             <>
               <EditMenu editor={editor} play={playSnapshot} input={input} />
+              <ViewMenu editor={editor} play={playSnapshot} input={input} />
               <HelpMenu editor={editor} play={playSnapshot} input={input} />
             </>
           )}
@@ -837,7 +838,7 @@ function EditorShell({
               />
             )}
           </ChromeSnapshot>
-          <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
+          <RoadsPanel editor={editor} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
           {deferred.status === "loaded" ? (

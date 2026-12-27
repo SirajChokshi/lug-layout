@@ -1019,6 +1019,7 @@ export interface RoadIssueView {
 }
 
 export interface RoadJoinView {
+  readonly toLookAtCount: number;
   readonly checkMs: number;
   readonly placements: number;
   readonly joinedCells: number;
@@ -1645,6 +1646,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   renameSelectedTrain(name: string, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
+  readonly editingRoad: boolean;
   setShowJoins(show: boolean): void;
   setShadows(on: boolean): void;
   setSmartTrack(on: boolean): void;
@@ -2136,6 +2138,7 @@ const EMPTY_ROADS: RoadJoinView = {
   overlaps: 0,
   issues: [],
   toLookAt: [],
+  toLookAtCount: 0,
 };
 
 const NO_ROAD_SEGMENTS: ReadonlyArray<RoadEdgeSegment> = [];
@@ -15589,6 +15592,8 @@ export class Editor implements IEditor, IEditedWorld {
     const checkMs = performance.now() - started;
     this.showMarkers();
     const report = this.liveRoads.report;
+    const mismatches = this.roadEdgesToLookAt(report, "mismatch");
+    const openEnds = this.roadEdgesToLookAt(report, "open");
     this.update({
       roads: {
         checkMs,
@@ -15599,10 +15604,8 @@ export class Editor implements IEditor, IEditedWorld {
         mismatchedCells: report.mismatchedCells,
         overlaps: report.overlaps.length,
         issues: this.roadIssues(report),
-        toLookAt: [
-          ...this.roadEdgesToLookAt(report, "mismatch"),
-          ...this.roadEdgesToLookAt(report, "open"),
-        ].slice(0, LISTED_ROAD_ISSUES),
+        toLookAt: [...mismatches.listed, ...openEnds.listed].slice(0, LISTED_ROAD_ISSUES),
+        toLookAtCount: mismatches.count + openEnds.count,
       },
     });
   }
@@ -15623,9 +15626,11 @@ export class Editor implements IEditor, IEditedWorld {
   private roadEdgesToLookAt(
     report: RoadJoinReport,
     status: RoadIssueView["status"],
-  ): ReadonlyArray<RoadIssueView> {
+  ): { readonly listed: ReadonlyArray<RoadIssueView>; readonly count: number } {
     const issues: RoadIssueView[] = [];
     const placements: number[] = [];
+    const unlisted = new Set<string>();
+    let count = 0;
     for (let s = 0; s < report.segments.length; s++) {
       const segment = report.segments[s];
       if (!segment || segment.status !== status) continue;
@@ -15650,9 +15655,16 @@ export class Editor implements IEditor, IEditedWorld {
       } else if (issues.length < LISTED_ROAD_ISSUES) {
         issues.push(roadIssueOf(segment, status, model));
         placements.push(segment.placement);
+        count++;
+      } else {
+        const edge = `${segment.placement}:${segment.side}:${segment.line}:${segment.topLdu}`;
+        if (!unlisted.has(edge)) {
+          unlisted.add(edge);
+          count++;
+        }
       }
     }
-    return issues;
+    return { listed: issues, count };
   }
 
   private carriedKey: string | null = null;
@@ -17460,6 +17472,53 @@ export class Editor implements IEditor, IEditedWorld {
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });
+  }
+
+  private roadSelection: ReadonlyArray<SelectionMember> | null = null;
+  private roadSelectionHasRoad = false;
+  private roadGesture: ReadonlyArray<ModelMember> | null = null;
+  private roadGestureHasRoad = false;
+
+  get editingRoad(): boolean {
+    if (
+      this.state.mode === "place" &&
+      this.state.activeItem !== null &&
+      this.active !== null &&
+      this.active.road !== null
+    ) {
+      return true;
+    }
+    const gesture = this.gesture;
+    if (gesture?.kind === "move" || gesture?.kind === "paste") {
+      if (this.roadGesture !== gesture.models) {
+        this.roadGesture = gesture.models;
+        this.roadGestureHasRoad = false;
+        for (let i = 0; i < gesture.models.length; i++) {
+          if ((gesture.models[i]?.placeable.road ?? null) !== null) {
+            this.roadGestureHasRoad = true;
+            break;
+          }
+        }
+      }
+      if (this.roadGestureHasRoad) return true;
+    }
+    if (this.state.selection === null) return false;
+    const members = this.selection.members;
+    if (this.roadSelection !== members) {
+      this.roadSelection = members;
+      this.roadSelectionHasRoad = false;
+      for (let i = 0; i < members.length; i++) {
+        const member = members[i];
+        if (
+          (member?.kind === "model" || member?.kind === "child") &&
+          member.model.placeable.road !== null
+        ) {
+          this.roadSelectionHasRoad = true;
+          break;
+        }
+      }
+    }
+    return this.roadSelectionHasRoad;
   }
 
   setShowJoins(show: boolean): void {

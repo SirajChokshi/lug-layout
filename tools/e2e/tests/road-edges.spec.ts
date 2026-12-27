@@ -46,15 +46,29 @@ test("a road plate held end-on to a user's own cottage says its road dead-ends t
   await editor.escape();
 
   const roads = page.getByRole("region", { name: "Roads" });
+  await expect(roads).toHaveCount(0);
+  await page.mouse.click(endOn.sx, endOn.sy);
   await expect(roads).toHaveAttribute("data-flush", "16");
   await expect(roads).toHaveAttribute("data-open", "24");
-  const shown = roads.getByRole("checkbox", { name: /Show edges on the table/u });
+  await editor.escape();
+  await expect(roads).toHaveCount(0);
+  await expect(
+    page.locator(".layout-checks").getByRole("list", { name: "Road edges to look at" }),
+  ).toContainText("Open end:");
+
+  const view = page.locator(".menubar").getByRole("button", { name: "View", exact: true });
+  const shown = page.getByRole("menuitemcheckbox", { name: /Show edges on the table/u });
+  await view.click();
   await expect(shown).toBeChecked();
   await shown.click();
+  await view.click();
   await expect(shown).not.toBeChecked();
+  await page.keyboard.press("Escape");
   await page.locator("canvas.scene").hover();
   await editor.press(SHOW_JOINS_KEY);
+  await view.click();
   await expect(shown).toBeChecked();
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: test.info().outputPath("road-end-flush-against-my-cottage.png") });
 });
 
@@ -70,7 +84,7 @@ test("9V track drawn across a road plate lists a level crossing whose suggested 
   await editor.escape();
 
   const crossing = page
-    .getByRole("region", { name: "Roads" })
+    .locator(".layout-checks")
     .getByRole("list", { name: "Level crossings" })
     .getByRole("listitem")
     .first();

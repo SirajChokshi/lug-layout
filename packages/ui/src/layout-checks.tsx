@@ -13,6 +13,8 @@ import {
 } from "@brr/client";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { IssueRows, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
+import { RoadChecks } from "./roads-panel.tsx";
+import { useShellSnapshot } from "./use-editor.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -65,6 +67,8 @@ function glanceText(
   outside: number,
   placed: number,
   heldWarning: string | null,
+  roadIssues: number,
+  crossings: number,
 ): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
   const parts: string[] = heldWarning === null ? [] : ["held warning"];
@@ -72,9 +76,11 @@ function glanceText(
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
-  } else if (!active && placed > 0) {
-    parts.push("no warnings");
+  } else if (!active && (placed === 0 || (roadIssues === 0 && crossings === 0))) {
+    parts.push(placed === 0 ? "nothing placed" : "no warnings");
   }
+  if (roadIssues > 0) parts.push(`${counted(roadIssues, "road edge", "road edges")} to look at`);
+  if (crossings > 0) parts.push(counted(crossings, "level crossing", "level crossings"));
   return parts.join(" · ");
 }
 
@@ -131,6 +137,10 @@ export function LayoutChecks({
     (listener) => editor.subscribe(listener),
     () => checksHeldWarning(editor.snapshot()),
   );
+  const snapshot = useShellSnapshot(editor);
+  const hasRoads = snapshot.roads.placements > 0;
+  const roadIssues = hasRoads ? snapshot.roads.toLookAtCount : 0;
+  const crossings = hasRoads ? (snapshot.track?.crossings.length ?? 0) : 0;
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
@@ -155,7 +165,7 @@ export function LayoutChecks({
           data-sandbox-warnings={outside.length}
           className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
         >
-          {glanceText(plans, outside.length, placed, heldWarning)}
+          {glanceText(plans, outside.length, placed, heldWarning, roadIssues, crossings)}
         </span>
       </summary>
       {heldWarning === null ? null : (
@@ -219,6 +229,7 @@ export function LayoutChecks({
         currentRow={currentRow}
         onShow={show}
       />
+      <RoadChecks editor={editor} camera={camera} snapshot={snapshot} />
     </details>
   );
 }
