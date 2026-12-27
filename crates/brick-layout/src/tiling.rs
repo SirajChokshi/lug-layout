@@ -170,6 +170,7 @@ pub struct TilingCover {
     pub bare: usize,
     pub wanted: usize,
     pub existing: usize,
+    spent: usize,
     excluded: Vec<bool>,
     open: Vec<bool>,
     placed: Vec<PlacedTile>,
@@ -204,8 +205,8 @@ impl TilingCover {
     ) {
         self.tiles.clear();
         self.bare = 0;
+        self.spent = 0;
         self.order(plates, held);
-        let mut budget = COVER_BUDGET;
         let mut taken = blocked.to_vec();
         for (index, &region) in regions.iter().enumerate() {
             let x0 = first_cell(region.min_x);
@@ -244,8 +245,7 @@ impl TilingCover {
                     self.excluded[(r as usize * width + c as usize) * kinds + kind] = true;
                 }
             }
-            let share = budget / (regions.len() - index);
-            budget -= share - self.cover_components(index, width, share);
+            self.cover_share(index, width, COVER_BUDGET, regions.len() - index);
             for tile in &self.tiles[first_tile..] {
                 let size = plates[tile.plate].size;
                 let min_x = ((x0 + tile.x as i64) * i64::from(CELL_LDU)) as i32;
@@ -288,6 +288,11 @@ impl TilingCover {
         });
         self.sizes = kinds.iter().map(|&k| plates[k].size).collect();
         self.kinds = kinds;
+    }
+
+    fn cover_share(&mut self, region: usize, width: usize, budget: usize, sharers: usize) {
+        let share = (budget - self.spent) / sharers;
+        self.spent += share - self.cover_components(region, width, share);
     }
 
     fn cover_components(&mut self, region: usize, width: usize, mut budget: usize) -> usize {

@@ -4468,23 +4468,6 @@ function placedKind(placed: PartCount): Subject["kind"] {
   return isLoosePart(placed) ? SUBJECT.loosePart : SUBJECT.placement;
 }
 
-function blockedStudsInTables(
-  blocks: ReadonlyArray<number>,
-  tables: ReadonlyArray<LduRect>,
-): number {
-  const blockedStuds = new Set<string>();
-  for (let b = 0; b < blocks.length; b += 4) {
-    const left = blocks[b] ?? 0;
-    const top = blocks[b + 1] ?? 0;
-    const inTable = tables.some(
-      (t) =>
-        left >= t.minX && top >= t.minZ && left + STUD_LDU <= t.maxX && top + STUD_LDU <= t.maxZ,
-    );
-    if (inTable) blockedStuds.add(`${left},${top}`);
-  }
-  return blockedStuds.size;
-}
-
 function fillSkips(
   { refused, alreadyThere, reason: refusal }: FillResult,
   cause: Reason | null,
@@ -12334,6 +12317,7 @@ export class Editor implements IEditor, IEditedWorld {
     rot: number,
     aimRay: Float64Array,
     placedRoads: PlacedRoads,
+    fillLevel: number | null = null,
   ): PlacementCheck {
     const check = this.check;
     const train = this.activeTrain;
@@ -12348,7 +12332,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose.x = x;
     pose.z = z;
     pose.rot = rot;
-    pose.yPlates = this.restingYPlatesAt(x, z);
+    pose.yPlates = fillLevel ?? this.restingYPlatesAt(x, z);
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
@@ -21241,7 +21225,6 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const regions = tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]);
-    const blocked: number[] = [];
     const models = this.placed.models();
     let footingLength = 1;
     for (const model of models) footingLength += 5 + model.placeable.partBoxes.length;
@@ -21260,7 +21243,6 @@ export class Editor implements IEditor, IEditedWorld {
       at += parts.length;
     }
     const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
-    const excluded: number[] = [];
     const topsInput: TilingTops | null = tops
       ? {
           ...tops,
@@ -21273,106 +21255,88 @@ export class Editor implements IEditor, IEditedWorld {
       : null;
     const layer = this.layers.activeLayer();
     const cover = this.tableCover;
-    let requests: PlacementRequest[] = [];
+    this.layoutLink.tilingFill(
+      {
+        held: [held.cells.width, held.cells.depth],
+        regions,
+        blocked: this.trackWorld.drawing()?.tableStudsUnderTrack(held.box.max[1]) ?? [],
+        plates: sizes,
+        excluded: [],
+        limit: MAX_FILL_TILES + 1,
+        footing,
+        ...(topsInput ? { tops: topsInput } : {}),
+      },
+      cover,
+    );
+    if (cover.tiles.length / TILING_TILE_WORDS > MAX_FILL_TILES) {
+      const reason = `This table fill needs more than ${MAX_FILL_TILES.toLocaleString("en")} tiles, the most for one fill. Use larger plates or fill a smaller area.`;
+      this.update({
+        fillDraft: null,
+        lastFill: { item: held.id, placed: 0, refused: 0, alreadyThere: 0, reason },
+      });
+      reportRefused(this.outcomes, FILL, explained(reason));
+      return;
+    }
+    const requests: PlacementRequest[] = [];
     let heldCount = 0;
     let other = 0;
     let refused = 0;
     let dropped = 0;
     let cause: Reason | null = null;
     let refusal: string | null = null;
-    let blockedBare = 0;
-    for (let retrying = false; ; retrying = true) {
-      this.layoutLink.tilingFill(
-        {
-          held: [held.cells.width, held.cells.depth],
-          regions,
-          blocked,
-          plates: sizes,
-          excluded,
-          limit: MAX_FILL_TILES + 1,
-          footing,
-          ...(topsInput ? { tops: topsInput } : {}),
-        },
-        cover,
-      );
-      if (cover.tiles.length / TILING_TILE_WORDS > MAX_FILL_TILES) {
-        const reason = `This table fill needs more than ${MAX_FILL_TILES.toLocaleString("en")} tiles, the most for one fill. Use larger plates or fill a smaller area.`;
-        this.update({
-          fillDraft: null,
-          lastFill: { item: held.id, placed: 0, refused: 0, alreadyThere: 0, reason },
-        });
-        reportRefused(this.outcomes, FILL, explained(reason));
-        return;
-      }
-      requests = [];
-      heldCount = 0;
-      other = 0;
-      refused = 0;
-      dropped = 0;
-      const rejects: number[] = [];
-      const blocks: number[] = [];
-      let pending = 0;
-      for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
-        try {
-          const plate = plates[cover.tiles[t] ?? -1];
-          if (!plate) continue;
-          const x = (cover.tiles[t + 1] ?? 0) + plate.offsetX;
-          const z = (cover.tiles[t + 2] ?? 0) + plate.offsetZ;
-          const check = this.checkPlacement(
-            plate.placeable,
+    let pending = 0;
+    for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
+      try {
+        const plate = plates[cover.tiles[t] ?? -1];
+        if (!plate) continue;
+        const x = (cover.tiles[t + 1] ?? 0) + plate.offsetX;
+        const z = (cover.tiles[t + 2] ?? 0) + plate.offsetZ;
+        const check = this.checkPlacement(
+          plate.placeable,
+          x,
+          z,
+          plate.rot,
+          this.downRayAt(x, z),
+          this.placedRoads,
+          RESTS_ON_TABLE_Y_PLATES,
+        );
+        if (placementRefused(check, "refused")) {
+          refused++;
+          dropped += plate.wide * plate.deep;
+          if (refusal === null) {
+            const why = placementRefusal(check, "refused");
+            cause =
+              why !== null && typeof why !== "string"
+                ? ledBy(why, memberSubject(plate.placeable.label))
+                : null;
+            refusal = cause
+              ? reasonText(cause)
+              : typeof why === "string"
+                ? why
+                : "it doesn't fit there";
+          }
+          continue;
+        }
+        if (plate.refId === this.activeRefId) heldCount++;
+        else other++;
+        requests.push({
+          placement: null,
+          to: {
+            refId: plate.refId,
+            colorId: plate.placeable.worldColor,
             x,
             z,
-            plate.rot,
-            this.downRayAt(x, z),
-            this.placedRoads,
-          );
-          if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
-            refused++;
-            if (refusal === null) {
-              const why = placementRefusal(check, "refused");
-              cause =
-                why !== null && typeof why !== "string"
-                  ? ledBy(why, memberSubject(plate.placeable.label))
-                  : null;
-              refusal = cause
-                ? reasonText(cause)
-                : typeof why === "string"
-                  ? why
-                  : "it doesn't fit there";
-            }
-            const left = x - plate.offsetX;
-            const top = z - plate.offsetZ;
-            dropped += plate.wide * plate.deep;
-            if (!retrying && !this.banRefusedAt(plates, plate, left, top, rejects)) {
-              blocks.push(left, top, left + STUD_LDU, top + STUD_LDU);
-            }
-            continue;
-          }
-          if (plate.refId === this.activeRefId) heldCount++;
-          else other++;
-          requests.push({
-            placement: null,
-            to: {
-              refId: plate.refId,
-              colorId: plate.placeable.worldColor,
-              x,
-              z,
-              yPlates: check.yPlates,
-              rot: plate.rot,
-              layer,
-              group: null,
-            },
-          });
-        } catch (error) {
-          if (!isLayoutPending(error) || ++pending >= 128) throw error;
-        }
+            yPlates: check.yPlates,
+            rot: plate.rot,
+            layer,
+            group: null,
+          },
+        });
+      } catch (error) {
+        if (!isLayoutPending(error) || ++pending >= 128) throw error;
       }
-      if (pending > 0) throw LAYOUT_PENDING;
-      if (retrying || (rejects.length === 0 && blocks.length === 0)) break;
-      for (const word of rejects) excluded.push(word);
-      for (const word of blocks) blocked.push(word);
-      blockedBare += blockedStudsInTables(blocks, tables);
     }
+    if (pending > 0) throw LAYOUT_PENDING;
     const there = topsInput ? (cover.existing ?? 0) : this.platesAlreadyOn(tables);
     const result: FillResult = {
       item: held.id,
@@ -21383,42 +21347,12 @@ export class Editor implements IEditor, IEditedWorld {
         requests.length === 0 && there === 0
           ? (refusal ?? `No whole ${held.label} fits there.`)
           : refusal,
-      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped + blockedBare },
+      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped },
     };
     const extra = fillSkips(result, cause, held);
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra, this.fillJoins(requests));
     else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
-  }
-
-  private banRefusedAt(
-    plates: ReadonlyArray<TilingPlate>,
-    refusedPlate: TilingPlate,
-    left: number,
-    top: number,
-    bans: number[],
-  ): boolean {
-    let open = false;
-    for (let k = 0; k < plates.length; k++) {
-      const plate = plates[k];
-      if (!plate || plate.wide > refusedPlate.wide || plate.deep > refusedPlate.deep) continue;
-      const x = left + plate.offsetX;
-      const z = top + plate.offsetZ;
-      const check = this.checkPlacement(
-        plate.placeable,
-        x,
-        z,
-        plate.rot,
-        this.downRayAt(x, z),
-        this.placedRoads,
-      );
-      if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
-        bans.push(left, top, k);
-      } else {
-        open = true;
-      }
-    }
-    return open;
   }
 
   private platesAlreadyOn(tables: ReadonlyArray<LduRect>): number {

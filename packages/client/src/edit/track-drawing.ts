@@ -5785,6 +5785,41 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return out;
   }
 
+  tableStudsUnderTrack(plateTopLdu: number): ReadonlyArray<number> {
+    const box = new Float64Array(OUTLINE_BOX_FLOATS);
+    const cell = new Float64Array(OBSTACLE_RECT_FLOATS);
+    const field = this.bands.solid(RESTS_ON_TABLE_Y_PLATES, RESTS_ON_TABLE_Y_PLATES);
+    return this.engine().withBatchedBlockers(() => {
+      const studs: number[] = [];
+      for (let p = 0; p < this.layout.count; p++) {
+        const outline = this.framed[p];
+        if (!outline || (this.spanBottom[p] ?? 0) >= plateTopLdu) continue;
+        outlineBox(outline, box, 0);
+        const [minX = 0, minZ = 0, maxX = 0, maxZ = 0] = box;
+        for (let cellX = Math.floor(minX / STUD_LDU); cellX * STUD_LDU < maxX; cellX++) {
+          for (let cellZ = Math.floor(minZ / STUD_LDU); cellZ * STUD_LDU < maxZ; cellZ++) {
+            cell[0] = cellX * STUD_LDU;
+            cell[1] = cellZ * STUD_LDU;
+            cell[2] = (cellX + 1) * STUD_LDU;
+            cell[3] = (cellZ + 1) * STUD_LDU;
+            writeRectOutline(this.rectOutline, cell, 0);
+            outlineBox(this.rectOutline, this.collisionBox, 0);
+            const blocker = field.clearance.blockerExcept(
+              this.rectOutline,
+              this.collisionBox,
+              0,
+              0,
+              NO_JOINS,
+              NO_JOINS,
+            );
+            if (field.isTrack(blocker)) studs.push(...cell);
+          }
+        }
+      }
+      return studs;
+    });
+  }
+
   private firstModelBlock(
     rectsIn: SolidRects,
     held: Readonly<HeldTrackPose>,

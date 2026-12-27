@@ -200,6 +200,7 @@ impl TilingCover {
         self.bare = 0;
         self.wanted = 0;
         self.existing = 0;
+        self.spent = 0;
         self.order(plates, held);
         let mut taken: Vec<BoxLdu> = blocked
             .iter()
@@ -222,10 +223,15 @@ impl TilingCover {
             .max(0)
             .min((longest as i64 * i64::from(UNIT)).min(i64::from(i32::MAX)) as i32);
 
-        for index in 0..regions.len() {
-            if tops.groups[..index].contains(&tops.groups[index]) {
-                continue;
-            }
+        let rounds: &[&[i32]] = if reach > 0 {
+            &[&[0, reach], &[reach]]
+        } else {
+            &[&[0]]
+        };
+        let leaders: Vec<usize> = (0..regions.len())
+            .filter(|&index| !tops.groups[..index].contains(&tops.groups[index]))
+            .collect();
+        for (at, &index) in leaders.iter().enumerate() {
             let mut own = Vec::new();
             let mut others = Vec::new();
             for (i, &r) in regions.iter().enumerate() {
@@ -284,78 +290,90 @@ impl TilingCover {
                 continue;
             }
 
-            let mut chosen: Option<ScoredFill> = None;
-            let attempts: &[i32] = if reach > 0 { &[0, reach] } else { &[0] };
-            for &by in attempts {
-                let area: Vec<BoxLdu> = own.iter().map(|&r| grown(r, by)).collect();
-                let width = (floor_cell(bounds.max_x.saturating_add(by)) - x0).max(0) as usize;
-                let depth = (floor_cell(bounds.max_z.saturating_add(by)) - z0).max(0) as usize;
-                if width == 0 || depth == 0 {
-                    continue;
-                }
-                self.open = union_cells(&area, x0, z0, width, depth);
-                for &block in taken.iter().chain(others.iter()) {
-                    mask(&mut self.open, x0, z0, width, block, false);
-                }
-                let kinds = self.kinds.len();
-                self.excluded.clear();
-                self.excluded.resize(width * depth * kinds, false);
-                for ban in excluded {
-                    let c = super::floor_cell(ban.min_x) - x0;
-                    let r = super::floor_cell(ban.min_z) - z0;
-                    if c < 0 || r < 0 || c >= width as i64 || r >= depth as i64 {
+            for (round, attempts) in rounds.iter().enumerate() {
+                let filling_gaps = round > 0;
+                let mut chosen: Option<ScoredFill> = None;
+                for (attempt, &by) in attempts.iter().enumerate() {
+                    let area: Vec<BoxLdu> = own.iter().map(|&r| grown(r, by)).collect();
+                    let width = (floor_cell(bounds.max_x.saturating_add(by)) - x0).max(0) as usize;
+                    let depth = (floor_cell(bounds.max_z.saturating_add(by)) - z0).max(0) as usize;
+                    if width == 0 || depth == 0 {
                         continue;
                     }
-                    if let Some(kind) = self.kinds.iter().position(|&k| k == ban.plate) {
-                        self.excluded[(r as usize * width + c as usize) * kinds + kind] = true;
+                    self.open = union_cells(&area, x0, z0, width, depth);
+                    for &block in taken.iter().chain(others.iter()) {
+                        mask(&mut self.open, x0, z0, width, block, false);
+                    }
+                    let kinds = self.kinds.len();
+                    self.excluded.clear();
+                    self.excluded.resize(width * depth * kinds, false);
+                    for ban in excluded {
+                        let c = super::floor_cell(ban.min_x) - x0;
+                        let r = super::floor_cell(ban.min_z) - z0;
+                        if c < 0 || r < 0 || c >= width as i64 || r >= depth as i64 {
+                            continue;
+                        }
+                        if let Some(kind) = self.kinds.iter().position(|&k| k == ban.plate) {
+                            self.excluded[(r as usize * width + c as usize) * kinds + kind] = true;
+                        }
+                    }
+                    let saved = std::mem::take(&mut self.tiles);
+                    let saved_bare = self.bare;
+                    if filling_gaps {
+                        for (slot, banned) in self.excluded.iter_mut().enumerate() {
+                            let (cell, size) = (slot / kinds, self.sizes[slot % kinds]);
+                            let tile = cell_box(x0, z0, cell % width, cell / width, size);
+                            *banned |= !own.iter().any(|&r| box_overlaps(tile, r));
+                        }
+                        self.cover_components(index, width, 0);
+                    } else {
+                        self.cover_share(
+                            index,
+                            width,
+                            COVER_BUDGET * attempts.len(),
+                            (leaders.len() - at) * attempts.len() - attempt,
+                        );
+                    }
+                    self.bare = saved_bare;
+                    let mut tiles = std::mem::replace(&mut self.tiles, saved);
+                    if by > 0 {
+                        tiles.retain(|t| {
+                            let b = cell_box(x0, z0, t.x, t.z, plates[t.plate].size);
+                            own.iter().any(|&r| box_overlaps(b, r))
+                        });
+                    }
+                    let mut on_top = 0i64;
+                    let mut held_area = 0usize;
+                    for t in &tiles {
+                        let size = plates[t.plate].size;
+                        let b = cell_box(x0, z0, t.x, t.z, size);
+                        if size == held || (size.width == held.depth && size.depth == held.width) {
+                            held_area += size.width * size.depth;
+                        }
+                        for &r in &own {
+                            let w = (b.max_x.min(r.max_x) - b.min_x.max(r.min_x)).max(0);
+                            let d = (b.max_z.min(r.max_z) - b.min_z.max(r.min_z)).max(0);
+                            on_top += i64::from(w) * i64::from(d);
+                        }
+                    }
+                    let score = (on_top, held_area, std::cmp::Reverse(tiles.len()));
+                    if chosen.as_ref().is_none_or(|(_, best)| score > *best) {
+                        chosen = Some((tiles, score));
                     }
                 }
-                let saved = std::mem::take(&mut self.tiles);
-                let saved_bare = self.bare;
-                let budget = COVER_BUDGET;
-                self.cover_components(index, width, budget);
-                self.bare = saved_bare;
-                let mut tiles = std::mem::replace(&mut self.tiles, saved);
-                if by > 0 {
-                    tiles.retain(|t| {
-                        let b = cell_box(x0, z0, t.x, t.z, plates[t.plate].size);
-                        own.iter().any(|&r| box_overlaps(b, r))
-                    });
-                }
-                let mut on_top = 0i64;
-                let mut held_area = 0usize;
+                let tiles = chosen.map(|(tiles, _)| tiles).unwrap_or_default();
                 for t in &tiles {
-                    let size = plates[t.plate].size;
-                    let b = cell_box(x0, z0, t.x, t.z, size);
-                    if size == held || (size.width == held.depth && size.depth == held.width) {
-                        held_area += size.width * size.depth;
-                    }
-                    for &r in &own {
-                        let w = (b.max_x.min(r.max_x) - b.min_x.max(r.min_x)).max(0);
-                        let d = (b.max_z.min(r.max_z) - b.min_z.max(r.min_z)).max(0);
-                        on_top += i64::from(w) * i64::from(d);
-                    }
+                    taken.push(cell_box(x0, z0, t.x, t.z, plates[t.plate].size));
                 }
-                let score = (on_top, held_area, std::cmp::Reverse(tiles.len()));
-                if chosen.as_ref().is_none_or(|(_, best)| score > *best) {
-                    chosen = Some((tiles, score));
-                }
+                self.tiles.extend(tiles);
             }
-
-            let tiles = chosen.map(|(tiles, _)| tiles).unwrap_or_default();
             let width = (floor_cell(bounds.max_x) - x0).max(0) as usize;
             let depth = (floor_cell(bounds.max_z) - z0).max(0) as usize;
             let mut bare = union_cells(&own, x0, z0, width, depth);
             for &block in taken.iter().chain(others.iter()) {
                 mask(&mut bare, x0, z0, width, block, false);
             }
-            for t in &tiles {
-                let b = cell_box(x0, z0, t.x, t.z, plates[t.plate].size);
-                mask(&mut bare, x0, z0, width, b, false);
-                taken.push(b);
-            }
             self.bare += bare.iter().filter(|&&b| b).count();
-            self.tiles.extend(tiles);
         }
         if tops.grid.is_none() && self.tiles.len() > limit {
             for tile in self.tiles.drain(limit..) {
@@ -365,10 +383,7 @@ impl TilingCover {
         }
         for &plate in tops.existing {
             let mut found = false;
-            for index in 0..regions.len() {
-                if tops.groups[..index].contains(&tops.groups[index]) {
-                    continue;
-                }
+            for &index in &leaders {
                 let own: Vec<BoxLdu> = regions
                     .iter()
                     .enumerate()
@@ -413,6 +428,15 @@ mod tests {
             r.min_z * HALF_LDU,
             r.max_x * HALF_LDU,
             r.max_z * HALF_LDU,
+        )
+    }
+
+    fn in_ldu(r: &BoxLdu) -> BoxLdu {
+        rect(
+            r.min_x / HALF_LDU,
+            r.min_z / HALF_LDU,
+            r.max_x / HALF_LDU,
+            r.max_z / HALF_LDU,
         )
     }
 
@@ -520,10 +544,7 @@ mod tests {
                 assert!(joined[i + 1..].iter().all(|&b| !box_overlaps(a, b)));
             }
             if !grid {
-                let blocked: Vec<BoxLdu> = joined
-                    .iter()
-                    .map(|t| rect(t.min_x / 2, t.min_z / 2, t.max_x / 2, t.max_z / 2))
-                    .collect();
+                let blocked: Vec<BoxLdu> = joined.iter().map(in_ldu).collect();
                 let (again, repeated) = fill(&[back, front], &[0, 0], 15, false, &blocked, &joined);
                 assert!(again.is_empty());
                 assert_eq!(repeated.existing, joined.len());
@@ -542,5 +563,39 @@ mod tests {
         let reach = [grown(back, 75), grown(leg, 75)];
         assert!(!mixed.is_empty());
         assert!(mixed.iter().all(|&t| covered(t, &reach)));
+    }
+
+    #[test]
+    fn searches_eight_club_tables_with_a_house_on_each_for_no_longer_than_one() {
+        let corners: Vec<(i32, i32)> = (0..8).map(|i| (i % 4 * 6200, i / 4 * 3100)).collect();
+        let tables: Vec<BoxLdu> = corners
+            .iter()
+            .map(|&(x, z)| half(rect(x, z, x + 6100, z + 3050)))
+            .collect();
+        let houses: Vec<BoxLdu> = corners
+            .iter()
+            .map(|&(x, z)| rect(x + 60, z + 60, x + 140, z + 100))
+            .collect();
+        let groups: Vec<usize> = (0..8).collect();
+        let (one, alone) = fill(&tables[..1], &groups[..1], 5, false, &houses[..1], &[]);
+        let (all, together) = fill(&tables, &groups, 5, false, &houses, &[]);
+        assert_eq!(together.spent, alone.spent);
+        assert_eq!((all.len(), together.bare), (8 * one.len(), 8 * alone.bare));
+    }
+
+    #[test]
+    fn one_fill_beside_a_house_lays_every_plate_a_second_fill_would() {
+        for (wide_mm, deep_mm, overhang_mm, house) in [
+            (600, 600, 10, rect(200, 400, 240, 480)),
+            (400, 600, 120, rect(900, 300, 980, 380)),
+        ] {
+            let table = [rect(0, 0, wide_mm * 5, deep_mm * 5)];
+            let (laid, first) = fill(&table, &[0], overhang_mm, false, &[house], &[]);
+            let mut standing: Vec<BoxLdu> = laid.iter().map(in_ldu).collect();
+            standing.push(house);
+            let (again, second) = fill(&table, &[0], overhang_mm, false, &standing, &[]);
+            assert_eq!(again, vec![], "{wide_mm} x {deep_mm} mm");
+            assert_eq!(second.bare, first.bare);
+        }
     }
 }

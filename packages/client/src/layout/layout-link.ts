@@ -2023,7 +2023,7 @@ export class LayoutLink {
     const footing = input.footing ? Float64Array.from(input.footing) : undefined;
     const copy: TilingInput = {
       held: Int32Array.from(input.held),
-      regions: Int32Array.from(input.regions),
+      regions: Float64Array.from(input.regions),
       blocked: Int32Array.from(input.blocked),
       plates: Int32Array.from(input.plates),
       excluded: Int32Array.from(input.excluded),
