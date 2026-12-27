@@ -4,7 +4,6 @@ import { writeFile } from "node:fs/promises";
 import { EditorPage, STUD, chooseFromFileMenu, type PlanRegion } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const COTTAGE_FILE = "my-cottage.ldr";
 const SHED_FILE = "my-shed.ldr";
 const TABLE_GRID_LDU = 8 * STUD;
@@ -31,6 +30,8 @@ const USER_SHED = [
   "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
   "",
 ].join("\n");
+
+const FLAT_UNDERSIDE_LINE = "1 2 0 16 0 1 0 0 0 -1 0 0 0 -1 3068b.dat\n";
 
 interface Rect {
   readonly minX: number;
@@ -149,13 +150,13 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
   await expect.poll(() => planOf(editor)).toEqual(checked);
 });
 
-test("with no plan, the Checks row naming the selection is marked current and keeps the keyboard focus while nudges move what it names: a user's own cottage loose on a road plate's roadway, which no stud holds, with their shed loose beside it", async ({
+test("with no plan, the Checks row naming the selection is marked current and keeps the keyboard focus while nudges move what it names: a user's own cottage with a tile's flat face underneath, loose on a baseplate's studs, with their shed loose beside it", async ({
   page,
 }) => {
   const cottageFile = test.info().outputPath(COTTAGE_FILE);
   const shedFile = test.info().outputPath(SHED_FILE);
-  await writeFile(cottageFile, USER_COTTAGE);
-  await writeFile(shedFile, USER_SHED);
+  await writeFile(cottageFile, USER_COTTAGE + FLAT_UNDERSIDE_LINE);
+  await writeFile(shedFile, USER_SHED + FLAT_UNDERSIDE_LINE);
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const cottage = await editor.importModel(cottageFile);
@@ -165,7 +166,7 @@ test("with no plan, the Checks row naming the selection is marked current and ke
   expect(shed.status, shed.text).toBe("placeable");
   await editor.escape();
   await editor.zoom(400);
-  await editor.placeAt(ROAD_STRAIGHT, { x: 0, z: 0 });
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await editor.placeAt(cottage.item, { x: 0, z: 0 });
   await editor.placeAt(shed.item, { x: 0, z: 8 * STUD });
   await editor.escape();
