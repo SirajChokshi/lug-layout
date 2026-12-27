@@ -131,7 +131,10 @@ async function freshSearchOf(container: Container): Promise<KernelSearchWorld> {
   }
   fresh.holes.open(sessionPinTables(session));
   const rebuilt = new Map<WorldBody, WorldBody>();
-  for (const request of container.get(LAYOUT_LINK)["journal"]) {
+  const link = container.get(LAYOUT_LINK);
+  for (const entry of link["journal"]) {
+    if (entry.kind !== "facts") continue;
+    const request = link["restaged"].get(entry)?.() ?? entry;
     if (request.kind !== "facts") continue;
     for (const { body, staged, stagedModel } of request.facts.bodies) {
       const held = session["body"](body);
