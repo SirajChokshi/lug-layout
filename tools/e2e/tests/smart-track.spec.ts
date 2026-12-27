@@ -76,9 +76,10 @@ test('the Draw track section says whether Smart track is on and what it does, S 
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".toast p")).toHaveText(SMART_TRACK_OFF);
   await editor.chooseTrackSystem(NINE_VOLT_TRACK);
-  await expect(page.locator(`.palette [data-item="${TRACK_ITEM}"]`)).toHaveAttribute(
-    "aria-pressed",
-    "true",
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await expect(page.locator(".track-brush-panel")).toHaveAttribute(
+    "data-track-brush",
+    NINE_VOLT_TRACK,
   );
   await editor.dragTrack({ x: 8 * STUD, z: -640 }, { x: 8 * STUD, z: 640 });
   const across = await editor.toolHint();
