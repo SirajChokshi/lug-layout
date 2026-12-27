@@ -17,7 +17,7 @@ use brick_ldraw::flatten::{ExactTriangle, Triangle};
 pub use brick_ldraw::round::{plan_axes, RoundShape};
 use brick_math::affine::Vec3;
 use brick_math::exact::{Decimal, Exact, ExactVec3};
-use brick_math::trig::planar_length;
+use brick_math::trig::{cos, planar_length, sincos};
 
 pub use brick_math::identify::IDENTIFY_LDU;
 use brick_math::identify::{identified, sixteenths, IDENTIFY_REPRESENTATION_GUARD_LDU};
@@ -184,6 +184,36 @@ pub struct Floor {
     pub depth: f64,
     pub faces_probe: Option<bool>,
     pub piece_depth: f64,
+}
+
+struct RimChord {
+    depths: (f64, f64),
+    outward: [f64; 2],
+    distance: f64,
+}
+
+impl RimChord {
+    fn new(arc: &ArcSpan, radius: f64, depths: (f64, f64)) -> Self {
+        let half = (arc.1.angle() - arc.0.angle()).rem_euclid(TAU) / 2.0;
+        let (sine, cosine) = sincos(arc.0.angle() + half);
+        RimChord {
+            depths,
+            outward: [cosine, sine],
+            distance: radius * cos(half),
+        }
+    }
+
+    fn keeps_out(&self, polygon: &Ring, inside: f64) -> bool {
+        let lies_at = |depth: f64| polygon.iter().all(|p| (p[2] - depth).abs() <= IDENTIFY_LDU);
+        if !lies_at(self.depths.0) && !lies_at(self.depths.1) {
+            return false;
+        }
+        let mut across = Ring::empty();
+        for p in polygon.iter() {
+            across.push([p[0], p[1], p[0] * self.outward[0] + p[1] * self.outward[1]]);
+        }
+        nearest_radius(&clip(across, self.distance - IDENTIFY_LDU, false)) >= inside
+    }
 }
 
 struct Attainer {
@@ -1739,6 +1769,25 @@ impl Solid {
         }
     }
 
+    fn rim_chords(&self, probe: &Probe, contact: f64) -> Vec<RimChord> {
+        self.coaxial(probe)
+            .into_iter()
+            .map(|index| &self.surfaces[index])
+            .filter(|surface| surface.facing != Some(1.0))
+            .filter_map(|surface| match surface.shape {
+                RoundShape::Wall { radius, .. } if (radius - contact).abs() <= IDENTIFY_LDU => {
+                    Some((surface, radius))
+                }
+                _ => None,
+            })
+            .flat_map(|(surface, radius)| {
+                let depths = surface.depths(probe);
+                let arcs = surface.arcs.iter().flatten();
+                arcs.map(move |arc| RimChord::new(arc, radius, depths))
+            })
+            .collect()
+    }
+
     pub fn floor(&self, probe: &Probe, contact: f64) -> Floor {
         self.floor_until(probe, contact, f64::NEG_INFINITY)
     }
@@ -1774,8 +1823,14 @@ impl Solid {
             .map(|a| a.inner)
             .fold(f64::INFINITY, f64::min);
         let window = (inside + IDENTIFY_LDU, inside);
+        let rim_chords = OnceCell::new();
         let line = self.line(probe, LineUse::Floor, window, |index, facet| {
-            !self.apart(probe, facet, inside) && !self.owned_by(index, &coaxial)
+            !self.apart(probe, facet, inside)
+                && !self.owned_by(index, &coaxial)
+                && !rim_chords
+                    .get_or_init(|| self.rim_chords(probe, contact))
+                    .iter()
+                    .any(|chord: &RimChord| chord.keeps_out(&self.polygon(probe, facet), inside))
         });
         let band = self.sweep(probe, &line, (analytic, limit), |facet| {
             let polygon = clip(self.polygon(probe, facet), -IDENTIFY_LDU, true);

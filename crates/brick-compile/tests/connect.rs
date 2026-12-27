@@ -2461,6 +2461,118 @@ fn a_meshed_plate_takes_studs_between_its_tubes_however_the_tube_rims_are_cut_in
     }
 }
 
+fn cell_face_around(x: f64, rim: &[[f64; 2]], y: f64, upward: bool) -> String {
+    let sides = rim.len() - 1;
+    let corner = |k: usize| {
+        let (dx, dz) = [(10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0), (10.0, -10.0)][k % 4];
+        [x + dx, dz]
+    };
+    let seen_from = |k: usize| k * sides / 4 + sides / 16;
+    (0..4)
+        .flat_map(|k| {
+            let fan = (seen_from(k)..seen_from(k + 1))
+                .map(move |v| [rim[v % sides], corner(k), rim[(v + 1) % sides]]);
+            fan.chain([[rim[seen_from(k + 1) % sides], corner(k), corner(k + 1)]])
+        })
+        .map(|[a, b, c]| {
+            let (b, c) = if upward { (b, c) } else { (c, b) };
+            format!(
+                "3 16 {:.4} {y} {:.4} {:.4} {y} {:.4} {:.4} {y} {:.4}\n",
+                a[0], a[1], b[0], b[1], c[0], c[1]
+            )
+        })
+        .collect()
+}
+
+const HOLE_X: [f64; 2] = [-10.0, 10.0];
+
+fn plate_with_two_stud_sockets(sides: u32, wall: impl Fn(f64, &[[f64; 2]]) -> String) -> String {
+    let mut plate = String::from(
+        "0 Custom Socket Plate\n0 BFC CERTIFY CCW\n1 16 0 8 0 20 0 0 0 -8 0 0 0 10 box5.dat\n",
+    );
+    for x in HOLE_X {
+        let rim = rim(x, 0.0, 6.0, sides);
+        plate += &cell_face_around(x, &rim, 8.0, false);
+        plate += &faceted_disc(x, 0.0, &rim, 4.0, false);
+        plate += &wall(x, &rim);
+    }
+    plate
+}
+
+fn plate_with_two_through_holes(sides: u32) -> String {
+    let mut plate = String::from(
+        "0 Custom Holed Plate\n0 BFC CERTIFY CCW\n\
+         4 16 20 0 10 20 8 10 -20 8 10 -20 0 10\n4 16 -20 0 -10 -20 8 -10 20 8 -10 20 0 -10\n\
+         4 16 20 0 -10 20 8 -10 20 8 10 20 0 10\n4 16 -20 0 10 -20 8 10 -20 8 -10 -20 0 -10\n",
+    );
+    for x in HOLE_X {
+        let rim = rim(x, 0.0, 6.0, sides);
+        plate += &cell_face_around(x, &rim, 8.0, false);
+        plate += &cell_face_around(x, &rim, 0.0, true);
+        plate += &faceted_wall(&rim, 0.0, 8.0, false);
+    }
+    plate
+}
+
+fn inferred_faces(part: String) -> Vec<FaceKey> {
+    let library = with_parts(pinned("ldraw"), &[("parts/custom.dat", part)]);
+    let shadow = pinned("ldcad-shadow");
+    face_keys(
+        &pinned_extractor(&library, &shadow)
+            .extract("parts/custom.dat")
+            .connectors,
+    )
+}
+
+#[test]
+fn a_stud_fits_each_round_hole_cut_into_a_flat_face_drawn_as_plain_triangles() {
+    let sockets = HOLE_X.map(|x| round_face(Gender::Female, [x, -8.0, 0.0], -1, 6.0, 4.0));
+    let mut through: Vec<FaceKey> = HOLE_X
+        .iter()
+        .flat_map(|&x| {
+            [
+                round_face(Gender::Female, [x, 0.0, 0.0], 1, 6.0, 8.0),
+                round_face(Gender::Female, [x, -8.0, 0.0], -1, 6.0, 8.0),
+            ]
+        })
+        .collect();
+    through.sort();
+    for sides in [16, 32, 64] {
+        let meshed =
+            plate_with_two_stud_sockets(sides, |_, rim| faceted_wall(rim, 4.0, 8.0, false));
+        assert_eq!(inferred_faces(meshed), sockets, "{sides} sides");
+        assert_eq!(
+            inferred_faces(plate_with_two_through_holes(sides)),
+            through,
+            "{sides} sides, through"
+        );
+    }
+    let round_wall = |x: f64, _: &[[f64; 2]]| {
+        format!("0 BFC INVERTNEXT\n1 16 {x} 4 0 6 0 0 0 4 0 0 0 6 4-4cyli.dat\n")
+    };
+    assert_eq!(
+        inferred_faces(plate_with_two_stud_sockets(16, round_wall)),
+        sockets
+    );
+}
+
+#[test]
+fn a_nib_reaching_past_the_sides_of_a_round_hole_blocks_it() {
+    let sides = 32;
+    let nib = |x: f64, rim: &[[f64; 2]]| {
+        let wall = faceted_wall(rim, 4.0, 8.0, false);
+        if x > 0.0 {
+            return wall;
+        }
+        let ([ax, az], [bx, bz]) = (rim[0], rim[2]);
+        wall + &format!("3 16 {ax:.4} 8 {az:.4} {bx:.4} 8 {bz:.4} 0 8 10\n")
+    };
+    assert_eq!(
+        inferred_faces(plate_with_two_stud_sockets(sides, nib)),
+        [round_face(Gender::Female, [10.0, -8.0, 0.0], -1, 6.0, 4.0)]
+    );
+}
+
 fn post_beside_a_faceted_stud(post: &str) -> String {
     format!(
         "0 Custom Posts\n0 BFC CERTIFY CCW\n1 16 0 4 0 20 0 0 0 4 0 0 0 10 box.dat\n{}{post}",
