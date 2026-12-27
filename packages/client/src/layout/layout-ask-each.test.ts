@@ -121,6 +121,38 @@ it("asks hundreds of different track checks, each more than once and in another 
   expect({ batched, messages }).toEqual({ batched: alone, messages: 1 });
 });
 
+it("answers track checks asked again in one pass, and asks anew once the shapes they meet change", async () => {
+  const { link } = await deferredLink();
+  const engine = link.trackEngine();
+  const blocks = new TrackClearance();
+  blocks.bind(engine.drag);
+  for (let k = 0; k < BLOCKS; k++) blocks.addRect(k * 40, 0, k * 40 + 20, 20);
+  const probe = Float64Array.of(-2, 8, 2, 8, 2, 12, -2, 12);
+  const box = new Float64Array(4);
+  outlineBox(probe, box, 0);
+  const places = Array.from({ length: BLOCKS * 2 }, (_, index) => index * 20 + 10);
+  const askAt = (x: number) => blocks.blocker(probe, box, 0, x, 0, NO_OBSTACLE, NO_OBSTACLE);
+  const passes = { count: 0 };
+  const check = () =>
+    answered(link, () => {
+      passes.count = 0;
+      return engine.withBatchedBlockers(() => {
+        passes.count++;
+        return places.map(askAt);
+      });
+    });
+
+  await check();
+  const again = await check();
+  const passesAgain = passes.count;
+  blocks.truncate(BLOCKS / 2);
+  const changed = await check();
+  const alone = await answered(link, () => places.map(askAt));
+
+  expect(changed).not.toEqual(again);
+  expect({ passesAgain, changed }).toEqual({ passesAgain: 1, changed: alone });
+});
+
 it("asks a list of questions in one message, says the list waits until every answer has arrived, and sends a list longer than it keeps open in parts", async () => {
   const { link, laid, posted } = await deferredLink();
   const fits = (count: number): ReadonlyArray<unknown> | null => {

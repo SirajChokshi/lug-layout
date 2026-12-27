@@ -2597,6 +2597,8 @@ function seatSignatures(pieces: ReadonlyArray<SeatPiece>): Map<string, WorldBox>
   );
 }
 
+const UNPOSED_SOLIDS = -1;
+
 interface SolidProbe {
   placeable: Placeable | null;
   x: number;
@@ -6075,6 +6077,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly groupLiftUnder = new LiftUnderScratch();
   private readonly groupLiftExempt = new Set<PlacedModel>();
   private solidBoxes = new Float64Array(0);
+  private solidBoxFloats = UNPOSED_SOLIDS;
+  private solidLeftOut = new Uint8Array(0);
   private solidRects = new Float64Array(0);
   private canvas: HTMLCanvasElement | null = null;
   private pointerNdcX = 0;
@@ -6426,15 +6430,16 @@ export class Editor implements IEditor, IEditedWorld {
     return shapes.kind !== "clear";
   };
   private readonly solidRectsIn: SolidRects = (bottomLdu, topLdu) => {
-    const { placeable, x, z, rot, yPlates } = this.solidProbe;
+    const { placeable } = this.solidProbe;
     const hit = this.solidHit;
     if (!placeable) {
       hit.floats = 0;
       return hit;
     }
+    if (this.solidBoxFloats === UNPOSED_SOLIDS) this.poseSolids(placeable);
     this.solidSpan[0] = bottomLdu;
     this.solidSpan[1] = topLdu;
-    hit.floats = this.solidRectsAt(placeable, x, z, rot, yPlates, this.solidSpan);
+    hit.floats = this.solidRectsAt(this.solidSpan);
     hit.rects = this.solidRects;
     return hit;
   };
@@ -20764,6 +20769,7 @@ export class Editor implements IEditor, IEditedWorld {
     probe.z = z;
     probe.rot = rot;
     probe.yPlates = yPlates;
+    this.solidBoxFloats = UNPOSED_SOLIDS;
     return held;
   }
 
@@ -20878,28 +20884,35 @@ export class Editor implements IEditor, IEditedWorld {
     return into;
   }
 
-  private solidRectsAt(
-    placeable: Placeable,
-    x: number,
-    z: number,
-    rot: number,
-    yPlates: number,
-    span: readonly [number, number],
-  ): number {
-    const bottom = span[0];
-    const top = span[1];
+  private poseSolids(placeable: Placeable): void {
+    const { x, z, rot, yPlates } = this.solidProbe;
     const localBoxes = placeable.partBoxes;
     if (this.solidBoxes.length < localBoxes.length) {
       this.solidBoxes = new Float64Array(localBoxes.length);
+      this.solidLeftOut = new Uint8Array(localBoxes.length / BOX_FLOATS);
       this.solidRects = new Float64Array((localBoxes.length / BOX_FLOATS) * OBSTACLE_RECT_FLOATS);
     }
-    const boxes = writePosedPartBoxes(localBoxes, x, z, yPlates * PLATE_LDU, rot, this.solidBoxes);
+    writePosedPartBoxes(localBoxes, x, z, yPlates * PLATE_LDU, rot, this.solidBoxes);
+    this.solidBoxFloats = localBoxes.length;
+    this.solidLeftOut.fill(0, 0, localBoxes.length / BOX_FLOATS);
+    this.trackWorld.carriedParts(placeable).forEach(this.leaveOutSolid);
+  }
+
+  private readonly leaveOutSolid = (part: number): void => {
+    if (part * BOX_FLOATS < this.solidBoxFloats) this.solidLeftOut[part] = 1;
+  };
+
+  private solidRectsAt(span: readonly [number, number]): number {
+    const bottom = span[0];
+    const top = span[1];
+    const boxes = this.solidBoxes;
     const rects = this.solidRects;
-    const track = this.trackWorld.carriedParts(placeable);
+    const leftOut = this.solidLeftOut;
+    const posed = this.solidBoxFloats;
     let floats = 0;
-    for (let b = 0; b < localBoxes.length; b += BOX_FLOATS) {
-      if (track.has(b / BOX_FLOATS)) continue;
+    for (let b = 0; b < posed; b += BOX_FLOATS) {
       if ((boxes[b + 1] ?? 0) >= top || (boxes[b + 4] ?? 0) <= bottom) continue;
+      if (leftOut[b / BOX_FLOATS] === 1) continue;
       rects[floats++] = boxes[b] ?? 0;
       rects[floats++] = boxes[b + 2] ?? 0;
       rects[floats++] = boxes[b + 3] ?? 0;
@@ -30505,6 +30518,7 @@ export class Editor implements IEditor, IEditedWorld {
     probe.z = pose.z;
     probe.rot = pose.rot;
     probe.yPlates = pose.yPlates;
+    this.solidBoxFloats = UNPOSED_SOLIDS;
     return drawing.readHeldModel(
       this.groupEvents,
       member,
