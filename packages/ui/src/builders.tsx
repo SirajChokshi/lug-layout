@@ -588,6 +588,9 @@ export function BuildersPanel({ roster, colours, editor, bom, readOnly }: Builde
               value={name}
               disabled={readOnly}
               onChange={(event) => setName(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.stopPropagation();
+              }}
             />
             <button type="submit" disabled={readOnly || name.trim() === ""}>
               Add builder
