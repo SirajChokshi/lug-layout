@@ -855,6 +855,43 @@ it("seats a user's own lamp once a shape that didn't download arrives", async ()
   });
 }, 240_000);
 
+it("lets a user's own lamp dragged onto its socket stand there once a shape that didn't download arrives, though the pointer left the canvas", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, backend, container } = opened;
+  const socket = await userFileOn(wires, editor, "my-lamp-socket.mpd");
+  const lamp = await userFileOn(wires, editor, "my-lamp.mpd");
+  const catalog = catalogOf(container);
+  const missing = vi.spyOn(catalog.partSolids(), "readiness").mockReturnValue("missing");
+  await heldInAssistBeside(wires, opened, socket, lamp, 10 * STUD_LDU, 0);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  editor.chooseItem(null);
+  backend.aim(9.5 * STUD_LDU, -STUD_LDU / 2);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  editor.selectDragStart(0, 0, false);
+  await settle(wires);
+  editor.pointerLeave();
+  backend.aim(-STUD_LDU / 2, -STUD_LDU / 2);
+  editor.selectDragMove(0, 0);
+  const dragged = async () => {
+    await settle(wires);
+    const { gesture } = editor.snapshot();
+    if (gesture?.kind !== "move") throw new Error("nothing is dragged");
+    return { dx: gesture.dx, refused: gesture.refusal !== null };
+  };
+  const withoutShapes = await dragged();
+  missing.mockRestore();
+  catalog["notify"]();
+  await vi.waitFor(() => expect(shapesSupplied(wires)).toBe(2));
+
+  expect({ withoutShapes, withShapes: await dragged() }).toEqual({
+    withoutShapes: { dx: -10 * STUD_LDU, refused: true },
+    withShapes: { dx: -10 * STUD_LDU, refused: false },
+  });
+}, 240_000);
+
 it("drops the overlap a reopened world finds between a user's own lamp and its prongs once both shapes arrive", async () => {
   const indexedDb = new IDBFactory();
   const wires: Wire[] = [];

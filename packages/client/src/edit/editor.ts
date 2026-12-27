@@ -12971,8 +12971,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.tipThatMisfits = null;
     this.facts.noteShapesArrived();
     this.queueFactFlush();
-    this.rehover();
     this.replayShapesWaits();
+    this.replayOrRehover();
   }
 
   private leaveSlanted(
