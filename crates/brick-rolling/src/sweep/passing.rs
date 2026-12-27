@@ -254,7 +254,7 @@ fn moving_parts(
                 second_rail,
             ) {
                 Contact::Apart => continue,
-                Contact::Overlap | Contact::Unsure => {}
+                Contact::Overlap | Contact::Unsure | Contact::Harmless { .. } => {}
             }
             for pa in a.rigid.boxes() {
                 if moving_contact(a, pa, first_rail, b, b.rigid.outline(), second_rail)
@@ -266,7 +266,7 @@ fn moving_parts(
                     match moving_contact(a, pa, first_rail, b, pb, second_rail) {
                         Contact::Apart => {}
                         Contact::Overlap => return Contact::Overlap,
-                        Contact::Unsure => unsure = true,
+                        Contact::Unsure | Contact::Harmless { .. } => unsure = true,
                     }
                 }
             }
@@ -423,7 +423,7 @@ impl Sweep<'_> {
                     check.settled = Some(PassingOutcome::Conflict);
                     return check.settled;
                 }
-                Contact::Overlap | Contact::Unsure => {}
+                Contact::Overlap | Contact::Unsure | Contact::Harmless { .. } => {}
             }
             if depth < 3 {
                 let middle = first.a + (first.b - first.a) / 2.0;
