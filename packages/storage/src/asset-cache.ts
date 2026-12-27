@@ -12,6 +12,8 @@ export const ASSET_CACHE_DATABASE_NAME = "brr-assets";
 export const BAKE_CACHE_DATABASE_NAME = "brr-bakes";
 export const DEFAULT_ASSET_CACHE_BUDGET_BYTES = 256 * 1024 * 1024;
 const QUOTA_SHARE = 0.1;
+const MODEL_RESULTS_PREFIX = "model-results/";
+const MODEL_RESULTS_BUDGET_BYTES = 64 * 1024 * 1024;
 const TOUCH_FLUSH_MS = 2000;
 const BYTES_STORE = "bytes";
 const ENTRY_STORE = "entries";
@@ -28,6 +30,11 @@ export interface IAssetCache {
   get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined>;
   put(key: string, bytes: Uint8Array): Promise<void>;
   clear(): Promise<void>;
+}
+
+export interface IModelResultsCache extends Pick<IAssetCache, "put"> {
+  getPrefix(prefix: string): Promise<ReadonlyArray<Uint8Array<ArrayBuffer>>>;
+  readonly modelResultsCleared: boolean;
 }
 
 interface AssetEntry {
@@ -106,6 +113,7 @@ export class IndexedDbAssetCache implements IAssetCache {
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private waiting: StoringBatch | null = null;
   private storing: Promise<void> = Promise.resolve();
+  private modelResultsStopped = false;
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
@@ -124,11 +132,12 @@ export class IndexedDbAssetCache implements IAssetCache {
   }
 
   async put(key: string, bytes: Uint8Array): Promise<void> {
+    if (this.stopped(key)) return;
     const stored = bytes.slice().buffer;
     const budget = await this.cacheBudget();
     if (stored.byteLength > budget) return;
     const db = await this.database();
-    if (db === null) return;
+    if (db === null || this.stopped(key)) return;
     const batch = (this.waiting ??= this.nextBatch(db, budget));
     batch.assets.delete(key);
     batch.assets.set(key, stored);
@@ -160,7 +169,37 @@ export class IndexedDbAssetCache implements IAssetCache {
       : Math.min(this.budget, Math.floor(quota * QUOTA_SHARE));
   }
 
+  get modelResultsCleared(): boolean {
+    return this.modelResultsStopped;
+  }
+
+  async getPrefix(prefix: string): Promise<ReadonlyArray<Uint8Array<ArrayBuffer>>> {
+    const db = await this.database();
+    if (db === null) return [];
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+    const values: unknown = await requestResult(
+      db.transaction(BYTES_STORE).objectStore(BYTES_STORE).getAll(range),
+    ).catch(() => []);
+    return Array.isArray(values)
+      ? values
+          .filter((value): value is ArrayBuffer => value instanceof ArrayBuffer)
+          .map((value) => new Uint8Array(value))
+      : [];
+  }
+
+  private stopped(key: string): boolean {
+    return this.modelResultsStopped && key.startsWith(MODEL_RESULTS_PREFIX);
+  }
+
   async clear(): Promise<void> {
+    if (this.databaseName === BAKE_CACHE_DATABASE_NAME) {
+      this.modelResultsStopped = true;
+      if (this.waiting !== null) {
+        for (const key of this.waiting.assets.keys()) {
+          if (this.stopped(key)) this.waiting.assets.delete(key);
+        }
+      }
+    }
     const db = await this.database();
     if (db === null) return;
     this.touched.clear();
@@ -180,8 +219,11 @@ export class IndexedDbAssetCache implements IAssetCache {
     assets: ReadonlyMap<string, ArrayBuffer>,
     budget: number,
   ): Promise<void> {
+    const allowed = this.modelResultsStopped
+      ? new Map([...assets].filter(([key]) => !this.stopped(key)))
+      : assets;
     const transaction = db.transaction([BYTES_STORE, ENTRY_STORE, LEDGER_STORE], "readwrite");
-    await Promise.all([this.write(transaction, assets, budget), transactionDone(transaction)]);
+    await Promise.all([this.write(transaction, allowed, budget), transactionDone(transaction)]);
   }
 
   private database(): Promise<IDBDatabase | null> {
@@ -219,6 +261,26 @@ export class IndexedDbAssetCache implements IAssetCache {
       total += stored.byteLength;
       bytes.put(stored, key);
       entries.put({ key, bytes: stored.byteLength, usedAt: clock } satisfies AssetEntry);
+    }
+    if ([...assets.keys()].some((key) => key.startsWith(MODEL_RESULTS_PREFIX))) {
+      const range = IDBKeyRange.bound(MODEL_RESULTS_PREFIX, `${MODEL_RESULTS_PREFIX}\uffff`);
+      const stored: unknown = await requestResult(entries.getAll(range));
+      if (Array.isArray(stored)) {
+        const results = stored.flatMap((value: unknown) => {
+          const entry = assetEntry(value);
+          const key = fieldsOf(value)?.["key"];
+          return entry !== null && typeof key === "string" ? [{ ...entry, key }] : [];
+        });
+        results.sort((a, b) => a.usedAt - b.usedAt);
+        let size = results.reduce((sum, entry) => sum + entry.bytes, 0);
+        for (const entry of results) {
+          if (size <= MODEL_RESULTS_BUDGET_BYTES) break;
+          bytes.delete(entry.key);
+          entries.delete(entry.key);
+          size -= entry.bytes;
+          total -= entry.bytes;
+        }
+      }
     }
     const kept = total > budget ? await evictOldest(bytes, entries, total, budget) : total;
     ledgers.put({ total: kept, clock } satisfies Ledger, LEDGER_KEY);

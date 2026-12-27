@@ -11,21 +11,11 @@ export type BakeHelperHandoff =
   | { readonly kind: "useBakeHelpers"; readonly ports: ReadonlyArray<MessagePort> }
   | { readonly kind: "serveBakes"; readonly port: MessagePort };
 
-export type ModelResultsRequest =
-  | { readonly id: number; readonly kind: "get"; readonly key: string }
-  | { readonly id: number; readonly kind: "put"; readonly key: string; readonly bytes: Uint8Array };
-
-export interface ModelResultsReply {
-  readonly id: number;
-  readonly ok: boolean;
-  readonly bytes?: Uint8Array<ArrayBuffer>;
-}
-
 export interface LayoutWorkerStart {
   readonly kind: "start";
   readonly module: WebAssembly.Module;
   readonly results?: {
     readonly digest: string;
-    readonly port: MessagePort;
+    readonly stored: ReadonlyArray<Uint8Array<ArrayBuffer>>;
   };
 }

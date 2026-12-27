@@ -7,7 +7,7 @@ import {
   type LayoutRequest,
 } from "@brr/domain";
 import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort } from "@brr/rpc";
-import { KeptModelResults, modelResultsPort } from "./kept-model-results.ts";
+import { KeptModelResults } from "./kept-model-results.ts";
 
 export interface ILayoutClock {
   now(): number;
@@ -52,12 +52,11 @@ export class LayoutWorkerHost {
       const instance = await WebAssembly.instantiate(module, LAYOUT_IMPORTS);
       const kernel = new LayoutKernel(layoutExportsFrom(instance.exports));
       if (results !== undefined) {
-        const kept = new KeptModelResults(
-          modelResultsPort(results.port),
-          Promise.resolve(results.digest),
+        kernel.keepModelResults(
+          new KeptModelResults(results.digest, results.stored, (key, bytes) => {
+            this.endpoint.post({ kind: "modelResults", key, bytes }, [bytes.buffer]);
+          }),
         );
-        kernel.keepModelResults(kept);
-        await kept.ready;
       }
       const session = new LayoutSession(kernel, this.reply, () => this.clock.now());
       session.deferBackground();

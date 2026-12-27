@@ -1,43 +1,5 @@
 import type { IKeptModelResults, KernelShapes } from "@brr/domain";
-import type { ModelResultsReply, ModelResultsRequest } from "@brr/rpc";
-
-interface ModelResultsCache {
-  get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined>;
-  put(key: string, bytes: Uint8Array): Promise<void>;
-}
-
-export function modelResultsPort(port: MessagePort): ModelResultsCache {
-  let next = 0;
-  const pending = new Map<
-    number,
-    {
-      readonly resolve: (bytes: Uint8Array<ArrayBuffer> | undefined) => void;
-      readonly reject: (error: Error) => void;
-    }
-  >();
-  port.addEventListener("message", (event: MessageEvent<ModelResultsReply>) => {
-    const reply = event.data;
-    const waiting = pending.get(reply.id);
-    if (waiting === undefined) return;
-    pending.delete(reply.id);
-    if (reply.ok) waiting.resolve(reply.bytes);
-    else waiting.reject(new Error("model results could not be read or written"));
-  });
-  port.start();
-  const send = (request: ModelResultsRequest): Promise<Uint8Array<ArrayBuffer> | undefined> =>
-    new Promise((resolve, reject) => {
-      pending.set(request.id, { resolve, reject });
-      port.postMessage(request);
-    });
-  return {
-    get: (key) => send({ id: next++, kind: "get", key }),
-    put: async (key, bytes) => {
-      await send({ id: next++, kind: "put", key, bytes });
-    },
-  };
-}
-
-const VERSION = 1;
+const VERSION = 2;
 const BUDGET_BYTES = 64 * 1024 * 1024;
 const WRITE_DELAY_MS = 1000;
 const RAW_CONNECTOR_FLOATS = 9;
@@ -183,18 +145,21 @@ function decode(bytes: Uint8Array | undefined): Map<string, Entry> {
 }
 
 export class KeptModelResults implements IKeptModelResults {
-  readonly ready: Promise<void>;
   private readonly entries = new Map<string, Entry>();
+  private readonly unwritten = new Map<string, Entry>();
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private writing: Promise<void> = Promise.resolve();
-  private key: string | null = null;
+  private readonly prefix: string;
 
   constructor(
-    private readonly cache: ModelResultsCache,
-    engine: Promise<string | null>,
+    digest: string,
+    stored: ReadonlyArray<Uint8Array<ArrayBuffer>>,
+    private readonly write: (key: string, bytes: Uint8Array<ArrayBuffer>) => void,
   ) {
-    this.ready = this.load(engine).catch(() => undefined);
+    this.prefix = `model-results/${VERSION}/${digest}/`;
+    for (const bytes of stored) {
+      for (const [id, entry] of decode(bytes)) this.remember(id, entry);
+    }
   }
 
   resolve(
@@ -223,29 +188,18 @@ export class KeptModelResults implements IKeptModelResults {
       if (index === undefined) return result;
       stored[at] = index;
     }
-    this.remember(normalized.key, { input: normalized.input, result: stored });
-    this.timer ??= setTimeout(() => {
-      this.timer = undefined;
-      this.writing = this.writing.then(() => this.save()).catch(() => undefined);
-    }, WRITE_DELAY_MS);
+    const entry = { input: normalized.input, result: stored };
+    this.remember(normalized.key, entry);
+    if (sizeOf(entry) <= BUDGET_BYTES) {
+      this.unwritten.set(normalized.key, entry);
+      this.timer ??= setTimeout(() => {
+        this.timer = undefined;
+        const bytes = encode(this.unwritten);
+        this.unwritten.clear();
+        this.write(`${this.prefix}${crypto.randomUUID()}`, bytes);
+      }, WRITE_DELAY_MS);
+    }
     return result;
-  }
-
-  private async load(engine: Promise<string | null>): Promise<void> {
-    const digest = await engine;
-    if (digest === null) return;
-    const key = `model-results/${VERSION}/${digest}`;
-    const stored = decode(await this.cache.get(key));
-    this.key = key;
-    this.merge(stored);
-  }
-
-  private merge(stored: ReadonlyMap<string, Entry>): void {
-    const current = [...this.entries];
-    this.entries.clear();
-    this.bytes = 0;
-    for (const [id, entry] of stored) this.remember(id, entry);
-    for (const [id, entry] of current) this.remember(id, entry);
   }
 
   private remember(key: string, entry: Entry): void {
@@ -261,15 +215,8 @@ export class KeptModelResults implements IKeptModelResults {
     for (const [id, oldest] of this.entries) {
       if (this.bytes <= BUDGET_BYTES) break;
       this.entries.delete(id);
+      this.unwritten.delete(id);
       this.bytes -= sizeOf(oldest);
     }
-  }
-
-  private async save(): Promise<void> {
-    await this.ready;
-    if (this.key === null) return;
-    const stored = decode(await this.cache.get(this.key));
-    if (stored.size > 0) this.merge(stored);
-    await this.cache.put(this.key, encode(this.entries));
   }
 }

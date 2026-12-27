@@ -1117,7 +1117,6 @@ export interface FaceColumns {
 }
 
 export interface IKeptModelResults {
-  readonly ready: Promise<void>;
   resolve(
     raw: Float64Array,
     shapes: KernelShapes,

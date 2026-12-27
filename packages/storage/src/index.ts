@@ -16,7 +16,7 @@ export {
   WORLD_REPOSITORY,
   WORLD_SAVES,
 } from "./tokens.ts";
-export type { IAssetCache } from "./asset-cache.ts";
+export type { IAssetCache, IModelResultsCache } from "./asset-cache.ts";
 export { StoredByNewerVersion } from "./indexed-db.ts";
 export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
 export type { IClubLibraryRepository } from "./club-library-repository.ts";

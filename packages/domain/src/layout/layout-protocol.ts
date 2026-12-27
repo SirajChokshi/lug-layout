@@ -762,6 +762,7 @@ export type LayoutReply =
     }
   | Hovered
   | { readonly kind: "alive" }
+  | { readonly kind: "modelResults"; readonly key: string; readonly bytes: Uint8Array<ArrayBuffer> }
   | { readonly kind: "recycle"; readonly words: Float64Array }
   | ClosureStepped
   | EnvelopeReply
