@@ -27,6 +27,7 @@ const INSIDE = 2;
 
 export class ChunkGroup extends Group {
   readonly rowBox = new Box3();
+  drawnWhereverItIs = false;
 
   override updateMatrixWorld(force?: boolean): void {
     if (this.matrixAutoUpdate) this.updateMatrix();
@@ -197,6 +198,7 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     offset.setFromMatrixPosition(group.matrixWorld);
     placedBox.min.addVectors(box.min, offset);
     placedBox.max.addVectors(box.max, offset);
-    return placeInFrustum(this.frustum, placedBox);
+    const where = placeInFrustum(this.frustum, placedBox);
+    return where === OUTSIDE && group.drawnWhereverItIs ? CROSSING : where;
   }
 }
