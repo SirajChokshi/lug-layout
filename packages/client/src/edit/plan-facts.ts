@@ -187,6 +187,8 @@ export class PlanFacts {
   private readonly owed = new Set<PlacedModel>();
   private readonly uncheckedNeighbours = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
+  private readonly lastStood = new WeakMap<PlacedModel, boolean>();
+  private readonly standingChanged: PlacedModel[] = [];
   private readonly region = new Float64Array(REGION_FLOATS);
   private readonly matedPairs = new Map<number, Map<number, boolean>>();
   private readonly pairedIds = new Map<number, number>();
@@ -257,6 +259,7 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     this.uncheckedNeighbours.clear();
+    this.standingChanged.length = 0;
     this.unsupportedIds.clear();
     this.heldByUnheldIds.clear();
     this.supportNodes.clear();
@@ -341,6 +344,8 @@ export class PlanFacts {
       this.forgetPairs(from);
       to.facts.set(from.facts);
       to.meetings = from.meetings;
+      const stood = this.lastStood.get(from);
+      if (stood !== undefined) this.lastStood.set(to, stood);
       if (this.onTrack.delete(from)) this.onTrack.add(to);
       if (this.overTrack.delete(from)) this.overTrack.add(to);
       this.dirty.add(to);
@@ -645,6 +650,9 @@ export class PlanFacts {
     if (standing.coveredSeen) this.overTrack.add(model);
     else this.overTrack.delete(model);
     this.standing.set(id, stands);
+    const before = this.lastStood.get(model);
+    if (before !== stands) this.lastStood.set(model, stands);
+    if (before === !stands) this.standingChanged.push(model);
     return stands;
   }
 
@@ -686,6 +694,8 @@ export class PlanFacts {
       this.queuedHeld.push(model);
     }
     this.writeHeldAll();
+    for (const model of this.standingChanged) this.noteTouching(model.box);
+    this.standingChanged.length = 0;
   }
 
   private writeHeldAll(): void {

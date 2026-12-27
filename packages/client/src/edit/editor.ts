@@ -5009,6 +5009,10 @@ const STAMP_TEXT = new TextEncoder();
 const STAMP_DIGEST = /^[0-9a-f]{64}$/;
 let stampBytes = new Uint8Array(4096);
 
+function handleKey({ chunkKey, slot, generation }: PlacementHandle): string {
+  return `${chunkKey}:${slot}:${generation}`;
+}
+
 function digestText(text: string): Promise<string> {
   const bytes = STAMP_TEXT.encodeInto(text, stampBytes);
   if (bytes.read < text.length) {
@@ -5016,6 +5020,17 @@ function digestText(text: string): Promise<string> {
     return digestText(text);
   }
   return contentSha256(stampBytes.subarray(0, bytes.written));
+}
+
+function stampNumber(_key: string, value: unknown): unknown {
+  return typeof value === "bigint" ? `${value}n` : value;
+}
+
+function stampRecord(key: string, value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return stampNumber(key, value);
+  }
+  return Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)));
 }
 
 function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>): string {
@@ -8652,6 +8667,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (drawing === this.syncedLaidDrawing && revision === this.syncedLaidRevision) return;
     const sets = drawing?.laidConnectorSets() ?? NO_LAID_SETS;
     if (sets !== this.syncedLaidSets) {
+      this.buildStudSets(sets);
       const wanted = new Set(sets.map((set) => set.key));
       let supportChanged = false;
       try {
@@ -8694,8 +8710,28 @@ export class Editor implements IEditor, IEditedWorld {
     this.freeLaidOwners.push(owner);
   }
 
+  private readonly studSetModels = new WeakMap<ConnectorTable, ModelConnectors>();
+
   private studSetModel(table: ConnectorTable): ModelConnectors {
-    return this.search.model([table], ONE_PART, NO_TRACK_ENDS);
+    const known = this.studSetModels.get(table);
+    if (known) return known;
+    const model = this.search.model([table], ONE_PART, NO_TRACK_ENDS);
+    this.studSetModels.set(table, model);
+    return model;
+  }
+
+  private buildStudSets(sets: ReadonlyArray<LatticeStudSet>): void {
+    let waits = false;
+    for (const set of sets) {
+      if (this.laidSets.has(set.key)) continue;
+      try {
+        this.studSetModel(set.table);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        waits = true;
+      }
+    }
+    if (waits) throw LAYOUT_PENDING;
   }
 
   private syncTrackBridges(): void {
@@ -8775,6 +8811,11 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly showCrossingsNow = (): void => {
     this.refreshCrossings();
     this.showMarkers();
+  };
+
+  private readonly showLateCrossings = (): void => {
+    this.showCrossingsNow();
+    this.settleOr("checked track view", this.publishCheckedTrack);
   };
 
   private writeObstacleBoxes(
@@ -11443,17 +11484,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setTrackRampPlates(plates: number): void {
-    if (!this.tracks.setRampPlates(plates)) return;
-    if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
-    else this.repaintTrackPreview();
-    this.update(this.tracks.view());
+    this.settleEdit(() => {
+      if (!this.tracks.setRampPlates(plates)) return;
+      if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
+      else this.repaintTrackPreview();
+      this.update(this.tracks.view());
+    });
   }
 
   setTrackBuildPiers(on: boolean): void {
-    if (this.state.readOnly) return;
-    this.tracks.setBuildPiers(on);
-    this.preparePiers();
-    this.update(this.tracks.view());
+    this.settleEdit(() => {
+      if (this.state.readOnly) return;
+      this.tracks.setBuildPiers(on);
+      this.preparePiers();
+      this.update(this.tracks.view());
+    });
   }
 
   cycleTrackChoice(step: 1 | -1): void {
@@ -11524,13 +11569,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseTrackBrush(brush: string): void {
-    const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
-    if (!choice) return;
-    if (this.state.mode === "track" && choice.tool !== null) {
-      this.chooseItemNow(choice.tool);
-      return;
-    }
-    if (this.tracks.chooseBrush(brush)) this.update(this.tracks.view());
+    this.settleEdit(() => {
+      const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
+      if (!choice) return;
+      if (this.state.mode === "track" && choice.tool !== null) {
+        this.chooseItemNow(choice.tool);
+        return;
+      }
+      if (this.tracks.chooseBrush(brush)) this.update(this.trackViewSoon());
+    });
   }
 
   chooseItem(id: string | null): void {
@@ -13948,6 +13995,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placedView = (owner: number) => this.placedViewOf(owner);
     const seats: SeatModels = { placed: (owner) => this.placedConnectorsOf(owner) };
     return {
+      revision: () => this.worldRevision(),
       slantedJoints: (held, pose) => {
         const body = this.slantedBodies.get(held.studs.model);
         if (body === undefined || !this.slantedHeld(held)) return 0;
@@ -16611,7 +16659,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): PinOffers {
     if (!placeable) return NO_PIN_OFFERS;
     if (this.holePins.startingFor(connected.technic)) return PINS_STARTING;
-    const worldRevision = this.search.revision() - this.pinGateBumps;
+    const worldRevision = this.worldRevision();
     const memo = this.pinOfferMemo;
     if (
       memo.placeable === placeable &&
@@ -16637,18 +16685,16 @@ export class Editor implements IEditor, IEditedWorld {
       return known;
     }
     const pairs = this.holePins.pairs(connected.model, pose);
-    const before = this.search.revision();
     const offers =
       pairs.length === 0
         ? NO_PIN_OFFERS
         : this.gatedPins(placeable, [{ placeable, pose }], pairs, null);
-    this.pinGateBumps += this.search.revision() - before;
     memo.placeable = placeable;
     memo.x = pose.x;
     memo.z = pose.z;
     memo.yPlates = pose.yPlates;
     memo.rot = pose.rot;
-    memo.revision = this.search.revision() - this.pinGateBumps;
+    memo.revision = worldRevision;
     memo.offers = offers;
     if (offers.pending.length > 0) {
       this.awaitPins(offers.pending);
@@ -16808,7 +16854,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...placement.modelPoses.map(({ x, z, yPlates, rot }) => `${x},${z},${yPlates},${rot}`),
       ...(placement.lifts ?? []).map((model) => `lift ${model.id}`),
     ].join(" ");
-    const worldRevision = this.search.revision() - this.pinGateBumps;
+    const worldRevision = this.worldRevision();
     const known = this.groupPinMemo;
     if (
       known !== null &&
@@ -16833,7 +16879,6 @@ export class Editor implements IEditor, IEditedWorld {
         this.carryGroup(null);
       }
     });
-    const before = this.search.revision();
     const offers =
       pairs.length === 0
         ? NO_PIN_OFFERS
@@ -16848,7 +16893,6 @@ export class Editor implements IEditor, IEditedWorld {
               held,
             ),
           );
-    this.pinGateBumps += this.search.revision() - before;
     if (offers.pending.length === 0) {
       this.groupPinMemo = { models: held.models, poses, revision: worldRevision, offers };
     } else {
@@ -16872,6 +16916,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.pinProbeFirst;
   }
 
+  private worldRevision(): number {
+    return this.search.revision() - this.pinGateBumps;
+  }
+
   private gatedPins(
     placeable: Placeable,
     members: ReadonlyArray<PinHolder>,
@@ -16883,6 +16931,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seated: PlacementPose[] = [];
     const pending: PinPlacement[] = [];
     const held = this.pinProbes(members.length);
+    const before = this.search.revision();
     members.forEach((member, index) =>
       this.search.add(held + index, this.connectedOf(member.placeable), member.pose, true),
     );
@@ -16919,6 +16968,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
     } finally {
       members.forEach((_, index) => this.search.remove(held + index));
+      this.pinGateBumps += this.search.revision() - before;
     }
     const counts: HoverBridgeCount[] = [...byPin].map(([pin, { holes, partners }]) => ({
       pin,
@@ -19589,6 +19639,7 @@ export class Editor implements IEditor, IEditedWorld {
     const started = performance.now();
     const models = this.placed.models();
     const roadModels = models.filter((model) => model.placeable.road !== null);
+    const crossingsLate = this.roadFollowUpsOwed;
     const roadsChanged = !sameModels(roadModels, this.liveRoads.models);
     const besideChanged = this.liveRoads.noteSurroundings(models);
     if (!roadsChanged && !besideChanged && !this.roadReportOwed) return;
@@ -19625,6 +19676,7 @@ export class Editor implements IEditor, IEditedWorld {
         ].slice(0, LISTED_ROAD_ISSUES),
       },
     });
+    if (crossingsLate) this.settleOr("crossings", this.showLateCrossings);
   }
 
   private roadIssues(report: RoadJoinReport): ReadonlyArray<RoadIssueView> {
@@ -21986,7 +22038,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   setSmartTrack(on: boolean): void {
     this.tracks.setSmart(on);
-    this.update(this.tracks.view());
+    this.update(this.trackViewSoon());
   }
 
   setPlayView(on: boolean): void {
@@ -27991,8 +28043,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private historyBinding(): HistoryBinding {
+    let shown: ReadonlyMap<string, PlacementRef> | null = null;
     return {
-      placementRef: (handle) => this.placed.placementOf(handle),
+      placementRef: (handle) => {
+        shown ??= new Map(
+          this.placed.models().map((model) => [handleKey(model.handle), model.placement]),
+        );
+        return shown.get(handleKey(handle)) ?? null;
+      },
       consists: () => this.consists.consists(),
       consistRef: (handle) => this.consistRefs.get(handle) ?? null,
     };
@@ -28026,10 +28084,9 @@ export class Editor implements IEditor, IEditedWorld {
       digests.push(digest);
     }
     digests.sort();
+    const laid = JSON.stringify([digests, this.trackRecords()], stampNumber);
     const rest = JSON.stringify(
       [
-        digests,
-        this.trackRecords(),
         this.consistRecords(),
         this.annotations.records(),
         this.plans.plans(),
@@ -28041,9 +28098,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.stationList,
         this.stationRouteList,
       ],
-      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
+      stampRecord,
     );
-    return digestText(rest);
+    return digestText(laid + rest);
   }
 
   contents(): WorldContents {

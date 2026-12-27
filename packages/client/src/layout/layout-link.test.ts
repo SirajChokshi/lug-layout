@@ -35,6 +35,7 @@ const STRAIGHT_STUDS = 1;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const RESTART_TRIES = 100;
+const CHAINED_QUESTIONS = 700;
 const NO_DRIVE = { until: () => undefined };
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
@@ -60,8 +61,10 @@ function asksIn(words: Float64Array, count: number) {
   return asks;
 }
 
-function longAnswerWorker(): RpcPort {
-  const [main, worker] = loopbackPorts();
+function longAnswerWorker(
+  [main, worker]: readonly [RpcPort, RpcPort] = loopbackPorts(),
+  asked: (questions: number) => void = () => undefined,
+): RpcPort {
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
     worker,
     LAYOUT_RPC_PROTOCOL,
@@ -71,10 +74,12 @@ function longAnswerWorker(): RpcPort {
     if (request.kind === "start") {
       host.post({ kind: "ready", protocol: LAYOUT_PROTOCOL, plugins: [], kinds: {}, lattices: {} });
     } else if (request.kind === "batch") {
-      for (const asked of asksIn(request.words, request.count)) {
+      const asks = asksIn(request.words, request.count);
+      asked(asks.length);
+      for (const ask of asks) {
         host.post({
           kind: "answer",
-          ...asked,
+          ...ask,
           answer,
           answerCount: LONG_ANSWER_WORDS,
           firstShape: 0,
@@ -138,7 +143,7 @@ it("keeps a question it has never been asked, and its answer, both longer than a
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       engine: await layoutEngine(),
-      startLayoutWorker: longAnswerWorker,
+      startLayoutWorker: () => longAnswerWorker(),
       layoutDrive: NO_DRIVE,
     }),
   );
@@ -155,6 +160,45 @@ it("keeps a question it has never been asked, and its answer, both longer than a
   const constructed = await typedArraysConstructedDuring(() => void laid.refs(unasked));
 
   expect({ state: status.state, constructed }).toEqual({ state: "loaded", constructed: 0 });
+});
+
+it("asks each question once when every one needs all the answers before it, however long those answers are", async () => {
+  let asked = 0;
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () =>
+        longAnswerWorker(messageChannelPorts({ count: 0 }), (questions) => {
+          asked += questions;
+        }),
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const laid = container.get(LAID_TRACK);
+  const link = container.get(LAYOUT_LINK);
+  const answered = (): number => {
+    let k = 0;
+    try {
+      while (k < CHAINED_QUESTIONS) {
+        laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, k);
+        k++;
+      }
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
+    return k;
+  };
+  let known = answered();
+  for (let k = 0; k <= CHAINED_QUESTIONS && known < CHAINED_QUESTIONS; k++) {
+    await link.idle();
+    known = answered();
+  }
+
+  expect({ known, asked }).toEqual({ known: CHAINED_QUESTIONS, asked: CHAINED_QUESTIONS });
 });
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
@@ -481,4 +525,70 @@ it("keeps every pending and recent editor answer when one operation asks more qu
   await link.idle();
   expect(readAll()).toEqual(owners.map((owner) => owner * 3 + 1));
   expect(state.asked).toBe(owners.length);
+});
+
+it("reads each of 700 model builds without asking again when the world changes before their answers are read", async () => {
+  const asked: number[] = [];
+  const worker = (): RpcPort => {
+    const [main, other] = messageChannelPorts({ count: 0 });
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      other,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    host.listen((request) => {
+      if (request.kind === "start") {
+        host.post({
+          kind: "ready",
+          protocol: LAYOUT_PROTOCOL,
+          plugins: [],
+          kinds: {},
+          lattices: {},
+        });
+      } else if (request.kind === "engine" && request.call.op === "modelBuild") {
+        const { staged, ticket } = request.call;
+        asked.push(staged.words[0] ?? -1);
+        host.post({ kind: "editor", ticket, answer: { op: "modelBuild", out: staged.words } });
+      }
+    });
+    return main;
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const numbers = Array.from({ length: 700 }, (_, number) => number);
+  const read = () =>
+    numbers.map((number) => {
+      try {
+        const out = link.modelBuild({
+          words: Uint32Array.of(number),
+          floats: new Float64Array(0),
+          shapes: { shapes: 0, sections: 0, groupUnits: 0 },
+          parts: 0,
+          faces: 0,
+          instances: 0,
+          submodels: 0,
+        });
+        return out[0];
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        return "waits";
+      }
+    });
+
+  expect(new Set(read())).toEqual(new Set(["waits"]));
+  link.changeWorld(Float64Array.of(1), 1);
+  await link.idle();
+  expect(read()).toEqual(numbers);
+  link.changeWorld(Float64Array.of(2), 1);
+  expect(read()).toEqual(numbers);
+  expect(asked).toEqual(numbers);
 });

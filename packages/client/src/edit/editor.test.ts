@@ -23693,6 +23693,124 @@ it("keeps a world's undo history across a switch and a reload when several place
   });
 }, 240_000);
 
+it.each<{
+  readonly made: string;
+  readonly make: (edited: Awaited<ReturnType<typeof startEditor>>) => void;
+}>([
+  {
+    made: "a label",
+    make: ({ container }) => {
+      const annotations = container.get(ANNOTATION_SERVICE);
+      const layer = container
+        .get(LAYER_SERVICE)
+        .table()
+        .layers.find(({ kind }) => kind === "notes");
+      const added = annotations.add({
+        kind: "text",
+        layer: layer?.id ?? -1,
+        text: "Depot",
+        x: 0,
+        z: 0,
+        rot: 0,
+        heightStuds: 2,
+        color: "#000000",
+      });
+      expect(added.ok).toBe(true);
+    },
+  },
+  {
+    made: "a new plan",
+    make: ({ container }) => {
+      container.get(PLAN_SERVICE).createPlan({
+        name: "Hall",
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        originChunkX: 0,
+        originChunkZ: 0,
+      });
+    },
+  },
+  {
+    made: "the world's first group",
+    make: ({ editor, backend }) => {
+      selectAt(editor, backend, 300, 300);
+      toggleAt(editor, backend, [100, 100]);
+      editor.groupSelection(0);
+    },
+  },
+])(
+  "keeps undo and redo across a reload after $made",
+  async ({ make }) => {
+    const factory = new IDBFactory();
+    const open = () =>
+      startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+        bound.rebind(INDEXED_DB).toConstantValue(factory);
+      });
+    const edited = await open();
+    const { editor, backend } = edited;
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(HELD_BRICK, 300, 300);
+    await place(HELD_BRICK, 100, 100);
+    editor.chooseItem(null);
+    const placed = editor.snapshot().history.undoDepth;
+    make(edited);
+    await editor.saveWorld();
+    const { undoDepth, undoTitle } = editor.snapshot().history;
+    expect(undoDepth).toBe(placed + 1);
+
+    const reloaded = (await open()).editor;
+    await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+      timeout: 10_000,
+    });
+    const titleAfterReload = reloaded.snapshot().history.undoTitle;
+    reloaded.undo(0);
+    reloaded.undo(0);
+
+    expect(titleAfterReload).toBe(undoTitle);
+    expect(reloaded.snapshot()).toMatchObject({
+      placements: 2,
+      history: { undoDepth: placed - 1, redoDepth: 2 },
+    });
+  },
+  120_000,
+);
+
+it("keeps undo across a reload when choosing another active plan was the last thing done before it", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend, container } = await open();
+  const plans = container.get(PLAN_SERVICE);
+  const hall = {
+    name: "Hall",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  };
+  const first = plans.createPlan(hall);
+  plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await editor.saveWorld();
+  const { undoDepth } = editor.snapshot().history;
+  plans.activatePlan(first);
+  await editor.saveWorld();
+
+  const reloaded = (await open()).editor;
+  await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+    timeout: 10_000,
+  });
+  reloaded.undo(0);
+
+  expect(reloaded.snapshot()).toMatchObject({
+    placements: 0,
+    history: { undoDepth: undoDepth - 1, redoDepth: 1 },
+  });
+}, 120_000);
+
 it("keeps each world's undo and redo with that world across switching worlds and reloading the page, for a model from the builder's own file and laid track", async () => {
   const factory = new IDBFactory();
   const open = () =>
@@ -23764,6 +23882,40 @@ it("keeps each world's undo and redo with that world across switching worlds and
     },
   });
 }, 240_000);
+
+it("takes away the same baseplate per undo step after a reload as before it, with baseplates side by side", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend } = await open();
+  const place = placer(editor, backend);
+  const spots: ReadonlyArray<Ground> = [
+    [-800, 0],
+    [-160, -640],
+    [480, -640],
+    [480, 0],
+  ];
+  const steps: ReadonlyArray<string>[] = [];
+  for (const [x, z] of spots) {
+    steps.unshift(posesOf(editor));
+    await place(BASEPLATE, x, z);
+  }
+  editor.chooseItem(null);
+  await editor.saveWorld();
+
+  const reloaded = (await open()).editor;
+  await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(spots.length), {
+    timeout: 10_000,
+  });
+  const undone = spots.map(() => {
+    reloaded.undo(0);
+    return posesOf(reloaded);
+  });
+
+  expect(undone).toEqual(steps);
+}, 120_000);
 
 const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
@@ -28116,6 +28268,61 @@ it("joins a user's track-container module to a user's module beside it at a tabl
       ends: [`0,${row}`, `960,${row}`],
     },
     undone: { seams: { joined: 0, butted: 1 }, laid: 0, ends: [`0,${row}`, `640,${row}`] },
+  });
+}, 120_000);
+
+it("counts a user's two tiled paths that meet at a table seam as joined once the baseplate that kept one of them off the table is deleted, and not while it is there", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const path = await importUserFile(
+    editor,
+    "my-path.ldr",
+    moduleFile(
+      "my-path.ldr",
+      [-280, -200, -120, -40, 40, 120, 200, 280].map(
+        (x) => `1 4 ${x} -8 0 1 0 0 0 1 0 0 0 1 87079.dat`,
+      ),
+    ),
+  );
+  const baseplate = await importMyBaseplate(editor);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [table, rect] of [
+    { x: 0, z: 0, width: 256, depth: 256 },
+    { x: 256, z: 0, width: 320, depth: 256 },
+  ].entries()) {
+    plans.addTable(planId, { name: `Table ${table + 1}`, rect, heightMm: 750 });
+  }
+  const place = placer(editor, backend);
+  const seams = async () => {
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans.seamTally(planId);
+  };
+
+  await place(baseplate, 480, 320);
+  await place(baseplate, 1120, 320);
+  await place(path, 320, 320);
+  await place(path, 960, 320);
+  const placed = await seams();
+  selectAt(editor, backend, 1360, 320);
+  editor.deleteSelection(0);
+  const farBaseplateDeleted = await seams();
+  editor.undo(0);
+  const deleteUndone = await seams();
+  editor.redo(0);
+  const deleteRedone = await seams();
+
+  expect({ placed, farBaseplateDeleted, deleteUndone, deleteRedone }).toEqual({
+    placed: { joined: 0, butted: 0 },
+    farBaseplateDeleted: { joined: 1, butted: 0 },
+    deleteUndone: { joined: 0, butted: 0 },
+    deleteRedone: { joined: 1, butted: 0 },
   });
 }, 120_000);
 
