@@ -156,8 +156,6 @@ export interface TrackPieceView {
   readonly misses: number;
   readonly connector: number;
   readonly connectors: number;
-  readonly degrees: number | null;
-  readonly attachesAt: PlaneStuds | null;
   readonly mirror: string | null;
   readonly blocked: TrackBlock | null;
   readonly offJointStuds: number | null;
@@ -167,6 +165,11 @@ export interface TrackPieceView {
   readonly shorter: boolean;
   readonly onLaid: boolean;
   readonly hangs: number;
+}
+
+export interface HeldTrackAim {
+  readonly degrees: number;
+  readonly attachesAt: PlaneStuds | null;
 }
 
 export interface TrackView {
@@ -183,6 +186,7 @@ export interface TrackView {
   readonly gaps: ReadonlyArray<TrackGapView>;
   readonly switches: ReadonlyArray<SwitchLeverView>;
   readonly held: TrackPieceView | null;
+  readonly heldAim: HeldTrackAim | null;
   readonly drag: TrackDragView | null;
   readonly extend: TrackExtendView | null;
   readonly extendMixedRails: ReadonlyArray<RailMismatch>;
@@ -2782,8 +2786,6 @@ export class TrackEditSession implements ITrackEditSession {
     const { source } = held;
     const mirror = this.mirroredSource(track, source);
     const count = Math.max(held.arrangement.ends.length, 1);
-    const end = held.snap?.end ?? null;
-    const joined = end === null ? undefined : track.endPoses()[end];
     const view: TrackPieceView = {
       item:
         source.kind === "piece"
@@ -2804,8 +2806,6 @@ export class TrackEditSession implements ITrackEditSession {
       misses: held.snap?.misses.length ?? 0,
       connector: held.snap?.connector ?? normalized(held.connector, count),
       connectors: count,
-      degrees: held.snap && held.snap.placement.heading * DEGREES_PER_SIXTEENTH,
-      attachesAt: joined ? zeta16ToStuds(joined.position) : null,
       mirror:
         mirror === null
           ? null
@@ -2828,6 +2828,16 @@ export class TrackEditSession implements ITrackEditSession {
       replacedKindsOfView.set(view, track.replacedKinds(held.snap.replaces));
     }
     return view;
+  }
+
+  private heldAim(track: TrackDrawing): HeldTrackAim | null {
+    const snap = this.held?.snap;
+    if (!snap) return null;
+    const joined = snap.end === null ? undefined : track.endPoses()[snap.end];
+    return {
+      degrees: snap.placement.heading * DEGREES_PER_SIXTEENTH,
+      attachesAt: joined ? zeta16ToStuds(joined.position) : null,
+    };
   }
 
   private trackView(): TrackView | null {
@@ -2896,6 +2906,7 @@ export class TrackEditSession implements ITrackEditSession {
       gaps: track.gaps(),
       switches: track.shownSwitchLevers(),
       held: this.heldView(track),
+      heldAim: this.heldAim(track),
       drag,
       extend,
       extendMixedRails,

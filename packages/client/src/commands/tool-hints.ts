@@ -835,9 +835,10 @@ function heldFitText(held: TrackPieceView): string | null {
   return held.snapped ? "attaches exactly" : null;
 }
 
-function heldAimText(held: TrackPieceView): string | null {
-  const { label, degrees, connector: end, connectors: ends, attachesAt } = held;
-  if (degrees === null) return null;
+function heldAimText({ heldAim }: TrackView, held: TrackPieceView): string | null {
+  if (heldAim === null) return null;
+  const { degrees, attachesAt } = heldAim;
+  const { label, connector: end, connectors: ends } = held;
   return [
     `${degrees}°`,
     ends > 1 ? libraryPieceEndText({ label, end, ends }) : null,
@@ -868,7 +869,7 @@ function heldPieceView(track: TrackView, snapshot: EditorSnapshot): HintView | n
     blocked || held.onLaid ? 0 : held.hangs,
   );
   const byKeyboard = snapshot.keyboardCursor !== null;
-  const aim = heldAimText(held);
+  const aim = heldAimText(track, held);
   const verdict =
     aim === null ? null : `${aim}. ${blocked ? "Refused: " : ""}${shown.detail ?? "Fits here"}`;
   return {
