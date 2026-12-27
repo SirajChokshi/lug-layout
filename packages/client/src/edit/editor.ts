@@ -11881,6 +11881,7 @@ export class Editor implements IEditor, IEditedWorld {
               holding = false;
             }
             if (queued?.item === id) this.replayClick(queued);
+            this.settleQueuedClick();
           });
         },
         (error: unknown) => {
