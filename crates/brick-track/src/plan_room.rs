@@ -930,6 +930,26 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_fits_past_a_cut_corner_and_around_a_pit_but_a_line_never_crosses_the_pit() {
+        let outlines = [straight_with_tongues(), curve_with_sleepers()];
+        let circle = |x: i64, z: i64| laid(&outlines, &[1; 16], at_studs(x, z, 0));
+        let cut_corner = studs_of(&[[0, 0, 96, 84], [0, 84, 84, 96]]);
+        assert_eq!(fit(&cut_corner, &outlines, &circle(50, 8)), ROOM_FITS);
+        assert_eq!(fit(&cut_corner, &outlines, &circle(58, 14)), ROOM_OFF_HERE);
+        let around_pit = studs_of(&[
+            [0, 0, 100, 26],
+            [0, 74, 100, 100],
+            [0, 26, 26, 74],
+            [74, 26, 100, 74],
+        ]);
+        assert_eq!(fit(&around_pit, &outlines, &circle(50, 10)), ROOM_FITS);
+        assert_eq!(fit(&around_pit, &outlines, &circle(53, 6)), ROOM_OFF_HERE);
+        let mut crossed = circle(50, 10);
+        crossed.extend(laid(&outlines, &[0; 5], at_studs(10, 50, 0)));
+        assert_eq!(fit(&around_pit, &outlines, &crossed), ROOM_TOO_BIG);
+    }
+
+    #[test]
     fn a_run_held_clear_of_the_tables_is_judged_as_if_it_were_over_them() {
         let outlines = [curve_with_sleepers()];
         let drawn = |tables: &[[i64; 4]]| PlanRegion {

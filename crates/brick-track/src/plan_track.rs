@@ -16,7 +16,7 @@ const HALF_ORDER: i64 = 8;
 const QUARTER_TURN: i64 = 4;
 const ROUNDING: f64 = 16.0 * f64::EPSILON;
 const FIRST_PRECISION_BITS: u32 = 64;
-const MOST_PRECISION_BITS: u32 = 8192;
+const PRECISION_LEVELS: usize = 8;
 const CONVERT_BITS: u64 = 60;
 
 pub const OVERHANGS_TABLES: u32 = 1;
@@ -202,12 +202,10 @@ struct Basis {
     cos_three_eighths: BigInt,
 }
 
-fn basis_at(bits: u32) -> Basis {
-    if bits == FIRST_PRECISION_BITS {
-        static FIRST: OnceLock<Basis> = OnceLock::new();
-        return FIRST.get_or_init(|| basis_computed(bits)).clone();
-    }
-    basis_computed(bits)
+fn basis_at(level: usize) -> &'static Basis {
+    static KNOWN: [OnceLock<Basis>; PRECISION_LEVELS] =
+        [const { OnceLock::new() }; PRECISION_LEVELS];
+    KNOWN[level].get_or_init(|| basis_computed(FIRST_PRECISION_BITS << level))
 }
 
 fn basis_computed(bits: u32) -> Basis {
@@ -231,31 +229,6 @@ fn magnitude(value: &BigInt) -> BigInt {
     }
 }
 
-fn floor_of(whole: &BigInt, terms: [&BigInt; 3]) -> BigInt {
-    let [cos_eighth, half_root_two, cos_three_eighths] = terms;
-    if terms.iter().all(|term| term.sign() == Sign::NoSign) {
-        return whole.clone();
-    }
-    let slack =
-        (magnitude(cos_eighth) + magnitude(half_root_two) + magnitude(cos_three_eighths)) * 2 + 1;
-    let mut bits = FIRST_PRECISION_BITS;
-    let mut last = whole.clone();
-    while bits <= MOST_PRECISION_BITS {
-        let basis = basis_at(bits);
-        let scaled = (whole << basis.bits)
-            + cos_eighth * &basis.cos_eighth
-            + half_root_two * &basis.half_root_two
-            + cos_three_eighths * &basis.cos_three_eighths;
-        let low = (&scaled - &slack) >> basis.bits;
-        if low == (&scaled + &slack) >> basis.bits {
-            return low;
-        }
-        last = low;
-        bits *= 2;
-    }
-    last
-}
-
 fn sign_of(value: &BigInt) -> Ordering {
     match value.sign() {
         Sign::Minus => Ordering::Less,
@@ -264,16 +237,29 @@ fn sign_of(value: &BigInt) -> Ordering {
     }
 }
 
+fn combined_sign(whole: &BigInt, terms: [&BigInt; 3]) -> Ordering {
+    let [cos_eighth, half_root_two, cos_three_eighths] = terms;
+    let slack =
+        (magnitude(cos_eighth) + magnitude(half_root_two) + magnitude(cos_three_eighths)) * 2 + 1;
+    for level in 0..PRECISION_LEVELS {
+        let basis = basis_at(level);
+        let scaled = (whole << basis.bits)
+            + cos_eighth * &basis.cos_eighth
+            + half_root_two * &basis.half_root_two
+            + cos_three_eighths * &basis.cos_three_eighths;
+        if magnitude(&scaled) > slack {
+            return sign_of(&scaled);
+        }
+    }
+    Ordering::Less
+}
+
 fn real_sign(value: &Field) -> Ordering {
     let [c0, c1, c2, c3, _, c5, c6, c7] = value;
     if c0.sign() == Sign::NoSign && c1 == c7 && c2 == c6 && c3 == c5 {
         return Ordering::Equal;
     }
-    if sign_of(&floor_of(c0, [&(c1 - c7), &(c2 - c6), &(c3 - c5)])) == Ordering::Less {
-        Ordering::Less
-    } else {
-        Ordering::Greater
-    }
+    combined_sign(c0, [&(c1 - c7), &(c2 - c6), &(c3 - c5)])
 }
 
 fn imaginary_sign(value: &Field) -> Ordering {
@@ -281,11 +267,7 @@ fn imaginary_sign(value: &Field) -> Ordering {
     if c4.sign() == Sign::NoSign && *c3 == -c5 && *c2 == -c6 && *c1 == -c7 {
         return Ordering::Equal;
     }
-    if sign_of(&floor_of(c4, [&(c3 + c5), &(c2 + c6), &(c1 + c7)])) == Ordering::Less {
-        Ordering::Less
-    } else {
-        Ordering::Greater
-    }
+    combined_sign(c4, [&(c3 + c5), &(c2 + c6), &(c1 + c7)])
 }
 
 #[derive(Clone, Copy)]
@@ -318,7 +300,7 @@ fn placed(exact: Field) -> Placed {
     let mut slack = [0.0f64; 8];
     let c: [f64; 8] = std::array::from_fn(|k| {
         let value = approximate(&exact[k]);
-        slack[k] = if exact[k].bits() > CONVERT_BITS {
+        slack[k] = if exact[k].bits() > u64::from(f64::MANTISSA_DIGITS) {
             value.abs() * 2.0 * f64::EPSILON * f64_power_of_two(2)
         } else {
             0.0
@@ -2218,7 +2200,7 @@ pub fn laid_reach(regions: &[PlanRegion], pieces: &[LaidPiece]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_math::zeta16::ZERO;
+    use brick_math::zeta16::{wide_rotate, ZERO};
 
     const UNIT: i64 = 1 << 10;
 
@@ -2963,6 +2945,42 @@ mod tests {
         assert!(point.is_none_or(|point| strictly_within_convex(&sliver, point)));
         let around_origin = [[-40, -40], [40, -40], [40, 40], [-40, 40]];
         assert_eq!(interior_point(&convex_outline(&around_origin, 1)), None);
+    }
+
+    #[test]
+    fn a_sign_is_exact_however_close_to_zero_the_value_lies() {
+        let (mut p, mut q) = (BigInt::from(1), BigInt::from(1));
+        for _ in 0..600 {
+            let above = &p * &p * 2 > &q * &q;
+            let mut value = wide_plane(-&q, BigInt::from(0));
+            value[2] = p.clone();
+            value[6] = -&p;
+            let expected = if above {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+            assert_eq!(real_sign(&value), expected);
+            assert_eq!(imaginary_sign(&wide_rotate(&value, QUARTER_TURN)), expected);
+            (p, q) = (&p + &q, &p * 2 + &q);
+        }
+    }
+
+    #[test]
+    fn a_placed_point_lies_within_its_own_error() {
+        for bits in 40..200u32 {
+            let large: BigInt = (BigInt::from(1) << bits) + 1;
+            let mut value = wide_plane(BigInt::from(0), BigInt::from(0));
+            value[1] = large.clone();
+            value[7] = large - 1;
+            let point = placed(value);
+            assert!(
+                (point.x - weights().cos_eighth).abs() <= point.x_error,
+                "{bits} bits: {} within {}",
+                point.x,
+                point.x_error
+            );
+        }
     }
 
     #[test]
