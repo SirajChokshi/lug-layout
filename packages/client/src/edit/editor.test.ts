@@ -43143,7 +43143,7 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
         !path.includes("/connectivity-3811.") &&
         !path.includes("/connectivity-3857."),
     );
-    const { editor, backend, container } = await waitForFill(
+    const { editor, backend, container, frame } = await waitForFill(
       startEditor([], gate),
       "the editor to start",
     );
@@ -43161,11 +43161,16 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
     await waitForFill(chosen(editor, BASEPLATE), "the baseplate to be selected");
     await waitForFill(gate.firstHeld.promise, "a connector file request to be held");
     expect(gate.held).toBeGreaterThan(0);
-    if (after === "undone")
+    if (after === "undone") {
       await waitForFill(
         placer(editor, backend)(BASEPLATE, -640, 0),
         "the initial baseplate to be placed",
       );
+      await waitForFill(
+        settledHover(editor, frame),
+        "the hover over the placed baseplate to settle",
+      );
+    }
     expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
 
     editor.fillTables(0);
