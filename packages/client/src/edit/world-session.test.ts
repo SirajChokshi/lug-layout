@@ -882,7 +882,7 @@ describe("a save the browser refuses because the site's storage is full", () => 
         save: "saved",
         stored: 1,
         cleared: [1, 1],
-        offlineDeleted: ["brr-offline-data"],
+        offlineDeleted: ["brr-offline-data", "brr-offline-prepared"],
         fileError: null,
       });
     } finally {

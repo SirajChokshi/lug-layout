@@ -5,7 +5,10 @@ const OFFLINE_DATA_CACHE = "brr-offline-data";
 
 export async function releaseOfflineData(): Promise<void> {
   if (typeof caches === "undefined") return;
-  await caches.delete(OFFLINE_DATA_CACHE).catch(() => false);
+  await Promise.all([
+    caches.delete(OFFLINE_DATA_CACHE).catch(() => false),
+    caches.delete("brr-offline-prepared").catch(() => false),
+  ]);
 }
 const BROWSER_NETWORK_ERROR =
   /(?:TypeError: )?(?:Failed to fetch|network error|NetworkError when attempting to fetch resource|Error in input stream|Load failed|The network connection was lost|The Internet connection appears to be offline)$/;

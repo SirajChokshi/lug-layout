@@ -10,6 +10,10 @@ export abstract class MemoryKits {
 
   abstract read(id: string): Promise<Decoded<StoredWorld>>;
 
+  peek(id: string): Promise<Decoded<StoredWorld>> {
+    return this.read(id);
+  }
+
   async saveVersion(id: string, name: string): Promise<WorldVersionEntry> {
     const world = await this.read(id);
     if (!world.ok) throw new Error("the version wasn't saved");

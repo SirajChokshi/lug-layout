@@ -118,6 +118,7 @@ const WORLD_COMMANDS = [
   "open-plan",
   "save-plan",
   "world-versions",
+  "prepare-offline",
   "export-ldraw",
   "open-plan",
   "save-plan",
@@ -384,6 +385,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "version snapshot compare diff changes history backup revision",
+  },
+  {
+    id: "prepare-offline",
+    title: "Prepare for offline use…",
+    group: "File",
+    keys: [],
+    keywords: "offline show day download library ready missing retry no internet connection",
   },
   {
     id: "export-ldraw",
@@ -1217,6 +1225,7 @@ function worldBlocker(
     case "new-world":
     case "open-world":
     case "world-versions":
+    case "prepare-offline":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));

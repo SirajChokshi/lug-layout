@@ -230,6 +230,7 @@ export interface StoredWorldCheck {
 
 export interface IWorldRepository {
   list(): Promise<ReadonlyArray<WorldIndexEntry>>;
+  peek(id: string): Promise<Decoded<StoredWorld>>;
   checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck>;
   relist(id: string): Promise<WorldIndexEntry | null>;
   relistStored(): Promise<void>;
@@ -1183,6 +1184,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   read(id: string): Promise<Decoded<StoredWorld>> {
     return this.inTurn(id, () => this.readCopy(id));
+  }
+
+  peek(id: string): Promise<Decoded<StoredWorld>> {
+    return this.inTurn(id, async () => {
+      if (!(await this.listed(id))) {
+        return { ok: false, issues: [{ path: "world list", message: "no longer has this world" }] };
+      }
+      return storedWorld(id, await this.readTexts(id));
+    });
   }
 
   private async settleLeftRemoval(id: string): Promise<void> {

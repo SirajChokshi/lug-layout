@@ -1371,3 +1371,67 @@
     overflow-wrap: anywhere;
   }
 }
+
+.worlds-dialog.offline-preparation {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--space-8));
+}
+
+.offline-preparation-body {
+  display: grid;
+  gap: var(--space-6);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.offline-preparation-body p,
+.offline-preparation-body h3,
+.offline-preparation-body ul {
+  margin: 0;
+}
+
+.offline-preparation-body h3 {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-heading);
+}
+
+.offline-preparation-status {
+  font-weight: 600;
+}
+
+.offline-preparation-error {
+  color: var(--status-danger);
+}
+
+.offline-preparation-groups,
+.offline-preparation-missing {
+  padding: 0;
+  list-style: none;
+}
+
+.offline-preparation-groups li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.offline-preparation-missing li {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+}
+
+.offline-preparation-missing span {
+  color: var(--text-secondary);
+}
+
+.offline-preparation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}

@@ -867,3 +867,9 @@ export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";
 export { TOOL_TIP_TEXTS, toolTipId } from "./commands/tool-tips.ts";
 export type { IToolTips, ToolTipId } from "./commands/tool-tips.ts";
+export { OFFLINE_PREPARATION } from "./tokens.ts";
+export type {
+  IOfflinePreparation,
+  OfflinePreparationView,
+  OfflineReport,
+} from "./catalog/offline-preparation.ts";

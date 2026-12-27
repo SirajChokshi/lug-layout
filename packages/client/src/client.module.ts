@@ -18,7 +18,13 @@ import { watchedFetch } from "@brr/catalog/link-progress";
 import { SnapMating, SnapShapes } from "@brr/domain";
 import { renderModule, SCENE_BACKEND } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
-import { storageModule } from "@brr/storage";
+import {
+  ASSET_CACHE,
+  CLUB_LIBRARY_REPOSITORY,
+  storageModule,
+  WORLD_REPOSITORY,
+} from "@brr/storage";
+import { OfflinePreparation } from "./catalog/offline-preparation.ts";
 import { ContainerModule, type ResolutionContext } from "inversify";
 import { EditorCamera } from "./camera/editor-camera.ts";
 import { ScaleBar } from "./camera/scale-bar.ts";
@@ -170,6 +176,7 @@ import {
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
   MODEL_IMPORTER,
+  OFFLINE_PREPARATION,
   PALETTE,
   PALETTE_CATALOG,
   PALETTE_DRAG,
@@ -377,6 +384,7 @@ export interface MainThreadConfig {
   readonly libraryConnectorsBaseUrl?: string;
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
+  readonly registerOfflineWorker?: () => Promise<ServiceWorkerRegistration>;
   readonly startSimWorker?: SimWorkerFactory;
   readonly startLayoutWorker?: () => RpcPort;
   readonly layoutDrive?: ILayoutDrive;
@@ -432,6 +440,25 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
       return config.startSimWorker();
     });
     bind(LINK_PROGRESS_SHARE).toDynamicValue(openLinkProgressBroadcast).inSingletonScope();
+    bind(OFFLINE_PREPARATION)
+      .toDynamicValue(
+        (context) =>
+          new OfflinePreparation({
+            editor: context.get(EDITOR),
+            worlds: context.get(WORLD_REPOSITORY),
+            assets: context.get(ASSET_CACHE),
+            club: context.get(CLUB_LIBRARY_REPOSITORY),
+            importer: context.get(MODEL_IMPORTER),
+            bundleBaseUrl: config.bundleBaseUrl,
+            manifestFile: config.bundleManifestFile ?? DEFAULT_BUNDLE_MANIFEST_FILE,
+            libraryBakeBaseUrl: config.libraryBakeBaseUrl ?? null,
+            libraryConnectorsBaseUrl: config.libraryConnectorsBaseUrl ?? null,
+            shadowLibraryBaseUrl: config.shadowLibraryBaseUrl ?? null,
+            ldrawLibraryBaseUrl: config.ldrawLibraryBaseUrl ?? null,
+            registerWorker: config.registerOfflineWorker ?? null,
+          }),
+      )
+      .inSingletonScope();
     bind(TRADEMARK_DISCLAIMER).toConstantValue(config.disclaimer);
     bind(STARTER_FILE_URLS).toConstantValue(config.starterFileUrls ?? new Map());
   });

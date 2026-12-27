@@ -4,6 +4,7 @@ import {
   type FileCommandId,
   type IConfirmations,
   type IEditor,
+  type IOfflinePreparation,
   type IStarterWorlds,
   type MemberReview,
   type ReportedWorldExport,
@@ -30,6 +31,7 @@ import {
   openBlueBrickFile,
   openChosenFile,
 } from "./model-files.ts";
+import { OfflinePreparationDialog } from "./offline-preparation-dialog.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -142,6 +144,7 @@ export function useFileCommands(
   snapshot: ShellSnapshot,
   starters: IStarterWorlds,
   picker: ModelFilePicker,
+  offlinePreparation?: IOfflinePreparation,
 ): FileCommands {
   const confirmations = useConfirmations();
   const worldInput = useRef<HTMLInputElement>(null);
@@ -153,11 +156,13 @@ export function useFileCommands(
     readonly review: MemberReview;
     readonly close: () => void;
   } | null>(null);
+  const [offline, setOffline] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
   const closeDialog = useCallback(() => {
     setWorlds(null);
     setVersions(false);
+    setOffline(false);
     memberReview?.close();
   }, [memberReview]);
 
@@ -175,6 +180,9 @@ export function useFileCommands(
         case "world-versions":
           void editor.keepStoredWorld();
           setVersions(true);
+          return;
+        case "prepare-offline":
+          setOffline(true);
           return;
         case "show-starters":
           starters.show();
@@ -320,12 +328,19 @@ export function useFileCommands(
       {memberReview !== null && (
         <MemberPreviewDialog review={memberReview.review} onClose={memberReview.close} />
       )}
+      {offline && offlinePreparation !== undefined && (
+        <OfflinePreparationDialog
+          editor={editor}
+          preparation={offlinePreparation}
+          onClose={closeDialog}
+        />
+      )}
     </>
   );
 
   return {
     run,
-    dialogOpen: worlds !== null || versions || memberReview !== null,
+    dialogOpen: worlds !== null || versions || offline || memberReview !== null,
     closeDialog,
     elements,
   };

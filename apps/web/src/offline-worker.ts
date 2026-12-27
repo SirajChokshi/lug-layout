@@ -37,6 +37,32 @@ const shellUrls = new Set(OFFLINE_SHELL.shell.map((file) => new URL(file, origin
 const shellPage = new URL(SHELL_PAGE, origin).href;
 const readsLedger = new URL("/brr-offline-reads.json", origin).href;
 const dataRoots = OFFLINE_SHELL.dataRoots.map((root) => new URL(root, origin).href);
+const BUCKET_ADDRESSES = [
+  "https://pub-3223db7496e940cc821de2e207245b2f.r2.dev/",
+  "https://brickrailroad-parts.chokshi.org/",
+] as const;
+const bucketAddress = BUCKET_ADDRESSES.find((address) => dataRoots.includes(address));
+const otherBucketAddress =
+  bucketAddress === undefined
+    ? undefined
+    : BUCKET_ADDRESSES.find((address) => address !== bucketAddress);
+
+function currentBucketUrl(url: string): string {
+  return bucketAddress !== undefined &&
+    otherBucketAddress !== undefined &&
+    url.startsWith(otherBucketAddress)
+    ? `${bucketAddress}${url.slice(otherBucketAddress.length)}`
+    : url;
+}
+
+function otherBucketUrl(url: string): string | null {
+  if (bucketAddress === undefined || otherBucketAddress === undefined) return null;
+  if (url.startsWith(bucketAddress)) {
+    return `${otherBucketAddress}${url.slice(bucketAddress.length)}`;
+  }
+  if (url.startsWith(otherBucketAddress)) return currentBucketUrl(url);
+  return null;
+}
 
 async function readLedger(shellCache: string): Promise<Set<string> | null> {
   const stored = await (await caches.open(shellCache)).match(readsLedger);
@@ -89,7 +115,8 @@ function isAppAsset(url: URL): boolean {
 }
 
 function isData(url: string): boolean {
-  return dataRoots.some((root) => url.startsWith(root));
+  const current = currentBucketUrl(url);
+  return dataRoots.some((root) => current.startsWith(root));
 }
 
 function keptRead(url: string): Promise<Response> {
@@ -103,8 +130,14 @@ function readable(request: Request): Promise<Response> {
 }
 
 async function keptFile(cacheName: string, url: string): Promise<Response | undefined> {
-  const kept = await (await caches.open(cacheName)).match(url);
-  if (kept !== undefined || cacheName !== SHELL_CACHE) return kept;
+  const cache = await caches.open(cacheName);
+  const kept = await cache.match(url);
+  if (kept !== undefined) return kept;
+  if (cacheName === DATA_CACHE) {
+    const other = otherBucketUrl(url);
+    return other === null ? undefined : cache.match(other);
+  }
+  if (cacheName !== SHELL_CACHE) return kept;
   return caches.match(url);
 }
 
@@ -313,7 +346,102 @@ async function resumedPictures(): Promise<void> {
   await picturePrefetch;
 }
 
+const PREPARED_CACHE = "brr-offline-prepared";
+const preparedLedger = new URL("/brr-offline-prepared.json", origin).href;
+let preparedWrites: Promise<void> = Promise.resolve();
+
+async function readPrepared(): Promise<Map<string, string[]>> {
+  if (!(await caches.has(PREPARED_CACHE))) return new Map();
+  const stored = await (await caches.open(PREPARED_CACHE)).match(preparedLedger);
+  if (stored === undefined) return new Map();
+  const value: unknown = await stored.json();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("The list of files prepared for offline use couldn't be read.");
+  }
+  return new Map(Object.entries(value).map(([world, urls]) => [world, [...seenList(urls)]]));
+}
+
+function keepPrepared(world: string, urls: readonly string[], replace: boolean): Promise<void> {
+  const write = preparedWrites.then(async () => {
+    const prepared = await readPrepared();
+    const before = replace ? [] : (prepared.get(world) ?? []);
+    prepared.set(world, [...new Set([...before, ...urls])]);
+    const cache = await caches.open(PREPARED_CACHE);
+    await cache.put(preparedLedger, new Response(JSON.stringify(Object.fromEntries(prepared))));
+  });
+  preparedWrites = write.catch(() => undefined);
+  return write;
+}
+
+function changesBucket(urls: Iterable<string>): boolean {
+  return [...urls].some((url) => currentBucketUrl(url) !== url);
+}
+
+async function moveBucketData(previous: string | undefined): Promise<void> {
+  if (bucketAddress === undefined || otherBucketAddress === undefined) return;
+  const data = await caches.open(DATA_CACHE);
+  const entries = await data.keys();
+  const moving = entries.filter((entry) => entry.url.startsWith(otherBucketAddress));
+  const prepared = await readPrepared();
+  const current = await buildReads();
+  const earlier = previous === undefined ? null : await readLedger(previous);
+  if (changesBucket([...prepared.values()].flat())) {
+    const moved = [...prepared].map(([world, urls]) => [
+      world,
+      [...new Set(urls.map(currentBucketUrl))],
+    ]);
+    const cache = await caches.open(PREPARED_CACHE);
+    await cache.put(preparedLedger, new Response(JSON.stringify(Object.fromEntries(moved))));
+  }
+  if (changesBucket(current)) {
+    const moved = [...current].map(currentBucketUrl);
+    current.clear();
+    for (const url of moved) current.add(url);
+    await writeLedger(SHELL_CACHE, current);
+  }
+  if (previous !== undefined && earlier !== null && changesBucket(earlier)) {
+    await writeLedger(previous, new Set([...earlier].map(currentBucketUrl)));
+  }
+
+  const existing = new Set(entries.map((entry) => entry.url));
+  for (const entry of moving) {
+    const target = currentBucketUrl(entry.url);
+    try {
+      if (!existing.has(target)) {
+        const kept = await data.match(entry);
+        if (kept === undefined) continue;
+        try {
+          await data.put(target, kept.clone());
+        } catch (error) {
+          if (!(error instanceof Error) || error.name !== "QuotaExceededError") throw error;
+          const body = await kept.blob();
+          const copy = (): Response =>
+            new Response(body, {
+              status: kept.status,
+              statusText: kept.statusText,
+              headers: kept.headers,
+            });
+          const moved = copy();
+          await data.delete(entry);
+          try {
+            await data.put(target, moved);
+          } catch (failure) {
+            await data.put(entry.url, copy());
+            throw failure;
+          }
+        }
+        existing.add(target);
+      }
+      await data.delete(entry);
+    } catch {
+      continue;
+    }
+  }
+}
+
 async function boundData(previous: string | undefined): Promise<void> {
+  await moveBucketData(previous);
+  const prepared = [...(await readPrepared()).values()].flat();
   const data = await caches.open(DATA_CACHE);
   const entries = await data.keys();
   const current = await buildReads();
@@ -331,10 +459,12 @@ async function boundData(previous: string | undefined): Promise<void> {
     await writeLedger(SHELL_CACHE, current);
     return;
   }
-  const kept = new Set([...current, ...(earlier ?? [])]);
+  const kept = new Set([...current, ...(earlier ?? []), ...prepared].map(currentBucketUrl));
   await writeLedger(SHELL_CACHE, current);
   await Promise.all(
-    entries.filter((entry) => !kept.has(entry.url)).map((entry) => data.delete(entry)),
+    entries
+      .filter((entry) => !kept.has(currentBucketUrl(entry.url)))
+      .map((entry) => data.delete(entry)),
   );
 }
 
@@ -342,7 +472,9 @@ async function retireOldBuilds(): Promise<void> {
   const shells = (await caches.keys()).filter((name) => name.startsWith(SHELL_PREFIX));
   const older = shells.filter((name) => name !== SHELL_CACHE);
   const previous = older.at(-OLDER_SHELLS_KEPT);
-  await boundData(previous);
+  const cleanup = preparedWrites.then(() => boundData(previous));
+  preparedWrites = cleanup.catch(() => undefined);
+  await cleanup;
   await Promise.all(older.slice(0, -OLDER_SHELLS_KEPT).map((name) => caches.delete(name)));
 }
 
@@ -377,9 +509,46 @@ addEventListener("fetch", (raw) => {
   if (isData(url.href)) event.respondWith(cacheFirst(request, DATA_CACHE, event));
 });
 
+function preparedUrls(data: unknown): readonly string[] | null {
+  if (typeof data !== "object" || data === null || !("prepareOffline" in data)) return null;
+  return seenList(data.prepareOffline).filter(isData);
+}
+
 addEventListener("message", (raw) => {
   const event = raw as unknown as WorkerMessageEvent;
   const [reply] = event.ports;
+  const prepared = preparedUrls(event.data);
+  if (prepared !== null && reply !== undefined) {
+    const message = event.data as {
+      readonly prepareOffline: unknown;
+      readonly world?: unknown;
+      readonly replace?: unknown;
+    };
+    let noted: Promise<void> = Promise.resolve();
+    if (typeof message.world === "string") {
+      const requested = seenList(message.prepareOffline);
+      noted =
+        requested.length === prepared.length
+          ? keepPrepared(message.world, prepared, message.replace === true)
+          : Promise.reject(new Error("Some files can't be kept for offline use."));
+    }
+    event.waitUntil(
+      noted.then(
+        () => reply.postMessage({ cache: SHELL_CACHE, shell: [...shellUrls] }, []),
+        (error: unknown) =>
+          reply.postMessage(
+            {
+              error:
+                error instanceof Error && error.name === "QuotaExceededError"
+                  ? "This browser's storage for the site is full."
+                  : "The browser couldn't record these files for offline use. Try again.",
+            },
+            [],
+          ),
+      ),
+    );
+    return;
+  }
   if (isOpenedMessage(event.data)) {
     openEditor();
     event.waitUntil(resumedPictures().catch(() => undefined));
