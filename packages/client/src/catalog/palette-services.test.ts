@@ -2623,6 +2623,22 @@ describe("one search for the library and Find", () => {
     expect(asked).toBeLessThanOrEqual(2);
   }, 120_000);
 
+  it("offers the colours of the closest matches when nothing matches in full, and names the one chosen", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("parts");
+    search.setQuery("lattice fence by lego");
+    await vi.waitFor(() => expect(search.snapshot().closest.length).toBeGreaterThan(0), FINISHED);
+
+    const { ranked, colors } = search.snapshot();
+    search.chooseColor(RED);
+
+    expect(ranked).toEqual([]);
+    expect(colors.current).toBeNull();
+    expect(colors.choices.map(({ color }) => color.code)).toContain(RED);
+    expect(search.snapshot().colors.current).toBe(RED);
+  }, 120_000);
+
   it("lists on a tab only the closest matches that tab holds, of the chosen theme on Sets, and none on Favourites", async () => {
     const { container } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
