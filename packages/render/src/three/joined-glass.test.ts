@@ -8,7 +8,7 @@ import {
   Vector3,
   type Mesh,
 } from "three/webgpu";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { PERSPECTIVE_VIEW, type ChunkInstances } from "../scene-backend.ts";
 import { countedBackend } from "./counting-gpu.test-support.ts";
@@ -135,6 +135,10 @@ function chunkDrawnAs(backend: ThreeSceneBackend, key: number): string[] {
   return drawnAs(record.group);
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+});
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -175,7 +179,6 @@ describe("a chunk's see-through parts joined in one mesh", () => {
   });
 
   it("take in a mesh that arrived for the level the view goes to", async () => {
-    vi.useFakeTimers({ toFake: ["performance"] });
     const { backend } = await backendWith([part("a", 20), part("b", 30), part("c", 25)]);
     const lookFrom = (height: number) => {
       backend.setView(Float64Array.of(20, height, 81, 20, 0, 80, PERSPECTIVE_VIEW));
