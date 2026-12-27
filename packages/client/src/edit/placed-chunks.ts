@@ -2,6 +2,7 @@ import { AIM_X, AIM_Z, bakedAim, EMPTY_COLUMN, NO_BAKED_AIM } from "@brr/catalog
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
+  type LayoutKernel,
   BOX_MIN_X,
   BOX_MIN_Z,
   BOX_STRIDE,
@@ -50,11 +51,10 @@ import { CellWindowIndex } from "./cell-window-index.ts";
 import { BOX_FLOATS, writeLocalBox, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
-import { BuilderPaint, UNPAINTED_INDEX } from "../contributors/builder-paint.ts";
-import { PlanShapes, type LayoutVolumes } from "./plan-shapes.ts";
+import { PlanShapes } from "./plan-shapes.ts";
 import { NO_PREBUILT_TABLES, type PrebuiltSource } from "../layout/model-tables.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
-import type { TopsListener } from "../layout/road-index.ts";
+import type { TopsListener } from "../layout/kernel-roads.ts";
 import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,
@@ -1544,8 +1544,8 @@ export class PlacedChunks {
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
   private readonly planShapes: PlanShapes;
 
-  useLayoutVolumes(layout: LayoutVolumes): void {
-    this.planShapes.useLayoutVolumes(layout);
+  useLayoutKernel(kernel: LayoutKernel): void {
+    this.planShapes.useKernel(kernel);
   }
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
@@ -1590,7 +1590,6 @@ export class PlacedChunks {
 
   private readonly planChunks: PlanChunks;
   private readonly scratch = new ChunkScratch();
-  private paint = new BuilderPaint();
   private readonly chunkEntries: Array<PlacedEntry | undefined> = [];
   private chunkEntryCount = 0;
   private readonly collectDrawn = (entry: PlacedEntry): void => {
@@ -1601,11 +1600,11 @@ export class PlacedChunks {
     private readonly backend: ISceneBackend,
     plan: IPlanSceneBackend,
     private readonly carriedTrack: CarriedTrackSource = NO_CARRIED_TRACK,
-    layout: LayoutVolumes | null = null,
+    kernel: LayoutKernel | null = null,
     prebuilt: PrebuiltSource = NO_PREBUILT_TABLES,
   ) {
     this.planChunks = new PlanChunks(plan);
-    this.planShapes = new PlanShapes(layout, prebuilt);
+    this.planShapes = new PlanShapes(kernel, prebuilt);
   }
 
   private farModelOf(placeable: Placeable): number | null {
@@ -1618,22 +1617,9 @@ export class PlacedChunks {
 
   useFarModel(placeable: Placeable, farModel: number): RebuildReport {
     this.farModels.set(placeable, farModel);
-    return this.redrawFarModels(new Set([placeable]));
-  }
-
-  dropFarModel(farModel: number): RebuildReport {
-    const dropped = new Set<Placeable>();
-    for (const [placeable, used] of this.farModels) {
-      if (used === farModel) dropped.add(placeable);
-    }
-    for (const placeable of dropped) this.farModels.delete(placeable);
-    return this.redrawFarModels(dropped);
-  }
-
-  private redrawFarModels(placeables: ReadonlySet<Placeable>): RebuildReport {
     const keys = new Set<number>();
     for (const entry of this.entries) {
-      if (!placeables.has(entry.placeable)) continue;
+      if (entry.placeable !== placeable) continue;
       if (entry.drawn) this.showFarModel(entry);
       const { chunks } = entry;
       for (let row = 0; row < chunks.length; row++) {
@@ -1643,27 +1629,8 @@ export class PlacedChunks {
     return this.rebuild([...keys].toSorted((a, b) => a - b));
   }
 
-  private drawnFarModel(entry: PlacedEntry): number | null {
-    const { handle } = entry;
-    if (entry.awayParts) return null;
-    return this.paint.indexOf(handle.owner, handle.group) === UNPAINTED_INDEX
-      ? this.farModelOf(entry.placeable)
-      : null;
-  }
-
-  usePaint(paint: BuilderPaint): RebuildReport {
-    this.paint = paint;
-    const keys = new Set<number>();
-    for (const entry of this.entries) {
-      if (!entry.drawn) continue;
-      this.showFarModel(entry);
-      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
-    }
-    return this.rebuild([...keys].toSorted((a, b) => a - b));
-  }
-
   private showFarModel(entry: PlacedEntry): void {
-    const farModel = this.drawnFarModel(entry);
+    const farModel = entry.awayParts ? null : this.farModelOf(entry.placeable);
     this.backend.setFarModel(
       entry.id,
       farModel === null ? null : entry.farModelPlacement(farModel),
@@ -2130,13 +2097,12 @@ export class PlacedChunks {
       const { parts, studs: placedStuds } = entry.placeable;
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
-      const painted = this.paint.indexOf(entry.handle.owner, entry.handle.group);
-      const voxel = this.drawnFarModel(entry) === null ? 0 : 1;
+      const voxel = this.farModelOf(entry.placeable) === null || entry.awayParts ? 0 : 1;
       const owner = this.planChunks.ownerOf(entry.placeable, entry.id);
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
         partIndex[slot] = parts.partIndex[i] ?? 0;
-        colorIndex[slot] = painted === UNPAINTED_INDEX ? (parts.colorIndex[i] ?? 0) : painted;
+        colorIndex[slot] = parts.colorIndex[i] ?? 0;
         voxelized[slot] = voxel;
         owners[slot] = owner;
       }
@@ -2154,8 +2120,7 @@ export class PlacedChunks {
       for (let slot = firstStud; slot < studSlot; slot++) {
         const i = selectedStuds[slot] ?? 0;
         studs.primitiveIndex[slot] = placedStuds.primitiveIndex[i] ?? 0;
-        studs.colorIndex[slot] =
-          painted === UNPAINTED_INDEX ? (placedStuds.colorIndex[i] ?? 0) : painted;
+        studs.colorIndex[slot] = placedStuds.colorIndex[i] ?? 0;
         const studPart = studPartsOf(placedStuds)?.[i];
         studOwners[slot] =
           owner !== 0

@@ -1,6 +1,5 @@
 import { Icon } from "./icons/icon.tsx";
 import { LIBRARY_ID, SIDE_PANEL_ID } from "./skip-links.tsx";
-import { useTouchPress } from "./use-touch-press.ts";
 
 export type Drawer = "library" | "side";
 
@@ -16,7 +15,6 @@ function DrawerToggle({
   readonly onToggle: (drawer: Drawer) => void;
 }) {
   const library = drawer === "library";
-  const touchPress = useTouchPress();
   return (
     <button
       type="button"
@@ -24,7 +22,6 @@ function DrawerToggle({
       data-action={library ? "toggle-library" : "toggle-side-drawer"}
       aria-expanded={open === drawer}
       aria-controls={library ? LIBRARY_ID : SIDE_PANEL_ID}
-      {...touchPress}
       onClick={() => onToggle(drawer)}
     >
       <Icon name="sidebar" />

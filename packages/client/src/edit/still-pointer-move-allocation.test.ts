@@ -14,7 +14,7 @@ import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { PlacementMode } from "./placement-hover.ts";
-import { layoutConfig } from "../layout/layout-module.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const HEADLESS: BackendInfo = {
   requestedApi: "webgl2",
@@ -77,7 +77,7 @@ async function editorOnTheRealBackend(): Promise<IEditor> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      ...(await layoutConfig()),
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

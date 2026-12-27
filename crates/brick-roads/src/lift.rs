@@ -383,9 +383,8 @@ impl LiftRefill {
     }
 
     pub(crate) fn search(&mut self, steps: &[(i64, i64)]) -> Option<usize> {
-        brick_math::sort_by_key(&mut self.laid, |laid| {
-            std::cmp::Reverse(laid.size.width * laid.size.depth)
-        });
+        self.laid
+            .sort_by_key(|laid| std::cmp::Reverse(laid.size.width * laid.size.depth));
         self.budget = REFILL_BUDGET;
         steps.iter().position(|&(dx, dz)| self.tiles_at(dx, dz))
     }

@@ -179,9 +179,8 @@ function moduleTitle(title: string): string | null {
   return named;
 }
 
-function authoredParts(model: Placeable, colored = false): Map<string, number> {
+function authoredParts(model: Placeable): Map<string, number> {
   const { count, partIndex, matrices } = model.partTransforms;
-  const { colorIndex } = model.parts;
   const [vx, vy, vz] = model.credit === null ? NO_SHIFT : moduleIdentity(model.credit).shift;
   const [sx, sy, sz] = [
     model.frameShift[0] + vx,
@@ -191,8 +190,7 @@ function authoredParts(model: Placeable, colored = false): Map<string, number> {
   const parts = new Map<string, number>();
   for (let i = 0; i < count; i++) {
     const o = i * INSTANCE_MATRIX_FLOATS;
-    const color = colored ? `:${colorIndex[i] ?? 0}` : "";
-    const key = `${partIndex[i] ?? 0}${color}@${Math.round((matrices[o + MATRIX_X] ?? 0) - sx)},${Math.round(
+    const key = `${partIndex[i] ?? 0}@${Math.round((matrices[o + MATRIX_X] ?? 0) - sx)},${Math.round(
       (matrices[o + MATRIX_Y] ?? 0) - sy,
     )},${Math.round((matrices[o + MATRIX_Z] ?? 0) - sz)}`;
     parts.set(key, (parts.get(key) ?? 0) + 1);
@@ -200,28 +198,10 @@ function authoredParts(model: Placeable, colored = false): Map<string, number> {
   return parts;
 }
 
-function keepsEveryPart(earlier: Placeable, fresh: Placeable): boolean {
-  const colored = authoredParts(earlier, true);
-  return sharedParts(colored, authoredParts(fresh, true)) === earlier.partTransforms.count;
-}
-
-function mayBeOneAuthor(earlier: ModuleIdentity, fresh: ModuleIdentity): boolean {
-  return earlier.author === "" || fresh.author === "" || earlier.author === fresh.author;
-}
-
 function sharedParts(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): number {
   let shared = 0;
   for (const [key, n] of a) shared += Math.min(n, b.get(key) ?? 0);
   return shared;
-}
-
-function buildMatch(
-  earlier: Placeable,
-  fresh: Placeable,
-  from: ModuleIdentity,
-  to: ModuleIdentity,
-): ModuleMatch | null {
-  return mayBeOneAuthor(from, to) && keepsEveryPart(earlier, fresh) ? "same-build" : null;
 }
 
 function sameBuild(shared: number, earlier: Placeable, fresh: Placeable): boolean {
@@ -244,11 +224,6 @@ function fileMatch(earlier: ModuleIdentity, fresh: ModuleIdentity): ModuleMatch 
 function titleMatch(earlier: ModuleIdentity, fresh: ModuleIdentity): ModuleMatch | null {
   const title = moduleTitle(fresh.title);
   return title !== null && moduleTitle(earlier.title) === title ? "same-title" : null;
-}
-
-export function ownTitle(credit: ModelCredit): string | null {
-  const { title } = moduleIdentity(credit);
-  return moduleTitle(title) === null ? null : title;
 }
 
 export function sameEarlierModule(a: ModelCredit, b: ModelCredit): boolean {
@@ -309,12 +284,7 @@ export function moduleUpdatedBy(
     const shared = sharedParts(authoredParts(model), freshParts);
     const named = fileMatch(identity, freshIdentity) ?? titleMatch(identity, freshIdentity);
     const built = sameBuild(shared, model, fresh);
-    const match =
-      named === "same-file"
-        ? named
-        : built
-          ? (named ?? buildMatch(model, fresh, identity, freshIdentity))
-          : null;
+    const match = named === "same-file" ? named : built ? (named ?? "same-build") : null;
     if (match === null) continue;
     candidates.push({ model, credit: model.credit, match, shared, order: catalogOrder(model.id) });
   }

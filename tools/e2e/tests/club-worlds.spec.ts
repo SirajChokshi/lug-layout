@@ -14,6 +14,7 @@ import {
   TRACK_ITEM,
   nearestLattice,
   pinnedLdrawFetch,
+  startEmpty,
   type LatticePoint,
   type Pose,
 } from "./editor-page.ts";
@@ -163,7 +164,7 @@ async function atHome(
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await newWorldFromFileMenu(page, name);
-  await expect(page.locator(".welcome")).toHaveCount(0);
+  await startEmpty(page);
   await build(editor);
   await editor.saved();
   const download = page.waitForEvent("download", { timeout: DOWNLOAD_TIMEOUT_MS });

@@ -1,4 +1,4 @@
-import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { NO_TRACK_CHANGE } from "@brr/domain";
 import { PLAN_POSE_FLOATS, STUD_OF_UNOWNED_PART, type ChunkInstances } from "@brr/render";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
@@ -340,10 +340,10 @@ it("draws exactly what a fresh build of the shown placements draws while a layer
   });
 }, 120_000);
 
-const chunkKernel = testLayoutVolumes(await layoutKernelForTests());
+const chunkKernel = await layoutKernelForTests();
 function placedChunks(...args: ConstructorParameters<typeof PlacedChunks>): PlacedChunks {
   const chunks = new PlacedChunks(...args);
-  chunks.useLayoutVolumes(chunkKernel);
+  chunks.useLayoutKernel(chunkKernel);
   return chunks;
 }
 

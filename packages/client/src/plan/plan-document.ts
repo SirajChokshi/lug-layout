@@ -1,5 +1,4 @@
 import {
-  LayerTable,
   numberedByName,
   type IsolatedLoop,
   type MarkedEnd,
@@ -276,14 +275,6 @@ function withPlanLayer(layers: ReadonlyArray<LayerRecordV2>): LayerRecordV2[] {
     opacity: OPACITY_PERCENT_MAX,
   };
   return [layer, ...layers];
-}
-
-export function planLayerAdded(table: LayerTable): { table: LayerTable; id: number } | null {
-  if (table.layers.some(isPlanLayer)) return null;
-  const layers = withPlanLayer(table.layers);
-  const added = LayerTable.of(layers, "layers");
-  const id = layers[0]?.id;
-  return added.ok && id !== undefined ? { table: added.value, id } : null;
 }
 
 export function withPlanState(document: WorldDocument, state: PlanState): WorldDocument {

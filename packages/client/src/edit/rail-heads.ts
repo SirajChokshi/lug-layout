@@ -16,10 +16,6 @@ export function railHeadWidths(
   );
 }
 
-export function railPartAt(piece: TrackPiece, end: number): string | null {
-  return piece.connectors[end]?.railPart ?? null;
-}
-
 export function railPartOf(piece: TrackPiece): string | null {
   return piece.connectors.find((connector) => connector.railPart)?.railPart ?? null;
 }

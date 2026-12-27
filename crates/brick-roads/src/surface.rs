@@ -296,7 +296,7 @@ impl Stamp {
                 }
             })
             .collect();
-        brick_math::sort_by_key(&mut cells, |cell| (cell.row, cell.column));
+        cells.sort_by_key(|cell| (cell.row, cell.column));
         let even = turn.is_multiple_of(2);
         let width = if even { surface.columns } else { surface.rows } as i64;
         let depth = if even { surface.rows } else { surface.columns } as i64;
@@ -410,8 +410,6 @@ fn seam_edges(cells: &[StampCell], width: i64, depth: i64) -> Vec<SeamEdge> {
             });
         }
     }
-    brick_math::sort_by_key(&mut edges, |edge| {
-        (!across_x(edge.side), edge.line, edge.along)
-    });
+    edges.sort_by_key(|edge| (!across_x(edge.side), edge.line, edge.along));
     edges
 }

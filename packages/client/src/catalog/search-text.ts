@@ -1,43 +1,21 @@
-const SIZE_JOINED = /(\d)\s*(?:[x×*]|by)\s*(?=\d)/gu;
+const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)(?:\s*[x×]\s*(\d+))?/gu;
 const SPACE = " ";
 
 const BEYOND_ASCII = /\P{ASCII}/u;
-const POSSESSIVE = /(?<=\p{L})['’‘`]s(?!\p{L})/gu;
-const APOSTROPHE = /(?<=\p{L})['’‘`](?!\d)/gu;
-const DOTTED_INITIALS = /(?<!\p{L})\p{L}(?:\.\p{L})+(?!\p{L})\.?/gu;
-const DOT = /\./gu;
-const FRACTION =
-  /(?:(?<=\dx)|(?<![\p{L}\d/]))(?:(\d+)(?:\s*&\s*|\s+|-))?(1|2(?=\s*[/⁄]\s*3)|3(?=\s*[/⁄]\s*4))\s*[/⁄]\s*([234])(?![\p{L}\d/])/gu;
-const FRACTION_DECIMALS = 3;
-const VOLTS = /(\d)\s*v(?:olts?)?(?![\p{L}\d-])/gu;
-
-function decimal(whole: string | undefined, above: string, below: string): string {
-  const value = Number(whole ?? 0) + Number(above) / Number(below);
-  return String(Number(value.toFixed(FRACTION_DECIMALS)));
-}
 
 export function normalizedSearchText(text: string): string {
   const unmarked = BEYOND_ASCII.test(text) ? text.normalize("NFKD").replace(/\p{M}/gu, "") : text;
   return unmarked
     .toLowerCase()
-    .replace(POSSESSIVE, "")
-    .replace(APOSTROPHE, "")
-    .replace(DOTTED_INITIALS, (letters) => letters.replace(DOT, ""))
-    .replace(FRACTION, (_fraction, whole: string | undefined, above: string, below: string) =>
-      decimal(whole, above, below),
-    )
-    .replace(VOLTS, "$1v")
-    .replace(SIZE_JOINED, "$1x");
+    .replace(SIZE_PATTERN, (_size, wide: string, deep: string, tall?: string) =>
+      tall === undefined ? `${wide}x${deep}` : `${wide}x${deep}x${tall}`,
+    );
 }
 
-const TYPED_SIZE = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(?:x(\d+(?:\.\d+)?))?$/u;
+const TYPED_SIZE = /^(\d+)x(\d+)(?:x(\d+))?$/u;
 
-export function isSize(word: string): boolean {
-  return TYPED_SIZE.test(word);
-}
-
-const HYPHENATED = /\p{L}+(?:[-:]\p{L}+)+/gu;
-const HYPHEN = /[-:]/gu;
+const HYPHENATED = /\p{L}+(?:-\p{L}+)+/gu;
+const HYPHEN = /-/gu;
 
 export function joinedWords(text: string): ReadonlyArray<string> {
   return [...normalizedSearchText(text).matchAll(HYPHENATED)].map(([word]) =>
@@ -65,43 +43,17 @@ export function withSizeForms(words: ReadonlyArray<string>): ReadonlyArray<strin
   return forms;
 }
 
-const WORD_BREAK = /(?:[^\p{L}\p{N}.]|(?<!\d)\.|\.(?!\d))+/u;
-
 export function searchWords(text: string): ReadonlyArray<string> {
   return normalizedSearchText(text)
-    .split(WORD_BREAK)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word !== "");
 }
 
-const SAME_WORD: ReadonlyArray<ReadonlyArray<string>> = [
-  ["grey", "gray"],
-  ["colour", "color"],
-  ["tyre", "tire"],
-  ["centre", "center"],
-  ["plough", "plow"],
-  ["grille", "grill"],
-  ["armour", "armor"],
-  ["harbour", "harbor"],
-  ["theatre", "theater"],
-  ["aeroplane", "airplane"],
-  ["minifig", "minifigure"],
-  ["loco", "locomotive"],
-  ["railway", "railroad"],
-  ["motorbike", "motorcycle"],
-  ["lorry", "truck"],
-  ["petrol", "gas"],
-  ["jail", "prison"],
-  ["special", "modified"],
-  ["beam", "liftarm"],
-  ["pattern", "print", "printed"],
-  ["bluish", "bley"],
-  ["0.5", "half"],
-];
-
 const ALSO_CALLED: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
-  ...SAME_WORD.flatMap((words) =>
-    words.map((word) => [word, words.filter((other) => other !== word)] as const),
-  ),
+  ["grey", ["gray"]],
+  ["gray", ["grey"]],
+  ["colour", ["color"]],
+  ["color", ["colour"]],
   ["switch", ["turnout", "points"]],
   ["curved", ["curve"]],
 ]);
@@ -210,25 +162,7 @@ const MIN_STEMMED_LENGTH = 4;
 const SIBILANT_PLURAL = /(?:ss|x|z|ch|sh)es$/u;
 const KEPT_FINAL_S = /(?:ss|us|is)$/u;
 
-const PLURAL_MEN = /men$/u;
-const IRREGULAR: ReadonlyMap<string, string> = new Map([
-  ["teeth", "tooth"],
-  ["feet", "foot"],
-  ["leaves", "leaf"],
-  ["wolves", "wolf"],
-  ["knives", "knife"],
-  ["shelves", "shelf"],
-  ["halves", "half"],
-  ["elves", "elf"],
-  ["dwarves", "dwarf"],
-  ["thieves", "thief"],
-  ["children", "child"],
-]);
-
 export function stem(word: string): string {
-  const singular = IRREGULAR.get(word);
-  if (singular !== undefined) return singular;
-  if (PLURAL_MEN.test(word)) return word.replace(PLURAL_MEN, "man");
   if (word.length < MIN_STEMMED_LENGTH || DIGIT.test(word)) return word;
   if (word.endsWith("ies") && word.length > MIN_STEMMED_LENGTH) return `${word.slice(0, -3)}y`;
   if (SIBILANT_PLURAL.test(word)) return word.slice(0, -2);

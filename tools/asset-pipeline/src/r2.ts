@@ -96,7 +96,7 @@ export function signS3Request(
 }
 
 export interface ObjectStore {
-  has(key: string, contentEncoding?: string): Promise<boolean>;
+  has(key: string): Promise<boolean>;
   put(key: string, body: Uint8Array, headers: Readonly<Record<string, string>>): Promise<void>;
 }
 
@@ -253,14 +253,11 @@ export class R2ObjectStore implements PrunableStore {
     });
   }
 
-  has(key: string, contentEncoding?: string): Promise<boolean> {
+  has(key: string): Promise<boolean> {
     return this.request("HEAD", key, undefined, {}, async (response) => {
       if (response.status === 404) return false;
       if (!response.ok) throw new Error(`HEAD ${key} failed with ${response.status}`);
-      return (
-        contentEncoding === undefined ||
-        response.headers.get("Content-Encoding") === contentEncoding
-      );
+      return true;
     });
   }
 

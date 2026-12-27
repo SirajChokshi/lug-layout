@@ -2,7 +2,6 @@ import {
   continuingMove,
   runMoves,
   type DrawingKit,
-  type KernelJoinTarget,
   type TrackMove,
   type TrackPieceDef,
   type TrackRun,
@@ -18,6 +17,7 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
+import { joinTargets } from "./join-targets.ts";
 import type { TrackRefusal } from "./track-drag.ts";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
@@ -59,10 +59,6 @@ type TurnChoice = SingleChoice & { readonly kind: ExtensionTurn };
 export interface ExtensionSite {
   readonly kit: DrawingKit;
   endPoses(): ReadonlyArray<Pose16>;
-  joinTargets(
-    ends: ReadonlyArray<Pose16>,
-    from: number | null,
-  ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>>;
   endMayJoin(end: number): boolean;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
@@ -119,6 +115,7 @@ export interface UnjoinedEndView {
 }
 
 const ALONG = 0;
+
 function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
   if (normalizeHeading16(to.heading - from.heading) !== HALF_TURN_16) return null;
   const local = rotateZeta16(subtractZeta16(to.position, from.position), -from.heading);
@@ -214,20 +211,11 @@ export class TrackExtension {
     this.options.clear();
     this.focus = null;
     const lost = this.anchor;
-    const previousEnd = this.anchorEnd;
-    const previousContinuing = this.continuing;
-    try {
-      this.anchorEnd = lost === null ? null : this.endIndex(lost);
-      if (this.anchorEnd === null) {
-        this.anchor = null;
-        this.continuing = false;
-        if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
-      }
-    } catch (error) {
-      this.anchor = lost;
-      this.anchorEnd = previousEnd;
-      this.continuing = previousContinuing;
-      throw error;
+    this.anchorEnd = lost === null ? null : this.endIndex(lost);
+    if (this.anchorEnd === null) {
+      this.anchor = null;
+      this.continuing = false;
+      if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
     }
     this.changes++;
   }
@@ -248,7 +236,6 @@ export class TrackExtension {
     const ends = this.site.endPoses();
     const order = ends
       .map((pose, index) => ({ index, at: zeta16ToStuds(pose.position) }))
-      .filter(({ index }) => this.site.endMayJoin(index))
       .toSorted((a, b) => a.at.x - b.at.x || a.at.z - b.at.z || a.index - b.index);
     if (order.length === 0) return false;
     const from = order.findIndex(({ index }) => index === this.anchorEnd);
@@ -283,7 +270,7 @@ export class TrackExtension {
     this.site.endPoses().forEach((pose, index) => {
       const at = zeta16ToStuds(pose.position);
       const distance = planeHypot(at.x * STUD_LDU - xLdu, at.z * STUD_LDU - zLdu);
-      if (distance > bestDistance || !this.site.endMayJoin(index)) return;
+      if (distance > bestDistance) return;
       bestDistance = distance;
       best = index;
     });
@@ -515,7 +502,7 @@ export class TrackExtension {
       remembered === null
         ? []
         : [{ kind: "piece", moves: [remembered], ...this.site.pieceFit(from, remembered) }];
-    const nearest = this.site.joinTargets(this.site.endPoses(), from)[0] ?? [];
+    const nearest = joinTargets(this.site.endPoses(), from);
     const joins: ExtensionChoice[] = [];
     let unjoined: UnjoinedEndView | null = null;
     nearest.forEach(({ index, distanceLdu }, rank) => {

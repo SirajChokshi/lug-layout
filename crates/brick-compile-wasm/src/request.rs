@@ -9,7 +9,6 @@ use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::colors::{parse_hex_rgb, ColourTable, ColourValue};
 use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
 use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind, Carry};
-use brick_ldraw::part_files::ChosenFile;
 use brick_ldraw::Lod;
 use brick_math::affine::Affine;
 use brick_solid::cover::CoverShard;
@@ -134,9 +133,6 @@ pub enum Operation {
         recorded_identification: Option<RecordedIdentificationInput>,
     },
     ReadStudio {},
-    AssemblePartFiles {
-        files: Vec<ChosenFileInput>,
-    },
     ReadBlueBrick {},
     WriteLayout {},
     LiftLayoutFrames {},
@@ -216,14 +212,6 @@ pub struct FreeSection {
     pub code: u8,
     pub size: f64,
     pub length: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChosenFileInput {
-    pub name: String,
-    pub text: String,
-    pub part: bool,
 }
 
 #[derive(Deserialize)]
@@ -456,16 +444,6 @@ impl From<&KeptJoints> for KeptAuthored {
                 .map(|coordinate| coordinate.axis)
                 .collect(),
             carried: CarriedParts { part, via, onto },
-        }
-    }
-}
-
-impl From<&ChosenFileInput> for ChosenFile {
-    fn from(file: &ChosenFileInput) -> Self {
-        ChosenFile {
-            name: file.name.clone(),
-            text: file.text.clone(),
-            part: file.part,
         }
     }
 }

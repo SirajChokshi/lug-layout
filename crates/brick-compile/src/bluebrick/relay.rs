@@ -335,7 +335,7 @@ fn nearest_ends(a: &TrackBrick, b: &TrackBrick) -> Pairing {
             })
         })
         .collect();
-    brick_math::sort_by(&mut candidates, |p, q| {
+    candidates.sort_by(|p, q| {
         p.distance
             .partial_cmp(&q.distance)
             .unwrap_or(Ordering::Equal)
@@ -566,7 +566,7 @@ fn placed_part(
 
 fn checked_targets(map: &BlueBrickMap, query: &RelayQuery) -> Result<Vec<Target>, String> {
     let mut targets = query.targets.clone();
-    brick_math::sort_by_key(&mut targets, |target| {
+    targets.sort_by_key(|target| {
         let at = target.brick();
         (at.layer, at.brick)
     });

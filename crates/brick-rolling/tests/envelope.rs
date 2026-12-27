@@ -381,39 +381,6 @@ fn a_train_reaches_only_the_track_joined_to_where_it_stands() {
 }
 
 #[test]
-fn track_between_two_pieces_that_cannot_be_read_is_still_swept() {
-    let middle = Element::line(Point::exact(0.0, 0.0), Point::exact(2000.0, 0.0));
-    let edge = |elements: Vec<Element>, owner: u32| GuideEdge {
-        elements,
-        rail: RailBand::level(0.0),
-        owner,
-    };
-    let track = Loop {
-        edges: vec![
-            edge(vec![middle], 0),
-            edge(vec![reversed(&middle)], 0),
-            edge(Vec::new(), 1),
-            edge(Vec::new(), 1),
-            edge(Vec::new(), 2),
-            edge(Vec::new(), 2),
-        ],
-        next: vec![vec![2], vec![5], Vec::new(), vec![1], vec![0], Vec::new()],
-    };
-    let mut envelope = Envelope::new(
-        &track,
-        vec![Train {
-            section: coach(),
-            starts: vec![0],
-        }],
-    );
-    let on_the_rails = plan_box(900.0, 1100.0, -10.0, 10.0, 0.0, 100.0);
-    assert!(matches!(
-        envelope.check(&[on_the_rails], BUDGET),
-        Verdict::Conflict(_)
-    ));
-}
-
-#[test]
 fn a_model_only_one_train_reaches_names_that_train_even_when_both_trains_share_the_section() {
     let mut track = oval();
     let detached = Element::line(Point::exact(0.0, 5000.0), Point::exact(2000.0, 5000.0));

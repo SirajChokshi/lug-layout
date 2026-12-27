@@ -16,7 +16,6 @@ import { fetchWithRetry } from "../fetch-retry.ts";
 import { byCodePoints } from "../code-point-order.ts";
 import { parseLdraw } from "../ldraw/parse.ts";
 import { publicBucketNetwork } from "../publication/public-bucket-reads.ts";
-import { putIfAbsent, type StoredEncoding } from "../put-if-absent.ts";
 import { encodeObjectPath, sha256Hex, type ObjectStore } from "../r2.ts";
 
 const LIBRARY_DIRECTORIES = ["parts/", "p/"] as const;
@@ -27,6 +26,7 @@ const INDEX_FORMAT = 1;
 const INDEX_PREFIX = "index";
 const TEXT_CONTENT_TYPE = "text/plain; charset=utf-8";
 const JSON_CONTENT_TYPE = "application/json";
+const IMMUTABLE = "public, max-age=31536000, immutable";
 const UPLOAD_CONCURRENCY = 32;
 const READ_CONCURRENCY = 32;
 const HTTP_NOT_FOUND = 404;
@@ -212,11 +212,21 @@ function emptyIndex(archive: PinnedArchive): LibraryIndex {
   };
 }
 
+async function putIfAbsent(
+  store: ObjectStore,
+  key: string,
+  body: Uint8Array,
+  contentType: string,
+): Promise<boolean> {
+  if (await store.has(key)) return false;
+  await store.put(key, body, { "Content-Type": contentType, "Cache-Control": IMMUTABLE });
+  return true;
+}
+
 export async function uploadLibrary(
   store: ObjectStore,
   index: LibraryIndex,
   directory: string,
-  encoding: StoredEncoding,
 ): Promise<UploadResult> {
   let uploaded = 0;
   let present = 0;
@@ -229,14 +239,13 @@ export async function uploadLibrary(
         throw new Error(`${join(directory, path)} changed since it was extracted`);
       }
       const key = libraryObjectKey(index.source, path);
-      if (await putIfAbsent(store, key, bytes, TEXT_CONTENT_TYPE, encoding)) uploaded += 1;
+      if (await putIfAbsent(store, key, bytes, TEXT_CONTENT_TYPE)) uploaded += 1;
       else present += 1;
     }
   };
   await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
   const indexBytes = new TextEncoder().encode(`${JSON.stringify(index)}\n`);
-  const indexKey = libraryIndexKey(index.source);
-  if (await putIfAbsent(store, indexKey, indexBytes, JSON_CONTENT_TYPE, encoding)) {
+  if (await putIfAbsent(store, libraryIndexKey(index.source), indexBytes, JSON_CONTENT_TYPE)) {
     uploaded += 1;
   } else {
     present += 1;

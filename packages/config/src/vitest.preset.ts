@@ -6,18 +6,15 @@ import { COLLECTS_ON_THE_MAIN_THREAD, TIERS_UP_WITHIN_THE_WARM_UP } from "./allo
 import { longestFirst } from "./longest-first.ts";
 import {
   testUnits,
-  unitSeconds,
   unitsInShard,
   type TestShard,
   type TestUnit,
   type TestWeights,
-  type UnitSeconds,
 } from "./test-units.ts";
 
 declare module "vitest" {
   interface ProvidedContext {
     testShard: TestShard;
-    testUnitSeconds: UnitSeconds;
   }
 }
 
@@ -87,14 +84,7 @@ export function nodeProjectsWithAllocation(
   weights: TestWeights = EVEN,
 ) {
   const units = testUnits(globSync(TESTS).toSorted(), weights.parts);
-  const here = testShard === null ? units : unitsInShard(units, weights, testShard);
-  const partName = ({ file, part }: TestUnit): string =>
-    `${name}-${basename(file, ".test.ts")}-${part?.index ?? 0}`;
-  const partSeconds = new Map(
-    here.flatMap((unit) =>
-      unit.part === null ? [] : [[partName(unit), unitSeconds(unit, weights)] as const],
-    ),
-  );
+  const here = testShard === null ? units : unitsInShard(units, weights.seconds, testShard);
   const whole = here.filter(({ part }) => part === null);
   const node = {
     ...nodePreset.test,
@@ -109,16 +99,15 @@ export function nodeProjectsWithAllocation(
     setupFiles: [...setupFiles],
   };
   const projects = [
-    ...here.flatMap((unit) => {
-      const { file, part } = unit;
+    ...here.flatMap(({ file, part }) => {
       if (part === null) return [];
       const preset = ALLOCATION_TEST.test(file) ? allocation : node;
       return {
         ...preset,
-        name: partName(unit),
+        name: `${name}-${basename(file, ".test.ts")}-${part.index}`,
         include: [file],
         setupFiles: [TEST_SHARD_SETUP, ...preset.setupFiles],
-        provide: { testShard: part, testUnitSeconds: weights.unitSeconds?.[file] ?? {} },
+        provide: { testShard: part },
       };
     }),
     { ...node, name, include: filesOf(whole.filter(({ file }) => !ALLOCATION_TEST.test(file))) },
@@ -131,11 +120,7 @@ export function nodeProjectsWithAllocation(
   return defineConfig({
     test: {
       maxWorkers: "100%",
-      sequence: {
-        sequencer: longestFirst(
-          (project, file) => partSeconds.get(project) ?? weights.seconds[file] ?? 0,
-        ),
-      },
+      sequence: { sequencer: longestFirst(weights.seconds) },
       projects: projects.filter(({ include }) => include.length > 0).map((test) => ({ test })),
     },
   });

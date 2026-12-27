@@ -5,16 +5,10 @@ import { inject, injectable } from "inversify";
 import type { ITableGround } from "../ground/table-ground.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementBoxes, placementsBox } from "../plan/placements-box.ts";
-import { PLAN_SERVICE, TABLE_GROUND, VIEW_PREFERENCES_STORE } from "../tokens.ts";
-import type {
-  IViewPreferencesStore,
-  ScrollChoice,
-  ScrollGesture,
-} from "../view/view-preferences.ts";
+import { PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
 import { BOX_FLOATS, boxFloats, unionBox, type FitBox } from "./projected-fit.ts";
 import {
   ViewCamera,
-  storedPose,
   type CameraTarget,
   TWO_FINGER_SPREAD_RATIO,
   ZOOM_REQUEST_FLOATS,
@@ -29,7 +23,8 @@ import {
 export { FOOTPRINT_FLOATS, FRAME_MARGIN } from "./view-camera.ts";
 
 export type { CapturedView, GroundDirection, ViewMode } from "./view-camera.ts";
-export type { ScrollChoice, ScrollGesture } from "../view/view-preferences.ts";
+export type ScrollGesture = "zoom" | "pan";
+export type ScrollChoice = "auto" | ScrollGesture;
 
 export interface CameraSnapshot {
   readonly mode: ViewMode;
@@ -42,7 +37,6 @@ export interface WheelInput {
   readonly deltaMode: number;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
-  readonly shiftKey: boolean;
   readonly eventTimeMs: number;
   readonly ndcX: number;
   readonly ndcY: number;
@@ -60,20 +54,14 @@ export interface IEditorCamera {
   swapsOnly(): boolean;
   onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
-  pan(
-    fromNdcX: number,
-    fromNdcY: number,
-    toNdcX: number,
-    toNdcY: number,
-    surface: Float64Array | null,
-  ): void;
+  pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   twoFingerMove(move: Float64Array): void;
-  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array, surface: Float64Array | null): void;
+  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void;
   orbitRequest(request: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
@@ -103,7 +91,6 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
   captureView(): CapturedView;
   resumeView(view: CapturedView): void;
-  storeInstead(view: CapturedView | null): void;
   keepInView(x: number, y: number, z: number, share: number): void;
   placeView(view: SavedViewV1): void;
   placeViewInSafeArea(view: SavedViewV1): void;
@@ -221,7 +208,7 @@ export class EditorCamera implements IEditorCamera {
   private readonly framingListeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
-  private state: CameraSnapshot;
+  private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
   private fitsPlan = false;
   private emptyWorld: WorldBox | null = null;
   private opening: SavedViewV1 | null = null;
@@ -234,15 +221,12 @@ export class EditorCamera implements IEditorCamera {
   private wheelGestureLastMs = Number.NEGATIVE_INFINITY;
   private framesSinceWheel = Number.POSITIVE_INFINITY;
   private held = false;
-  private storedInstead: CapturedView | null = null;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: CameraTarget,
     @inject(PLAN_SERVICE) private readonly plans: IPlanService,
     @inject(TABLE_GROUND) private readonly ground: Pick<ITableGround, "emptyWorldStage">,
-    @inject(VIEW_PREFERENCES_STORE) private readonly preferences: IViewPreferencesStore,
   ) {
-    this.state = { mode: "orbit", scroll: preferences.load().scroll ?? "auto" };
     this.opening = this.view.savedView();
     this.frameOpening(this.opening, this.emptyWorldBox());
   }
@@ -324,14 +308,8 @@ export class EditorCamera implements IEditorCamera {
     this.view.apply(this.backend);
   }
 
-  pan(
-    fromNdcX: number,
-    fromNdcY: number,
-    toNdcX: number,
-    toNdcY: number,
-    surface: Float64Array | null,
-  ): void {
-    this.view.grabPan(fromNdcX, fromNdcY, toNdcX, toNdcY, surface);
+  pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
+    this.view.grabPan(fromNdcX, fromNdcY, toNdcX, toNdcY);
     this.view.apply(this.backend);
   }
 
@@ -374,7 +352,7 @@ export class EditorCamera implements IEditorCamera {
       this.zoomToward(anchor, false);
       return;
     }
-    if (!input.shiftKey && this.scrollGesture(input) === "zoom") {
+    if (this.scrollGesture(input) === "zoom") {
       request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
       this.zoomToward(anchor, true);
       return;
@@ -451,20 +429,20 @@ export class EditorCamera implements IEditorCamera {
   }
 
   twoFingerMove(move: Float64Array): void {
-    if (!this.panWithFingers(move, null)) return;
+    if (!this.panWithFingers(move)) return;
     this.view.zoomByRatioAtMove(move);
     this.view.apply(this.backend);
   }
 
-  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array, surface: Float64Array | null): void {
-    if (!this.panWithFingers(move, surface)) return;
+  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void {
+    if (!this.panWithFingers(move)) return;
     if (this.state.mode === "plan") this.view.zoomByRatioAtMove(move);
     else this.view.zoomByRatioAboutMove(anchor, move);
     this.view.apply(this.backend);
   }
 
-  private panWithFingers(move: Float64Array, surface: Float64Array | null): boolean {
-    this.view.grabPanMove(move, surface);
+  private panWithFingers(move: Float64Array): boolean {
+    this.view.grabPanMove(move);
     this.view.apply(this.backend);
     const spreads = (move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0;
     if (spreads) this.limitZoomOut();
@@ -495,7 +473,6 @@ export class EditorCamera implements IEditorCamera {
 
   setScroll(scroll: ScrollChoice): void {
     this.update({ scroll });
-    this.preferences.save({ scroll });
   }
 
   setReducedMotion(reduced: boolean): void {
@@ -581,7 +558,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   follow(x: number, z: number): void {
-    this.view.glideAfter(x, z);
+    this.view.follow(x, z);
   }
 
   viewPlan(planId: string): void {
@@ -609,12 +586,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   storedView(): SavedViewV1 {
-    if (this.stillOpening()) return this.view.placeholderView();
-    return this.storedInstead ? storedPose(this.storedInstead) : this.view.storedView();
-  }
-
-  storeInstead(view: CapturedView | null): void {
-    this.storedInstead = view;
+    return this.stillOpening() ? this.view.placeholderView() : this.view.storedView();
   }
 
   matchesView(view: SavedViewV1): boolean {

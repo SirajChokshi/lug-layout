@@ -10,7 +10,6 @@ import {
   type Publication,
 } from "../publication/pinned-publication.ts";
 import { referencedNames } from "../publication/referenced-names.ts";
-import { RECORD_PACK_TYPE } from "../put-if-absent.ts";
 import { LIBRARY_BAKE_INDEX } from "./assemble.ts";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -18,7 +17,6 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".bin": "application/octet-stream",
   ".glb": "model/gltf-binary",
   ".glyph": "application/octet-stream",
-  ".pack": RECORD_PACK_TYPE,
 };
 const LIBRARY_BAKE_FILE_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(CONTENT_TYPES));
 

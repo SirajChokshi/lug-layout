@@ -34,7 +34,6 @@ const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
 const ZOOM_GLIDE_DONE = 1e-4;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
-const MIN_GRAB_SLOPE = 0.08;
 const ZOOM_ANCHOR_REACH_FACTOR = 3;
 const ZOOM_OUT_FIT_FACTOR = 4;
 const SCROLL_PAN_MAX_SHARE = 0.25;
@@ -64,11 +63,6 @@ const ZOOM_ANCHOR_Y = 1;
 const ZOOM_ANCHOR_Z = 2;
 const ZOOM_LOG_SCALE = 3;
 const ZOOM_FLOATS = 4;
-const SLIDE_RIGHT_PX = 0;
-const SLIDE_DOWN_PX = 1;
-const SLIDE_DEPTH = 2;
-const SLIDE_FLOATS = 3;
-const GROUND_POINT: Readonly<Float64Array> = new Float64Array([0, GROUND_Y_LDU, 0]);
 
 export type CameraTarget = Pick<ISceneBackend, "setView">;
 
@@ -116,12 +110,6 @@ export interface CapturedView {
   readonly orbitYaw: number;
   readonly orbitPitch: number;
   readonly orbitTargetY: number;
-}
-
-export function storedPose(view: CapturedView): SavedViewV1 {
-  const { mode, pose, orbitYaw, orbitPitch, orbitTargetY } = view;
-  if (mode !== "plan") return pose;
-  return { ...pose, targetY: orbitTargetY, yaw: orbitYaw, pitch: orbitPitch };
 }
 
 function requireFiniteTarget(x: number, z: number): void {
@@ -173,7 +161,6 @@ export class ViewCamera {
   private readonly ndc = new Float64Array(2);
   private readonly direction = new Float64Array(2);
   private readonly zoom = new Float64Array(ZOOM_FLOATS);
-  private readonly slide = new Float64Array(SLIDE_FLOATS);
 
   constructor(fovYDegrees: number) {
     this.tanHalfFov = Math.tan((fovYDegrees * Math.PI) / 360);
@@ -257,27 +244,20 @@ export class ViewCamera {
     );
   }
 
-  grabPan(
-    fromNdcX: number,
-    fromNdcY: number,
-    toNdcX: number,
-    toNdcY: number,
-    surface: Float64Array | null = null,
-  ): void {
+  grabPan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
     const grab = this.grab;
     grab[TWO_FINGER_FROM_NDC_X] = fromNdcX;
     grab[TWO_FINGER_FROM_NDC_Y] = fromNdcY;
     grab[TWO_FINGER_TO_NDC_X] = toNdcX;
     grab[TWO_FINGER_TO_NDC_Y] = toNdcY;
-    this.grabPanMove(grab, surface);
+    this.grabPanMove(grab);
   }
 
-  grabPanMove(move: Float64Array, surface: Float64Array | null): void {
+  grabPanMove(move: Float64Array): void {
     this.settle();
-    const plane = surface ?? GROUND_POINT;
     if (
-      this.castGrab(move, TWO_FINGER_FROM_NDC_X, plane, this.grabbed) &&
-      this.castGrab(move, TWO_FINGER_TO_NDC_X, plane, this.hit)
+      this.castGround(move, TWO_FINGER_FROM_NDC_X, this.grabbed) &&
+      this.castGround(move, TWO_FINGER_TO_NDC_X, this.hit)
     ) {
       this.pose.targetX += (this.grabbed[0] ?? 0) - (this.hit[0] ?? 0);
       this.pose.targetZ += (this.grabbed[1] ?? 0) - (this.hit[1] ?? 0);
@@ -287,39 +267,15 @@ export class ViewCamera {
     const fromNdcY = move[TWO_FINGER_FROM_NDC_Y] ?? 0;
     const toNdcX = move[TWO_FINGER_TO_NDC_X] ?? 0;
     const toNdcY = move[TWO_FINGER_TO_NDC_Y] ?? 0;
-    const slide = this.slide;
-    slide[SLIDE_RIGHT_PX] = ((fromNdcX - toNdcX) * this.widthPx) / 2;
-    slide[SLIDE_DOWN_PX] = ((toNdcY - fromNdcY) * this.heightPx) / 2;
-    slide[SLIDE_DEPTH] = this.pose.distance;
-    if (surface && !this.orthographic) this.depthInto(surface, slide);
-    this.slideView();
-  }
-
-  private depthInto(point: Float64Array, slide: Float64Array): void {
-    const { pose } = this;
-    const cosPitch = Math.cos(pose.pitch);
-    const ahead =
-      pose.distance -
-      ((point[0] ?? 0) - pose.targetX) * cosPitch * Math.cos(pose.yaw) -
-      ((point[1] ?? 0) - pose.targetY) * Math.sin(pose.pitch) -
-      ((point[2] ?? 0) - pose.targetZ) * cosPitch * Math.sin(pose.yaw);
-    slide[SLIDE_DEPTH] = Math.min(Math.max(ahead, MIN_DISTANCE_LDU), pose.distance);
+    this.scrollPan(
+      ((fromNdcX - toNdcX) * this.widthPx) / 2,
+      ((toNdcY - fromNdcY) * this.heightPx) / 2,
+    );
   }
 
   scrollPan(dxPx: number, dyPx: number): void {
     this.settle();
-    const slide = this.slide;
-    slide[SLIDE_RIGHT_PX] = dxPx;
-    slide[SLIDE_DOWN_PX] = dyPx;
-    slide[SLIDE_DEPTH] = this.pose.distance;
-    this.slideView();
-  }
-
-  private slideView(): void {
-    const slide = this.slide;
-    const dxPx = slide[SLIDE_RIGHT_PX] ?? 0;
-    const dyPx = slide[SLIDE_DOWN_PX] ?? 0;
-    const lduPerPx = (2 * (slide[SLIDE_DEPTH] ?? 0) * this.tanHalfFov) / this.heightPx;
+    const lduPerPx = (2 * this.halfHeight) / this.heightPx;
     const along = lduPerPx / Math.max(Math.sin(this.pose.pitch), Math.sin(MIN_PITCH));
     const sinYaw = Math.sin(this.pose.yaw);
     const cosYaw = Math.cos(this.pose.yaw);
@@ -546,13 +502,7 @@ export class ViewCamera {
     const view = this.savedView();
     if (this.mode !== "plan") return view;
     const orbit = this.orbitAngles;
-    return { ...view, targetY: this.orbitHeightAt(view), yaw: orbit.yaw, pitch: orbit.pitch };
-  }
-
-  private orbitHeightAt({ targetX, targetZ }: SavedViewV1): number {
-    const orbit = this.orbitAngles;
-    const stayed = targetX === orbit.targetX && targetZ === orbit.targetZ;
-    return stayed ? orbit.targetY : GROUND_Y_LDU;
+    return { ...view, targetY: orbit.targetY, yaw: orbit.yaw, pitch: orbit.pitch };
   }
 
   matchesView(view: SavedViewV1): boolean {
@@ -610,7 +560,7 @@ export class ViewCamera {
       pose: { targetX, targetY, targetZ, distance, yaw, pitch },
       orbitYaw: orbit.yaw,
       orbitPitch: orbit.pitch,
-      orbitTargetY: this.mode === "plan" ? this.orbitHeightAt(settled) : targetY,
+      orbitTargetY: orbit.targetY,
     };
   }
 
@@ -625,9 +575,7 @@ export class ViewCamera {
     this.to.pitch = pose.pitch;
     this.orbitAngles.yaw = view.orbitYaw;
     this.orbitAngles.pitch = view.orbitPitch;
-    this.orbitAngles.targetX = pose.targetX;
     this.orbitAngles.targetY = view.orbitTargetY;
-    this.orbitAngles.targetZ = pose.targetZ;
     if (view.mode === "orbit") this.orthographic = false;
     this.mode = view.mode;
     this.startTween();
@@ -780,14 +728,6 @@ export class ViewCamera {
     this.framing = boxes;
   }
 
-  glideAfter(x: number, z: number): void {
-    requireFiniteTarget(x, z);
-    if (this.tweening) {
-      this.follow(x, z);
-      this.framing = null;
-    } else this.centreOn(x, z);
-  }
-
   centreOn(x: number, z: number): void {
     this.glideTo(x, GROUND_Y_LDU, z);
   }
@@ -814,7 +754,7 @@ export class ViewCamera {
       this.orthographic = false;
       this.to.yaw = this.orbitAngles.yaw;
       this.to.pitch = this.orbitAngles.pitch;
-      if (this.mode === "plan") this.to.targetY = this.orbitHeightAt(this.to);
+      if (this.mode === "plan") this.to.targetY = this.orbitAngles.targetY;
     }
     this.mode = mode;
     const boxes = box ? boxFloats(box) : null;
@@ -1038,23 +978,6 @@ export class ViewCamera {
     out[3] = dirX / length;
     out[4] = dirY / length;
     out[5] = dirZ / length;
-  }
-
-  private castGrab(
-    ndc: Float64Array,
-    index: number,
-    plane: Readonly<Float64Array>,
-    out: Float64Array,
-  ): boolean {
-    const ray = this.ray;
-    this.castRay(ndc, index, ray);
-    const dirY = ray[4] ?? 0;
-    if (dirY > -MIN_GRAB_SLOPE) return false;
-    const t = ((plane[1] ?? 0) - (ray[1] ?? 0)) / dirY;
-    if (t <= 0) return false;
-    out[0] = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
-    out[1] = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
-    return true;
   }
 
   private castGround(ndc: Float64Array, index: number, out: Float64Array): boolean {

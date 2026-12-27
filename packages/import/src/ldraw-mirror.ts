@@ -1,6 +1,6 @@
 import { type PartFileCount, UNCOUNTED_FILES } from "./import-progress.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
-import type { ILibraryListing, ListedFiles } from "./library-listing.ts";
+import type { ILibraryListing } from "./library-listing.ts";
 import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 
 export interface MirrorSource {
@@ -86,12 +86,7 @@ export class LdrawMirror {
   }
 
   private async fetched(path: string): Promise<string | undefined> {
-    if (this.listing !== null) {
-      const listed = await this.listed(this.listing, path);
-      if (!listed.files.has(path)) return undefined;
-      const shipped = listed.texts.get(path);
-      if (shipped !== undefined) return this.read(shipped);
-    }
+    if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
     const cacheKey = `ldraw-file/${this.pinnedPath(path)}`;
     const kept = await this.cache.get(cacheKey);
     if (kept !== undefined) return this.read(new TextDecoder().decode(kept));
@@ -119,7 +114,7 @@ export class LdrawMirror {
     return text;
   }
 
-  private async listed(listing: ILibraryListing, path: string): Promise<ListedFiles> {
+  private async lists(listing: ILibraryListing, path: string): Promise<boolean> {
     const listed = await listing.read().catch((error: unknown) => {
       throw new PartLibraryUnanswered(path, error);
     });
@@ -129,7 +124,7 @@ export class LdrawMirror {
         new Error(`the library listing is of ${listed.source.repo}@${listed.source.commit}`),
       );
     }
-    return listed;
+    return listed.files.has(path);
   }
 
   async unlisted(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {

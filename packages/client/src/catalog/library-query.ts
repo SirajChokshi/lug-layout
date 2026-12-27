@@ -6,8 +6,7 @@ export type QueryTerm =
   | { readonly kind: "number"; readonly number: string; readonly negated: boolean };
 
 const QUERY_TERM = /([+-]?)(?:"([^"]*)"?|#(\S+)|(\S+))/gu;
-const UNFINISHED_SIZE = /(\d+)\s*(?:[x×*]|by)\s*$/u;
-const SLASHED_SIZE = /(?<![\p{L}\d/])(\d)\/(\d{1,2})(?![\p{L}\d/])/gu;
+const UNFINISHED_SIZE = /(\d+)\s*[x×]\s*$/u;
 const EXCLUDE = "-";
 const SPACE = " ";
 const LETTERS = /^\p{L}+$/u;
@@ -20,22 +19,6 @@ export function termWords(term: QueryTerm): ReadonlyArray<string> {
       return term.words;
     case "number":
       return [term.number];
-    default: {
-      const unhandled: never = term;
-      throw new Error(`unhandled query term ${String(unhandled)}`);
-    }
-  }
-}
-
-function termText(term: QueryTerm): string {
-  const sign = term.negated ? EXCLUDE : "";
-  switch (term.kind) {
-    case "word":
-      return `${sign}${term.word}`;
-    case "phrase":
-      return `${sign}"${term.words.join(SPACE)}"`;
-    case "number":
-      return `${sign}#${term.number}`;
     default: {
       const unhandled: never = term;
       throw new Error(`unhandled query term ${String(unhandled)}`);
@@ -66,9 +49,7 @@ function compoundsOf(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<ReadonlyArr
 
 function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   const terms: QueryTerm[] = [];
-  const normalized = normalizedSearchText(text)
-    .replace(SLASHED_SIZE, "$1x$2")
-    .replace(UNFINISHED_SIZE, "$1x");
+  const normalized = normalizedSearchText(text).replace(UNFINISHED_SIZE, "$1x");
   for (const [, sign, phrase, number, plain] of normalized.matchAll(QUERY_TERM)) {
     const negated = sign === EXCLUDE;
     if (phrase !== undefined) {
@@ -83,10 +64,6 @@ function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   return terms;
 }
 
-function plainWords(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<string> {
-  return terms.flatMap((term) => (term.kind === "word" && !term.negated ? [term.word] : []));
-}
-
 export class LibraryQuery {
   readonly constraints: ReadonlyArray<QueryTerm>;
   readonly remoteText: string;
@@ -96,7 +73,7 @@ export class LibraryQuery {
 
   private constructor(
     readonly text: string,
-    private readonly typed: ReadonlyArray<QueryTerm>,
+    typed: ReadonlyArray<QueryTerm>,
   ) {
     this.terms = typed.map(stemmed);
     this.compounds = compoundsOf(typed).map((terms) => terms.map(stemmed));
@@ -110,26 +87,6 @@ export class LibraryQuery {
   static parse(text: string): LibraryQuery {
     const trimmed = text.trim();
     return new LibraryQuery(trimmed, parsedTerms(trimmed));
-  }
-
-  get words(): ReadonlyArray<string> {
-    return plainWords(this.terms);
-  }
-
-  get joinedWords(): ReadonlyArray<ReadonlyArray<string>> {
-    return this.compounds.map(plainWords);
-  }
-
-  withWords(respelt: ReadonlyArray<ReadonlyArray<string>>): LibraryQuery {
-    let nth = 0;
-    const terms = this.typed.flatMap((term): ReadonlyArray<QueryTerm> => {
-      if (term.kind !== "word" || term.negated) return [term];
-      const words = respelt[nth++] ?? [];
-      return words.length === 1 && words[0] === stem(term.word)
-        ? [term]
-        : words.map((word) => ({ ...term, word }));
-    });
-    return new LibraryQuery(terms.map(termText).join(SPACE), terms);
   }
 
   get isEmpty(): boolean {

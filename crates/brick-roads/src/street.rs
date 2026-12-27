@@ -34,7 +34,7 @@ impl RoadSurface {
             .into_iter()
             .filter(|walk| walk.cells * STRONGEST_SHARE >= strongest)
             .collect();
-        brick_math::sort_by_key(&mut sides, |walk| Reverse(walk.cells));
+        sides.sort_by_key(|walk| Reverse(walk.cells));
         sides
     }
 

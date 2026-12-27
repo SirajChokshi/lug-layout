@@ -3,7 +3,6 @@ import {
   modelImportWarns,
   type IEditor,
   type IOutcomes,
-  leftOutKey,
   type LeftOutLine,
   type ModelImportView,
   type ReportedOutcome,
@@ -11,8 +10,6 @@ import {
   type WorldFileOpeningView,
 } from "@brr/client";
 import { useState } from "react";
-import { useConfirmations } from "./confirm-dialog.tsx";
-import { InspectorSection } from "./inspector-section.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
@@ -67,9 +64,8 @@ function LeftOutReport({
   readonly file: string;
   readonly pieces: ReadonlyArray<LeftOutLine>;
 }) {
-  const count = pieces.reduce((sum, piece) => sum + piece.quantity, 0);
   return (
-    <details className="model-import-report" data-left-out={count}>
+    <details className="model-import-report" data-left-out={pieces.length}>
       <summary>Import report</summary>
       <section className="module-report" data-file={file}>
         <h2>{file}</h2>
@@ -77,11 +73,10 @@ function LeftOutReport({
           <div>
             <dt>Left out</dt>
             <dd>
-              {plural(count, "piece", "pieces")}, not drawn, checked or counted
+              {plural(pieces.length, "piece", "pieces")}, not drawn, checked or counted
               <ul>
                 {pieces.map((piece) => (
-                  <li key={leftOutKey(piece)} data-piece={piece.name}>
-                    {piece.quantity}×{" "}
+                  <li key={`${piece.layout}-${piece.name}-${piece.reason}`} data-piece={piece.name}>
                     {piece.layout === file ? piece.name : `${piece.name} from ${piece.layout}`}:{" "}
                     {piece.reason}
                   </li>
@@ -104,18 +99,11 @@ function UnloadedList({
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly readOnly: boolean;
 }) {
-  const confirmations = useConfirmations();
   if (unloaded.length === 0) return null;
   const onDelete = (item: UnloadedView): void => {
-    void confirmations
-      .ask({
-        title: `Delete ${item.label} from this world?`,
-        detail: "This can't be undone.",
-        action: "Delete",
-      })
-      .then((confirmed) => {
-        if (confirmed) editor.removeUnloaded(item.id);
-      });
+    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
+      editor.removeUnloaded(item.id);
+    }
   };
   return (
     <details className="world-unloaded">
@@ -204,7 +192,6 @@ function openingText({ file, model }: WorldFileOpeningView): string {
 }
 
 export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
-  const confirmations = useConfirmations();
   const [open, setOpen] = useState(false);
   const { world, storageError, storageWarnings, readOnly } = snapshot;
   const modelImport = snapshot.modelImport;
@@ -219,14 +206,12 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   const needsAttention =
     storageWarnings.length > 0 ||
     failedSave ||
-    world?.save === "deleted" ||
     snapshot.importRetry !== null ||
     openingFile !== null ||
     retriesWorld;
   const shown = open || needsAttention;
   const reports =
     needsAttention ||
-    snapshot.notRunning.length > 0 ||
     snapshot.unloaded.length > 0 ||
     (modelImport !== null && importCurrent) ||
     latest !== null ||
@@ -234,36 +219,28 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   if (!reports) return null;
 
   const onDiscard = (): void => {
-    const name = world?.name ?? "";
-    void confirmations
-      .ask(
-        snapshot.savedElsewhere
-          ? {
-              title: `Open the newer copy of "${name}"?`,
-              detail: "The edits this tab couldn't save will be dropped.",
-              action: "Open newer copy",
-            }
-          : {
-              title: `Discard the edits made since "${name}" was last saved?`,
-              detail: "The world goes back to its last save.",
-              action: "Discard",
-            },
-      )
-      .then((confirmed) => {
-        if (confirmed) void editor.discardUnsavedEdits();
-      });
+    const question = snapshot.savedElsewhere
+      ? `Open the newer copy of "${world?.name ?? ""}"? The edits this tab couldn't save will be dropped.`
+      : `Discard the edits made since "${world?.name ?? ""}" was last saved?`;
+    if (window.confirm(question)) {
+      void editor.discardUnsavedEdits();
+    }
   };
 
   return (
-    <InspectorSection
-      title="World"
+    <details
       className="world-menu"
+      aria-label="World"
       open={shown}
-      onOpenChange={(opened) => {
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
         if (opened !== shown) setOpen(opened);
         if (opened) void editor.keepStoredWorld();
       }}
     >
+      <summary>
+        <h2>World</h2>
+      </summary>
       {world && failedSave && (
         <p className="world-name" data-world-id={world.id ?? ""} data-save={world.save}>
           <span>Not saved</span>
@@ -280,14 +257,6 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
         </p>
       )}
       <UnloadedList editor={editor} unloaded={snapshot.unloaded} readOnly={readOnly} />
-      {snapshot.notRunning.map((model) => (
-        <p key={model.item} className="world-warning" data-not-running={model.item}>
-          {model.label}
-          {model.placed > 1 ? ` ×${model.placed}` : ""}
-          {model.runs ? " runs on the rails, but " : " won't run on the rails: "}
-          {model.reason}
-        </p>
-      ))}
       {storageWarnings.map((warning) => (
         <p key={warning} className="error" data-storage="unstored">
           {warning}
@@ -320,6 +289,6 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
         </p>
       )}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
-    </InspectorSection>
+    </details>
   );
 }

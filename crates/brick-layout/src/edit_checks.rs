@@ -7,7 +7,7 @@ use crate::pose::LatticePose;
 use crate::rest::{Rest, RestError, RestFaces};
 use crate::solver::{ConnectionSolver, Placed, SolverConnector, SolverError};
 use crate::stud_rest::StudRest;
-use crate::support::{Anchor, SupportChains};
+use crate::support::SupportChains;
 use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
 
 const BUCKET: i64 = CHUNK_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
@@ -382,14 +382,6 @@ impl EditChecks {
             if seen.count == 0 && rest != Rest::Rests {
                 continue;
             }
-            self.stud_top_holders(worlds, other);
-            if self
-                .stud_holders
-                .iter()
-                .any(|holder| !self.removed.contains(holder))
-            {
-                continue;
-            }
             rests_on_removed |= rest == Rest::Rests;
             self.kept.push(other);
         }
@@ -476,21 +468,6 @@ impl EditChecks {
         Ok(seen.holding)
     }
 
-    fn stud_top_holders(&mut self, worlds: &EditWorlds<'_>, owner: i32) {
-        self.stud_holders.clear();
-        if let (Some(volumes), Some((surface, pose))) = (
-            worlds.bodies.local_volumes(owner),
-            worlds.solver.stud_surface(owner),
-        ) {
-            self.stud_rest.holders(
-                &*worlds.solver,
-                owner,
-                (surface, volumes, pose),
-                &mut self.stud_holders,
-            );
-        }
-    }
-
     pub fn support(
         &mut self,
         worlds: &mut EditWorlds<'_>,
@@ -509,29 +486,36 @@ impl EditChecks {
             holders.clear();
             let seen = self.mates(worlds.solver, worlds.joints, at, None, &mut holders)?;
             connections.push(seen.count - self.joints.len() as u32);
-            let connectorless = worlds
-                .solver
-                .facts(at.part)
-                .is_some_and(|facts| facts.is_empty())
-                && !worlds.joints.has_ends(owner);
-            let mut rooted = anchored || connectorless;
+            let mut rooted = anchored;
             self.nodes.clear();
-            if !rooted {
+            if !anchored {
                 for &holder in &holders {
                     if holder == owner as u32 {
                         continue;
                     }
                     if !worlds.bodies.holds(holder as i32) {
                         rooted = true;
+                    } else {
+                        self.nodes.push(holder);
                     }
-                    self.nodes.push(holder);
                 }
-                self.stud_top_holders(worlds, owner);
-                for &holder in &self.stud_holders {
-                    if !worlds.bodies.holds(holder) {
-                        rooted = true;
+                if let (Some(volumes), Some((surface, pose))) = (
+                    worlds.bodies.local_volumes(owner),
+                    worlds.solver.stud_surface(owner),
+                ) {
+                    self.stud_rest.holders(
+                        &*worlds.solver,
+                        owner,
+                        (surface, volumes, pose),
+                        &mut self.stud_holders,
+                    );
+                    for &holder in &self.stud_holders {
+                        if !worlds.bodies.holds(holder) {
+                            rooted = true;
+                        } else {
+                            self.nodes.push(holder as u32);
+                        }
                     }
-                    self.nodes.push(holder as u32);
                 }
                 worlds
                     .bodies
@@ -539,20 +523,12 @@ impl EditChecks {
                 for &holder in &self.slanted_holders {
                     if !worlds.bodies.holds(holder) {
                         rooted = true;
-                    }
-                    if !self.nodes.contains(&(holder as u32)) {
+                    } else if !self.nodes.contains(&(holder as u32)) {
                         self.nodes.push(holder as u32);
                     }
                 }
             }
-            let anchor = if anchored {
-                Anchor::Standing
-            } else if rooted {
-                Anchor::Assumed
-            } else {
-                Anchor::None
-            };
-            support.set(owner as u32, anchor, &self.nodes);
+            support.set(owner as u32, rooted, &self.nodes);
         }
         self.holders = holders;
         Ok(())

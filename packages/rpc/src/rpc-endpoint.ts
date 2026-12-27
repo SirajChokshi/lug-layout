@@ -5,8 +5,6 @@ interface RpcMessageEvent {
 export interface RpcPort {
   postMessage(message: unknown, transfer: Transferable[]): void;
   addEventListener(type: "message", listener: (event: RpcMessageEvent) => void): void;
-  onFailure?(listener: (reason: string) => void): void;
-  terminate?(): void;
 }
 
 export interface RpcProtocol {
@@ -26,7 +24,6 @@ const NO_REPLY = 0;
 
 interface Pending<Receive> {
   readonly resolve: (body: Receive) => void;
-  readonly reject: (reason: Error) => void;
 }
 
 export function isEnvelope(value: unknown): value is RpcEnvelope<unknown> {
@@ -41,34 +38,15 @@ export function isEnvelope(value: unknown): value is RpcEnvelope<unknown> {
   );
 }
 
-interface Outgoing<Body> {
-  protocol: string;
-  version: number;
-  id: number;
-  replyTo: number;
-  body: Body | undefined;
-}
-
-const NO_TRANSFER: Transferable[] = [];
-
 export class RpcEndpoint<Send, Receive> {
   private nextId = 1;
   private readonly pending = new Map<number, Pending<Receive>>();
   private handler: ((body: Receive, id: number) => void) | undefined;
-  private closed: Error | undefined;
-  private readonly outgoing: Outgoing<Send>;
 
   constructor(
     private readonly port: RpcPort,
     private readonly protocol: RpcProtocol,
   ) {
-    this.outgoing = {
-      protocol: protocol.name,
-      version: protocol.version,
-      id: 0,
-      replyTo: NO_REPLY,
-      body: undefined,
-    };
     port.addEventListener("message", (event) => this.receive(event.data));
   }
 
@@ -76,34 +54,29 @@ export class RpcEndpoint<Send, Receive> {
     this.handler = handler;
   }
 
-  post(body: Send, transfer: Transferable[] = NO_TRANSFER): void {
+  post(body: Send, transfer: Transferable[] = []): void {
     this.send(NO_REPLY, body, transfer);
   }
 
-  request(body: Send, transfer: Transferable[] = NO_TRANSFER): Promise<Receive> {
-    if (this.closed) return Promise.reject(this.closed);
+  request(body: Send, transfer: Transferable[] = []): Promise<Receive> {
     const id = this.send(NO_REPLY, body, transfer);
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    return new Promise((resolve) => this.pending.set(id, { resolve }));
   }
 
-  close(reason: Error): void {
-    this.closed = reason;
-    for (const { reject } of this.pending.values()) reject(reason);
-    this.pending.clear();
-  }
-
-  reply(to: number, body: Send, transfer: Transferable[] = NO_TRANSFER): void {
+  reply(to: number, body: Send, transfer: Transferable[] = []): void {
     this.send(to, body, transfer);
   }
 
   private send(replyTo: number, body: Send, transfer: Transferable[]): number {
     const id = this.nextId++;
-    const envelope = this.outgoing;
-    envelope.id = id;
-    envelope.replyTo = replyTo;
-    envelope.body = body;
+    const envelope: RpcEnvelope<Send> = {
+      protocol: this.protocol.name,
+      version: this.protocol.version,
+      id,
+      replyTo,
+      body,
+    };
     this.port.postMessage(envelope, transfer);
-    envelope.body = undefined;
     return id;
   }
 
@@ -115,13 +88,12 @@ export class RpcEndpoint<Send, Receive> {
       );
     }
     const body = data.body as Receive;
-    const { id, replyTo } = data;
-    const pending = this.pending.get(replyTo);
+    const pending = this.pending.get(data.replyTo);
     if (pending) {
-      this.pending.delete(replyTo);
+      this.pending.delete(data.replyTo);
       pending.resolve(body);
       return;
     }
-    this.handler?.(body, id);
+    this.handler?.(body, data.id);
   }
 }

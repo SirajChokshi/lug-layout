@@ -5,7 +5,6 @@ import {
   RECENT_LIMIT,
   readPaletteMemory,
   withFavoriteToggled,
-  withItemsSwapped,
   withRecent,
 } from "./palette-memory.ts";
 
@@ -16,20 +15,6 @@ it("keeps recents newest first, once each, and only the last few", () => {
   for (let i = 0; i < RECENT_LIMIT + 3; i++) memory = withRecent(memory, `p${i}`);
   expect(memory.recents).toHaveLength(RECENT_LIMIT);
   expect(memory.recents[0]).toBe(`p${RECENT_LIMIT + 2}`);
-});
-
-it("lists an updated model where its old version stood in the recents and the favourites, once", () => {
-  const memory = {
-    ...EMPTY_PALETTE_MEMORY,
-    recents: ["new", "tree", "old"],
-    favorites: ["old", "tree"],
-  };
-
-  expect(withItemsSwapped(memory, new Set(["old"]), "new")).toEqual({
-    ...memory,
-    recents: ["new", "tree"],
-    favorites: ["new", "tree"],
-  });
 });
 
 it("toggles a favourite on and off without disturbing the others", () => {

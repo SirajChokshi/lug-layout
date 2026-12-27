@@ -87,7 +87,6 @@ export interface ITrackPiers {
 interface PierOffer {
   refId: number;
   settled: boolean;
-  unansweredIn?: number;
   readonly ready: Promise<void>;
 }
 
@@ -132,7 +131,6 @@ export class TrackPiers implements ITrackPiers {
   private taken = new Float64Array(BOX_FLOATS);
   private takenCount = 0;
   private waiting: PierOffer | null = null;
-  private requests = 0;
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -166,7 +164,6 @@ export class TrackPiers implements ITrackPiers {
     if (!kits) void this.books.ready().catch(() => undefined);
     if (!kits) return null;
     this.takenCount = 0;
-    if (!this.waiting) this.requests++;
     this.waiting = null;
     let chosen: PlacementPose[] | null = null;
     const { pieces, ground } = request;
@@ -253,9 +250,12 @@ export class TrackPiers implements ITrackPiers {
         cover(x, z, x + STUD_LDU, z + STUD_LDU);
       }
       for (let i = 0; i + 1 < restPoints.length; i += 2) {
-        const x = restPoints[i] ?? 0;
-        const z = restPoints[i + 1] ?? 0;
-        cover(x, z, x, z);
+        cover(
+          restPoints[i] ?? 0,
+          restPoints[i + 1] ?? 0,
+          restPoints[i] ?? 0,
+          restPoints[i + 1] ?? 0,
+        );
       }
     }
     if (minX > maxX || minZ > maxZ) ground.around(0, 0, 0, 0);
@@ -356,11 +356,13 @@ export class TrackPiers implements ITrackPiers {
     const color = trackColor ?? NO_TRACK_COLOR;
     const key = kit * TOPS + top;
     const known = this.offers.get(key, height, color);
-    const unansweredIn = known?.unansweredIn ?? this.requests;
-    if (known && unansweredIn === this.requests) return known;
+    if (known) return known;
     const chosenKit = kits[kit];
-    const stacked = top === FLAT_TOP ? flatPierStack : pierStack;
-    const stack = chosenKit ? stacked(chosenKit, height) : null;
+    const stack = !chosenKit
+      ? null
+      : top === FLAT_TOP
+        ? flatPierStack(chosenKit, height)
+        : pierStack(chosenKit, height);
     const colors = stack && pierColors(stack, trackColor);
     const file =
       chosenKit && stack && colors ? this.books.file(chosenKit, stack, colors, pierFile) : null;
@@ -371,9 +373,8 @@ export class TrackPiers implements ITrackPiers {
         file === null
           ? Promise.resolve()
           : this.imported(file).then((refId) => {
-              offer.refId = refId ?? NOT_PREPARED;
+              offer.refId = refId;
               offer.settled = true;
-              if (refId === null) offer.unansweredIn = this.requests;
             }),
     };
     this.offers.set(key, height, color, offer);
@@ -381,10 +382,9 @@ export class TrackPiers implements ITrackPiers {
     return offer;
   }
 
-  private async imported(file: PierFile): Promise<number | null> {
+  private async imported(file: PierFile): Promise<number> {
     const bytes = new TextEncoder().encode(file.text);
     const added = await this.session.addModelFile({ name: file.name, bytes }, "offer");
-    if (added.kind === "refused" && added.retry !== undefined) return null;
     if (added.kind === "refused") return NOT_PREPARED;
     return this.catalog.itemRefId(added.item) ?? NOT_PREPARED;
   }

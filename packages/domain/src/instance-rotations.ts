@@ -1,11 +1,12 @@
 const rotations = new WeakMap<object, Float64Array>();
 const NONE = new Float64Array(0);
 
-type ModelLineage = object;
+interface ModelLineage {
+  readonly trackHeading?: object;
+}
 
 function lineage(model: ModelLineage): object {
-  const heading = (model as { readonly trackHeading?: object }).trackHeading;
-  return heading ?? model;
+  return model.trackHeading ?? model;
 }
 
 export function withInstanceRotations<T extends ModelLineage>(model: T, matrices: Float64Array): T {

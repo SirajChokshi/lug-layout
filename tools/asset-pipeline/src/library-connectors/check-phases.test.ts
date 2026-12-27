@@ -36,13 +36,13 @@ describe("the phases of library-connectors --check", () => {
   it("runs every phase, in order, when no phase is named", () => {
     expect(selectedPhases([])).toEqual(CHECK_PHASES);
     expect(selectedPhases(["--check"])).toEqual(CHECK_PHASES);
-    expect(CHECK_PHASES).toEqual(["records", "end-faces", "moves", "seats", "pins"]);
+    expect(CHECK_PHASES).toEqual(["records", "end-faces", "moves", "seats"]);
   });
 
   it("builds what the whole check built and prepares nothing ahead of its records phase", () => {
     expect(phaseRun(selectedPhases(["--check"]))).toEqual({
-      phases: ["records", "end-faces", "moves", "seats", "pins"],
-      binaries: ["library-connectors", "track-geometry", "library-seats", "library-pins"],
+      phases: ["records", "end-faces", "moves", "seats"],
+      binaries: ["library-connectors", "track-geometry", "library-seats"],
       restoresInputsFirst: false,
       ensuresPinnedRecordsFirst: false,
     });
@@ -90,7 +90,7 @@ describe("the phases of library-connectors --check", () => {
     expect(phaseRun(["records", "seats"]).restoresInputsFirst).toBe(false);
   });
 
-  it("makes sure the pinned records are there for a seats or pins run that doesn't compute them", () => {
+  it("makes sure the pinned records are there for a seats run that doesn't compute them", () => {
     expect(phaseRun(["seats"])).toEqual({
       phases: ["seats"],
       binaries: ["library-seats"],
@@ -98,13 +98,6 @@ describe("the phases of library-connectors --check", () => {
       ensuresPinnedRecordsFirst: true,
     });
     expect(phaseRun(["moves", "seats"]).ensuresPinnedRecordsFirst).toBe(true);
-    expect(phaseRun(["pins"])).toEqual({
-      phases: ["pins"],
-      binaries: ["library-pins"],
-      restoresInputsFirst: true,
-      ensuresPinnedRecordsFirst: true,
-    });
-    expect(phaseRun(["records", "pins"]).ensuresPinnedRecordsFirst).toBe(false);
     expect(phaseRun(["records", "seats"]).ensuresPinnedRecordsFirst).toBe(false);
     expect(phaseRun(["end-faces", "moves"])).toEqual({
       phases: ["end-faces", "moves"],

@@ -1,12 +1,4 @@
-import {
-  newWorldName,
-  unusedVersionName,
-  type FileCommandId,
-  type IConfirmations,
-  type IEditor,
-  type IStarterWorlds,
-  type ReportedWorldExport,
-} from "@brr/client";
+import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
 import type { WorldIndexEntry, WorldVersionEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -19,15 +11,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
-import {
-  BLUEBRICK_FILE_ACCEPT,
-  blueBrickFile,
-  openBlueBrickFile,
-  openChosenFile,
-} from "./model-files.ts";
+import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -48,46 +34,19 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
-function deliverExport(exported: ReportedWorldExport): void {
-  try {
-    downloadBlob(
-      exported.fileName,
-      new Blob([exported.bytes.slice()], { type: "application/zip" }),
-    );
-  } catch (error) {
-    exported.undelivered(error);
-    return;
-  }
-  exported.delivered();
-}
-
-export function replacingUnsavedWorld(
-  editor: Pick<IEditor, "snapshot">,
-  confirmations: IConfirmations,
-  replacement: string,
-  replace: () => unknown,
-  cancel: () => void = () => undefined,
-): void {
-  const { storageError, unsavedEdits, world } = editor.snapshot();
-  if (storageError === null || !unsavedEdits) {
-    replace();
-    return;
-  }
-  void confirmations
-    .ask({
-      title: `Replace unsaved "${world?.name ?? ""}"?`,
-      detail: `Its unsaved edits will be lost when ${replacement} opens.`,
-      action: "Replace",
-    })
-    .then((confirmed) => {
-      if (confirmed) return replace();
-      cancel();
-      return undefined;
-    });
-}
-
 export function exportWorldFile(editor: IEditor): void {
-  void editor.exportWorld().then(deliverExport, () => undefined);
+  void editor.exportWorld().then((exported) => {
+    try {
+      downloadBlob(
+        exported.fileName,
+        new Blob([exported.bytes.slice()], { type: "application/zip" }),
+      );
+    } catch (error) {
+      exported.undelivered(error);
+      return;
+    }
+    exported.delivered();
+  });
 }
 
 export function exportLdrawFile(editor: IEditor): void {
@@ -121,7 +80,6 @@ function useStoredWorldCheck(editor: IEditor): void {
   useEffect(() => {
     const check = (): void => {
       void editor.keepStoredWorld();
-      void editor.saveAgainIfFailed();
     };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("pagehide", check);
@@ -138,10 +96,8 @@ export function useFileCommands(
   starters: IStarterWorlds,
   picker: ModelFilePicker,
 ): FileCommands {
-  const confirmations = useConfirmations();
   const worldInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
-  const planInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
   const [versions, setVersions] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
@@ -175,9 +131,6 @@ export function useFileCommands(
         case "import-layout":
           picker.pickLayout();
           return;
-        case "open-club-folder":
-          picker.pickClubFolder();
-          return;
         case "import-bluebrick":
           picker.pickBlueBrick();
           return;
@@ -193,22 +146,6 @@ export function useFileCommands(
         case "export-ldraw":
           exportLdrawFile(editor);
           return;
-        case "open-plan":
-          planInput.current?.click();
-          return;
-        case "save-plan": {
-          const { activePlan } = editor.snapshot();
-          if (activePlan === null) return;
-          void editor.exportPlan(activePlan).then((file) => {
-            if (file) {
-              downloadBlob(
-                file.fileName,
-                new Blob([file.bytes.slice()], { type: "application/zip" }),
-              );
-            }
-          });
-          return;
-        }
         default: {
           const unhandled: never = id;
           throw new Error(`unhandled file command ${String(unhandled)}`);
@@ -222,18 +159,12 @@ export function useFileCommands(
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void openChosenFile(editor, file, (added) => editor.addToWorld(added)).finally(() => {
-      input.value = "";
-    });
-  };
-
-  const onOpenPlan = (event: ChangeEvent<HTMLInputElement>): void => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-    void openChosenFile(editor, file, (chosen) => editor.openPlan(chosen)).finally(() => {
-      input.value = "";
-    });
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
   };
 
   const onImportWorld = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -247,20 +178,21 @@ export function useFileCommands(
       });
       return;
     }
-    replacingUnsavedWorld(
-      editor,
-      confirmations,
-      file.name,
-      () =>
-        openChosenFile(editor, file, ({ name, bytes }) => editor.importWorld(bytes, name)).finally(
-          () => {
-            input.value = "";
-          },
-        ),
-      () => {
+    const { storageError, placements, world } = editor.snapshot();
+    if (
+      storageError !== null &&
+      placements > 0 &&
+      !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)
+    ) {
+      input.value = "";
+      return;
+    }
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
+      .finally(() => {
         input.value = "";
-      },
-    );
+      });
   };
 
   const elements = (
@@ -280,14 +212,6 @@ export function useFileCommands(
         accept=".zip,application/zip"
         aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
         onChange={onAdd}
-      />
-      <input
-        ref={planInput}
-        className="world-import"
-        type="file"
-        accept=".zip,application/zip"
-        aria-label="Open a .brrplan.zip plan file"
-        onChange={onOpenPlan}
       />
       {worlds !== null && (
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
@@ -314,9 +238,9 @@ function savedText(savedMs: number, now: number): string {
   return `Saved ${savedDate.format(savedMs)}`;
 }
 
-export function contentsText(item: Pick<WorldIndexEntry, "placements" | "track">): string {
+function contentsText(item: WorldIndexEntry): string {
   if (item.placements === 0 && item.track === 0) return "Empty";
-  const parts = [plural(item.placements, "piece", "pieces")];
+  const parts = [plural(item.placements, "placement", "placements")];
   if (item.track > 0) parts.push(plural(item.track, "track piece", "track pieces"));
   return parts.join(" · ");
 }
@@ -433,13 +357,6 @@ function WorldRename({
   );
 }
 
-function deletePrompt(name: string, versions: number | null): string {
-  if (versions === 0) return `Delete "${name}"?`;
-  if (versions === null) return `Delete "${name}" and any named versions it has?`;
-  const going = versions === 1 ? "named version" : `${versions} named versions`;
-  return `Delete "${name}" and its ${going}?`;
-}
-
 function WorldRow({
   editor,
   item,
@@ -447,7 +364,6 @@ function WorldRow({
   disabled,
   now,
   onOpened,
-  onDeleted,
 }: {
   readonly editor: IEditor;
   readonly item: WorldIndexEntry;
@@ -455,27 +371,10 @@ function WorldRow({
   readonly disabled: boolean;
   readonly now: number;
   readonly onOpened: () => void;
-  readonly onDeleted: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const confirmations = useConfirmations();
-  const deleting = useRef(false);
-  const onDelete = async (): Promise<void> => {
-    if (deleting.current) return;
-    deleting.current = true;
-    try {
-      const versions = await editor.versionCount(item.id);
-      const contents =
-        item.placements === 0 && item.track === 0 ? "It is empty" : `It has ${contentsText(item)}`;
-      const confirmed = await confirmations.ask({
-        title: deletePrompt(item.name, versions),
-        detail: `${contents}. This can't be undone.`,
-        action: "Delete",
-      });
-      if (confirmed) await editor.deleteWorld(item.id).then(onDeleted);
-    } finally {
-      deleting.current = false;
-    }
+  const onDelete = (): void => {
+    if (window.confirm(`Delete "${item.name}"?`)) void editor.deleteWorld(item.id);
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -502,7 +401,6 @@ function WorldRow({
         ) : (
           <button
             type="button"
-            aria-label={`Open ${item.name}`}
             disabled={disabled}
             onClick={() =>
               void editor.openWorld(item.id).then((opened) => {
@@ -521,12 +419,7 @@ function WorldRow({
         >
           Rename
         </button>
-        <button
-          type="button"
-          aria-label={`Delete ${item.name}`}
-          disabled={disabled}
-          onClick={() => void onDelete()}
-        >
+        <button type="button" disabled={disabled} onClick={onDelete}>
           Delete
         </button>
       </span>
@@ -597,9 +490,6 @@ function WorldsDialog({
               disabled={!stored}
               now={openedAt}
               onOpened={onClose}
-              onDeleted={() => {
-                if (document.activeElement === document.body) dialog.current?.focus();
-              }}
             />
           ))}
         </ul>
@@ -637,26 +527,16 @@ function VersionRow({
   comparing,
   writable,
   onCompare,
-  onOpened,
 }: {
   readonly editor: IEditor;
   readonly version: WorldVersionEntry;
   readonly comparing: boolean;
   readonly writable: boolean;
   readonly onCompare: () => void;
-  readonly onOpened: () => void;
 }) {
-  const confirmations = useConfirmations();
   const onDelete = (): void => {
-    void confirmations
-      .ask({
-        title: `Delete version "${version.name}"?`,
-        detail: "This can't be undone.",
-        action: "Delete",
-      })
-      .then((confirmed) => {
-        if (confirmed) void editor.removeVersion(version.version);
-      });
+    if (window.confirm(`Delete version "${version.name}"?`))
+      void editor.removeVersion(version.version);
   };
   return (
     <li className="world-row" data-version={version.version} data-current={comparing || undefined}>
@@ -672,17 +552,6 @@ function VersionRow({
         }
       >
         {comparing ? "Stop comparing" : "Compare"}
-      </button>
-      <button
-        type="button"
-        aria-label={`Open version ${version.name} as a new world`}
-        onClick={() =>
-          void editor.openVersion(version.version).then((opened) => {
-            if (opened) onOpened();
-          })
-        }
-      >
-        Open as new world
       </button>
       <button
         type="button"
@@ -759,7 +628,7 @@ function VersionsDialog({
             type="text"
             value={name}
             maxLength={editor.worldNameMaxLength}
-            placeholder={unusedVersionName(versions)}
+            placeholder={`Version ${versions.length + 1}`}
             aria-invalid={issue !== null}
             disabled={!writable}
             onChange={(event) => setName(event.currentTarget.value)}
@@ -792,7 +661,6 @@ function VersionsDialog({
                 comparing={comparison?.version === version.version}
                 writable={writable}
                 onCompare={onClose}
-                onOpened={onClose}
               />
             ))}
           </ul>

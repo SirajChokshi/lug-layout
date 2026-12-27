@@ -55,18 +55,19 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
   await expect(discard).toBeVisible();
   const asked: string[] = [];
 
-  const confirmation = page.getByRole("alertdialog");
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  });
   await discard.click();
-  await expect(confirmation).toBeVisible();
-  asked.push((await confirmation.getByRole("heading").innerText()).trim());
-  await confirmation.getByRole("button", { name: "Cancel" }).click();
-  await expect(confirmation).toHaveCount(0);
+  await expect.poll(() => asked.length).toBe(1);
   const declined = await editor.poses();
   await refuseWorldWrites(page, false);
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
   await discard.click();
-  await expect(confirmation).toBeVisible();
-  asked.push((await confirmation.getByRole("heading").innerText()).trim());
-  await confirmation.getByRole("button", { name: "Discard and open" }).click();
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   const opened = await page.locator(".world-title").getAttribute("data-world-id");
   await chooseFromFileMenu(page, "open-world");

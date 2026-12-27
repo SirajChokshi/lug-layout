@@ -7,20 +7,18 @@ interface MarkedBody {
   readonly length: number;
 }
 
-export class SilenceWatch {
+class SilenceWatch {
   readonly signal: AbortSignal;
   readonly stalled: Promise<never>;
   private timer: ReturnType<typeof setTimeout>;
-  private silenceMs: () => number;
 
   constructor(url: string, link: ILinkProgress) {
     const controller = new AbortController();
     const { promise, reject } = Promise.withResolvers<never>();
     this.signal = controller.signal;
     this.stalled = promise;
-    this.silenceMs = () => link.silenceMs();
     const check = (): void => {
-      const remainingMs = LINK_SILENCE_LIMIT_MS - this.silenceMs();
+      const remainingMs = LINK_SILENCE_LIMIT_MS - link.silenceMs();
       if (remainingMs > 0) {
         this.timer = setTimeout(check, Math.ceil(remainingMs));
         return;
@@ -31,11 +29,6 @@ export class SilenceWatch {
     this.timer = setTimeout(check, LINK_SILENCE_LIMIT_MS);
   }
 
-  markBodyProgress(): void {
-    const at = performance.now();
-    this.silenceMs = () => performance.now() - at;
-  }
-
   stop(): void {
     clearTimeout(this.timer);
   }
@@ -44,11 +37,11 @@ export class SilenceWatch {
 export async function silenceBounded<T>(
   url: string,
   link: ILinkProgress,
-  read: (watch: SilenceWatch) => Promise<T>,
+  read: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const watch = new SilenceWatch(url, link);
   try {
-    return await Promise.race([watch.stalled, read(watch)]);
+    return await Promise.race([watch.stalled, read(watch.signal)]);
   } finally {
     watch.stop();
   }
@@ -57,15 +50,12 @@ export async function silenceBounded<T>(
 export async function markedBody(
   body: ReadableStream<Uint8Array>,
   link: ILinkProgress,
-  watch: SilenceWatch,
 ): Promise<MarkedBody> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
-  watch.markBodyProgress();
   for (let read = await reader.read(); !read.done; read = await reader.read()) {
     link.markProgress();
-    watch.markBodyProgress();
     chunks.push(read.value);
     length += read.value.byteLength;
   }

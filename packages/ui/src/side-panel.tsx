@@ -1,6 +1,5 @@
 import type { IPanelLayout } from "@brr/client";
 import type { ReactNode } from "react";
-import { CanvasRevealContext } from "./canvas-reveal.ts";
 import { Icon } from "./icons/icon.tsx";
 import { SIDE_PANEL_ID } from "./skip-links.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
@@ -11,14 +10,12 @@ export function SidePanel({
   panels,
   compact,
   drawerOpen,
-  onRevealCanvas,
   tip,
   children,
 }: {
   readonly panels: IPanelLayout;
   readonly compact: boolean;
   readonly drawerOpen: boolean | null;
-  readonly onRevealCanvas: () => void;
   readonly tip?: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -53,7 +50,7 @@ export function SidePanel({
         </header>
       )}
       <div id={SIDE_PANEL_BODY_ID} className="side-panel-body">
-        <CanvasRevealContext value={onRevealCanvas}>{children}</CanvasRevealContext>
+        {children}
       </div>
       {tip}
     </aside>

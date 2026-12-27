@@ -8,7 +8,6 @@ export interface SimLoad {
   readonly graph: TrackGraphTopology;
   readonly routeSegments: ReadonlyArray<ReadonlyArray<SimPathSegment>>;
   readonly routeLifts?: ReadonlyArray<TrackLift>;
-  readonly switchStates?: Uint8Array;
   readonly capacity: SimCapacity;
   readonly trains: ReadonlyArray<SimTrainLoad>;
   readonly autopilotSeed: number | null;

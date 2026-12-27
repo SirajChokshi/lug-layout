@@ -45,7 +45,6 @@ function openPanel() {
 
 it("drops details typed for one world when another opens", () => {
   const { events, showWorld } = openPanel();
-  fireEvent.click(screen.getByRole("button", { name: "Add event details…" }));
   fireEvent.change(field("Title"), { target: { value: "Spring show" } });
 
   act(() => events.restore(null));
@@ -59,7 +58,6 @@ it("drops details typed for one world when another opens", () => {
 
 it("keeps typed details while the panel is folded", () => {
   const { fold } = openPanel();
-  fireEvent.click(screen.getByRole("button", { name: "Add event details…" }));
   fireEvent.change(field("Title"), { target: { value: "Spring show" } });
 
   fold(false);
@@ -72,11 +70,6 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
   const { editor, events, details } = openPanel();
 
   expect(screen.getByText("Nothing placed")).toBeTruthy();
-  const quiet = {
-    form: screen.queryByRole("form", { name: "Event details" }),
-    glance: details.querySelector(".event-glance")?.textContent,
-  };
-  fireEvent.click(screen.getByRole("button", { name: "Add event details…" }));
   fireEvent.change(field("Title"), { target: { value: "Brickworld 2027" } });
   fireEvent.change(field("Start date"), { target: { value: "2027-06-20" } });
   fireEvent.change(field("End date"), { target: { value: "2027-06-18" } });
@@ -91,14 +84,11 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
     event: events.event(),
     undo: editor.snapshot().history.undo,
     glance: details.querySelector(".event-glance")?.textContent,
-    form: screen.queryByRole("form", { name: "Event details" }),
-    shown: details.querySelector('[data-detail="endDate"] dd')?.textContent,
+    applyDisabled: apply().disabled,
   };
-  fireEvent.click(screen.getByRole("button", { name: "Edit event details…" }));
   act(() => editor.undo(0));
 
-  expect({ quiet, blocked, applied, title: field("Title").value, event: events.event() }).toEqual({
-    quiet: { form: null, glance: "" },
+  expect({ blocked, applied, title: field("Title").value, event: events.event() }).toEqual({
     blocked: {
       issue: "End date comes before the start date.",
       applyDisabled: true,
@@ -108,8 +98,7 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
       event: { title: "Brickworld 2027", startDate: "2027-06-20", endDate: "2027-06-22" },
       undo: "event",
       glance: "Brickworld 2027",
-      form: null,
-      shown: "2027-06-22",
+      applyDisabled: true,
     },
     title: "",
     event: null,

@@ -9,9 +9,9 @@ import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { EDITOR, LAYOUT_LINK, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
-import { PosedPlaceable, type ClashOut, type PartClash, type SolidKernel } from "./part-clash.ts";
-import { layoutConfig } from "../layout/layout-module.test-support.ts";
+import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
+import { PosedPlaceable, type ClashOut, type PartClash } from "./part-clash.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const SIDING = "my-gantry-siding.ldr";
 const STRAIGHT = "ldraw:74746";
@@ -38,7 +38,6 @@ function sidingFile(plate: string): Uint8Array {
 export interface ImportedSiding {
   readonly placeable: Placeable;
   readonly solids: IPartSolids;
-  readonly layout: SolidKernel;
   readonly laidSkip: ReadonlySet<number>;
   readonly heldSkip: ReadonlySet<number>;
 }
@@ -50,7 +49,7 @@ export async function importedSiding(plate: string): Promise<ImportedSiding> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      ...(await layoutConfig()),
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -80,7 +79,6 @@ export async function importedSiding(plate: string): Promise<ImportedSiding> {
   return {
     placeable,
     solids: catalog.partSolids(),
-    layout: container.get(LAYOUT_LINK),
     laidSkip: new Set(others),
     heldSkip: new Set([straight]),
   };

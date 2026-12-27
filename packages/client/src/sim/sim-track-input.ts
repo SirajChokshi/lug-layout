@@ -45,16 +45,10 @@ export function routeSegments(
   return segments;
 }
 
-export function routeLifts(
-  graph: TrackGraph,
-  layout: TrackLayout,
-  railLift: (placement: number) => number,
-): TrackLift[] {
+export function routeLifts(graph: TrackGraph, layout: TrackLayout): TrackLift[] {
   const lifts: TrackLift[] = [];
   for (let edge = 0; edge < graph.edgeCount; edge += 2) {
-    const placement = graph.edgePlacement[edge] ?? 0;
-    const lift = placementLift(layout, placement);
-    lifts.push({ ...lift, baseLdu: lift.baseLdu + railLift(placement) });
+    lifts.push(placementLift(layout, graph.edgePlacement[edge] ?? 0));
   }
   return lifts;
 }
