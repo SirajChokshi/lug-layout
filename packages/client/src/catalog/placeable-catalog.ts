@@ -1749,7 +1749,17 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.lsynthById.set(placeable.id, bundleLsynth(model, record.parts));
     }
     if (model.vehicles.length > 0 || model.vehicleIssue !== undefined) {
-      const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
+    const identity = {
+        name: entry.name,
+        label: modelLabel(entry),
+        sha256: entry.sha256,
+        catalog: entry.origin === "omr" && (entry.notDrawn ?? []).length === 0,
+        ...(entry.origin === "generated"
+          ? { catalogWarning: "generated catalog model" }
+          : (entry.notDrawn ?? []).length > 0
+            ? { catalogWarning: "catalog model with parts not drawn" }
+            : {}),
+    };
       const rolling = playModel(identity, model, { parts }, palette, colors, this.studBoxes);
       if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
       else this.standingModels.set(placeable.id, rolling);
@@ -2495,7 +2505,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
-    const identity = { name: file.name, label: listed, sha256: file.sha256 };
+    const identity = {
+        name: file.name,
+        label: listed,
+        sha256: file.sha256,
+        catalog: naming.knownSha256 === file.sha256 && officialSetNumber !== null,
+    };
     const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);
     if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
     else if (parts.vehicleIssue != null || model.vehicleIssue !== undefined)
@@ -3227,7 +3242,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ),
       model,
     );
-    const identity = { name: source.name, label, sha256 };
+    const catalogWarning = this.playModels.get(whole.id)?.catalogWarning;
+    const identity = {
+        name: source.name,
+        label,
+        sha256,
+        catalog: this.playModels.get(whole.id)?.catalog === true,
+        ...(catalogWarning !== undefined ? { catalogWarning } : {}),
+    };
     const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);
     if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
     else if (bake.vehicleIssue != null || model.vehicleIssue !== undefined)

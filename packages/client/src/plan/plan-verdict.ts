@@ -90,7 +90,8 @@ const UNCHECKED_WHERE_IT_APPLIES: ReadonlyArray<UncheckedPlanRule> = [
   {
     id: "headroom",
     label: "Headroom under raised track",
-    detail: "No train has been measured yet, so nothing says how much headroom one needs.",
+    detail:
+      "Headroom is checked automatically against the trains in the catalog and your imported trains. This check is waiting for those measurements.",
     blocks: true,
     scope: (contents) =>
       contents.clearanceMeasured ? NOTHING_IN_SCOPE : raisedTrackScope(contents),

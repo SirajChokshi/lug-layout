@@ -534,4 +534,80 @@ it("finds a builder's own model by the title its file gives it, as well as by it
       .map((hit) => [hit.entry.key, hit.quality]);
   expect(found("footbridge")).toEqual([["import:hill", "named"]]);
   expect(found("dana-07")).toEqual([["import:hill", expect.any(String)]]);
+})
+
+const IMPORTED: CatalogItemView = {
+  id: "import:abc",
+  label: "Bakery 32x32",
+  group: "import:abc",
+  shortLabel: "Bakery",
+  groupLabel: "Bakery 32x32",
+  color: null,
+  kind: "model",
+  parts: 40,
+  studsWide: 32,
+  studsDeep: 32,
+  size: studField(32, 32),
+  thumbnail: null,
+  aliases: [],
+  elements: [],
+  displayColor: false,
+  draggable: true,
+  toggleable: false,
+  listedUnder: null,
+  customParts: 0,
+  shelf: null,
+};
+
+const TRACK_WORDS = [{ entryKey: "track:ldraw:74746", terms: ["12v rail"] }];
+
+it.each([
+  { change: "a model arrives", items: [...catalog, IMPORTED], terms: TRACK_WORDS },
+  { change: "a model arrives first", items: [IMPORTED, ...catalog], terms: TRACK_WORDS },
+  { change: "an entry goes", items: catalog.slice(3), terms: TRACK_WORDS },
+  { change: "a color goes", items: catalog.slice(1), terms: TRACK_WORDS },
+  {
+    change: "an entry's extra words change",
+    items: catalog,
+    terms: [{ entryKey: "track:ldraw:74746", terms: ["monorail"] }],
+  },
+  { change: "an entry loses its extra words", items: catalog, terms: [] },
+  {
+    change: "an item is replaced under its own id",
+    items: catalog.map((item) =>
+      item.id === "omr:7938-1"
+        ? { ...item, label: "7938-1 Night Express", groupLabel: "7938-1 Night Express" }
+        : item,
+    ),
+    terms: TRACK_WORDS,
+  },
+])("builds the same index from the one before it when $change", ({ items, terms }) => {
+  const before = new PaletteIndex(catalog, TRACK_WORDS);
+  const built = new PaletteIndex(items, terms, before);
+  const fresh = new PaletteIndex(items, terms);
+  expect(built).toEqual(fresh);
+  for (const query of ["bakery", "12v", "monorail", "night", "passenger", "tan", "32x32"]) {
+    expect(built.search(LibraryQuery.parse(query), "all")).toEqual(
+      fresh.search(LibraryQuery.parse(query), "all"),
+    );
+  }
+});
+
+it("doesn't read the words of an unchanged entry again when a model arrives", () => {
+  let reads = 0;
+  const counted = catalog.map((item) =>
+    Object.defineProperty({ ...item }, "aliases", {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return item.aliases;
+      },
+    }),
+  );
+  const before = new PaletteIndex(counted);
+  expect(reads).toBeGreaterThan(0);
+  reads = 0;
+  const after = new PaletteIndex([...counted, IMPORTED], [], before);
+  expect(reads).toBe(0);
+  expect(after.search(LibraryQuery.parse("bakery"), "all")).toHaveLength(1);
 });

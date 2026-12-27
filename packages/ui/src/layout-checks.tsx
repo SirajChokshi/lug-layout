@@ -147,6 +147,7 @@ export function LayoutChecks({
   const crossings = snapshot.roads.placements === 0 ? 0 : (snapshot.track?.crossings.length ?? 0);
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
+  const outsideHeadroom = plans.headroom(null);
   const outside = plans.sandboxIssues();
   const placed = plans.placementCount();
   const selected = editor.selectedPlacements();
@@ -226,6 +227,12 @@ export function LayoutChecks({
             );
           })}
         </ul>
+      )}
+      {outsideHeadroom !== null && (
+        <section className="plan-section" aria-label="Headroom under raised track">
+          <p>Headroom under raised track{regions.length > 0 ? " outside any plan" : ""}</p>
+          <BridgeHeadroom view={outsideHeadroom} onShow={show} />
+        </section>
       )}
       <OutsideChecks
         issues={outside}

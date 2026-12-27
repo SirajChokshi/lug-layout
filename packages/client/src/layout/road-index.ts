@@ -2,6 +2,7 @@ import type { PartShapeAsset } from "@brr/catalog";
 import {
   LIVE_ROAD_VIEW,
   liftVerdictOf,
+  type CrossingSnap,
   type PartInstances,
   type LiftVerdict,
   type RoadFitCounts,
@@ -15,7 +16,7 @@ import {
   type RoadWorld,
   type StreetSide,
 } from "@brr/domain";
-import { STUD_LDU } from "@brr/math";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
@@ -136,6 +137,34 @@ export class PlacedRoads {
     turning.direction = direction;
     turning.turns = turns;
     return this.worldOf().snaps(this.view, surface, turning, cursorX, cursorZ, height, into);
+  }
+
+  crossing(
+    placeable: Placeable,
+    cursor: {
+      readonly x: number;
+      readonly z: number;
+      readonly yPlates: number;
+      readonly rot: number;
+    },
+  ): ReadonlyArray<CrossingSnap> {
+    const surface = placeable.road;
+    if (surface === null) return [];
+    const { cells } = placeable;
+    return this.worldOf().crossing(
+      this.view,
+      surface,
+      {
+        minX: cells.cellX0 * STUD_LDU,
+        minZ: cells.cellZ0 * STUD_LDU,
+        columns: cells.width,
+        rows: cells.depth,
+        start: cells.parts.start,
+        heights: cells.parts.heightBox,
+        upSixteenths: cells.partsUpSixteenths ?? 0,
+      },
+      { x: cursor.x, z: cursor.z, yLdu: cursor.yPlates * PLATE_LDU, rot: cursor.rot },
+    );
   }
 
   snapToEdge(

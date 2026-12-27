@@ -12,6 +12,8 @@ import {
   type KernelPose,
   type LayoutKernel,
   type RoadCellVolumes,
+  type RoadHeldColumns,
+  type RoadKernelPose,
   type RoadPlacedBox,
 } from "./layout-kernel.ts";
 import type {
@@ -23,7 +25,7 @@ import type {
 } from "./road-joins.ts";
 
 export { LIVE_ROAD_VIEW };
-export type { RoadCellVolumes };
+export type { RoadCellVolumes, RoadHeldColumns, RoadKernelPose };
 
 export interface StreetSide {
   readonly outwardX: number;
@@ -56,6 +58,16 @@ export interface RoadMeetingRows {
 }
 
 const FIRST_SNAPS = 16;
+const CROSSING_SNAP_WORDS = 6;
+
+export interface CrossingSnap {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+  readonly trackJoins: number;
+  readonly roadCells: number;
+}
 
 function grownInts(from: Int32Array, length: number): Int32Array<ArrayBuffer> {
   const to = new Int32Array(length);
@@ -151,6 +163,10 @@ interface KernelRoads {
   readonly worldDrops: FinalizationRegistry<number>;
   readonly surfaceDrops: FinalizationRegistry<number>;
   readonly surfaces: WeakMap<RoadSurface, number>;
+  readonly crossingColumns: WeakMap<
+    RoadSurface,
+    { readonly columns: RoadHeldColumns; sent: boolean }
+  >;
   nextSurface: number;
 }
 
@@ -163,6 +179,7 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
       worldDrops: kernel.finalizer<number>((handle) => kernel.roadsDrop(handle)),
       surfaceDrops: kernel.finalizer<number>((key) => kernel.roadsSurfaceUnload(key)),
       surfaces: new WeakMap(),
+      crossingColumns: new WeakMap(),
       nextSurface: FIRST_KEY,
     };
     kernelRoads.set(kernel, roads);
@@ -203,6 +220,12 @@ export interface RoadWorld {
     height: RoadHeight,
     into: RoadSnaps,
   ): RoadSnaps;
+  crossing(
+    view: number,
+    surface: RoadSurface,
+    columns: RoadHeldColumns,
+    cursor: RoadKernelPose,
+  ): ReadonlyArray<CrossingSnap>;
   streetSides(surface: RoadSurface): ReadonlyArray<StreetSide>;
   resting(x: number, z: number, tablePlates: number): number;
   lift(
@@ -514,6 +537,55 @@ export class KernelRoadWorld implements RoadWorld {
     }
     into.count = count;
     return into;
+  }
+
+  registerCrossing(surface: RoadSurface, columns: RoadHeldColumns): void {
+    this.roads.crossingColumns.set(surface, { columns, sent: false });
+  }
+
+  crossing(
+    view: number,
+    surface: RoadSurface,
+    columns: RoadHeldColumns | null,
+    cursor: RoadKernelPose,
+  ): ReadonlyArray<CrossingSnap> {
+    const key = this.surfaceKey(surface);
+    const sent = this.roads.crossingColumns.get(surface)?.columns;
+    const same =
+      sent !== undefined &&
+      sent.minX === columns.minX &&
+      sent.minZ === columns.minZ &&
+      sent.columns === columns.columns &&
+      sent.rows === columns.rows &&
+      sent.start === columns.start &&
+      sent.heights === columns.heights &&
+      sent.upSixteenths === columns.upSixteenths;
+    if (columns !== null && !same) this.registerCrossing(surface, columns);
+    const registered = this.roads.crossingColumns.get(surface);
+    if (registered === undefined) throw new RangeError("the held model's cells weren't sent");
+    const count = this.kernel.roadsCrossing(
+      this.handle,
+      view,
+      key,
+      cursor,
+      registered.sent ? null : registered.columns,
+    );
+    registered.sent = true;
+    const words = this.kernel.outSignedWords();
+    const at = this.kernel.outAt();
+    const snaps: CrossingSnap[] = [];
+    for (let s = 0; s < count; s++) {
+      const w = at + s * CROSSING_SNAP_WORDS;
+      snaps.push({
+        x: words[w] ?? 0,
+        z: words[w + 1] ?? 0,
+        yPlates: words[w + 2] ?? 0,
+        rot: words[w + 3] ?? 0,
+        trackJoins: words[w + 4] ?? 0,
+        roadCells: words[w + 5] ?? 0,
+      });
+    }
+    return snaps;
   }
 
   resting(x: number, z: number, tablePlates: number): number {

@@ -1,6 +1,7 @@
 import {
   LAYOUT_ASK,
   LIVE_ROAD_VIEW,
+  type CrossingSnap,
   type KernelPose,
   type RefillTiles,
   type RoadCall,
@@ -8,7 +9,9 @@ import {
   type RoadEdgeSegment,
   type RoadFitCounts,
   type RoadHeight,
+  type RoadHeldColumns,
   type RoadJoinReport,
+  type RoadKernelPose,
   type RoadMeetingRows,
   type RoadPlacedBox,
   type RoadPlacement,
@@ -385,6 +388,53 @@ export class LayoutRoadWorld implements ILayoutRoads {
     }
     into.count = count;
     return into;
+  }
+
+  private readonly crossingSurfaces = new WeakMap<RoadSurface, RoadHeldColumns>();
+
+  crossing(
+    view: number,
+    surface: RoadSurface,
+    columns: RoadHeldColumns,
+    cursor: RoadKernelPose,
+  ): ReadonlyArray<CrossingSnap> {
+    const key = this.surfaceKey(surface);
+    const sent = this.crossingSurfaces.get(surface);
+    if (
+      sent === undefined ||
+      sent.minX !== columns.minX ||
+      sent.minZ !== columns.minZ ||
+      sent.columns !== columns.columns ||
+      sent.rows !== columns.rows ||
+      sent.start !== columns.start ||
+      sent.heights !== columns.heights ||
+      sent.upSixteenths !== columns.upSixteenths
+    ) {
+      this.call({ op: "crossingColumns", surface: key, columns });
+      this.crossingSurfaces.set(surface, columns);
+    }
+    const words = this.link.request();
+    words.push(view);
+    words.push(key);
+    words.push(cursor.x);
+    words.push(cursor.z);
+    words.push(cursor.yLdu);
+    words.push(cursor.rot);
+    words.push(this.link.connectorVersion);
+    const answer = this.link.ask(LAYOUT_ASK.roadCrossing);
+    const count = answer.next();
+    const snaps: CrossingSnap[] = [];
+    for (let s = 0; s < count; s++) {
+      snaps.push({
+        x: answer.next(),
+        z: answer.next(),
+        yPlates: answer.next(),
+        rot: answer.next(),
+        trackJoins: answer.next(),
+        roadCells: answer.next(),
+      });
+    }
+    return snaps;
   }
 
   streetSides(surface: RoadSurface): ReadonlyArray<StreetSide> {

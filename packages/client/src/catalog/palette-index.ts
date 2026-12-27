@@ -68,6 +68,7 @@ export interface PaletteTerms {
 interface IndexedEntry {
   readonly entry: PaletteEntry;
   readonly order: number;
+  readonly extra: ReadonlyArray<string>;
   readonly numbers: ReadonlyArray<string>;
   readonly words: ReadonlyArray<string>;
   readonly phrases: ReadonlyArray<ReadonlyArray<string>>;
@@ -426,6 +427,12 @@ function termQuality(
     : quality;
 }
 
+const NO_TERMS: ReadonlyArray<string> = [];
+
+function sameElements<T>(a: ReadonlyArray<T>, b: ReadonlyArray<T>): boolean {
+  return a === b || (a.length === b.length && a.every((element, i) => element === b[i]));
+}
+
 export class PaletteIndex {
   private readonly indexed: ReadonlyArray<IndexedEntry>;
   private readonly entryOfItem = new Map<string, IndexedEntry>();
@@ -436,7 +443,11 @@ export class PaletteIndex {
   private readonly entryCache = new Map<PaletteFilter, ReadonlyArray<PaletteEntry>>();
   private readonly choiceCache = new Map<PaletteFilter, ReadonlyArray<PaletteColorChoice>>();
 
-  constructor(items: ReadonlyArray<CatalogItemView>, extraTerms: ReadonlyArray<PaletteTerms> = []) {
+  constructor(
+    items: ReadonlyArray<CatalogItemView>,
+    extraTerms: ReadonlyArray<PaletteTerms> = [],
+    previous: PaletteIndex | null = null,
+  ) {
     const extra = new Map<string, string[]>();
     for (const { entryKey, terms } of extraTerms) {
       extra.set(entryKey, [...(extra.get(entryKey) ?? []), ...terms]);
@@ -449,6 +460,9 @@ export class PaletteIndex {
       items: entry.items.toSorted((a, b) => rankOf(a) - rankOf(b)),
     }));
     this.indexed = sorted.map((entry, order) => {
+      const added = extra.get(entry.key) ?? NO_TERMS;
+      const kept = previous?.unchanged(entry, added);
+      if (kept) return { ...kept, entry, order };
       const first = entry.items[0];
       const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
       const given = first?.title === undefined ? [] : [first.title];
@@ -471,6 +485,7 @@ export class PaletteIndex {
       return {
         entry,
         order,
+        extra: added,
         numbers: [
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,
@@ -506,6 +521,15 @@ export class PaletteIndex {
     for (const indexed of this.indexed) {
       for (const item of indexed.entry.items) this.entryOfItem.set(item.id, indexed);
     }
+  }
+
+  private unchanged(entry: PaletteEntry, extra: ReadonlyArray<string>): IndexedEntry | null {
+    const first = entry.items[0];
+    const known = first && this.entryOfItem.get(first.id);
+    if (known?.entry.key !== entry.key || known.entry.title !== entry.title) return null;
+    return sameElements(known.entry.items, entry.items) && sameElements(known.extra, extra)
+      ? known
+      : null;
   }
 
   private isColorWordOrPrefix(token: string): boolean {

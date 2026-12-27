@@ -144,6 +144,20 @@ test("a club's table types from the library are placed on the canvas a quarter t
   await page.screenshot({ path: test.info().outputPath("library-tables-numbered.png") });
   await editor.press("b");
 
+  const readerTab = await page.context().newPage();
+  const reader = await EditorPage.open(readerTab);
+  await expect(readerTab.getByText("Following another tab")).toHaveCount(1);
+  await reader.chooseMode("plan");
+  for (const type of [CLUB_6FT, FOLDING_4FT]) {
+    const row = readerTab.getByRole("group", { name: type.name, exact: true });
+    await expect(
+      row.getByText(`${type.widthMm} × ${type.depthMm} mm · ${type.heightMm} mm high`),
+    ).toBeVisible();
+    await expect(row.locator('[data-action="edit-table-type"]')).toBeDisabled();
+    await expect(row.locator('[data-action="place-table-type"]')).toBeDisabled();
+  }
+  await readerTab.close();
+
   await editor.reload();
   await expect(page.locator(".welcome")).toHaveCount(0);
   await expect.poll(() => tablesOf(editor)).toEqual(placed.tables);

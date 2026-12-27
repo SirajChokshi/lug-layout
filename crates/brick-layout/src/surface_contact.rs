@@ -482,22 +482,48 @@ fn is_closed(faces: &[Face]) -> bool {
     !edges.is_empty() && edges.values().all(|&count| count == 2)
 }
 
+fn seen_along_ray(origin: Point, p: Point) -> Point {
+    let depth = (p[2] - origin[2]) / PROBE_RAY[2];
+    [
+        p[0] - origin[0] - depth * PROBE_RAY[0],
+        p[1] - origin[1] - depth * PROBE_RAY[1],
+        depth,
+    ]
+}
+
+fn turn(a: Point, b: Point) -> f64 {
+    a[0] * b[1] - b[0] * a[1]
+}
+
+fn turns_left(a: Point, b: Point) -> bool {
+    let turn = turn(a, b);
+    if turn != 0.0 {
+        turn > 0.0
+    } else if a[1] == b[1] {
+        a[0] < b[0]
+    } else {
+        a[1] > b[1]
+    }
+}
+
 fn ray_hits(origin: Point, face: &Face) -> bool {
-    let d = PROBE_RAY;
-    let e1 = sub(face[1], face[0]);
-    let e2 = sub(face[2], face[0]);
-    let h = cross(d, e2);
-    let det = dot(e1, h);
-    let scale = length(d) * length(e1) * length(e2);
-    if det.abs() <= TOUCH_LDU * scale.max(1.0) {
+    let seen = face.map(|p| seen_along_ray(origin, p));
+    let clear =
+        |axis: usize| seen.iter().all(|p| p[axis] > 0.0) || seen.iter().all(|p| p[axis] < 0.0);
+    if clear(0) || clear(1) {
         return false;
     }
-    let s = sub(origin, face[0]);
-    let u = dot(s, h) / det;
-    let r = cross(s, e1);
-    let v = dot(d, r) / det;
-    let t = dot(e2, r) / det;
-    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0
+    let [a, b, c] = seen;
+    let left = turns_left(a, b);
+    if turns_left(b, c) != left || turns_left(c, a) != left {
+        return false;
+    }
+    let depth = turn(b, c) * a[2] + turn(c, a) * b[2] + turn(a, b) * c[2];
+    if left {
+        depth > 0.0
+    } else {
+        depth < 0.0
+    }
 }
 
 trait Faces {
@@ -521,23 +547,10 @@ fn inside<F: Faces>(p: Point, faces: &F, bounds: [Point; 2]) -> bool {
     }
     (0..faces.count())
         .map(|k| faces.get(k))
-        .filter(|face| ray_meets_bounds(p, &bounds_of(face)) && ray_hits(p, face))
+        .filter(|face| ray_hits(p, face))
         .count()
         % 2
         == 1
-}
-
-fn ray_meets_bounds(p: Point, bounds: &[Point; 2]) -> bool {
-    let mut enter = 0.0f64;
-    let mut leave = f64::INFINITY;
-    for axis in 0..AXES {
-        let d = PROBE_RAY[axis];
-        let t0 = (bounds[0][axis] - TOUCH_LDU - p[axis]) / d;
-        let t1 = (bounds[1][axis] + TOUCH_LDU - p[axis]) / d;
-        enter = enter.max(t0.min(t1));
-        leave = leave.min(t0.max(t1));
-    }
-    enter <= leave
 }
 
 fn interior_probe(face: &Face, side: f64) -> Option<Point> {
@@ -1143,6 +1156,41 @@ mod tests {
             box_meets_part([2.0, 12.0, 2.0], [4.0, 14.0, 4.0], &slanted, &origin, 0),
             Some(false)
         );
+    }
+
+    fn ramp(length: f64, height: f64, width: f64) -> Vec<Face> {
+        let near = [
+            [length, 0.0, 0.0],
+            [length, height, 0.0],
+            [0.0, height, 0.0],
+        ];
+        let far = near.map(|[x, y, _]| [x, y, width]);
+        let mut faces = vec![near, [far[0], far[2], far[1]]];
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            faces.push([near[i], far[i], far[j]]);
+            faces.push([near[i], far[j], near[j]]);
+        }
+        faces
+    }
+
+    #[test]
+    fn a_small_box_overlaps_a_sloped_solid_exactly_where_it_reaches_past_the_slope() {
+        let (length, height, width, size, step) = (40, 48, 40, 8, 4);
+        let slope = surfaces(ramp(f64::from(length), f64::from(height), f64::from(width)));
+        for x in (0..=length - size).step_by(step) {
+            for y in (0..=height - size).step_by(step) {
+                let past_slope = (x + size) * height + (y + size) * length > length * height;
+                for z in (0..=width - size).step_by(step) {
+                    let low = [x, y, z].map(f64::from);
+                    let high = [x + size, y + size, z + size].map(f64::from);
+                    assert_eq!(
+                        box_meets_part(low, high, &slope, &at(0.0, 0.0, 0.0), 0),
+                        Some(past_slope),
+                        "box from {low:?} to {high:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

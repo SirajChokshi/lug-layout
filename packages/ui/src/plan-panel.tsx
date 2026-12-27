@@ -1,3 +1,4 @@
+import { BridgeHeadroom } from "./bridge-headroom.tsx";
 import {
   fillGridText,
   freeFloorSpot,
@@ -105,6 +106,7 @@ function CommitInput<T>({
   ariaLabel,
   parse,
   onCommit,
+  onEscape,
 }: {
   readonly value: string;
   readonly name: string;
@@ -115,20 +117,23 @@ function CommitInput<T>({
   readonly ariaLabel?: string;
   readonly parse: (text: string) => T | null;
   readonly onCommit: (parsed: T) => void;
+  readonly onEscape?: () => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [shown, setShown] = useState(value);
   const [typing, setTyping] = useState(false);
+  const pending = useRef(false);
   if (shown !== value) {
     setShown(value);
     if (!typing) setDraft(value);
   }
   const revert = (): void => {
+    pending.current = false;
     setTyping(false);
     setDraft(value);
   };
   const commit = (): void => {
-    if (!typing) return;
+    if (!pending.current) return;
     const parsed = draft.trim() === "" ? null : parse(draft);
     revert();
     if (parsed !== null && draft !== value) onCommit(parsed);
@@ -143,15 +148,17 @@ function CommitInput<T>({
       aria-label={ariaLabel}
       value={draft}
       onChange={(event) => {
+        pending.current = true;
         setTyping(true);
         setDraft(event.target.value);
       }}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();
-        if (event.key !== "Escape" || !typing) return;
+        if (event.key !== "Escape" || (!typing && !onEscape)) return;
         event.stopPropagation();
         revert();
+        onEscape?.();
       }}
     />
   );
@@ -778,6 +785,7 @@ function TableTypeRow({
   placed,
   armed,
   report,
+  readOnly,
 }: {
   readonly editor: IEditor;
   readonly plans: IPlanService;
@@ -785,6 +793,7 @@ function TableTypeRow({
   readonly placed: number | null;
   readonly armed: boolean;
   readonly report: ReportIssues;
+  readonly readOnly: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const form = useRef<HTMLDivElement>(null);
@@ -840,6 +849,7 @@ function TableTypeRow({
               value={type.name}
               parse={namedText}
               onCommit={(name) => update({ name })}
+              onEscape={() => close(true)}
             />
           </>
         ) : (
@@ -873,6 +883,11 @@ function TableTypeRow({
           {editing ? "Done" : "Edit…"}
         </button>
       </div>
+      {readOnly && !editing && (
+        <p className="plan-meta">
+          {type.widthMm} × {type.depthMm} mm · {type.heightMm} mm high
+        </p>
+      )}
       {editing && (
         <div ref={form} className="table-type-edit">
           <div className="plan-grid">
@@ -978,11 +993,13 @@ function TableLibrary({
   plans,
   planId,
   armedType,
+  readOnly,
 }: {
   readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly planId: string | null;
   readonly armedType: number | null;
+  readonly readOnly: boolean;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   const report: ReportIssues = (issues) =>
@@ -1001,6 +1018,7 @@ function TableLibrary({
           placed={counts ? (counts.get(type.id) ?? 0) : null}
           armed={armedType === type.id}
           report={report}
+          readOnly={readOnly}
         />
       ))}
       <NewTableType
@@ -1862,6 +1880,9 @@ function RuleRow({
       <span className={coverageClass(coverage)}>{coverageStatus(coverage)}</span>{" "}
       {row.issues.length === 0 ? row.label : row.failingLabel}
       {note !== null && <p className="plan-note plan-coverage-note">{note}</p>}
+      {row.rule === "clearance" && (
+        <BridgeHeadroom view={plans.headroom(plan.id)} onShow={onShow} />
+      )}
       {row.rule === "seam" && <SeamsMet tally={seams} />}
       {row.rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
       {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
@@ -1925,6 +1946,7 @@ function quiet(coverage: RuleCoverage): boolean {
 }
 
 function holdsMarks(row: PlanRuleRow, plan: PlanRegion, plans: IPlanService): boolean {
+  if (row.rule === "clearance") return plans.headroom(plan.id) !== null;
   if (row.rule === "trackOpenEnd") return plans.markedEnds(plan.id).length > 0;
   if (row.rule === "trackReversing") {
     return plans.isolatedLoops(plan.id).some((loop) => loop.stale);
@@ -2221,7 +2243,13 @@ function ActivePlan({
         )}
       </p>
       <PlanEdits readOnly={readOnly}>
-        <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
+        <TableLibrary
+          editor={editor}
+          plans={plans}
+          planId={plan.id}
+          armedType={armedType}
+          readOnly={readOnly}
+        />
         <TablesEditor
           editor={editor}
           drawing={drawing}
@@ -2389,7 +2417,7 @@ export function PlanPanel({
               label="Draw a table"
               title={STAGE_NOTE}
             />
-            <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
+            <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} readOnly={readOnly} />
           </PlanEdits>
         </>
       )}

@@ -176,6 +176,8 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "shapeMate",
   "planCoverage",
   "runFrameJudge",
+  "upperParts",
+  "verticalGaps",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -1824,6 +1826,33 @@ export class LayoutSession {
             words.push(surface.road[c] ?? 0);
             words.push(surface.occupied[c] ?? 0);
           }
+          const patches = surface.patches;
+          words.push(patches?.length ?? 0);
+          if (patches !== undefined) {
+            for (let k = 0; k < patches.length; k++) words.push(patches[k] ?? 0);
+          }
+        }
+        return;
+      }
+      case LAYOUT_ASK.roadCrossing: {
+        const view = this.roadView(cursor.next());
+        const surface = this.roadSurface(cursor.next());
+        const at = {
+          x: cursor.next(),
+          z: cursor.next(),
+          yLdu: cursor.next(),
+          rot: cursor.next(),
+        };
+        cursor.next();
+        const snaps = this.roads().crossing(view, surface, null, at);
+        words.push(snaps.length);
+        for (const snap of snaps) {
+          words.push(snap.x);
+          words.push(snap.z);
+          words.push(snap.yPlates);
+          words.push(snap.rot);
+          words.push(snap.trackJoins);
+          words.push(snap.roadCells);
         }
         return;
       }
@@ -2779,6 +2808,9 @@ export class LayoutSession {
       case "surface":
         this.roadSurfaces.set(call.key, call.surface);
         return;
+      case "crossingColumns":
+        world.registerCrossing(this.roadSurface(call.surface), call.columns);
+        return;
       case "cells":
         this.roadCells.set(call.key, call.volumes);
         return;
@@ -3417,6 +3449,22 @@ export class LayoutSession {
         this.editorReply(call.ticket, { op: "runFrameJudge", output });
         return;
       }
+      case "upperParts": {
+        let output: Float64Array | null;
+        try {
+          output = kernel.upperParts(call.input);
+        } catch {
+          output = null;
+        }
+        this.editorReply(call.ticket, { op: "upperParts", output });
+        return;
+      }
+      case "verticalGaps":
+        this.editorReply(call.ticket, {
+          op: "verticalGaps",
+          gaps: kernel.verticalGaps(call.input),
+        });
+        return;
       case "modelBuild":
         kernel.mirror(this.search.shapes);
         this.editorReply(call.ticket, { op: "modelBuild", out: kernel.modelTable(call.staged) });

@@ -21,6 +21,7 @@ import type {
   KernelPose,
   LayoutPluginInfo,
   RoadCellVolumes,
+  RoadHeldColumns,
   RoadPlacedBox,
 } from "../layout-kernel.ts";
 import type { RoadSurface } from "../road-joins.ts";
@@ -96,6 +97,7 @@ export const LAYOUT_ASK = {
   boxSeat: 42,
   builtStudsUp: 43,
   trackSnapOver: 44,
+  roadCrossing: 45,
 } as const;
 
 export type WorkerEditCheck = EditCheckOp | "riders";
@@ -604,6 +606,11 @@ export type ClosureCall =
 
 export type RoadCall =
   | { readonly op: "surface"; readonly key: number; readonly surface: RoadSurface }
+  | {
+      readonly op: "crossingColumns";
+      readonly surface: number;
+      readonly columns: RoadHeldColumns;
+    }
   | { readonly op: "cells"; readonly key: number; readonly volumes: RoadCellVolumes }
   | {
       readonly op: "body";
@@ -870,6 +877,8 @@ export type EngineCall =
       readonly input: Float64Array;
       readonly fit?: true;
     }
+  | { readonly op: "upperParts"; readonly ticket: number; readonly input: Float64Array }
+  | { readonly op: "verticalGaps"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
   | {
       readonly op: "shapeMate";
@@ -951,6 +960,8 @@ export type EditorAnswer =
       readonly trackStarts: Uint32Array;
     }
   | { readonly op: "runFrameJudge"; readonly output: Float64Array }
+  | { readonly op: "upperParts"; readonly output: Float64Array | null }
+  | { readonly op: "verticalGaps"; readonly gaps: Float64Array }
   | { readonly op: "shapeMate"; readonly out: Int32Array }
   | {
       readonly op: "bodyBuild";

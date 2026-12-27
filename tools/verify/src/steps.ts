@@ -1,4 +1,6 @@
+import clientSeconds from "../../../packages/client/test-seconds.json" with { type: "json" };
 import browserSeconds from "../../e2e/test-seconds.json" with { type: "json" };
+import { selectedFileTests } from "./file-tests.ts";
 import { packageShards, workspacePackages } from "./packages.ts";
 import type { Scope } from "./scope.ts";
 
@@ -21,6 +23,8 @@ interface LaneSetup {
   readonly vulkan?: boolean;
 }
 
+const CLIENT_SECONDS_A_SHARD = 300;
+const MOST_CLIENT_SHARDS = 12;
 const BROWSER_SECONDS_A_SHARD = 120;
 const MOST_BROWSER_SHARDS = 10;
 const BROWSER_TEST_SPEC = /^[\w.-]+\.spec\.ts/;
@@ -36,8 +40,15 @@ function browserShards(change: Change): number {
 const LANES = {
   lint: { early: true, terraform: true },
   build: {},
-  packages: { shards: ({ files }) => packageShards(files, workspacePackages()) },
-  client: { shards: 12 },
+  packages: {
+    shards: (change) => {
+      const shards = packageShards(change.files, workspacePackages());
+      return code(change)
+        ? shards
+        : Math.max(1, Math.min(shards, selectedFileTests(change.files, "packages").length));
+    },
+  },
+  client: { shards: clientShards },
   browser: { shards: browserShards, bake: true },
   webgpu: { bake: true, vulkan: true },
   "rust-lints": { early: true, rust: true },
@@ -134,6 +145,8 @@ const rust = ({ scope }: Change): boolean => scope.rust;
 const proven = ({ files }: Change): boolean => files.some((file) => PROVEN.test(file));
 const pipeline = ({ scope }: Change): boolean => scope.pipeline;
 const any = ({ scope }: Change): boolean => scope.pipeline || scope.rust || scope.code;
+const additionalFileTests = ({ files }: Change): boolean =>
+  selectedFileTests(files, "packages").length > 0 || selectedFileTests(files, "client").length > 0;
 const browser = ({ files, scope }: Change): boolean =>
   scope.e2e || files.some((file) => E2E_SUPPORT.test(file));
 
@@ -157,9 +170,29 @@ function webglSpecs({ files, specs }: Change): ReadonlyArray<string> {
   return e2eSpecs(files, specs).filter((spec) => !WEBGPU_SPECS.includes(spec));
 }
 
+function runsClientTests({ files, scope }: Change): boolean {
+  return scope.code && files.some((file) => CLIENT_INPUT.test(file));
+}
+
 function clientTests({ base, files }: Change): string {
   const suite = "pnpm --filter @brr/client exec vitest run --passWithNoTests";
   return files.some((file) => SAVED_LAYOUTS.test(file)) ? suite : `${suite} --changed ${base}`;
+}
+
+function clientFileTests(change: Change): string {
+  const command = `node tools/verify/src/file-tests.ts client ${change.base}`;
+  return runsClientTests(change) ? `${command} --skip-changed-client-tests` : command;
+}
+
+function clientShards(change: Change): number {
+  if (runsClientTests(change)) return MOST_CLIENT_SHARDS;
+  const measured: Readonly<Record<string, number>> = clientSeconds;
+  const seconds = selectedFileTests(change.files, "client")
+    .flatMap(({ directory, tests }) =>
+      tests.map((test) => measured[test.slice(directory.length + 1)] ?? 1),
+    )
+    .reduce((total, spent) => total + spent, 0);
+  return Math.min(MOST_CLIENT_SHARDS, Math.max(1, Math.ceil(seconds / CLIENT_SECONDS_A_SHARD)));
 }
 
 const PLAN: ReadonlyArray<PlannedStep> = [
@@ -167,14 +200,14 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     id: "restore-ldraw",
     lane: null,
     command: "pnpm --filter @brr/asset-pipeline restore-ldraw",
-    when: any,
+    when: (change) => any(change) || additionalFileTests(change),
   },
   {
     id: "generated-inputs",
     lane: null,
     command:
       "pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline",
-    when: code,
+    when: (change) => code(change) || additionalFileTests(change),
   },
   { id: "lint", lane: "lint", command: "pnpm turbo run '//#lint'", when: verify, beside: true },
   {
@@ -210,6 +243,13 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     lane: "lint",
     command: ({ base }) => `pnpm wire-protocol:check --base ${base}`,
     when: verify,
+    beside: true,
+  },
+  {
+    id: "ci-file-tests",
+    lane: "lint",
+    command: ({ base }) => `node tools/verify/src/file-tests.ts ci ${base}`,
+    when: ({ files }) => selectedFileTests(files, "ci").length > 0,
     beside: true,
   },
   { id: "lint-rust", lane: "rust-lints", command: "pnpm lint:rust", when: rust, beside: true },
@@ -305,10 +345,25 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: code,
   },
   {
+    id: "file-tests",
+    lane: "packages",
+    command: ({ base, scope }) =>
+      `node tools/verify/src/file-tests.ts packages ${base}${scope.code ? " --skip-tested-packages" : ""}`,
+    when: ({ files }) => selectedFileTests(files, "packages").length > 0,
+  },
+  {
+    id: "client-file-tests",
+    lane: "client",
+    command: clientFileTests,
+    when: (change) =>
+      selectedFileTests(change.files, "client").length > 0 &&
+      !(runsClientTests(change) && change.files.some((file) => SAVED_LAYOUTS.test(file))),
+  },
+  {
     id: "client-tests",
     lane: "client",
     command: clientTests,
-    when: ({ files, scope }) => scope.code && files.some((file) => CLIENT_INPUT.test(file)),
+    when: runsClientTests,
     readBy: "verifyCode",
   },
   {

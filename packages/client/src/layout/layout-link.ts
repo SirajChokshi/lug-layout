@@ -140,6 +140,7 @@ type RoadRequest = Extract<LayoutRequest, { readonly kind: "roads" }>;
 
 function retainedRoadRequests(journal: ReadonlyArray<LayoutRequest>): Set<LayoutRequest> {
   const surfaces = new Map<number, RoadRequest>();
+  const crossingColumns = new Map<number, RoadRequest>();
   const cells = new Map<number, RoadRequest>();
   const bodies = new Map<number, RoadRequest>();
   const places = new Map<number, RoadRequest>();
@@ -151,6 +152,9 @@ function retainedRoadRequests(journal: ReadonlyArray<LayoutRequest>): Set<Layout
     switch (call.op) {
       case "surface":
         surfaces.set(call.key, request);
+        break;
+      case "crossingColumns":
+        crossingColumns.set(call.surface, request);
         break;
       case "cells":
         cells.set(call.key, request);
@@ -200,7 +204,7 @@ function retainedRoadRequests(journal: ReadonlyArray<LayoutRequest>): Set<Layout
     }
   }
   const kept = new Set<LayoutRequest>();
-  for (const group of [surfaces, cells, bodies, places, views]) {
+  for (const group of [surfaces, crossingColumns, cells, bodies, places, views]) {
     for (const request of group.values()) kept.add(request);
   }
   for (const same of added.values()) {
@@ -1325,7 +1329,10 @@ export class LayoutLink {
       this.flushFacts(endpoint);
       const unsent = new Set<number>();
       for (const request of held) {
-        if (request.kind === "engine" && request.call.op === "runFrameJudge") {
+        if (
+          request.kind === "engine" &&
+          (request.call.op === "runFrameJudge" || request.call.op === "upperParts")
+        ) {
           unsent.add(request.call.ticket);
           continue;
         }
@@ -1341,12 +1348,16 @@ export class LayoutLink {
         this.runFrameWaits.set(ticket, waiting);
         this.owedReplies++;
         try {
-          this.engine({
-            op: "runFrameJudge",
-            ticket,
-            input: waiting.input,
-            ...(waiting.fit ? { fit: true as const } : {}),
-          });
+          this.engine(
+            waiting.upper
+              ? { op: "upperParts", ticket, input: waiting.input }
+              : {
+                  op: "runFrameJudge",
+                  ticket,
+                  input: waiting.input,
+                  ...(waiting.fit ? { fit: true as const } : {}),
+                },
+          );
         } catch {
           this.runFrameWaits.delete(ticket);
           this.owedReplies--;
@@ -1488,7 +1499,7 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (reply.answer.op === "runFrameJudge") {
+        if (reply.answer.op === "runFrameJudge" || reply.answer.op === "upperParts") {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
           waiting?.settle(reply.answer.output);
@@ -2671,11 +2682,24 @@ export class LayoutLink {
       readonly settle: (output: Float64Array | null) => void;
       readonly input: Float64Array;
       readonly fit?: true;
+      readonly upper?: true;
       retried: boolean;
     }
   >();
 
-  async runFrameJudge(input: Float64Array, fit?: true): Promise<Float64Array | null> {
+  runFrameJudge(input: Float64Array, fit?: true): Promise<Float64Array | null> {
+    return this.floatQuery("runFrameJudge", input, fit);
+  }
+
+  upperParts(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("upperParts", input);
+  }
+
+  private async floatQuery(
+    op: "runFrameJudge" | "upperParts",
+    input: Float64Array,
+    fit?: true,
+  ): Promise<Float64Array | null> {
     const status = await this.start();
     if (status.state !== "loaded") return null;
     return new Promise((resolve) => {
@@ -2685,16 +2709,42 @@ export class LayoutLink {
         input,
         retried: false,
         ...(fit ? { fit } : {}),
+        ...(op === "upperParts" ? { upper: true as const } : {}),
       });
       this.owedReplies++;
       try {
-        this.engine({ op: "runFrameJudge", ticket, input, ...(fit ? { fit } : {}) });
+        this.engine(
+          op === "upperParts"
+            ? { op, ticket, input }
+            : { op, ticket, input, ...(fit ? { fit } : {}) },
+        );
       } catch {
         this.runFrameWaits.delete(ticket);
         this.owedReplies--;
         resolve(null);
       }
     });
+  }
+
+  private readonly verticalGapInputs = new WeakMap<Float64Array, number>();
+  private nextVerticalGapInput = 0;
+
+  verticalGaps(input: Float64Array): Float64Array {
+    let id = this.verticalGapInputs.get(input);
+    if (id === undefined) {
+      id = this.nextVerticalGapInput++;
+      this.verticalGapInputs.set(input, id);
+    }
+    const query = `verticalGaps:${id}`;
+    const key = this.editorKey(query);
+    const answer = this.editorQuery(
+      query,
+      (ticket) => ({ op: "verticalGaps", ticket, input: input.slice() }),
+      key,
+    );
+    if (answer.op !== "verticalGaps") throw LAYOUT_PENDING;
+    this.forgetEditorQuery(key);
+    return answer.gaps;
   }
 
   private editAnswer = new Int32Array(16);
@@ -2887,6 +2937,10 @@ export class LayoutLink {
       this.connectorEpoch = ++this.lastConnectorEpoch;
     }
     this.post(endpoint, { kind: "connectors", call });
+  }
+
+  get connectorVersion(): number {
+    return this.connectorEpoch;
   }
 
   private generationOf(op: number): number {
@@ -3245,6 +3299,8 @@ export class LayoutLink {
       road[c] = answer.next();
       occupied[c] = answer.next();
     }
+    const patches = new Float64Array(answer.next());
+    for (let k = 0; k < patches.length; k++) patches[k] = answer.next();
     const built = {
       road: {
         minX: parts.minX,
@@ -3255,6 +3311,7 @@ export class LayoutLink {
         studSixteenths,
         road,
         occupied,
+        ...(patches.length > 0 ? { patches } : {}),
       },
       skippedRoadParts,
     };

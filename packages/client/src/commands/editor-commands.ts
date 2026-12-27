@@ -115,6 +115,8 @@ const WORLD_COMMANDS = [
   "add-to-world",
   "import-world",
   "export-world",
+  "open-plan",
+  "save-plan",
   "world-versions",
   "export-ldraw",
   "open-plan",
@@ -368,6 +370,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "brr zip archive download backup share save copy file",
+  },
+  {
+    id: "save-plan",
+    title: "Save the plan file (.brrplan.zip)",
+    group: "File",
+    keys: [],
+    keywords: "brrplan zip archive plan table room download export share file",
   },
   {
     id: "world-versions",

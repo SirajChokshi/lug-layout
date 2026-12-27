@@ -1,3 +1,12 @@
+import {
+  headroomInput,
+  NO_HEADROOM,
+  type HeadroomOwner,
+  type HeadroomReport,
+  type HeadroomSection,
+  type HeadroomUnder,
+} from "../plan/bridge-headroom.ts";
+import type { HeadroomSpans } from "./track-drawing.ts";
 import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   type ClosureKernel,
@@ -305,6 +314,8 @@ export interface ITrackWorld extends PlanTrackSource {
   unsupportedCount(): number | null;
   unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
+  headroom(): HeadroomReport;
+  pendingHeadroom(): HeadroomReport;
   raisedTrack(): RaisedTrackRows;
   trackOverRoad(): TrackOwners;
   lowClearanceCount(): number | null;
@@ -460,6 +471,15 @@ export class TrackWorld implements ITrackWorld {
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
   private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
   private lowTrack: ReadonlyArray<LowClearance> | null = null;
+  private headroomCache: {
+    readonly spans: HeadroomSpans;
+    readonly roads: ReadonlyArray<RoadPlacement>;
+    readonly models: ReadonlyArray<PlacedModel>;
+    readonly input: Float64Array;
+    gaps: Float64Array | null;
+    report: HeadroomReport | null;
+  } | null = null;
+  private unidentifiedHeadroom: HeadroomReport | null = null;
   private crossingRamps: CrossingRamps | null = null;
   private suggested: ReadonlyArray<SuggestedCrossing> = [];
   private suggestedViews: ReadonlyArray<CrossingView> | null = null;
@@ -1370,6 +1390,161 @@ export class TrackWorld implements ITrackWorld {
       if (carrier && (!known || known.needPlates < needPlates)) carriers.set(carrier.id, heights);
     }
     return { laid, carriers };
+  }
+
+  pendingHeadroom(): HeadroomReport {
+    const track = this.track;
+    if (!track) return NO_HEADROOM;
+    const pendingOwners: HeadroomOwner[] = [];
+    for (const piece of track.raisedPieces()) {
+      if (piece < track.pieceCount) pendingOwners.push({ kind: "track", id: piece });
+      else {
+        const carrier = this.carrierOf(piece);
+        if (carrier) pendingOwners.push({ kind: "model", id: carrier.id });
+      }
+    }
+    return pendingOwners.length > 0
+      ? { train: null, sections: [], pending: true, pendingOwners }
+      : NO_HEADROOM;
+  }
+
+  headroom(): HeadroomReport {
+    const track = this.track;
+    if (!track || track.raisedCount() === 0) {
+      this.headroomCache = null;
+      if (!track) return NO_HEADROOM;
+      const unidentified: HeadroomOwner[] = [];
+      for (const model of this.heldTrackModels) {
+        const carried = this.modelTrack(model.placeable);
+        if (carried && carried.unidentified.length > 0) {
+          unidentified.push({ kind: "model", id: model.id });
+        }
+      }
+      if (unidentified.length === 0) {
+        this.unidentifiedHeadroom = null;
+        return NO_HEADROOM;
+      }
+      const previous = this.unidentifiedHeadroom;
+      if (
+        previous &&
+        previous.train === track.tallestTrain &&
+        previous.unidentified?.length === unidentified.length &&
+        previous.unidentified.every(
+          (owner, i) => owner.id === unidentified[i]?.id && owner.kind === unidentified[i]?.kind,
+        )
+      ) {
+        return previous;
+      }
+      this.unidentifiedHeadroom = {
+        train: track.tallestTrain,
+        sections: [],
+        unidentified,
+      };
+      return this.unidentifiedHeadroom;
+    }
+    const spans = track.headroomSpans();
+    const roads = this.roads;
+    const models = this.heldTrackModels;
+    let cache = this.headroomCache;
+    if (!cache || cache.spans !== spans || cache.roads !== roads || cache.models !== models) {
+      cache = {
+        spans,
+        roads,
+        models,
+        input: headroomInput(spans, roads),
+        gaps: null,
+        report: null,
+      };
+      this.headroomCache = cache;
+    }
+    const train = track.tallestTrain;
+    if (cache.report && cache.report.train === train) return cache.report;
+    const gaps: Float64Array = cache.gaps ?? this.solids.verticalGaps(cache.input);
+    cache.gaps = gaps;
+    const owner = (piece: number): HeadroomOwner | null => {
+      if (piece < track.pieceCount) return { kind: "track", id: piece };
+      const carrier = this.carrierOf(piece);
+      return carrier ? { kind: "model", id: carrier.id } : null;
+    };
+    const under = new Map<number, HeadroomUnder[]>();
+    for (let i = 0; i + 3 < gaps.length; i += 4) {
+      const upper = gaps[i] ?? 0;
+      const lower = gaps[i + 1] ?? 0;
+      const gapLdu = gaps[i + 2] ?? 0;
+      const uncertain = gaps[i + 3] === 1;
+      if (upper === lower) continue;
+      if (uncertain && lower >= 0 && track.tracksJoined(upper, lower)) continue;
+      let entry: HeadroomUnder | null = null;
+      if (lower < 0) {
+        const road = roads[-1 - lower];
+        if (road) {
+          entry = {
+            owner: { kind: "model", id: road.id },
+            kind: "road",
+            gapLdu,
+            unverified: true,
+            uncertain,
+          };
+        }
+      } else {
+        const below = owner(lower);
+        if (below) {
+          entry = {
+            owner: below,
+            kind: "track",
+            gapLdu,
+            unverified: spans.unverified[lower] === true,
+            uncertain,
+          };
+        }
+      }
+      if (!entry) continue;
+      const found = entry;
+      const list = under.get(upper) ?? [];
+      const same = list.findIndex(
+        (known) =>
+          known.kind === found.kind &&
+          known.owner.kind === found.owner.kind &&
+          known.owner.id === found.owner.id,
+      );
+      if (same < 0) list.push(entry);
+      else {
+        const known = list[same];
+        if (known) {
+          list[same] = {
+            ...(entry.gapLdu < known.gapLdu ? entry : known),
+            unverified: entry.unverified || known.unverified,
+            uncertain: entry.uncertain === true || known.uncertain === true,
+          };
+        }
+      }
+      under.set(upper, list);
+    }
+    const [bottom] = track.verticalRange();
+    const sections: HeadroomSection[] = [];
+    for (const piece of spans.raised) {
+      const above = owner(piece);
+      if (!above) continue;
+      sections.push({
+        owner: above,
+        under: under.get(piece) ?? [],
+        groundGapLdu: (spans.bottom[piece] ?? 0) - bottom,
+        unverified: spans.unverified[piece] === true,
+      });
+    }
+    const missing = spans.missing.flatMap((piece) => {
+      const found = owner(piece);
+      return found ? [found] : [];
+    });
+    const unidentified: HeadroomOwner[] = [];
+    for (const model of models) {
+      const carried = this.modelTrack(model.placeable);
+      if (carried && carried.unidentified.length > 0) {
+        unidentified.push({ kind: "model", id: model.id });
+      }
+    }
+    cache.report = { train, sections, missing, unidentified };
+    return cache.report;
   }
 
   trackOverRoad(): TrackOwners {

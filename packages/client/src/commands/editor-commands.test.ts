@@ -312,6 +312,7 @@ describe("file commands", () => {
     "add-to-world",
     "import-world",
     "export-world",
+    "open-plan",
     "world-versions",
     "open-plan",
   ];
@@ -359,6 +360,16 @@ describe("file commands", () => {
       live({ ...ready, status: "loading" }),
       live({ ...ready, status: "stopped", world: null }),
     ]).toEqual([["export-world"], [], []]);
+  });
+
+  it("saves a plan file only while a plan is open, in a read-only tab and under a running train too", () => {
+    const planned = { ...ready, activePlan: "plan-1" };
+    expect([
+      commandEnabled("save-plan", ready),
+      commandEnabled("save-plan", planned),
+      commandEnabled("save-plan", { ...planned, readOnly: true }),
+      commandEnabled("save-plan", planned, play({})),
+    ]).toEqual([false, true, true, true]);
   });
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {

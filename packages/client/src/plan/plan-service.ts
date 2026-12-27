@@ -1,3 +1,9 @@
+import {
+  headroomView,
+  NO_HEADROOM,
+  type HeadroomReport,
+  type HeadroomView,
+} from "./bridge-headroom.ts";
 import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
@@ -283,6 +289,8 @@ export interface IPlanService {
     train: string,
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
+  setHeadroom(report: HeadroomReport): void;
+  headroom(planId: string | null): HeadroomView | null;
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   setTrains(count: number): void;
@@ -369,6 +377,11 @@ const NO_PLAN_OVERLAYS: ReadonlyArray<PlanOverlay> = [];
 interface UnreadableBox {
   readonly box: WorldBox;
   readonly caught: unknown;
+}
+
+interface CachedRealSets {
+  readonly at: number;
+  readonly sets: ReadonlyArray<PlanRealSet>;
 }
 
 interface UncheckedIssues {
@@ -716,12 +729,11 @@ export class PlanService implements IPlanService {
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation: PlanEvaluation;
+  private headroomReport: HeadroomReport = NO_HEADROOM;
   private realSetOf: RealSetLookup | null = null;
-  private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
+  private readonly realSetsRead = new Map<string, CachedRealSets>();
   private realSetsReadFor: RealSetLookup | null = null;
   private realSetsReadIn: ReadonlyArray<PlanRegion> = [];
-  private realSetsReadPlan = "";
-  private realSetsReadAt = -1;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly displayed = new Map<string, PlanCoverage>();
@@ -872,7 +884,9 @@ export class PlanService implements IPlanService {
 
   contents(planId: string): PlanContents | null {
     const index = this.indexOf(planId);
-    return this.evaluation.unchecked() ? null : this.evaluation.contents(index);
+    if (this.evaluation.unchecked()) return null;
+    const contents = this.evaluation.contents(index);
+    return this.headroomReport.pending ? { ...contents, clearanceMeasured: false } : contents;
   }
 
   unloadedCount(planId: string): number {
@@ -908,15 +922,14 @@ export class PlanService implements IPlanService {
     const lookup = this.realSetOf;
     if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
     const index = this.indexOf(planId);
-    const at = this.evaluation.issueVersion(index);
-    if (
-      lookup === this.realSetsReadFor &&
-      this.regions === this.realSetsReadIn &&
-      planId === this.realSetsReadPlan &&
-      at === this.realSetsReadAt
-    ) {
-      return this.realSetsRead;
+    const at = this.evaluation.version;
+    if (lookup !== this.realSetsReadFor || this.regions !== this.realSetsReadIn) {
+      this.realSetsRead.clear();
+      this.realSetsReadFor = lookup;
+      this.realSetsReadIn = this.regions;
     }
+    const cached = this.realSetsRead.get(planId);
+    if (cached !== undefined && cached.at === at) return cached.sets;
     const rows = this.evaluation.rows;
     const sets: PlanRealSet[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -924,11 +937,7 @@ export class PlanService implements IPlanService {
       const realSet = lookup(rows.refOf(row));
       if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
     }
-    this.realSetsRead = sets;
-    this.realSetsReadFor = lookup;
-    this.realSetsReadIn = this.regions;
-    this.realSetsReadPlan = planId;
-    this.realSetsReadAt = at;
+    this.realSetsRead.set(planId, { at, sets });
     return sets;
   }
 
@@ -1186,6 +1195,37 @@ export class PlanService implements IPlanService {
     const trackChanged = evaluation.setRaisedTrack(TRACK_SEGMENT, track);
     const modelsChanged = evaluation.setRaisedTrack(MODEL_SEGMENT, models);
     if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setHeadroom(report: HeadroomReport): void {
+    if (this.headroomReport === report) return;
+    this.headroomReport = report;
+    this.afterChange(false);
+  }
+
+  headroom(planId: string | null): HeadroomView | null {
+    const rows = this.evaluation.rows;
+    const rooms =
+      planId === null
+        ? this.regions.map((_, index) => this.evaluation.context(index).room)
+        : [this.evaluation.context(this.indexOf(planId)).room];
+    return headroomView(this.headroomReport, (owner) => {
+      const row = rows.find(owner.kind === "track" ? TRACK_SEGMENT : MODEL_SEGMENT, owner.id);
+      if (row === undefined || row === NO_ROW) return null;
+      const box = this.boxOf(row);
+      const meets = rooms.some(
+        (room) =>
+          room.minX < box.maxX &&
+          box.minX < room.maxX &&
+          room.minZ < box.maxZ &&
+          box.minZ < room.maxZ,
+      );
+      return {
+        key: rows.keyOf(row),
+        label: rows.labelOf(row),
+        inside: planId === null ? !meets : meets,
+      };
+    });
   }
 
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void {

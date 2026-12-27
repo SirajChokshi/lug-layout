@@ -438,6 +438,7 @@ import {
   planTally,
   planVerdict as coverageVerdict,
   planVerdictText,
+  uncheckedPlanRules,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import {
@@ -4767,6 +4768,32 @@ it("warns without blocking when the pinned sets' inventories show a never-produc
     rereadUnchanged: true,
     afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
   });
+
+  const otherPlan = plans.createPlan({
+    name: "Other stations",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(otherPlan, {
+    name: "Other board",
+    rect: { x: 0, z: 0, width: 4000, depth: 4000 },
+    heightMm: 750,
+  });
+  const firstSets = plans.realSets(planId);
+  const otherSets = plans.realSets(otherPlan);
+  expect(firstSets).toHaveLength(1);
+  expect(otherSets).toEqual(firstSets);
+  expect(plans.realSets(planId)).toBe(firstSets);
+  expect(plans.realSets(otherPlan)).toBe(otherSets);
+
+  plans.realSetsWith(null);
+  expect(plans.realSets(planId)).toEqual([]);
+  expect(plans.realSets(otherPlan)).toEqual([]);
+  plans.realSetsWith(() => null);
+  expect(plans.realSets(planId)).toEqual([]);
+  expect(plans.realSets(otherPlan)).toEqual([]);
 }, 120_000);
 
 const NOTES_LAYER: LayerRecordV2 = {
@@ -21937,12 +21964,12 @@ it.each([-640, -400, -300])(
       pose: [-540, 260],
       snap: "snapped",
     });
-    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
     editor.click(0, 0, 0);
     expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
       placements: 2,
       refusedClicks: 0,
-      roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
+      roads: { joinedCells: 28, mismatchedCells: 0, overlaps: 0 },
     });
   },
   240_000,
@@ -21971,7 +21998,7 @@ it("road-snaps a road plate dragged into the level-crossing set out to the flush
   expect(posesOf(editor).filter((pose) => pose.startsWith("ldraw:44336p04@72"))).toEqual([
     "ldraw:44336p04@72 -540,260 y0",
   ]);
-  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
 }, 240_000);
 
 it("reads a road plate held over a placed road plate of another thickness as refused, as the click is", async () => {
@@ -22452,7 +22479,7 @@ function streetChecked(file: string) {
   };
 }
 
-it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a road part off the studs' angles lists a road check not made yet", async () => {
+it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and a road part off the studs' angles is checked too", async () => {
   const file = "my-street-with-a-car.ldr";
   const mirroredFile = "my-mirrored-street-with-a-car.ldr";
 
@@ -22486,9 +22513,9 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedTile: {
-      placed: { skippedModels: 1, notMade: 2 },
+      placed: { skippedModels: 0, notMade: 1 },
       removed: { skippedModels: 0, notMade: 1 },
-      undone: { skippedModels: 1, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 1 },
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedStuddedPlate: {
@@ -22505,6 +22532,63 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
     },
   });
 }, 300_000);
+
+it.each([false, true])(
+  "joins two imported copies of a user's own angled road part and checks the plan (mirrored: %s)",
+  async (mirrored) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const file = "my-angled-slab.mpd";
+    const rotation = mirrored ? "-1 0 0 0 1 0 0.5 0 1" : "1 0 0 0 1 0 -0.5 0 1";
+    const source = [
+      `0 FILE ${file}`,
+      "0 A builder's own angled street",
+      `0 Name: ${file}`,
+      `1 72 0 0 0 ${rotation} my-angled-slab.dat`,
+      "0 NOFILE",
+      `0 FILE my-angled-slab.dat
+0 My angled street slab
+0 Name: my-angled-slab.dat
+0 Author: lug-layout test
+0 !LDRAW_ORG Part
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+4 16 100 0 -50 100 0 50 -100 0 50 -100 0 -50
+4 16 -100 8 50 100 8 50 100 8 -50 -100 8 -50
+4 16 -100 8 -50 100 8 -50 100 0 -50 -100 0 -50
+4 16 100 0 50 100 8 50 -100 8 50 -100 0 50
+4 16 -100 0 50 -100 8 50 -100 8 -50 -100 0 -50
+4 16 100 8 -50 100 8 50 100 0 50 100 0 -50
+0 NOFILE`,
+      "",
+    ].join("\n");
+    const item = await importUserFile(editor, file, new TextEncoder().encode(source));
+    const refId = catalog.itemRefId(item);
+    const placeable = refId === null ? undefined : catalog.placeables()[refId];
+    expect(placeable?.skippedRoadParts).toBe(0);
+    expect(
+      Array.from(placeable?.road?.road ?? []).filter((cell) => cell === 1).length,
+    ).toBeGreaterThan(40);
+
+    const plans = container.get(PLAN_SERVICE);
+    const planId = oneTableRoom(plans);
+    const place = placer(editor, backend);
+    await place(item, 320, 320);
+    editor.setPlacementMode("precise");
+    await place(item, 320 + (mirrored ? -200 : 200), 320 + (mirrored ? -100 : 100));
+    expect(editor.snapshot().placements).toBe(2);
+    expect(editor.snapshot().roads.joinedCells).toBeGreaterThan(0);
+    expect(editor.snapshot().roads.mismatchedCells).toBe(0);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    expect(plans.contents(planId)?.roadPartSkippedModels).toBe(0);
+    expect(
+      planCoverage(plans, planId).notMade.filter((row) =>
+        /road/iu.test(`${row.label} ${row.detail}`),
+      ),
+    ).toEqual([]);
+  },
+  120_000,
+);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
@@ -32270,7 +32354,7 @@ it("checks headroom over the track a user's module raises on its own piers, coun
     raisedNoTrain: {
       kind: "notChecked",
       notChecked: { count: 2, text: "2 raised track pieces" },
-      why: "until a train is measured",
+      why: "until the catalog's trains and the space under raised track are measured",
     },
     measured: { kind: "ok", checked: { count: 2, text: "2 raised track pieces" } },
   });
@@ -35419,8 +35503,8 @@ it.each([
     },
     facing: " · Street side faces right",
     meets: {
-      beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
-      offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
+      beyondReach: ["Flush with 3811 32×32 along 57 studs, at a step"],
+      offACell: ["Flush with 3811 32×32 along 121 studs, at a step"],
     },
     beyondReach: { at: [160, 0], lifts: "Click replaces 2 plates and lays 3 plates around it" },
     track: "",
@@ -54118,7 +54202,6 @@ class SharedWorldLocks implements IWorldLocks {
       state = "holding";
       this.holders.set(id, stolen);
       grant();
-      armGrant();
     };
     const turn = (): boolean => {
       if (state !== "waiting") return false;
@@ -54285,14 +54368,19 @@ async function yardWorldToLeave(shared: IWorldLocks | null = null) {
         damaged.mockRestore();
       }
     },
-    reopen: async () => {
-      const reopened = await editor.openWorld(id);
+    reopen: async (worldId = id) => {
+      const reopened = await editor.openWorld(worldId);
       await settled();
       return reopened;
     },
     stored: (worldId: string) => repository.sheetSets(worldId),
     shown: () => sheetSets.sets(planId).map((set) => set.name),
     planIds: () => plans.plans().map((plan) => plan.id),
+    tablesFrom: () =>
+      plans
+        .plans()
+        .flatMap((plan) => plans.regionView(plan.id).tables.map((table) => table.surface.minX)),
+    drawTable: (area: Parameters<IPlanService["drawTable"]>[0]) => plans.drawTable(area),
   };
 }
 
@@ -54559,6 +54647,41 @@ it("follows the saves of another tab that holds the world being opened from when
       sheets: ["Main plan", "Table setup sheets", "Table plan", SAVED_BY_THE_HOLDER],
     }),
   );
+}, 120_000);
+
+it("rereads a world before it may be edited when the tab that held it saves and closes while it's still opening here, so an edit made here is stored with that save", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const holder = await anotherTab(yard.origin, locks);
+  await holder.editor.openWorld(yard.away);
+  let saved = false;
+  const read = yard.repository.read.bind(yard.repository);
+  const whileLoading = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    const snapshot = await read(id);
+    if (id !== yard.away || saved) return snapshot;
+    saved = true;
+    holder.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
+    holder.editor.dispose();
+    return snapshot;
+  });
+
+  const opened = await yard.editor.openWorld(yard.away);
+  await vi.waitFor(() => expect(yard.readOnly()).toBe(false));
+  whileLoading.mockRestore();
+  const shown = yard.tablesFrom();
+  yard.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+  await yard.settled();
+  const reopened = await yard.reopen(yard.away);
+
+  expect({ opened, shown, reopened, stored: yard.tablesFrom() }).toEqual({
+    opened: true,
+    shown: [-640],
+    reopened: true,
+    stored: [-640, 1280],
+  });
 }, 120_000);
 
 it("follows the saves of another tab that holds the world a tab opens as it starts, so a save made while that world loads is shown, read-only, once the tab has started", async () => {
@@ -55370,6 +55493,56 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
 }, 180_000);
 
+it("shows headroom over a user's own lower track and road before any train is placed, and labels an imported train's height unverified", async () => {
+  const { editor, backend, container } = await raisedEditor([TALLEST_TRAIN]);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  const place = placer(editor, backend);
+  const lower = await importUserFile(
+    editor,
+    "my-lower-line.ldr",
+    userRoadFile("my-lower-line.ldr", ["1 16 0 0 0 0 0 1 0 1 0 -1 0 0 74746.dat"]),
+  );
+  await place(lower, -480, 0);
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await place(road, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(BRIDGE_PLATES - 1);
+  await layRaised(editor, backend, [-640, 0], [320, 0]);
+
+  const crossings = () => plans.headroom(planId)?.rows.filter((row) => row.crossing) ?? [];
+  await vi.waitFor(
+    () => {
+      const texts = crossings().map((row) => row.text);
+      expect(texts.some((text) => text.includes("my-lower-line.ldr"))).toBe(true);
+      expect(texts.some((text) => text.includes("my-road.ldr"))).toBe(true);
+      expect(plans.headroom(planId)?.summary).toContain("Caboose");
+    },
+    { timeout: 60_000 },
+  );
+  expect(trainsOf(editor)).toEqual([]);
+  expect(crossings().every((row) => row.placements.length === 2)).toBe(true);
+  expect(crossings().find((row) => row.text.includes("my-lower-line.ldr"))?.low).toBe(true);
+  expect(uncheckedPlanRules(plans.contents(planId)).map((rule) => rule.id)).not.toContain(
+    "headroom",
+  );
+
+  await editor.importModelFile({ name: "my-tall-caboose.mpd", bytes: await myTallCaboose() });
+  await vi.waitFor(
+    () => {
+      expect(plans.headroom(planId)?.summary).toContain("my-tall-caboose.mpd");
+      expect(plans.headroom(planId)?.notes.join(" ")).toContain(
+        "Unverified train data: my-tall-caboose.mpd",
+      );
+    },
+    { timeout: 60_000 },
+  );
+}, 180_000);
+
 function gantry(name: string): Uint8Array {
   const column = [0, 1, 2, 3].map((k) => `1 4 0 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3005.dat`);
   const arm = "1 4 0 -80 -70 0 0 -1 0 1 0 1 0 0 3460.dat";
@@ -55910,7 +56083,7 @@ it("prepares no pier in the background while the builder has turned Build piers 
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
-  const { editor, backend } = await raisedEditor([]);
+  const { editor, backend, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [32 * STUD, 0], [48 * STUD, 0]);
   editor.raiseTrack(PIER_PLATES);
@@ -55923,6 +56096,15 @@ it("ramps a run from a raised end toward the drawing height one plate per straig
   const ramp = laidHeights(editor).slice(2);
   const rampPiers = placedImports(editor).filter((pier) => !levelPiers.has(`${pier.x},${pier.z}`));
   const rested = editor.snapshot().track?.unsupported;
+  const rampPlans = container.get(PLAN_SERVICE);
+  await vi.waitFor(
+    () => {
+      const view = rampPlans.headroom(null);
+      expect(view?.rows.length ?? 0).toBeGreaterThan(0);
+      expect(view?.rows.filter((row) => row.crossing)).toEqual([]);
+    },
+    { timeout: 60_000 },
+  );
   const joint = rampPiers.find((pier) => pier.x === 0);
   selectFromSide(editor, backend, joint?.x ?? 0, joint?.z ?? 0);
   editor.deleteSelection(0);

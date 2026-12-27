@@ -19,7 +19,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/docs/verified-facts/**/*.json",
         "$TURBO_ROOT$/packages/test-fixtures/**/*.json",
-        "$TURBO_ROOT$/tools/e2e/test-seconds.json"
+        "$TURBO_ROOT$/tools/e2e/test-seconds.json",
+        "$TURBO_ROOT$/packages/client/test-seconds.json"
       ],
       "outputs": ["*.tsbuildinfo", "bench/*.tsbuildinfo"]
     },
