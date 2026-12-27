@@ -117,7 +117,11 @@ export function understoodQuery(
   ];
   if (words.length === 0 || words.length > MOST_WORDS * 2) return understood;
   const whole = heldWords(words, true, sources);
-  return understood.withKnownWords(new Set(words.filter((word) => whole.rowsWith(word) > 0)));
+  const vocabularies = sources.map((source) => source.vocabulary());
+  return understood.withKnownWords(
+    new Set(words.filter((word) => whole.rowsWith(word) > 0)),
+    (word) => vocabularies.some((vocabulary) => vocabulary.has(word)),
+  );
 }
 
 function correctedQuery(query: LibraryQuery, sources: ReadonlyArray<WordSource>): LibraryQuery {

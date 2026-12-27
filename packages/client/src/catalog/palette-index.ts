@@ -590,7 +590,7 @@ export class PaletteIndex {
     const indexed = this.entryOfItem.get(itemId);
     if (indexed === undefined) return false;
     if (query.constraints.length === 0) return true;
-    const hit = this.match(indexed, query.constraints);
+    const hit = this.match(indexed, query.constraints, query);
     return hit !== null && hit.items.some((item) => item.id === itemId);
   }
 
@@ -641,10 +641,9 @@ export class PaletteIndex {
   }
 
   private bestMatch(indexed: IndexedEntry, query: LibraryQuery): PaletteHit | null {
-    const queryWords = query.positiveWords;
-    let best = this.match(indexed, query.terms, query.knownWords, queryWords);
+    let best = this.match(indexed, query.terms, query);
     for (const terms of query.compounds) {
-      const hit = this.match(indexed, terms, query.knownWords, queryWords);
+      const hit = this.match(indexed, terms, query);
       if (hit && (!best || qualityRank(hit.quality) > qualityRank(best.quality))) best = hit;
     }
     return best;
@@ -653,16 +652,16 @@ export class PaletteIndex {
   private match(
     indexed: IndexedEntry,
     terms: ReadonlyArray<QueryTerm>,
-    knownWords: ReadonlySet<string> = new Set(),
-    queryWords: ReadonlyArray<string> = [],
+    query: LibraryQuery,
   ): PaletteHit | null {
     const { entry } = indexed;
+    const queryWords = query.positiveWords;
     let score = 0;
     let quality: MatchQuality = "filed";
     let kept = entry.items.map((_, i) => i);
     const colorTokens: string[] = [];
     for (const term of terms) {
-      const matched = this.matchTerm(indexed, term, knownWords, queryWords);
+      const matched = this.matchTerm(indexed, term, query);
       if (term.negated) {
         if (matched && !matched.colors) return null;
         const colors = matched?.colors;
@@ -694,16 +693,16 @@ export class PaletteIndex {
     };
   }
 
-  private isCompoundPrefix = (prefix: string): boolean => this.vocabulary().has(prefix);
-
   private matchTerm(
     indexed: IndexedEntry,
     term: QueryTerm,
-    knownWords: ReadonlySet<string>,
-    queryWords: ReadonlyArray<string> = [],
+    query: LibraryQuery,
   ): TokenMatch | null {
+    const queryWords = query.positiveWords;
     const fuzzy: FuzzyMatch =
-      term.kind === "word" && knownWords.has(term.word) ? this.isCompoundPrefix : true;
+      term.kind === "word" && query.knownWords.has(term.word) && query.catalogHasWord !== null
+        ? query.catalogHasWord
+        : true;
     switch (term.kind) {
       case "number": {
         const score = term.negated

@@ -221,15 +221,26 @@ it("leaves out words that only contain a known search word, and keeps approximat
   const tree = shelved("import:tree", "My oak tree", null);
   const house = shelved("import:house", "My house", null);
   const firehouse = shelved("import:firehouse", "My firehouse", null);
-  const fire = shelved("import:fire", "My fire truck", null);
-  const filed = new PaletteIndex([...catalog, street, tree, house, firehouse, fire]);
+  const racetrack = plate(
+    "425p01",
+    "Baseplate 32 x 32 Road 9-Stud Layby with Racetrack Pattern",
+    "road-plate",
+    32,
+    [TAN],
+  );
+  const filed = new PaletteIndex([...racetrack, ...catalog, street, tree, house, firehouse]);
+  const wider = new PaletteIndex([
+    shelved("import:fire", "Fire truck", null),
+    shelved("import:race", "Race car", null),
+  ]);
   const found = (query: string) =>
     filed
-      .search(understoodQuery(LibraryQuery.parse(query), [filed]), "all")
+      .search(understoodQuery(LibraryQuery.parse(query), [filed, wider]), "all")
       .map((hit) => hit.entry.key);
 
   expect(found("tree")).toEqual(["import:tree"]);
   expect(found("house")).toEqual(["import:house", "import:firehouse"]);
+  expect(found("track")).toEqual(["track:ldraw:74746", "ldraw:425p01"]);
   expect(found("crosroads")).toEqual(["ldraw:2358p02"]);
   expect(found("gren 3811")).toEqual(["ldraw:3811"]);
   expect(found("gren")).toContain("ldraw:4186");

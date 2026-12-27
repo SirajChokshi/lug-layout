@@ -99,6 +99,7 @@ export class LibraryQuery {
     readonly text: string,
     private readonly typed: ReadonlyArray<QueryTerm>,
     readonly knownWords: ReadonlySet<string> = new Set(),
+    readonly catalogHasWord: ((word: string) => boolean) | null = null,
   ) {
     this.terms = typed.map(stemmed);
     this.compounds = compoundsOf(typed).map((terms) => terms.map(stemmed));
@@ -138,8 +139,11 @@ export class LibraryQuery {
     return new LibraryQuery(terms.map(termText).join(SPACE), terms);
   }
 
-  withKnownWords(words: ReadonlySet<string>): LibraryQuery {
-    return new LibraryQuery(this.text, this.typed, words);
+  withKnownWords(
+    words: ReadonlySet<string>,
+    catalogHasWord: (word: string) => boolean,
+  ): LibraryQuery {
+    return new LibraryQuery(this.text, this.typed, words, catalogHasWord);
   }
 
   get isEmpty(): boolean {
