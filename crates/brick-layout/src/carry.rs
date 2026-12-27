@@ -317,30 +317,52 @@ pub fn tables_holding(
         if carrying && standing.is_empty() {
             standing.extend(subject.fallback);
         }
-        let meeting = |inset: f64| -> Vec<u32> {
-            tables
+        let meets =
+            |r: &PlanRect, t: &PlanRect| r[0] < t[2] && t[0] < r[2] && r[1] < t[3] && t[1] < r[3];
+        let mut touched: Vec<(usize, Vec<PlanRect>)> = Vec::new();
+        for (index, table) in tables.iter().enumerate() {
+            let on: Vec<_> = standing
                 .iter()
-                .enumerate()
-                .filter(|&(index, t)| {
-                    standing.iter().any(|r| {
-                        r[0] < t[2] - inset
-                            && t[0] + inset < r[2]
-                            && r[1] < t[3] - inset
-                            && t[1] + inset < r[3]
-                    }) || subject.covered_tables.contains(&index)
-                })
-                .map(|(index, _)| index as u32)
-                .collect()
-        };
-        let mut held = Vec::new();
-        if carrying && overhang_ldu > 0.0 {
-            held = meeting(overhang_ldu);
+                .copied()
+                .filter(|r| meets(r, table))
+                .collect();
+            if !on.is_empty() || subject.covered_tables.contains(&index) {
+                touched.push((index, on));
+            }
         }
+        let mut held: Vec<u32> = touched
+            .iter()
+            .filter(|(index, on)| {
+                !carrying
+                    || subject.covered_tables.contains(index)
+                    || !touched.iter().any(|&(beside, _)| {
+                        barely_past(tables[beside], tables[*index], on, overhang_ldu)
+                    })
+            })
+            .map(|&(index, _)| index as u32)
+            .collect();
         if held.is_empty() {
-            held = meeting(0.0);
+            held.extend(touched.iter().map(|&(index, _)| index as u32));
         }
         out.push(held.len() as u32);
         out.extend(held);
     }
     out
+}
+
+fn barely_past(beside: PlanRect, table: PlanRect, standing: &[PlanRect], slack: f64) -> bool {
+    let mut deepest = f64::NEG_INFINITY;
+    for d in 0..2 {
+        let after = beside[d + 2] <= table[d];
+        if after || table[d + 2] <= beside[d] {
+            for r in standing {
+                deepest = deepest.max(if after {
+                    r[d + 2] - table[d]
+                } else {
+                    table[d + 2] - r[d]
+                });
+            }
+        }
+    }
+    deepest > f64::NEG_INFINITY && deepest <= slack
 }
