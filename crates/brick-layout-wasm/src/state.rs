@@ -637,9 +637,10 @@ impl State {
         let held = &mut self.tracks.held_models;
         let mut answer = Vec::new();
         let done = match op {
-            0 => held.set_scene(input, f64::from(brick_connect::SQUARE)),
+            0 => held.set_scene(input),
             1 => held.set_model(input),
             2 => held.check(&self.tracks.clearances, input, &mut answer),
+            4 => held.set_piece(input, f64::from(brick_connect::SQUARE)),
             3 => {
                 held.clear();
                 Ok(())

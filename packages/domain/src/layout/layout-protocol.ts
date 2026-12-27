@@ -106,7 +106,7 @@ export const LAYOUT_ASK = {
   groupEvaluate: 52,
 } as const;
 
-export const HELD_MODELS = { scene: 0, model: 1, check: 2, clear: 3 } as const;
+export const HELD_MODELS = { scene: 0, model: 1, check: 2, clear: 3, piece: 4 } as const;
 
 export const HELD_MODEL_EVENT = {
   blocked: 0,

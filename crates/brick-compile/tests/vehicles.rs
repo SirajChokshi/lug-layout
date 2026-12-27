@@ -46,17 +46,17 @@ const FIRST_WAGON: &str = "0 The first of my wagons, alone
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
 1 0 90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
-1 0 200 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat
-1 0 230 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
-1 0 262 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 200 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 220 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat
+1 0 250 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 282 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
 1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
 1 0 -190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 -90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
-1 0 -200 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat
-1 0 -230 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
-1 0 -262 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+1 0 -200 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 -220 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat
+1 0 -250 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -282 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
 ";
 
 const TRACK_UNDER_IT: &str = "1 71 160 16 0 1 0 0 0 1 0 0 0 1 53401.dat
@@ -127,14 +127,14 @@ const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jump
 1 4 0 -87 0 1 0 0 0 1 0 0 0 1 3794b.dat
 ";
 
-const COUPLERS_AT_240: &str = "1 0 180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
-1 0 200 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat
-1 0 230 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
-1 0 262 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
-1 0 -180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
-1 0 -200 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat
-1 0 -230 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
-1 0 -262 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+const COUPLERS_AT_240: &str = "1 0 200 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 220 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat
+1 0 250 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 282 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 -200 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 -220 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat
+1 0 -250 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -282 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
 ";
 
 const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
@@ -143,7 +143,7 @@ const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
 1 0 90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -100 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -40 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
 1 0 -100 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
 1 0 -110 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
@@ -290,7 +290,7 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
             [End::Bogie, End::Bogie],
             vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
             vec![90.0, 190.0, -190.0, -90.0],
-            [Some((270.0, None)), Some((-270.0, None))],
+            [Some((290.0, None)), Some((-290.0, None))],
         )
     };
     assert_eq!(summary, vec![wagon(), wagon()]);
@@ -509,7 +509,7 @@ fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_ge
             let fields: Vec<&str> = line.split_whitespace().collect();
             let x: f64 = fields.get(2).and_then(|x| x.parse().ok()).unwrap_or(0.0);
             let buffer = line.ends_with("3034.dat") || line.ends_with("4022.dat");
-            !(-262.0..=-80.0).contains(&x) && !buffer
+            !(-282.0..=-80.0).contains(&x) && !buffer
         })
         .map(|line| format!("{line}\n"))
         .collect();

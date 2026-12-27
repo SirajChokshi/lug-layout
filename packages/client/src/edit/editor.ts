@@ -60,6 +60,7 @@ import {
   NO_TARGET,
   SCREEN_REACH,
   PlanDelta,
+  locatedLabel,
   placementKeyText,
   RoadFit,
   RoadMeeting,
@@ -226,7 +227,6 @@ import {
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
-  isPlacementLdu,
   isWithinReachLdu,
   isPlacementPose,
   isStudLatticeLdu,
@@ -312,10 +312,10 @@ import type {
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
+  blueBrickLeftOutPieces,
   blueBrickReport,
   blueBrickTooFar,
   brickKey,
-  blueBrickLeftOutPieces,
   framedPlan,
   relayeredNotes,
   type BlueBrickLeftOut,
@@ -541,7 +541,12 @@ import {
 } from "./placement-hover-view.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { ROAD_REASON } from "./road-reasons.ts";
-import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
+import {
+  reasonLine,
+  reasonText,
+  type LocationFormatter,
+  type ReasonContext,
+} from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import { isLoosePart, type PartCount } from "../outcomes/count-nouns.ts";
 import { tallyText } from "../commands/tool-hints.ts";
@@ -914,7 +919,6 @@ import {
   type ModuleUpdate,
 } from "./module-update.ts";
 import { firstNumberedName, numberedText, type NumberedName } from "./numbered-name.ts";
-import { studsAt } from "./stud-text.ts";
 import { TableTool, type ArmedTable, type TableMove, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
@@ -1112,6 +1116,7 @@ export interface PlacedCopy {
   readonly key: PlacementKey;
   readonly x: number;
   readonly z: number;
+  readonly location: string;
 }
 
 export interface NamedGroup {
@@ -1360,6 +1365,7 @@ export interface QueuedPlacement {
   readonly x: number;
   readonly z: number;
   readonly rot: number;
+  readonly location: string;
 }
 
 interface LedMemberCause {
@@ -1381,7 +1387,7 @@ interface ClickIntent {
 
 export type PlacementCommand = "cancel" | "history" | "tool" | "click";
 
-interface QueuedClick extends Omit<QueuedPlacement, "item" | "rot"> {
+interface QueuedClick extends Omit<QueuedPlacement, "item" | "rot" | "location"> {
   readonly intent: ClickIntent;
   item: string;
   rot: number;
@@ -1484,6 +1490,7 @@ export interface KeptCopyView {
   readonly x: number;
   readonly z: number;
   readonly reason: string;
+  readonly location: string;
 }
 
 export interface ReplacedCopiesView {
@@ -1543,6 +1550,7 @@ export interface EditorSnapshot
   readonly mode: EditorMode;
   readonly activeItem: string | null;
   readonly importRetry: ReadonlyArray<string> | null;
+  readonly importRetryOutcome: number | null;
   readonly ghostRot: number;
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
@@ -2074,8 +2082,16 @@ function wholeImport(id: string): boolean {
 }
 
 function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
-  const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
-  return `${label} can't seat where its connectors meet that partner: it would sit ${offset.join(" ")} LDU off its own frame, and that copy couldn't be made (${reason}). It still places where its own frame fits.`;
+  const directions = ["across", "up", "front to back"];
+  const offset = Array.from(offsetSixteenths, (sixteenths, axis) => {
+    const ldu = sixteenths / SIXTEENTHS_PER_LDU;
+    const unit = axis === 1 ? PLATE_LDU : STUD_LDU;
+    const value = Number((ldu / unit).toFixed(4));
+    return value === 0
+      ? null
+      : `${value} ${axis === 1 ? "plates" : "studs"} ${directions[axis] ?? ""}`.trim();
+  }).filter((part) => part !== null);
+  return `${label} can't seat where its connectors meet that partner: it would sit ${offset.length === 0 ? "slightly" : offset.join(", ")} off its own frame, and that copy couldn't be made (${reason}). It still places where its own frame fits.`;
 }
 
 function isZeroOffset(offset: Int32Array): boolean {
@@ -3983,8 +3999,12 @@ function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, num
 
 function offLatticeText(label: string, x: number, z: number): string | null {
   const along = [
-    ...(isStudLatticeLdu(x) ? [] : [`${Number(offStudLatticeLdu(x).toFixed(4))} LDU in x`]),
-    ...(isStudLatticeLdu(z) ? [] : [`${Number(offStudLatticeLdu(z).toFixed(4))} LDU in z`]),
+    ...(isStudLatticeLdu(x)
+      ? []
+      : [`${Number((offStudLatticeLdu(x) / STUD_LDU).toFixed(4))} studs across`]),
+    ...(isStudLatticeLdu(z)
+      ? []
+      : [`${Number((offStudLatticeLdu(z) / STUD_LDU).toFixed(4))} studs front to back`]),
   ];
   return along.length === 0 ? null : `${label} by ${along.join(" and ")}`;
 }
@@ -4142,14 +4162,8 @@ function boxPastReach(
   );
 }
 
-function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
-  const unstorable = [
-    ...(isPlacementLdu(pose.x) ? [] : [`x = ${pose.x} LDU`]),
-    ...(isPlacementLdu(pose.z) ? [] : [`z = ${pose.z} LDU`]),
-    ...(isLatticePose(0, 0, pose.yPlates) ? [] : [`${pose.yPlates} plates up`]),
-    ...(isRot90(pose.rot) ? [] : [`turn ${pose.rot}`]),
-  ];
-  return `${label} would sit at ${unstorable.join(", ")}, which a world can't store (whole LDU within int32, whole plates within int16, a quarter turn), so it can't be placed there.`;
+function unstorablePoseRefusal(label: string): string {
+  return `${label} can't be placed there: move it closer to the rest of the layout or turn it a quarter turn.`;
 }
 
 function firstByPlacement(
@@ -4654,9 +4668,14 @@ function besideCopy(
   return `beside it, ${steps.join(" and ")}`;
 }
 
-function keptSkips(kept: ReadonlyArray<KeptCopyView>): EditExtra {
+function keptSkips(
+  kept: ReadonlyArray<Pick<KeptCopyView, "x" | "z" | "reason"> & { readonly location?: string }>,
+  location: LocationFormatter,
+): EditExtra {
   return {
-    reasons: kept.map(({ x, z, reason }) => explained(`The copy at ${studsAt(x, z)}: ${reason}`)),
+    reasons: kept.map(({ x, z, reason, location: own }) =>
+      explained(`The copy ${own ?? location(x, z)}: ${reason}`),
+    ),
     changes: kept.map((_, index) => ({
       kind: "skipped",
       subject: { kind: SUBJECT.placement, id: `kept ${index}` },
@@ -4840,10 +4859,6 @@ function unloadedLabels(
       { id: `unloaded ${id}`, kind: "unloaded" as const, text: `Not loaded: ${what}`, x, y, z },
     ];
   });
-}
-
-function studText(ldu: number): number {
-  return ldu / STUD_LDU;
 }
 
 function trackRecordSpot({ position }: TrackRecordV2): Pick<UnloadedPlace, "x" | "z"> {
@@ -5515,6 +5530,7 @@ export class Editor implements IEditor, IEditedWorld {
     mode: "select",
     activeItem: null,
     importRetry: null,
+    importRetryOutcome: null,
     openingFile: null,
     worldRetry: null,
     ghostRot: 0,
@@ -8279,7 +8295,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.readOnly || this.gesture || this.tracks.piering()) return;
     const replaced = this.tracks.replacePieces(from, to);
     if (replaced === null) return;
-    const extra = keptSkips(replaced.kept);
+    const extra = keptSkips(replaced.kept, this.location);
     if (replaced.change.lay.length > 0) {
       this.show(
         this.history.commit("replace", [], replaced.change),
@@ -8316,7 +8332,7 @@ export class Editor implements IEditor, IEditedWorld {
     else this.cancelGestureNow();
     this.select([]);
     const { replaced, kept } = this.replacements(copies, fresh, refId);
-    const extra = keptSkips(kept);
+    const extra = keptSkips(kept, this.location);
     if (replaced.length > 0) {
       const requests = replaced.flatMap((copy) => {
         const counterpart = this.framedLike(copy.placeable, fresh);
@@ -8483,7 +8499,13 @@ export class Editor implements IEditor, IEditedWorld {
       for (const copy of copies) {
         const { x: atX, z: atZ } = copy.handle;
         const keep = (reason: string) =>
-          kept.push({ label: copy.placeable.label, x: atX, z: atZ, reason });
+          kept.push({
+            label: copy.placeable.label,
+            x: atX,
+            z: atZ,
+            reason,
+            location: this.location(atX, atZ, modelSubject(copy)),
+          });
         const counterpart = this.framedLike(copy.placeable, offered);
         if (counterpart.kind === "refused") {
           keep(
@@ -8780,7 +8802,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (oldId !== undefined && !closure.bodies.has(oldId)) this.growClosure(closure, [oldId]);
     this.groundClosure(closure, closure.after, false);
     replaced.splice(replaced.indexOf(copy), 1);
-    kept.push({ label: copy.placeable.label, x: copy.handle.x, z: copy.handle.z, reason });
+    kept.push({
+      label: copy.placeable.label,
+      x: copy.handle.x,
+      z: copy.handle.z,
+      reason,
+      location: this.location(copy.handle.x, copy.handle.z, modelSubject(copy)),
+    });
   }
 
   private involvedReplacements(
@@ -10545,11 +10573,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (chosen !== null) await this.whenLayoutAnswers(() => undefined);
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
-      this.offerRetry(packed.filter((_, at) => retriesImport(results[at] ?? null)));
+      const retry = packed.filter((_, at) => retriesImport(results[at] ?? null));
+      this.offerRetry(retry);
       const told = results.flatMap((result) =>
         result === null ? [] : [this.namedAsChosen(result)],
       );
-      if (told.length > 0) this.reportImports(told, held);
+      if (told.length > 0) this.reportImports(told, held, retry.length > 0);
     });
     return { held, offered, reported };
   }
@@ -10562,12 +10591,19 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...result, file: name };
   }
 
-  private reportImports(results: ReadonlyArray<ImportedFileResult>, held: string | null): void {
+  private reportImports(
+    results: ReadonlyArray<ImportedFileResult>,
+    held: string | null,
+    retry = false,
+  ): void {
     const told = this.outcomes.report(
       importAction(results),
       importOutcome(results, held),
       "document",
     );
+    if (retry && this.state.importRetry !== null) {
+      this.update({ importRetryOutcome: told.serial });
+    }
     const current = this.state.modelImport;
     if (current === null || !results.some((result) => isImportLineOf(result, current))) return;
     if (current.status === "importing" || current.status === "checking") return;
@@ -10599,7 +10635,9 @@ export class Editor implements IEditor, IEditedWorld {
   private offerRetry(files: ReadonlyArray<ChosenFile>): void {
     this.retryFiles = files;
     const importRetry = files.length === 0 ? null : files.map((file) => file.name);
-    if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
+    if (importRetry !== null || this.state.importRetry !== null) {
+      this.update({ importRetry, importRetryOutcome: null });
+    }
   }
 
   private async importChosen(file: ChosenFile, batch: ImportBatch): Promise<StartedImport> {
@@ -11232,12 +11270,14 @@ export class Editor implements IEditor, IEditedWorld {
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry, batch));
       if (batch.cancelled) throw new ImportCancelled();
     }
-    const leftOut: BlueBrickLeftOut[] = layout.sites.flatMap(({ brick, entry }) => {
-      const outcome = layout.mapping[entry]?.outcome;
-      return outcome?.kind === "part" || outcome?.kind === "model"
-        ? []
-        : [{ kind: "unmapped" as const, entry, brick }];
-    });
+    const leftOut: BlueBrickLeftOut[] = layout.sites
+      .flatMap(({ brick, entry }): BlueBrickLeftOut[] => {
+        const outcome = layout.mapping[entry]?.outcome;
+        return outcome?.kind === "part" || outcome?.kind === "model"
+          ? []
+          : [{ kind: "unmapped", entry, brick }];
+      })
+      .toSorted((a, b) => a.entry - b.entry);
     const placing: Array<{ readonly brick: BlueBrickBrickRef; readonly target: BlueBrickTarget }> =
       [];
     for (const { brick, entry } of layout.parts) {
@@ -11258,7 +11298,8 @@ export class Editor implements IEditor, IEditedWorld {
     for (const issue of placed.issues) {
       if (issue.kind !== "notQuarterTurn") continue;
       const entry = entryOf.get(brickKey(issue.brick));
-      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry, brick: issue.brick });
+      if (issue.kind === "notQuarterTurn" && entry !== undefined)
+        leftOut.push({ kind: "notQuarterTurn", entry, brick: issue.brick });
     }
     const targetOf = new Map(placing.map(({ brick, target }) => [brickKey(brick), target]));
     const active = this.layers.activeLayer();
@@ -12673,7 +12714,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
       if (!choice) return;
-      if (this.state.mode === "track" && choice.tool !== null) {
+      if (this.state.mode === "track" && !this.state.readOnly && choice.tool !== null) {
         this.chooseItemNow(choice.tool);
         return;
       }
@@ -18193,7 +18234,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.queuedClick = queued;
     this.update({
       queuedPlacement:
-        queued === null ? null : { item: queued.item, x: queued.x, z: queued.z, rot: queued.rot },
+        queued === null
+          ? null
+          : {
+              item: queued.item,
+              x: queued.x,
+              z: queued.z,
+              rot: queued.rot,
+              location: this.location(queued.x, queued.z),
+            },
     });
     this.noteLayoutWaiting();
   }
@@ -19787,7 +19836,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? choice
         : {
             ...choice,
-            label: `${choice.label} (at stud ${studText(other.handle.x)}, ${studText(other.handle.z)})`,
+            label: locatedLabel(choice.label, this.location(other.handle.x, other.handle.z)),
           };
     });
     const locatedCounts = new Map<string, number>();
@@ -20063,7 +20112,7 @@ export class Editor implements IEditor, IEditedWorld {
     return onLattice
       ? { whole, offset }
       : {
-          reason: `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`,
+          reason: `its file seats ${Number((offset[0] / STUD_LDU).toFixed(4))} studs across, ${Number((offset[1] / PLATE_LDU).toFixed(4))} plates up and ${Number((offset[2] / STUD_LDU).toFixed(4))} studs front to back off the copy placed here`,
           transient: false,
         };
   }
@@ -20386,7 +20435,14 @@ export class Editor implements IEditor, IEditedWorld {
       const { chunkKey, slot, x, z, name } = model.handle;
       const matches = items.has(item) || (name !== null && named(name));
       if (!matches || !this.selectableModel(model)) continue;
-      copies.push({ item, name, key: { chunkKey, slot }, x, z });
+      copies.push({
+        item,
+        name,
+        key: { chunkKey, slot },
+        x,
+        z,
+        location: this.plans.placedModelLocation(model.id, model.box.minX, model.box.minZ),
+      });
     }
     return copies;
   }
@@ -20538,8 +20594,22 @@ export class Editor implements IEditor, IEditedWorld {
       this.showGhostVerdict();
     }
     if (unsettled || this.state === before) for (const listener of this.listeners) listener();
-    const cause = refusal.cause ?? explained(refusal.reason || DOESNT_FIT);
-    reportRefused(this.outcomes, action, this.withClearRemedy(cause));
+    const cause = this.withClearRemedy(refusal.cause ?? explained(refusal.reason || DOESNT_FIT));
+    const located =
+      cause.at !== undefined ||
+      action === RENAME ||
+      !Number.isInteger(refusal.x * SIXTEENTHS_PER_LDU) ||
+      !Number.isInteger(refusal.z * SIXTEENTHS_PER_LDU)
+        ? cause
+        : {
+            ...cause,
+            at: {
+              x: refusal.x * SIXTEENTHS_PER_LDU,
+              y: 0,
+              z: refusal.z * SIXTEENTHS_PER_LDU,
+            },
+          };
+    reportRefused(this.outcomes, action, located);
   }
 
   private withClearRemedy(cause: Reason): Reason {
@@ -20881,7 +20951,7 @@ export class Editor implements IEditor, IEditedWorld {
       return refusedAt(item, at, reasonLine(cause, this.heldContext()), fit, cause);
     }
     const told = this.memberCause(cause, subject);
-    return refusedAt(item, at, reasonLine(told), fit, told);
+    return refusedAt(item, at, reasonLine(told, { location: this.location }), fit, told);
   }
 
   private memberCause(cause: Reason, member: string): Reason {
@@ -20940,15 +21010,26 @@ export class Editor implements IEditor, IEditedWorld {
     return null;
   }
 
+  private causeTextVersion = -1;
+
   private causeText(cause: Reason | null, shown: HoverView | null): string | null {
     if (cause === null) return null;
-    if (shown !== null && shown.cause === cause) return shown.refusal;
+    const version = this.plans.version();
+    if (shown !== null && shown.cause === cause && this.causeTextVersion === version) {
+      return shown.refusal;
+    }
+    this.causeTextVersion = version;
     return reasonLine(cause, this.heldContext());
   }
 
-  private heldContext(): { readonly held?: string } {
+  private readonly location: LocationFormatter = (x, z, subject) =>
+    subject === undefined ? this.plans.location(x, z) : this.plans.subjectLocation(x, z, subject);
+
+  private heldContext(): ReasonContext {
     const label = this.active?.label;
-    return label === undefined ? {} : { held: builderName(label) };
+    return label === undefined
+      ? { location: this.location }
+      : { held: builderName(label), location: this.location };
   }
 
   private boxOf(subject: Subject, cause: Reason): WorldBox | null {
@@ -23613,8 +23694,17 @@ export class Editor implements IEditor, IEditedWorld {
     this.fillReplaces = true;
     const { cause } = this.settleFill(fill, placeable);
     this.showGuides();
+    const support = fill.overLimit ? {} : fillSupportRefusal(cause);
     this.update({
-      fillDraft: { ...fill.view(), ...(fill.overLimit ? {} : fillSupportRefusal(cause)) },
+      fillDraft: {
+        ...fill.view(),
+        ...support,
+        ...(support.supportRefusal === undefined
+          ? {}
+          : {
+              supportRefusalText: reasonText(support.supportRefusal, { location: this.location }),
+            }),
+      },
     });
   }
 
@@ -23684,7 +23774,7 @@ export class Editor implements IEditor, IEditedWorld {
           placed: 0,
           refused: 0,
           alreadyThere: 0,
-          reason: reasonLine(why),
+          reason: reasonLine(why, { location: this.location }),
         },
       });
       reportRefused(this.outcomes, FILL, why);
@@ -23785,7 +23875,7 @@ export class Editor implements IEditor, IEditedWorld {
                   ? ledBy(why, memberSubject(plate.placeable.label))
                   : null;
               refusal = cause
-                ? reasonText(cause)
+                ? reasonText(cause, { location: this.location })
                 : typeof why === "string"
                   ? why
                   : "it doesn't fit there";
@@ -23906,7 +23996,7 @@ export class Editor implements IEditor, IEditedWorld {
           placed: 0,
           refused: 0,
           alreadyThere: 0,
-          reason: reasonLine(layerReason),
+          reason: reasonLine(layerReason, { location: this.location }),
         },
       });
       reportRefused(this.outcomes, FILL, layerReason);
@@ -24058,7 +24148,7 @@ export class Editor implements IEditor, IEditedWorld {
         const refusal = this.fillLiftReason ?? placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
           cause = ledBy(refusal, memberSubject(placeable.label));
-          reason = reasonText(cause);
+          reason = reasonText(cause, { location: this.location });
         } else {
           reason = refusal;
         }
@@ -24679,6 +24769,29 @@ export class Editor implements IEditor, IEditedWorld {
 
   private plansChanged(): void {
     this.update({ activePlan: this.plans.activePlanId() });
+    const before = this.state.unloaded;
+    let unloaded = before;
+    if (before.length > 0) {
+      const next = this.unloadedViews();
+      if (
+        next.length !== before.length ||
+        next.some(
+          (view, index) => view.id !== before[index]?.id || view.label !== before[index]?.label,
+        )
+      ) {
+        unloaded = next;
+      }
+    }
+    let queuedPlacement = this.state.queuedPlacement;
+    if (queuedPlacement !== null) {
+      const location = this.location(queuedPlacement.x, queuedPlacement.z);
+      if (location !== queuedPlacement.location) {
+        queuedPlacement = { ...queuedPlacement, location };
+      }
+    }
+    if (unloaded !== before || queuedPlacement !== this.state.queuedPlacement) {
+      this.update({ unloaded, queuedPlacement });
+    }
     if (!this.mappingRequested && this.plans.plans().length > 0) void this.mapParts();
     this.reportPlans();
     this.settleOr("plan guides", () => {
@@ -25639,14 +25752,16 @@ export class Editor implements IEditor, IEditedWorld {
       ...this.unresolved.map((record) => ({
         x: record.x,
         z: record.z,
-        label: `${this.unloadedWhat(record)} at stud ${record.x / STUD_LDU}, ${record.z / STUD_LDU}`,
+        label: this.unloadedWhat(record),
+        located: true,
       })),
       ...this.unresolvedTrack.map((record) => {
         const { x, z } = trackRecordSpot(record);
         return {
           x,
           z,
-          label: `Track piece ${this.unloadedPieceName(record)} at stud ${studText(x)}, ${studText(z)}`,
+          label: `Track piece ${this.unloadedPieceName(record)}`,
+          located: true,
         };
       }),
     ];
@@ -28778,7 +28893,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (lift.kind === "none" && stopped !== null) {
       return {
         ...placed,
-        refusal: { ...refusal, reason: `${refusal.reason} · ${reasonText(stopped)}` },
+        refusal: {
+          ...refusal,
+          reason: `${refusal.reason} · ${reasonText(stopped, { location: this.location })}`,
+        },
       };
     }
     switch (lift.kind) {
@@ -28787,7 +28905,10 @@ export class Editor implements IEditor, IEditedWorld {
       case "withheld":
         return {
           ...placed,
-          refusal: { ...refusal, reason: `${refusal.reason} · ${reasonText(lift.reason)}` },
+          refusal: {
+            ...refusal,
+            reason: `${refusal.reason} · ${reasonText(lift.reason, { location: this.location })}`,
+          },
         };
       case "none":
         return placed;
@@ -30716,6 +30837,18 @@ export class Editor implements IEditor, IEditedWorld {
         const pose = poses[index];
         const placeable = models[index]?.placeable;
         if (!pose || !placeable) continue;
+        k++;
+        const held = this.probedTrack(drawing, placeable, pose.x, pose.z, pose.rot, pose.yPlates);
+        if (held === null || !isRot90(pose.rot)) continue;
+        this.trackWorld.ensureObstacles();
+        drawing.reachHeldModel(held);
+      }
+      drawing.reachHeldModels();
+      for (let ranked = 0, k = 0; k < count; ranked++) {
+        const index = order[ranked] ?? 0;
+        const pose = poses[index];
+        const placeable = models[index]?.placeable;
+        if (!pose || !placeable) continue;
         const { x, z, rot, yPlates } = pose;
         const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
         if (held === null || !isRot90(rot)) words.push(-1);
@@ -30826,7 +30959,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!pose || !member) continue;
       const { placeable, component } = member;
       if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
-        return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label, pose));
+        return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label));
       }
       const { yPlates } = pose;
       const choice = this.groupChoice;
@@ -33441,7 +33574,7 @@ export class Editor implements IEditor, IEditedWorld {
       return {
         id: this.unloadedId("placement", record),
         what,
-        label: `${what} at stud ${studText(record.x)}, ${studText(record.z)}`,
+        label: locatedLabel(what, this.location(record.x, record.z)),
         at: {
           x: record.x,
           y: record.yPlates * PLATE_LDU,
@@ -33456,7 +33589,7 @@ export class Editor implements IEditor, IEditedWorld {
       return {
         id: this.unloadedId("track", record),
         what,
-        label: `${what} at stud ${studText(x)}, ${studText(z)}`,
+        label: locatedLabel(what, this.location(x, z)),
         at: { x, y: record.yPlates * PLATE_LDU, z, layer: record.layer ?? BASE_LAYER_ID },
       };
     });

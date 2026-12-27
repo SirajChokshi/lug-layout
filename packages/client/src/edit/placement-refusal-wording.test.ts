@@ -179,8 +179,7 @@ it(
     expect(midStroke.said).toEqual({
       tone: "refused",
       headline: "Can't lay track",
-      detail:
-        'layer "Parts" is locked, so nothing can be added to it · click its lock in Layers to unlock it',
+      detail: `layer "Parts" is locked, so nothing can be added to it (15 studs right and 25 studs forward from the layout's starting point) · click its lock in Layers to unlock it`,
     });
     expect(midStroke.hint).not.toContain("Laying");
     expect(track()).toEqual([]);
@@ -204,7 +203,8 @@ it(
     expect(refused.said).toEqual({
       tone: "refused",
       headline: "Can't place",
-      detail: "overlaps another 3811 Baseplate 32 × 32, Green · move or delete it first",
+      detail:
+        "overlaps another 3811 Baseplate 32 × 32, Green (14.5 studs left and 15.5 studs back from the layout's starting point) · move or delete it first",
     });
     expect(refused.shown).toBeGreaterThan(0);
     expect(shown()).toEqual([]);

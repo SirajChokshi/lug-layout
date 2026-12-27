@@ -318,7 +318,7 @@ test("a refusal says which copy of a model it hit by where that copy stands", as
   await editor.press("r");
   await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
   await expect(page.locator(".tool-hud")).toContainText(
-    `overlaps ${COTTAGE_BUILDER_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
+    `overlaps ${COTTAGE_BUILDER_NAME} (16 studs forward from the layout's starting point)`,
   );
 });
 
@@ -334,7 +334,7 @@ test("a refusal names a one-part model once, and by where it stands once there a
   await editor.placeAt(BASEPLATE, { x: 2 * BASEPLATE_HALF, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
   await expect(page.locator(".placement-chip")).toContainText(
-    `Overlaps ${BASEPLATE_NAME} at stud 0, 0`,
+    `Overlaps ${BASEPLATE_NAME} (at the layout's starting point)`,
   );
 
   expect(alone).not.toContain(`${BASEPLATE_NAME} at stud`);
