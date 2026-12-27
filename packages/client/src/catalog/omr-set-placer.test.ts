@@ -17,6 +17,8 @@ const SET = { number: "1-1", name: "A set", models: [MODEL] } as unknown as OmrS
 const EDITOR = {
   snapshot: () => ({ catalog: [] }),
   keyboardPickNow: () => false,
+  loadingPick: () => 0,
+  failLoadingPick: () => undefined,
 } as unknown as ConstructorParameters<typeof OmrSetPlacer>[1];
 const SILENCE_LIMIT_MS = 55_000;
 

@@ -1476,6 +1476,41 @@ it("says the editor stopped and to reload on the first frame after the layout en
   });
 }, 120_000);
 
+it("takes no edits once it has stopped: the held tool is put down, and neither a pick from the library nor a drag over the frozen picture changes the world", async () => {
+  const { editor, backend, frame } = await startEditor([PLACEABLE_SET]);
+  const drawRun = (zLdu: number) => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    backend.aim(-400, zLdu);
+    editor.dragStart(0, 0);
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      backend.aim(-400 + (800 * step) / DRAG_STEPS, zLdu);
+      editor.dragMove(0, 0);
+    }
+    editor.dragEnd(0, 0, 0);
+  };
+  const seen = () => ({
+    mode: editor.snapshot().mode,
+    held: editor.snapshot().activeItem,
+    readOnly: editor.snapshot().readOnly,
+    trackEnds: editor.dump().trackEnds.length,
+  });
+  drawRun(0);
+  const running = seen();
+
+  backend.onRender = () => {
+    throw new Error("WebGL2 context lost");
+  };
+  await frame();
+  const stopped = seen();
+  drawRun(800);
+
+  expect({ running, stopped, afterAnotherDrag: seen() }).toEqual({
+    running: { mode: "track", held: TRACK_ITEM_ID, readOnly: false, trackEnds: 2 },
+    stopped: { mode: "select", held: null, readOnly: true, trackEnds: 2 },
+    afterAnotherDrag: { mode: "select", held: null, readOnly: true, trackEnds: 2 },
+  });
+}, 120_000);
+
 it("starts with a set the bake found no seat for, leaving it out of the catalog and reporting it as skipped", async () => {
   const { editor } = await startEditor(
     [PLACEABLE_SET, STUDLESS_SET],
