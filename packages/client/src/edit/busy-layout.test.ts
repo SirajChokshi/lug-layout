@@ -257,6 +257,58 @@ it("offers the next piece at the end of a line drawn on a table with a finger", 
   });
 }, 120_000);
 
+it(
+  "still counts a ramp as held up once undo takes away a line laid elsewhere",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const line = async (
+      from: readonly [number, number],
+      to: readonly [number, number],
+      plates = 0,
+    ) => {
+      await chosen(editor, STRAIGHTS);
+      editor.raiseTrack(plates);
+      backend.aim(...from);
+      editor.pointerMove(0, 0);
+      await settled();
+      editor.dragStart(0, 0);
+      backend.aim(...to);
+      editor.dragMove(0, 0);
+      await settled();
+      editor.dragEnd(0, 0, 0);
+      await settled();
+      editor.dropTrackEnd();
+      editor.raiseTrack(-plates);
+      editor.chooseItem(null);
+    };
+    const state = () => ({
+      pieces: editor.dump().laidTrack.length,
+      ramps: editor.dump().laidTrack.filter(({ rise }) => rise === 1).length,
+      unsupported: editor.snapshot().track?.unsupported,
+    });
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    const ramp = state();
+    await line([-960, 960], [320, 960]);
+    const elsewhere = state();
+    editor.undo(0);
+    await settled();
+    const undone = state();
+    editor.redo(0);
+    await settled();
+
+    expect({ ramp, elsewhere, undone, redone: state() }).toEqual({
+      ramp: { pieces: 8, ramps: 1, unsupported: 0 },
+      elsewhere: { pieces: 12, ramps: 1, unsupported: 0 },
+      undone: { pieces: 8, ramps: 1, unsupported: 0 },
+      redone: { pieces: 12, ramps: 1, unsupported: 0 },
+    });
+  },
+  TIMEOUT_MS,
+);
+
 it.each<{
   readonly press: string;
   readonly laid: number;
