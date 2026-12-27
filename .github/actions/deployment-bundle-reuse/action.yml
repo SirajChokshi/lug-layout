@@ -1,0 +1,15 @@
+name: Deployment bundle reuse
+description: Restores a verified part bundle built by CI or Main bundle on main, or leaves the deployment to build it.
+outputs:
+  reused:
+    description: Whether a verified part bundle was restored.
+    value: ${{ steps.reuse.outputs.reused }}
+runs:
+  using: composite
+  steps:
+    - id: reuse
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        LOCKFILE_HASH: ${{ hashFiles('pnpm-lock.yaml') }}
+      run: python3 "$GITHUB_ACTION_PATH/reuse.py"

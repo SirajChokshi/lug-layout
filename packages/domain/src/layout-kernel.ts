@@ -929,6 +929,7 @@ export interface LayoutExports {
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_track_swap: Call;
   readonly brr_layout_track_run_frame: Call;
+  readonly brr_layout_rect_fit: Call;
   readonly brr_layout_track_plan: Call;
   readonly brr_layout_track_branch_side: Call;
   readonly brr_layout_track_straight_run: Call;
@@ -1131,6 +1132,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_ladder",
   "brr_layout_track_swap",
   "brr_layout_track_run_frame",
+  "brr_layout_rect_fit",
   "brr_layout_track_plan",
   "brr_layout_track_branch_side",
   "brr_layout_track_straight_run",
@@ -1357,6 +1359,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_track_swap: take("brr_layout_track_swap"),
     brr_layout_track_run_frame: take("brr_layout_track_run_frame"),
+    brr_layout_rect_fit: take("brr_layout_rect_fit"),
     brr_layout_track_plan: take("brr_layout_track_plan"),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
     brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
@@ -3771,6 +3774,19 @@ export class LayoutKernel {
       (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
     this.memoryFloats().set(input, at);
     const count = this.exports.brr_layout_track_run_frame(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
+  fitSurfaces(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_rect_fit(input.length);
     if (count < 0) throw this.failure(count);
     return new Float64Array(
       this.exports.memory.buffer,

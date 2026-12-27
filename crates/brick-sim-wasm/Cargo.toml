@@ -8,6 +8,10 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
+[features]
+default = ["signals"]
+signals = ["lug-engine/signals"]
+
 [dependencies]
 brick-layout.workspace = true
 lug-engine = { workspace = true, features = ["rolling"] }

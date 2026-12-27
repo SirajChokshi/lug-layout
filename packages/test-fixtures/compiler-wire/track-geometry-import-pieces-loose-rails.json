@@ -15,7 +15,10 @@
   "request": {
     "library": {
       "absent": ["4166a.dat","p/4166a.dat"],
-      "files": [{"bytes":[0,14226],"path":"parts/4166a.dat"}],
+      "files": [
+        {"bytes":[0,109],"path":"parts/brr-model-track-1.dat"},
+        {"bytes":[109,14226],"path":"parts/4166a.dat"}
+      ],
       "key": "compiler-wire-corpus"
     },
     "request": {

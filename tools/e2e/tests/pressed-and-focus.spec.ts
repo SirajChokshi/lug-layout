@@ -95,6 +95,7 @@ test("a colour or file input in the side panel reached from the keyboard shows t
   const ring = await tokenColor(page, "--focus-visible");
   await editor.chooseMode("plan");
   await page.locator('[data-action="new-plan"]').click();
+  await page.locator('[data-action="new-table-type"]').click();
   const controls = {
     colour: page.locator('form[aria-label="New table type"] input[type="color"]'),
     file: page.locator('.own-vs-buy input[type="file"]'),
