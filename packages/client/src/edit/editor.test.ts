@@ -33678,7 +33678,7 @@ async function afterQueuedClick(next: (editor: IEditor) => void) {
   };
 }
 
-it("finishes a click on my own module queued while the hole world loads before a part picked from the library, a tool or the other placement mode takes over, exactly as a click the builder waited on, and drops it only when the builder puts the module down", async () => {
+it("finishes a click on my own module queued while the hole world loads before a part picked from the library or the other placement mode takes over, exactly as a click the builder waited on, and drops it when the builder switches tools or puts the module down", async () => {
   const waited = await afterQueuedClick(() => undefined);
   const picked = await afterQueuedClick((editor) => editor.chooseItem(BASEPLATE));
   const measuring = await afterQueuedClick((editor) => editor.setMeasuring(true));
@@ -33697,7 +33697,14 @@ it("finishes a click on my own module queued while the hole world loads before a
   expect({ waited, picked, measuring, otherMode, putDown }).toEqual({
     waited: finished({ activeItem: module, mode: "place", placementModeOverride: false }),
     picked: finished({ activeItem: BASEPLATE, mode: "place", placementModeOverride: false }),
-    measuring: finished({ activeItem: null, mode: "measure", placementModeOverride: false }),
+    measuring: {
+      module,
+      queued: true,
+      heldMeanwhile: null,
+      placed: [],
+      refusedClicks: 0,
+      after: { activeItem: null, mode: "measure", placementModeOverride: false },
+    },
     otherMode: finished({ activeItem: module, mode: "place", placementModeOverride: true }),
     putDown: {
       module,
@@ -34469,9 +34476,8 @@ it("holds my arm at the turn I gave it with R after I clicked it onto my torso's
   }).toEqual({ waited: true, placed: 2, heldTurn: 1 });
 }, 120_000);
 
-it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
-  const { editor, module, clickAt, holeWorldLoaded } =
-    await holdingMyModuleWhileTheHoleWorldLoads();
+it("putting my own module down while clicks on it wait for the hole world cancels every waiting click and puts the module down at once", async () => {
+  const { editor, clickAt, holeWorldLoaded } = await holdingMyModuleWhileTheHoleWorldLoads();
   clickAt(0, 0);
   clickAt(1280, 0);
   editor.chooseItem(null);
@@ -34482,8 +34488,8 @@ it("putting my own module down while a click on it waits for the hole world canc
   await holeWorldLoaded();
 
   expect({ meanwhile, placed: posesOf(editor), held: editor.snapshot().activeItem }).toEqual({
-    meanwhile: { held: module, queued: { item: module, x: 1280, z: 0, rot: 0 } },
-    placed: [`${module} 1280,0 y0`],
+    meanwhile: { held: null, queued: null },
+    placed: [],
     held: null,
   });
 }, 120_000);
@@ -44464,8 +44470,8 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     }
   }, 240_000);
 
-  it("drops a paste waiting at its join for that shape, and the library pick and click made behind it, on Escape", async () => {
-    const { editor, gate, before, state } = await behindAWaitingPaste("pick");
+  it("drops a paste waiting at its join for that shape, and the click made behind it, on Escape, while keeping the library pick made behind it", async () => {
+    const { editor, file, gate, before, state } = await behindAWaitingPaste("pick");
     editor.cancelGesture();
     gate.open();
     await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
@@ -44475,7 +44481,7 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     expect({ ...state(), activeItem: editor.snapshot().activeItem }).toEqual({
       ...before,
       refusal: null,
-      activeItem: null,
+      activeItem: file,
     });
   }, 120_000);
 
