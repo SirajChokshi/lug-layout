@@ -12,6 +12,7 @@ import {
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
 import { LAYOUT_PENDING, type LayoutLink, type LayoutTrackEngine } from "./layout-link.ts";
+import { sameOutline } from "./sent-outlines.ts";
 
 interface Steps {
   inFlight: boolean;
@@ -36,14 +37,6 @@ interface ClearanceState {
   readonly version: number;
   readonly outline: Float64Array | null;
   children: ClearanceState[];
-}
-
-function sameOutline(a: Float64Array, b: Float64Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let k = 0; k < a.length; k++) {
-    if (!Object.is(a[k], b[k])) return false;
-  }
-  return true;
 }
 
 const NO_RUN: ReadonlyArray<number> = [];
@@ -109,12 +102,17 @@ export class LayoutClosureKernel implements ClosureKernel {
   }
 
   clearanceAdd(handle: number, outlines: ReadonlyArray<Float64Array>): number {
-    for (const outline of outlines) this.trackClearanceAppend(handle, outline);
-    return this.track.clearanceCount(handle);
+    const count = this.track.clearanceAdd(handle, outlines);
+    for (const outline of outlines) this.followAppend(handle, outline);
+    return count;
   }
 
   trackClearanceAppend(handle: number, outline: Float64Array): void {
     this.track.trackClearanceAppend(handle, outline);
+    this.followAppend(handle, outline);
+  }
+
+  private followAppend(handle: number, outline: Float64Array): void {
     const states = this.clearanceChanges.get(handle);
     const parent = states?.[states.length - 1];
     if (states === undefined || parent === undefined) return;

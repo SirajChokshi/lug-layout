@@ -124,6 +124,7 @@ import {
   type StagedBody,
   type StagedModel,
 } from "./layout-protocol.ts";
+import { OutlineLists, KNOWN_OUTLINE, type SharedOutline } from "./shared-outlines.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
 
 export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
@@ -297,6 +298,10 @@ const TRACK_DRAG_SHORT_CROSSING_APPROACH_WORDS = 6;
 class TrackEngineHost {
   private readonly kits = new Map<number, number>();
   private readonly clearances = new Map<number, number>();
+  private readonly outlines = new Map<number, SharedOutline>();
+  private readonly outlineLists = new OutlineLists(({ number }) => {
+    this.outlines.delete(number);
+  });
   private readonly jobs = new Map<number, DragJob>();
   private readonly seamStart = { position: new Float64Array(8), heading: 0 };
   private readonly seamGoal = { position: new Float64Array(8), heading: 0 };
@@ -345,7 +350,6 @@ class TrackEngineHost {
   private scratchSkips = new Int32Array(16);
   private readonly skipList = { ids: new Int32Array(0), length: 0 };
   private scratchOut = new Int32Array(DRAG_OUT_FLOOR);
-  private scratchOutline = new Float64Array(64);
   private readonly fit = {
     along: 0,
     aside: 0,
@@ -365,6 +369,21 @@ class TrackEngineHost {
 
   clearance(id: number): number {
     return id === 0 ? 0 : (this.clearances.get(id) ?? id);
+  }
+
+  private readOutline(cursor: LayoutCursor): SharedOutline {
+    const number = cursor.next();
+    if (cursor.peek(0) === KNOWN_OUTLINE) {
+      cursor.next();
+      const known = this.outlines.get(number);
+      if (!known) throw new RangeError(`the page never sent track outline ${number}`);
+      return known;
+    }
+    const points = new Float64Array(cursor.peek(1));
+    readFloatsInto(cursor, points);
+    const outline = { number, points, uses: 0 };
+    this.outlines.set(number, outline);
+    return outline;
   }
 
   private dragOut(length: number): Int32Array {
@@ -417,6 +436,7 @@ class TrackEngineHost {
         for (const job of this.jobs.values()) kernel.closureDrop(job.handle);
         this.kits.clear();
         this.clearances.clear();
+        this.outlineLists.clear();
         this.jobs.clear();
         if (this.heldModelsUsed) kernel.trackHeldModels(HELD_MODELS.clear, this.scratchFloats, 0);
         this.heldModelsUsed = false;
@@ -445,6 +465,7 @@ class TrackEngineHost {
       case TRACK_ENGINE.clearanceNew: {
         const id = cursor.next();
         if (!this.clearances.has(id)) this.clearances.set(id, kernel.clearanceNew());
+        this.outlineLists.open(id);
         return;
       }
       case TRACK_ENGINE.clearanceDrop: {
@@ -452,19 +473,24 @@ class TrackEngineHost {
         const known = this.clearances.get(id);
         if (known !== undefined) kernel.clearanceDrop(known);
         this.clearances.delete(id);
+        this.outlineLists.drop(id);
         return;
       }
       case TRACK_ENGINE.clearanceTruncate: {
         const id = cursor.next();
-        kernel.clearanceTruncate(this.clearance(id), cursor.next());
+        const count = cursor.next();
+        kernel.clearanceTruncate(this.clearance(id), count);
+        this.outlineLists.truncate(id, count);
         return;
       }
       case TRACK_ENGINE.clearanceAdd: {
         const id = cursor.next();
-        const length = cursor.peek(1);
-        if (this.scratchOutline.length < length) this.scratchOutline = new Float64Array(length * 2);
-        readFloatsInto(cursor, this.scratchOutline);
-        kernel.trackClearanceAppend(this.clearance(id), this.scratchOutline.subarray(0, length));
+        const handle = this.clearance(id);
+        for (let left = cursor.next(); left > 0; left--) {
+          const outline = this.readOutline(cursor);
+          kernel.trackClearanceAppend(handle, outline.points);
+          this.outlineLists.add(id, outline);
+        }
         return;
       }
       case TRACK_ENGINE.seamKitNew: {
