@@ -6756,8 +6756,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.deferredWork.set("selection joins", this.refreshSelectionJoins);
       this.noteLayoutWaiting();
     }
-    let patch =
-      joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    let patch = joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
     const released = before.lastFill;
     if (
       released?.supportRefusal !== undefined &&
