@@ -1006,6 +1006,25 @@ fn resolve_skin<'a>(
     resolve_donor(&skin.part, donors, embedded).map(|donor| ResolvedSkin { skin, donor })
 }
 
+pub fn placed_part(line: &str) -> Option<std::ops::Range<usize>> {
+    let (word, tail) = meta_words(line)?;
+    let attribute = match word.to_ascii_uppercase().as_str() {
+        PATH_SKIN => DONOR_PART,
+        PATH_CAP => CAP_PART,
+        _ => return None,
+    };
+    let mut from = line.len() - tail.len();
+    while let Some(open) = line[from..].find('[') {
+        let start = from + open + 1;
+        let end = start + line[start..].find(']')?;
+        match line[start..end].split_once('=') {
+            Some((name, value)) if name.trim() == attribute => return Some(end - value.len()..end),
+            _ => from = end + 1,
+        }
+    }
+    None
+}
+
 pub struct CapPlace {
     pub keys: [String; 2],
     pub color: u32,

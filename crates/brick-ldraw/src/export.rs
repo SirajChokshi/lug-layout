@@ -6,8 +6,10 @@ use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16;
 
 use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
-use crate::ldcad_path::{cap_places, donor_key, same_place, CapPlace};
-use crate::ldraw::{normalize_file_name, parse, parse_color, rereferenced_subfile_line, Line};
+use crate::ldcad_path::{cap_places, donor_key, placed_part, same_place, CapPlace};
+use crate::ldraw::{
+    normalize_file_name, normalize_reference, parse, parse_color, rereferenced_subfile_line, Line,
+};
 use crate::model::declared_as_model;
 
 const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
@@ -562,6 +564,9 @@ fn is_end_meta(line: &str) -> bool {
 }
 
 fn line_reference(line: &str) -> Option<String> {
+    if let Some(part) = placed_part(line) {
+        return Some(normalize_reference(&line[part]));
+    }
     match parse(line).lines.as_slice() {
         [Line::Subfile { reference, .. }] => Some(reference.clone()),
         _ => None,
@@ -918,11 +923,25 @@ fn embedded_drawn(
     Ok(classify(model, sections))
 }
 
+fn without_parts_folder(name: &str) -> &str {
+    name.split_at_checked(LIBRARY_PART_DIRECTORY.len())
+        .filter(|(folder, _)| normalize_reference(folder) == LIBRARY_PART_DIRECTORY)
+        .map_or(name, |(_, file)| file)
+}
+
 fn renamed_line(line: &str, own: &str, claimed: &str, renames: &HashMap<String, String>) -> String {
     if let Some(reference) = line_reference(line) {
         return renames
             .get(&reference)
-            .and_then(|renamed| rereferenced_subfile_line(line, renamed))
+            .and_then(|renamed| match placed_part(line) {
+                Some(part) => Some(format!(
+                    "{}{}{}",
+                    &line[..part.start],
+                    without_parts_folder(renamed),
+                    &line[part.end..]
+                )),
+                None => rereferenced_subfile_line(line, renamed),
+            })
             .unwrap_or_else(|| line.to_owned());
     }
     if let Some(named) = name_meta_value(line) {
@@ -1358,6 +1377,7 @@ mod tests {
     const BRICK: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat";
     const PLATE: &str = "1 2 0 -8 0 1 0 0 0 1 0 0 0 1 3022.dat";
     const TILE: &str = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10";
+    const SEGMENT: &str = "4 16 -4 0 0 4 0 0 4 20 0 -4 20 0";
     const HOSE: &str = "0 !LDCAD CONTENT [type=path] [looped=false]
 0 !LDCAD PATH_POINT [type=normal] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]
 0 !LDCAD PATH_POINT [type=normal] [posOri=0 60 0 1 0 0 0 1 0 0 0 1]";
@@ -1537,6 +1557,23 @@ mod tests {
         for crane in [crane, own_brick_first, other_part_at_the_cap] {
             assert_eq!(drawn_by(&crane).len(), 5);
             assert_reopens(vec![(cut_from("crane.ldr", &crane), &crane)]);
+        }
+    }
+
+    #[test]
+    fn a_hose_keeps_the_parts_its_file_draws_it_with() {
+        for folder in ["", "Parts\\"] {
+            let boat = format!(
+                "0 FILE boat.ldr\n{BRICK}\n1 1 40 0 0 1 0 0 0 1 0 0 0 1 hose.ldr
+0 FILE hose.ldr\n{HOSE}\n0 !LDCAD PATH_SKIN [donPart=My seg.dat] [donCol=2] [donYSize=100%]
+0 !LDCAD PATH_CAP [group=end] [posOri=0 60 0 1 0 0 0 1 0 0 0 1] [part=end.dat]
+0 FILE {folder}My seg.dat\n{SEGMENT}\n0 FILE {folder}end.dat\n{TILE}"
+            );
+            let hose = drawn_by(&boat);
+            assert_eq!(hose.len(), 3);
+            assert!(hose[1].0.contains("Quad") && hose[2].0.contains("Quad"));
+            assert_reopens(vec![(original("boat.ldr", &boat), &boat)]);
+            assert_reopens(vec![(cut_from("boat.ldr", &boat), &boat)]);
         }
     }
 
