@@ -4532,6 +4532,10 @@ function chunkMeshes(backend: ThreeSceneBackend): Mesh[] {
 }
 
 function isMergedMesh(object: Object3D): boolean {
+  return isJoinedMesh(object) && materialOf(object).opacity === 1;
+}
+
+function isJoinedMesh(object: Object3D): object is Mesh {
   return object instanceof Mesh && !(object instanceof InstancedMesh || object instanceof StudMesh);
 }
 
@@ -4618,6 +4622,7 @@ function drawnKinds(meshes: ReadonlyArray<Mesh>) {
   const rows = meshes.filter((mesh) => mesh instanceof ColorIndexedMesh);
   return {
     merged: meshes.filter(isMergedMesh).length,
+    joinedGlass: meshes.filter(isJoinedMesh).filter((mesh) => materialOf(mesh).opacity < 1).length,
     plainRows: rows.filter((mesh) => !materialOf(mesh).transparent).length,
     seeThroughRows: rows.filter((mesh) => materialOf(mesh).transparent).length,
     studRows: meshes.filter((mesh) => mesh instanceof StudMesh).length,
@@ -4644,13 +4649,131 @@ function geometryBytes(geometry: BufferGeometry): number {
   );
 }
 
+const CLEAR_ROW = [
+  { shape: 0, z: 0 },
+  { shape: 1, z: 40 },
+  { shape: 0, z: 80 },
+  { shape: 1, z: 120 },
+];
+
+function clearRow(placed = CLEAR_ROW, color = SEE_THROUGH_INDEX): ChunkInstances {
+  return {
+    ...placedAlong(placed.map(({ z }) => ({ z, color }))),
+    partIndex: Uint16Array.from(placed, ({ shape }) => shape),
+    studs: NO_STUDS,
+  };
+}
+
+function joinedGlass(backend: ThreeSceneBackend): Mesh[] {
+  return chunkMeshes(backend)
+    .filter(isJoinedMesh)
+    .filter((mesh) => materialOf(mesh).opacity < 1);
+}
+
+function drawnDepths(backend: ThreeSceneBackend, mesh: Mesh, eyeZ: number): number[] {
+  const camera = new PerspectiveCamera(40, 4 / 3, 20, 100_000);
+  camera.position.set(0, EYE_DISTANCE_LDU / 4, eyeZ);
+  camera.updateMatrixWorld();
+  mesh.onBeforeRender(
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
+    backend["scene"],
+    camera,
+    mesh.geometry,
+    materialOf(mesh),
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[5],
+  );
+  const { index } = mesh.geometry;
+  const positions = mesh.geometry.getAttribute("position");
+  return Array.from({ length: (index?.count ?? 0) / 3 }, (_, t) =>
+    positions.getZ(index?.getX(t * 3) ?? 0),
+  );
+}
+
+describe("a chunk's see-through parts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("draws parts of two kinds that stand in turn as one mesh in the first frame, back to front from either side", () => {
+    const backend = restingBackend([part("a", 20), part("b", 30)]);
+    backend.setChunk(1, clearRow());
+    const before = drawnPartTriangles(chunkMeshes(backend));
+
+    backend.renderFrame(frameStats());
+
+    const drawn = chunkMeshes(backend);
+    const [glass] = joinedGlass(backend);
+    if (!glass) throw new Error("the see-through parts weren't joined");
+    const after = drawnPartTriangles(drawn);
+    expect(drawn).toEqual([glass]);
+    expect(after).toEqual(before);
+    expect({
+      waits: backend.needsFrame(),
+      fromFront: drawnDepths(backend, glass, EYE_DISTANCE_LDU),
+      fromBehind: drawnDepths(backend, glass, -EYE_DISTANCE_LDU),
+      fromAmong: drawnDepths(backend, glass, 60),
+    }).toEqual({
+      waits: false,
+      fromFront: [0, 40, 80, 120],
+      fromBehind: [120, 80, 40, 0],
+      fromAmong: [0, 40, 120, 80],
+    });
+  });
+
+  it("leaves a part that is alone in its transparency, and more parts than it can keep in order, in their own rows", () => {
+    const alone = restingBackend([part("a", 20), part("b", 30)]);
+    alone.setChunk(1, clearRow(CLEAR_ROW.filter(({ shape }) => shape === 0)));
+    alone.renderFrame(frameStats());
+    const crowded = restingBackend([part("a", 20), part("b", 30)]);
+    const crowd = Array.from({ length: 1_000 }, (_, i) => ({ shape: i % 2, z: i }));
+    crowded.setChunk(1, clearRow(crowd));
+    crowded.renderFrame(frameStats());
+
+    expect([alone, crowded].map((backend) => drawnKinds(chunkMeshes(backend)))).toEqual([
+      { merged: 0, joinedGlass: 0, plainRows: 0, seeThroughRows: 1, studRows: 0 },
+      { merged: 0, joinedGlass: 0, plainRows: 0, seeThroughRows: 2, studRows: 0 },
+    ]);
+  });
+
+  it("stay joined when the chunk goes from mid to near and back with the same meshes, and are joined afresh, freeing the old mesh once, when it is edited", () => {
+    const backend = restingBackend([part("a", 20), part("b", 30)]);
+    backend.setChunk(1, clearRow());
+    backend.renderFrame(frameStats());
+    const [atMid] = joinedGlass(backend);
+    if (!atMid) throw new Error("the see-through parts weren't joined");
+    const disposed = vi.fn<() => void>();
+    atMid.geometry.addEventListener("dispose", disposed);
+    backend.forceTier("near");
+    backend.renderFrame(frameStats());
+    const near = joinedGlass(backend);
+    backend.forceTier("mid");
+    backend.renderFrame(frameStats());
+    const back = joinedGlass(backend);
+    const beforeEdit = disposed.mock.calls.length;
+
+    backend.setChunk(1, clearRow(CLEAR_ROW.slice(1)));
+    const rows = drawnKinds(chunkMeshes(backend));
+    backend.renderFrame(frameStats());
+
+    const [edited] = joinedGlass(backend);
+    expect({ near, back, beforeEdit, disposed: disposed.mock.calls.length, rows }).toEqual({
+      near: [atMid],
+      back: [atMid],
+      beforeEdit: 0,
+      disposed: 1,
+      rows: { merged: 0, joinedGlass: 0, plainRows: 0, seeThroughRows: 2, studRows: 0 },
+    });
+    expect(edited && drawnDepths(backend, edited, EYE_DISTANCE_LDU)).toEqual([40, 80, 120]);
+  });
+});
+
 describe("a chunk whose rows have rested", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it.each<ChunkTier>(["near", "mid"])(
-    "draws its plain parts and their fixed-colour faces at %s as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and faces and its studs in their own rows",
+    "draws its plain parts and their fixed-colour faces at %s as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, its see-through parts and faces as another, and its studs in their own rows",
     (tier) => {
       const backend = restingBackend();
       backend.forceTier(tier);
@@ -4837,7 +4960,13 @@ describe("a chunk whose rows have rested", () => {
     const drawn = chunkMeshes(backend);
     expect(halfway).toEqual([0, 0]);
     expect(expected.kinds.merged).toBe(0);
-    expect(drawnKinds(drawn)).toEqual({ ...expected.kinds, merged: 1, plainRows: 0 });
+    expect(drawnKinds(drawn)).toEqual({
+      ...expected.kinds,
+      merged: 1,
+      plainRows: 0,
+      joinedGlass: 1,
+      seeThroughRows: 0,
+    });
     expect(drawnPartTriangles(drawn)).toEqual(expected.triangles);
   });
 
@@ -5101,7 +5230,7 @@ describe("a vehicle whose rows have rested", () => {
     vi.useRealTimers();
   });
 
-  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, and leaves its see-through parts and faces and its studs in their own rows", () => {
+  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, its see-through parts and faces as another, and its studs in their own rows", () => {
     const backend = restingBackend();
     backend.setVehicle(VEHICLE, handedAndSeeThroughChunk());
     backend.renderFrame(frameStats());

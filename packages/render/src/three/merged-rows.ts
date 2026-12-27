@@ -27,7 +27,7 @@ const VERTEX_BYTES =
 const CORNER_BYTES = Uint32Array.BYTES_PER_ELEMENT;
 const UNUSED = -1;
 
-interface RowShape {
+export interface RowShape {
   readonly positions: ArrayLike<number>;
   readonly normals: ArrayLike<number>;
   readonly vertices: Uint32Array;
@@ -86,7 +86,7 @@ export class RowShapes {
   }
 }
 
-class MergedVertices {
+export class MergedVertices {
   readonly positions: Float32Array<ArrayBuffer>;
   readonly normals: Float32Array<ArrayBuffer>;
   readonly colorAndEdge: Uint32Array<ArrayBuffer>;
@@ -197,8 +197,8 @@ class MergedVertices {
   }
 }
 
-function dropUploadedArrays(geometry: BufferGeometry): void {
-  for (const attribute of [geometry.index, ...Object.values(geometry.attributes)]) {
+export function dropUploadedVertices(geometry: BufferGeometry): void {
+  for (const attribute of Object.values(geometry.attributes)) {
     if (attribute instanceof BufferAttribute) attribute.array = attribute.array.slice(0, 0);
   }
 }
@@ -353,7 +353,8 @@ export class MergedRows {
     const geometry = this.mesh.geometry;
     this.mesh.onAfterRender = (_renderer, scene: Scene): void => {
       if (scene.overrideMaterial !== null) return;
-      dropUploadedArrays(geometry);
+      dropUploadedVertices(geometry);
+      if (geometry.index) geometry.index.array = geometry.index.array.slice(0, 0);
       this.mesh.onAfterRender = Mesh.prototype.onAfterRender;
     };
   }
