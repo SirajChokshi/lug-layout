@@ -6398,6 +6398,24 @@ describe("layers", () => {
     expect(moved.track).toEqual(before.track);
   }, 240_000);
 
+  it("counts a laid switch in the track panel only while its layer is shown, as soon as the layer is hidden or shown", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const line = createdLayer(layers, "Main line");
+    editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const switches = () => editor.snapshot().track?.switches.length;
+
+    const laid = switches();
+    layers.setVisible(line, false);
+    const hidden = switches();
+    layers.setVisible(line, true);
+
+    expect({ laid, hidden, shown: switches() }).toEqual({ laid: 1, hidden: 0, shown: 1 });
+  }, 120_000);
+
   it("lays track on the active layer, picks a laid piece only while its layer is shown, refuses to select it or throw its switch while the layer is locked, and saves each piece's layer", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);
