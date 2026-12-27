@@ -46,7 +46,7 @@ import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { oitPass } from "three/addons/tsl/display/OITPassNode.js";
 import type { LookSettings } from "../scene-backend.ts";
 import { NOT_A_PART, edgeIdOf, unpackEdgeId } from "./edge-ids.ts";
-import { EDGE_OUTPUT } from "./plastic-materials.ts";
+import { EDGE_OUTPUT, OPAQUE_EDGE } from "./plastic-materials.ts";
 import type { DrawnParts } from "./drawn-parts.ts";
 import { StillScenePass } from "./still-scene-pass.ts";
 import { STUD_PITCH_LDU, studDetailAtPitch, studFacing, studPitchPxAt } from "./stud-detail.ts";
@@ -86,21 +86,19 @@ interface Tap {
   readonly detail: (facing: Node<"float">) => Node<"float">;
 }
 
-const UNCOLOURED_EDGE = vec4(0, 0, 0, 1);
+const UNCOLOURED_EDGE = vec4(0, 0, 0, OPAQUE_EDGE);
+const SEE_THROUGH_BELOW = 0.5;
 
 const SINGLE_SAMPLE = { samples: 0 };
 
-interface Neighbour {
+interface PixelStep {
   readonly x: number;
   readonly y: number;
-  readonly oneSided: boolean;
 }
 
-const NEIGHBOURS: ReadonlyArray<Neighbour> = [
-  { x: 1, y: 0, oneSided: true },
-  { x: 0, y: 1, oneSided: true },
-  { x: -1, y: 0, oneSided: false },
-  { x: 0, y: -1, oneSided: false },
+const EDGE_STEPS: ReadonlyArray<PixelStep> = [
+  { x: 1, y: 0 },
+  { x: 0, y: 1 },
 ];
 
 function isOverlay(depth: Node<"float">, id: Node<"vec4">): Node<"bool"> {
@@ -228,6 +226,8 @@ export class LookPipeline {
     const nC = centre.normal;
     const idTexelC = gbuffer.id.sample(uvC);
     const idC = idTexelC.xy;
+    const edgeC = gbuffer.edge.sample(uvC);
+    const seeThrough = edgeC.a.lessThan(SEE_THROUGH_BELOW);
     const pC = centre.position;
     const studPitchPx = studPitchPxAtUnitDistance.div(max(zC, float(1)));
     const facingC = studFacing(pC, nC);
@@ -237,36 +237,51 @@ export class LookPipeline {
     const viewDir = normalize(pC.negate());
     const halfVector = normalize(this.sunView.add(viewDir));
 
+    const onSurfaceC = (position: Node<"vec3">): Node<"bool"> =>
+      abs(dot(nC, position.sub(pC))).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
     let silhouette: Node<"float"> = float(0);
+    const isOtherPart = (uv: Node<"vec2">): Node<"bool"> => {
+      const id = gbuffer.id.sample(uv).xy;
+      return abs(id.x.sub(idC.x))
+        .add(abs(id.y.sub(idC.y)))
+        .greaterThan(0.5);
+    };
+    const inkSilhouette = (tap: Tap, idDiffers: Node<"bool">, uvBeyond: Node<"vec2">): void => {
+      const offPlane = abs(dot(nC, tap.position.sub(pC))).greaterThan(
+        zC.mul(SILHOUETTE_PLANE_GAP_RATIO),
+      );
+      const behind = tap.viewDepth.greaterThan(zC).and(offPlane);
+      const beyond = gbuffer.depth.sample(uvBeyond).r;
+      const pinhole = onSurfaceC(getViewPosition(uvBeyond, beyond, this.projectionInverse));
+      const detail = min(detailC, tap.detail(facingC));
+      const ownEdge = seeThrough.not().or(idDiffers);
+      silhouette = max(silhouette, flag(behind.and(ownEdge).and(pinhole.not())).mul(detail));
+    };
+
     let seam: Node<"float"> = float(0);
     let crease: Node<"float"> = float(0);
     let glint: Node<"float"> = float(0);
-    for (const neighbour of NEIGHBOURS) {
-      const uvN = uvC.add(vec2(neighbour.x, neighbour.y).mul(this.texel));
+    for (const { x, y } of EDGE_STEPS) {
+      const step = vec2(x, y).mul(this.texel);
+      const uvN = uvC.add(step);
+      const uvOpposite = uvC.sub(step);
       const tap = tapAt(uvN);
-      const zN = tap.viewDepth;
-      const idN = gbuffer.id.sample(uvN).xy;
-      const idDiffers = abs(idN.x.sub(idC.x))
-        .add(abs(idN.y.sub(idC.y)))
-        .greaterThan(0.5);
-      const pN = tap.position;
-      const planeGap = dot(nC, pN.sub(pC));
-      const offPlane = abs(planeGap).greaterThan(zC.mul(SILHOUETTE_PLANE_GAP_RATIO));
-      const neighbourBehind = zN.greaterThan(zC).and(offPlane);
-      const sameSurface = abs(planeGap).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
+      const opposite = tapAt(uvOpposite);
+      const idDiffers = isOtherPart(uvN);
+      inkSilhouette(tap, idDiffers, uvN.add(step));
+      inkSilhouette(opposite, isOtherPart(uvOpposite), uvOpposite.sub(step));
       const detail = min(detailC, tap.detail(facingC));
-      silhouette = max(silhouette, flag(neighbourBehind).mul(detail));
-      if (!neighbour.oneSided) continue;
       const nN = tap.normal;
-      seam = max(seam, flag(idDiffers.and(sameSurface)).mul(detail));
+      seam = max(seam, flag(idDiffers.and(onSurfaceC(tap.position))).mul(detail));
       const bends = dot(nC, nN).lessThan(CREASE_COS).and(idDiffers.not());
-      const convex = planeGap.lessThan(0);
+      const convex = dot(nC, tap.position.sub(pC)).lessThan(0);
       crease = max(crease, flag(bends.and(convex.not())).mul(detail));
       const bevelNormal = normalize(nC.add(nN));
       const highlight = pow(max(dot(bevelNormal, halfVector), float(0)), BEVEL_SHININESS)
         .mul(BEVEL_SPECULAR)
         .add(BEVEL_RIM);
-      glint = max(glint, flag(bends.and(convex)).mul(highlight).mul(detail));
+      const wideEnough = onSurfaceC(opposite.position);
+      glint = max(glint, flag(bends.and(convex).and(wideEnough)).mul(highlight).mul(detail));
     }
 
     let rgb: Node<"vec3"> = color.rgb;
@@ -275,7 +290,7 @@ export class LookPipeline {
         max(silhouette.mul(SILHOUETTE_INK), seam.mul(SEAM_INK)).mul(outlineFade),
         crease.mul(CREASE_INK).mul(creaseFade),
       );
-      rgb = mix(rgb, gbuffer.edge.sample(uvC).rgb, ink);
+      rgb = mix(rgb, edgeC.rgb, ink);
     }
     if (look.bevel) {
       rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));

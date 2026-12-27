@@ -10,6 +10,7 @@ import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import {
   Box3,
   Color,
+  FrontSide,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
@@ -4347,6 +4348,19 @@ it("has a train put on the track while the 2D plan is shown cast and receive sha
     if (object instanceof Mesh) shading.push([object.castShadow, object.receiveShadow]);
   });
   expect(shading).toEqual([[true, true]]);
+});
+
+it("casts every part's shadow from its sunlit faces, since a mid shell has no underside to cast one", () => {
+  const { backend } = shadowedBackend(TOWN_CHUNKS);
+  backend.setVehicle(0, chunkOf(0));
+  backend.renderFrame(frameStats());
+
+  const sides = new Set<number | null>();
+  backend["scene"].traverse((object) => {
+    if (!(object instanceof Mesh) || !object.castShadow) return;
+    for (const material of [object.material].flat()) sides.add(material.shadowSide);
+  });
+  expect([...sides]).toEqual([FrontSide]);
 });
 
 it("keeps a vehicle's place, turn and tilt when one of its parts gets another mesh", () => {
