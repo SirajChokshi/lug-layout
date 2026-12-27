@@ -29,6 +29,7 @@ const TRACK: Parts = {
   bricks: [BRICK],
   items: ["track-piece:ldraw:74746", "track-piece:ldraw:53400", "track:ldraw:74746"],
 };
+const ROADS: Parts = { bricks: [ROAD], items: ["ldraw:44336p04@72"] };
 const TURN: Step = { kind: "turn", direction: 1 };
 const ESCAPE: Step = { kind: "escape" };
 const UNDO: Step = { kind: "undo" };
@@ -344,6 +345,18 @@ const CASES: ReadonlyArray<Case> = [
     layout: [
       "ldraw:74746 at 0,0,0,0,32,0,0,0 up 0 heading 0",
       "ldraw:74746 at 16,0,0,0,32,0,0,0 up 0 heading 0",
+    ],
+  },
+  {
+    name: "an area of road plates beside the two its first one lies between",
+    parts: ROADS,
+    held: [pick(1), clickAt(0), clickAt(640), clickAt(640, 640)],
+    quick: [{ kind: "drag", x: 320, z: -640, toX: 320, toZ: 0, turned: false }],
+    layout: [
+      "part 1 at 0,-640 up 0 turned 0",
+      "part 1 at 0,0 up 0 turned 0",
+      "part 1 at 640,0 up 0 turned 0",
+      "part 1 at 640,640 up 0 turned 0",
     ],
   },
   {
@@ -1224,10 +1237,18 @@ const WALKS: ReadonlyArray<Walk> = [
   },
   {
     of: "road plates on an open table",
-    parts: { bricks: [ROAD], items: ["ldraw:44336p04@72"] },
+    parts: ROADS,
     xs: [0, 640, 660, 10],
     zs: [0, 640],
     acts: ["click", "turn"],
+    seeds: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
+    of: "areas of road plates on an open table",
+    parts: ROADS,
+    xs: [-640, -320, 0, 320, 640],
+    zs: [0, 0, 640, -640, 320],
+    acts: ["click", "click", "click", "drag", "drag", "turn"],
     seeds: [1, 2, 3, 4, 5, 6, 7, 8],
   },
   {
