@@ -2105,6 +2105,143 @@ it(
   TIMEOUT_MS,
 );
 
+const IMPORTED_APPROACH_MODELS = [
+  { name: "my-approach-yard.ldr", part: "74746", count: 8, turned: false },
+  { name: "my-turned-approach-yard.ldr", part: "53401", count: 7, turned: true },
+] as const;
+
+async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[number]) {
+  const layout = drawing(true);
+  const text = [
+    "0 My approach yard",
+    `0 Name: ${model.name}`,
+    ...Array.from({ length: model.count }, (_v, i) => {
+      const along = 320 * i - 160 * (model.count - 1);
+      return model.turned
+        ? `1 72 320 0 ${along - 320} 0 0 -1 0 1 0 1 0 0 ${model.part}.dat`
+        : `1 72 ${along} 0 0 1 0 0 0 1 0 0 0 1 ${model.part}.dat`;
+    }),
+  ].join("\n");
+  await placedAsModel(layout, model.name, text);
+  const [a, b] = layout.openEnds();
+  if (!a || !b) throw new Error("the imported model has two open ends");
+  const ax = a.xLdu / STUD_LDU;
+  const az = a.zLdu / STUD_LDU;
+  const bx = b.xLdu / STUD_LDU;
+  const bz = b.zLdu / STUD_LDU;
+  const length = Math.hypot(bx - ax, bz - az);
+  const ux = (bx - ax) / length;
+  const uz = (bz - az) / length;
+  const cx = (ax + bx) / 2;
+  const cz = (az + bz) / 2;
+  const at = ([x, z]: StudPoint): StudPoint => [cx + ux * x - uz * z, cz + uz * x + ux * z];
+  const sideOf = (end: TrackEndView) =>
+    -uz * (end.xLdu / STUD_LDU - cx) + ux * (end.zLdu / STUD_LDU - cz);
+  const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+  const draw = (from: StudPoint, to: StudPoint) => {
+    const result = stroke(layout, linePoints(at(from), at(to)));
+    const ends = layout
+      .openEnds()
+      .filter((end) => !before.has(`${end.xLdu},${end.zLdu}`))
+      .map(sideOf);
+    return { ...result, ends };
+  };
+  return { layout, draw };
+}
+
+it(
+  "short diagonal strokes toward an imported custom model, straight or turned, lay their approach on the side they were drawn from, from either side and in either direction",
+  async () => {
+    for (const model of IMPORTED_APPROACH_MODELS) {
+      let crossings = 0;
+      for (const side of [-1, 1]) {
+        for (const way of [-1, 1]) {
+          for (const [x, far, near, run] of [
+            [-28, 28, 10, 18],
+            [-8, 30, 12, 18],
+            [12, 28, 10, 18],
+            [28, 32, 12, 20],
+          ] as const) {
+            const { layout, draw } = await importedApproachModel(model);
+            const from: StudPoint = [x, side * far];
+            const to: StudPoint = [x + way * run, side * near];
+            const result = draw(from, to);
+            const label = `${model.name}: ${from.join(",")} to ${to.join(",")}`;
+
+            expect({
+              label,
+              laid: result.laid.length > 0,
+              past: result.ends.filter((distance) => side * distance < -CROSSED_STRAIGHT_STUDS / 2),
+              onDrawnSide: result.ends.some(
+                (distance) => side * distance > CROSSED_STRAIGHT_STUDS / 2,
+              ),
+              lifted: result.lifted,
+              faults: endsJoinedOrOpen(layout, allPieces(layout)),
+            }).toEqual({
+              label,
+              laid: true,
+              past: [],
+              onDrawnSide: true,
+              lifted: [],
+              faults: [],
+            });
+            if (result.laid.some(isCrossing)) crossings++;
+          }
+        }
+      }
+      expect(crossings, `${model.name} crossings`).toBeGreaterThan(0);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "straight strokes across an imported custom model, straight or turned, lay straight crossings to both sides, and strokes beside it lay no crossing",
+  async () => {
+    for (const model of IMPORTED_APPROACH_MODELS) {
+      for (const side of [-1, 1]) {
+        const across = await importedApproachModel(model);
+        const crossed = across.draw([3, side * -48], [3, side * 48]);
+        const label = `${model.name}, side ${side}`;
+
+        expect({
+          label,
+          crossings: crossed.laid.filter(isCrossing).length,
+          curves: crossed.view?.curves,
+          noFit: crossed.view?.noFit,
+          negative: crossed.ends.some((distance) => distance < -CROSSED_STRAIGHT_STUDS),
+          positive: crossed.ends.some((distance) => distance > CROSSED_STRAIGHT_STUDS),
+          lifted: crossed.lifted,
+          faults: endsJoinedOrOpen(across.layout, allPieces(across.layout)),
+        }).toEqual({
+          label,
+          crossings: 1,
+          curves: 0,
+          noFit: null,
+          negative: true,
+          positive: true,
+          lifted: [],
+          faults: [],
+        });
+
+        for (const distance of [6, 28]) {
+          const beside = await importedApproachModel(model);
+          const parallel = beside.draw([-40, side * distance], [24, side * distance]);
+
+          expect({
+            label,
+            distance,
+            crossings: parallel.laid.filter(isCrossing),
+            lifted: parallel.lifted,
+            past: parallel.ends.filter((end) => side * end < 0),
+          }).toEqual({ label, distance, crossings: [], lifted: [], past: [] });
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
 function twinLines(straightId: string): (layout: TrackDrawing) => Promise<unknown> {
   return (layout) => {
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straightId);

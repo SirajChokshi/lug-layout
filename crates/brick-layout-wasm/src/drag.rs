@@ -21,6 +21,7 @@ const OP_STUDLESS: u32 = 1;
 const OP_BLOCKER: u32 = 3;
 const OP_COVERING: u32 = 4;
 const OP_PROJECT: u32 = 5;
+const OP_SHORT_CROSSING_APPROACH: u32 = 11;
 const OP_RAMP_KIT: u32 = 6;
 const OP_RAMP_BAND: u32 = 7;
 const OP_RAMP_DRAG: u32 = 8;
@@ -222,6 +223,7 @@ impl State {
             OP_BLOCKER => self.blocker_query(begin),
             OP_COVERING => self.covering_query(begin),
             OP_PROJECT => self.project_query(begin),
+            OP_SHORT_CROSSING_APPROACH => self.short_crossing_approach_query(begin),
             OP_RAMP_KIT => self.ramp_kit(begin),
             OP_RAMP_BAND => self.ramp_band(begin),
             OP_RAMP_DRAG => self.ramp_drag(begin),
@@ -459,6 +461,30 @@ impl State {
             stroke.projection(query[0], query[1], query[2], query[3], query[4]);
         self.out.clear();
         for value in [distance, arc, tangent] {
+            push_float(&mut self.out, value);
+        }
+        0
+    }
+
+    fn short_crossing_approach_query(&mut self, begin: Begin) -> i32 {
+        let floats = self
+            .words
+            .get(..begin.words)
+            .and_then(|words| words.get(2))
+            .and_then(|&count| self.floats.get(..count as usize));
+        let Some((crossing, points)) = floats.and_then(|floats| {
+            floats.split_at_checked(lug_engine::track::stroke::CROSSING_APPROACH_FLOATS)
+        }) else {
+            return BAD_TRACK_STAGING;
+        };
+        let stroke = &mut self.tracks.query.stroke;
+        if !stroke.read(points) {
+            return BAD_TRACK_STAGING;
+        }
+        let shift = stroke.short_crossing_approach(crossing);
+        self.out.clear();
+        let [x, z] = shift.unwrap_or([0.0, 0.0]);
+        for value in [if shift.is_some() { 1.0 } else { 0.0 }, x, z] {
             push_float(&mut self.out, value);
         }
         0

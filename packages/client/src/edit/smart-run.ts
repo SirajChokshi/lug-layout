@@ -110,6 +110,10 @@ export interface SmartParts {
   offCrossoverSpacing(a: number, b: number): boolean;
   fitMissed(anchor: Pose16, entry: Pose16): KernelFitMiss | null;
   branchSide(asked: KernelBranchSide): ReadonlyArray<number>;
+  shortCrossingApproach(
+    stroke: StrokePath,
+    crossing: readonly [number, number, number, number, number, number, number, number, number],
+  ): PlanPoint | null;
   beside(placement: number): boolean;
   frameOf(placement: number): TrackFrame;
   planningIn(frame: TrackFrame): void;
@@ -1083,10 +1087,15 @@ export class SmartRun {
       );
       const movedBy = kind === "cross" && !from.fixed ? this.offStroke(drawn, fit, window) : null;
       const stroke = movedBy ? strokeMovedBy(movedBy.x, movedBy.z) : drawn;
-      const ends = movedBy ? this.carriedEnds(kind, fit, stroke, window) : met;
+      const chosen = movedBy ? this.carriedEnds(kind, fit, stroke, window) : met;
+      const shift =
+        kind === "cross" && !from.fixed ? this.shortCrossingApproach(fit, chosen, drawn) : null;
+      const ends: CarriedEnds = shift
+        ? { ...chosen, entryArc: stroke.length, exitArc: stroke.length }
+        : chosen;
       const id = clearance.add(fit.outline);
       const lead = this.leadOf(kind, from, fit, ends, id, {
-        stroke,
+        stroke: shift ? strokeMovedBy(shift.x, shift.z) : stroke,
         movedBy: strokeMovedBy,
         field,
         signature,
@@ -1271,6 +1280,28 @@ export class SmartRun {
     return forward
       ? { entry: a, exit: b, entryPose: poseA, entryArc: arcA, exitArc: arcB }
       : { entry: b, exit: a, entryPose: poseB, entryArc: arcB, exitArc: arcA };
+  }
+
+  private shortCrossingApproach(
+    fit: SmartFit,
+    ends: CarriedEnds,
+    stroke: StrokePath,
+  ): PlanPoint | null {
+    const from = poseLdu(this.connectorPose(fit, fit.matched[0]));
+    const to = poseLdu(this.connectorPose(fit, fit.matched[1]));
+    const entry = poseLdu(ends.entryPose);
+    const exit = poseLdu(this.connectorPose(fit, ends.exit));
+    return this.parts.shortCrossingApproach(stroke, [
+      from.x,
+      from.z,
+      to.x,
+      to.z,
+      entry.x,
+      entry.z,
+      exit.x,
+      exit.z,
+      ends.exitArc,
+    ]);
   }
 
   private offStroke(stroke: StrokePath, fit: SmartFit, window: Window): PlanPoint | null {
