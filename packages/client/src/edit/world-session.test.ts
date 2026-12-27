@@ -472,6 +472,8 @@ class BaseplateWorld implements IEditedWorld {
     return 0;
   }
 
+  settlePlanChecks(): void {}
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }

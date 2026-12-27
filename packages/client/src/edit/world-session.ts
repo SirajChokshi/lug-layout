@@ -5476,9 +5476,10 @@ export class WorldSession implements IWorldSession {
     const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
     const { files } = partsList;
     return {
-      [PLAN_SHEET_FILE]: await this.planService.settle(() =>
-        this.sheets.printable(edited, planId, partsList),
-      ),
+      [PLAN_SHEET_FILE]: await this.planService.settle(() => {
+        edited.settlePlanChecks();
+        return this.sheets.printable(edited, planId, partsList);
+      }),
       [PARTS_CSV_FILE]: files.plainCsv,
       [BRICKLINK_XML_FILE]: files.brickLinkXml,
       [REBRICKABLE_CSV_FILE]: files.rebrickableCsv,

@@ -130,6 +130,7 @@ export class TrackBands {
   private source: SupportBandAt = () => NO_BAND;
   private readonly layingBands = new BandTable<LayingSlots>();
   private readonly reachedBands = new BandTable<ReachedBand>();
+  private readonly supportBands = new BandTable<BuiltBand>();
   private readonly detachedBands = new Map<LayingBand, SupportBand>();
   private readonly solidBands = new BandTable<DragField>();
   private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
@@ -177,6 +178,7 @@ export class TrackBands {
   clear(): void {
     this.changed();
     this.layingBands.clear();
+    this.supportBands.clear();
     for (const bands of this.taller.values()) bands.clear();
   }
 
@@ -256,6 +258,24 @@ export class TrackBands {
       lowPlates,
     );
     this.reachedBands.set(lowPlates, highPlates, { reach, band });
+    return band;
+  }
+
+  supporting(yPlates: number, planBoxes: Float64Array): LayingBand {
+    const known = this.supportBands.get(yPlates, yPlates);
+    if (known?.cachedAt === this.changes) return known.band;
+    const support = this.source(yPlates, yPlates, PlanReach.of(planBoxes));
+    if (known !== undefined && sameSupportBand(known.support, support)) {
+      known.cachedAt = this.changes;
+      return known.band;
+    }
+    const band = this.bandOf(support, NO_SHARED_OUTLINES);
+    this.supportBands.set(yPlates, yPlates, {
+      band,
+      support,
+      outlines: NO_SHARED_OUTLINES,
+      cachedAt: this.changes,
+    });
     return band;
   }
 

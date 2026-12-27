@@ -48,7 +48,7 @@ async function open(custom = false) {
         state.finished = true;
       },
     );
-    for (let i = 0; !state.finished && i < 200; i++) await flush();
+    while (!state.finished) await flush();
     return work;
   };
   if (custom) {

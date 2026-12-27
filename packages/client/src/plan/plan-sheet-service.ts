@@ -92,6 +92,7 @@ export interface SetupTrain {
 }
 
 export interface IPlanSheetSource extends IBomSource {
+  settlePlanChecks(): void;
   setupTrains?(planId: string): ReadonlyArray<SetupTrain>;
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
@@ -299,13 +300,16 @@ export class PlanSheetService implements IPlanSheetService {
     sets: ReadonlyArray<SheetSet>,
   ): Promise<string> {
     const world = source.bomWorld();
-    const version = this.plans.version();
-    const { sheet, unloaded, leftOut, trains } = await this.plans.settle(() => ({
-      sheet: this.sheetOf(source, planId, null),
-      unloaded: this.plans.unloadedCount(planId),
-      leftOut: this.plans.leftOutCount(planId),
-      trains: source.setupTrains?.(planId) ?? [],
-    }));
+    const { sheet, unloaded, leftOut, trains, version } = await this.plans.settle(() => {
+      source.settlePlanChecks();
+      return {
+        sheet: this.sheetOf(source, planId, null),
+        unloaded: this.plans.unloadedCount(planId),
+        leftOut: this.plans.leftOutCount(planId),
+        trains: source.setupTrains?.(planId) ?? [],
+        version: this.plans.version(),
+      };
+    });
     const missing = [
       ...(unloaded > 0
         ? [
@@ -420,7 +424,10 @@ export class PlanSheetService implements IPlanSheetService {
     const partsList = this.checked(planId)
       ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
       : null;
-    return this.plans.settle(() => this.sheetOf(source, planId, partsList));
+    return this.plans.settle(() => {
+      source.settlePlanChecks();
+      return this.sheetOf(source, planId, partsList);
+    });
   }
 
   private sheetOf(
