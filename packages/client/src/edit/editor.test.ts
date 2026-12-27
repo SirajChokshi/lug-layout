@@ -59935,6 +59935,97 @@ it("stops a train driven again into the user's own low tunnel it already stands 
   });
 }, 240_000);
 
+const MY_TROLLEY = "my-trolley.ldr";
+const MY_WALL = "my-wall.ldr";
+const MY_WALL_BRICKS = 5;
+const WALL_PAST_THE_END_LDU = 240;
+const LINE_END_LDU = 48 * STUD;
+
+it("stops a user's own short trolley that runs off an open end at the user's own wall beyond it, naming the wall, and lets the rerailed trolley back away", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-LINE_END_LDU, 0], [LINE_END_LDU, 0]);
+  editor.chooseItem(null);
+  const trolley = await importUserFile(
+    editor,
+    MY_TROLLEY,
+    moduleFile(MY_TROLLEY, [
+      ...[-50, 50].map((x) => `1 0 ${x} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`),
+      "1 4 0 -63 0 1 0 0 0 1 0 0 0 1 3795.dat",
+    ]),
+  );
+  const wall = await importUserFile(
+    editor,
+    MY_WALL,
+    userRoadFile(
+      MY_WALL,
+      Array.from(
+        { length: MY_WALL_BRICKS },
+        (_, k) => `1 4 0 ${-BRICK_LDU * (k + 1)} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+    ),
+  );
+  for (const side of [-1, 1]) {
+    await heldAlongTrack(
+      editor,
+      backend,
+      frame,
+      wall,
+      side * (LINE_END_LDU + WALL_PAST_THE_END_LDU),
+    );
+    editor.click(0, 0, 0);
+  }
+  await settledPlacer(editor, backend)(trolley, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const read = () => {
+    play.chooseDriven(0);
+    const { trains, notice } = play.snapshot();
+    const [train] = trains;
+    return {
+      notice,
+      blockedBy: train?.blockedBy,
+      derailed: (train?.derailSpeedLduPerS ?? 0) > 0,
+      speed: train?.speedLduPerS,
+      nose: Math.abs(train?.xLdu ?? 0) + (train?.lengthLdu ?? 0) / 2,
+    };
+  };
+
+  await play.start();
+  play.setDerailAtOpenEnds(true);
+  play.drive(2 * TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const ranOff = read();
+  play.rerail();
+  const onTheRails = read();
+  play.drive(-TRAIN_SPEED_LDU_PER_S);
+  sim.advance(BACKING_AWAY_TICKS);
+  const away = read();
+  play.stop();
+
+  expect(ranOff).toEqual({
+    notice: `${MY_TROLLEY} stopped at ${MY_WALL}`,
+    blockedBy: MY_WALL,
+    derailed: true,
+    speed: 0,
+    nose: expect.closeTo(LINE_END_LDU + WALL_PAST_THE_END_LDU - STUD, 1),
+  });
+  expect(onTheRails).toMatchObject({ notice: null, blockedBy: null, derailed: false, speed: 0 });
+  expect(away).toMatchObject({ notice: null, blockedBy: null, derailed: false });
+  expect(away.nose).toBeLessThan(LINE_END_LDU);
+}, 240_000);
+
 const CAMERA_SETTLES_MS = 10_000;
 
 it("keeps the zoom a builder took in Play when they click the train they already drive, and frames another train they click", async () => {

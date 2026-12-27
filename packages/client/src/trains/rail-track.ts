@@ -241,6 +241,21 @@ export class RailTrack {
     trackPoint(this.simTrack, edge, out, 0);
   }
 
+  nearBox(box: ArrayLike<number>, at: number, reachLdu: number, pastEndsLdu: number): boolean {
+    const halfX = ((box[at + 3] ?? 0) - (box[at] ?? 0)) / 2;
+    const halfZ = ((box[at + 5] ?? 0) - (box[at + 2] ?? 0)) / 2;
+    const x = (box[at] ?? 0) + halfX;
+    const z = (box[at + 2] ?? 0) + halfZ;
+    const radius = Math.sqrt(halfX * halfX + halfZ * halfZ);
+    if (this.network.nearDisk(x, z, radius, reachLdu)) return true;
+    const { openEnds, endXLdu, endZLdu } = this.graph;
+    const within = radius + reachLdu + pastEndsLdu;
+    return openEnds.some((end) => {
+      const [dx, dz] = [x - (endXLdu[end] ?? 0), z - (endZLdu[end] ?? 0)];
+      return dx * dx + dz * dz < within * within;
+    });
+  }
+
   onward(edge: number): number {
     return (edge & ~1) | (this.againstLine[edge >> 1] ?? 0);
   }

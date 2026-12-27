@@ -34,6 +34,7 @@ export interface ObstacleSources {
   readonly solids: IPartSolids;
   readonly loadSolids: (partIndices: ReadonlySet<number>) => Promise<void>;
   readonly partTitle: (partIndex: number) => string;
+  readonly skidLdu: number;
 }
 
 const MAX = 3;
@@ -130,16 +131,8 @@ interface ModelParts {
   readonly labels: string[];
 }
 
-function nearTrack(rails: RailTrack, box: ArrayLike<number>, at: number, reach: number): boolean {
-  const halfX = ((box[at + MAX] ?? 0) - (box[at] ?? 0)) / 2;
-  const halfZ = ((box[at + MAX + 2] ?? 0) - (box[at + 2] ?? 0)) / 2;
-  const centreX = (box[at] ?? 0) + halfX;
-  const centreZ = (box[at + 2] ?? 0) + halfZ;
-  return rails.network.nearDisk(centreX, centreZ, Math.sqrt(halfX * halfX + halfZ * halfZ), reach);
-}
-
 function modelParts(sources: ObstacleSources, reach: number): ModelParts {
-  const { rails, models, solids } = sources;
+  const { rails, models, solids, skidLdu } = sources;
   const parts: ModelParts = { matrices: [], boxes: [], part: [], owner: [], labels: [] };
   const posed = new PosedPlaceable();
   const studReach = solids.studReach();
@@ -153,16 +146,15 @@ function modelParts(sources: ObstacleSources, reach: number): ModelParts {
       box.maxY + studReach,
       box.maxZ + studReach,
     ];
-    if (!nearTrack(rails, modelBox, 0, reach)) continue;
+    if (!rails.nearBox(modelBox, 0, reach, skidLdu)) continue;
     const { x, z, yPlates, rot } = model.handle;
     posed.place(model.placeable, x, z, yPlates * PLATE_LDU, rot, solids);
     const carried = models.carriedParts(model.placeable);
     const owner = parts.labels.length;
     let kept = false;
     for (let i = 0; i < posed.count; i++) {
-      if (carried.has(i) || !nearTrack(rails, posed.boxes, i * SOLID_BOX_FLOATS, reach)) {
-        continue;
-      }
+      if (carried.has(i)) continue;
+      if (!rails.nearBox(posed.boxes, i * SOLID_BOX_FLOATS, reach, skidLdu)) continue;
       for (let f = 0; f < SOLID_MATRIX_FLOATS; f++) {
         parts.matrices.push(posed.matrices[i * SOLID_MATRIX_FLOATS + f] ?? 0);
       }
@@ -237,8 +229,7 @@ function solidIndex(order: number[], indexOf: Map<number, number>, part: number)
 export async function playObstacles(sources: ObstacleSources): Promise<PlayObstacles> {
   const { consists, rails, solids } = sources;
   const vehicles = vehicleParts(consists, rails.railTopY);
-  const reach = vehicleReach(consists, vehicles, solids);
-  const models = modelParts(sources, reach);
+  const models = modelParts(sources, vehicleReach(consists, vehicles, solids));
   const order: number[] = [];
   const indexOf = new Map<number, number>();
   const vehicleSolid = Int32Array.from(vehicles.part, (part) => solidIndex(order, indexOf, part));

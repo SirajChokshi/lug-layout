@@ -518,6 +518,7 @@ impl Railway {
         train.throttle = 0.0;
         train.turn_pending = false;
         train.derail_speed = 0.0;
+        train.blocked_by = NOT_BLOCKED;
         train.solved_tick = NOT_SOLVED;
         self.sync_out(t);
     }
@@ -696,6 +697,8 @@ impl Railway {
 
     fn move_train(&mut self, t: usize, crossed: &mut usize) {
         let train = self.trains[t];
+        self.upcoming.clear();
+        *crossed = 0;
         if train.derail_speed > 0.0 {
             let speed = (train.speed - train.braking * SIM_TICK_SECONDS).max(0.0);
             let train = &mut self.trains[t];
@@ -735,8 +738,6 @@ impl Railway {
         let mut length = self.track.edge_length[edge as usize];
         let mut trail = train.trail;
         let mut derail = None;
-        self.upcoming.clear();
-        *crossed = 0;
         while offset > length {
             let next = if keeper {
                 if *crossed < self.drive_chain.held.len() {
@@ -829,7 +830,7 @@ impl Railway {
         self.sync_in(t);
         let before = self.trains[t];
         let mut crossed = 0;
-        if self.clearance.is_none() || before.derail_speed > 0.0 {
+        if self.clearance.is_none() {
             self.move_train(t, &mut crossed);
             self.sync_out(t);
             return;
@@ -838,8 +839,7 @@ impl Railway {
             .copy_from_slice(&self.state.switch_states);
         self.move_train(t, &mut crossed);
         let after = self.trains[t];
-        if (after.edge == before.edge && after.offset == before.offset) || after.derail_speed > 0.0
-        {
+        if after.edge == before.edge && after.offset == before.offset {
             self.sync_out(t);
             return;
         }
@@ -888,7 +888,11 @@ impl Railway {
                 }
                 self.restore_switches(before.trail, low);
                 self.place_along(t, before.trail, low);
+                let still_on = self.overrun(t) < self.leading_axle(t);
                 let train = &mut self.trains[t];
+                if still_on {
+                    train.derail_speed = before.derail_speed;
+                }
                 train.speed = 0.0;
                 train.throttle = 0.0;
                 train.turn_pending = false;
