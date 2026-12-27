@@ -396,16 +396,35 @@ async function envelopeRequests(): Promise<EnvelopeRequest[]> {
   return JSON.parse(text, revived) as EnvelopeRequest[];
 }
 
+async function heldBody(
+  { editor, backend }: Awaited<ReturnType<typeof editorOn>>,
+  wires: Wire[],
+): Promise<number> {
+  const brick = new TextEncoder().encode("0 my brick\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+  const item = await importedOn(wires, editor, "my-brick.ldr", brick);
+  await pumped(wires, chosen(editor, item));
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(wires, editor);
+  const [held] = wires.flatMap(({ sent }) =>
+    sent.flatMap((request) => (request.kind === "facts" ? request.facts.bodies : [])),
+  );
+  if (!held) throw new Error("the held brick has no body");
+  return held.body;
+}
+
 async function envelopeEditor() {
   const wires: Wire[] = [];
   const opened = await editorOn(wires);
+  const body = await heldBody(opened, wires);
   const current = wires[0];
   if (!current?.session) throw new Error("no layout session");
   const requests = await envelopeRequests();
   const session = current.session;
   for (const request of requests.slice(0, 2)) session.handle(request);
-  const check = requests[2];
-  if (!check || check.call.op !== "check") throw new Error("the envelope fixture has no check");
+  const recorded = requests[2]?.call;
+  if (recorded?.op !== "check") throw new Error("the envelope fixture has no check");
+  const check: EnvelopeRequest = { kind: "envelopes", call: { ...recorded, body } };
   return { ...opened, wires, session, current, check };
 }
 

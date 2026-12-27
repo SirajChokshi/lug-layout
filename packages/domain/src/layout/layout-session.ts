@@ -2950,6 +2950,19 @@ export class LayoutSession {
   private readonly guideways = new Map<number, number>();
   private readonly envelopes = new Map<number, number | null>();
 
+  private startCheck(
+    envelope: number,
+    { body, parts, budget, units }: Extract<EnvelopeCall, { op: "check" }>,
+  ): KernelClearance | null {
+    return this.search.envelopeCheckStart(envelope, this.body(body), parts, budget, units);
+  }
+
+  private checked(envelope: number, call: Extract<EnvelopeCall, { op: "check" }>): KernelClearance {
+    let verdict = this.startCheck(envelope, call);
+    while (verdict === null) verdict = this.kernel.envelopeCheckResume(envelope, call.units);
+    return verdict;
+  }
+
   private envelope(call: EnvelopeCall): void {
     const kernel = this.kernel;
     switch (call.op) {
@@ -2988,13 +3001,7 @@ export class LayoutSession {
         const envelope = this.envelopes.get(call.handle) ?? null;
         this.cancelOwedClearance(call.handle);
         if (envelope !== null && this.background) {
-          const verdict = kernel.envelopeCheckStart(
-            envelope,
-            call.boxes,
-            call.count,
-            call.budget,
-            call.units,
-          );
+          const verdict = this.startCheck(envelope, call);
           if (verdict === null) {
             this.clearancesOwed.push({
               handle: call.handle,
@@ -3007,7 +3014,7 @@ export class LayoutSession {
           this.reply({ kind: "clearance", job: call.job, verdict });
           return;
         }
-        const verdict = envelope === null ? CLEAR_VERDICT : checked(kernel, envelope, call);
+        const verdict = envelope === null ? CLEAR_VERDICT : this.checked(envelope, call);
         this.reply({ kind: "clearance", job: call.job, verdict });
         return;
       }
@@ -3628,22 +3635,6 @@ export class LayoutSession {
       }
     }
   }
-}
-
-function checked(
-  kernel: LayoutKernel,
-  envelope: number,
-  call: Extract<EnvelopeCall, { op: "check" }>,
-): KernelClearance {
-  let verdict = kernel.envelopeCheckStart(
-    envelope,
-    call.boxes,
-    call.count,
-    call.budget,
-    call.units,
-  );
-  while (verdict === null) verdict = kernel.envelopeCheckResume(envelope, call.units);
-  return verdict;
 }
 
 function outlined(

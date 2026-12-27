@@ -1,8 +1,10 @@
 import type {
+  EnvelopeParts,
   EnvelopeReply,
   KernelClearance,
   KernelGuideway,
   KernelTrainSection,
+  PlacementBody,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
@@ -27,8 +29,8 @@ export interface EnvelopeKernel {
   envelopeDrop(handle: number): void;
   envelopeCheckStart(
     handle: number,
-    boxes: Float64Array,
-    count: number,
+    body: PlacementBody,
+    parts: EnvelopeParts,
     budget: number,
     units: number,
   ): KernelClearance | null;
@@ -128,14 +130,15 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
 
   envelopeCheckStart(
     handle: number,
-    boxes: Float64Array,
-    count: number,
+    placed: PlacementBody,
+    parts: EnvelopeParts,
     budget: number,
     units: number,
   ): KernelClearance | null {
     const job = this.nextHandle++;
     this.checks.set(handle, { job, stepLdu: 0, answer: null });
-    this.link.envelopes({ op: "check", handle, job, boxes: boxes.slice(), count, budget, units });
+    const body = this.link.bodyId(placed);
+    this.link.envelopes({ op: "check", handle, job, body, parts, budget, units });
     return this.envelopeCheckResume(handle, units);
   }
 

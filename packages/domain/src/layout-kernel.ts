@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 97;
+export const LAYOUT_PROTOCOL = 96;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1098,7 +1098,6 @@ const BAD_ENVELOPE_STAGING = -82;
 const BAD_SECTION = -83;
 const WORK_PENDING = -84;
 const NO_CHECK = -85;
-const MAX_UNITS = 0xffff_ffff;
 const ROUTE_WORDS = 2 * (ZETA_COEFFICIENTS + 1) + 2;
 const ROUTE_FLOATS = 5;
 const SEGMENT_FLOATS = 3;
@@ -1106,6 +1105,9 @@ const SEGMENT_ARC = 1;
 const SECTION_WORDS = 7;
 const GUIDE_FLOATS = 4;
 const BOGIE_FLOATS = 5;
+const WHOLE_PARTS = 4;
+const COLUMN_FRAME_FLOATS = 4;
+export const PART_COLUMN_WORDS = 8;
 export const ENVELOPE_BOX_FLOATS = 6;
 export const ENVELOPE_SEGMENT_FLOATS = 4;
 const GUIDE_AXLE = 0;
@@ -2210,6 +2212,15 @@ export interface KernelBogie {
   readonly pivotXLdu: number;
   readonly pivotZLdu: number;
   readonly boxes: Float64Array;
+  readonly columns: KernelPartColumns | null;
+}
+
+export interface KernelPartColumns {
+  readonly turn: number;
+  readonly offsetLdu: readonly [number, number, number];
+  readonly studReachLdu: number;
+  readonly counts: Uint32Array;
+  readonly entries: Int32Array;
 }
 
 export interface KernelTrainSection {
@@ -2217,7 +2228,15 @@ export interface KernelTrainSection {
   readonly rear: KernelGuide;
   readonly bogies: ReadonlyArray<KernelBogie>;
   readonly body: Float64Array;
+  readonly bodyColumns: KernelPartColumns | null;
   readonly starts: ReadonlyArray<number>;
+}
+
+export interface EnvelopeParts {
+  readonly boxes: Float64Array;
+  readonly instances: Uint32Array;
+  readonly pose: KernelPose;
+  readonly studReachLdu: number;
 }
 
 export type KernelClearance =
@@ -2242,6 +2261,24 @@ function boxCount(boxes: Float64Array): number {
     throw new RangeError(`${boxes.length} floats are not whole boxes of ${ENVELOPE_BOX_FLOATS}`);
   }
   return boxes.length / ENVELOPE_BOX_FLOATS;
+}
+
+function rigidColumns(train: KernelTrainSection): ReadonlyArray<KernelPartColumns | null> {
+  const bogies = train.bogies.filter((bogie) => bogie.boxes.length > 0);
+  return [train.bodyColumns, ...bogies.map((bogie) => bogie.columns)];
+}
+
+function columnFloats(columns: KernelPartColumns | null): ReadonlyArray<number> {
+  return columns ? [...columns.offsetLdu, columns.studReachLdu] : [];
+}
+
+function pushColumnWords(columns: KernelPartColumns | null, words: number[]): void {
+  if (!columns) {
+    words.push(WHOLE_PARTS);
+    return;
+  }
+  words.push(columns.turn, ...columns.counts);
+  for (const word of columns.entries) words.push(word);
 }
 
 function guideWords(guide: KernelGuide): readonly [number, number] {
@@ -4887,6 +4924,7 @@ export class LayoutKernel {
     for (const train of trains) {
       floatCount += GUIDE_FLOATS + train.bogies.length * BOGIE_FLOATS + train.body.length;
       for (const bogie of train.bogies) floatCount += bogie.boxes.length;
+      floatCount += rigidColumns(train).filter(Boolean).length * COLUMN_FRAME_FLOATS;
     }
     const floats = this.floatsView(floatCount);
     let f = 0;
@@ -4899,7 +4937,6 @@ export class LayoutKernel {
         train.starts.length,
       );
       for (const bogie of train.bogies) words.push(boxCount(bogie.boxes));
-      words.push(...train.starts);
       for (const value of [...guideFloats(train.front), ...guideFloats(train.rear)]) {
         floats[f++] = value;
       }
@@ -4916,6 +4953,11 @@ export class LayoutKernel {
         floats.set(bogie.boxes, f);
         f += bogie.boxes.length;
       }
+      words.push(...train.starts);
+      for (const columns of rigidColumns(train)) {
+        pushColumnWords(columns, words);
+        for (const value of columnFloats(columns)) floats[f++] = value;
+      }
     }
     if (words.length < trains.length * SECTION_WORDS) throw new Error("envelope staging is short");
     this.stageWords(Uint32Array.from(words));
@@ -4931,27 +4973,40 @@ export class LayoutKernel {
     return size;
   }
 
-  envelopeCheck(handle: number, boxes: Float64Array, budget: number): KernelClearance {
-    const verdict = this.envelopeCheckStart(handle, boxes, boxCount(boxes), budget, MAX_UNITS);
-    if (!verdict) throw this.failure(WORK_PENDING);
-    return verdict;
-  }
-
   envelopeCheckStart(
     handle: number,
-    boxes: Float64Array,
-    count: number,
+    parts: EnvelopeParts,
+    world: number,
+    body: number,
     budget: number,
     units: number,
   ): KernelClearance | null {
+    const { boxes, instances, pose, studReachLdu } = parts;
+    const count = instances.length;
     const floats = count * ENVELOPE_BOX_FLOATS;
-    if (!Number.isSafeInteger(count) || count < 0 || floats > boxes.length) {
-      throw new RangeError(`${count} boxes don't fit in ${boxes.length} floats`);
+    if (boxes.length !== floats) {
+      throw new RangeError(`${count} parts don't have ${boxes.length} floats of boxes`);
     }
-    const at =
-      (this.exports.brr_layout_floats(boxes.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
-    this.memoryFloats().set(boxes, at);
-    return this.clearanceOf(this.exports.brr_layout_envelope_check(handle, count, budget, units));
+    this.stageWords(instances);
+    const at = (this.exports.brr_layout_floats(floats + 1) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const staged = this.memoryFloats();
+    staged.set(boxes, at);
+    staged[at + floats] = studReachLdu;
+    return this.clearanceOf(
+      this.exports.brr_layout_envelope_check(
+        handle,
+        count,
+        budget,
+        units,
+        world,
+        lowHalf(body),
+        highHalf(body),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
   }
 
   envelopeCheckResume(handle: number, units: number): KernelClearance | null {

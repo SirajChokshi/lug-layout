@@ -54346,8 +54346,11 @@ function gantry(name: string): Uint8Array {
   );
 }
 
-async function clearanceEditor(kernel: LayoutKernel | null = null) {
-  const started = await startEditor([TALLEST_TRAIN], new BundleDirectoryFetcher(), [], (bound) => {
+async function clearanceTable(
+  kernel: LayoutKernel | null = null,
+  sets: ReadonlyArray<string> = [TALLEST_TRAIN],
+) {
+  return await startEditor(sets, new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
@@ -54358,6 +54361,10 @@ async function clearanceEditor(kernel: LayoutKernel | null = null) {
       bound.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
     }
   });
+}
+
+async function clearanceEditor(kernel: LayoutKernel | null = null) {
+  const started = await clearanceTable(kernel);
   const place = settledPlacer(started.editor, started.backend);
   for (const x of [-32, 0, 32]) {
     for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
@@ -54421,6 +54428,94 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   ]);
   expect(whileChecking).toEqual([["warning", "Checking the trains against the models…"]]);
   expect(listedNow()).toEqual([]);
+}, 180_000);
+
+const ARCH = "ldraw:6108";
+const ARCH_BRICKS_HIGH = 3;
+
+function archOverTrack(name: string, pillarBricks: number): Uint8Array {
+  const pillar = (z: number) =>
+    Array.from(
+      { length: pillarBricks },
+      (_, k) => `1 4 0 ${-BRICK_LDU * (k + 1)} ${z} 1 0 0 0 1 0 0 0 1 3005.dat`,
+    );
+  const archY = -BRICK_LDU * (pillarBricks + ARCH_BRICKS_HIGH);
+  return userRoadFile(name, [
+    ...pillar(-110),
+    ...pillar(110),
+    `1 4 0 ${archY} 0 0 0 -1 0 1 0 1 0 0 6108.dat`,
+  ]);
+}
+
+it("lists a user's own arch as in the way of the train only where the train meets the arch itself, not where it passes through the opening under it", async () => {
+  declareOutsideParts("my-low-arch.ldr", [ARCH]);
+  declareOutsideParts("my-arch.ldr", [ARCH]);
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = settledPlacer(editor, backend);
+  await place(CABOOSE, 0, 0);
+  editor.chooseItem(null);
+  const low = await importUserFile(editor, "my-low-arch.ldr", archOverTrack("my-low-arch.ldr", 9));
+  await place(low, -28 * STUD, 0);
+  const high = await importUserFile(editor, "my-arch.ldr", archOverTrack("my-arch.ldr", 12));
+  await place(high, 28 * STUD, 0);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+
+  expect(editor.snapshot().placements).toBe(11);
+  expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([
+    { model: "my-low-arch.ldr", train: CABOOSE_NAME, proved: true },
+  ]);
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.message]),
+  ).toEqual([
+    [
+      "error",
+      `my-low-arch.ldr at stud -28, 0 is in the way of ${CABOOSE_NAME}: the train sweeps into it as it runs past on a straight.`,
+    ],
+  ]);
+}, 180_000);
+
+const CROSSING = "omr:10128-1";
+const CROSSING_TRACK_X = 2 * STUD;
+const CROSSING_TRACK_END_Z = 24 * STUD;
+
+it("lets a train over a level crossing whose deck lies between its wheels, and lists the crossing once a train too tall for its footbridge stands on the line", async () => {
+  const sets = ["10014-1", "10128-1", "10133-1"];
+  const { editor, backend, catalog, frame } = await clearanceTable(null, sets);
+  for (const set of sets) await loadCatalogItem(catalog, `omr:${set}`);
+  const place = settledPlacer(editor, backend);
+  await place(CROSSING, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  for (const side of [-1, 1]) {
+    const end = side * CROSSING_TRACK_END_Z;
+    dragTrack(editor, backend, [CROSSING_TRACK_X, end], [CROSSING_TRACK_X, 3 * end]);
+  }
+  await place(LOCOMOTIVE, CROSSING_TRACK_X, 2 * CROSSING_TRACK_END_Z);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+  expect(trainsOf(editor)).toEqual([[LOCOMOTIVE, true]]);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([]);
+
+  await place(CABOOSE, CROSSING_TRACK_X, -2 * CROSSING_TRACK_END_Z);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+  expect(trainsOf(editor)).toEqual([
+    [LOCOMOTIVE, true],
+    [CABOOSE, true],
+  ]);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([
+    { model: "10128-1 Train Level Crossing (2003)", train: CABOOSE_NAME, proved: true },
+  ]);
 }, 180_000);
 
 const OTHER_TRACK_Z = 32 * STUD;

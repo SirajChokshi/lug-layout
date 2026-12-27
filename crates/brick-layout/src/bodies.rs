@@ -6,6 +6,7 @@ use brick_connect::SnapShape;
 
 use crate::check::PluginMate;
 use crate::mate_zones::{MateRow, MateZones, PosedParts};
+use crate::part_columns::{column_boxes, PartBox};
 use crate::slanted::{slanted_mates, SeatPose, SlantedConnector};
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
 use crate::stud_lattice::MateClassTable;
@@ -682,6 +683,18 @@ impl BodyWorld {
             .get(&body)
             .map(|body| body.volumes)
             .ok_or(BodyError::UnknownBody(body))
+    }
+
+    pub fn column_boxes(
+        &self,
+        body: u64,
+        pose: VolumePose,
+        parts: &[(i32, PartBox)],
+        stud_reach_ldu: f64,
+    ) -> Option<Vec<PartBox>> {
+        let body = self.bodies.get(&body)?;
+        let volumes = self.volumes.volumes(body.volumes)?;
+        column_boxes(volumes, &body.studs, pose, parts, stud_reach_ldu)
     }
 
     pub fn recheck_neighbours(&mut self, owner: i32, out: &mut Vec<i32>) -> Result<(), BodyError> {
