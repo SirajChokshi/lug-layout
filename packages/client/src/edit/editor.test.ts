@@ -3076,7 +3076,9 @@ it("names the train that holds another at a switch: the held train's readout and
   const held = play.snapshot();
   play.throwSwitch(0);
   await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
-  const { notice, switches } = play.snapshot();
+  const { notice, switches, refusedThrows } = play.snapshot();
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().refusedThrows).toBe(refusedThrows + 1));
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
   play.drive(0);
   play.chooseDriven(onTheSwitch);
@@ -14921,6 +14923,41 @@ it("keeps the print sheets an imported .brr.zip carries beside the world it open
   await vi.waitFor(() => expect(activePlanSheets(reloaded.container)).toEqual(YARD_SHEET_SETS));
 }, 240_000);
 
+it("names the room, obstacle or aisle a plan gains or loses, as it does a table, and undoes it by that name", async () => {
+  const { editor, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const outcomes = container.get(OUTCOMES);
+  const said: Array<string | undefined> = [];
+  const hear = (id = "") => {
+    said.push(saidLast(outcomes)?.headline);
+    return id;
+  };
+  const rect = { x: 0, z: 0, width: 800, depth: 800 };
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 2560, maxZ: 1280 });
+  hear();
+  const hall = hear(plans.addVenueItem(planId, "rooms", { name: "Hall", rect }));
+  hear(plans.addVenueItem(planId, "rooms", { name: "Annex", rect }));
+  hear(plans.addVenueItem(planId, "obstacles", { name: "Pillar", rect, kind: "pillar" }));
+  hear(plans.addVenueItem(planId, "aisles", { name: "Pit", rect, side: "crew" }));
+  plans.removeVenueItem(planId, "rooms", hall);
+  hear();
+  editor.undo(0);
+  hear();
+  plans.updateVenueItem(planId, "rooms", hall, { name: "Main hall" });
+  hear();
+
+  expect(said).toEqual([
+    "Added Table 1",
+    "Added Hall",
+    "Added Annex",
+    "Added Pillar",
+    "Added Pit",
+    "Removed Hall",
+    "Undid remove Hall",
+    "Edited the plan",
+  ]);
+});
+
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
   const saving = await startImportingEditor();
   const savingPlans = saving.container.get(PLAN_SERVICE);
@@ -15534,8 +15571,52 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     clipboard: editor.snapshot().clipboard,
     note: editor.snapshot().selectionNote,
   }).toEqual({
-    clipboard: selected + 1,
-    note: `Copied ${selected + 1}`,
+    clipboard: selected,
+    note: `Copied ${selected}`,
+  });
+}, 120_000);
+
+it("selects a builder's own wagons with everything, so Delete clears the layout, while the Track filter leaves them out and the builder's own booth and track selected with them still take a group and an owner", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([]);
+  const booth = await importUserFile(
+    editor,
+    "my-ticket-booth.ldr",
+    usersBricks("my-ticket-booth.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(wagons, -500, 0);
+  await place(booth, 0, 2400);
+  expect(container.get(CONTRIBUTOR_ROSTER).add("Noor").ok).toBe(true);
+  editor.chooseItem(null);
+  const pieces = editor.snapshot().track?.pieces ?? 0;
+  const selected = () => {
+    const { tally, groups } = editor.snapshot().selection ?? {};
+    return { pieces: tally?.pieces, trains: tally?.trains, models: tally?.models, groups };
+  };
+  const owner = () => editor.snapshot().selection?.labels?.owner;
+  const selectAll = (kinds: SelectionFilter["kinds"]) => {
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds });
+    editor.selectAll();
+    return selected();
+  };
+
+  expect(selectAll("track")).toEqual({ pieces, trains: 0, models: 0, groups: [] });
+  expect(selectAll("everything")).toEqual({ pieces, trains: 1, models: 1, groups: [] });
+  editor.groupSelection(0);
+  const groups = ["Group 1"];
+  expect(selected()).toEqual({ pieces, trains: 0, models: 1, groups });
+  expect(selectAll("everything")).toEqual({ pieces, trains: 1, models: 1, groups });
+  expect(owner()).toBeNull();
+  editor.labelSelection({ owner: 0 }, 0);
+  expect(owner()).toBe(0);
+  selectAll("everything");
+  editor.deleteSelection(0);
+  const { trains, track, placements, selectionRefusal } = editor.snapshot();
+  expect({ trains, pieces: track?.pieces, placements, selectionRefusal }).toEqual({
+    trains: [],
+    pieces: 0,
+    placements: 0,
+    selectionRefusal: null,
   });
 }, 120_000);
 
@@ -23750,6 +23831,41 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
 }, 180_000);
 
 const MY_BRICK_ON_ITS_SIDE = "1 4 0 0 0 1 0 0 0 0 1 0 -1 0 3700.dat\n";
+
+const MY_LAMP_BRICK = "1 19 0 0 0 1 0 0 0 1 0 0 0 1 4070.dat\n";
+const MY_FLAG_HOLDER = "1 15 0 0 0 -1 0 0 0 1 0 0 0 -1 3900.dat\n";
+const LAMP_BRICK_HOLE = { x: 0, z: 40 };
+const MOVES_WHILE_COPIES_ARRIVE = 40;
+const BETWEEN_MOVES_MS = 25;
+
+it("keeps one copy of a builder's own flag holder in hand over the hole in their own lamp brick, which wants it 2 LDU off the holder's own footing", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const brick = await importUserFile(editor, "my-lamp-brick.ldr", encoder.encode(MY_LAMP_BRICK));
+  const holder = await importUserFile(editor, "my-flag-holder.ldr", encoder.encode(MY_FLAG_HOLDER));
+  await placer(editor, backend)(brick, 0, 0);
+  await chosen(editor, holder);
+  const overTheHole = () => {
+    backend.aim(LAMP_BRICK_HOLE.x, LAMP_BRICK_HOLE.z);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().activeItem;
+  };
+  overTheHole();
+  await vi.waitFor(() => expect(overTheHole()).not.toBe(holder), { timeout: 20_000 });
+
+  const copies = new Set<string | null>();
+  for (let move = 0; move < MOVES_WHILE_COPIES_ARRIVE; move++) {
+    copies.add(overTheHole());
+    await new Promise((resolve) => setTimeout(resolve, BETWEEN_MOVES_MS));
+  }
+
+  expect(copies.size).toBe(1);
+}, 180_000);
 
 class OfflineImporter extends InThreadModelImporter {
   offline = false;
@@ -41040,6 +41156,33 @@ it("uncouples the user's wagons from behind the user's flatbed with their joint 
   expectStoodStill(uncoupled.moves(THE_FRONT), 1);
 }, 120_000);
 
+const JOINT_NEAR_THE_WIDE_CURVES_START_LDU = 400;
+
+it("turns the user's caboose round right after it's uncoupled from the user's wagons with their joint inside a third-party wide curve, where rounding its new front up would push its rear into the wagons", async () => {
+  const scene = await myRunWithAWideCurveUnder([
+    { file: MY_BLUE_CABOOSE_FILE, bytes: await myBlueCaboose(), x: MY_WAGONS_HALF_LDU },
+  ]);
+  const { editor } = scene;
+  const { joint, done } = await splitOnCurves(scene, {
+    ...UNCOUPLE_BEHIND_THE_FRONT,
+    spot: { kind: "carried", earlierLdu: JOINT_NEAR_THE_WIDE_CURVES_START_LDU },
+  });
+  editor.rotate(0);
+  const { selectionRefusal, history } = editor.snapshot();
+
+  expect({
+    onACurve: !Number.isInteger(joint.length),
+    uncoupled: done.labels.toSorted(),
+    refusal: selectionRefusal,
+    undo: history.undo,
+  }).toEqual({
+    onACurve: true,
+    uncoupled: [MY_BLUE_CABOOSE_FILE, MY_WAGONS_LABEL].toSorted(),
+    refusal: null,
+    undo: "rotate",
+  });
+}, 120_000);
+
 it("names the user's caboose when it's taken out from between the user's flatbed and the user's wagons, in what it says and in the Undo title", async () => {
   const { editor, backend, container } = await myRunWithAWideCurveUnder(
     await myCabooseThenFlatbedAhead(),
@@ -41298,6 +41441,73 @@ it("couples a user's own wagons in front of a user's own caboose where the coupl
   });
   expect(cabooseShift).toBeLessThan(1);
 }, 240_000);
+
+const LINE_ENDS_IN_CURVES = ["straight", "straight", "straight", "left", "left"] as const;
+const AHEAD_OF_THE_LAST_TRAIN_X = 47 * STUD;
+const ROUNDED_HEADS_LDU = 2;
+const TURNED_CENTRE_SHIFT_LDU = 0.5;
+
+it("turns a train round, either way, where it stands at the end of a line that ends in curves, and couples a caboose in front of it there, never saying it would run past the end while the line is free ahead", async () => {
+  const { editor, backend, container, catalog } = await startEditor([
+    LOCOMOTIVE.slice(4),
+    CABOOSE.slice(4),
+  ]);
+  for (const item of [LOCOMOTIVE, CABOOSE]) await loadCatalogItem(catalog, item);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-8 * STUD, 0], [8 * STUD, 0]);
+  for (const turn of LINE_ENDS_IN_CURVES) editor.extendTrack(turn, 0);
+  editor.dropTrackEnd();
+  const end = editor.dump().trackEnds.toSorted((a, b) => b.xLdu - a.xLdu)[0];
+  if (!end) throw new Error("the line has no open end");
+  await placer(editor, backend)(LOCOMOTIVE, end.xLdu, end.zLdu);
+  editor.chooseItem(null);
+  const yard = container.get(RAIL_YARD);
+  const outline = () => Float64Array.from(yard.standingFootprints()[0]?.outline ?? []);
+  const placed = outline();
+  selectAt(editor, backend, end.xLdu, end.zLdu);
+  const pose = () => {
+    const train = yard.trains()[0];
+    const poses = train ? yard.seatOf(train.handle)?.poses : undefined;
+    return {
+      x: poses?.[0] ?? Number.NaN,
+      z: poses?.[1] ?? Number.NaN,
+      yaw: poses?.[2] ?? Number.NaN,
+    };
+  };
+  const initial = pose();
+  const turnShifts: number[] = [];
+  const reversals: number[] = [];
+  const turnRound = () => {
+    const before = pose();
+    editor.rotate(0);
+    const after = pose();
+    turnShifts.push(Math.hypot(after.x - initial.x, after.z - initial.z));
+    reversals.push(Math.round(Math.cos(after.yaw - before.yaw)));
+    return editor.snapshot().selectionRefusal;
+  };
+  const turned = [turnRound(), turnRound()];
+  const turnedBack = cornerShift(placed, outline());
+  turned.push(turnRound(), turnRound());
+  const frontFree = outline();
+  await chosen(editor, CABOOSE);
+  backend.aim(AHEAD_OF_THE_LAST_TRAIN_X, 0);
+  editor.pointerMove(0, 0);
+  const hover = editor.snapshot().hover;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const last = Float64Array.from(yard.standingFootprints().at(-1)?.outline ?? []);
+
+  expect(turned).toEqual([null, null, null, null]);
+  expect(turnedBack).toBeLessThan(ROUNDED_HEADS_LDU);
+  expect(reversals).toEqual([-1, -1, -1, -1]);
+  expect(Math.max(...turnShifts)).toBeLessThan(TURNED_CENTRE_SHIFT_LDU);
+  expect({ couples: hover?.couples?.end, refusal: hover?.refusal }).toEqual({
+    couples: "front",
+    refusal: null,
+  });
+  expect(trainLabels(editor)).toEqual([`${CABOOSE_NAME} + 1`]);
+  expect(cornerShift(frontFree, last)).toBeLessThan(ROUNDED_HEADS_LDU);
+}, 120_000);
 
 const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
@@ -42374,7 +42584,7 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   expect(drawing).toEqual({
     title: "Laying crossing 32087 and 3 straights",
     detail: expect.stringMatching(
-      /^replaces 1 straight; 9V Crossing 32087 in a 9V run \(rails 7 vs 6.25 LDU wide\); 1 piece would overhang the tables; 3 pieces would cross a seam; takes 17 × 65 studs, too big for the tables \(208 × 64 studs together\)$/u,
+      /^replaces 1 straight; 9V Crossing 32087 in a 9V run \(rails 7 vs 6.25 LDU wide\); 1 piece would overhang the tables; 3 pieces would cross a seam; takes 17 × 65 studs and fits on the tables \(208 × 64 studs together\) if you move it in$/u,
     ),
   });
   expect({
