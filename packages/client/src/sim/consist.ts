@@ -21,6 +21,7 @@ export interface VehicleCouplers {
 export interface ConsistVehicle {
   readonly model: string;
   readonly vehicle: number;
+  readonly part?: PartVehicle;
   readonly reversed: boolean;
   readonly spec: VehicleSpec;
   readonly couplers: VehicleCouplers;
@@ -355,6 +356,7 @@ export function consistVehicles(
     return {
       model: name,
       vehicle: index,
+      part: vehicle,
       reversed,
       spec: vehicleSpec(vehicle, reversed),
       couplers: couplersOf(orientation),

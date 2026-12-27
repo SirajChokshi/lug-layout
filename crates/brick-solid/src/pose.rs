@@ -2,7 +2,9 @@ use brick_ldraw::authored::identified_quarter_turn;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::identified;
-use brick_math::vec3::ldraw_point_to_y_up;
+use brick_math::trig::planar_length;
+use brick_math::vec3::{axis_unit, dot, ldraw_point_to_y_up, lerp, midpoint, rotate, sub};
+use std::collections::VecDeque;
 
 type Bounds = [Vec3; 2];
 
@@ -116,4 +118,132 @@ pub fn overlapping_graph(
         adjacent.sort_unstable();
     }
     neighbours
+}
+
+const PLAN_AXES: [usize; 2] = [0, 2];
+
+pub fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
+    let level: Vec<Vec3> = (0..3)
+        .map(|axis| rotate(matrix, axis_unit(axis)))
+        .filter(|along| along[1] == 0.0)
+        .collect();
+    match level.as_slice() {
+        [first, second] => Some([*first, *second]),
+        _ => None,
+    }
+}
+
+pub fn heading_bounds(heading: [Vec3; 2], matrix: &Affine, local: Bounds) -> Bounds {
+    enclose(corners(matrix, local).map(|p| [dot(p, heading[0]), p[1], dot(p, heading[1])]))
+}
+
+pub fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
+    a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis])
+}
+
+pub fn stands_over(upper: &Bounds, lower: &Bounds) -> bool {
+    plan_overlap_area(upper, lower) > 0.0 && lower[0][1] < upper[0][1]
+}
+
+pub fn lies_within(inner: &Bounds, outer: &Bounds) -> bool {
+    (0..3).all(|axis| inner[0][axis] >= outer[0][axis] && inner[1][axis] <= outer[1][axis])
+}
+
+pub fn enclosing(members: &[usize], bounds: &[Bounds]) -> Bounds {
+    members.iter().fold(
+        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+        |[min, max], &i| {
+            [
+                [0, 1, 2].map(|axis| min[axis].min(bounds[i][0][axis])),
+                [0, 1, 2].map(|axis| max[axis].max(bounds[i][1][axis])),
+            ]
+        },
+    )
+}
+
+pub fn plan_overlap_area(a: &Bounds, b: &Bounds) -> f64 {
+    PLAN_AXES
+        .iter()
+        .map(|&axis| overlap_along(a, b, axis).max(0.0))
+        .product()
+}
+
+pub fn volume(bounds: &Bounds) -> f64 {
+    (0..3)
+        .map(|axis| bounds[1][axis] - bounds[0][axis])
+        .product()
+}
+
+pub fn shared_box(a: &Bounds, b: &Bounds) -> Bounds {
+    [
+        [0, 1, 2].map(|axis| a[0][axis].max(b[0][axis])),
+        [0, 1, 2].map(|axis| a[1][axis].min(b[1][axis])),
+    ]
+}
+
+pub fn component(
+    seed: usize,
+    neighbours: &[Vec<usize>],
+    admit: impl Fn(usize) -> bool,
+    seen: &mut [bool],
+) -> Vec<usize> {
+    let mut members = vec![seed];
+    let mut queue = VecDeque::from([seed]);
+    seen[seed] = true;
+    while let Some(current) = queue.pop_front() {
+        for &next in &neighbours[current] {
+            if !seen[next] && admit(next) {
+                seen[next] = true;
+                members.push(next);
+                queue.push_back(next);
+            }
+        }
+    }
+    members.sort_unstable();
+    members
+}
+
+pub fn clip_slab(polygon: Vec<Vec3>, along: impl Fn(Vec3) -> f64, keep_above: f64) -> Vec<Vec3> {
+    let mut out = Vec::with_capacity(polygon.len() + 2);
+    for (i, &current) in polygon.iter().enumerate() {
+        let next = polygon[(i + 1) % polygon.len()];
+        let a = along(current) - keep_above;
+        let b = along(next) - keep_above;
+        if a >= 0.0 {
+            out.push(current);
+        }
+        if (a >= 0.0) != (b >= 0.0) {
+            out.push(lerp(current, next, a / (a - b)));
+        }
+    }
+    out
+}
+
+pub struct PlanFrame {
+    pub origin: [f64; 2],
+    pub cos: f64,
+    pub sin: f64,
+}
+
+impl PlanFrame {
+    pub fn local(&self, p: Vec3) -> Vec3 {
+        let dx = p[0] - self.origin[0];
+        let dz = p[2] - self.origin[1];
+        [
+            dx * self.cos + dz * self.sin,
+            p[1],
+            -dx * self.sin + dz * self.cos,
+        ]
+    }
+}
+
+pub fn guide_frame(front: Vec3, rear: Vec3) -> PlanFrame {
+    let forward = sub(front, rear);
+    let plan_length = planar_length(forward[0], forward[2]);
+    let centre = midpoint(front, rear);
+    PlanFrame {
+        origin: [centre[0], centre[2]],
+        cos: forward[0] / plan_length,
+        sin: forward[2] / plan_length,
+    }
 }

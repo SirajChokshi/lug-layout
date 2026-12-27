@@ -1608,6 +1608,22 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
     bake_outcome(
         corpus,
         inputs,
+        "bake-saved-vehicles",
+        "0 Custom wagon with offset wheelsets and a spare wheelset
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 2000 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+",
+        true,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
         "bake-seat-refused",
         JUMPER_ROW_BESIDE_A_LOCKING_HINGE,
         false,

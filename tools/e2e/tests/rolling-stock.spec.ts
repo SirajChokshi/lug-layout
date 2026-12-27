@@ -24,6 +24,14 @@ const CABOOSE_AT = { x: -100, z: 1600 };
 async function writeMyBlueCaboose(path: string): Promise<void> {
   const official = await readFile(OFFICIAL_CABOOSE, "utf8");
   const custom = official
+    .replace(
+      "1 0 -187 -43 -0.04 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "1 0 -182 -43 -0.03 0 0 1 0 1 0 -1 0 0 73092.DAT",
+    )
+    .replace(
+      "1 0 187 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "1 0 182 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+    )
     .replaceAll("10014 - ", "my blue caboose - ")
     .split("\n")
     .map((line) => line.replace(/^1 0 /u, "1 1 "))

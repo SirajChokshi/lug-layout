@@ -262,6 +262,7 @@ export interface ImportReport {
   readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
   readonly omrErrata?: ReadonlyArray<ModelErratum>;
+  readonly vehicleRuns?: boolean;
   readonly bakeHelpersFailed: number;
   readonly bakeShards: number;
   readonly bakeShardsFromCache: number;
@@ -508,6 +509,12 @@ function placementBake(baked: BakedModel): PlacementBake {
     cells: baked.cells,
     vehicles: baked.vehicles,
     vehicleIssue: baked.vehicleIssue,
+    ...(baked.savedVehicles === undefined
+      ? {}
+      : {
+          savedVehicles: baked.savedVehicles,
+          savedVehicleIssue: baked.savedVehicleIssue ?? null,
+        }),
   };
 }
 
@@ -1059,6 +1066,9 @@ export class ModelImportEngine {
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
         ...(corrected === null ? {} : { omrErrata: corrected.errata }),
+        ...(baked.bake?.vehicleIssue != null && (baked.bake.vehicles?.length ?? 0) > 0
+          ? { vehicleRuns: true }
+          : {}),
         bakeHelpersFailed: baked.helpersFailed,
         bakeShards: baked.shards,
         bakeShardsFromCache: baked.shardsFromCache,
