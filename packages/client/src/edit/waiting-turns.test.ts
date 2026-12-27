@@ -185,3 +185,51 @@ it.each([
   },
   120_000,
 );
+
+it.each([
+  {
+    end: "positive z",
+    side: 1,
+    direction: 1,
+    expected: [
+      [0, 0, 0],
+      [40, -640, 0],
+      [40, 640, 2],
+    ],
+  },
+  {
+    end: "negative z",
+    side: -1,
+    direction: -1,
+    expected: [
+      [0, 0, 0],
+      [40, -640, 2],
+      [40, 640, 0],
+    ],
+  },
+] as const)(
+  "keeps my imported road snapping when I move to the $end end and turn it before the layout worker answers",
+  async ({ side, direction, expected }) => {
+    const s = await start();
+    const item = await importUsersBricks(s.editor, "my-road.ldr", [
+      "1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat",
+    ]);
+    await placeAt(s.editor, s.backend, item, 0, 0);
+    await s.settled();
+    await chosen(s.editor, item);
+    s.aim(-800, -600);
+    await s.settled();
+
+    s.hold();
+    s.click(40, -660 * side);
+    s.aim(40, 660 * side);
+    s.editor.rotate(0, direction);
+    s.release();
+    await s.settled();
+    s.click(40, 660 * side);
+    await s.settled();
+
+    expect(poses(s.editor)).toEqual(expected);
+  },
+  120_000,
+);
