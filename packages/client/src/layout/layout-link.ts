@@ -576,6 +576,7 @@ const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
 const BATCH_WORDS = 256;
+const MOST_QUEUED_WORDS = 16_384;
 const MAX_SPARE_BATCHES = 32;
 const NO_HOVER = new Float64Array(0);
 const NO_TRANSFERS: Transferable[] = [];
@@ -1302,6 +1303,9 @@ export class LayoutLink {
 
   private restart(module: WebAssembly.Module, reason: string): void {
     this.recovering = true;
+    if (this.editsQueued) this.rememberBatch(this.batchWords.words, this.batchWords.count);
+    this.editsQueued = false;
+    this.batchWords.reset();
     this.current = { state: "loading" };
     this.settleStart = (reply) => {
       this.recovering = false;
@@ -1659,6 +1663,12 @@ export class LayoutLink {
     } finally {
       this.sending--;
     }
+  }
+
+  flushFull(): void {
+    if (this.batchWords.count < MOST_QUEUED_WORDS) return;
+    if (this.recovering) this.holdBatch();
+    else this.flush();
   }
 
   private sendBatch(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
@@ -2213,6 +2223,7 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (this.holding && this.editsQueued) this.flush();
     if (
       !this.recovering &&
       !this.holding &&
@@ -3796,12 +3807,9 @@ export class LayoutTrackEngine {
     for (const [id, { length }] of this.outlines.lists.all) {
       this.send(TRACK_ENGINE.clearanceNew).push(id);
       this.sent();
-      if (length === 0) continue;
-      const words = this.send(TRACK_ENGINE.clearanceAdd);
-      words.push(id);
-      words.push(length);
-      this.outlines.writeAgain(words, id, told);
-      this.sent();
+      this.sendOutlines(id, length, (words, index) => {
+        this.outlines.writeAgain(words, id, index, told);
+      });
     }
     for (const [id, frames] of this.seamKits) {
       const words = this.send(TRACK_ENGINE.seamKitNew);
@@ -3847,7 +3855,7 @@ export class LayoutTrackEngine {
 
   private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
+    this.link.flushFull();
   }
 
   private scene = 0;
@@ -3891,15 +3899,24 @@ export class LayoutTrackEngine {
     this.setScene(this.scene);
   }
 
-  private addOutlines(id: number, count: number): LayoutWords {
-    const words = this.mutate(TRACK_ENGINE.clearanceAdd);
-    words.push(id);
-    words.push(count);
-    return words;
+  private sendOutlines(
+    id: number,
+    count: number,
+    write: (words: LayoutWords, index: number) => void,
+  ): void {
+    for (let index = 0; index < count;) {
+      const words = this.send(TRACK_ENGINE.clearanceAdd);
+      words.push(id);
+      const countAt = words.count;
+      words.push(0);
+      const first = index;
+      while (index < count && words.count < MOST_QUEUED_WORDS) write(words, index++);
+      words.words[countAt] = index - first;
+      this.sendEdit();
+    }
   }
 
   private sentOutlines(id: number, added: number): void {
-    this.sendEdit();
     if (id >= this.askedBelow) return;
     const outlines = this.outlines.lists.of(id);
     for (let index = outlines.length - added; index < outlines.length; index++) {
@@ -4053,8 +4070,11 @@ export class LayoutTrackEngine {
   }
 
   clearanceAdd(id: number, outlines: ReadonlyArray<Float64Array>): number {
-    const words = this.addOutlines(id, outlines.length);
-    for (const outline of outlines) this.outlines.write(words, id, outline);
+    this.sync();
+    this.sendOutlines(id, outlines.length, (words, index) => {
+      const outline = outlines[index];
+      if (outline) this.outlines.write(words, id, outline);
+    });
     this.sentOutlines(id, outlines.length);
     return this.clearanceCount(id);
   }
@@ -4106,8 +4126,7 @@ export class LayoutTrackEngine {
   }
 
   trackClearanceAppend(id: number, outline: Float64Array): void {
-    this.outlines.write(this.addOutlines(id, 1), id, outline);
-    this.sentOutlines(id, 1);
+    this.clearanceAdd(id, [outline]);
   }
 
   trackSeamKitNew(kit: number, frames: Arg<"trackSeamKitNew", 1>): number {

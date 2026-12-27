@@ -38,8 +38,10 @@ const ROUNDS = 400;
 const FEWEST_HITS = 200;
 const CLEARANCES = 4;
 const SPOTS = 12;
-const RESTARTED_AT: ReadonlySet<number> = new Set([70, 71, 150]);
-const RESTARTED_BEFORE_EDIT_EVERY = 20;
+const RESTARTED_EVERY = 10;
+const FEWEST_UNSENT = 15;
+const HALF_A_SHOW = 6000;
+const MOST_KEPT_WORDS = 1 << 16;
 const REPLACED = 0;
 const ADDED = 1;
 const CUT = 2;
@@ -172,7 +174,7 @@ async function toldWhenBuiltAgain(count: number) {
 
 it("tells the layout worker only the outline that is new when a clearance is built again with one more in the middle, however many are in it", async () => {
   const few = await toldWhenBuiltAgain(FEW);
-  expect(few).toEqual({ first: true, over: 2, told: 1, messages: 3 });
+  expect(few).toEqual({ first: true, over: 2, told: 1, messages: 1 });
   expect(await toldWhenBuiltAgain(MANY)).toEqual(few);
 });
 
@@ -224,6 +226,26 @@ it("tells a restarted layout worker each outline once, in however many clearance
   });
 });
 
+it("sends the outlines of half a show in parts and keeps no large buffer afterwards, for a first layout worker and for the one after it", async () => {
+  const { link, sent, restart } = await tappedLink();
+  const show = clearanceOf(link.trackEngine().drag, row(HALF_A_SHOW));
+  const far = (HALF_A_SHOW - 1) * SPACING_LDU + 5;
+  const found = [await answered(link, () => coveringAt(show, far, 5))];
+  restart();
+  await link.idle();
+  found.push(await answered(link, () => coveringAt(show, far, 5)));
+
+  const kept = [link["batchWords"], link["editWordsBuffer"]].map(({ words }) => words.length);
+  const largest = sent.map((requests) =>
+    Math.max(...requests.map((request) => (request.kind === "batch" ? request.count : 0))),
+  );
+  expect({ found, told: sent.map((requests) => requests.flatMap(outlinesTold).length) }).toEqual({
+    found: [[HALF_A_SHOW - 1], [HALF_A_SHOW - 1]],
+    told: [HALF_A_SHOW, HALF_A_SHOW],
+  });
+  expect(Math.max(...kept, ...largest)).toBeLessThanOrEqual(MOST_KEPT_WORDS);
+});
+
 it("starts the layout worker again and tells it everything when it is asked about an outline it was never told", async () => {
   const { link, sent, worker, restart } = await tappedLink();
   const standing = clearanceOf(link.trackEngine().drag, row(FEW));
@@ -256,7 +278,7 @@ it("starts the layout worker again and tells it everything when it is asked abou
   });
 });
 
-it("gives the answers of a layout engine on the page after any changes to several clearances, also when the layout worker is replaced after a change or just before one", async () => {
+it("gives the answers of a layout engine on the page after any changes to several clearances, also when the layout worker is lost just before a change or while one hasn't been sent yet", async () => {
   const { link, sent, restart } = await tappedLink();
   const engine = link.trackEngine();
   const { drag } = engine;
@@ -268,15 +290,16 @@ it("gives the answers of a layout engine on the page after any changes to severa
   const pairs = rects.map((own) => [clearanceOf(drag, own), clearanceOf(alone, own)] as const);
   const wrong: string[] = [];
   const whileRestarting = new Set<number>();
-  let restarts = 0;
+  let unsent = 0;
   let hits = 0;
   for (let round = 0; round < ROUNDS; round++) {
     const at = below(CLEARANCES);
     const own = rects[at] ?? [];
     const act = below(3);
-    if (round % RESTARTED_BEFORE_EDIT_EVERY === 0) {
+    const restarted = round % RESTARTED_EVERY === 0;
+    const beforeEdit = round % (2 * RESTARTED_EVERY) === 0;
+    if (restarted && beforeEdit) {
       restart();
-      restarts++;
       whileRestarting.add(act);
     }
     if (act === REPLACED) {
@@ -294,9 +317,9 @@ it("gives the answers of a layout engine on the page after any changes to severa
       own.length = Math.max(own.length - below(4), 0);
       for (const clearance of pairs[at] ?? []) clearance.truncate(own.length);
     }
-    if (RESTARTED_AT.has(round)) {
+    if (restarted && !beforeEdit) {
+      if (link["batchWords"].count > 0) unsent++;
       restart();
-      restarts++;
     }
     for (const [sentTo, onPage] of pairs) {
       const [x, z] = spot();
@@ -310,12 +333,14 @@ it("gives the answers of a layout engine on the page after any changes to severa
     }
   }
 
-  expect({ wrong, workers: sent.length, hits: hits > FEWEST_HITS, whileRestarting }).toEqual({
+  expect({ wrong, workers: sent.length, state: link.status.state, whileRestarting }).toEqual({
     wrong: [],
-    workers: restarts + 1,
-    hits: true,
+    workers: ROUNDS / RESTARTED_EVERY + 1,
+    state: "loaded",
     whileRestarting: new Set([REPLACED, ADDED, CUT]),
   });
+  expect(hits).toBeGreaterThan(FEWEST_HITS);
+  expect(unsent).toBeGreaterThan(FEWEST_UNSENT);
 }, 60_000);
 
 it("tells the layout worker as many outlines when a straight is laid beside four pieces as beside twenty", async () => {
