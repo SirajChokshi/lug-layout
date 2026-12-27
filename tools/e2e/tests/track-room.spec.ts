@@ -54,8 +54,7 @@ test("a held oval, siding, a drawn run and a user's own oval say their size and 
   await expect(hud).toContainText(`too big for ${TABLE}`);
 
   await editor.escape();
-  const trackTile = page.locator(`.palette [data-item="${TRACK_ITEM}"]`);
-  if ((await trackTile.getAttribute("aria-pressed")) !== "true") await editor.choose(TRACK_ITEM);
+  await editor.choose(TRACK_ITEM);
   const drawFrom = await editor.screenOf({ x: -20 * STUD, z: 0 });
   const drawTo = await editor.screenOf({ x: 80 * STUD, z: 0 });
   await page.mouse.move(drawFrom.sx, drawFrom.sy);
