@@ -19752,6 +19752,10 @@ export class Editor implements IEditor, IEditedWorld {
     const table = this.layers.table();
     const layer = model.handle.layer;
     if (table.isHidden(layer) || table.isLocked(layer)) return false;
+    return this.modelOnLevel(model);
+  }
+
+  private modelOnLevel(model: PlacedModel): boolean {
     const holds = this.levelHold();
     return holds === null || model.onLevel(holds);
   }
@@ -19762,6 +19766,10 @@ export class Editor implements IEditor, IEditedWorld {
     const table = this.layers.table();
     const layer = track.pieceLayer(placement);
     if (table.isHidden(layer) || table.isLocked(layer)) return false;
+    return this.pieceOnLevel(track, placement);
+  }
+
+  private pieceOnLevel(track: TrackDrawing, placement: number): boolean {
     const holds = this.levelHold();
     return holds === null || holds(track.pieceBottom(placement));
   }
@@ -26597,14 +26605,17 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { handle } of this.railYard.trains()) {
       if (this.railYard.trainHidden(handle)) continue;
       const box = this.railYard.shownBox(handle);
-      if (box && contains(box)) take({ kind: "train", train: handle });
+      if (box && contains(box) && this.trainOnLevel(handle)) take({ kind: "train", train: handle });
     }
     for (const model of this.placed.models()) {
-      if (contains(model.box)) take({ kind: "model", model });
+      if (contains(model.box) && this.modelOnLevel(model)) take({ kind: "model", model });
     }
     const placements = this.boxedPlacements;
-    this.trackWorld.drawing()?.placementsWithin(contains, placements);
-    for (const placement of placements) take({ kind: "track", placement });
+    const track = this.trackWorld.drawing();
+    track?.placementsWithin(contains, placements);
+    for (const placement of placements) {
+      if (track && this.pieceOnLevel(track, placement)) take({ kind: "track", placement });
+    }
     this.lockedInBox = locked;
     return inside;
   }

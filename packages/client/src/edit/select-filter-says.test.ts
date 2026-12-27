@@ -11,7 +11,15 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { layoutEngine, loopbackLayout } from "../layout/layout-module.test-support.ts";
-import { EDITOR, LAYER_SERVICE, LAYOUT_DRIVE, LAYOUT_WORKER, MODEL_IMPORTER } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  LAYER_SERVICE,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
+  MODEL_IMPORTER,
+  PLAN_TRACK_HEIGHTS,
+} from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import {
   BundleDirectoryFetcher,
@@ -25,6 +33,8 @@ import { trackToolId } from "./track-edit-session.ts";
 const BASEPLATE = "ldraw:3811@2";
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 const TIMEOUT_MS = 180_000;
+const PLAN_VIEW_SHOWN_MS = 1_000;
+const FRAME_MS = 100;
 const CANVAS = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 const PUMP = "my-fuel-pump.ldr";
 const FUEL_PUMP = new URL("../../../import/test-data/my-fuel-pump.ldr", import.meta.url);
@@ -38,6 +48,10 @@ const ON_TRACK: Ground = [-160, 600];
 const ROUND_THE_MODULE: readonly [Ground, Ground] = [
   [-400, -400],
   [400, 400],
+];
+const ACROSS_THE_BASEPLATE_ALONE: readonly [Ground, Ground] = [
+  [-150, -150],
+  [-250, -250],
 ];
 const ROUND_EVERYTHING: readonly [Ground, Ground] = [
   [-700, -700],
@@ -134,8 +148,33 @@ async function moduleOnTwoLayers() {
     editor.selectDragEnd(...ndcOf(opposite), 0);
     return said();
   };
+  const stackPump = async () => {
+    await place(pump, ON_PUMP);
+    return Math.max(...editor.dump().placements.yPlates);
+  };
+  const chooseLevel = (plates: number | null) => {
+    const camera = container.get(EDITOR_CAMERA);
+    camera.setMode("plan");
+    for (let ms = 0; ms <= PLAN_VIEW_SHOWN_MS; ms += FRAME_MS) camera.frame(ms);
+    const heights = container.get(PLAN_TRACK_HEIGHTS);
+    heights.refresh();
+    heights.choose(plates);
+    return heights.levels()?.chosen;
+  };
   const laid = editor.dump().laidTrack.length;
-  return { editor, layers, ada: ada.value, filter, click, shiftClick, box, said, laid };
+  return {
+    editor,
+    layers,
+    ada: ada.value,
+    filter,
+    click,
+    shiftClick,
+    box,
+    said,
+    laid,
+    stackPump,
+    chooseLevel,
+  };
 }
 
 const ADA_ONLY = 'Select is set to layer "Ada" · change it under Select to pick this';
@@ -249,6 +288,51 @@ it(
       boxed: { selected: [PUMP], note: "1 part outside the Select filter left out." },
     });
     expect(grouped).toMatchObject({ selected: [BASEPLATE, PUMP], note: null });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "says nothing of the Select filter when a click or a box meets only pieces off the chosen level, and says it again once every level shows",
+  async () => {
+    const { filter, click, box, laid, stackPump, chooseLevel } = await moduleOnTwoLayers();
+    const raised = await stackPump();
+    const meet = () => ({
+      onBaseplate: click(ON_BASEPLATE).note,
+      across: box(ACROSS_THE_BASEPLATE_ALONE).note,
+      round: box(ROUND_EVERYTHING).note,
+    });
+    const seen = (kinds: SelectionFilter["kinds"]) => {
+      filter({ kinds });
+      return meet();
+    };
+
+    const level = chooseLevel(raised);
+    const onLevel = { track: seen("track"), models: seen("models") };
+    const every = chooseLevel(null);
+    const allLevels = { track: seen("track"), models: seen("models") };
+
+    expect({ raised, level, every }).toEqual({ raised: 9, level: 9, every: null });
+    expect(onLevel).toEqual({
+      track: {
+        onBaseplate: null,
+        across: null,
+        round: "2 models outside the Select filter left out.",
+      },
+      models: { onBaseplate: null, across: null, round: null },
+    });
+    expect(allLevels).toEqual({
+      track: {
+        onBaseplate: TRACK_ONLY,
+        across: "1 part outside the Select filter left out.",
+        round: "3 pieces outside the Select filter left out.",
+      },
+      models: {
+        onBaseplate: null,
+        across: null,
+        round: `${laid} track pieces outside the Select filter left out.`,
+      },
+    });
   },
   TIMEOUT_MS,
 );
