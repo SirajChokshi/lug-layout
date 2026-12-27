@@ -1587,6 +1587,15 @@ interface HeldTurnEnds {
   readonly poses: ReadonlyArray<Pose16>;
 }
 
+interface RunEnds {
+  readonly poses: ReadonlyArray<Pose16>;
+  readonly plates: ReadonlyArray<number>;
+  readonly offsets: ReadonlyArray<RunOffset>;
+  readonly owners: ReadonlyArray<number>;
+  readonly coefficients: Float64Array;
+  readonly inNumbers: Uint8Array;
+}
+
 interface ShiftedArrangement {
   readonly heading: number;
   readonly offLattice: Float64Array;
@@ -1907,8 +1916,15 @@ function runKey({ xLdu, zLdu }: RunOffset): string {
   return `${xLdu},${zLdu}`;
 }
 
-function inSameRun(run: TrackFrame, other: TrackFrame): boolean {
-  if (run.id < RESTORED_FRAME_BASE) return run.id === other.id;
+function numbersOf(poses: ReadonlyArray<Pose16>): Pick<RunEnds, "coefficients" | "inNumbers"> {
+  const coefficients = new Float64Array(poses.length * ZETA16_COEFFICIENT_COUNT);
+  const inNumbers = Uint8Array.from(poses, ({ position }, index) =>
+    writeZeta16Numbers(position, coefficients, index * ZETA16_COEFFICIENT_COUNT) ? 1 : 0,
+  );
+  return { coefficients, inNumbers };
+}
+
+function inSameRun(run: RunOffset, other: RunOffset): boolean {
   return run.xLdu === other.xLdu && run.zLdu === other.zLdu;
 }
 
@@ -2214,7 +2230,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private world: WorldTrackNetwork | null = null;
   private carrierSkips: Array<SmartSkip | undefined> = [];
   private combined: TrackLayout;
-  private runEndPlacements: ReadonlyMap<string, ReadonlyArray<number>> | null = null;
+  private placedRunEnds: RunEnds | null = null;
   private readonly placements = new TrackPlacements();
   private readonly placementEnds = new PlacementEnds();
   private readonly restoredFrames = new Map<string, TrackFrame>();
@@ -5574,7 +5590,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const partnerMoves = partner !== NO_END && moving.has(graph.endPlacement[partner] ?? 0);
       if (moving.has(owner)) {
         if (partnerMoves) joinedWithin[end] = 1;
-        else if (partner !== NO_END) joins++;
+        else if (partner !== NO_END && graph.endFrame[end] === WORLD_TRACK_FRAME.id) joins++;
         continue;
       }
       if (graph.endFrame[end] !== WORLD_TRACK_FRAME.id) continue;
@@ -5613,14 +5629,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         owners.push(owner);
       }
     }
-    const coefficients = new Float64Array(poses.length * ZETA16_COEFFICIENT_COUNT);
-    const inNumbers = new Uint8Array(poses.length);
-    for (let index = 0; index < poses.length; index++) {
-      const pose = poses[index] ?? POSE16_IDENTITY;
-      const at = index * ZETA16_COEFFICIENT_COUNT;
-      inNumbers[index] = writeZeta16Numbers(pose.position, coefficients, at) ? 1 : 0;
-    }
-    return { graph, moving, poses, plates, owners, coefficients, inNumbers };
+    return { graph, moving, poses, plates, owners, ...numbersOf(poses) };
   }
 
   private skippedIds(
@@ -6388,10 +6397,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       return this.heldVerdictClear[placement] === 1;
     }
     const part = this.byCatalogIndex.get(combined.piece(placement));
-    const posable =
-      part !== undefined &&
-      combined.rise(placement) === 0 &&
-      combined.frame(placement).id === WORLD_TRACK_FRAME.id;
+    const posable = part !== undefined && combined.rise(placement) === 0;
     let clear = true;
     if (posable) {
       this.knowHeldPose(placement);
@@ -6411,9 +6417,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private knowHeldPose(placement: number): void {
     if (this.heldPoseKnown[placement] === 1) return;
     const pose = this.combined.pose(placement);
+    const frame = this.combined.frame(placement);
     const studs = this.placementStuds(pose);
-    this.heldPoseStuds[2 * placement] = studs[0] ?? 0;
-    this.heldPoseStuds[2 * placement + 1] = studs[1] ?? 0;
+    this.heldPoseStuds[2 * placement] = (studs[0] ?? 0) + frame.xLdu / STUD_LDU;
+    this.heldPoseStuds[2 * placement + 1] = (studs[1] ?? 0) + frame.zLdu / STUD_LDU;
     this.heldPoseHeading[placement] = pose.heading;
     this.heldPoseKnown[placement] = 1;
   }
@@ -6498,35 +6505,55 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     moving: ReadonlySet<number>,
     owners: OwnerList,
   ): void {
-    const placed = this.placementsAtRunEnds();
-    const at = turn.placements[piece];
-    if (placed.size === 0 || !at) return;
-    const frame = {
-      id: turn.frameId[piece] ?? WORLD_TRACK_FRAME.id,
-      xLdu: turn.frameXLdu[piece] ?? 0,
-      zLdu: turn.frameZLdu[piece] ?? 0,
-    };
-    const pose = pose16(shiftedPosition(at.position, held), at.heading);
-    const catalogIndex = turn.catalogIndex[piece] ?? NO_PIECE;
-    for (const { faces } of this.runEnds(frame, catalogIndex, pose, plates, 0)) {
-      for (const placement of placed.get(faces) ?? []) {
-        if (!moving.has(placement)) owners.add(field.pieceOwner(placement));
+    const placed = this.runEndsPlaced();
+    const ends = this.heldEndsOf(turn);
+    const shiftFits = shiftInNumbers(held);
+    const xLdu = turn.frameXLdu[piece] ?? 0;
+    const zLdu = turn.frameZLdu[piece] ?? 0;
+    const last = ends.firstEnd[piece + 1] ?? 0;
+    for (let end = ends.firstEnd[piece] ?? last; end < last; end++) {
+      const heading = ends.heading[end] ?? 0;
+      const endFits = shiftFits && ends.inNumbers[end] === 1;
+      for (let index = 0; index < placed.poses.length; index++) {
+        const placedEnd = placed.poses[index];
+        const offset = placed.offsets[index];
+        const owner = placed.owners[index] ?? NO_OBSTACLE;
+        if (!placedEnd || placed.plates[index] !== plates || moving.has(owner)) continue;
+        if (offset?.xLdu !== xLdu || offset.zLdu !== zLdu) continue;
+        if (normalizeHeading16(placedEnd.heading - heading) !== HALF_TURN_16) continue;
+        const meets =
+          endFits && placed.inNumbers[index] === 1
+            ? sameShiftedCoefficients(
+                placed.coefficients,
+                index * ZETA16_COEFFICIENT_COUNT,
+                ends.coefficients,
+                end * ZETA16_COEFFICIENT_COUNT,
+                held.xStuds,
+                held.zStuds,
+              )
+            : this.heldEndMeets(placedEnd, ends, end, held);
+        if (meets) owners.add(field.pieceOwner(owner));
       }
     }
   }
 
-  private placementsAtRunEnds(): ReadonlyMap<string, ReadonlyArray<number>> {
-    if (this.runEndPlacements) return this.runEndPlacements;
-    const placements = new Map<string, number[]>();
-    for (let p = 0; p < this.combined.count; p++) {
-      const { piece, pose, yPlates, rise, frame } = this.placements.at(p);
-      if (frame.id === WORLD_TRACK_FRAME.id) continue;
-      for (const { key } of this.runEnds(frame, piece, pose, yPlates, rise)) {
-        placements.set(key, [...(placements.get(key) ?? []), p]);
+  private runEndsPlaced(): RunEnds {
+    if (this.placedRunEnds) return this.placedRunEnds;
+    const poses: Pose16[] = [];
+    const plates: number[] = [];
+    const offsets: RunOffset[] = [];
+    const owners: number[] = [];
+    this.placedEnds.forEach(({ placement: { frame }, ends }, p) => {
+      if (frame.id === WORLD_TRACK_FRAME.id) return;
+      for (const { pose, yPlates } of ends) {
+        poses.push(pose);
+        plates.push(yPlates);
+        offsets.push(frame);
+        owners.push(p);
       }
-    }
-    this.runEndPlacements = placements;
-    return placements;
+    });
+    this.placedRunEnds = { poses, plates, offsets, owners, ...numbersOf(poses) };
+    return this.placedRunEnds;
   }
 
   private heldEndMeets(
@@ -6547,7 +6574,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (let piece = 0; piece < turn.pieces; piece++) {
       firstEnd[piece] = ends.length;
       const placement = turn.placements[piece];
-      if (!placement || turn.frameId[piece] !== WORLD_TRACK_FRAME.id) continue;
+      if (!placement) continue;
       const connectors =
         this.layout.pieces[turn.catalogIndex[piece] ?? NO_PIECE]?.connectors ?? NO_POSES;
       for (const local of connectors) {
@@ -9627,14 +9654,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     network: GraphMembers["network"],
   ): GraphMembers["network"] {
     const firstSlot = new Map<number, number>();
+    const offsets = new Map<string, number>();
     const asked: NetworkAmongEnd[] = [];
     const refs: NetworkEndRef[] = [];
     ends.forEach((piece, p) => {
       const { frame } = piece.placement;
       if (frame.id === WORLD_TRACK_FRAME.id) return;
+      const offset = runKey(frame);
+      if (!offsets.has(offset)) offsets.set(offset, offsets.size + 1);
       firstSlot.set(p, asked.length);
       piece.ends.forEach(({ pose, yPlates }, end) => {
-        asked.push({ pose, yPlates, frame: frame.id });
+        asked.push({ pose, yPlates, frame: offsets.get(offset) ?? WORLD_TRACK_FRAME.id });
         refs.push({ ...member(p), end });
       });
     });
@@ -9773,7 +9803,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.endJoinable = joinable;
     this.endsAtPoint = endsAtPointOf(world);
     this.openEndCoefficients = null;
-    this.runEndPlacements = null;
+    this.placedRunEnds = null;
     this.openList = [...world, ...inRunFrames];
     this.openEndWidthList = [...worldWidths, ...inRunFrameWidths];
     this.gapList = endGaps(this.openList);

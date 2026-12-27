@@ -11933,6 +11933,34 @@ async function piecesOffTheTables(plans: IPlanService, planId: string) {
     .map(({ message }) => message.split(" overhangs")[0]);
 }
 
+const ON_MY_NUDGED_SIDING_Z = -5;
+
+function myNudgedSiding(name: string, ...more: ReadonlyArray<string>): Uint8Array {
+  return moduleFile(name, [
+    "1 2 0 0 420 1 0 0 0 1 0 0 0 1 3811.dat",
+    "1 72 -160 0 5 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 160 0 5 1 0 0 0 1 0 0 0 1 74746.dat",
+    ...more,
+  ]);
+}
+
+async function runFromMyNudgedSiding() {
+  const started = await storingEditor(new IDBFactory());
+  const { editor, backend, catalog } = started;
+  const name = "my-nudged-siding.ldr";
+  const siding = await importUserFile(editor, name, myNudgedSiding(name));
+  const place = settledPlacer(editor, backend);
+  await place(siding, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  heldTrackStroke(editor, backend, catalog, [
+    [100, ON_MY_NUDGED_SIDING_Z],
+    [530, ON_MY_NUDGED_SIDING_Z],
+    [960, ON_MY_NUDGED_SIDING_Z],
+  ]);
+  editor.chooseItem(null);
+  return { ...started, siding, place };
+}
+
 async function mySidingCrossed(): Promise<SidingEditor> {
   const mine = await myOffGridSiding();
   await crossedAtOrigin(mine);
@@ -12289,6 +12317,63 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(undoneTrack).toEqual(drawn);
     expect({ poses: turnedPoses(editor), ends: trackEndsOf(editor) }).toEqual(turned);
     expect(trackByMySiding(editor, backend)).toEqual(drawn);
+  }, 240_000);
+
+  it("joins both copies of a siding it's drawn between", async () => {
+    const { editor, siding, place } = await runFromMyNudgedSiding();
+    const joined = () => {
+      editor.chooseItem(null);
+      return {
+        joins: editor.snapshot().track?.joins,
+        ends: trackEndsOf(editor).map(({ x, z }) => [x, z]),
+      };
+    };
+    const drawn = joined();
+    const second = await place(siding, 1280, 0);
+
+    const west = [-320, ON_MY_NUDGED_SIDING_Z];
+    expect(drawn).toEqual({ joins: 3, ends: [west, [960, ON_MY_NUDGED_SIDING_Z]] });
+    expect(second).toEqual({ placements: 2, refusedClicks: 0, reason: null });
+    expect(joined()).toEqual({ joins: 5, ends: [west, [1600, ON_MY_NUDGED_SIDING_Z]] });
+  }, 240_000);
+
+  it("refuses a siding with a brick standing in the track it would join", async () => {
+    const { editor, backend, siding, place } = await runFromMyNudgedSiding();
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "models" });
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.deleteSelection(0);
+    const name = "my-siding-with-buffers.ldr";
+    const buffers = await importUserFile(
+      editor,
+      name,
+      myNudgedSiding(
+        name,
+        "1 4 -480 -24 50 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 480 -24 50 1 0 0 0 1 0 0 0 1 3001.dat",
+      ),
+    );
+
+    expect(await place(buffers, 0, 0)).toEqual({
+      placements: 0,
+      refusedClicks: 1,
+      reason: "Crosses the Train Track 9V Straight laid there",
+    });
+    expect(await place(siding, 0, 0)).toMatchObject({ placements: 1, refusedClicks: 1 });
+  }, 240_000);
+
+  it("doesn't say the siding opens a join while it's held where it was picked up", async () => {
+    const { editor, backend } = await runFromMyNudgedSiding();
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "models" });
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    backend.aim(0, 0);
+    editor.selectDragStart(0, 0, false);
+    for (const z of [320, 0]) {
+      backend.aim(0, z);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+    }
+
+    expect(toolHints(editor.snapshot()).detail).toBe("by 0, 0 studs");
   }, 240_000);
 });
 
