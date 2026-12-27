@@ -196,26 +196,8 @@ impl Drawn<'_> {
     }
 
     fn neighbour_pairs(&self) -> Vec<Joint> {
-        let mut boxed: Vec<(usize, [[f64; 3]; 2])> = self
-            .reach
-            .iter()
-            .enumerate()
-            .filter_map(|(a, reach)| reach.map(|own| (a, own)))
-            .collect();
-        brick_math::sort_by(&mut boxed, |(a, x), (b, y)| {
-            x[0][0].total_cmp(&y[0][0]).then(a.cmp(b))
-        });
         let mut pairs = Vec::new();
-        for (at, &(a, own)) in boxed.iter().enumerate() {
-            for &(b, other) in boxed[at + 1..]
-                .iter()
-                .take_while(|(_, other)| other[0][0] <= own[1][0])
-            {
-                if overlaps(&own, &other) {
-                    pairs.push((a.min(b), a.max(b)));
-                }
-            }
-        }
+        for_each_overlapping_pair(self.reach, |a, b| pairs.push((a, b)));
         brick_math::sort(&mut pairs);
         pairs
     }
@@ -600,6 +582,30 @@ pub(crate) fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<
             ],
         })
     })
+}
+
+pub(crate) fn for_each_overlapping_pair(
+    reach: &[Option<[[f64; 3]; 2]>],
+    mut visit: impl FnMut(usize, usize),
+) {
+    let mut boxed: Vec<(usize, [[f64; 3]; 2])> = reach
+        .iter()
+        .enumerate()
+        .filter_map(|(a, reach)| reach.map(|own| (a, own)))
+        .collect();
+    brick_math::sort_by(&mut boxed, |(a, x), (b, y)| {
+        x[0][0].total_cmp(&y[0][0]).then(a.cmp(b))
+    });
+    for (at, &(a, own)) in boxed.iter().enumerate() {
+        for &(b, other) in boxed[at + 1..]
+            .iter()
+            .take_while(|(_, other)| other[0][0] <= own[1][0])
+        {
+            if overlaps(&own, &other) {
+                visit(a.min(b), a.max(b));
+            }
+        }
+    }
 }
 
 pub(crate) fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {

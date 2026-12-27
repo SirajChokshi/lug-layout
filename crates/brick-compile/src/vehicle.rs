@@ -1223,14 +1223,14 @@ fn contact_graph(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<Vec<
         .map(|i| crate::kept_joints::faces_box(&instances[i], face(i)))
         .collect();
     let mut neighbours = vec![Vec::new(); instances.len()];
-    for i in 0..instances.len() {
-        for j in (i + 1)..instances.len() {
-            let met = matches!((reach[i], reach[j]), (Some(a), Some(b)) if crate::kept_joints::overlaps(&a, &b));
-            if met && parts_join(&instances[i], face(i), &instances[j], face(j)) {
-                neighbours[i].push(j);
-                neighbours[j].push(i);
-            }
+    crate::kept_joints::for_each_overlapping_pair(&reach, |i, j| {
+        if parts_join(&instances[i], face(i), &instances[j], face(j)) {
+            neighbours[i].push(j);
+            neighbours[j].push(i);
         }
+    });
+    for adjacent in &mut neighbours {
+        brick_math::sort(adjacent);
     }
     neighbours
 }
@@ -1658,13 +1658,22 @@ pub fn parts_join(
         return false;
     };
     let pose = identified_pose(inverse_a.then(&b.matrix));
-    a_faces.iter().any(|x| {
-        let own = SeenFace::own(x);
-        b_faces.iter().any(|y| {
-            SeenFace::seen(&pose, y).is_some_and(|other| match (x.gender, y.gender) {
-                (Gender::Male, Gender::Female) => mates(x, own, y, other),
-                (Gender::Female, Gender::Male) => mates(y, other, x, own),
-                _ => false,
+    b_faces.iter().any(|y| {
+        SeenFace::seen(&pose, y).is_some_and(|other| {
+            let line = other.line();
+            a_faces.iter().any(|x| {
+                if x.gender == y.gender {
+                    return false;
+                }
+                let own = SeenFace::own(x);
+                if own.line() != line {
+                    return false;
+                }
+                match (x.gender, y.gender) {
+                    (Gender::Male, Gender::Female) => mates(x, own, y, other),
+                    (Gender::Female, Gender::Male) => mates(y, other, x, own),
+                    _ => false,
+                }
             })
         })
     })
@@ -2324,7 +2333,6 @@ pub fn measured_members<L: Library>(
     known: KnownParts,
 ) -> Result<Vec<usize>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let joined = contact_graph(instances, faces);
     let mut lines = Vec::with_capacity(instances.len());
     for placed in instances {
         let local = geometry.bounds(&placed.part)?;
@@ -2334,7 +2342,7 @@ pub fn measured_members<L: Library>(
     if lines.iter().all(Vec::is_empty) {
         return Ok(Vec::new());
     }
-    let mut neighbours = joined;
+    let mut neighbours = contact_graph(instances, faces);
     brick_solid::contact::link_assemblies(&mut neighbours, &assemblies);
     let couplers = coupler_instances(instances, faces);
     let mut measured: Vec<usize> =
