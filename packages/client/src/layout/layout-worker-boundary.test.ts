@@ -87,8 +87,7 @@ it("restarts a failed layout worker on a world with trains without stopping the 
   }
   editor.dragEnd(0, 0, 0);
   await settle(wires);
-  editor.chooseItem("omr:10133-1");
-  await settle(wires);
+  await pumped(wires, chosen(editor, "omr:10133-1"));
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settle(wires);
