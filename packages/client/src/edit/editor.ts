@@ -6860,9 +6860,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ activePlan: plans.activePlanId() });
     plans.onEdit((change) => this.planEdited(change));
     plans.onEditsWaiting(() => {
-      if (!plans.editsWaiting() && !this.layoutLink.waiting && this.queuedEdits.length > 0) {
-        queueMicrotask(this.layoutAnswered);
-      }
+      if (!plans.editsWaiting()) this.resumeQueuedEdits();
       this.noteLayoutWaiting();
     });
     annotations.onEdit((change) => this.notesEdited(change));
@@ -15083,11 +15081,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   resumeQueuedEdits(): void {
-    if (this.queuedEdits.length === 0 || this.layoutLink.waiting || this.layoutStopped()) return;
+    if (this.queuedEdits.length === 0 || this.layoutStopped()) return;
+    if (this.layoutLink.waiting && !this.layoutLink.drivesWalks) return;
     queueMicrotask(() => {
-      if (this.queuedEdits.length > 0 && !this.layoutLink.waiting && !this.layoutStopped()) {
-        this.layoutAnswered();
-      }
+      if (this.queuedEdits.length === 0 || this.layoutStopped()) return;
+      this.layoutLink.finishDrivenWalk();
+      if (!this.layoutLink.waiting) this.layoutAnswered();
     });
   }
 
@@ -15305,6 +15304,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly layoutAnswered = (): void => {
     if (this.query.searching) this.unlessLayoutWaits(this.assistBetweenAnswers);
     if (this.sidesOwed) this.unlessLayoutWaits(this.markOwedSides);
+    if (this.queuedEdits.length > 0) this.layoutLink.finishDrivenWalk();
     if (this.layoutLink.waiting) return;
     if (this.connectionsOwed) {
       this.connectionsOwed = false;

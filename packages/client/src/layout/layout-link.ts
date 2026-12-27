@@ -3641,6 +3641,17 @@ export class LayoutLink {
     return walk;
   }
 
+  get drivesWalks(): boolean {
+    return this.drive !== DRIVEN_ELSEWHERE;
+  }
+
+  finishDrivenWalk(): void {
+    if (!this.drivesWalks || this.owedReplies === 0) return;
+    for (const walk of this.walks) {
+      if (walk.running) this.walkAnswer(walk.id, Number.POSITIVE_INFINITY);
+    }
+  }
+
   walkAnswer(walk: number, deadlineMs: number, budget: number = NO_BUDGET): LayoutCursor | null {
     const known = this.walkOf(walk);
     if (!known) return null;
