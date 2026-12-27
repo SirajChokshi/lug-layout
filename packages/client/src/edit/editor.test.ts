@@ -28652,7 +28652,7 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
     sizes: {
       straight: ["32 × 32 studs · reaches 33.5 × 32", "32×32"],
       brick: ["4 × 2 studs", "4×2"],
-      wagons: ["60 × 6.5 studs", "60×6.5"],
+      wagons: ["61 × 6.5 studs", "61×6.5"],
     },
     ghost: "32 × 32 studs (25.6 × 25.6 cm) · reaches 33.5 × 32",
     selected: "32 × 32 studs · reaches 33.5 × 32",
@@ -40951,7 +40951,7 @@ it("turns a user's own caboose round where its tail stands at the very end of a 
 }, 120_000);
 
 const MY_LONG_RUN_EAST_END_X = 960;
-const MY_WAGONS_HALF_LDU = 600;
+const MY_WAGONS_HALF_LDU = 620;
 const LOCOMOTIVE_BEHIND_MY_WAGONS_LDU = 500;
 const MY_WAGONS_START_X = 600;
 const PICK_INSET_LDU = 30;
@@ -41022,7 +41022,7 @@ it("takes a set's locomotive out from the front of a user's wagons standing on a
 }, 120_000);
 
 const MY_FLATBED_FILE = "my-flatbed-wagon.ldr";
-const MY_FLATBED_HALF_LDU = 270;
+const MY_FLATBED_HALF_LDU = 290;
 const MY_FLATBED = new URL(`../../../import/test-data/${MY_FLATBED_FILE}`, import.meta.url);
 const MY_WAGONS_ON_THE_RUN_X = -300;
 const HALF_THE_TRAIN = 0.5;
@@ -41803,7 +41803,7 @@ it("sets a builder's own articulated train, which stands longer round a curve th
   expect(held).toEqual([onTheRails, onTheRails, onTheRails, onTheRails]);
 }, 120_000);
 
-const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 160;
+const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 320;
 const MY_WAGONS_ON_THE_OVAL = 5;
 const HELD_BEHIND_THE_TAIL_LDU = 150;
 

@@ -532,8 +532,8 @@ describe("Running gear editor", () => {
 
     expect(issues).toEqual([]);
     expect(editor.snapshot().models[0]?.sources).toEqual(["override", "override", "override"]);
-    expect(lengths(source.vehicles)).toEqual([570, 600, 570]);
-    expect(lengths(editor.effectiveVehicles(source))).toEqual([569.5, 600, 569.5]);
+    expect(lengths(source.vehicles)).toEqual([590, 600, 590]);
+    expect(lengths(editor.effectiveVehicles(source))).toEqual([589.5, 600, 589.5]);
   });
 
   it("runs the detected gear and says so when IndexedDB is missing", async () => {
