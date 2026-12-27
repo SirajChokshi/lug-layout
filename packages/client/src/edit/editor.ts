@@ -374,6 +374,7 @@ import {
   glyphColourCells,
   posedColourPatches,
   type GlyphColourCells,
+  type GlyphLayers,
 } from "../sheets/glyph-colours.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
@@ -2167,6 +2168,7 @@ function offRails(block: TrackBlock): Reason {
 function sheetGlyphCells(
   placeable: Placeable & FileColored,
   bytes: Uint8Array,
+  layers: GlyphLayers,
 ): ReadonlyArray<GlyphColourCells> {
   const decoded = decodePlanGlyph(bytes);
   if (!decoded.ok) {
@@ -2175,8 +2177,8 @@ function sheetGlyphCells(
   }
   return glyphColourCells(
     recoloredGlyph(decoded.value, placeable.fileColorCodes),
-    placeable.frameShift[0],
-    placeable.frameShift[2],
+    placeable.frameShift,
+    layers,
   );
 }
 
@@ -22160,11 +22162,15 @@ export class Editor implements IEditor, IEditedWorld {
     };
     let sessionColours: ReadonlyMap<number, LdrawColor> | null = null;
     const glyphCells = new Map<string, ReadonlyArray<GlyphColourCells>>();
-    const cellsOf = (placeable: Placeable): ReadonlyArray<GlyphColourCells> => {
-      const known = glyphCells.get(placeable.id);
+    const cellsOf = (
+      placeable: Placeable,
+      layers: GlyphLayers,
+    ): ReadonlyArray<GlyphColourCells> => {
+      const key = `${layers}:${placeable.id}`;
+      const known = glyphCells.get(key);
       if (known) return known;
-      const cells = placeable.glyph ? sheetGlyphCells(placeable, placeable.glyph) : [];
-      glyphCells.set(placeable.id, cells);
+      const cells = placeable.glyph ? sheetGlyphCells(placeable, placeable.glyph, layers) : [];
+      glyphCells.set(key, cells);
       return cells;
     };
     return {
@@ -22189,10 +22195,12 @@ export class Editor implements IEditor, IEditedWorld {
         const surface = model.placeable.road;
         return surface ? roadwayCells(roadPlacementOf(id, model, surface)) : [];
       },
-      coloursOf: (id) => {
+      coloursOf: (id, layers) => {
         const { placeable, handle, box } = modelOf(id);
         const colours = (sessionColours ??= this.catalog.colors().ldrawColors());
-        return posedColourPatches(cellsOf(placeable), handle, box, (code) =>
+        const { x, z, rot } = handle;
+        const pose = { x, yLdu: handle.yPlates * PLATE_LDU, z, rot };
+        return posedColourPatches(cellsOf(placeable, layers), pose, box, (code) =>
           ldrawColorOf(colours, code === INHERIT_COLOR ? inheritedColorOf(placeable) : code),
         );
       },

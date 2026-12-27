@@ -65140,7 +65140,7 @@ async function planAndSceneColours(name: string, bytes: Uint8Array) {
       drawn.add(code === INHERIT_COLOR ? sprite.inheritedColor : code);
     }
   }
-  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL);
+  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL, "one");
   const srgbOf = (code: number) =>
     Number.parseInt(colors.bundleColor(code)?.rgb.slice(1) ?? "", HEX);
   return {
