@@ -21455,16 +21455,21 @@ async function answeredWithin(posted: { count: number }, done: () => boolean): P
   return done();
 }
 
-async function editorAnsweredByMessage(atOnce = false) {
+async function editorAnsweredByMessage(
+  atOnce = false,
+  loaderOf: (loader: IPartBundleLoader) => IPartBundleLoader = (loader) => loader,
+) {
   const posted = { count: 0 };
   const worker = loopbackLayout(
     layoutKernelOf,
     atOnce ? undefined : () => messageChannelPorts(posted),
   );
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
     bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
@@ -21528,11 +21533,12 @@ async function workerAnswers({
 
 async function seenAnsweringAtOnceAndLater<T>(
   use: (started: AnsweringEditor) => Promise<T>,
+  loaderOf?: (loader: IPartBundleLoader) => IPartBundleLoader,
 ): Promise<{ readonly atOnce: T; readonly later: T }> {
-  const atOnce = await editorAnsweredByMessage(true);
+  const atOnce = await editorAnsweredByMessage(true, loaderOf);
   const seenAtOnce = await use(atOnce);
   disposeStarted(atOnce.editor);
-  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage()) };
+  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage(false, loaderOf)) };
 }
 
 it("does what each track key says once, whether the layout worker answers at once or later: the next choice is one choice on, flip turns a held siding over, raising names the pieces that need piers, and down to table lays the way down, also when that is the choice shown", async () => {
@@ -44644,6 +44650,17 @@ function archSidingFile(): Uint8Array {
   ]);
 }
 
+const TRACK_BRIDGE = "my-track-bridge.ldr";
+
+function trackBridgeFile(part: string): Uint8Array {
+  return userRoadFile(TRACK_BRIDGE, [
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 4 190 -8 20 1 0 0 0 1 0 0 0 1 3024.dat",
+    "1 4 190 -8 80 1 0 0 0 1 0 0 0 1 3024.dat",
+    `1 4 190 -32 50 0 0 1 0 1 0 -1 0 0 ${part}`,
+  ]);
+}
+
 const STRAIGHT_NAME = "Train Track 9V Straight";
 const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check it against ${STRAIGHT_NAME}…`;
 const SIDING_WAITING_FOR_STRAIGHT = `my-arch-siding: waiting for part shapes to check it against ${STRAIGHT_NAME}…`;
@@ -44966,6 +44983,81 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       poses: [`${partner} -480 ${FAR_Z} 0 0`, sidingAtJoin(file)].toSorted(),
     });
   }, 120_000);
+
+  it.each([
+    {
+      says: "says why it doesn't fit",
+      over: "a brick",
+      part: "3001.dat",
+      lands: false,
+      refusal: `Can't move it there. my-track-bridge: crosses the ${STRAIGHT_NAME} laid there · Ctrl- or Cmd-drag to leave what's on it`,
+    },
+    {
+      says: "lands",
+      over: "an arch",
+      part: "3659.dat",
+      lands: true,
+      refusal: null,
+    },
+  ])(
+    "$says when that shape arrives after a nudge of a baseplate with the user's own track on it, $over over the track's end, waited for it, whether the layout worker answers at once or later",
+    async ({ part, lands, refusal }) => {
+      const straight = await straightMeshPath();
+      const holder: { held: HeldPartMeshLoader | null } = { held: null };
+      const { atOnce, later } = await seenAnsweringAtOnceAndLater(
+        async (started) => {
+          const { editor, backend, frame, placeAt } = started;
+          const bridge = await importUserFile(editor, TRACK_BRIDGE, trackBridgeFile(part));
+          holder.held?.close((path) => path === straight);
+          editor.chooseItem(TRACK_ITEM_ID);
+          dragTrack(editor, backend, [ONE_STRAIGHT_LDU / 2, 0], [2.5 * ONE_STRAIGHT_LDU, 0]);
+          await workerAnswers(started);
+          editor.chooseItem(null);
+          await placeAt(BASEPLATE, 0, FAR_Z);
+          await placeAt(bridge, 0, FAR_Z);
+          selectAt(editor, backend, -10 * STUD, FAR_Z - 10 * STUD);
+          await workerAnswers(started);
+          const said = () => ({
+            poses: posesOf(editor),
+            refusal: editor.snapshot().selectionRefusal,
+            undo: editor.snapshot().history.undo,
+          });
+
+          editor.moveSelectionBy(0, -FAR_Z, 0);
+          await workerAnswers(started);
+          const meanwhile = said();
+          holder.held?.open();
+          await vi.waitFor(
+            async () => {
+              await frame();
+              expect(said().refusal).not.toBe(meanwhile.refusal);
+            },
+            { timeout: SHAPE_ARRIVES_MS },
+          );
+          await workerAnswers(started);
+          return { bridge, meanwhile, arrived: said() };
+        },
+        (loader) => (holder.held = new HeldPartMeshLoader(loader, [])),
+      );
+      const standing = (z: number) =>
+        [`${BASEPLATE} 0,${z} y0`, `${atOnce.bridge} 0,${z} y0`].toSorted();
+
+      expect(later).toEqual(atOnce);
+      expect({ meanwhile: atOnce.meanwhile, arrived: atOnce.arrived }).toEqual({
+        meanwhile: {
+          poses: standing(FAR_Z),
+          refusal: `my-track-bridge: waiting for part shapes to check it against ${STRAIGHT_NAME}…`,
+          undo: "place",
+        },
+        arrived: {
+          poses: standing(lands ? 0 : FAR_Z),
+          refusal,
+          undo: lands ? "move" : "place",
+        },
+      });
+    },
+    240_000,
+  );
 
   it("keeps a paste waiting at its join for that shape on a user's baseplates, where another run's open end in reach offers a join clear of the first run, and lands it joined at the pose it was clicked at once the shape arrives", async () => {
     const runWestOfTheSiding: readonly [PlanPoint, PlanPoint] = [

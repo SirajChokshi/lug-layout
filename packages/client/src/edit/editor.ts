@@ -27275,43 +27275,43 @@ export class Editor implements IEditor, IEditedWorld {
       this.queuedGroup = null;
       this.releaseDeferredGroup();
     } else {
-      let placement: ReturnType<Editor["withGroupLift"]>;
-      let pins: ReturnType<Editor["dropPins"]>;
+      const shown = this.shownEdits;
       try {
-        placement = this.withGroupLift(edit, targets, this.placeGroup(edit, targets, false));
-        pins =
+        const placement = this.withGroupLift(edit, targets, this.placeGroup(edit, targets, false));
+        const pins =
           pinFrame === null
             ? NO_PIN_OFFERS
             : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
+        if (pins.waiting) {
+          this.pinDrop = this.replayDeferredGroup;
+          return;
+        }
+        this.releaseDeferredGroup();
+        this.queuedGroup = null;
+        if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
+          this.withSelectionPinned(() =>
+            this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
+          );
+        } else {
+          this.commitGroup(
+            kind,
+            edit,
+            placement,
+            eventTimeMs,
+            refused,
+            pivot,
+            kitName,
+            leftOut,
+            pinFrame,
+          );
+        }
       } catch (error) {
-        if (!isLayoutPending(error)) throw error;
+        if (!isLayoutPending(error) || this.shownEdits !== shown) throw error;
+        this.queuedGroup = queued;
         this.queuePreviewRefresh(() => {
           if (this.queuedGroup === queued) this.replayQueuedGroup();
         });
         return;
-      }
-      if (pins.waiting) {
-        this.pinDrop = this.replayDeferredGroup;
-        return;
-      }
-      this.releaseDeferredGroup();
-      this.queuedGroup = null;
-      if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
-        this.withSelectionPinned(() =>
-          this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
-        );
-      } else {
-        this.commitGroup(
-          kind,
-          edit,
-          placement,
-          eventTimeMs,
-          refused,
-          pivot,
-          kitName,
-          leftOut,
-          pinFrame,
-        );
       }
     }
     this.settleQueuedClick();
@@ -27893,15 +27893,13 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (placement.refusal) {
+      const refusal =
+        kind === "move" && !placement.waits
+          ? this.withAloneRemedy(edit, placement, placement.refusal)
+          : placement.refusal;
       this.showSelection();
-      if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
-      else {
-        const refusal =
-          kind === "move"
-            ? this.withAloneRemedy(edit, placement, placement.refusal)
-            : placement.refusal;
-        this.refuse(refusal, `${refused} ${refusal.reason}`, groupAction(kind, kitName));
-      }
+      if (placement.waits) this.update({ selectionRefusal: refusal.reason });
+      else this.refuse(refusal, `${refused} ${refusal.reason}`, groupAction(kind, kitName));
       return;
     }
     const child = this.selection.child;
