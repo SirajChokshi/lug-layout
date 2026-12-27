@@ -36,7 +36,7 @@ import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
-import { commandLabel } from "./command-menus.tsx";
+import { commandLabel, historyCommandEnabled, useQueuedEdits } from "./command-menus.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
@@ -165,6 +165,7 @@ export function PlacementToolbar({
   readonly onShellCommand: (id: ShellCommandId) => void;
 }) {
   const { history } = snapshot;
+  useQueuedEdits(editor);
   return (
     <div className="toolbar" role="toolbar" aria-label="Placement tools">
       {editing && (
@@ -225,7 +226,7 @@ export function PlacementToolbar({
             label={commandLabel("undo", history)}
             command="undo"
             data-action="undo"
-            disabled={!commandEnabled("undo", snapshot, play)}
+            disabled={!historyCommandEnabled("undo", snapshot, play, editor)}
             onClick={(event) => editor.undo(event.timeStamp)}
           />
           <ToolButton
@@ -233,7 +234,7 @@ export function PlacementToolbar({
             label={commandLabel("redo", history)}
             command="redo"
             data-action="redo"
-            disabled={!commandEnabled("redo", snapshot, play)}
+            disabled={!historyCommandEnabled("redo", snapshot, play, editor)}
             onClick={(event) => editor.redo(event.timeStamp)}
           />
           <span className="toolbar-divider" />
