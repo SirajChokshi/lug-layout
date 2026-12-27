@@ -11461,25 +11461,25 @@ export class Editor implements IEditor, IEditedWorld {
         this.showHeldPiece();
         return;
       }
-      const view = this.tracks.cycleChoice(step);
-      if (view) this.update(view);
+      if (this.tracks.cycleChoice(step)) this.repaintTrackPreview();
     });
   }
 
   downToTable(eventTimeMs: number): void {
-    if (this.state.mode !== "track" || this.state.readOnly) return;
-    if (this.tracks.dragging()) {
+    let lowering = false;
+    this.settleEdit(() => {
+      if (this.state.mode !== "track" || this.state.readOnly) return;
+      if (!lowering && !this.tracks.dragging()) {
+        if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
+        if (this.tracks.selectDescent()) {
+          this.repaintTrackPreview();
+          this.layExtension(this.tracks.extend(null), eventTimeMs, this.state.activeItem);
+          return;
+        }
+      }
+      lowering = true;
       this.raiseTrack(-this.tracks.drawingPlates());
-      return;
-    }
-    if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
-    const descent = this.tracks.selectDescent();
-    if (descent) {
-      this.update(descent);
-      this.layExtension(this.tracks.extend(null), eventTimeMs, this.state.activeItem);
-      return;
-    }
-    this.raiseTrack(-this.tracks.drawingPlates());
+    });
   }
 
   selectTrackChoice(index: number): void {
@@ -11975,23 +11975,18 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       if (this.state.mode !== "track" || this.state.readOnly) return;
-      const view = this.tracks.nextPreviewEnd();
-      if (!view) return;
-      this.update(view);
-      this.repaintTrackPreview();
+      if (this.tracks.nextPreviewEnd()) this.repaintTrackPreview();
     });
   }
 
   mirrorPiece(eventTimeMs: number): void {
-    const item = this.tracks.mirror();
-    if (item !== null) {
-      this.update({ activeItem: item });
-      this.showHeldPiece();
-      return;
-    }
     const members = this.selection.members;
     this.settleEdit(() => {
-      if (this.selection.members === members) this.swapSelectedSwitchHand(eventTimeMs);
+      const item = this.tracks.mirror();
+      if (item !== null) {
+        this.update({ activeItem: item });
+        this.showHeldPiece();
+      } else if (this.selection.members === members) this.swapSelectedSwitchHand(eventTimeMs);
     });
   }
 
@@ -24678,7 +24673,7 @@ export class Editor implements IEditor, IEditedWorld {
     const ghost = this.heldGhost(held);
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
     this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET, 0), ...NO_SELECTION_NOTES });
-    if (this.hovering) this.aimHeld(held);
+    if (this.hovering) this.unlessLayoutWaits(() => void this.aimHeld(held));
   }
 
   private recheckHeldGroup(
