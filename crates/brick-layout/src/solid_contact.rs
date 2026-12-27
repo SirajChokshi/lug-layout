@@ -132,27 +132,41 @@ struct Primitive {
     first_ray: Vec<RayTerms>,
 }
 
-struct Loaded {
-    solid: PartSolid,
+struct Prepared {
     first_ray: Vec<RayTerms>,
     ray_grid: RayGrid,
     triangle_boxes: Vec<Bounds>,
+}
+
+struct Loaded {
+    solid: PartSolid,
+    first: Point,
+    prepared: OnceCell<Prepared>,
     stud_bounds: Bounds,
     surface: OnceCell<SurfaceTree>,
 }
 
 impl Loaded {
     fn new(solid: PartSolid, primitives: &[Primitive], first: Point) -> Self {
-        let body = &solid.triangles[..solid.body_triangles];
-        let first_ray: Vec<RayTerms> = body.iter().map(|t| ray_terms(t, &first)).collect();
         Self {
-            ray_grid: RayGrid::new(body, &first_ray, first),
-            triangle_boxes: solid.triangles.iter().map(triangle_bounds).collect(),
             stud_bounds: grown(&stud_bounds(&solid, primitives), BOX_SLACK_LDU),
             surface: OnceCell::new(),
-            first_ray,
+            prepared: OnceCell::new(),
+            first,
             solid,
         }
+    }
+
+    fn prepared(&self) -> &Prepared {
+        self.prepared.get_or_init(|| {
+            let body = &self.solid.triangles[..self.solid.body_triangles];
+            let first_ray: Vec<RayTerms> = body.iter().map(|t| ray_terms(t, &self.first)).collect();
+            Prepared {
+                ray_grid: RayGrid::new(body, &first_ray, self.first),
+                triangle_boxes: self.solid.triangles.iter().map(triangle_bounds).collect(),
+                first_ray,
+            }
+        })
     }
 
     fn surface(&self) -> &SurfaceTree {
@@ -234,7 +248,7 @@ impl SolidTable {
             self.verdicts.fill(EMPTY_VERDICT);
             self.waived.clear();
         }
-        self.probes[part] = vec![UNPROBED; solid.triangles.len() * AXES];
+        self.probes[part] = Vec::new();
         let first = first_ray(&self.rays);
         self.parts[part] = Some(Loaded::new(solid, &self.primitives, first));
     }
@@ -452,8 +466,10 @@ impl SolidTable {
             moved,
             moved_from,
         } = scratch;
+        let boxes_a = &loaded_a.prepared().triangle_boxes;
+        let boxes_b = &loaded_b.prepared().triangle_boxes;
         kept.clear();
-        for (t, bounds) in loaded_a.triangle_boxes.iter().enumerate() {
+        for (t, bounds) in boxes_a.iter().enumerate() {
             if bounds_meet(bounds, &b_box_in_a) {
                 kept.push(t);
             }
@@ -462,7 +478,7 @@ impl SolidTable {
         moved.clear();
         moved_from.clear();
         for (t, triangle) in solid_b.triangles.iter().enumerate() {
-            if !bounds_meet(&loaded_b.triangle_boxes[t], &a_box_in_b) {
+            if !bounds_meet(&boxes_b[t], &a_box_in_b) {
                 continue;
             }
             let mut placed = [0.0; TRIANGLE_FLOATS];
@@ -866,8 +882,9 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
         return OUTSIDE;
     }
     let body = &solid.triangles[..solid.body_triangles];
-    let met = loaded.ray_grid.met_from(&p).iter();
-    let first_ray = met.map(|&t| loaded.first_ray[t as usize]);
+    let prepared = loaded.prepared();
+    let met = prepared.ray_grid.met_from(&p).iter();
+    let first_ray = met.map(|&t| prepared.first_ray[t as usize]);
     let mut place = parity(body, first_ray, p, shared.rays);
     if place == INSIDE {
         if loaded.surface().surrounds(p) {
@@ -1004,7 +1021,7 @@ fn inside_near(shared: &Shared, loaded: &Loaded, probes: &mut [f64], t: usize) -
 fn crosses_from_face(
     shared: &Shared,
     own: &Loaded,
-    own_probes: &mut [f64],
+    own_probes: &mut Vec<f64>,
     t: usize,
     other: &Loaded,
     to_other: &Matrix,
@@ -1016,6 +1033,9 @@ fn crosses_from_face(
     }
     if place != ON_SURFACE {
         return false;
+    }
+    if own_probes.is_empty() {
+        own_probes.resize(own.solid.triangles.len() * AXES, UNPROBED);
     }
     let Some(near) = inside_near(shared, own, own_probes, t) else {
         return false;

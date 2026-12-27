@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { LAYOUT_PENDING } from "./layout-link.ts";
 import { holdingYard, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
+const TURN_FRAMES = 100;
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -12,10 +14,16 @@ it.each(["frame", "worker answer"] as const)(
   async (trigger) => {
     const wires: Wire[] = [];
     const { editor, backend } = await holdingYard(wires);
+    const turnOwed = () => editor.snapshot().hover?.placement?.turnSettled === false;
     backend.aim(0, 0);
     editor.pointerMove(0, 0);
     await settle(wires);
+    for (let frame = 0; frame < TURN_FRAMES && turnOwed(); frame++) {
+      editor["assistFrame"](performance.now());
+      await settle(wires);
+    }
     const expected = editor.snapshot().hover;
+    expect(turnOwed()).toBe(false);
     expect(expected).not.toBeNull();
     editor["update"]({ hover: null });
     editor["owedHoverSnap"] = editor.snapshot().snap;

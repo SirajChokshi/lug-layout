@@ -204,8 +204,9 @@ export class BlockKeeper {
     this.lines = lines;
   }
 
-  followLine(train: number): void {
+  followLine(train: number, trains: KeeperTrains): void {
     if (this.placed[train] !== 1) throw new Error(`train ${train} is not placed`);
+    this.locateFront(train, trains.trainEdge[train] ?? 0);
     while ((this.ringNext[train] ?? 0) - 1 > (this.frontSeq[train] ?? 0)) this.dropNewest(train);
     this.targetBlock[train] = NO_BLOCK;
     this.mode[train] = MODE_LINE;

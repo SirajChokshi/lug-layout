@@ -335,6 +335,7 @@ interface MeasuredSupport {
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
 export const nothingToDraw = (): RebuildReport => NOTHING_REBUILT;
 const CROSSING_FRAME_RISE_LDU = 24;
+const NO_CROSSING_PIECES: ReadonlyArray<PlacedTrackPiece> = [];
 
 function crossingFrame(
   { tracks }: LevelCrossing,
@@ -673,6 +674,7 @@ export class TrackWorld implements ITrackWorld {
       else if (inner !== undefined) for (const each of inner) add(each);
       else if (unknown.has(id)) add("unknown");
     }
+    for (const pair of imported?.paired ?? []) add(kindOf.get(pair.catalogPart) ?? "unknown");
     return [...counts];
   }
 
@@ -1409,8 +1411,8 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     const ramps = this.crossingRamps;
     if (!track || !ramps) return;
-    const pieces = track.crossingPieces();
     const roads = this.roads;
+    const pieces = roads.length === 0 ? NO_CROSSING_PIECES : track.crossingPieces();
     const inputs = this.crossingInputs;
     if (
       this.suggested.length === 0 &&

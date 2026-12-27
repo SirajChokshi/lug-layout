@@ -3,6 +3,7 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { CursorPick } from "../edit/cursor-pick.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { Editor } from "../edit/editor.ts";
@@ -24,7 +25,7 @@ afterEach(() => {
 
 async function imported(editor: Editor, name: string, bytes: Uint8Array): Promise<string> {
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;

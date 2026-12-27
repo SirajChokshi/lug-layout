@@ -382,7 +382,12 @@ it("routes the CLI's served command to the committed pin's index under library-c
   const requested: string[] = [];
   const server = createServer((request, response) => {
     requested.push(`${request.method} ${request.url}`);
-    response.end();
+    response.end(
+      JSON.stringify({
+        connectivity: { file: "connectivity.0000000000000001.json" },
+        connectors: { file: "connectors.0000000000000002.json" },
+      }),
+    );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -400,7 +405,7 @@ it("routes the CLI's served command to the committed pin's index under library-c
       },
     );
     const indexPath = `/library-connectors/library-connectors.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([`HEAD ${indexPath}`]);
+    expect(requested).toEqual([`GET ${indexPath}`]);
     expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
   } finally {
     await new Promise((resolve) => server.close(resolve));

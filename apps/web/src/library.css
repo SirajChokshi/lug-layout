@@ -875,8 +875,8 @@
 .palette-row-head > .part-color {
   position: absolute;
   left: var(--space-2);
-  bottom: var(--space-2);
-  z-index: 1;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .palette-row-head > .part-color .color-choice-button {

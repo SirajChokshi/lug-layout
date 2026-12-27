@@ -107,6 +107,7 @@ test("clearing the library search hands keyboard focus back to the layout, so th
     const before = await planShown();
     await clear();
     await expect(search).toHaveValue("");
+    await expect(page.locator("#layout")).toBeFocused();
     await page.keyboard.press("p");
     await expect.poll(planShown).toBe(!before);
     return {
@@ -122,6 +123,11 @@ test("clearing the library search hands keyboard focus back to the layout, so th
     afterEscape: { value: "", focused: false },
     afterClearButton: { value: "", focused: false },
   });
+
+  await search.fill("b");
+  await page.keyboard.press("Backspace");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
 
   await page.setViewportSize({ width: 393, height: 852 });
   await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");

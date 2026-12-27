@@ -3,7 +3,7 @@ use crate::real::{Point, Real};
 
 const SEARCH_STEPS: u32 = 96;
 const FIRST_BRACKET: f64 = 4e-15;
-const LAST_BRACKET: f64 = 1e-6;
+const LAST_BRACKET: f64 = 1e-2;
 const BRACKET_GROWTH: f64 = 4.0;
 const BACK_STEPS: u32 = 48;
 
