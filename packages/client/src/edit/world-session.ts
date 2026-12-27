@@ -647,8 +647,9 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
-  holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>>;
-  holdMemberFile(name: string, carried: CarriedMemberFile): Promise<HeldMemberFile>;
+  claimHand(): number;
+  holdKit(name: string, carried: CarriedShards, claim: number): Promise<ReadonlyArray<Issue>>;
+  holdMemberFile(name: string, carried: CarriedMemberFile, claim: number): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -5226,6 +5227,7 @@ export class WorldSession implements IWorldSession {
   }
 
   addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
+    const claim = this.editedWorld().claimHand();
     return this.fileAction(
       "adding to this world",
       this.whileReading(name, async () => {
@@ -5240,6 +5242,7 @@ export class WorldSession implements IWorldSession {
             const { issues, ...left } = await this.editedWorld().holdMemberFile(
               member.name,
               member,
+              claim,
             );
             unloaded = left;
             return issues;
@@ -5474,6 +5477,7 @@ export class WorldSession implements IWorldSession {
   }
 
   placeKit(id: string): Promise<boolean> {
+    const claim = this.editedWorld().claimHand();
     return this.fileAction(
       "placing the kit",
       async () => {
@@ -5484,7 +5488,7 @@ export class WorldSession implements IWorldSession {
         const placed = referencedImports(shards, []);
         const models = imports.filter((file) => placed.has(file.sha256));
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
-          this.editedWorld().holdKit(kit.name, carriedShards(manifest, shards)),
+          this.editedWorld().holdKit(kit.name, carriedShards(manifest, shards), claim),
         );
       },
       true,
