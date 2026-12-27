@@ -808,9 +808,10 @@ fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Placement {
     let Some(first) = placed.first().copied() else {
         return Placement::OffLattice;
     };
-    let same_origin = placed
-        .iter()
-        .all(|matrix| matrix[3] == first[3] && matrix[11] == first[11]);
+    let same_origin = placed.iter().all(|matrix| {
+        (matrix[3] - first[3]).abs() <= IDENTIFY_ACCEPTED_LDU
+            && (matrix[11] - first[11]).abs() <= IDENTIFY_ACCEPTED_LDU
+    });
     if same_origin {
         Placement::Placed(first)
     } else {

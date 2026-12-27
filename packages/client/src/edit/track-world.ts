@@ -670,6 +670,7 @@ export class TrackWorld implements ITrackWorld {
         add("unknown");
       }
     }
+    for (const pair of imported?.paired ?? []) add(kindOf(pair.catalogPart) ?? "unknown");
     return [...counts];
   }
 
