@@ -829,18 +829,22 @@ it("downloads nothing of a starter whose card the pointer only passes over", asy
 it.each([
   ["the pointer moves on", (starters: IStarterWorlds) => starters.cancelPrepare()],
   ["the card is closed", (starters: IStarterWorlds) => starters.dismiss()],
-])("doesn't download a starter's model records when %s before its files arrive", async (_, leave) => {
-  const { starters, prepareWorldFiles, holdFirstRead } = await pointedAtStarters();
-  const arrive = holdFirstRead();
+])(
+  "doesn't download a starter's model records when %s before its files arrive",
+  async (_, leave) => {
+    const { starters, prepareWorldFiles, holdFirstRead } = await pointedAtStarters();
+    const arrive = holdFirstRead();
 
-  starters.prepare(STATION_STREET);
-  await vi.advanceTimersByTimeAsync(REST_MS);
-  leave(starters);
-  arrive();
-  await vi.advanceTimersByTimeAsync(REST_MS);
+    starters.prepare(STATION_STREET);
+    await vi.advanceTimersByTimeAsync(REST_MS);
+    leave(starters);
+    arrive();
+    await vi.advanceTimersByTimeAsync(REST_MS);
 
-  expect(prepareWorldFiles).not.toHaveBeenCalled();
-}, 120_000);
+    expect(prepareWorldFiles).not.toHaveBeenCalled();
+  },
+  120_000,
+);
 
 it("doesn't download a starter's model records when another starter is opened before its files arrive", async () => {
   await declareStarterOutsideParts(TRAIN_LOOP);
