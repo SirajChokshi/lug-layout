@@ -35,6 +35,7 @@ const SLOT: AtlasSlot = {
   minZ: 0,
   maxX: 1,
   maxZ: 1,
+  topLdu: 0,
 };
 
 function staircase(steps: number): PlanGlyph {
@@ -53,9 +54,13 @@ function staircase(steps: number): PlanGlyph {
     originZ: 0,
     width: side,
     depth: side,
+    topLdu: 0,
     colors: Uint32Array.of(BLUE),
     coverage: new Uint8Array(side * side).fill(SAMPLES_PER_PIXEL),
     colorIndex: new Uint16Array(side * side),
+    blendIndex: new Uint16Array(side * side),
+    blendShare: new Uint8Array(side * side),
+    drops: new Uint16Array(side * side),
     loopStarts: Uint32Array.of(0, 2 * steps + 2),
     vertices,
   };
@@ -78,6 +83,7 @@ function trackRun(): HeldMembers {
     glyph: staircase(RUN_OUTLINE_STEPS),
     inheritedColor: BLUE,
     shiftX: 0,
+    shiftY: 0,
     shiftZ: 0,
   });
   const marks = new Uint8Array(RUN_PIECES).fill(GHOST_PART_PLAIN);
@@ -96,7 +102,15 @@ const scale = new Float64Array(PLAN_SCALE_FLOATS);
 for (const steps of STAIR_STEPS) {
   const held = new HeldGlyph();
   held.show(
-    oneMember(heldOutline({ glyph: staircase(steps), inheritedColor: BLUE, shiftX: 0, shiftZ: 0 })),
+    oneMember(
+      heldOutline({
+        glyph: staircase(steps),
+        inheritedColor: BLUE,
+        shiftX: 0,
+        shiftY: 0,
+        shiftZ: 0,
+      }),
+    ),
     [],
   );
   held.place(0, 0, 0, 0);

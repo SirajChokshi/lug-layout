@@ -2164,6 +2164,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ldrawColor: (code) => this.ldrawColor(code),
     paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
+    colorAlphas: () => this.paletteAlpha,
     studBases: () => this.studBases,
     partMesh: (part) => this.planPartMesh(part),
     levelBandChanged: () => {
