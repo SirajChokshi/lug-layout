@@ -184,7 +184,22 @@ jobs:
       - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
       - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
+        id: omr-models
+        name: Restore the pinned OMR models, which omr-shapes checks and downloads when missing
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/omr-library
+          key: omr-library-v1-${{ hashFiles('tools/asset-pipeline/omr-library.json') }}-${{ github.run_id }}
+          restore-keys: omr-library-v1-${{ hashFiles('tools/asset-pipeline/omr-library.json') }}-
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
+        id: omr-shapes
         run: pnpm --filter @brr/asset-pipeline omr-shapes --check
+      - if: ${{ matrix.part == 'pipeline' && (!cancelled() && env.SAVE_CACHES == 'true' && ((steps.omr-shapes.outcome == 'success' && steps.omr-models.outputs.cache-matched-key == '') || steps.omr-shapes.outcome == 'failure')) }}
+        name: Save the OMR models downloaded so far
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/omr-library
+          key: ${{ steps.omr-models.outputs.cache-primary-key }}
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}

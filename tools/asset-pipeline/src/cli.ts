@@ -194,6 +194,7 @@ import {
   readPrimitiveTable,
   studPrimitives,
 } from "./palette.ts";
+import { publicBucketNetwork } from "./publication/public-bucket-reads.ts";
 import {
   attachCrosswalk,
   attachLibraryBake,
@@ -318,7 +319,7 @@ async function omrShapeRules(): Promise<ShapeRules> {
 
 async function omrShapesCommand(check: boolean): Promise<void> {
   const pin = await readOmrLibrary();
-  await restoreOmrLibrary(pin, omrLibraryRoot);
+  await restoreOmrLibrary(pin, omrLibraryRoot, publicBucketNetwork());
   const shapes = deriveOmrShapes(pin, omrLibraryRoot, await omrShapeRules());
   const text = omrShapesText(shapes);
   const shaped = Object.values(shapes.models).filter((model) => model.shape !== null).length;
@@ -340,7 +341,7 @@ async function omrShapesCommand(check: boolean): Promise<void> {
 
 async function omrLibraryCommand(subcommand: string | undefined): Promise<void> {
   if (subcommand === "restore") {
-    await restoreOmrLibrary(await readOmrLibrary(), omrLibraryRoot);
+    await restoreOmrLibrary(await readOmrLibrary(), omrLibraryRoot, publicBucketNetwork());
     process.stdout.write(`OMR library restored into ${omrLibraryRoot}\n`);
     return;
   }
