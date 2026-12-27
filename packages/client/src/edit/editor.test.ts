@@ -23381,6 +23381,38 @@ it("refuses a chosen model whose custom part's connectors couldn't be fetched an
   });
 }, 120_000);
 
+it("refuses a library part whose connectors couldn't be fetched as worth retrying, and the next pick adds it", async () => {
+  let unread = true;
+  let record: ModelRecord | null = null;
+  const importer = new RefusingModelImporter((fileName) => {
+    if (record === null) throw new Error("the model's record isn't loaded");
+    const baked = importedRecord(fileName, record);
+    const refusedConnectorRecords = unread
+      ? [{ partId: REFUSED_PART, reason: REFUSED_REASON, unread: true as const }]
+      : [];
+    return { ...baked, report: { ...baked.report, refusedConnectorRecords } };
+  });
+  const { editor, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  record = await container.get(PART_BUNDLE_LOADER).loadModelRecord("standard", PLACEABLE_SET);
+  const file = { name: "3755a.ldr", bytes: new TextEncoder().encode("0 3755a\n") };
+
+  const refused = await editor.pickLibraryModel(file);
+  unread = false;
+  const added = await editor.pickLibraryModel(file);
+
+  expect(refused).toMatchObject({
+    kind: "refused",
+    retry: "network",
+    reason: "the part library didn't send what ldraw:3023 needs to snap to other parts. Try again",
+  });
+  expect(added.kind).toBe("added");
+}, 120_000);
+
 async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
   const imported = await editor.importModelFiles([
     { name: file.name, read: () => Promise.resolve(file.bytes) },

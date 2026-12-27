@@ -1,3 +1,4 @@
+import { assetUnanswered } from "@brr/catalog/asset-failure";
 import {
   ConnectorRecords,
   loadedConnectors,
@@ -27,7 +28,7 @@ type Opened =
       readonly index: LibraryConnectorsIndex;
       readonly records: ConnectorRecords;
     }
-  | { readonly kind: "unreadable"; readonly reason: string };
+  | { readonly kind: "unreadable"; readonly reason: string; readonly unread: boolean };
 
 function json(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder().decode(bytes));
@@ -37,8 +38,8 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function refused(reason: string): ConnectorLoad {
-  return { kind: "refused", reason };
+function refused(reason: string, unread = false): ConnectorLoad {
+  return { kind: "refused", reason, ...(unread ? { unread } : {}) };
 }
 
 function described(source: MirrorSource): string {
@@ -77,11 +78,12 @@ export class LibraryConnectorStore {
     const loading = (this.opened ??= this.open().catch((error: unknown): Opened => ({
       kind: "unreadable",
       reason: messageOf(error),
+      unread: assetUnanswered(error),
     })));
     const opened = await loading;
     if (opened.kind === "unreadable") {
       if (this.opened === loading) this.opened = null;
-      return refused(`${this.label} can't be read: ${opened.reason}`);
+      return refused(`${this.label} can't be read: ${opened.reason}`, opened.unread);
     }
     const { index, records } = opened;
     if (!sameSource(index.ldraw, options.source)) {
@@ -99,7 +101,10 @@ export class LibraryConnectorStore {
       return packed ?? (await records.read(partId));
     } catch (error) {
       if (this.opened === loading) this.opened = null;
-      return refused(`its record in ${this.label} can't be read: ${messageOf(error)}`);
+      return refused(
+        `its record in ${this.label} can't be read: ${messageOf(error)}`,
+        assetUnanswered(error),
+      );
     }
   }
 
@@ -143,14 +148,17 @@ export class LibraryConnectorStore {
 
   private async open(): Promise<Opened> {
     if (this.pin.file !== LIBRARY_CONNECTORS_INDEX_FILE) {
-      return { kind: "unreadable", reason: `the pin names ${this.pin.file}` };
+      return { kind: "unreadable", reason: `the pin names ${this.pin.file}`, unread: false };
     }
     const bytes = await this.files.pinned(this.pin.file, this.pin.sha256);
     if (bytes === null) {
-      return { kind: "unreadable", reason: "the served index differs from its pinned SHA-256" };
+      const reason = "the served index differs from its pinned SHA-256";
+      return { kind: "unreadable", reason, unread: false };
     }
     const decoded = decode(LibraryConnectorsIndex, json(bytes), LIBRARY_CONNECTORS_INDEX_FILE);
-    if (!decoded.ok) return { kind: "unreadable", reason: issueText(decoded.issues) };
+    if (!decoded.ok) {
+      return { kind: "unreadable", reason: issueText(decoded.issues), unread: false };
+    }
     const index = decoded.value;
     const records = new ConnectorRecords(
       async (path) => json(await this.files.addressed(path)),

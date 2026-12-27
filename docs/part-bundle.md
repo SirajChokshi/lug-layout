@@ -254,7 +254,7 @@ The import worker's reads stall the same way the bundle fetcher's requests do. I
 
 A stalled read isn't tried again; it goes wherever a failed read of that file already goes:
 - **The import fails** on a shadow library file, the bundle's connector files or the compiler module: `Couldn't import <file>: GET … sent nothing for 55 s.` On a library file it fails as `PartLibraryUnanswered`: "Couldn't import <file>: the part library didn't answer for 3001.dat. Try again." (*The library's file listing* below).
-- **The part's connectors are refused** on a library connector record, and the import report says why.
+- **The part's connectors are refused** as `unread` on a library connector record, and the import report says why. A file the builder chose or a library part they picked is then refused with *Try again* (`LibraryConnectorStore` below).
 - **The part is compiled instead** on a bake record, as if it had none.
 
 ## Starting without the bundle
@@ -553,7 +553,7 @@ A manifest without the pin reads only the bundle's connector packages. A base UR
 - the top index against the pinned SHA-256;
 - both package indexes and every record against their content addresses, on download and again on every cache hit.
 
-It reads the package indexes and records with `ConnectorRecords`, the loader the bundle's own packages use. At import it refuses every part, saying why, when the index was computed from another LDraw source than the import's, or with another section vocabulary than the bundle's; the pin, as a bundle input, ties the records to the compiler and primitive table that ship beside them. It keeps verified files in the asset cache it shares with `LibraryBakeStore` and the main thread (`brr-assets`, *Browser cache* above). A failed download isn't remembered: the next lookup tries again.
+It reads the package indexes and records with `ConnectorRecords`, the loader the bundle's own packages use. At import it refuses every part, saying why, when the index was computed from another LDraw source than the import's, or with another section vocabulary than the bundle's; the pin, as a bundle input, ties the records to the compiler and primitive table that ship beside them. It keeps verified files in the asset cache it shares with `LibraryBakeStore` and the main thread (`brr-assets`, *Browser cache* above). A failed download isn't remembered: the next lookup tries again. A record the host didn't answer for (no response, a stall, 429 or 5xx) is marked `unread`, as an unread shadow library is, so a file the builder chose or a library part they picked is refused with *Try again* rather than added with connectors missing. A stored world still opens and names the parts. A 404, a wrong pin or bytes that fail their check are refused without the mark, because trying again can't help.
 
 **Which record a part gets.** The bundle's, whenever the bundle's packages list the part or refuse its record; otherwise the pinned library's. A custom part from the user's own file gets the records the import infers for it (*Shadow library at import*). Other parts neither lists get none, such as primitives used as parts like `stud.dat`, and so do custom parts when the import has no shadow library or no primitive table. The import report lists them under *Without connector records*, and lists every part whose record was refused or couldn't be read under *Connector records refused or unreadable*, with the reason.
 
