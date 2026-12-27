@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
-import { LAYER_SERVICE, LAYOUT_LINK, OUTCOMES } from "../tokens.ts";
+import { LAYER_SERVICE, LAYOUT_LINK, OUTCOMES, TRACK_WORLD } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const MOST_TRIPS_PER_MOVE = 15;
+const MOST_TRIPS_PER_CROSSING = 7;
 const BASEPLATE = "ldraw:3811@2";
 const BASEPLATE_LDU = 640;
 const STUD_LDU = 20;
@@ -357,4 +358,41 @@ it("moves a model to where the track it moves with stood in a few round trips, h
     after: standing(opened),
     trips: trips <= MOST_TRIPS_PER_MOVE ? "few" : trips,
   }).toEqual({ before: ["0 600"], pieces: 5, after: ["0 0"], trips: "few" });
+}, 240_000);
+
+it("suggests the ramps of a new level crossing in a few round trips to the layout worker, however many places a ramp could take", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend, container } = opened;
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-800, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, 0);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  await put(opened, wires, "omr:2150-1", [[0, 600]]);
+  editor.setPlacementMode("precise");
+  editor.chooseItem("ldraw:44336p04@72");
+  await settle(wires);
+  while (editor.snapshot().pendingItem !== null) await settle(wires);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  const world = container.get(TRACK_WORLD);
+  const trips = await tripsUntil(
+    wires,
+    () => world.crossings().length > 0,
+    () => editor.click(0, 0, 0),
+  );
+  const [crossing] = world.crossings();
+
+  expect({
+    places: crossing?.crossing.candidates.length,
+    ramps: crossing?.ramps.length,
+    trips: trips <= MOST_TRIPS_PER_CROSSING ? "few" : trips,
+  }).toEqual({ places: 100, ramps: 4, trips: "few" });
 }, 240_000);

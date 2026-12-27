@@ -25,6 +25,7 @@ import {
   type Rot90,
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU, type LevelCrossingFacts } from "@brr/schema/bundle";
+import type { LayoutLink } from "../layout/layout-link.ts";
 import type { PlacedModel, PlacedModels } from "./placed-chunks.ts";
 import type { PlacedTrackPiece } from "./track-drawing.ts";
 import { cellKey, studSeats, type StudSeats } from "./track-obstacles.ts";
@@ -202,15 +203,12 @@ class LayoutProbe {
 
   private clearanceIn(band: readonly [number, number]): TrackClearance {
     const key = `${band[0]}|${band[1]}`;
-    let field = this.fields.get(key);
-    if (!field) {
-      field = this.clearanceInBand(band);
-      this.fields.set(key, field);
-    }
+    const field = this.fields.get(key) ?? this.clearanceInBand(band);
+    this.fields.set(key, field);
     return field;
   }
 
-  studMates(candidate: RampCandidate): number {
+  studMates(candidate: RampCandidate, asset: RampAsset): number {
     let seats = this.seats.get(candidate.undersideLdu);
     if (!seats) {
       seats = studSeats(this.models, candidate.undersideLdu);
@@ -220,10 +218,10 @@ class LayoutProbe {
     for (const [x, z] of candidate.antiStuds) {
       if (seats.has(cellKey(Math.floor(x / STUD_LDU), Math.floor(z / STUD_LDU)))) mates++;
     }
-    return mates;
+    return mates === 0 || this.obstructed(candidate, asset) ? 0 : mates;
   }
 
-  obstructed(candidate: RampCandidate, asset: RampAsset): boolean {
+  private obstructed(candidate: RampCandidate, asset: RampAsset): boolean {
     const field = this.clearanceIn([candidate.y + asset.minY, candidate.y + asset.maxY]);
     const cos = rot90Cos(candidate.rot);
     const sin = rot90Sin(candidate.rot);
@@ -274,6 +272,7 @@ export class CrossingRamps {
   constructor(
     facts: LevelCrossingFacts,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
+    private readonly askEach: LayoutLink["askEach"],
   ) {
     this.railTops = new Map(facts.systems.map((system) => [system.system, system.railTopLdu]));
     this.ramps = facts.ramps.map((ramp) => {
@@ -324,23 +323,22 @@ export class CrossingRamps {
     }
     const models = placed.models();
     const changed = last ? changedModelBoxes(last, models, placed.version, carriesRunTrack) : null;
-    const before = new Map(
-      last?.suggested.map((suggestion) => [suggestion.crossing.candidates, suggestion]),
+    const before = new Map(last?.suggested.map((kept) => [kept.crossing.candidates, kept]));
+    const probe = new LayoutProbe(models, clearanceIn);
+    const kept = crossings.map(({ candidates }) =>
+      changed && !this.meetsSeatRegion(changed, candidates) ? before.get(candidates) : undefined,
     );
-    let probe: LayoutProbe | null = null;
-    const suggested = crossings.map((crossing): SuggestedCrossing => {
-      const kept = changed ? before.get(crossing.candidates) : undefined;
-      const unchanged = kept && changed && !this.meetsSeatRegion(changed, crossing.candidates);
-      return {
-        crossing,
-        trackPlacements: crossing.tracks.map((track) => pieces[track]?.placement ?? 0),
-        ramps:
-          unchanged && kept
-            ? kept.ramps
-            : this.seated(crossing, (probe ??= new LayoutProbe(models, clearanceIn))),
-        placed: unchanged && kept ? kept.placed : this.placedRamps(crossing, models),
-      };
+    const asked = crossings.flatMap((crossing, at) => (kept[at] ? [] : crossing.candidates));
+    this.askEach(asked.length, (index) => {
+      const candidate = asked[index];
+      if (candidate) probe.studMates(candidate, this.assetOf(candidate.part));
     });
+    const suggested = crossings.map((crossing, at): SuggestedCrossing => ({
+      crossing,
+      trackPlacements: crossing.tracks.map((track) => pieces[track]?.placement ?? 0),
+      ramps: kept[at]?.ramps ?? this.seated(crossing, probe),
+      placed: kept[at]?.placed ?? this.placedRamps(crossing, models),
+    }));
     this.lastSuggestion = {
       crossings,
       pieces,
@@ -410,8 +408,8 @@ export class CrossingRamps {
       for (const candidate of crossing.candidates) {
         if (candidate.part !== asset.part.facts.part) continue;
         if (chosen.some((ramp) => rectsShareArea(ramp.rect, candidate.rect))) continue;
-        const studMates = probe.studMates(candidate);
-        if (studMates === 0 || probe.obstructed(candidate, asset)) continue;
+        const studMates = probe.studMates(candidate, asset);
+        if (studMates === 0) continue;
         chosen.push({ ...candidate, studMates });
         covered += candidate.roadwayCovered;
       }
