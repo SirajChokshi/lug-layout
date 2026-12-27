@@ -1,5 +1,10 @@
 name: Rust tools
 description: Sets up the Rust toolchain with clippy, rustfmt and both WebAssembly targets, and restores main's Rust cache.
+inputs:
+  lane:
+    description: The verification lane, which decides which compiled workspace crates to restore.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -8,7 +13,15 @@ runs:
         toolchain: 1.100.0
         components: clippy, rustfmt
         targets: wasm32-wasip1, wasm32-unknown-unknown
+    - shell: bash
+      run: |
+        echo CARGO_PROFILE_DEV_DEBUG=0 >> "$GITHUB_ENV"
+        echo CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
     - uses: Swatinem/rust-cache@v2
       with:
         shared-key: verify
         save-if: "false"
+    - if: inputs.lane != 'prove'
+      uses: ./.github/actions/rust-workspace-cache
+      with:
+        part: ${{ (inputs.lane == 'rust-compiler' || inputs.lane == 'rust-crates') && 'native' || 'all' }}

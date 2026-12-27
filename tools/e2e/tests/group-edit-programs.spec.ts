@@ -116,19 +116,27 @@ test("turning and nudging a selected group of imported models compiles no shader
   }
   expect(await editor.selectionCount()).toBe(MODULES.length);
   const placed = await editor.poses();
+  await editor.waitForFarTierAndMeshesSettled();
   await editor.press("r");
+  await expect.poll(() => editor.poses()).not.toEqual(placed);
   await editor.undo();
+  await expect.poll(() => editor.poses()).toEqual(placed);
+  await editor.waitForFarTierAndMeshesSettled();
   await drawnFrames(page);
   const before = await callCounts(page);
 
   await editor.press("r");
+  await expect.poll(() => editor.poses()).not.toEqual(placed);
   const turned = await editor.poses();
   await editor.press("ArrowRight");
+  await expect.poll(() => editor.poses()).not.toEqual(turned);
   const nudged = await editor.poses();
   await drawnFrames(page);
   const afterEdits = await callCounts(page);
   await editor.undo();
+  await expect.poll(() => editor.poses()).toEqual(turned);
   await editor.undo();
+  await expect.poll(() => editor.poses()).toEqual(placed);
   await drawnFrames(page);
   const afterUndo = await callCounts(page);
 
