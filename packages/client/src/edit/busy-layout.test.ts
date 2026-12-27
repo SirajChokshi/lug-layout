@@ -1,3 +1,4 @@
+import { LevelCrossings } from "@brr/domain";
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -5,7 +6,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER, TRACK_WORLD } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -273,6 +274,46 @@ it.each<{
 
     expect(still.undo).toBe(2);
     expect(await put(true)).toEqual(still);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "works out the crossing of a road and the track over it once when they move, turn or come back together",
+  async () => {
+    const started = await editorAnsweredByMessage();
+    const { editor, backend, container } = started;
+    const road = await importUsersBricks(editor, "my-road.ldr", [
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+    ]);
+    await layStraights(started);
+    editor.setPlacementMode("precise");
+    await placeAt(editor, backend, road, -480, 0);
+    await answered(editor);
+    const world = container.get(TRACK_WORLD);
+    const crossings = vi.spyOn(LevelCrossings.prototype, "crossings");
+    const workedOutBy = async (act: () => void) => {
+      const known = new Set(crossings.mock.results.map(({ value }) => value));
+      crossings.mockClear();
+      act();
+      await answered(editor);
+      const found = new Set(crossings.mock.results.map(({ value }) => value));
+      return {
+        tracks: world.crossings().map(({ crossing }) => crossing.tracks.length),
+        ramps: world.crossings().map(({ ramps }) => ramps.length),
+        times: [...found].filter((value) => !known.has(value)).length,
+      };
+    };
+    await chosen(editor, null);
+    editor.selectAll();
+    await answered(editor);
+    const nudged = await workedOutBy(() => editor.moveSelectionBy(0, 40, 0));
+    const turned = await workedOutBy(() => editor.rotate(0));
+    const undone = await workedOutBy(() => editor.undo(0));
+    crossings.mockRestore();
+
+    const once = { tracks: [3], ramps: [4], times: 1 };
+    expect({ nudged, turned, undone }).toEqual({ nudged: once, turned: once, undone: once });
   },
   TIMEOUT_MS,
 );
