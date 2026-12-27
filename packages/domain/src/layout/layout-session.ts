@@ -95,6 +95,7 @@ import {
   LAYOUT_EDIT,
   EDIT_CHECK_OPS,
   TRACK_ENGINE,
+  HELD_MODELS,
   readValue,
   readFloatsInto,
   readIntsInto,
@@ -157,6 +158,9 @@ const HOVER_CACHED: ReadonlySet<number> = new Set([
 const HOVER_CACHE_KEPT: ReadonlySet<number> = new Set([
   ...HOVER_CACHED,
   LAYOUT_ASK.aim,
+  LAYOUT_ASK.groupCheck,
+  LAYOUT_ASK.groupAccepts,
+  LAYOUT_ASK.groupEvaluate,
   LAYOUT_ASK.editCheck,
   LAYOUT_ASK.networkAmong,
   LAYOUT_ASK.networkRefs,
@@ -191,6 +195,7 @@ const NO_BUDGET = -1;
 const ZETA_WORDS = 8;
 const PART_BOX_INTS = 6;
 const ROAD_FIT = 0;
+const EVERY_ROAD_CELL = 2 ** 31 - 1;
 const ROAD_CLEAN_FIT = 1;
 const ROAD_ROWS = 64;
 const LIVE_VIEW = 0;
@@ -411,7 +416,16 @@ class TrackEngineHost {
         this.kits.clear();
         this.clearances.clear();
         this.jobs.clear();
+        if (this.heldModelsUsed) kernel.trackHeldModels(HELD_MODELS.clear, this.scratchFloats, 0);
+        this.heldModelsUsed = false;
         return;
+      case TRACK_ENGINE.heldModels: {
+        const held = cursor.next();
+        this.heldModelsUsed = true;
+        const length = this.heldModelsInput(cursor);
+        kernel.trackHeldModels(held, this.scratchFloats, length);
+        return;
+      }
       case TRACK_ENGINE.kitNew: {
         const id = cursor.next();
         const known = this.kits.get(id);
@@ -537,6 +551,24 @@ class TrackEngineHost {
       default:
         throw new RangeError(`unknown track engine edit ${op}`);
     }
+  }
+
+  private heldModelsUsed = false;
+
+  private heldModelsInput(cursor: LayoutCursor): number {
+    const length = this.readScratchFloats(cursor);
+    const handles = cursor.next();
+    for (let k = 0; k < handles; k++) {
+      const at = cursor.next();
+      this.scratchFloats[at] = this.clearance(this.scratchFloats[at] ?? 0);
+    }
+    return length;
+  }
+
+  heldModels(cursor: LayoutCursor, words: LayoutWords): void {
+    const length = this.heldModelsInput(cursor);
+    const answer = this.kernel.trackHeldModels(HELD_MODELS.check, this.scratchFloats, length);
+    words.list(answer);
   }
 
   private drag(cursor: LayoutCursor): number {
@@ -1546,6 +1578,59 @@ export class LayoutSession {
         const at = cursor.pose(this.at);
         search.check(body, at, cursor.next(), this.choice);
         words.choice(this.choice);
+        return;
+      }
+      case LAYOUT_ASK.groupCheck: {
+        words.push(0);
+        const tableYPlates = cursor.next();
+        const roadView = cursor.next();
+        const members = cursor.next();
+        for (let k = 0; k < members; k++) {
+          const body = this.body(cursor.next());
+          search.check(body, cursor.pose(this.at), tableYPlates, this.choice);
+          words.choice(this.choice);
+          if (cursor.next() !== 1) {
+            words.push(0);
+            words.push(0);
+            continue;
+          }
+          const view = this.roadView(roadView);
+          const placement = this.roadPlacement(cursor);
+          const roads = this.roads();
+          const overlapping = roads.overlap(view, placement, EVERY_ROAD_CELL);
+          words.push(overlapping);
+          words.push(
+            overlapping === 0 ? 0 : roads.fit(view, placement, this.roadCounts).mismatchedCells,
+          );
+        }
+        if (cursor.next() === 1) {
+          const versions = cursor.next();
+          cursor.at += versions;
+          this.trackEngine().heldModels(cursor, words);
+        }
+        words.words[0] = words.count - 1;
+        return;
+      }
+      case LAYOUT_ASK.groupAccepts: {
+        const tableYPlates = cursor.next();
+        const members = cursor.next();
+        for (let k = 0; k < members; k++) {
+          const body = this.body(cursor.next());
+          const accepted = search.accepts(body, cursor.pose(this.at), tableYPlates, this.overlap);
+          words.push(accepted ? 1 : 0);
+          words.overlap(this.overlap);
+        }
+        return;
+      }
+      case LAYOUT_ASK.groupEvaluate: {
+        words.push(0);
+        const members = cursor.next();
+        for (let k = 0; k < members; k++) {
+          const model = this.model(cursor.next());
+          search.evaluate(model, cursor.pose(this.at), search.mates);
+          words.mates(search.mates, this.shapeOf);
+        }
+        words.words[0] = words.count - 1;
         return;
       }
       case LAYOUT_ASK.accepts: {

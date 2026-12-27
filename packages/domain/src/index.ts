@@ -1040,6 +1040,8 @@ export {
   LAYOUT_BATCH,
   LAYOUT_EDIT,
   TRACK_ENGINE,
+  HELD_MODELS,
+  HELD_MODEL_EVENT,
   readValue,
   writeValue,
   writeInts,

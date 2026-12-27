@@ -12,6 +12,8 @@ import {
   type LayoutModuleStatus,
 } from "../layout/layout-module-installer.ts";
 import type { EnvelopeKernel } from "../layout/layout-envelope-kernel.ts";
+import { HeldModelsInput, heldModelsOf, KeptAnswer } from "../layout/layout-group-check.ts";
+import { LayoutRoadWorld } from "../layout/layout-road-world.ts";
 import {
   LAYOUT_ENGINE_STOPPED,
   LAYOUT_PENDING,
@@ -148,6 +150,8 @@ import {
   labelsOf,
   placementBefore,
   placementChoice,
+  LAYOUT_ASK,
+  LayoutCursor,
   type LatticePose,
   type LayerAction,
   type LayerChange,
@@ -2686,6 +2690,8 @@ interface BoxDrag {
 const NO_PINNED_MODELS: ReadonlySet<ModelConnectors> = new Set();
 
 const MEMBERS_ASKED_FIRST = 8;
+const GROUP_MEMBER_WORDS = 20;
+const GROUP_LIFT_WORDS = 10;
 const MATED_OFFSETS_AHEAD = 16;
 
 interface ModelCheck {
@@ -5907,6 +5913,14 @@ export class Editor implements IEditor, IEditedWorld {
     const connected = this.liftChecked;
     const pose = this.liftCheckedAt;
     if (!connected || !pose) return;
+    if (this.liftAnswered >= 0) {
+      const answer = this.groupLiftAnswers;
+      answer.at = this.liftAnswered * GROUP_LIFT_WORDS;
+      this.liftAnswered = -1;
+      this.liftAccepted = answer.next() === 1;
+      answer.overlap(this.liftChoice.overlap);
+      return;
+    }
     this.liftAccepted = this.search.accepts(
       connected,
       pose,
@@ -27268,6 +27282,27 @@ export class Editor implements IEditor, IEditedWorld {
     return mates === 0 ? -1 : joints;
   }
 
+  private readonly matedAnswers = new KeptAnswer();
+
+  private joinsGroup(edit: GroupEdit, poses: ReadonlyArray<PlacementPose>): boolean {
+    if (edit.models.length === 0) return false;
+    edit.models.forEach((member, index) => {
+      if (poses[index]) this.connectedOf(member.placeable);
+    });
+    this.search.withdrawn(this.heldSearchIds(edit.exempt), () => {
+      this.askGroupMates(edit, poses, false, this.matedAnswers);
+    });
+    let mates = 0;
+    let joints = 0;
+    for (let index = 0; index < edit.models.length; index++) {
+      if (!edit.models[index] || !poses[index]) continue;
+      this.matedAnswers.mates(this.snapMates, this.layoutLink.mainShape);
+      mates += this.snapMates.count;
+      joints += this.snapMates.jointCount;
+    }
+    return mates > 0 && joints > 0;
+  }
+
   private snapsGroupToRoads(): boolean {
     return this.state.snapRoads && this.placementMode() === "assist";
   }
@@ -27311,6 +27346,23 @@ export class Editor implements IEditor, IEditedWorld {
     lifted.clear();
     let refill = NO_REFILL_REQUESTS;
     let waits = false;
+    const answered = held.models.length > 1;
+    if (answered) {
+      for (let index = 0; index < held.models.length; index++) {
+        const member = held.models[index];
+        if (!member || !targets.modelPoses[index]) break;
+        if (!this.connectorTables.loaded(member.placeable)) break;
+        this.connectedOf(member.placeable);
+      }
+      this.liftGroup = held;
+      this.liftTargets = targets;
+      try {
+        this.search.withdrawn(withheld, this.askGroupLift);
+      } finally {
+        this.liftGroup = null;
+        this.liftTargets = null;
+      }
+    }
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets.modelPoses[index];
@@ -27320,6 +27372,7 @@ export class Editor implements IEditor, IEditedWorld {
       const { owed } = this.layoutLink;
       let lift: LiftUnder;
       try {
+        if (answered) this.liftAnswered = index;
         lift = this.liftUnder(member.placeable, connected, target, this.groupLiftUnder, withheld);
       } catch (error) {
         if (this.askedAnew(error, owed)) {
@@ -27334,6 +27387,7 @@ export class Editor implements IEditor, IEditedWorld {
               ended = true;
               return;
             }
+            if (answered) this.liftAnswered = next;
             const ahead = this.liftUnder(
               other.placeable,
               this.connectedOf(other.placeable),
@@ -27345,6 +27399,8 @@ export class Editor implements IEditor, IEditedWorld {
           });
         }
         throw error;
+      } finally {
+        this.liftAnswered = -1;
       }
       if (lift.kind === "withheld" && lift.endsGroup) return lift;
       if (lift.kind === "withheld") this.groupLiftStopped ??= lift.reason;
@@ -27376,6 +27432,33 @@ export class Editor implements IEditor, IEditedWorld {
         }
       : NO_GROUP_LIFT;
   }
+
+  private liftAnswered = -1;
+  private liftGroup: GroupEdit | null = null;
+  private liftTargets: GroupTargets | null = null;
+  private readonly groupLiftAnswers = new KeptAnswer();
+
+  private readonly askGroupLift = (): void => {
+    const held = this.liftGroup;
+    const targets = this.liftTargets;
+    if (held === null || targets === null) return;
+    const link = this.layoutLink;
+    const words = link.request();
+    words.push(RESTS_ON_TABLE_Y_PLATES);
+    const countAt = words.count;
+    words.push(0);
+    let count = 0;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      const target = targets.modelPoses[index];
+      if (!member || !target || !this.connectorTables.loaded(member.placeable)) break;
+      words.push(link.bodyId(this.connectedOf(member.placeable)));
+      words.pose(target);
+      count++;
+    }
+    words.words[countAt] = count;
+    this.groupLiftAnswers.keep(link.ask(LAYOUT_ASK.groupAccepts), count * GROUP_LIFT_WORDS);
+  };
 
   private shiftedTargets(
     held: HeldGroup,
@@ -27797,7 +27880,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.leftHeld = held;
     this.leftTargets = targets;
     try {
-      this.search.withdrawn(this.heldSearchIds(held.exempt), this.countLeftTogether);
+      this.search.withdrawn(this.heldSearchIds(held.exempt), this.countLeftOfWithdrawn);
     } finally {
       this.leftHeld = null;
       this.leftTargets = null;
@@ -27808,19 +27891,71 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.leftHeld;
     const targets = this.leftTargets;
     if (held === null || targets === null) return;
+    let moved = false;
+    for (let index = 0; index < held.models.length && !moved; index++) {
+      const member = held.models[index];
+      const target = targets[index];
+      moved = !!member?.model && !!target && !samePose(target, member.model.handle);
+    }
+    if (!moved) return;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      if (member && targets[index]) this.connectedOf(member.placeable);
+    }
+    this.eachTogether(2, this.askLeftJoints);
+    const { mainShape } = this.layoutLink;
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets[index];
-      if (!member?.model || !target) continue;
-      const standing = member.model.handle;
-      if (samePose(target, standing)) continue;
-      const { model } = this.connectedOf(member.placeable);
-      this.search.evaluate(model, standing, this.memberMates);
-      const before = this.jointsBefore.count(this.memberMates);
-      this.search.evaluate(model, target, this.memberMates);
+      if (!member || !target) continue;
+      const standing = member.model?.handle;
+      let before: PartnerCounts | null = null;
+      if (standing) {
+        this.standingJoints.mates(this.memberMates, mainShape);
+        before = this.jointsBefore.count(this.memberMates);
+      }
+      this.movedJoints.mates(this.memberMates, mainShape);
+      if (!standing || !before || samePose(target, standing)) continue;
       addLeftJoints(before, this.jointsAfter.count(this.memberMates), this.leftJoints);
     }
   };
+
+  private readonly standingJoints = new KeptAnswer();
+  private readonly movedJoints = new KeptAnswer();
+
+  private readonly askLeftJoints = (side: number): void => {
+    const held = this.leftHeld;
+    const targets = this.leftTargets;
+    if (held === null || targets === null) return;
+    if (side === 0) this.askGroupMates(held, targets, true, this.standingJoints);
+    else this.askGroupMates(held, targets, false, this.movedJoints);
+  };
+
+  private askGroupMates(
+    held: GroupEdit,
+    poses: ReadonlyArray<PlacementPose>,
+    standing: boolean,
+    into: KeptAnswer,
+  ): void {
+    const link = this.layoutLink;
+    const words = link.request();
+    const countAt = words.count;
+    words.push(0);
+    let count = 0;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      const pose = poses[index];
+      if (!member || !pose) continue;
+      const at = standing ? member.model?.handle : pose;
+      if (!at) continue;
+      words.push(link.modelId(this.connectedOf(member.placeable).model));
+      words.pose(at);
+      count++;
+    }
+    words.words[countAt] = count;
+    const answer = link.ask(LAYOUT_ASK.groupEvaluate);
+    into.keep(answer, answer.next());
+  }
 
   private askTogether(count: number, ask: (question: number) => void): void {
     const shapesWait = this.heldShapesWait;
@@ -27846,27 +27981,6 @@ export class Editor implements IEditor, IEditedWorld {
       throw error;
     }
   }
-
-  private readonly askLeftJoint = (question: number): void => {
-    const index = question >> 1;
-    const member = this.leftHeld?.models[index];
-    const target = this.leftTargets?.[index];
-    if (!member?.model || !target || samePose(target, member.model.handle)) return;
-    const pose = (question & 1) === 0 ? member.model.handle : target;
-    this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.memberMates);
-  };
-
-  private readonly countLeftTogether = (): void => {
-    const { owed } = this.layoutLink;
-    try {
-      this.countLeftOfWithdrawn();
-    } catch (error) {
-      if (this.askedAnew(error, owed)) {
-        this.askTogether(2 * (this.leftHeld?.models.length ?? 0), this.askLeftJoint);
-      }
-      throw error;
-    }
-  };
 
   private opensJoins(held: GroupEdit, placement: GroupPlacement): number {
     const track = this.trackWorld.drawing();
@@ -28601,7 +28715,18 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private placeGroup(edit: GroupEdit, targets: GroupTargets, snap: boolean): GroupPlacement {
-    const refusal = this.groupRefusal(edit, targets);
+    const { owed } = this.layoutLink;
+    let refusal: RefusedClick | null;
+    try {
+      refusal = this.groupRefusal(edit, targets);
+    } catch (error) {
+      if (snap && this.askedAnew(error, owed)) {
+        this.askTogether(1, () => {
+          this.roadSnapOffset(edit.models, targets.modelPoses, edit.placedRoads);
+        });
+      }
+      throw error;
+    }
     const waits = refusal !== null && this.heldShapesWait;
     if (!snap) return { ...targets, refusal, waits };
     const offset = this.roadSnapOffset(edit.models, targets.modelPoses, edit.placedRoads);
@@ -28994,13 +29119,166 @@ export class Editor implements IEditor, IEditedWorld {
     poses: ReadonlyArray<PlacementPose>,
     held: ReadonlySet<number> = NO_COMPONENTS,
   ): RefusedClick | null {
-    const { owed } = this.layoutLink;
-    try {
-      return this.firstRefusal(check, poses, held);
-    } catch (error) {
-      if (this.askedAnew(error, owed)) this.askMembers(check, poses);
-      throw error;
+    if (poses.length > 1 && this.roadWorld instanceof LayoutRoadWorld) {
+      this.askGroupCheck(check, poses, this.roadWorld);
+      try {
+        return this.firstRefusal(check, poses, held);
+      } finally {
+        this.groupChecked = false;
+      }
     }
+    return this.firstRefusal(check, poses, held);
+  }
+
+  private groupChecked = false;
+  private groupTracked: TrackDrawing | null = null;
+  private readonly groupMembers = new KeptAnswer();
+  private readonly groupEvents = new LayoutCursor();
+  private readonly heldModelsInput = new HeldModelsInput();
+  private readonly heldModelInput = new HeldModelsInput();
+  private readonly heldModelIds = new WeakMap<
+    Placeable,
+    { readonly id: number; readonly carried: ReadonlySet<number> }
+  >();
+
+  private heldModelId(placeable: Placeable): number {
+    const carried = this.trackWorld.carriedParts(placeable);
+    const known = this.heldModelIds.get(placeable);
+    if (known?.carried === carried) return known.id;
+    const words = this.heldModelInput.reset();
+    const boxes = placeable.partBoxes;
+    words.push(0);
+    words.push(0);
+    let count = 0;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (carried.has(b / BOX_FLOATS)) continue;
+      words.copy(boxes, b, BOX_FLOATS);
+      count++;
+    }
+    words.words[1] = count;
+    const id = heldModelsOf(this.layoutLink).addModel(this.heldModelInput);
+    this.heldModelIds.set(placeable, { id, carried });
+    return id;
+  }
+
+  private askGroupCheck(
+    check: ModelCheck,
+    poses: ReadonlyArray<PlacementPose>,
+    roads: LayoutRoadWorld,
+  ): void {
+    const { models, placedRoads, trackSkip } = check;
+    const order = this.memberRanking.rank(poses, models);
+    let count = 0;
+    for (let ranked = 0; ranked < poses.length; ranked++) {
+      const index = order[ranked] ?? 0;
+      const pose = poses[index];
+      const placeable = models[index]?.placeable;
+      if (!pose || !placeable) continue;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) break;
+      count++;
+    }
+    const drawing = this.trackWorld.drawing();
+    const input = this.heldModelsInput;
+    if (drawing !== null) {
+      const words = drawing.beginHeldModels(
+        heldModelsOf(this.layoutLink),
+        input,
+        trackSkip.moving,
+        count,
+      );
+      for (let ranked = 0, k = 0; k < count; ranked++) {
+        const index = order[ranked] ?? 0;
+        const pose = poses[index];
+        const placeable = models[index]?.placeable;
+        if (!pose || !placeable) continue;
+        const { x, z, rot, yPlates } = pose;
+        const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
+        if (held === null || !isRot90(rot)) words.push(-1);
+        else {
+          this.trackWorld.ensureObstacles();
+          drawing.writeHeldModel(
+            input,
+            this.heldModelId(placeable),
+            x,
+            z,
+            yPlates * PLATE_LDU,
+            rot90Cos(rot),
+            rot90Sin(rot),
+            held,
+            trackSkip.moving,
+            trackSkip.owners,
+            this.probeSeatsStud,
+            k,
+          );
+        }
+        k++;
+      }
+    }
+    const snapRoads = this.state.snapRoads;
+    for (const { placeable } of models) {
+      this.connectedOf(placeable);
+      if (snapRoads && placeable.road) roads.surfaceKey(placeable.road);
+    }
+    const link = this.layoutLink;
+    const words = link.request();
+    words.push(RESTS_ON_TABLE_Y_PLATES);
+    words.push(placedRoads.view);
+    words.push(count);
+    for (let ranked = 0, k = 0; k < count; ranked++) {
+      const index = order[ranked] ?? 0;
+      const pose = poses[index];
+      const placeable = models[index]?.placeable;
+      if (!pose || !placeable) continue;
+      k++;
+      words.push(link.bodyId(this.connectedOf(placeable)));
+      words.pose(pose);
+      const surface = snapRoads ? placeable.road : null;
+      if (!surface) {
+        words.push(0);
+        continue;
+      }
+      const probe = this.reusedRoadProbe(surface, pose);
+      words.push(1);
+      words.push(probe.id);
+      words.push(roads.surfaceKey(surface));
+      words.push(probe.x);
+      words.push(probe.z);
+      words.push(probe.yLdu);
+      words.push(probe.rot);
+    }
+    if (drawing === null) words.push(0);
+    else {
+      words.push(1);
+      heldModelsOf(link).writeTo(words, input);
+    }
+    const answer = link.ask(LAYOUT_ASK.groupCheck);
+    this.groupMembers.keep(answer, answer.next());
+    this.groupEvents.over(this.groupMembers.kept, count * GROUP_MEMBER_WORDS + 1);
+    this.groupTracked = drawing;
+    this.groupChecked = true;
+  }
+
+  private groupTrackBlock(
+    placeable: Placeable,
+    pose: LatticePose,
+    member: number,
+  ): TrackBlock | null {
+    const drawing = this.groupTracked;
+    if (drawing === null) return null;
+    this.trackShapes.kind = "clear";
+    this.trackShapes.part = NO_CLASH_PART;
+    const probe = this.solidProbe;
+    probe.placeable = placeable;
+    probe.x = pose.x;
+    probe.z = pose.z;
+    probe.rot = pose.rot;
+    probe.yPlates = pose.yPlates;
+    return drawing.readHeldModel(
+      this.groupEvents,
+      member,
+      this.probeTakesStud,
+      this.probeMeetsTrack,
+    );
   }
 
   private firstRefusal(
@@ -29013,6 +29291,8 @@ export class Editor implements IEditor, IEditedWorld {
     components.begin(members.length);
     for (const component of held) components.support(component);
     const order = this.memberRanking.rank(poses, members);
+    const grouped = this.groupChecked;
+    let checked = 0;
     for (let ranked = 0; ranked < poses.length; ranked++) {
       this.refusalRank = ranked;
       const index = order[ranked] ?? 0;
@@ -29024,9 +29304,16 @@ export class Editor implements IEditor, IEditedWorld {
         return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label, pose));
       }
       const { yPlates } = pose;
-      const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
-      this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+      let overlapping = 0;
+      let mismatched = 0;
+      if (grouped) {
+        this.groupMembers.choice(choice);
+        overlapping = this.groupMembers.next();
+        mismatched = this.groupMembers.next();
+      } else {
+        this.search.check(this.connectedOf(placeable), pose, RESTS_ON_TABLE_Y_PLATES, choice);
+      }
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap, placeable);
       if (hit) {
         const refused = this.refusedFor(
@@ -29041,12 +29328,21 @@ export class Editor implements IEditor, IEditedWorld {
       if (choice.accepted) components.support(component);
       const low = components.lowestOf(component);
       components.offerLowest(component, index, yPlates, poses[low]?.yPlates ?? yPlates);
-      const track = this.trackPlacementReason(placeable, pose, exempt, skip);
+      const track = grouped
+        ? this.groupTrackBlock(placeable, pose, checked++)
+        : this.trackPlacementReason(placeable, pose, exempt, skip);
       if (track !== null) {
         const cause = this.unjudgedTrackReason(track) ?? track;
         return this.refusedFor(placeable.id, pose, cause, NO_ROAD_CELLS, placeable.label);
       }
-      const road = this.roadOverlap(placeable, placedRoads, pose);
+      const road = grouped
+        ? overlapping === 0
+          ? null
+          : {
+              reason: roadOverlapReason(overlapping),
+              counts: { mismatchedCells: mismatched, overlappingCells: overlapping },
+            }
+        : this.roadOverlap(placeable, placedRoads, pose);
       if (road) {
         return this.refusedFor(placeable.id, pose, road.reason, road.counts, placeable.label);
       }
@@ -29084,6 +29380,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private askMembers(check: ModelCheck, poses: ReadonlyArray<PlacementPose>): void {
+    const roads = this.roadWorld;
+    if (poses.length > 1 && roads instanceof LayoutRoadWorld) {
+      this.askTogether(1, () => this.askGroupCheck(check, poses, roads));
+      this.groupChecked = false;
+      return;
+    }
     const { models, exempt, placedRoads, trackSkip } = check;
     const order = this.memberRanking.rank(poses, models);
     this.askOnward(poses.length, 3, (rank, kind) => {
@@ -29393,13 +29695,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...(riders.pieces.length > 0 && { ridesAlong: new Set(riders.pieces) }),
     };
     const consists = this.ridingRequests(edit, placement);
-    this.groupJoins =
-      pins.length > 0 ||
-      this.matedJoints(
-        edit,
-        edit.models.map((_, index) => index),
-        modelPoses,
-      ) > 0;
+    this.groupJoins = pins.length > 0 || this.joinsGroup(edit, modelPoses);
     const applied = this.history.commit(
       kind,
       requests,

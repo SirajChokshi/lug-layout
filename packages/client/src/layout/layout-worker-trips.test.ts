@@ -313,7 +313,7 @@ it("asks the layout worker each question once and reads at most one unanswered q
     selected,
     started,
     held,
-    asked: answers >= count && answers <= 3 * count,
+    asked: answers > 0 && answers < count,
     readAgain: waited - answers <= answers ? "at most once per answer" : waited - answers,
     after: standing(opened),
   }).toEqual({

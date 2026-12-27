@@ -219,6 +219,52 @@ impl Clearance {
         self.first_overlap(placed, joined_in, &joined, &[], false)
     }
 
+    pub fn overlaps_into(
+        &self,
+        placed: Placed<'_>,
+        out: &mut Vec<i32>,
+    ) -> Result<(), ClearanceError> {
+        out.clear();
+        let Placed {
+            outline,
+            bounds,
+            x,
+            z,
+        } = placed;
+        let range = cell_range(bounds, x, z)?;
+        let mut scratch = self.scratch.borrow_mut();
+        if scratch.visit.len() < self.boxes.len() {
+            scratch.visit.resize(self.boxes.len(), 0);
+        }
+        scratch.generation = scratch.generation.wrapping_add(1);
+        if scratch.generation == u32::MAX {
+            scratch.visit.fill(0);
+            scratch.generation = 1;
+        }
+        let generation = scratch.generation;
+        for cx in range.x0..=range.x1 {
+            for cz in range.z0..=range.z1 {
+                let Some(members) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &member in members {
+                    let id = member as usize;
+                    if scratch.visit[id] == generation {
+                        continue;
+                    }
+                    scratch.visit[id] = generation;
+                    if boxes_overlap(bounds, x, z, &self.boxes[id])
+                        && polygons_overlap(outline, x, z, self.outline(id), 0.0, 0.0)
+                    {
+                        out.push(id as i32);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        Ok(())
+    }
+
     pub fn covering(&self, x: f64, z: f64, out: &mut Vec<i32>) -> Result<(), ClearanceError> {
         out.clear();
         let range = cell_range(&[x, z, x, z], 0.0, 0.0)?;

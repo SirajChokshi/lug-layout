@@ -194,7 +194,11 @@ import {
   type KernelDescent,
   type KernelDescentPlan,
   type TableCover,
+  HELD_MODEL_EVENT,
+  type LayoutCursor,
+  type LayoutWords,
 } from "@brr/domain";
+import { HeldModelsInput, type HeldModelsLink } from "../layout/layout-group-check.ts";
 import { isLayoutPending, type LayoutTrackEngine } from "../layout/layout-link.ts";
 import type { Reason, Subject } from "@brr/schema/outcome";
 import {
@@ -790,6 +794,15 @@ interface ModelBlock {
   studs: boolean;
 }
 const NO_POSES: ReadonlyArray<Pose16> = [];
+
+interface HeldScene {
+  readonly bands: ReadonlyArray<readonly [number, number]>;
+  readonly support: TrackSupport | null;
+  readonly pieces: ReadonlyArray<TrackPiece>;
+  readonly layers: ReadonlyArray<SolidLayer>;
+  readonly studs: ReadonlyArray<StudLayer>;
+}
+
 const RECT_OUTLINE_FLOATS = 8;
 const TRACK_BLOCK: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
 const DESCENT_LOOPS_BLOCK: TrackBlock = { code: TRACK_REASON.crossesRun, subjects: [] };
@@ -5814,6 +5827,216 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return block.field === null ? null : block.field.describe(block.id);
   }
 
+  private heldScene: HeldScene | null = null;
+  private readonly heldPieceFields: DragField[][] = [];
+  private readonly heldSceneInput = new HeldModelsInput();
+
+  private servedHeldScene(link: HeldModelsLink): HeldScene {
+    const known = this.heldScene;
+    if (
+      known !== null &&
+      link.sceneOf === known &&
+      known.bands === this.pieceBands &&
+      known.support === this.support &&
+      known.pieces === this.pieces
+    ) {
+      return known;
+    }
+    const input = this.heldSceneInput;
+    const words = input.reset();
+    const layers: SolidLayer[] = [];
+    const studs: StudLayer[] = [];
+    words.push(this.pieceBands.length);
+    for (const [low, high] of this.pieceBands) {
+      const solid = this.bands.solidLayers(low, high);
+      words.push(solid.length);
+      for (const layer of solid) {
+        layers.push(layer);
+        input.clearance(layer.field.clearance.engineHandle());
+        words.push(layer.bottomLdu);
+        words.push(layer.topLdu);
+        words.push(layer.exact === EXACT_NONE ? 0 : 1);
+        words.push(layer.placementOf.length);
+        for (const placement of layer.placementOf) {
+          words.push(placement);
+          if (layer.exact === EXACT_NONE) continue;
+          const rings = this.exactRings(layer, placement);
+          words.push(rings.length);
+          for (const ring of rings) {
+            words.push(ring.length / 2);
+            words.copy(ring, 0, ring.length);
+          }
+        }
+      }
+      const studLayers = this.studLayers(low, high);
+      words.push(studLayers.length);
+      for (const layer of studLayers) {
+        studs.push(layer);
+        input.clearance(layer.clearance.engineHandle());
+        words.push(layer.bottomLdu);
+        words.push(layer.topLdu);
+        words.push(layer.placement.length);
+        for (let s = 0; s < layer.placement.length; s++) {
+          words.push(layer.placement[s] ?? NO_OBSTACLE);
+          words.push(layer.x16[s] ?? 0);
+          words.push(layer.z16[s] ?? 0);
+          words.push(layer.shape[s] ?? NO_STUD_SHAPE);
+          words.push(layer.code[s] ?? 0);
+          words.push(layer.size[s] ?? 0);
+        }
+      }
+    }
+    link.setScene(input);
+    const scene: HeldScene = {
+      bands: this.pieceBands,
+      support: this.support,
+      pieces: this.pieces,
+      layers,
+      studs,
+    };
+    this.heldScene = scene;
+    link.sceneOf = scene;
+    return scene;
+  }
+
+  beginHeldModels(
+    link: HeldModelsLink,
+    input: HeldModelsInput,
+    moving: ReadonlySet<number>,
+    count: number,
+  ): LayoutWords {
+    this.servedHeldScene(link);
+    const words = input.reset();
+    words.ids(moving);
+    words.push(count);
+    return words;
+  }
+
+  writeHeldModel(
+    input: HeldModelsInput,
+    model: number,
+    x: number,
+    z: number,
+    yLdu: number,
+    cos: number,
+    sin: number,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+    seated: StudSeatProbe,
+    member: number,
+  ): void {
+    const words = input.floats;
+    words.push(model);
+    words.push(x);
+    words.push(z);
+    words.push(yLdu);
+    words.push(cos);
+    words.push(sin);
+    const turn = held.turn;
+    const carried = this.carriedJoinOwners;
+    carried.clear();
+    if (turn !== null) {
+      this.addHeldJoins(PLACEMENT_OWNERS, turn, 0, turn.pieces, held, moving, carried);
+    }
+    const joined = this.withSeatedRamps(PLACEMENT_OWNERS, carried, seated);
+    words.list(joined.ids, joined.count);
+    words.list(carried.ids, carried.count);
+    const fields = (this.heldPieceFields[member] ??= []);
+    fields.length = 0;
+    const countAt = words.count;
+    words.push(0);
+    if (turn === null) return;
+    const box = this.collisionBox;
+    for (let p = 0; p < turn.pieces; p++) {
+      const pieceOutline = this.outlines.get(turn.catalogIndex[p] ?? NO_PIECE);
+      if (!pieceOutline) continue;
+      const outline = this.heldOutlineInto(
+        pieceOutline,
+        turn,
+        p,
+        held,
+        this.framedScratchFor(pieceOutline.length),
+      );
+      outlineBox(outline, box, 0);
+      const yPlates = held.yPlates + (turn.yPlates[p] ?? 0);
+      const field = this.bands.reaching(
+        yPlates,
+        yPlates,
+        writeChunkSquares(box, this.chunkSquareScratch),
+      ).field;
+      fields.push(field);
+      input.clearance(field.clearance.engineHandle());
+      words.push(outline.length / 2);
+      words.copy(outline, 0, outline.length);
+      if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
+        const owners = this.heldPieceOwners;
+        owners.clear();
+        this.addHeldJoins(field, turn, p, p + 1, held, moving, owners);
+        words.list(owners.ids, owners.count);
+      } else words.push(0);
+      words.list(this.skippedIds(field, moving, movingOwners));
+    }
+    words.words[countAt] = fields.length;
+  }
+
+  readHeldModel(
+    answer: LayoutCursor,
+    member: number,
+    takes: StudTakeProbe,
+    meets: HeldMeets,
+  ): TrackBlock | null {
+    const scene = this.heldScene;
+    let block: TrackBlock | null = null;
+    let stopped = false;
+    let begun = false;
+    for (let kind = answer.next(); kind !== HELD_MODEL_EVENT.end; kind = answer.next()) {
+      const at = answer.next();
+      const id = answer.next();
+      if (stopped || scene === null) continue;
+      switch (kind) {
+        case HELD_MODEL_EVENT.blocked:
+        case HELD_MODEL_EVENT.joined: {
+          const field = scene.layers[at]?.field;
+          if (!field) break;
+          if (kind === HELD_MODEL_EVENT.joined) {
+            if (!begun) this.beginHeldVerdicts();
+            begun = true;
+            if (this.heldClearOf(field.placementOf(id) ?? NO_OBSTACLE, meets)) break;
+          }
+          block = field.describe(id);
+          stopped = true;
+          break;
+        }
+        case HELD_MODEL_EVENT.stud: {
+          const layer = scene.studs[at];
+          if (!layer) break;
+          const taken = takes(
+            layer.x16[id] ?? 0,
+            layer.z16[id] ?? 0,
+            layer.bottomLdu * SIXTEENTHS_PER_LDU,
+            layer.shape[id] ?? NO_STUD_SHAPE,
+          );
+          if (taken) break;
+          block = TRACK_BLOCK;
+          stopped = true;
+          break;
+        }
+        case HELD_MODEL_EVENT.studBlocked:
+          block = TRACK_BLOCK;
+          stopped = true;
+          break;
+        case HELD_MODEL_EVENT.pieceBlocked:
+          block = this.heldPieceFields[member]?.[at]?.describe(id) ?? null;
+          stopped = true;
+          break;
+        default:
+          throw new RangeError(`unknown held model event ${kind}`);
+      }
+    }
+    return block;
+  }
+
   modelTrackPlacement(
     rectsIn: SolidRects,
     held: Readonly<HeldTrackPose>,
@@ -6546,7 +6769,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return coefficients;
   }
 
-  private withSeatedRamps(field: DragField, joined: OwnerList, seated: StudSeatProbe): OwnerList {
+  private withSeatedRamps(
+    field: Pick<DragField, "pieceOwner">,
+    joined: OwnerList,
+    seated: StudSeatProbe,
+  ): OwnerList {
     const rows = this.rampEndRows();
     if (rows.length === 0) return joined;
     const owners = this.seatedRampOwners;

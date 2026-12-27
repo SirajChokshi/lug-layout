@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 98;
+export const LAYOUT_PROTOCOL = 99;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -3967,6 +3967,17 @@ export class LayoutKernel {
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return Array.from({ length: kept }, (_, k) => words[out + k] ?? 0);
+  }
+
+  trackHeldModels(op: number, input: Float64Array, length: number): Float64Array {
+    this.floatsView(length).set(input.subarray(0, length));
+    const count = this.exports.brr_layout_track_held_models(op, length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    );
   }
 
   trackStrokeLines(asked: KernelStrokeLines): Float64Array {
