@@ -2709,6 +2709,27 @@ it.each([
   },
 );
 
+it("releases the previous world's unused meshes after drawing the next world, keeping the meshes the next world reuses and what they share", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette(palette([part("a", 20), part("b", 20), part("c", 20)]));
+  backend.setChunk(1, chunkWith([{ part: 0 }, { part: 1 }, { part: 2 }]));
+  drawnScene(backend);
+  const previous = renderablesUnder(placedRecord(backend).group);
+  const watch = new DisposeWatch();
+  watch.watch(previous);
+  const reused = previous[0];
+
+  backend.deleteChunk(1);
+  backend.setChunk(2, chunkOf(0));
+  backend.releaseRetiredRows();
+  drawnScene(backend);
+  const current = renderablesUnder(placedRecord(backend, 2).group);
+
+  expect(previous).toHaveLength(3);
+  expect(current).toEqual([reused]);
+  expect(watch.disposedAmong(previous)).toEqual(["Mesh object", "Mesh object"]);
+});
+
 const SHADOWS_ONLY = {
   plastic: false,
   gtao: false,
