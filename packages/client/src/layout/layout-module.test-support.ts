@@ -51,6 +51,8 @@ import {
 import type { ILayoutDrive, LayoutLink } from "./layout-link.ts";
 import { layoutModuleError } from "./layout-module-installer.ts";
 
+let compiledLayout: Promise<WebAssembly.Module> | undefined;
+
 export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
   return engineModuleBytes("layout");
 }
@@ -68,7 +70,8 @@ export function layoutKernelOf(module: WebAssembly.Module): LayoutKernel {
 }
 
 export async function layoutKernelForTests(): Promise<LayoutKernel> {
-  return layoutKernelOf(new WebAssembly.Module(await layoutModuleBytes()));
+  compiledLayout ??= layoutModuleBytes().then((bytes) => new WebAssembly.Module(bytes));
+  return layoutKernelOf(await compiledLayout);
 }
 
 export interface LoopbackLayout {

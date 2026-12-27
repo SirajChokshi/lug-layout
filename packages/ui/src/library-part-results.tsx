@@ -125,7 +125,7 @@ export function LibraryPartRow({
         }
         disabled={readOnly || busy || chosen === undefined}
         aria-busy={pendingHere}
-        aria-pressed={isHeld(chosen)}
+        aria-pressed={heldColor !== undefined}
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
         {...(readOnly ? {} : prepare(chosen))}

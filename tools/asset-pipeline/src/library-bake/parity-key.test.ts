@@ -1,11 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { WASM_PARITY_INPUTS, wasmParityInputFiles, wasmParityKey } from "./parity-key.ts";
+import { engineInputFiles, engineKey } from "../../../../.github/actions/engine-wasm/cache.ts";
+import {
+  compileParityInputFiles,
+  compileParityKey,
+  WASM_PARITY_INPUTS,
+  wasmParityInputFiles,
+  wasmParityKey,
+} from "./parity-key.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
@@ -17,6 +24,7 @@ const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
   "${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
+const ENGINE_ACTION = "./.github/actions/engine-wasm";
 const REUSE_CONDITION =
   "${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
 const RECORD_CONDITION =
@@ -272,8 +280,13 @@ function cargoBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string
 
 const ENGINE_PACKAGE = "packages/engine-wasm";
 
+function isEngineAction(command: string): boolean {
+  return command.split("\n").some((line) => line.trim() === `uses: ${ENGINE_ACTION}`);
+}
+
 function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string> {
-  if (!commands.includes(ENGINE_BUILD_COMMAND)) return [];
+  if (!commands.some((command) => command === ENGINE_BUILD_COMMAND || isEngineAction(command)))
+    return [];
   const manifest = JSON.parse(readRepoFile(`${ENGINE_PACKAGE}/package.json`));
   const builds = String(manifest.scripts.build)
     .split("&&")
@@ -291,6 +304,7 @@ function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<strin
     .map(({ program }) => repoPath(resolve(repoRoot, ENGINE_PACKAGE, program)));
   return [
     ENGINE_PACKAGE,
+    ".github/actions/engine-wasm",
     ...wrappers,
     ...cargoBuildInputs(crates.map((crate) => `${CARGO_BUILD_COMMAND}-p ${crate}`)),
   ];
@@ -444,13 +458,13 @@ describe("the WASM parity key", () => {
     ).toBeGreaterThan(0);
     expect(
       dependents
-        .map(conditionOf)
         .filter(
-          (condition) =>
-            condition !== PARITY_GATE &&
-            condition !== REUSE_CONDITION &&
-            condition !== RECORD_CONDITION,
-        ),
+          (step) =>
+            conditionOf(step) !== PARITY_GATE &&
+            conditionOf(step) !== REUSE_CONDITION &&
+            conditionOf(step) !== RECORD_CONDITION,
+        )
+        .map(conditionOf),
     ).toEqual([]);
     expect(
       dependents
@@ -473,7 +487,8 @@ describe("the WASM parity key", () => {
           (command) =>
             !command.startsWith(E2E_FILTER_COMMAND) &&
             !command.startsWith(CARGO_BUILD_COMMAND) &&
-            command !== ENGINE_BUILD_COMMAND,
+            command !== ENGINE_BUILD_COMMAND &&
+            !isEngineAction(command),
         ),
       ).toEqual([]);
 
@@ -582,4 +597,128 @@ describe("the WASM parity key", () => {
       dispatchMiss: "sweeps",
     });
   });
+});
+
+describe("the compile parity key", () => {
+  it(
+    "covers every module the compile sweep loads and every crate of its compiler build",
+    () => {
+      const files = new Set(compileParityInputFiles(repoRoot));
+      const { files: loaded, optionsReached } = filesLoadedBy([e2eScript("library-bake-parity")]);
+      expect([...optionsReached]).toContain("tools/e2e/src/library-bake-parity.ts");
+      expect([...loaded].filter((file) => !files.has(file))).toEqual([]);
+
+      const build = new Set<string>(engineInputFiles(repoRoot));
+      const engine = engineBuildInputs([ENGINE_BUILD_COMMAND]);
+      const compiler = crateDirsBuiltWith("brick-compile-wasm");
+      for (const dir of compiler) {
+        expect({
+          dir,
+          missing: trackedFilesUnder(dir).filter((file) => !files.has(file) || !build.has(file)),
+        }).toEqual({ dir, missing: [] });
+      }
+      for (const input of engine) {
+        const manifest = input.startsWith("crates/") ? `${input}/Cargo.toml` : input;
+        expect({
+          input,
+          missing: trackedFilesUnder(manifest).filter((file) => !build.has(file)),
+        }).toEqual({ input, missing: [] });
+      }
+      expect(files.has("crates/brick-layout-wasm/src/lib.rs")).toBe(false);
+      expect(files.has("tools/e2e/src/track-geometry-parity.ts")).toBe(false);
+    },
+    LOADING_TIMEOUT_MS,
+  );
+
+  it(
+    "changes for inputs of the compile sweep and stays the same for unrelated jobs and crates",
+    async () => {
+      scratch = await mkdtemp(join(tmpdir(), "compile-parity-key-"));
+      const original = compileParityInputFiles(repoRoot);
+      const copied = new Set([
+        ...original,
+        ...trackedFilesUnder("crates").filter((file) => file.endsWith("/Cargo.toml")),
+        "crates/brick-layout-wasm/src/lib.rs",
+        ...trackedFilesUnder("crates/brick-sim-wasm"),
+      ]);
+      for (const file of copied) {
+        await mkdir(dirname(join(scratch, file)), { recursive: true });
+        await copyFile(join(repoRoot, file), join(scratch, file));
+      }
+      execFileSync("git", ["init", "-q"], { cwd: scratch });
+      execFileSync("git", ["add", "."], { cwd: scratch });
+
+      const initial = compileParityKey(scratch);
+      const initialBuild = engineKey(scratch);
+      expect(compileParityKey(scratch)).toBe(initial);
+
+      const change = async (file: string, edit: (text: string) => string): Promise<void> => {
+        const path = join(scratch, file);
+        const before = readFileSync(path, "utf8");
+        await writeFile(path, edit(before));
+      };
+
+      const workflowPath = ".github/workflows/ci.yml";
+      const workflow = readFileSync(join(scratch, workflowPath), "utf8");
+
+      await change(workflowPath, (text) =>
+        text.replace(
+          "\n  track-geometry-parity:\n",
+          "\n  track-geometry-parity:\n    # unrelated\n",
+        ),
+      );
+      expect(compileParityKey(scratch)).toBe(initial);
+      await writeFile(join(scratch, workflowPath), workflow);
+
+      await change("crates/brick-layout-wasm/src/lib.rs", (text) => `${text}\n// unrelated\n`);
+      expect(compileParityKey(scratch)).toBe(initial);
+
+      const relevant: Array<[string, (text: string) => string]> = [
+        [
+          workflowPath,
+          (text) => text.replace("\n  compile-parity:\n", "\n  compile-parity:\n    # changed\n"),
+        ],
+        [workflowPath, (text) => text.replace("\nenv:\n", "\nenv:\n  # changed\n")],
+        [
+          workflowPath,
+          (text) =>
+            text.replace("\n  library-prebuild:\n", "\n  library-prebuild:\n    # changed\n"),
+        ],
+        ["crates/brick-compile/src/lib.rs", (text) => `${text}\n// changed\n`],
+        ["crates/brick-layout-wasm/Cargo.toml", (text) => `${text}\n# changed\n`],
+        ["tools/e2e/src/library-bake-parity.ts", (text) => `${text}\n// changed\n`],
+        ["tools/asset-pipeline/library-bake.json", (text) => `${text}\n`],
+        ["tools/asset-pipeline/ldraw.lock.json", (text) => `${text}\n`],
+      ];
+      for (const [file, edit] of relevant) {
+        const path = join(scratch, file);
+        const before = readFileSync(path, "utf8");
+        await change(file, edit);
+        expect({ file, unchanged: compileParityKey(scratch) === initial }).toEqual({
+          file,
+          unchanged: false,
+        });
+        await writeFile(path, before);
+      }
+
+      const compilerManifest = "crates/brick-compile-wasm/Cargo.toml";
+      await change(compilerManifest, (text) =>
+        text.replace(
+          "\n[dependencies]\n",
+          '\n[dependencies]\nbrick-sim-wasm = { path = "../brick-sim-wasm" }\n',
+        ),
+      );
+      expect(compileParityInputFiles(scratch)).toContain("crates/brick-sim-wasm/src/lib.rs");
+      expect(engineKey(scratch)).not.toBe(initialBuild);
+      await writeFile(
+        join(scratch, compilerManifest),
+        readFileSync(join(repoRoot, compilerManifest)),
+      );
+
+      const beforeBakeData = engineKey(scratch);
+      await change("tools/asset-pipeline/library-bake.json", (text) => `${text}\n`);
+      expect(engineKey(scratch)).toBe(beforeBakeData);
+    },
+    LOADING_TIMEOUT_MS,
+  );
 });

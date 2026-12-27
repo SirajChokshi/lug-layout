@@ -1,6 +1,7 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import type { ChunkInstances, GhostGlyphs, GhostVerdict, ISceneBackend } from "@brr/render";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { Editor } from "./editor.ts";
@@ -46,7 +47,7 @@ async function holdingASecondWallPastTheStage() {
   expect(
     await editor.importModelFile({ name: WALL, bytes: new TextEncoder().encode(USERS_WALL) }),
   ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const wall = editor.snapshot().modelImport?.item;
   if (!wall) throw new Error(`${WALL} didn't import`);
   await chosen(editor, wall);
@@ -100,7 +101,7 @@ function windowsRebuilding(
 
 async function importedItem(editor: Editor, name: string, ldraw: string): Promise<string> {
   expect(await editor.importModelFile({ name, bytes: new TextEncoder().encode(ldraw) })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;
