@@ -6580,6 +6580,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
+      this.dropDownloadClick();
       this.chooseItemNow(null);
     }
     if (this.state.mode === "table") this.setTableTool(false);
@@ -10774,8 +10775,7 @@ export class Editor implements IEditor, IEditedWorld {
   } | null = null;
 
   deferPointerGesture(ndcX: number, ndcY: number): DeferredPointerGesture | null {
-    if (this.editing !== 0 || (this.queuedEdits.length === 0 && this.afterQueuedClick.length === 0))
-      return null;
+    if (this.editing !== 0 || (this.queuedEdits.length === 0 && !this.clickWaits())) return null;
     this.cancelledQueuedDrag = false;
     const press =
       this.state.mode === "select" &&
@@ -10799,6 +10799,11 @@ export class Editor implements IEditor, IEditedWorld {
     ): void => {
       const execute = (): void => {
         if (gesture.cancelled) return;
+        const kept = this.actionInputs.get(execute);
+        if (kept !== undefined && this.clickWaits()) {
+          this.queueBehindClick(execute, kept);
+          return;
+        }
         if (
           this.replayingInput !== null &&
           this.state.mode !== initialMode &&
@@ -10809,7 +10814,7 @@ export class Editor implements IEditor, IEditedWorld {
         }
         run();
       };
-      if (this.queuedEdits.length === 0 && this.afterQueuedClick.length === 0) {
+      if (this.queuedEdits.length === 0 && !this.clickWaits()) {
         execute();
         return;
       }
@@ -11375,7 +11380,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
       if (this.tracks.dragging() || this.tracks.piering()) return;
       if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
@@ -11423,7 +11428,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   raiseTrack(plates: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "track") return;
       const change = (this.pendingTrackRaise ??= {
         owner: this.activeEdit,
@@ -11461,7 +11466,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setTrackRampPlates(plates: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (!this.tracks.setRampPlates(plates)) return;
       if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
       else this.repaintTrackPreview();
@@ -11470,7 +11475,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setTrackBuildPiers(on: boolean): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.readOnly) return;
       this.tracks.setBuildPiers(on);
       this.preparePiers();
@@ -11479,7 +11484,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cycleTrackChoice(step: 1 | -1): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "track") return;
       if (this.tracks.resizeHeld(step)) {
         this.showHeldPiece();
@@ -11491,7 +11496,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   downToTable(eventTimeMs: number): void {
     let lowering = false;
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "track" || this.state.readOnly) return;
       if (!lowering && !this.tracks.dragging()) {
         if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
@@ -11507,7 +11512,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectTrackChoice(index: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "track") return;
       const view = this.tracks.selectChoice(index);
       if (view) this.update(view);
@@ -11535,7 +11540,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   closeTrackLoop(key: string | null, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
       if (this.tracks.dragging() || this.tracks.piering()) return;
       const lay = this.tracks.closeLoop(key);
@@ -11546,7 +11551,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseTrackBrush(brush: string): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
       if (!choice) return;
       if (this.state.mode === "track" && choice.tool !== null) {
@@ -11560,7 +11565,7 @@ export class Editor implements IEditor, IEditedWorld {
   chooseItem(id: string | null): void {
     this.forgetPick();
     this.settleEdit(() => {
-      if (id === null && this.queuedClick?.waitsOn === "download") this.queueClick(null);
+      if (id === null) this.dropDownloadClick();
       this.chooseItemNow(id);
     });
   }
@@ -11984,7 +11989,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   throwSelectedSwitches(eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.mode !== "select" || this.gesture || this.state.readOnly) return;
       this.attemptThrow(this.tracks.throwSwitches(this.selection.pieces), eventTimeMs);
     });
@@ -12009,7 +12014,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cycleConnector(): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.tracks.holding()) {
         this.tracks.nextConnector();
         this.showHeldPiece();
@@ -12022,7 +12027,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   mirrorPiece(eventTimeMs: number): void {
     const members = this.selection.members;
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const item = this.tracks.mirror();
       if (item !== null) {
         this.update({ activeItem: item });
@@ -13440,6 +13445,13 @@ export class Editor implements IEditor, IEditedWorld {
     else this.queueAction(run, this.failedInput ?? undefined);
   }
 
+  private settleAfterClick(run: () => void): void {
+    const inTurn = (): void => {
+      if (!this.waitsBehindClick(inTurn)) run();
+    };
+    this.settleEdit(inTurn);
+  }
+
   private readonly nestedPending: Array<() => void> = [];
 
   private nestedEdit(run: () => void): void {
@@ -13541,7 +13553,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.queuedEdits.length > 0 ||
       this.deferredWork.size > 0 ||
       this.plans.editsWaiting() ||
-      this.queuedClick?.waitsOn === "layout";
+      this.clickKept();
     if (waiting === this.waitingNow) return;
     this.waitingNow = waiting;
     this.waitingListeners.forEach(callListener);
@@ -16355,9 +16367,27 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private waitsBehindClick(run: () => void): boolean {
-    if (!this.clickQueued() && this.afterQueuedClick.length === 0) return false;
+    if (this.editing === 0 && this.queuedEdits.length > 0) {
+      this.queueAction(run);
+      return true;
+    }
+    if (!this.clickWaits()) return false;
     this.queueBehindClick(run, this.saveActionInput());
     return true;
+  }
+
+  private clickWaits(): boolean {
+    return this.clickQueued() || this.afterQueuedClick.length > 0;
+  }
+
+  private dropDownloadClick(): void {
+    if (this.queuedClick?.waitsOn === "download") this.queueClick(null);
+  }
+
+  private dropWaitingInput(): void {
+    this.queuedEdits.length = 0;
+    this.afterQueuedClick.length = 0;
+    this.queueClick(null);
   }
 
   private clickKept(): boolean {
@@ -16429,6 +16459,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const tracked = this.tippedClickHover;
     const live = this.liveActionInput;
+    const before = this.saveActionInput();
     const pointer = {
       hovering: tracked?.deferred ? tracked.hovering : (live?.hovering ?? this.hovering),
       ndcX: live?.pointerNdcX ?? this.pointerNdcX,
@@ -16447,6 +16478,7 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       if (isLayoutPending(error)) {
         this.moveClickTo(queued, this.active?.id ?? this.state.pendingItem ?? queued.item);
+        this.writeActionCursor(before);
       }
       throw error;
     } finally {
@@ -16466,6 +16498,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.tippedClickHover = null;
     if (remaining !== null || this.afterQueuedClick.length > 0) {
+      this.writeActionCursor(before);
       this.deferredHover = true;
       return;
     }
@@ -17200,7 +17233,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
     }
-    if (this.clickQueued() || this.afterQueuedClick.length > 0) {
+    if (this.clickWaits()) {
       if (hit()) this.waitsBehindClick(() => this.clickWith(aimedAlready, pick, eventTimeMs));
       return;
     }
@@ -20015,10 +20048,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setMeasuring(on: boolean): void {
-    if (this.editing === 0 && this.queuedEdits.length > 0) {
-      this.queueAction(() => this.setMeasuring(on));
-      return;
-    }
+    if (this.waitsBehindClick(() => this.setMeasuring(on))) return;
     if (on === (this.state.mode === "measure")) return;
     if (!on) {
       this.measure?.cancel();
@@ -20027,7 +20057,6 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready") return;
-    if (this.waitsBehindClick(() => this.setMeasuring(true))) return;
     this.forgetPick();
     this.holdItem(null);
     this.select([]);
@@ -20035,10 +20064,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setTableTool(on: boolean): void {
-    if (this.editing === 0 && this.queuedEdits.length > 0) {
-      this.queueAction(() => this.setTableTool(on));
-      return;
-    }
+    if (this.waitsBehindClick(() => this.setTableTool(on))) return;
     if (on === (this.state.mode === "table")) return;
     if (!on) {
       this.tables?.arm(null);
@@ -20048,7 +20074,6 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready" || this.state.readOnly) return;
-    if (this.waitsBehindClick(() => this.setTableTool(true))) return;
     this.forgetPick();
     this.holdItem(null);
     this.select([]);
@@ -20058,13 +20083,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   armTableType(typeId: number | null): void {
-    if (this.editing === 0 && this.queuedEdits.length > 0) {
-      this.queueAction(() => this.armTableType(typeId));
-      return;
-    }
+    if (this.waitsBehindClick(() => this.armTableType(typeId))) return;
     const tables = this.tables;
     if (!tables) return;
-    if (typeId !== null && this.waitsBehindClick(() => this.armTableType(typeId))) return;
     if (typeId !== null) {
       this.setTableTool(true);
       if (this.state.mode !== "table") return;
@@ -20074,17 +20095,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   armAisles(on: boolean): void {
-    if (this.editing === 0 && this.queuedEdits.length > 0) {
-      this.queueAction(() => this.armAisles(on));
-      return;
-    }
+    if (this.waitsBehindClick(() => this.armAisles(on))) return;
     const tables = this.tables;
     if (!tables) return;
     if (!on) {
       if (tables.drawingAisles) this.setTableTool(false);
       return;
     }
-    if (this.waitsBehindClick(() => this.armAisles(true))) return;
     this.setTableTool(true);
     if (this.state.mode !== "table") return;
     tables.armAisles(true);
@@ -20123,10 +20140,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setNoteTool(tool: NoteToolKind | null): void {
-    if (this.editing === 0 && this.queuedEdits.length > 0) {
-      this.queueAction(() => this.setNoteTool(tool));
-      return;
-    }
+    if (this.waitsBehindClick(() => this.setNoteTool(tool))) return;
     const current = noteToolOf(this.state.mode);
     if (tool === current) return;
     if (tool === null) {
@@ -20135,7 +20149,6 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready") return;
-    if (this.waitsBehindClick(() => this.setNoteTool(tool))) return;
     this.forgetPick();
     if (current === null) {
       this.holdItem(null);
@@ -20235,8 +20248,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   fillTables(eventTimeMs: number): void {
     let waiting: typeof this.fillLoadWait = null;
-    this.settleEdit(() => {
-      if (waiting !== null) {
+    const fill = (): void => {
+      if (waiting === null) {
+        if (this.waitsBehindClick(fill)) return;
+      } else {
         if (
           waiting.cancelled ||
           this.history !== waiting.history ||
@@ -20254,7 +20269,8 @@ export class Editor implements IEditor, IEditedWorld {
       } finally {
         waiting = this.fillLoadWait;
       }
-    });
+    };
+    this.settleEdit(fill);
   }
 
   private waitForFillPlates(): never {
@@ -23123,6 +23139,8 @@ export class Editor implements IEditor, IEditedWorld {
   private settleTurnedRoad(): void {
     if (this.pendingTurns === HELD_TURN) return;
     if (!this.active?.road || !this.hovering) return;
+    this.forgetPendingTurnsAway();
+    if (this.pendingTurns === HELD_TURN) return;
     const settle = (): void => {
       this.settleHeldTurn();
       if (this.replayingInput === null) this.showTurned();
@@ -23149,8 +23167,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   rotate(eventTimeMs: number, direction: TurnDirection = 1): void {
-    this.settleEdit(() => {
-      if (this.waitsBehindClick(() => this.rotate(eventTimeMs, direction))) return;
+    this.settleAfterClick(() => {
       if (this.state.mode === "table") {
         if (!this.state.readOnly && this.tables?.turn()) this.showGuides();
         return;
@@ -23256,7 +23273,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectedVehicle(toward: VehicleEnd, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const vehicle = this.selection.vehicle;
       if (!vehicle || this.state.readOnly || this.gesture) return;
       const { train: handle, member } = vehicle;
@@ -23301,7 +23318,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   uncoupleSelectedVehicle(side: VehicleEnd, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const vehicle = this.selection.vehicle;
       if (!vehicle || this.state.readOnly || this.gesture) return;
       const { train: handle, member } = vehicle;
@@ -23479,7 +23496,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   turnSelectedModelTo(rot: number, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const [only, second] = this.selection.members;
       const pivot = this.selection.turnPivot(this.views);
       if (only?.kind !== "model" || second || !pivot || this.state.readOnly || this.gesture) return;
@@ -23540,7 +23557,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   removeTrain(index: number, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.readOnly) return;
       const handle = this.consists.consists()[index];
       const ref = handle ? this.consistRefs.get(handle) : undefined;
@@ -23551,7 +23568,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   deleteSelection(eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (noteToolOf(this.state.mode) !== null) {
         this.notes.deleteSelected();
         return;
@@ -23616,7 +23633,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const pivot = this.selection.turnPivot(this.views);
       if (!pivot || this.state.readOnly || this.gesture) return;
       this.withSelectionPinned(() => this.movePinnedSelection(pivot, dx, dz, eventTimeMs));
@@ -23646,7 +23663,7 @@ export class Editor implements IEditor, IEditedWorld {
     const shown = this.selection.turnPivot(this.views);
     const keepX = shown !== null && xStuds === shown.x / STUD_LDU;
     const keepZ = shown !== null && zStuds === shown.z / STUD_LDU;
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const pivot = this.selection.turnPivot(this.views);
       if (!pivot) return;
       const x = keepX && !keepZ ? pivot.x / STUD_LDU : xStuds;
@@ -23834,7 +23851,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   copySelection(): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.refusedForChild("copy")) return;
       if (!this.selection.movable) return;
       const models = this.selection.models;
@@ -23917,7 +23934,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   placeMoreLikeSelection(eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const { readOnly } = this.state;
       const selection =
         this.replayingInput !== null ? this.selection.view(this.views) : this.state.selection;
@@ -23945,10 +23962,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   pasteClipboard(): void {
     if (this.copied) this.forgetPick();
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       const copied = this.copied;
       if (!copied) return;
-      if (this.waitsBehindClick(() => this.holdCopied(copied, null))) return;
       this.holdCopied(copied, null);
     });
   }
@@ -24075,13 +24091,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   groupSelection(eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       this.regroupSelection("group", eventTimeMs);
     });
   }
 
   ungroupSelection(eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       this.regroupSelection("ungroup", eventTimeMs);
     });
   }
@@ -24125,7 +24141,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   labelSelection(patch: SelectionLabelPatch, eventTimeMs: number): void {
-    this.settleEdit(() => {
+    this.settleAfterClick(() => {
       if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
       const labels = (
         this.replayingInput !== null ? this.selection.view(this.views) : this.state.selection
@@ -29440,6 +29456,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     this.forgetReplacements();
     this.tracks.setPiering(false);
+    this.dropWaitingInput();
     this.cancelGestureNow();
     this.notes.resetWorld();
     for (const listener of this.worldClosedListeners) listener();
@@ -29484,7 +29501,7 @@ export class Editor implements IEditor, IEditedWorld {
         return placeable ? [{ placement: this.history.adopt(handle), handle, placeable }] : [];
       }),
     );
-    this.queuedEdits.length = 0;
+    this.dropWaitingInput();
     this.dropWaits(ANOTHER_WORLD_OPENED);
     this.tableFillLoad = null;
     this.fillLoadWait = null;
@@ -29493,8 +29510,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.noteQueuedEdits();
     this.deferredWork.clear();
     this.trackJoinSoundBefore = null;
-    this.queuedClick = null;
-    this.afterQueuedClick.length = 0;
     this.layoutLink.resetJournal();
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());

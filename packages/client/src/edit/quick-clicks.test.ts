@@ -13,10 +13,18 @@ const PLAIN: Parts = {
   ],
 };
 const OWN: Parts = { bricks: [SUITCASE, BRICK] };
+const TRACK: Parts = {
+  bricks: [BRICK],
+  items: ["track-piece:ldraw:74746", "track-piece:ldraw:53400", "track:ldraw:74746"],
+};
 const TURN: Step = { kind: "turn", direction: 1 };
 const ESCAPE: Step = { kind: "escape" };
 const UNDO: Step = { kind: "undo" };
 const REDO: Step = { kind: "redo" };
+const SHOW: Step = { kind: "show" };
+const DELETE: Step = { kind: "delete" };
+const FILL: Step = { kind: "fill tables" };
+const PLAN_VIEW: Step = { kind: "plan view" };
 
 const builders: Builder[] = [];
 
@@ -33,6 +41,10 @@ async function builderWith(parts: Parts): Promise<Builder> {
 
 function clickAt(x: number, z = 0): Step {
   return { kind: "click", x, z };
+}
+
+function dragAcross(x: number, toX: number, turned = false): Step {
+  return { kind: "drag", x, z: 320, toX, toZ: 320, turned };
 }
 
 function pick(part: number): Step {
@@ -120,11 +132,85 @@ const CASES: ReadonlyArray<Case> = [
     quick: [clickAt(0), clickAt(320), UNDO, UNDO, REDO, TURN, clickAt(640)],
     layout: ["part 0 at 0,0 up 0 turned 0", "part 0 at 640,0 up 0 turned 1"],
   },
+  {
+    name: "my suitcase placed just before I show another part from the Checks panel",
+    parts: OWN,
+    held: [pick(0)],
+    quick: [clickAt(0), SHOW],
+    layout: ["part 0 at 0,0 up 0 turned 0"],
+  },
+  {
+    name: "a row of turned bricks dragged out after another one was placed",
+    parts: PLAIN,
+    held: [pick(0)],
+    quick: [clickAt(0), TURN, dragAcross(320, 400)],
+    layout: [
+      "part 0 at 0,0 up 0 turned 0",
+      "part 0 at 320,320 up 0 turned 1",
+      "part 0 at 360,320 up 0 turned 1",
+      "part 0 at 400,320 up 0 turned 1",
+    ],
+  },
+  {
+    name: "a row of bricks turned while I drag it out after another one was placed",
+    parts: PLAIN,
+    held: [pick(0)],
+    quick: [clickAt(0), dragAcross(320, 400, true)],
+    layout: [
+      "part 0 at 0,0 up 0 turned 0",
+      "part 0 at 320,320 up 0 turned 1",
+      "part 0 at 360,320 up 0 turned 1",
+      "part 0 at 400,320 up 0 turned 1",
+    ],
+  },
+  {
+    name: "my suitcase placed before I drag out a turned row of them",
+    parts: OWN,
+    held: [pick(0)],
+    quick: [clickAt(0), clickAt(640), TURN, dragAcross(320, 400)],
+    layout: [
+      "part 0 at 0,0 up 0 turned 0",
+      "part 0 at 320,320 up 0 turned 1",
+      "part 0 at 360,320 up 0 turned 1",
+      "part 0 at 400,320 up 0 turned 1",
+      "part 0 at 640,0 up 0 turned 0",
+    ],
+  },
+  {
+    name: "a track piece laid just before I open the plan view",
+    parts: TRACK,
+    held: [pick(1)],
+    quick: [clickAt(0), clickAt(640), PLAN_VIEW],
+    layout: [
+      "ldraw:74746 at 0,0,0,0,0,0,0,0 up 0 heading 0",
+      "ldraw:74746 at 16,0,0,0,0,0,0,0 up 0 heading 0",
+    ],
+  },
+  {
+    name: "a table filled with bricks turned after another one was placed",
+    parts: { ...PLAIN, table: { minX: 320, minZ: 320, maxX: 480, maxZ: 400 } },
+    held: [pick(0)],
+    quick: [clickAt(0), TURN, FILL],
+    layout: [
+      "part 0 at 0,0 up 0 turned 0",
+      "part 0 at 340,360 up 0 turned 1",
+      "part 0 at 380,360 up 0 turned 1",
+      "part 0 at 420,360 up 0 turned 1",
+      "part 0 at 460,360 up 0 turned 1",
+    ],
+  },
+  {
+    name: "a brick placed twice before Escape and Delete",
+    parts: PLAIN,
+    held: [pick(0)],
+    quick: [clickAt(0), clickAt(320), ESCAPE, clickAt(320), DELETE],
+    layout: ["part 0 at 0,0 up 0 turned 0"],
+  },
 ];
 
-it.each(CASES)(
-  "keeps $name when the layout worker answers only after the last click",
-  async ({ parts, held, quick, loading = false, layout }) => {
+it.each(CASES.map((each) => [each.name, each] as const))(
+  "keeps %s when the layout worker answers only after the last click",
+  async (_name, { parts, held, quick, loading = false, layout }) => {
     const builder = await builderWith(parts);
     for (const step of held) builder.act(step);
     await builder.settled();
@@ -134,6 +220,24 @@ it.each(CASES)(
     await builder.give();
 
     expect({ placedAtOnce, layout: builder.layout() }).toEqual({ placedAtOnce: [], layout });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "shows the part in hand under my pointer after two clicks made while it loads",
+  async () => {
+    const builder = await builderWith(OWN);
+    builder.hold({ loading: true });
+    for (const step of [pick(0), clickAt(0), clickAt(320)]) builder.act(step);
+    builder.act({ kind: "point", x: 960, z: 0 });
+    await builder.give();
+    const { hover } = builder.editor.snapshot();
+
+    expect({ layout: builder.layout(), hover: hover && [hover.x, hover.z] }).toEqual({
+      layout: ["part 0 at 0,0 up 0 turned 0", "part 0 at 320,0 up 0 turned 0"],
+      hover: [960, 0],
+    });
   },
   TEST_TIMEOUT_MS,
 );
@@ -161,6 +265,7 @@ interface Walk {
 const STEPS = 12;
 const QUICK_PAUSE = 0.4;
 const LONGEST_PAUSE = 6;
+const TURNED_DRAGS = 0.3;
 const ACTS: ReadonlyArray<Step["kind"]> = [
   "click",
   "click",
@@ -174,6 +279,33 @@ const ACTS: ReadonlyArray<Step["kind"]> = [
   "point",
   "undo",
   "redo",
+];
+const BUTTONS: ReadonlyArray<Step["kind"]> = [
+  ...ACTS,
+  "drag",
+  "drag",
+  "show",
+  "plan view",
+  "ruler",
+  "ruler off",
+];
+const SELECTING: ReadonlyArray<Step["kind"]> = [
+  "click",
+  "click",
+  "click",
+  "click",
+  "turn",
+  "pick",
+  "escape",
+  "escape",
+  "point",
+  "delete",
+  "nudge",
+  "copy",
+  "paste",
+  "place more",
+  "group",
+  "undo",
 ];
 const WITHOUT_MODE = ACTS.filter((act) => act !== "mode");
 const WHILE_LOADING: ReadonlyArray<Step["kind"]> = [
@@ -209,6 +341,13 @@ function walked({ parts, xs, zs, acts = ACTS }: Walk, seed: number) {
         return { kind, direction: random() < 0.75 ? 1 : -1 };
       case "pick":
         return { kind, part: Math.floor(random() * partCount) };
+      case "drag": {
+        const x = oneOf(xs, 0);
+        const z = oneOf(zs, 0);
+        const toX = x + oneOf([200, 320], 200);
+        const toZ = z + oneOf([0, 160], 0);
+        return { kind, x, z, toX, toZ, turned: random() < TURNED_DRAGS };
+      }
       default:
         return { kind };
     }
@@ -228,6 +367,22 @@ const WALKS: ReadonlyArray<Walk> = [
     xs: [0, 40, 320, 640],
     zs: [0, 320],
     seeds: [1, 2, 3, 4, 5, 6],
+  },
+  {
+    of: "plain bricks, fill drags and buttons",
+    parts: PLAIN,
+    xs: [0, 40, 320, 640],
+    zs: [0, 320],
+    acts: BUTTONS,
+    seeds: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
+    of: "plain bricks I select, move, copy and delete",
+    parts: PLAIN,
+    xs: [0, 40, 320, 640],
+    zs: [0, 320],
+    acts: SELECTING,
+    seeds: [1, 2, 3, 4, 5, 6, 7, 8],
   },
   {
     of: "my own parts while they load",
@@ -255,10 +410,7 @@ const WALKS: ReadonlyArray<Walk> = [
   },
   {
     of: "track",
-    parts: {
-      bricks: [BRICK],
-      items: ["track-piece:ldraw:74746", "track-piece:ldraw:53400", "track:ldraw:74746"],
-    },
+    parts: TRACK,
     xs: [0, 320, 640, 960],
     zs: [0, 640],
     seeds: [2, 16, 30, 36, 47, 55],

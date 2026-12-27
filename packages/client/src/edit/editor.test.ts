@@ -411,7 +411,12 @@ import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
+import type {
+  IWorldSession,
+  ModelFileInput,
+  ModelFileOutcome,
+  ModelImportNotice,
+} from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
@@ -33642,7 +33647,7 @@ it("holds my arm at the turn I gave it with R while two clicks waited, the secon
   }).toEqual({ bothWait: true, arms: ["1600,0 y0 r0", "19,9 y5 r0"], heldTurn: 1 });
 }, 120_000);
 
-it("gives my suitcase the turn from an R pressed before its click, while the clicks before both still wait for the layout worker", async () => {
+it("gives my suitcase the turn from an R pressed before its click, while the clicks before it wait behind one that waits for the layout worker", async () => {
   const started = await editorWithHeldAnswers();
   const { editor, backend, holdAnswers, giveAnswers } = started;
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
@@ -33660,9 +33665,9 @@ it("gives my suitcase the turn from an R pressed before its click, while the cli
   await workerAnswers(started);
   holdAnswers();
   clickedDown(editor, [960, 1920, 2880]);
-  const waitBothWays = await answersUntil(
+  const clicksWaitBehindOne = await answersUntil(
     started,
-    () => editor.queuedEditsWaiting() && editor["afterQueuedClick"].length > 0,
+    () => editor["queuedClick"] !== null && editor["afterQueuedClick"].length > 0,
   );
   editor.rotate(0);
   clickedDown(editor, [3840]);
@@ -33671,12 +33676,12 @@ it("gives my suitcase the turn from an R pressed before its click, while the cli
   await queueSettled(editor);
 
   expect({
-    waitBothWays,
+    clicksWaitBehindOne,
     last: turnedPosesOf(editor)
       .map((pose) => pose.replace(/^\S+ /u, ""))
       .filter((pose) => pose.startsWith("3840,")),
     held: editor.snapshot().ghostRot,
-  }).toEqual({ waitBothWays: true, last: ["3840,0 y0 r1"], held: 1 });
+  }).toEqual({ clicksWaitBehindOne: true, last: ["3840,0 y0 r1"], held: 1 });
 }, 120_000);
 
 it("runs my clicks when the turned copy that the first one waits for can't be made: it is refused on my torso's angled shoulder, and the one after it places my arm", async () => {
@@ -33723,6 +33728,49 @@ it("runs my clicks when the turned copy that the first one waits for can't be ma
     placed: editor.snapshot().placements,
     refusedClicks: editor.refusedClicks,
   }).toEqual({ waited: true, placedAtOnce: 1, placed: 2, refusedClicks: 1 });
+}, 120_000);
+
+it("opens another world with nothing in hand while my click waits for my arm's turned copy", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    },
+  );
+  const copy = Promise.withResolvers<ModelFileOutcome>();
+  vi.spyOn(container.get(WORLD_SESSION), "addTurnedFrameVariant").mockReturnValue(copy.promise);
+  const encoder = new TextEncoder();
+  const torso = await importUserFile(
+    editor,
+    "my-standing-torso.ldr",
+    encoder.encode(MY_STANDING_TORSO),
+  );
+  const arm = await importUserFile(editor, "my-arm.ldr", encoder.encode(MY_ARM));
+  await settledPlacer(editor, backend)(torso, 0, 0);
+  await chosen(editor, arm);
+  backend.aim(SHOULDER_X, 0);
+  editor.click(0, 0, 0);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  const waitingShown = editor.layoutWaiting();
+  const opened = await editor.newWorld("Second");
+  const { mode, activeItem, queuedPlacement, placements } = editor.snapshot();
+  copy.resolve({ kind: "refused", reason: "no turned copy could be made" });
+
+  expect({ waited, waitingShown, opened, mode, activeItem, queuedPlacement, placements }).toEqual({
+    waited: true,
+    waitingShown: true,
+    opened: true,
+    mode: "select",
+    activeItem: null,
+    queuedPlacement: null,
+    placements: 0,
+  });
 }, 120_000);
 
 const MY_OFF_CENTRE_AXLE = "1 0 0 0 4 1 0 0 0 1 0 0 0 1 3705.dat\n";

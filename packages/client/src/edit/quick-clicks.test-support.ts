@@ -1,3 +1,4 @@
+import type { LduRect } from "@brr/domain";
 import type { Container } from "inversify";
 import { vi } from "vitest";
 import {
@@ -5,7 +6,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
 import { importUsersBricks, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -15,18 +16,45 @@ const RAY_HEIGHT_LDU = 10_000;
 const SETTLE_LIMIT_MS = 30_000;
 const QUIET_TURNS = 5;
 const QUARTER_TURNS = 4;
+const NUDGE_LDU = 20;
 
 export type Step =
   | { readonly kind: "click" | "point"; readonly x: number; readonly z: number }
   | { readonly kind: "view"; readonly x: number; readonly z: number; readonly zoom: number }
   | { readonly kind: "turn"; readonly direction: 1 | -1 }
   | { readonly kind: "pick"; readonly part: number }
-  | { readonly kind: "mode" | "escape" | "undo" | "redo" };
+  | {
+      readonly kind: "drag";
+      readonly x: number;
+      readonly z: number;
+      readonly toX: number;
+      readonly toZ: number;
+      readonly turned: boolean;
+    }
+  | {
+      readonly kind:
+        | "mode"
+        | "escape"
+        | "undo"
+        | "redo"
+        | "show"
+        | "plan view"
+        | "ruler"
+        | "ruler off"
+        | "delete"
+        | "nudge"
+        | "copy"
+        | "paste"
+        | "place more"
+        | "group"
+        | "fill tables";
+    };
 
 export interface Parts {
   readonly bricks: ReadonlyArray<ReadonlyArray<string>>;
   readonly items?: ReadonlyArray<string>;
   readonly placed?: ReadonlyArray<string>;
+  readonly table?: LduRect;
 }
 
 interface LoadedTables {
@@ -73,15 +101,16 @@ export class Builder {
         far,
       ];
     });
-    const { editor, backend } = await startAimedEditor((container: Container) => {
+    const { container, editor, backend } = await startAimedEditor((bound: Container) => {
       vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
         this.frames.push(frame),
       );
-      container.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
-      container.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+      bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+      bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
     });
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     this.started = editor;
+    if (this.parts.table) container.get(PLAN_SERVICE).drawTable(this.parts.table);
     const { view } = this;
     Object.assign(backend, {
       projectToNdc(x: number, _y: number, z: number, out: Float64Array, at: number): void {
@@ -183,13 +212,33 @@ export class Builder {
     }
   }
 
+  private ndcOf(x: number, z: number): readonly [number, number] {
+    const { view } = this;
+    return [(x - view.x) / (NDC_SPAN_LDU * view.zoom), (view.z - z) / (NDC_SPAN_LDU * view.zoom)];
+  }
+
+  private drag(from: readonly [number, number], to: readonly [number, number], turned: boolean) {
+    const { editor } = this;
+    editor.pointerMove(...from);
+    const press = editor.deferPointerGesture(...from);
+    const tool = press === null && editor.dragStart(...from);
+    const select = press === null && !tool ? editor.selectDragStart(...from, false) : null;
+    editor.pointerMove(...to);
+    press?.move(...to, true, false);
+    if (tool) editor.dragMove(...to);
+    if (select !== null) editor.selectDragMove(...to);
+    if (turned) editor.rotate(0, 1);
+    press?.end(...to, 0, true, false);
+    if (tool) editor.dragEnd(...to, 0);
+    if (select !== null) editor.selectDragEnd(...to, 0);
+  }
+
   act(step: Step): void {
     const { editor, view } = this;
     switch (step.kind) {
       case "point":
       case "click": {
-        const ndcX = (step.x - view.x) / (NDC_SPAN_LDU * view.zoom);
-        const ndcY = (view.z - step.z) / (NDC_SPAN_LDU * view.zoom);
+        const [ndcX, ndcY] = this.ndcOf(step.x, step.z);
         editor.pointerMove(ndcX, ndcY);
         if (step.kind === "point") return;
         const press = editor.deferPointerGesture(ndcX, ndcY);
@@ -220,6 +269,42 @@ export class Builder {
         return;
       case "redo":
         editor.redo(0);
+        return;
+      case "drag":
+        this.drag(this.ndcOf(step.x, step.z), this.ndcOf(step.toX, step.toZ), step.turned);
+        return;
+      case "show":
+        editor.selectPlacements([]);
+        return;
+      case "plan view":
+        editor.putDownTrack();
+        return;
+      case "ruler":
+        editor.setMeasuring(true);
+        return;
+      case "ruler off":
+        editor.setMeasuring(false);
+        return;
+      case "delete":
+        editor.deleteSelection(0);
+        return;
+      case "nudge":
+        editor.moveSelectionBy(NUDGE_LDU, 0, 0);
+        return;
+      case "copy":
+        editor.copySelection();
+        return;
+      case "paste":
+        editor.pasteClipboard();
+        return;
+      case "place more":
+        editor.placeMoreLikeSelection(0);
+        return;
+      case "group":
+        editor.groupSelection(0);
+        return;
+      case "fill tables":
+        editor.fillTables(0);
         return;
       default: {
         const unhandled: never = step;
