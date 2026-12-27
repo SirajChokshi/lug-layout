@@ -54,6 +54,7 @@ export type TrainClearance =
   | {
       readonly kind: "blocks";
       readonly train: string;
+      readonly sections: ReadonlyArray<number>;
       readonly piece: number;
       readonly where: string | null;
       readonly xLdu: number;
@@ -380,6 +381,23 @@ export class ClearanceEnvelopes {
     return this.explain(built, verdict);
   }
 
+  renamed(verdict: TrainClearance): TrainClearance {
+    const built = this.current();
+    if (!built) return verdict;
+    switch (verdict.kind) {
+      case "clear":
+        return verdict;
+      case "unsure":
+        return built.unsure;
+      case "blocks":
+        return { ...verdict, train: trainsNamed(built.labels, verdict.sections) };
+      default: {
+        const unhandled: never = verdict;
+        throw new Error(`unhandled clearance ${String(unhandled)}`);
+      }
+    }
+  }
+
   checkInProgress(): boolean {
     return this.checking !== null && this.checking === this.built;
   }
@@ -435,6 +453,7 @@ export class ClearanceEnvelopes {
         return {
           kind: "blocks",
           train: trainsNamed(built.labels, verdict.sections),
+          sections: verdict.sections,
           piece,
           where: kind ? PIECE_PHRASE[kind] : null,
           xLdu: verdict.xLdu,
