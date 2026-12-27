@@ -256,12 +256,7 @@ export interface IRailYard {
     checkVehicles?: boolean,
     movingModels?: ReadonlySet<PlacedModel>,
   ): string | null;
-  coupledRemainderClash(
-    aim: Extract<RailAim, { readonly kind: "couple" }>,
-    clash: PartClash,
-    out: ClashOut,
-  ): string | null;
-  rearrangedRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null;
+  memberRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null;
   remainderModelSkip(
     model: PosedParts,
     skip: ReadonlySet<number>,
@@ -1592,7 +1587,7 @@ export class RailYard implements IRailYard {
     return label;
   }
 
-  private readonly coupledViews: ReadonlyArray<Writable<PosedParts>> = Array.from(
+  private readonly memberViews: ReadonlyArray<Writable<PosedParts>> = Array.from(
     { length: 4 },
     () => ({
       count: 0,
@@ -1603,53 +1598,18 @@ export class RailYard implements IRailYard {
     }),
   );
 
-  coupledRemainderClash(
-    aim: Extract<RailAim, { readonly kind: "couple" }>,
-    clash: PartClash,
-    out: ClashOut,
-  ): string | null {
+  memberRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null {
     out.kind = "clear";
     out.part = NO_CLASH_PART;
-    const { seat } = aim;
-    if (seat.remainderSolids.count === 0) return null;
-    let holder: Parked | undefined;
-    for (let p = 0; p < this.parked.length; p++) {
-      const parked = this.parked[p];
-      if (parked?.handle === aim.holder) holder = parked;
-    }
-    const standing = holder?.seat;
-    if (!holder || !standing) return null;
-    const [firstVehicles, secondVehicles, firstRemainders, secondRemainders] = this.coupledViews;
-    if (!firstVehicles || !secondVehicles || !firstRemainders || !secondRemainders) return null;
-    const vehicleSplit =
-      aim.end === "rear" ? standing.solids.count : seat.solids.count - standing.solids.count;
-    const remainderSplit =
-      aim.end === "rear"
-        ? standing.remainderSolids.count
-        : seat.remainderSolids.count - standing.remainderSolids.count;
-    setPartRange(firstVehicles, seat.solids, 0, vehicleSplit);
-    setPartRange(secondVehicles, seat.solids, vehicleSplit, seat.solids.count);
-    setPartRange(firstRemainders, seat.remainderSolids, 0, remainderSplit);
-    setPartRange(
-      secondRemainders,
-      seat.remainderSolids,
-      remainderSplit,
-      seat.remainderSolids.count,
-    );
-    this.recordClash(clash, firstRemainders, secondVehicles, NO_SKIP, out);
-    this.recordClash(clash, firstRemainders, secondRemainders, NO_SKIP, out);
-    this.recordClash(clash, secondRemainders, firstVehicles, NO_SKIP, out);
-    return out.kind === "clear" ? null : trainLabel(holder.members);
-  }
-
-  rearrangedRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null {
-    out.kind = "clear";
-    out.part = NO_CLASH_PART;
-    if (seat.remainderSolids.count === 0) return null;
-    const [firstVehicles, secondVehicles, firstRemainders, secondRemainders] = this.coupledViews;
-    if (!firstVehicles || !secondVehicles || !firstRemainders || !secondRemainders) return null;
     const members = seat.vehicleMembers;
     const last = members[members.length - 1] ?? 0;
+    if (seat.remainderSolids.count === 0 || last === 0) return null;
+    const views = this.memberViews;
+    const firstVehicles = views[0];
+    const secondVehicles = views[1];
+    const firstRemainders = views[2];
+    const secondRemainders = views[3];
+    if (!firstVehicles || !secondVehicles || !firstRemainders || !secondRemainders) return null;
     let label: string | null = null;
     for (let first = 0; first <= last; first++) {
       const firstVehicleStart = first === 0 ? 0 : memberPartEnd(seat, 0, first - 1, false);
