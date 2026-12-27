@@ -335,3 +335,28 @@ fn part_uses_name_the_path_by_its_placement() {
     assert_eq!(uses[0].part, "my-path.ldr");
     assert_eq!(uses[0].lines, [3]);
 }
+
+#[test]
+fn a_path_with_hundreds_of_caps_drops_thousands_of_fallback_lines_without_rereading_them() {
+    let caps: String = (0..900)
+        .map(|at| {
+            format!("0 !LDCAD PATH_CAP [part=3005.dat] [posOri={at} 90 0 1 0 0 0 1 0 0 0 1]\n")
+        })
+        .collect();
+    let fallback: String = (0..20_000)
+        .map(|at| format!("1 16 {at} 5 0 1 0 0 0 1 0 0 0 1 4-4cyli.dat\n"))
+        .collect();
+    let text = path_model(
+        STRAIGHT,
+        &format!("{caps}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n{fallback}"),
+    );
+    let sources = path_sources(&text, &donors());
+    let hose = pieces(&sources["my-path.ldr"]);
+    assert_eq!(hose.len(), 100);
+    assert!(hose.iter().all(|piece| piece.part == "77.dat"));
+    let model = bake(&text, &donors());
+    let placed = |part: &str| model.instances.iter().filter(|i| i.part == part).count();
+    assert_eq!(placed("3005.dat"), 900);
+    assert_eq!(placed("my-path.ldr"), 1);
+    assert_eq!(model.instances.len(), 901);
+}

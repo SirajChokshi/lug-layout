@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{acos, atan2, cos, sin};
 
@@ -57,12 +59,35 @@ pub fn donor_key(reference: &str) -> String {
     }
 }
 
-impl FlexibleDonors {
-    fn find(&self, reference: &str) -> Option<&FlexibleDonor> {
-        let key = donor_key(reference);
-        self.donors
-            .iter()
-            .find(|donor| donor_key(&donor.donor) == key)
+pub struct DonorIndex<'a> {
+    donors: HashMap<String, &'a FlexibleDonor>,
+    fallback_primitives: HashSet<String>,
+    private_donor_prefixes: Vec<String>,
+}
+
+impl<'a> DonorIndex<'a> {
+    pub fn new(table: &'a FlexibleDonors) -> Self {
+        let mut donors = HashMap::new();
+        for donor in &table.donors {
+            donors.entry(donor_key(&donor.donor)).or_insert(donor);
+        }
+        DonorIndex {
+            donors,
+            fallback_primitives: table
+                .fallback_primitives
+                .iter()
+                .map(|primitive| crate::ldraw::normalize_reference(primitive))
+                .collect(),
+            private_donor_prefixes: table
+                .private_donor_prefixes
+                .iter()
+                .map(|prefix| prefix.to_ascii_lowercase())
+                .collect(),
+        }
+    }
+
+    fn find(&self, reference: &str) -> Option<&'a FlexibleDonor> {
+        self.donors.get(&donor_key(reference)).copied()
     }
 
     pub fn extent(&self, reference: &str) -> Option<(f64, f64)> {
@@ -74,14 +99,12 @@ impl FlexibleDonors {
         let key = donor_key(reference);
         self.private_donor_prefixes
             .iter()
-            .any(|prefix| key.starts_with(&prefix.to_ascii_lowercase()))
+            .any(|prefix| key.starts_with(prefix))
     }
 
     pub fn is_fallback_primitive(&self, reference: &str) -> bool {
-        let key = crate::ldraw::normalize_reference(reference);
         self.fallback_primitives
-            .iter()
-            .any(|primitive| crate::ldraw::normalize_reference(primitive) == key)
+            .contains(&crate::ldraw::normalize_reference(reference))
     }
 }
 
@@ -851,7 +874,7 @@ fn own_piece(reference: &str) -> Vec<DonorPiece> {
 
 fn resolve_donor(
     reference: &str,
-    donors: &FlexibleDonors,
+    donors: &DonorIndex,
     embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
 ) -> Option<ResolvedDonor> {
     if let Some((from, to)) = embedded(reference) {
@@ -872,18 +895,17 @@ fn resolve_donor(
     })
 }
 
-fn stands_for(placed: &str, donor: &str, found: &ResolvedDonor) -> bool {
-    let key = donor_key(placed);
-    key == donor_key(donor)
-        || found
-            .pieces
-            .iter()
-            .any(|piece| donor_key(&piece.part) == key)
+fn standing_keys<'a>(
+    donor: &str,
+    found: Option<&'a ResolvedDonor>,
+) -> impl Iterator<Item = String> + 'a {
+    let pieces = found.map_or(&[][..], |found| &found.pieces);
+    std::iter::once(donor_key(donor)).chain(pieces.iter().map(|piece| donor_key(&piece.part)))
 }
 
 fn resolve_skin<'a>(
     skin: &'a Skin,
-    donors: &FlexibleDonors,
+    donors: &DonorIndex,
     embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
 ) -> Option<ResolvedSkin<'a>> {
     resolve_donor(&skin.part, donors, embedded).map(|donor| ResolvedSkin { skin, donor })
@@ -896,7 +918,14 @@ pub struct PathReference<'a> {
     pub matrix: Affine,
 }
 
-fn ordinary_cap(reference: &str, donors: &FlexibleDonors) -> bool {
+struct PlacedReference<'a> {
+    reference: &'a PathReference<'a>,
+    key: String,
+    primitive: bool,
+    lifted: bool,
+}
+
+fn ordinary_cap(reference: &str, donors: &DonorIndex) -> bool {
     !donors.is_private_donor(reference) && !donors.is_fallback_primitive(reference)
 }
 
@@ -964,7 +993,7 @@ impl LdcadPath {
     pub fn rebuild(
         &self,
         content: &PathContent,
-        donors: &FlexibleDonors,
+        donors: &DonorIndex,
         embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
         fallback_section: &dyn Fn(&str) -> bool,
         mesh_section: &dyn Fn(&str) -> bool,
@@ -1002,16 +1031,11 @@ impl LdcadPath {
             .iter()
             .map(|skin| resolve_skin(skin, donors, embedded))
             .collect();
-        let cap_names: Vec<String> = self
-            .caps
-            .iter()
-            .map(|cap| crate::ldraw::normalize_reference(&cap.part))
-            .collect();
+        let cap_keys: HashSet<String> = self.caps.iter().map(|cap| donor_key(&cap.part)).collect();
         let mut dropped = Vec::new();
-        let mut placed: Vec<String> = Vec::new();
+        let mut placed: HashSet<String> = HashSet::new();
         let mut fallback = false;
         for reference in &content.references {
-            let name = crate::ldraw::normalize_reference(reference.reference);
             let body_fallback = fallback_section(reference.reference)
                 || (donors.is_fallback_primitive(reference.reference)
                     && !self.cap_fallback(reference));
@@ -1019,15 +1043,11 @@ impl LdcadPath {
                 dropped.push(reference.index);
                 fallback = true;
             } else {
-                placed.push(name);
+                placed.insert(donor_key(reference.reference));
             }
         }
         let generated = self.generated_at.is_some();
-        let body_placed = placed.iter().any(|name| {
-            !cap_names
-                .iter()
-                .any(|cap| donor_key(cap) == donor_key(name))
-        });
+        let body_placed = placed.iter().any(|key| !cap_keys.contains(key));
         if generated && !fallback && body_placed {
             return None;
         }
@@ -1035,6 +1055,15 @@ impl LdcadPath {
             dropped_lines: dropped,
             ..PathRebuild::default()
         };
+        let standing: Vec<bool> = self
+            .skins
+            .iter()
+            .zip(&resolved)
+            .map(|(skin, found)| {
+                let donor = found.as_ref().map(|found| &found.donor);
+                standing_keys(&skin.part, donor).any(|key| placed.contains(&key))
+            })
+            .collect();
         let nominal: Vec<f64> = self
             .skins
             .iter()
@@ -1121,10 +1150,7 @@ impl LdcadPath {
                 let s1 = s + span * nominal[m] / weights.max(SAME_POINT);
                 s = s1;
                 let found = resolved[m].as_ref()?;
-                if placed
-                    .iter()
-                    .any(|name| stands_for(name, &skin.part, &found.donor))
-                {
+                if standing[m] {
                     continue;
                 }
                 rebuild.unverified |= found.donor.unverified;
@@ -1147,28 +1173,36 @@ impl LdcadPath {
     fn lift_caps(
         &self,
         content: &PathContent,
-        donors: &FlexibleDonors,
+        donors: &DonorIndex,
         embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
         rebuild: &mut PathRebuild,
     ) {
+        let mut placed: Vec<PlacedReference> = content
+            .references
+            .iter()
+            .filter(|r| rebuild.dropped_lines.binary_search(&r.index).is_err())
+            .map(|reference| PlacedReference {
+                reference,
+                key: donor_key(reference.reference),
+                primitive: donors.is_fallback_primitive(reference.reference),
+                lifted: false,
+            })
+            .collect();
         for cap in &self.caps {
             let found = resolve_donor(&cap.part, donors, embedded);
-            let kept: Vec<&PathReference> = content
-                .references
-                .iter()
+            let keys: Vec<String> = standing_keys(&cap.part, found.as_ref()).collect();
+            let at = origin(&cap.pose);
+            let mut kept: Vec<&mut PlacedReference> = placed
+                .iter_mut()
                 .filter(|r| {
-                    !rebuild.dropped_lines.contains(&r.index)
-                        && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
-                        && (donors.is_fallback_primitive(r.reference)
-                            || donor_key(r.reference) == donor_key(&cap.part)
-                            || found
-                                .as_ref()
-                                .is_some_and(|found| stands_for(r.reference, &cap.part, found)))
+                    !r.lifted
+                        && length(sub(origin(&r.reference.matrix), at)) <= CAP_MATCH
+                        && (r.primitive || keys.contains(&r.key))
                 })
                 .collect();
             let own = embedded(&cap.part).is_some() || ordinary_cap(&cap.part, donors);
             if own {
-                let lifted = kept.first().map_or_else(
+                let lifted = kept.first().map(|r| r.reference).map_or_else(
                     || PathPiece {
                         reference: cap.part.clone(),
                         color: cap.color,
@@ -1188,8 +1222,9 @@ impl LdcadPath {
                         inverted: false,
                     },
                 );
-                for r in &kept {
-                    rebuild.dropped_lines.push(r.index);
+                for r in &mut kept {
+                    r.lifted = true;
+                    rebuild.dropped_lines.push(r.reference.index);
                 }
                 rebuild.caps.push(lifted);
                 continue;
@@ -1215,6 +1250,7 @@ impl LdcadPath {
                 }
             }
         }
+        brick_math::sort(&mut rebuild.dropped_lines);
     }
 }
 
