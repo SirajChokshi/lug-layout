@@ -1,3 +1,4 @@
+import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -233,6 +234,153 @@ it.each<{ readonly presses: string; readonly turns: readonly TurnDirection[] }>(
   },
   TIMEOUT_MS,
 );
+
+const WAGON = "omr:10014-1";
+
+it("keeps a train on its rails and joined ends closed while the engine works out a change to other track", async () => {
+  const frames: FrameRequestCallback[] = [];
+  const started = await editorAnsweredByMessage(frames);
+  const { editor, backend } = started;
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const drawn = new Set<number>();
+  const scene: ISceneBackend = backend;
+  vi.spyOn(scene, "setVehicle").mockImplementation((vehicle) => void drawn.add(vehicle));
+  vi.spyOn(scene, "deleteVehicle").mockImplementation((vehicle) => void drawn.delete(vehicle));
+  const shown = () => {
+    const { trains, track } = editor.snapshot();
+    return `${drawn.size} drawn, ${trains.filter(({ onRails }) => onRails).length} on rails, ${track?.openEnds} open ends`;
+  };
+  const during = async (edit: () => void) => {
+    const seen = new Set<string>();
+    edit();
+    for (let turn = 0; turn < 40; turn++) {
+      seen.add(shown());
+      for (const frame of frames.splice(0)) frame(performance.now());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await settled();
+    seen.add(shown());
+    return [...seen];
+  };
+  await layStraights(started);
+  editor.chooseItem(null);
+  await placeAt(editor, backend, WAGON, -320, 0);
+  await settled();
+  editor.chooseItem(null);
+  backend.aim(160, 0);
+  editor.click(0, 0, 0);
+  await settled();
+  const before = shown();
+  const deleted = await during(() => editor.deleteSelection(0));
+  const undone = await during(() => editor.undo(0));
+  const redone = await during(() => editor.redo(0));
+  const yard = await importUsersBricks(editor, "my-yard.ldr", [
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  ]);
+  const place = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settled();
+    const seen = await during(() => editor.click(0, 0, 0));
+    editor.chooseItem(null);
+    return seen;
+  };
+  const firstYard = await place(yard, 0, 960);
+  const onYard = await place(WAGON, 0, 960);
+  const secondYard = await place(yard, 0, 1920);
+
+  const one = "1 drawn, 1 on rails";
+  const two = "2 drawn, 2 on rails";
+  expect({ before, deleted, undone, redone, firstYard, onYard, secondYard }).toEqual({
+    before: `${one}, 2 open ends`,
+    deleted: [`${one}, 2 open ends`],
+    undone: [`${one}, 4 open ends`, `${one}, 2 open ends`],
+    redone: [`${one}, 2 open ends`],
+    firstYard: [`${one}, 6 open ends`, `${one}, 4 open ends`],
+    onYard: [`${two}, 4 open ends`],
+    secondYard: [`${two}, 8 open ends`, `${two}, 6 open ends`],
+  });
+}, 120_000);
+
+it("leaves a standing train as it's drawn when track elsewhere is laid, deleted or brought back, and draws it anew where it goes when its own track moves", async () => {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend } = started;
+  await layStraights(started);
+  editor.chooseItem(null);
+  await placeAt(editor, backend, WAGON, -320, 0);
+  await answered(editor);
+  const scene: ISceneBackend = backend;
+  const posed: number[] = [];
+  const drawn = [vi.spyOn(scene, "setVehicle"), vi.spyOn(scene, "deleteVehicle")];
+  vi.spyOn(scene, "setVehiclePose").mockImplementation(
+    (_vehicle, _x, _y, z) => void posed.push(Math.round(z)),
+  );
+  const drawnBy = async (act: () => void) => {
+    for (const calls of drawn) calls.mockClear();
+    act();
+    await answered(editor);
+    return drawn.reduce((sum, calls) => sum + calls.mock.calls.length, 0);
+  };
+  await aimStraights(started, FAR_FROM_ROADS_LDU);
+  const laid = await drawnBy(() => editor.dragEnd(0, 0, 0));
+  await chosen(editor, null);
+  backend.aim(-320, FAR_FROM_ROADS_LDU);
+  editor.click(0, 0, 0);
+  await answered(editor);
+  const deleted = await drawnBy(() => editor.deleteSelection(0));
+  const undone = await drawnBy(() => editor.undo(0));
+  const stood = posed.length;
+  editor.selectAll();
+  await answered(editor);
+  const moved = await drawnBy(() => editor.moveSelectionBy(0, 40, 0));
+
+  expect({ laid, deleted, undone, stood, moved: moved > 0, at: [...new Set(posed)] }).toEqual({
+    laid: 0,
+    deleted: 0,
+    undone: 0,
+    stood: 0,
+    moved: true,
+    at: [40],
+  });
+}, 120_000);
+
+async function pastedLine(waits: boolean) {
+  const frames: FrameRequestCallback[] = [];
+  const started = await editorAnsweredByMessage(frames);
+  const { editor, backend } = started;
+  const settled = () => answeredBetweenFrames(editor, frames);
+  await layStraights(started);
+  editor.chooseItem(null);
+  await placeAt(editor, backend, WAGON, -320, 0);
+  await settled();
+  editor.chooseItem(null);
+  editor.undo(0);
+  editor.undo(0);
+  await settled();
+  editor.redo(0);
+  editor.redo(0);
+  if (waits) await settled();
+  editor.selectAll();
+  editor.copySelection();
+  await settled();
+  backend.aim(-320, 960);
+  editor.pasteClipboard();
+  editor.pointerMove(0, 0);
+  await settled();
+  editor.click(0, 0, 0);
+  await settled();
+  const { trains, track } = editor.snapshot();
+  return { trains: trains.map(({ onRails }) => onRails), pieces: track?.pieces };
+}
+
+it("copies a train with the track it stands on when the copy comes right after redo lays the track again", async () => {
+  expect({ waited: await pastedLine(true), atOnce: await pastedLine(false) }).toEqual({
+    waited: { trains: [true, true], pieces: 8 },
+    atOnce: { trains: [true, true], pieces: 8 },
+  });
+}, 120_000);
 
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },
