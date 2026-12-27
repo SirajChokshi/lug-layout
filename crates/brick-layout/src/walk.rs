@@ -415,6 +415,7 @@ struct StudTopLift {
     generation: u32,
     meets: FxHashSet<(i32, i32)>,
     pairs: FxHashSet<(i32, i32, i32)>,
+    meeting: Vec<i32>,
 }
 
 impl StudTopLift {
@@ -441,6 +442,7 @@ impl StudTopLift {
             generation,
             meets,
             pairs,
+            meeting,
         } = self;
         for c in 0..held.count() {
             if held.top_ldu[c] <= held.bottom_ldu[c] {
@@ -473,48 +475,64 @@ impl StudTopLift {
                     },
                 );
         }
+        let mut lowest = NO_LIFT;
+        if meets.is_empty() {
+            return Ok(None);
+        }
+        let solver = &*worlds.solver;
         for c in 0..held.count() {
             if held.top_ldu[c] <= held.bottom_ldu[c] {
                 continue;
             }
             let parts = held.parts.range(held.parts_at[c]);
             let mut owner = NO_PLACEMENT;
-            let mut ignored = true;
+            let mut studs = None;
             world
                 .index
                 .placed_parts_at(held.cell_x[c], held.cell_z[c], |visit| match visit {
                     PartVisit::Row(row) => {
                         owner = row;
-                        ignored = exemptions.bystands(row);
-                    }
-                    PartVisit::Part(placed_instance) => {
-                        if ignored || placed_instance == NO_PART_INSTANCE {
+                        studs = None;
+                        meeting.clear();
+                        if exemptions.bystands(row) {
                             return;
                         }
-                        for h in parts.clone() {
-                            let held_instance = held.parts.instance[h];
-                            if held_instance != NO_PART_INSTANCE
-                                && meets.contains(&(owner, held_instance))
-                            {
-                                pairs.insert((owner, held_instance, placed_instance));
+                        studs = solver.placed_stud_tops(row);
+                        if studs.is_some() {
+                            for h in parts.clone() {
+                                let held_instance = held.parts.instance[h];
+                                if held_instance != NO_PART_INSTANCE
+                                    && meets.contains(&(owner, held_instance))
+                                {
+                                    meeting.push(held_instance);
+                                }
+                            }
+                        }
+                    }
+                    PartVisit::Part(placed_instance) => {
+                        let Some((tops, placed)) = studs else {
+                            return;
+                        };
+                        if placed_instance == NO_PART_INSTANCE
+                            || meeting.is_empty()
+                            || tops.of_instance(placed_instance).is_empty()
+                        {
+                            return;
+                        }
+                        for &held_instance in meeting.iter() {
+                            if pairs.insert((owner, held_instance, placed_instance)) {
+                                lowest = lowest_stud_above(
+                                    tops,
+                                    placed,
+                                    placed_instance,
+                                    boxes[held_instance as usize],
+                                    lowest,
+                                );
                             }
                         }
                     }
                     PartVisit::Pair(..) => {}
                 });
-        }
-        let mut lowest = NO_LIFT;
-        for &(owner, held_instance, placed_instance) in pairs.iter() {
-            let Some((tops, placed)) = worlds.solver.placed_stud_tops(owner) else {
-                continue;
-            };
-            lowest = lowest_stud_above(
-                tops,
-                placed,
-                placed_instance,
-                boxes[held_instance as usize],
-                lowest,
-            );
         }
         Ok((lowest != NO_LIFT).then(|| lowest.div_euclid(PLATE_SIXTEENTHS)))
     }

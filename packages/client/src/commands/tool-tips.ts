@@ -1,5 +1,5 @@
 import { inject, injectable } from "inversify";
-import type { EditorMode } from "../edit/editor.ts";
+import type { EditorMode, EditorSnapshot } from "../edit/editor.ts";
 import { TOOL_TIP_STORE } from "../tokens.ts";
 import type { ShellMode } from "./shell-mode.ts";
 
@@ -15,7 +15,7 @@ export const TOOL_TIP_TEXTS: Readonly<Record<ToolTipId, string>> = {
   text: "Click to add a label.",
   ruler: "Drag to lay a ruler.",
   legend: "Click to place a legend.",
-  play: "Choose a train to drive it.",
+  play: "Press Forward to drive the train.",
 };
 
 const STORAGE_KEY = "brr.tool-tips";
@@ -58,8 +58,12 @@ export class LocalStorageToolTipStore implements IToolTipStore {
   }
 }
 
-export function toolTipId(mode: EditorMode, shellMode: ShellMode): ToolTipId {
-  return shellMode === "play" ? "play" : mode;
+export function toolTipId(
+  { mode, armedTable }: Pick<EditorSnapshot, "mode" | "armedTable">,
+  shellMode: ShellMode,
+): ToolTipId {
+  if (shellMode === "play") return "play";
+  return armedTable === null ? mode : "place";
 }
 
 export interface IToolTips {

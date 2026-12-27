@@ -102,6 +102,8 @@ type PlacementGestureView =
       readonly refusal: string | null;
       readonly placement: PlacementHover | null;
       readonly heldByOwnTrack?: boolean;
+      readonly waiting?: string;
+      readonly unaimed?: true;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
       readonly mixedRails?: RailMismatch | null;
@@ -192,6 +194,10 @@ function chosenMode(view: PlacementView): PlacementMode {
   return effectivePlacementMode(view.placementMode, view.placementModeOverride);
 }
 
+function unaimedGroup(group: HeldGroupGesture): boolean {
+  return group.kind !== "train" && group.unaimed === true && group.waiting === undefined;
+}
+
 function groupPlacement(group: HeldGroupGesture): PlacementHover | null {
   return group.kind === "train" ? null : group.placement;
 }
@@ -207,6 +213,9 @@ function warnedTone<T extends PlacementTone>(placed: T, warned: boolean): T | "w
 
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
   const mode = chosenMode(view);
+  if (group.kind !== "train" && group.waiting) {
+    return { tone: "waiting", mode, lines: [line("waiting", group.waiting)] };
+  }
   const plan = groupPlan(group);
   const placement = groupPlacement(group);
   const mixed = group.kind === "train" ? null : (group.mixedRails ?? null);
@@ -976,7 +985,7 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const cue = view.pickCue ?? null;
   if (cue !== null) return pickFeedback(view, cue);
   const group = heldGroup(view);
-  if (group) return groupFeedback(view, group);
+  if (group) return unaimedGroup(group) ? null : groupFeedback(view, group);
   if (view.mode === PLACE_MODE && view.pendingItem !== null) {
     return loadingFeedback(view, view.pendingItem);
   }
@@ -1091,7 +1100,11 @@ export function ghostVerdict(
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
     const shownBlockers = group.refusal === null ? NO_BLOCKERS : blockers;
     const placed = placementTone({ refusal: group.refusal, placement });
-    if (placed === "pending" || placed === "waiting") {
+    if (
+      placed === "pending" ||
+      placed === "waiting" ||
+      (group.kind !== "train" && (group.waiting !== undefined || group.unaimed === true))
+    ) {
       return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
     }
     const tone = warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement));

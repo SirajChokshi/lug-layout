@@ -2,6 +2,7 @@ use crate::lattice::BAD_STAGING;
 use crate::state::State;
 use crate::STATE;
 use brick_geom::cover::{Cover, Held, Rect, UnitScale, UNDECIDED};
+use brick_layout::table_seam::{crosses_after_move, seams_crossed, Seam};
 
 const PLAN_UNITS: UnitScale = UnitScale {
     length_numerator: 4,
@@ -23,6 +24,9 @@ pub const COVER_REPORT: u32 = 6;
 pub const COVER_REPORT_UNGROWN: u32 = 7;
 pub const COVER_EACH: u32 = 8;
 pub const COVER_BOXES: u32 = 9;
+pub const COVER_LOAD_SEAMS: u32 = 10;
+pub const COVER_SEAMS: u32 = 11;
+pub const COVER_SEAM_MOVES: u32 = 12;
 const BOX_FLOATS: usize = 6;
 
 pub const COVER_UNKNOWN_SET: i32 = -186;
@@ -31,10 +35,45 @@ const HELD_UNSETTLED: i32 = 1;
 const HELD_OFF: i32 = 2;
 const HELD_OVER: i32 = 3;
 
+struct KeptSets<T> {
+    sets: Vec<(u32, T)>,
+    next_slot: usize,
+}
+
+impl<T> Default for KeptSets<T> {
+    fn default() -> Self {
+        Self {
+            sets: Vec::new(),
+            next_slot: 0,
+        }
+    }
+}
+
+impl<T> KeptSets<T> {
+    fn keep(&mut self, set: u32, value: T) {
+        if let Some(slot) = self.sets.iter_mut().find(|(id, _)| *id == set) {
+            slot.1 = value;
+        } else if self.sets.len() < KEEP_SETS {
+            self.sets.push((set, value));
+        } else {
+            let slot = self.next_slot;
+            self.sets[slot] = (set, value);
+            self.next_slot = (slot + 1) % KEEP_SETS;
+        }
+    }
+
+    fn get(&mut self, set: u32) -> Option<&mut T> {
+        self.sets
+            .iter_mut()
+            .find(|(id, _)| *id == set)
+            .map(|(_, value)| value)
+    }
+}
+
 #[derive(Default)]
 pub struct Covers {
-    sets: Vec<(u32, Cover)>,
-    next_slot: usize,
+    tables: KeptSets<Cover>,
+    seams: KeptSets<Vec<Seam>>,
     subjects: Vec<Rect>,
     pieces: Vec<f64>,
 }
@@ -59,6 +98,10 @@ fn rects(floats: &[f64], count: usize, into: &mut Vec<Rect>) -> bool {
     true
 }
 
+fn staged_rects(floats: &[f64], count: usize) -> Option<&[[f64; RECT_FLOATS]]> {
+    Some(floats.get(..count.checked_mul(RECT_FLOATS)?)?.as_chunks().0)
+}
+
 fn write(floats: &mut Vec<f64>, values: &[f64]) {
     if floats.len() < values.len() {
         floats.resize(values.len(), 0.0);
@@ -74,17 +117,11 @@ impl State {
             if !rects(&self.floats, count, &mut loaded) {
                 return BAD_STAGING;
             }
-            let cover = Cover::new(loaded);
-            if let Some(slot) = covers.sets.iter_mut().find(|(id, _)| *id == set) {
-                slot.1 = cover;
-            } else if covers.sets.len() < KEEP_SETS {
-                covers.sets.push((set, cover));
-            } else {
-                let slot = covers.next_slot;
-                covers.sets[slot] = (set, cover);
-                covers.next_slot = (slot + 1) % KEEP_SETS;
-            }
+            covers.tables.keep(set, Cover::new(loaded));
             return 0;
+        }
+        if matches!(op, COVER_LOAD_SEAMS | COVER_SEAMS | COVER_SEAM_MOVES) {
+            return self.seams(op, set, count, by);
         }
         if op == COVER_EACH || op == COVER_BOXES {
             let stride = if op == COVER_BOXES {
@@ -98,10 +135,9 @@ impl State {
             if self.floats.len() < length {
                 return BAD_STAGING;
             }
-            let Some(at) = covers.sets.iter().position(|(id, _)| *id == set) else {
+            let Some(cover) = covers.tables.get(set) else {
                 return COVER_UNKNOWN_SET;
             };
-            let cover = &mut covers.sets[at].1;
             let (z_min, x_max, z_max) = if op == COVER_BOXES {
                 (2, 3, 5)
             } else {
@@ -134,20 +170,19 @@ impl State {
                 max_x: staged[2],
                 max_z: staged[3],
             };
-            let Some(at) = covers.sets.iter().position(|(id, _)| *id == set) else {
+            let Some(cover) = covers.tables.get(set) else {
                 return COVER_UNKNOWN_SET;
             };
-            return i32::from(covers.sets[at].1.overhangs_one(subject, by));
+            return i32::from(cover.overhangs_one(subject, by));
         }
         let staged = rects(&self.floats, count, &mut covers.subjects);
         if !staged {
             return BAD_STAGING;
         }
-        let Some(at) = covers.sets.iter().position(|(id, _)| *id == set) else {
+        let Some(cover) = covers.tables.get(set) else {
             return COVER_UNKNOWN_SET;
         };
         let subjects = std::mem::take(&mut covers.subjects);
-        let cover = &mut covers.sets[at].1;
         let answer = match op {
             COVER_PIECES => match subjects.first() {
                 Some(&subject) => {
@@ -192,6 +227,46 @@ impl State {
         };
         covers.subjects = subjects;
         answer
+    }
+
+    fn seams(&mut self, op: u32, set: u32, count: usize, slack: f64) -> i32 {
+        let Covers { seams, pieces, .. } = &mut self.covers;
+        if op == COVER_LOAD_SEAMS {
+            let Some(edges) = staged_rects(&self.floats, count) else {
+                return BAD_STAGING;
+            };
+            seams.keep(set, edges.iter().copied().map(Seam::of_edge).collect());
+            return 0;
+        }
+        let Some(seams) = seams.get(set) else {
+            return COVER_UNKNOWN_SET;
+        };
+        pieces.clear();
+        if op == COVER_SEAMS {
+            let Some(rects) = staged_rects(&self.floats, count) else {
+                return BAD_STAGING;
+            };
+            pieces.extend(seams_crossed(seams, rects, slack).map(|seam| seam as f64));
+            write(&mut self.floats, pieces);
+            return pieces.len() as i32;
+        }
+        let Some((&[axis, step_count], staged)) = self.floats.split_first_chunk() else {
+            return BAD_STAGING;
+        };
+        let Some((steps, staged)) = staged.split_at_checked(step_count as usize) else {
+            return BAD_STAGING;
+        };
+        let Some(rects) = staged_rects(staged, count) else {
+            return BAD_STAGING;
+        };
+        pieces.extend(steps.chunks(8).map(|steps| {
+            f64::from_bits(steps.iter().enumerate().fold(0, |packed, (at, &step)| {
+                let crosses = crosses_after_move(seams, rects, slack, axis, step);
+                packed | u64::from(crosses) << (at * 8)
+            }))
+        }));
+        write(&mut self.floats, pieces);
+        0
     }
 }
 

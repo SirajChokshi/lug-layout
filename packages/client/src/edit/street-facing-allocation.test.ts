@@ -5,6 +5,7 @@ import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import type { CameraSnapshot } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -138,7 +139,7 @@ async function startEditor() {
 
 async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;

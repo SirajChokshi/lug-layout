@@ -1,4 +1,4 @@
-import { safeInsets, type IEditorCamera } from "@brr/client";
+import { SCALE_BAR_MAX_PX, safeInsets, type IEditorCamera, type ScreenRect } from "@brr/client";
 import { useEffect } from "react";
 
 const FRAME_PANELS = [
@@ -10,6 +10,7 @@ const FRAME_PANELS = [
 ];
 const COLUMN_PANELS = [".library", ".side-panel"];
 const OVERLAY_PANELS = [...FRAME_PANELS, ...COLUMN_PANELS].join(", ");
+const CORNER_OVERLAYS = ".scale-bar, .canvas-key, .version-legend";
 const HOTBAR_DOCK = ".hotbar-dock";
 const HOTBAR_BLOCK = "--hotbar-block";
 
@@ -41,8 +42,38 @@ export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): vo
     const observer = new ResizeObserver(measure);
     for (const element of root.querySelectorAll(OVERLAY_PANELS)) observer.observe(element);
     window.addEventListener("resize", measure);
+    camera.setFitAllOverlays(() =>
+      [...root.querySelectorAll(CORNER_OVERLAYS)].flatMap((element): ScreenRect[] => {
+        const rect = element.getBoundingClientRect();
+        if (
+          rect.width <= 0 ||
+          rect.height <= 0 ||
+          getComputedStyle(element).visibility === "hidden"
+        ) {
+          return [];
+        }
+        if (!element.matches(".scale-bar")) {
+          return [{ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }];
+        }
+        const style = getComputedStyle(element);
+        const padding =
+          parseFloat(style.paddingLeft) +
+          parseFloat(style.paddingRight) +
+          parseFloat(style.borderLeftWidth) +
+          parseFloat(style.borderRightWidth);
+        return [
+          {
+            left: Math.min(rect.left, rect.right - SCALE_BAR_MAX_PX - padding),
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+          },
+        ];
+      }),
+    );
     measure();
     return () => {
+      camera.setFitAllOverlays(null);
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };

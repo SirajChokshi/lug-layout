@@ -449,6 +449,7 @@ function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
   return (
     pose16Equals(a.start, b.start) &&
     sameMoves(a.moves, b.moves) &&
+    sameMoves(a.reachable ?? NO_MOVES, b.reachable ?? NO_MOVES) &&
     a.blockedMove === b.blockedMove &&
     a.blocker === b.blocker &&
     a.closure === b.closure &&

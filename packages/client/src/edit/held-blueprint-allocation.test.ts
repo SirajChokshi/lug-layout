@@ -1,6 +1,7 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { zeta16, zeta16ToStuds } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { startAimedEditor, type AimedBackend } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -65,7 +66,7 @@ async function onUsersTable() {
   const { editor, backend } = await concreteEditor();
   const name = "my-big-table.ldr";
   expect(await editor.importModelFile({ name, bytes: usersTable(name) })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);

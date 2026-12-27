@@ -1017,4 +1017,33 @@ impl State {
         }
         NO_OVERLAP
     }
+
+    #[cfg(not(feature = "track"))]
+    pub(crate) fn standing_on_table(
+        &mut self,
+        handle: u32,
+        held: Option<Held>,
+        table_ldu: i32,
+        word_count: usize,
+    ) -> i32 {
+        let Some(held) = held else {
+            return BAD_POSE;
+        };
+        let Some(&[standing, clearance, _, ..]) = self.words.get(..word_count) else {
+            return crate::state::BAD_TRACK_STAGING;
+        };
+        let next = self.volumes_standing_cell(handle, Some(held), standing as i32, table_ldu, 0);
+        let stands = if next == NO_OVERLAP {
+            false
+        } else if next < 0 {
+            return next;
+        } else if (clearance as i32) < 0 {
+            true
+        } else {
+            return crate::state::REFUSED;
+        };
+        self.out.clear();
+        self.out.extend_from_slice(&[u32::from(stands), 0]);
+        0
+    }
 }

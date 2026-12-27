@@ -258,6 +258,22 @@ function modelPose(fields: LatticeFields): PoseRecordV3 {
   if (rot !== 0 && rot !== 1 && rot !== 2 && rot !== 3) {
     throw new RangeError(`turn ${rot} is not a quarter turn`);
   }
+  if (isLatticePose(x, z, yPlates)) {
+    return {
+      heading: (ZETA16_ORDER - (rot * ZETA16_ORDER) / 4) % ZETA16_ORDER,
+      position: [
+        String(x * SIXTEENTHS_PER_LDU + 0),
+        "0",
+        "0",
+        "0",
+        String(z * SIXTEENTHS_PER_LDU + 0),
+        "0",
+        "0",
+        "0",
+      ],
+      height: yPlates * PLATE_SIXTEENTHS + 0,
+    };
+  }
   return recordOfPose(latticeExactPose({ x, z, yPlates, rot }));
 }
 

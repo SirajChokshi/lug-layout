@@ -191,6 +191,8 @@ export interface BakedModel {
   readonly cells: ModelCells | null;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly vehicleIssue: string | null;
+  readonly savedVehicles?: ReadonlyArray<PartVehicle>;
+  readonly savedVehicleIssue?: string | null;
   readonly glyph: Uint8Array | null;
   readonly glyphIssue: string | null;
   readonly keptAuthored: KeptAuthored | null;
@@ -215,7 +217,9 @@ export type BakeNeedsRequest = Pick<
   readonly faces?: BakeFaces;
 };
 
-export type BakeNeeds = { readonly status: "complete" } | Need;
+export type BakeNeeds =
+  | { readonly status: "complete" }
+  | (Need & { readonly optional?: ReadonlyArray<string> });
 
 interface Response {
   readonly header: unknown;
@@ -475,6 +479,12 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
           },
     vehicles: bakedVehicles(header, body),
     vehicleIssue: header.vehicleIssue ?? null,
+    ...(header.savedVehicles === undefined
+      ? {}
+      : {
+          savedVehicles: bakedVehicles({ ...header, vehicles: header.savedVehicles }, body),
+          savedVehicleIssue: header.savedVehicleIssue ?? null,
+        }),
     glyph:
       header.glyph === undefined
         ? null

@@ -181,7 +181,9 @@ function ConsoleNotice({
           {pullAway}
         </p>
       )}
-      {snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
+      <p className={snapshot.notice === null ? "visually-hidden" : "play-error"} role="status">
+        {snapshot.notice !== null && <span key={snapshot.refusedThrows}>{snapshot.notice}</span>}
+      </p>
     </>
   );
 }

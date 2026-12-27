@@ -6,7 +6,7 @@
   "workers_dev": true,
   "send_metrics": false,
   "vars": {
-    "PART_BUNDLE_BASE_URL": "https://pub-3223db7496e940cc821de2e207245b2f.r2.dev/"
+    "PART_BUNDLE_BASE_URL": "https://brickrailroad-parts.chokshi.org/"
   },
   "d1_databases": [
     {

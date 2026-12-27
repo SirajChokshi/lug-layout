@@ -199,13 +199,10 @@ export class StarterWorlds implements IStarterWorlds {
         this.camera.fitAllAtOnce();
       }
       const opening = this.state.opening !== null;
-      if (!this.seenWorld) {
+      if (!this.seenWorld || world.id !== this.worldId) {
+        if (!opening) this.offer = !this.seenWorld && empty && !readOnly ? "emptyWorld" : "none";
         this.seenWorld = true;
         this.worldId = world.id;
-        if (!opening) this.offer = empty && !readOnly ? "emptyWorld" : "none";
-      } else if (world.id !== this.worldId) {
-        this.worldId = world.id;
-        if (!opening) this.offer = "none";
       } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
