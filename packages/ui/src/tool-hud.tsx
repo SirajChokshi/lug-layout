@@ -45,6 +45,7 @@ interface ToolStatusProps {
   readonly welcomeOpen: boolean;
   readonly camera: IEditorCamera;
   readonly onTryAgain: () => void;
+  readonly onToggleSeated: () => void;
 }
 
 interface HotbarDockProps {
@@ -310,6 +311,7 @@ export function ToolStatus({
   welcomeOpen,
   camera,
   onTryAgain,
+  onToggleSeated,
 }: ToolStatusProps) {
   const { mode: viewMode } = useCameraSnapshot(camera);
   const view = toolHints(snapshot, play, shellMode, viewMode);
@@ -355,6 +357,20 @@ export function ToolStatus({
             </button>
           </span>
         )}
+        {snapshot.mode === "place" &&
+          snapshot.heldPose !== null &&
+          !snapshot.readOnly &&
+          shellMode !== "play" && (
+            <button
+              type="button"
+              className="tool-pose"
+              data-action="toggle-seated"
+              aria-pressed={snapshot.heldPose === "seated"}
+              onClick={onToggleSeated}
+            >
+              {snapshot.heldPose === "seated" ? "Stand up" : "Sit down"}
+            </button>
+          )}
         {view.hints.length > 0 && (
           <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
             {view.hints.map((hint) => (

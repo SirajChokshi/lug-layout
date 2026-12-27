@@ -175,6 +175,9 @@ test("two tabs of one world take turns editing it: the following tab places a us
   expect(await second.select(NEXT_MODEL_AT)).toContain(signalBox.item);
   await second.dragFrom(NEXT_MODEL_AT, { x: NEXT_MODEL_AT.x, z: NEXT_MODEL_AT.z + 80 });
   await expect(page.getByText("Following another tab")).toHaveCount(1);
+  await expect
+    .poll(async () => (await second.poses()).toSorted(byPositionThenItem))
+    .not.toEqual(placedBySecond.poses);
   await second.saved();
   const moved = await worldAndVerdict(second);
   expect(moved.poses).not.toEqual(placedBySecond.poses);
@@ -213,7 +216,6 @@ test("a stale tab on a browser without Web Locks can't save over the newer copy 
   const newerTab = await context.newPage();
   const newer = await EditorPage.open(newerTab);
   await newer.zoom(900);
-  await stale.zoom(900);
   await expect.poll(async () => (await newer.poses()).length).toBe(1);
   await newer.select(REMOVED_AT);
   await newer.press("Delete");

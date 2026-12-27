@@ -244,7 +244,7 @@ describe("roadSurfaceOf", () => {
     ]);
   });
 
-  it("presents no road for an instance turned off the lattice's quarter turns, and presents it for the same tile on the lattice", () => {
+  it("presents no road for a small angled tile covering no cell centre, and presents it for the same tile on the lattice", () => {
     const tile = part("tile", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
     const eighth = Math.SQRT1_2;
     const offLattice = [eighth, 0, eighth, 0, 0, 1, 0, 0, -eighth, 0, eighth, 0];
@@ -486,7 +486,7 @@ describe("roadSurfaceOf beside studs", () => {
   });
 });
 
-describe("roadSurfaceOf skipping parts set off the studs' angles", () => {
+describe("roadSurfaceOf reading parts set off the studs' angles", () => {
   const eighth = Math.SQRT1_2;
   const TILTED = [eighth, 0, eighth, 0, 0, 1, 0, 0, -eighth, 0, eighth, 0];
   const SIDEWAYS = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
@@ -503,7 +503,22 @@ describe("roadSurfaceOf skipping parts set off the studs' angles", () => {
       [10, PLATE, 10],
     ],
   });
-  it("counts a skipped part only when that part read upright on its own gives road cells", () => {
+  it("reads angled tiles and leaves no road part unchecked", () => {
+    const large = part("tile 4 x 4", {
+      min: [-40, 0, -40],
+      max: [40, TILE, 40],
+      cells: ["ffff", "ffff", "ffff", "ffff"],
+    });
+    expect(
+      rowsOf(
+        read([large], [{ part: 0, transform: TILTED }], {
+          cellX0: -3,
+          cellZ0: -3,
+          width: 6,
+          depth: 6,
+        }),
+      ),
+    ).toEqual(["      ", "  RR  ", " RRRR ", " RRRR ", "  RR  ", "      "]);
     expect({
       tiltedTile: skippedOf([tile], [{ part: 0, transform: TILTED }]),
       tiltedStuddedPlate: skippedOf([studded], [{ part: 0, transform: TILTED }]),
@@ -511,7 +526,7 @@ describe("roadSurfaceOf skipping parts set off the studs' angles", () => {
       sidewaysTile: skippedOf([tile], [{ part: 0, transform: SIDEWAYS }]),
       tippedTile: skippedOf([tile], [{ part: 0, transform: TIPPED }]),
     }).toEqual({
-      tiltedTile: 1,
+      tiltedTile: 0,
       tiltedStuddedPlate: 0,
       sidewaysStuddedPlate: 0,
       sidewaysTile: 0,

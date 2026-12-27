@@ -23,6 +23,7 @@ const OP_BOXES: u32 = 5;
 const OP_MATE: u32 = 12;
 const OP_OUT_LEN: u32 = 15;
 const OP_CLEAR: u32 = 17;
+const OP_ARTICULATION: u32 = 18;
 const OP_MATE_SHAPES: u32 = 14;
 #[cfg(feature = "track")]
 const OP_TRACK_CATALOG: u32 = 9;
@@ -57,16 +58,31 @@ pub struct Models {
 struct TableKeep {
     connectors: ModelConnectors,
     input: ModelInput,
+    articulation: ArticulationState,
+}
+
+enum ArticulationState {
+    Pending(Box<ArticulationInput>),
+    Computed(Vec<u32>),
+}
+
+struct ArticulationInput {
+    table: brick_layout::model_connectors::ModelTable,
+    faces: Vec<brick_layout::model_connectors::TableFace>,
+    starts: Vec<u32>,
+    part: Vec<u32>,
+    shapes: Vec<brick_connect::SnapShape>,
 }
 
 impl Models {
     pub(crate) fn remember_table(
         &mut self,
-        table: &brick_layout::model_connectors::ModelTable,
-        faces: &[brick_layout::model_connectors::TableFace],
+        table: brick_layout::model_connectors::ModelTable,
+        faces: Vec<brick_layout::model_connectors::TableFace>,
         starts: &[u32],
         part: &[u32],
         matrices: &[f64],
+        shapes: Vec<brick_connect::SnapShape>,
     ) {
         let connectors = table
             .exposed
@@ -127,6 +143,17 @@ impl Models {
                     .collect(),
                 matrices: matrices.as_chunks::<TRANSFORM_FLOATS>().0.to_vec(),
             },
+            articulation: if part.len() >= 2 && !table.mates.is_empty() {
+                ArticulationState::Pending(Box::new(ArticulationInput {
+                    table,
+                    faces,
+                    starts: starts.to_vec(),
+                    part: part.to_vec(),
+                    shapes,
+                }))
+            } else {
+                ArticulationState::Computed(Vec::new())
+            },
         });
     }
 
@@ -171,6 +198,49 @@ impl<'a> Words<'a> {
         self.at = end;
         Some(taken)
     }
+}
+
+fn encoded_articulation(input: &ArticulationInput, matrices: &[f64]) -> Vec<u32> {
+    let parts = brick_layout::model_connectors::TableParts {
+        faces: &input.faces,
+        starts: &input.starts,
+    };
+    let instances = brick_layout::model_connectors::TableInstances {
+        part: &input.part,
+        matrices,
+        submodels: None,
+    };
+    let mut out = Vec::new();
+    if let Some(found) =
+        brick_layout::articulation::articulation(&input.table, &parts, &instances, &input.shapes)
+    {
+        for i in found.moved {
+            let start = i as usize * brick_layout::model_connectors::TRANSFORM_FLOATS;
+            let Some(m) = matrices.get(start..start + 12) else {
+                return Vec::new();
+            };
+            out.push(i);
+            for r in 0..3 {
+                for c in 0..4 {
+                    let mut value: f64 = (0..3)
+                        .map(|k| {
+                            let coordinate = if c == 3 {
+                                m[k * 4 + c] - found.pivot[k]
+                            } else {
+                                m[k * 4 + c]
+                            };
+                            f64::from(found.rotation[r * 3 + k]) * coordinate
+                        })
+                        .sum();
+                    if c == 3 {
+                        value += found.pivot[r];
+                    }
+                    float_words(value, &mut out);
+                }
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn float_words(value: f64, out: &mut Vec<u32>) {
@@ -395,6 +465,21 @@ impl State {
                 self.floats = Vec::new();
                 0
             }
+            OP_ARTICULATION => {
+                self.out.clear();
+                if let Some(table) = &mut self.models.table {
+                    if let ArticulationState::Pending(input) = &table.articulation {
+                        table.articulation = ArticulationState::Computed(encoded_articulation(
+                            input,
+                            table.input.matrices.as_flattened(),
+                        ));
+                    }
+                    if let ArticulationState::Computed(encoded) = &table.articulation {
+                        self.out.extend_from_slice(encoded);
+                    }
+                }
+                0
+            }
             OP_MATE => self.model_mate(a, b, c as i32),
             OP_MATE_SHAPES => self.model_mate_shapes(a as usize, b as usize, c as usize),
             #[cfg(feature = "track")]
@@ -492,7 +577,11 @@ impl State {
         let Some(connectors) = read_connectors(&mut w, input.part.len()) else {
             return BAD_STAGING;
         };
-        self.models.table = Some(TableKeep { connectors, input });
+        self.models.table = Some(TableKeep {
+            connectors,
+            input,
+            articulation: ArticulationState::Computed(Vec::new()),
+        });
         0
     }
 

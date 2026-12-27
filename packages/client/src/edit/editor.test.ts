@@ -330,6 +330,7 @@ import type { ILayerService } from "../layers/layer-service.ts";
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
+import { flushBeside, type Neighbour } from "../layout/flush-oracle.test-support.ts";
 import {
   layoutEngine,
   layoutKernelForTests,
@@ -382,6 +383,7 @@ import {
   placementChoice,
   SETTLED_AT_ONCE,
   type IPlacementSearch,
+  type PlacementBody,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -421,6 +423,7 @@ import {
   planTally,
   planVerdict as coverageVerdict,
   planVerdictText,
+  uncheckedPlanRules,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader, WithFixtureModels } from "./fixture-model.test-support.ts";
@@ -3872,6 +3875,32 @@ it("warns without blocking when the pinned sets' inventories show a never-produc
     rereadUnchanged: true,
     afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
   });
+
+  const otherPlan = plans.createPlan({
+    name: "Other stations",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(otherPlan, {
+    name: "Other board",
+    rect: { x: 0, z: 0, width: 4000, depth: 4000 },
+    heightMm: 750,
+  });
+  const firstSets = plans.realSets(planId);
+  const otherSets = plans.realSets(otherPlan);
+  expect(firstSets).toHaveLength(1);
+  expect(otherSets).toEqual(firstSets);
+  expect(plans.realSets(planId)).toBe(firstSets);
+  expect(plans.realSets(otherPlan)).toBe(otherSets);
+
+  plans.realSetsWith(null);
+  expect(plans.realSets(planId)).toEqual([]);
+  expect(plans.realSets(otherPlan)).toEqual([]);
+  plans.realSetsWith(() => null);
+  expect(plans.realSets(planId)).toEqual([]);
+  expect(plans.realSets(otherPlan)).toEqual([]);
 }, 120_000);
 
 const NOTES_LAYER: LayerRecordV2 = {
@@ -11904,7 +11933,9 @@ describe("replacing a module after the first attempt", () => {
       membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
     );
     const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
     for (const x of [0, 120]) await place(old, x, 0);
+    editor.setPlacementMode("assist");
     editor.chooseItem(null);
     const wider = await importUserFile(
       editor,
@@ -18074,7 +18105,7 @@ it("turning road snap off after a snap shows the cursor's pose, and the click ta
   const { editor, backend, frame } = await startEditor([]);
   await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
   await chosen(editor, RECESSED_ROAD_PLATE);
-  expect(await settledAt(editor, backend, frame, 660, 320)).toEqual({
+  expect(await settledAt(editor, backend, frame, 720, 320)).toEqual({
     pose: [640, 320],
     snap: "snapped",
   });
@@ -18082,8 +18113,48 @@ it("turning road snap off after a snap shows the cursor's pose, and the click ta
   const pose = (await settledHover(editor, frame))?.placement?.pose;
   editor.click(0, 0, 0);
   expect({ shown: pose && [pose.x, pose.z], placed: placedXs(editor) }).toEqual({
-    shown: [660, 320],
-    placed: [320, 660],
+    shown: [720, 320],
+    placed: [320, 720],
+  });
+}, 120_000);
+
+it("road snap still wins where a flush pose differs: a road plate held a stud from a user's own brick stack and out of flush reach of a road plate takes the road join, not the flush beside the stack", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  await place(RECESSED_ROAD_PLATE, 320, 320);
+  const stack = await importUserFile(
+    editor,
+    "my-stack.ldr",
+    userRoadFile(
+      "my-stack.ldr",
+      [0, -24, -48].map((y) => `1 4 0 ${y} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+    ),
+  );
+  editor.setPlacementMode("precise");
+  await place(stack, 720, 560);
+  editor.setPlacementMode("assist");
+  await chosen(editor, RECESSED_ROAD_PLATE);
+  editor.setSnapRoads(false);
+  const flushOnly = await settledAt(editor, backend, frame, 720, 340);
+  const flushHover = editor.snapshot().hover?.placement;
+  editor.setSnapRoads(true);
+  const withRoadSnap = await settledAt(editor, backend, frame, 720, 340);
+  editor.click(0, 0, 0);
+
+  expect({
+    flushOnly,
+    flushBeside: { magnetised: flushHover?.magnetised, joints: flushHover?.joints },
+    withRoadSnap,
+    placed: posesOf(editor),
+  }).toEqual({
+    flushOnly: { pose: [720, 360], snap: null },
+    flushBeside: { magnetised: true, joints: 0 },
+    withRoadSnap: { pose: [640, 320], snap: "snapped" },
+    placed: [
+      `${RECESSED_ROAD_PLATE} 320,320 y0`,
+      `${RECESSED_ROAD_PLATE} 640,320 y0`,
+      `${stack} 720,560 y0`,
+    ].toSorted(),
   });
 }, 120_000);
 
@@ -18175,7 +18246,9 @@ it.each(
     );
     await chosen(editor, RECESSED_ROAD_PLATE);
     const withoutObstacle = await settledAt(editor, backend, frame, 680, 320);
+    editor.setPlacementMode("precise");
     await place(obstacle, x, z);
+    editor.setPlacementMode("assist");
     await chosen(editor, RECESSED_ROAD_PLATE);
     const settled = await settledAt(editor, backend, frame, 680, 320);
     const joints = editor.snapshot().hover?.placement?.joints ?? 0;
@@ -18820,12 +18893,12 @@ it.each([-640, -400, -300])(
       pose: [-540, 260],
       snap: "snapped",
     });
-    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
     editor.click(0, 0, 0);
     expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
       placements: 2,
       refusedClicks: 0,
-      roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
+      roads: { joinedCells: 28, mismatchedCells: 0, overlaps: 0 },
     });
   },
   240_000,
@@ -18843,7 +18916,7 @@ it("road-snaps a road plate dragged into the level-crossing set out to the flush
   expect(posesOf(editor).filter((pose) => pose.startsWith("ldraw:44336p04@72"))).toEqual([
     "ldraw:44336p04@72 -540,260 y0",
   ]);
-  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
 }, 240_000);
 
 it("reads a road plate held over a placed road plate of another thickness as refused, as the click is", async () => {
@@ -19313,7 +19386,7 @@ function streetChecked(file: string) {
   };
 }
 
-it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a road part off the studs' angles lists a road check not made yet", async () => {
+it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and a road part off the studs' angles is checked too", async () => {
   const file = "my-street-with-a-car.ldr";
   const mirroredFile = "my-mirrored-street-with-a-car.ldr";
 
@@ -19347,9 +19420,9 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedTile: {
-      placed: { skippedModels: 1, notMade: 2 },
+      placed: { skippedModels: 0, notMade: 1 },
       removed: { skippedModels: 0, notMade: 1 },
-      undone: { skippedModels: 1, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 1 },
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedStuddedPlate: {
@@ -19366,6 +19439,63 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
     },
   });
 }, 300_000);
+
+it.each([false, true])(
+  "joins two imported copies of a user's own angled road part and checks the plan (mirrored: %s)",
+  async (mirrored) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const file = "my-angled-slab.mpd";
+    const rotation = mirrored ? "-1 0 0 0 1 0 0.5 0 1" : "1 0 0 0 1 0 -0.5 0 1";
+    const source = [
+      `0 FILE ${file}`,
+      "0 A builder's own angled street",
+      `0 Name: ${file}`,
+      `1 72 0 0 0 ${rotation} my-angled-slab.dat`,
+      "0 NOFILE",
+      `0 FILE my-angled-slab.dat
+0 My angled street slab
+0 Name: my-angled-slab.dat
+0 Author: lug-layout test
+0 !LDRAW_ORG Part
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+4 16 100 0 -50 100 0 50 -100 0 50 -100 0 -50
+4 16 -100 8 50 100 8 50 100 8 -50 -100 8 -50
+4 16 -100 8 -50 100 8 -50 100 0 -50 -100 0 -50
+4 16 100 0 50 100 8 50 -100 8 50 -100 0 50
+4 16 -100 0 50 -100 8 50 -100 8 -50 -100 0 -50
+4 16 100 8 -50 100 8 50 100 0 50 100 0 -50
+0 NOFILE`,
+      "",
+    ].join("\n");
+    const item = await importUserFile(editor, file, new TextEncoder().encode(source));
+    const refId = catalog.itemRefId(item);
+    const placeable = refId === null ? undefined : catalog.placeables()[refId];
+    expect(placeable?.skippedRoadParts).toBe(0);
+    expect(
+      Array.from(placeable?.road?.road ?? []).filter((cell) => cell === 1).length,
+    ).toBeGreaterThan(40);
+
+    const plans = container.get(PLAN_SERVICE);
+    const planId = oneTableRoom(plans);
+    const place = placer(editor, backend);
+    await place(item, 320, 320);
+    editor.setPlacementMode("precise");
+    await place(item, 320 + (mirrored ? -200 : 200), 320 + (mirrored ? -100 : 100));
+    expect(editor.snapshot().placements).toBe(2);
+    expect(editor.snapshot().roads.joinedCells).toBeGreaterThan(0);
+    expect(editor.snapshot().roads.mismatchedCells).toBe(0);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    expect(plans.contents(planId)?.roadPartSkippedModels).toBe(0);
+    expect(
+      planCoverage(plans, planId).notMade.filter((row) =>
+        /road/iu.test(`${row.label} ${row.detail}`),
+      ),
+    ).toEqual([]);
+  },
+  120_000,
+);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
@@ -21838,11 +21968,15 @@ it("says the part library is busy when it answers too many requests, names the p
       : pinnedMirror(url);
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
 
   await (
     await editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)])
   ).reported;
+  const busyRetry = notices.notices().find((notice) => notice.action?.label === "Try again");
   const whileBusy = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  await editor.importWorld(new Uint8Array(), "empty.brr.zip");
+  const unrelated = notices.notices().find((notice) => notice.text.includes("empty.brr.zip"));
   busy = false;
   const retried = await editor.retryImport();
   await retried.reported;
@@ -21855,6 +21989,9 @@ it("says the part library is busy when it answers too many requests, names the p
     },
     retry: ["my-signal-box.ldr"],
   });
+  expect(busyRetry?.action?.label).toBe("Try again");
+  expect(unrelated).toBeDefined();
+  expect(unrelated?.action).toBeUndefined();
   expect({
     offered: retried.offered,
     said: saidLast(outcomes),
@@ -21878,6 +22015,7 @@ it("cancels an import the part library never answers, with the rest of the files
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
 
   const importing = editor.importModelFiles([
     pickedFile("my-signal-box.ldr", SIGNAL_BOX),
@@ -21888,14 +22026,21 @@ it("cancels an import the part library never answers, with the rest of the files
   await (
     await importing
   ).reported;
+  const retry = notices.notices().find((notice) => notice.action?.label === "Try again")?.action;
   const afterCancel = {
     said: saidLast(outcomes),
     modelImport: editor.snapshot().modelImport,
     retry: editor.snapshot().importRetry,
+    action: retry?.label,
   };
+  await editor.importWorld(new Uint8Array(), "empty.brr.zip");
+  const unrelated = notices.notices().find((notice) => notice.text.includes("empty.brr.zip"));
+  const retryAfterUnrelated = editor.snapshot().importRetry;
   reachable = true;
-  const retried = await editor.retryImport();
-  await retried.reported;
+  const retryImport = vi.spyOn(editor, "retryImport");
+  retry?.run(0);
+  const retried = await retryImport.mock.results[0]?.value;
+  await retried?.reported;
 
   expect({ cancelled, afterCancel }).toEqual({
     cancelled: true,
@@ -21908,9 +22053,13 @@ it("cancels an import the part library never answers, with the rest of the files
       },
       modelImport: null,
       retry: ["my-signal-box.ldr", "my-wall.ldr"],
+      action: "Try again",
     },
   });
-  expect({ offered: retried.offered, said: saidLast(outcomes)?.headline }).toEqual({
+  expect(unrelated).toBeDefined();
+  expect(unrelated?.action).toBeUndefined();
+  expect(retryAfterUnrelated).toEqual(["my-signal-box.ldr", "my-wall.ldr"]);
+  expect({ offered: retried?.offered, said: saidLast(outcomes)?.headline }).toEqual({
     offered: 2,
     said: "Imported 2 models",
   });
@@ -28119,7 +28268,7 @@ it("checks headroom over the track a user's module raises on its own piers, coun
     raisedNoTrain: {
       kind: "notChecked",
       notChecked: { count: 2, text: "2 raised track pieces" },
-      why: "until a train is measured",
+      why: "until the catalog's trains and the space under raised track are measured",
     },
     measured: { kind: "ok", checked: { count: 2, text: "2 raised track pieces" } },
   });
@@ -30343,8 +30492,8 @@ it.each([
     },
     facing: " · Street side faces right",
     meets: {
-      beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
-      offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
+      beyondReach: ["Flush with 3811 32×32 along 57 studs, at a step"],
+      offACell: ["Flush with 3811 32×32 along 121 studs, at a step"],
     },
     beyondReach: { at: [160, 0], lifts: "Click replaces 2 plates and lays 3 plates around it" },
     track: "",
@@ -34368,8 +34517,10 @@ describe("selection groups", () => {
   it("nudges the selection one stud per press through placement, each its own undo step, and leaves the arrows to the camera with nothing selected", async () => {
     const { editor, backend } = await rowBesideBaseplate();
     const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
     await place(BASEPLATE, 0, 0);
     await place(HELD_ROW, 680, 0);
+    editor.setPlacementMode("assist");
     expect(selectAt(editor, backend, 680, 0)?.item).toBe(HELD_ROW);
     const nudgeOffered = commandEnabled("nudge-left", editor.snapshot());
     const before = editOutcome(editor);
@@ -42348,7 +42499,7 @@ const MY_UNFIT_RUN = [
 ];
 
 it("drops a passing siding held beside a run laid off a user's own track file into that run, its bypass on the side the cursor is on, and leaves a switch held there out of it", async () => {
-  const { editor, backend } = await startImportingEditor();
+  const { editor, backend, frame } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     "my-9v-run.ldr",
@@ -42365,11 +42516,12 @@ it("drops a passing siding held beside a run laid off a user's own track file in
   trackDrawer(editor, backend)([runStart, 0], [runEnd, 0]);
   const beside: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, BESIDE_THE_RUN_LDU];
   const otherSide: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, -BESIDE_THE_RUN_LDU];
-  const held = (item: string, at: PlanPoint) => {
+  const held = async (item: string, at: PlanPoint) => {
     const before = editor.dump().laidTrack;
     const openBefore = editor.dump().trackEnds;
     editor.chooseItem(item);
     heldDetail(editor, backend, at);
+    await settledHover(editor, frame);
     const detail = shownHint(editor.snapshot()).detail;
     const heldPose = backend.ghost;
     const modelsBefore = editor.dump().placements.x.length;
@@ -42401,37 +42553,37 @@ it("drops a passing siding held beside a run laid off a user's own track file in
     };
   };
   const siding = blueprintId("passing-siding", TRACK_SYSTEM);
-  const onNearSide = held(siding, beside);
-  const onFarSide = held(siding, otherSide);
-  const switchBeside = held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
-  const importedNear = held(ownSiding, beside);
-  const importedFar = held(ownSiding, otherSide);
+  const onNearSide = await held(siding, beside);
+  const onFarSide = await held(siding, otherSide);
+  const switchBeside = await held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
+  const importedNear = await held(ownSiding, beside);
+  const importedFar = await held(ownSiding, otherSide);
   const platformSiding = await importUserFile(
     editor,
     "my-siding-with-platform.ldr",
     userRoadFile("my-siding-with-platform.ldr", MY_SIDING_WITH_PLATFORM),
   );
-  const withPlatform = held(platformSiding, beside);
+  const withPlatform = await held(platformSiding, beside);
   const plasticRun = await importUserFile(
     editor,
     "my-plastic-run.ldr",
     userRoadFile("my-plastic-run.ldr", MY_OTHER_SYSTEM_RUN),
   );
-  const otherSystem = held(plasticRun, beside);
-  const otherSystemOnLine = held(plasticRun, [beside[0], 0]);
+  const otherSystem = await held(plasticRun, beside);
+  const otherSystemOnLine = await held(plasticRun, [beside[0], 0]);
   const bentRun = await importUserFile(
     editor,
     "my-bent-run.ldr",
     userRoadFile("my-bent-run.ldr", MY_UNFIT_RUN),
   );
-  const noFit = held(bentRun, beside);
-  const noFitOnLine = held(bentRun, [beside[0], 0]);
+  const noFit = await held(bentRun, beside);
+  const noFitOnLine = await held(bentRun, [beside[0], 0]);
   const crossover = await importUserFile(
     editor,
     "my-other-switches-siding.ldr",
     userRoadFile("my-other-switches-siding.ldr", MY_OTHER_SWITCHES_SIDING),
   );
-  const otherSwitches = held(crossover, beside);
+  const otherSwitches = await held(crossover, beside);
 
   expect(onNearSide.detail).toBe("replaces 8 straights");
   expect(onFarSide.detail).toBe("replaces 8 straights");
@@ -46996,7 +47148,6 @@ class SharedWorldLocks implements IWorldLocks {
       state = "holding";
       this.holders.set(id, stolen);
       grant();
-      armGrant();
     };
     const turn = (): boolean => {
       if (state !== "waiting") return false;
@@ -47163,14 +47314,19 @@ async function yardWorldToLeave(shared: IWorldLocks | null = null) {
         damaged.mockRestore();
       }
     },
-    reopen: async () => {
-      const reopened = await editor.openWorld(id);
+    reopen: async (worldId = id) => {
+      const reopened = await editor.openWorld(worldId);
       await settled();
       return reopened;
     },
     stored: (worldId: string) => repository.sheetSets(worldId),
     shown: () => sheetSets.sets(planId).map((set) => set.name),
     planIds: () => plans.plans().map((plan) => plan.id),
+    tablesFrom: () =>
+      plans
+        .plans()
+        .flatMap((plan) => plans.regionView(plan.id).tables.map((table) => table.surface.minX)),
+    drawTable: (area: Parameters<IPlanService["drawTable"]>[0]) => plans.drawTable(area),
   };
 }
 
@@ -47437,6 +47593,41 @@ it("follows the saves of another tab that holds the world being opened from when
       sheets: ["Main plan", "Table setup sheets", "Table plan", SAVED_BY_THE_HOLDER],
     }),
   );
+}, 120_000);
+
+it("rereads a world before it may be edited when the tab that held it saves and closes while it's still opening here, so an edit made here is stored with that save", async () => {
+  const locks = new SharedWorldLocks();
+  const yard = await yardWorldToLeave(locks);
+  const holder = await anotherTab(yard.origin, locks);
+  await holder.editor.openWorld(yard.away);
+  let saved = false;
+  const read = yard.repository.read.bind(yard.repository);
+  const whileLoading = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
+    const snapshot = await read(id);
+    if (id !== yard.away || saved) return snapshot;
+    saved = true;
+    holder.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
+    holder.editor.dispose();
+    return snapshot;
+  });
+
+  const opened = await yard.editor.openWorld(yard.away);
+  await vi.waitFor(() => expect(yard.readOnly()).toBe(false));
+  whileLoading.mockRestore();
+  const shown = yard.tablesFrom();
+  yard.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+  await yard.settled();
+  const reopened = await yard.reopen(yard.away);
+
+  expect({ opened, shown, reopened, stored: yard.tablesFrom() }).toEqual({
+    opened: true,
+    shown: [-640],
+    reopened: true,
+    stored: [-640, 1280],
+  });
 }, 120_000);
 
 it("follows the saves of another tab that holds the world a tab opens as it starts, so a save made while that world loads is shown, read-only, once the tab has started", async () => {
@@ -48194,6 +48385,56 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
 }, 180_000);
 
+it("shows headroom over a user's own lower track and road before any train is placed, and labels an imported train's height unverified", async () => {
+  const { editor, backend, container } = await raisedEditor([TALLEST_TRAIN]);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  const place = placer(editor, backend);
+  const lower = await importUserFile(
+    editor,
+    "my-lower-line.ldr",
+    userRoadFile("my-lower-line.ldr", ["1 16 0 0 0 0 0 1 0 1 0 -1 0 0 74746.dat"]),
+  );
+  await place(lower, -480, 0);
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await place(road, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(BRIDGE_PLATES - 1);
+  await layRaised(editor, backend, [-640, 0], [320, 0]);
+
+  const crossings = () => plans.headroom(planId)?.rows.filter((row) => row.crossing) ?? [];
+  await vi.waitFor(
+    () => {
+      const texts = crossings().map((row) => row.text);
+      expect(texts.some((text) => text.includes("my-lower-line.ldr"))).toBe(true);
+      expect(texts.some((text) => text.includes("my-road.ldr"))).toBe(true);
+      expect(plans.headroom(planId)?.summary).toContain("Caboose");
+    },
+    { timeout: 60_000 },
+  );
+  expect(trainsOf(editor)).toEqual([]);
+  expect(crossings().every((row) => row.placements.length === 2)).toBe(true);
+  expect(crossings().find((row) => row.text.includes("my-lower-line.ldr"))?.low).toBe(true);
+  expect(uncheckedPlanRules(plans.contents(planId)).map((rule) => rule.id)).not.toContain(
+    "headroom",
+  );
+
+  await editor.importModelFile({ name: "my-tall-caboose.mpd", bytes: await myTallCaboose() });
+  await vi.waitFor(
+    () => {
+      expect(plans.headroom(planId)?.summary).toContain("my-tall-caboose.mpd");
+      expect(plans.headroom(planId)?.notes.join(" ")).toContain(
+        "Unverified train data: my-tall-caboose.mpd",
+      );
+    },
+    { timeout: 60_000 },
+  );
+}, 180_000);
+
 function gantry(name: string): Uint8Array {
   const column = [0, 1, 2, 3].map((k) => `1 4 0 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3005.dat`);
   const arm = "1 4 0 -80 -70 0 0 -1 0 1 0 1 0 0 3460.dat";
@@ -48754,7 +48995,7 @@ it("prepares no pier in the background while the builder has turned Build piers 
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
-  const { editor, backend } = await raisedEditor([]);
+  const { editor, backend, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [32 * STUD, 0], [48 * STUD, 0]);
   editor.raiseTrack(PIER_PLATES);
@@ -48767,6 +49008,15 @@ it("ramps a run from a raised end toward the drawing height one plate per straig
   const ramp = laidHeights(editor).slice(2);
   const rampPiers = placedImports(editor).filter((pier) => !levelPiers.has(`${pier.x},${pier.z}`));
   const rested = editor.snapshot().track?.unsupported;
+  const rampPlans = container.get(PLAN_SERVICE);
+  await vi.waitFor(
+    () => {
+      const view = rampPlans.headroom(null);
+      expect(view?.rows.length ?? 0).toBeGreaterThan(0);
+      expect(view?.rows.filter((row) => row.crossing)).toEqual([]);
+    },
+    { timeout: 60_000 },
+  );
   const joint = rampPiers.find((pier) => pier.x === 0);
   selectFromSide(editor, backend, joint?.x ?? 0, joint?.z ?? 0);
   editor.deleteSelection(0);
@@ -51287,7 +51537,9 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
     "my-tall-brick.ldr",
     brickStackFile("my-tall-brick.ldr", 3),
   );
+  editor.setPlacementMode("precise");
   await place(tallBrick, 12 * STUD, -12 * STUD);
+  editor.setPlacementMode("assist");
   heights.choose(MIDDLE_PLATES);
   await chosen(editor, brick);
   const onPillar = await seatAt(12 * STUD, -12 * STUD);
@@ -59002,14 +59254,244 @@ function parityText(value: unknown): string {
   return JSON.stringify(plain, null, 1);
 }
 
+const FLUSHED_ROAD_STEPS: ReadonlyMap<number, number> = new Map([
+  [2, 1],
+  [3, 2],
+  [4, 1],
+  [7, 3],
+]);
+const RESYNCED_ROAD_STEPS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
+  [2, [18]],
+  [7, [19]],
+]);
+const ROAD_SNAPPED_FROM_CURSOR_STEPS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
+  [3, [22]],
+]);
+
+interface RoadParityPlacement {
+  readonly pose: LatticePose;
+  readonly accepted: boolean;
+  readonly hit: unknown;
+  readonly joints: number;
+  readonly mode: string;
+  readonly magnetised: boolean;
+  readonly magnet: {
+    readonly dxLdu: number;
+    readonly dzLdu: number;
+    readonly dyPlates: number;
+    readonly distanceLdu: number;
+  };
+}
+
+interface RoadParityHover {
+  readonly x: number;
+  readonly z: number;
+  readonly placement: RoadParityPlacement | null;
+}
+
+interface RoadParityStep {
+  readonly hover: RoadParityHover | null;
+  readonly snap: { readonly state: string } | null;
+}
+
+function plainRoadStep(step: unknown): RoadParityStep {
+  return JSON.parse(parityText(step)) as RoadParityStep;
+}
+
+function unmatedAtCursor(hover: RoadParityHover, placement: RoadParityPlacement): boolean {
+  const { magnet, pose } = placement;
+  return (
+    placement.accepted &&
+    placement.hit === null &&
+    placement.joints === 0 &&
+    placement.mode === "assist" &&
+    !placement.magnetised &&
+    magnet.dxLdu === 0 &&
+    magnet.dzLdu === 0 &&
+    magnet.dyPlates === 0 &&
+    magnet.distanceLdu === 0 &&
+    pose.x === hover.x &&
+    pose.z === hover.z
+  );
+}
+
+function settledFlushFrom(
+  wasHover: RoadParityHover,
+  was: RoadParityPlacement,
+  nowHover: RoadParityHover,
+  now: RoadParityPlacement,
+): boolean {
+  const { dxLdu, dzLdu, dyPlates, distanceLdu } = now.magnet;
+  return (
+    unmatedAtCursor(wasHover, was) &&
+    now.accepted &&
+    now.hit === null &&
+    now.joints === 0 &&
+    now.mode === "assist" &&
+    now.magnetised &&
+    (dxLdu !== 0 || dzLdu !== 0) &&
+    dyPlates === 0 &&
+    distanceLdu === Math.hypot(dxLdu, dzLdu) &&
+    now.pose.x === nowHover.x + dxLdu &&
+    now.pose.z === nowHover.z + dzLdu &&
+    now.pose.yPlates === was.pose.yPlates &&
+    now.pose.rot === was.pose.rot
+  );
+}
+
+function flushedAgainst(golden: unknown, answered: unknown): boolean {
+  const before = plainRoadStep(golden);
+  const after = plainRoadStep(answered);
+  const wasHover = before.hover;
+  const nowHover = after.hover;
+  const was = wasHover?.placement;
+  const now = nowHover?.placement;
+  return Boolean(
+    wasHover &&
+    nowHover &&
+    was &&
+    now &&
+    before.snap?.state !== "snapped" &&
+    after.snap?.state !== "snapped" &&
+    settledFlushFrom(wasHover, was, nowHover, now),
+  );
+}
+
+function roadSnappedFromCursor(golden: unknown, answered: unknown): unknown {
+  const was = plainRoadStep(golden);
+  const now = plainRoadStep(answered);
+  const before = was.hover?.placement;
+  const after = now.hover?.placement;
+  if (!was.hover || !now.hover || !before || !after) return null;
+  const { dxLdu, dzLdu, dyPlates, distanceLdu } = after.magnet;
+  const reportedFromCursor =
+    was.snap?.state === "snapped" &&
+    now.snap?.state === "snapped" &&
+    before.magnet.distanceLdu === 0 &&
+    dyPlates === 0 &&
+    distanceLdu === Math.hypot(dxLdu, dzLdu) &&
+    after.pose.x === now.hover.x + dxLdu &&
+    after.pose.z === now.hover.z + dzLdu &&
+    parityText(after.pose) === parityText(before.pose);
+  if (!reportedFromCursor) return null;
+  const matched = {
+    ...now,
+    hover: {
+      ...now.hover,
+      x: was.hover.x,
+      z: was.hover.z,
+      placement: { ...after, magnetised: before.magnetised, magnet: before.magnet },
+    },
+  };
+  return parityText(matched) === parityText(golden) ? matched : null;
+}
+
+function withoutRoadFlush(
+  recorded: ReadonlyArray<unknown>,
+  answered: ReadonlyArray<unknown>,
+  flush: ReadonlyArray<boolean>,
+  resynced: ReadonlyArray<boolean>,
+): {
+  readonly flushed: number;
+  readonly resyncedSteps: ReadonlyArray<number>;
+  readonly snappedFromCursor: ReadonlyArray<number>;
+  readonly unflush: ReadonlyArray<number>;
+  readonly answers: unknown[];
+} {
+  let flushed = 0;
+  const resyncedSteps: number[] = [];
+  const snappedFromCursor: number[] = [];
+  const unflush: number[] = [];
+  const answers = answered.map((step, s) => {
+    const was = recorded[s];
+    if (parityText(step) === parityText(was)) return step;
+    if (!flushedAgainst(was, step)) {
+      const reported = roadSnappedFromCursor(was, step);
+      if (reported === null) return step;
+      snappedFromCursor.push(s);
+      return reported;
+    }
+    const golden = plainRoadStep(was);
+    const now = plainRoadStep(step);
+    if (!golden.hover?.placement || !now.hover?.placement) return step;
+    const matched = {
+      ...now,
+      hover: {
+        ...now.hover,
+        x: golden.hover.x,
+        z: golden.hover.z,
+        placement: {
+          ...now.hover.placement,
+          pose: golden.hover.placement.pose,
+          magnetised: golden.hover.placement.magnetised,
+          magnet: golden.hover.placement.magnet,
+        },
+      },
+      snap: golden.snap,
+    };
+    if (parityText(matched) !== parityText(was)) return step;
+    flushed++;
+    if (resynced[s] === true) resyncedSteps.push(s);
+    if (flush[s] !== true) unflush.push(s);
+    return matched;
+  });
+  return { flushed, resyncedSteps, snappedFromCursor, unflush, answers };
+}
+
+function addedPlacementId(outcomes: IOutcomes): string {
+  const added = outcomes
+    .latest()
+    ?.outcome.changes.find(
+      (change) => change.kind === "added" && change.subject.kind === "core:placement",
+    );
+  if (added?.kind !== "added") throw new Error("the click reported no added placement");
+  return added.subject.id;
+}
+
+function renamedIds(entry: unknown, renamed: ReadonlyArray<readonly [string, string]>): unknown {
+  let text = parityText(entry);
+  for (const [now, was] of renamed) text = text.replaceAll(`"${now}"`, `"${was}"`);
+  return JSON.parse(text);
+}
+
+function searchedBodies(search: IPlacementSearch) {
+  const added = vi.spyOn(search, "add");
+  const begun = vi.spyOn(search, "begin");
+  const placedBody = (item: string): PlacementBody => {
+    const call = added.mock.calls.findLast(([, , , placed]) => placed === item);
+    if (!call) throw new Error(`${item} was never added to the placement search`);
+    return call[1];
+  };
+  return {
+    searches: () => begun.mock.calls.length,
+    heldBody: (item: string, searchesBefore: number): PlacementBody =>
+      begun.mock.calls.length > searchesBefore
+        ? (begun.mock.calls.at(-1)?.[0] ?? placedBody(item))
+        : placedBody(item),
+    neighbours: (editor: IEditor): Neighbour[] => {
+      const { refs, placements } = editor.dump();
+      return placements.refId.map((ref, i) => ({
+        body: placedBody(refs[ref] ?? ""),
+        pose: {
+          x: placements.x[i] ?? 0,
+          z: placements.z[i] ?? 0,
+          yPlates: placements.yPlates[i] ?? 0,
+          rot: placements.rot[i] ?? 0,
+        },
+      }));
+    },
+  };
+}
+
 for (const seed of ROAD_PARITY_SEEDS) {
   it(
-    `answers every hover, road snap, click and undo of road parity run ${seed} on users' road files, bricks and palette road plates byte for byte as the TypeScript road snap and road network did`,
+    `answers every hover, road snap, click and undo of road parity run ${seed} on users' road files, bricks and palette road plates as the TypeScript road snap and road network did, except that an unmated model left on the table at the cursor may settle flush beside a neighbour within reach`,
     async () => {
       const recorded = await recordedRun("road", seed);
       const span = recorded.span ?? 0;
       const { editor, backend, frame, container } = await startImportingEditor();
       container.get(TABLE_GROUND).holdEmpty([]);
+      const bodies = searchedBodies(container.get(PLACEMENT_SEARCH));
       const rand = parityRandom(seed);
       const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
       const userL = await importUserFile(
@@ -59039,12 +59521,18 @@ for (const seed of ROAD_PARITY_SEEDS) {
       );
       const items = [...ROAD_PARITY_ITEMS, userL, userBricks, userHang];
       const log: unknown[] = [];
+      const flush: boolean[] = [];
+      const resynced: boolean[] = [];
+      const renamed: Array<readonly [string, string]> = [];
+      const resyncClicks: Array<{ readonly placed: unknown; readonly expected: unknown }> = [];
+      const outcomes = container.get(OUTCOMES);
       for (let step = 0; step < recorded.answers.length; step++) {
         const item = choose(items);
         const x = Math.round((rand() * span - span / 2) / 10) * 10;
         const z = Math.round((rand() * span - span / 2) / 10) * 10;
         const turns = Math.floor(rand() * 4);
         const action = rand();
+        const searchesBefore = bodies.searches();
         await chosen(editor, item);
         await settledHover(editor, frame);
         for (let t = 0; t < turns; t++) {
@@ -59054,33 +59542,94 @@ for (const seed of ROAD_PARITY_SEEDS) {
         backend.aim(x, z);
         editor.pointerMove(0, 0);
         const hover = await settledHover(editor, frame);
+        const held = hover?.placement;
+        flush.push(
+          held?.magnetised === true &&
+            flushBeside(
+              bodies.heldBody(item, searchesBefore),
+              held.pose,
+              bodies.neighbours(editor),
+            ),
+        );
         const snap = editor.snapshot().snap;
         let did = "hover";
+        let resync = false;
         if (action < 0.6) {
           const before = editor.snapshot().placements;
+          const posedBefore = posesOf(editor);
           editor.click(0, 0, 0);
           did = editor.snapshot().placements > before ? "placed" : "refused";
+          const golden = plainRoadStep(recorded.answers[step]).hover?.placement?.pose;
+          resync =
+            did === "placed" &&
+            flush.at(-1) === true &&
+            held !== undefined &&
+            golden !== undefined &&
+            flushedAgainst(recorded.answers[step], { hover, snap });
+          if (resync && held && golden) {
+            const added = () => posesOf(editor).filter((pose) => !posedBefore.includes(pose));
+            resyncClicks.push({
+              placed: { placed: added(), joints: held.joints, snapped: snap?.state === "snapped" },
+              expected: {
+                placed: [`${item} ${held.pose.x},${held.pose.z} y${held.pose.yPlates}`],
+                joints: 0,
+                snapped: false,
+              },
+            });
+            const flushId = addedPlacementId(outcomes);
+            editor.undo(0);
+            editor.setPlacementMode("precise");
+            backend.aim(x, z);
+            editor.pointerMove(0, 0);
+            await settledHover(editor, frame);
+            editor.click(0, 0, 0);
+            editor.setPlacementMode("assist");
+            resyncClicks.push({
+              placed: added(),
+              expected: [`${item} ${golden.x},${golden.z} y${golden.yPlates}`],
+            });
+            renamed.push([addedPlacementId(outcomes), flushId]);
+          }
         } else if (action < 0.68) {
           editor.undo(0);
           did = "undo";
         }
         const { refs, placements } = editor.dump();
-        log.push({
-          step,
-          item,
-          x,
-          z,
-          turns,
-          hover,
-          snap,
-          did,
-          lastRefusal: editor.lastRefusal?.reason ?? null,
-          refs,
-          placements,
-          roads: editor.snapshot().roads,
-        });
+        log.push(
+          renamedIds(
+            {
+              step,
+              item,
+              x,
+              z,
+              turns,
+              hover,
+              snap,
+              did,
+              lastRefusal: editor.lastRefusal?.reason ?? null,
+              refs,
+              placements,
+              roads: editor.snapshot().roads,
+            },
+            renamed,
+          ),
+        );
+        resynced.push(resync);
       }
-      expect(parityText(log)).toBe(parityText(recorded.answers));
+      const { flushed, resyncedSteps, snappedFromCursor, unflush, answers } = withoutRoadFlush(
+        recorded.answers,
+        log,
+        flush,
+        resynced,
+      );
+      expect(resyncClicks.map(({ placed }) => placed)).toEqual(
+        resyncClicks.map(({ expected }) => expected),
+      );
+      expect(parityText(answers)).toBe(parityText(recorded.answers));
+      expect(unflush).toEqual([]);
+      expect(flushed).toBe(FLUSHED_ROAD_STEPS.get(seed) ?? 0);
+      expect(resyncedSteps).toEqual(RESYNCED_ROAD_STEPS.get(seed) ?? []);
+      expect(snappedFromCursor).toEqual(ROAD_SNAPPED_FROM_CURSOR_STEPS.get(seed) ?? []);
     },
     PARITY_TIMEOUT_MS,
   );

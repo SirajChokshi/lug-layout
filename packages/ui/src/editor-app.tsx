@@ -69,7 +69,12 @@ import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
-import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
+import {
+  EditorFooter,
+  InsideViewPanel,
+  PlacementToolbar,
+  SelectionPanel,
+} from "./editor-panels.tsx";
 import { KitLibrary } from "./kit-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
@@ -83,7 +88,6 @@ import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
-import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
@@ -563,18 +567,12 @@ function EditorShell({
     },
     [mode, editor, camera, play],
   );
+  const [planReveals, setPlanReveals] = useState(0);
   const showPlan = useCallback(
     (planId: string) => {
       plans.activatePlan(planId);
       chooseMode("plan");
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const rules = document.getElementById(PLAN_RULES_ID);
-          const panel = rules?.closest("details");
-          if (panel) panel.open = true;
-          rules?.scrollIntoView({ block: "start" });
-        }),
-      );
+      setPlanReveals((count) => count + 1);
     },
     [plans, chooseMode],
   );
@@ -849,6 +847,9 @@ function EditorShell({
         drawerOpen={narrow ? shownDrawer === "side" : null}
         tip={toolTip}
       >
+        <ChromeSnapshot editor={editor}>
+          {(live) => <InsideViewPanel editor={editor} snapshot={live} />}
+        </ChromeSnapshot>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
@@ -960,6 +961,7 @@ function EditorShell({
                 readOnly={snapshot.readOnly}
                 armedType={snapshot.armedTable?.typeId ?? null}
                 drawingAisles={snapshot.drawingAisles}
+                reveals={planReveals}
               />
             </>
           ) : (
@@ -1039,6 +1041,7 @@ function EditorShell({
               welcomeOpen={welcome.open}
               camera={camera}
               onTryAgain={() => editor.retryStart()}
+              onToggleSeated={() => void editor.toggleSeated()}
             />
           )}
         </LiveSnapshot>
