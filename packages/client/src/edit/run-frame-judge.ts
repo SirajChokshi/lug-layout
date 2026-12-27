@@ -107,6 +107,16 @@ class RunFrameJudge {
     };
   }
 
+  async fitSurfaces(input: Float64Array): Promise<Float64Array | null> {
+    try {
+      if (!(await this.open()) || this.endpoint === null) return null;
+      const reply = await this.endpoint.request({ kind: "fitSurfaces", input }, [input.buffer]);
+      return reply.kind === "fitted" ? reply.output : null;
+    } catch {
+      return null;
+    }
+  }
+
   private changed(): void {
     this.answers++;
     for (const listener of this.listeners) listener();
@@ -175,8 +185,13 @@ export function servePlanRequests(
     }
     (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
       .then((loaded) => {
-        const output = loaded.runFrame(message.input);
-        endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
+        if (message.kind === "fitSurfaces") {
+          const output = loaded.fitSurfaces(message.input);
+          endpoint.reply(id, { kind: "fitted", output }, [output.buffer]);
+        } else {
+          const output = loaded.runFrame(message.input);
+          endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
+        }
       })
       .catch((error: unknown) =>
         endpoint.reply(id, {

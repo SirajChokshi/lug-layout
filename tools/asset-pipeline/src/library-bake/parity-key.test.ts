@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { engineInputFiles, engineKey } from "../../../../.github/actions/engine-wasm/cache.ts";
 import {
-  compileParityBuildKey,
   compileParityInputFiles,
   compileParityKey,
   WASM_PARITY_INPUTS,
@@ -24,10 +24,7 @@ const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
   "${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
-const COMPILE_BUILD_CONDITION =
-  "${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') && steps.compiler-build.outputs.cache-hit != 'true' }}";
-const COMPILE_BUILD_KEY_COMMAND =
-  'echo "key=compile-parity-wasm-v1-$(node tools/asset-pipeline/src/library-bake/parity-key.ts --build)" >> "$GITHUB_OUTPUT"';
+const ENGINE_ACTION = "./.github/actions/engine-wasm";
 const REUSE_CONDITION =
   "${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
 const RECORD_CONDITION =
@@ -91,9 +88,7 @@ function commandOf(step: string): string {
 
 function gatedCommands(): ReadonlyArray<string> {
   return ciSteps()
-    .filter(
-      (step) => conditionOf(step) === PARITY_GATE || conditionOf(step) === COMPILE_BUILD_CONDITION,
-    )
+    .filter((step) => conditionOf(step) === PARITY_GATE)
     .map(commandOf);
 }
 
@@ -285,8 +280,13 @@ function cargoBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string
 
 const ENGINE_PACKAGE = "packages/engine-wasm";
 
+function isEngineAction(command: string): boolean {
+  return command.split("\n").some((line) => line.trim() === `uses: ${ENGINE_ACTION}`);
+}
+
 function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string> {
-  if (!commands.includes(ENGINE_BUILD_COMMAND)) return [];
+  if (!commands.some((command) => command === ENGINE_BUILD_COMMAND || isEngineAction(command)))
+    return [];
   const manifest = JSON.parse(readRepoFile(`${ENGINE_PACKAGE}/package.json`));
   const builds = String(manifest.scripts.build)
     .split("&&")
@@ -304,6 +304,7 @@ function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<strin
     .map(({ program }) => repoPath(resolve(repoRoot, ENGINE_PACKAGE, program)));
   return [
     ENGINE_PACKAGE,
+    ".github/actions/engine-wasm",
     ...wrappers,
     ...cargoBuildInputs(crates.map((crate) => `${CARGO_BUILD_COMMAND}-p ${crate}`)),
   ];
@@ -460,10 +461,6 @@ describe("the WASM parity key", () => {
         .filter(
           (step) =>
             conditionOf(step) !== PARITY_GATE &&
-            !(
-              conditionOf(step) === COMPILE_BUILD_CONDITION &&
-              commandOf(step) === ENGINE_BUILD_COMMAND
-            ) &&
             conditionOf(step) !== REUSE_CONDITION &&
             conditionOf(step) !== RECORD_CONDITION,
         )
@@ -471,14 +468,7 @@ describe("the WASM parity key", () => {
     ).toEqual([]);
     expect(
       dependents
-        .filter(
-          (step) =>
-            conditionOf(step) !== PARITY_GATE &&
-            !(
-              conditionOf(step) === COMPILE_BUILD_CONDITION &&
-              commandOf(step) === ENGINE_BUILD_COMMAND
-            ),
-        )
+        .filter((step) => conditionOf(step) !== PARITY_GATE)
         .map(commandOf)
         .filter((command) => CHECK_COMMANDS.some((check) => command.startsWith(check))),
     ).toEqual([]);
@@ -498,12 +488,7 @@ describe("the WASM parity key", () => {
             !command.startsWith(E2E_FILTER_COMMAND) &&
             !command.startsWith(CARGO_BUILD_COMMAND) &&
             command !== ENGINE_BUILD_COMMAND &&
-            command !== COMPILE_BUILD_KEY_COMMAND &&
-            !(
-              /^ +uses: actions\/cache\/restore@v4$/mu.test(command) &&
-              command.includes("id: compiler-build\n") &&
-              command.includes("path: packages/engine-wasm/dist/brick-compile.wasm")
-            ),
+            !isEngineAction(command),
         ),
       ).toEqual([]);
 
@@ -623,7 +608,7 @@ describe("the compile parity key", () => {
       expect([...optionsReached]).toContain("tools/e2e/src/library-bake-parity.ts");
       expect([...loaded].filter((file) => !files.has(file))).toEqual([]);
 
-      const build = new Set(compileParityInputFiles(repoRoot, true));
+      const build = new Set<string>(engineInputFiles(repoRoot));
       const engine = engineBuildInputs([ENGINE_BUILD_COMMAND]);
       const compiler = crateDirsBuiltWith("brick-compile-wasm");
       for (const dir of compiler) {
@@ -664,7 +649,7 @@ describe("the compile parity key", () => {
       execFileSync("git", ["add", "."], { cwd: scratch });
 
       const initial = compileParityKey(scratch);
-      const initialBuild = compileParityBuildKey(scratch);
+      const initialBuild = engineKey(scratch);
       expect(compileParityKey(scratch)).toBe(initial);
 
       const change = async (file: string, edit: (text: string) => string): Promise<void> => {
@@ -724,14 +709,15 @@ describe("the compile parity key", () => {
         ),
       );
       expect(compileParityInputFiles(scratch)).toContain("crates/brick-sim-wasm/src/lib.rs");
-      expect(compileParityBuildKey(scratch)).not.toBe(initialBuild);
+      expect(engineKey(scratch)).not.toBe(initialBuild);
       await writeFile(
         join(scratch, compilerManifest),
         readFileSync(join(repoRoot, compilerManifest)),
       );
 
+      const beforeBakeData = engineKey(scratch);
       await change("tools/asset-pipeline/library-bake.json", (text) => `${text}\n`);
-      expect(compileParityBuildKey(scratch)).toBe(initialBuild);
+      expect(engineKey(scratch)).toBe(beforeBakeData);
     },
     LOADING_TIMEOUT_MS,
   );

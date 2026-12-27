@@ -203,7 +203,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   const { openingFile, worldRetry } = snapshot;
   const retriesWorld = worldRetry !== null && worldRetry.outcome === latest?.serial;
   const failedSave = world?.save === "failed";
-  const needsAttention = storageWarnings.length > 0 || failedSave;
+  const needsAttention = storageWarnings.length > 0 || failedSave || world?.save === "deleted";
   const shown = open || needsAttention;
   const reports =
     needsAttention ||

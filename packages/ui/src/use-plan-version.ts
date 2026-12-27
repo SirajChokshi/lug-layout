@@ -10,6 +10,13 @@ export function usePlanVersion(plans: IPlanService | null): number {
   );
 }
 
+export function useTableFitVersion(plans: IPlanService): number {
+  return useSyncExternalStore(
+    (listener) => plans.subscribeToFits(listener),
+    () => plans.fitVersion(),
+  );
+}
+
 export function useActivePlan(plans: IPlanService | null): PlanRegion | null {
   usePlanVersion(plans);
   if (!plans) return null;

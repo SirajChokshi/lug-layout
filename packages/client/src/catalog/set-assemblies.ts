@@ -87,6 +87,14 @@ export class AssemblyIndex {
     );
   }
 
+  hasWord(word: string): boolean {
+    const wordText = spaced([word]);
+    return (
+      this.titleStems.some((text) => text.includes(wordText)) ||
+      this.setStems.some((text) => text.includes(wordText))
+    );
+  }
+
   search(query: LibraryQuery): ReadonlyArray<SetAssemblyHit> {
     if (!query.includesAnything) return [];
     const hits: Array<SetAssemblyHit & { readonly score: number }> = [];

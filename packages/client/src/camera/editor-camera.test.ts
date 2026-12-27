@@ -258,18 +258,14 @@ it("brings a low 3D view back to the opening pitch on Fit all, keeping its headi
   });
 });
 
-it("with reduced motion on, Frame selection and the switch to the 2D plan show their view on the very next frame, the same view the glide ends on", () => {
+it("with reduced motion on, Frame selection shows its view on the very next frame, the same view the glide ends on", () => {
   const box = { minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 };
-  const moves = {
-    frame: (camera: ReturnType<typeof editorCamera>) => camera.focus(box),
-    plan: (camera: ReturnType<typeof editorCamera>) => camera.setMode("plan"),
-  };
-  const shown = (move: keyof typeof moves, reduced: boolean) => {
+  const shown = (reduced: boolean) => {
     const camera = editorCamera();
     camera.frame(0);
     camera.frame(SETTLED_MS);
     camera.setReducedMotion(reduced);
-    moves[move](camera);
+    camera.focus(box);
     camera.frame(SETTLED_MS + FRAME_MS);
     const nextFrame = camera.savedView();
     const settledAtOnce = camera.glideSettled();
@@ -277,19 +273,42 @@ it("with reduced motion on, Frame selection and the switch to the 2D plan show t
     return { nextFrame, settledAtOnce, landed: camera.savedView() };
   };
 
-  for (const move of ["frame", "plan"] as const) {
-    const glided = shown(move, false);
-    const jumped = shown(move, true);
+  const glided = shown(false);
+  const jumped = shown(true);
 
-    expect({ move, settledAtOnce: glided.settledAtOnce, moving: glided.nextFrame }).not.toEqual({
-      move,
-      settledAtOnce: true,
-      moving: glided.landed,
-    });
-    expect({ move, settledAtOnce: jumped.settledAtOnce, nextFrame: jumped.nextFrame }).toEqual({
-      move,
-      settledAtOnce: true,
-      nextFrame: glided.landed,
-    });
-  }
+  expect({ settledAtOnce: glided.settledAtOnce, moving: glided.nextFrame }).not.toEqual({
+    settledAtOnce: true,
+    moving: glided.landed,
+  });
+  expect({ settledAtOnce: jumped.settledAtOnce, nextFrame: jumped.nextFrame }).toEqual({
+    settledAtOnce: true,
+    nextFrame: glided.landed,
+  });
+});
+
+it("switches between 3D and the 2D plan on the next frame and restores the previous 3D view", () => {
+  const camera = editorCamera();
+  camera.frame(0);
+  camera.frame(SETTLED_MS);
+  camera.orbit(100, 20);
+  camera.frame(SETTLED_MS + FRAME_MS);
+  const original = camera.savedView();
+
+  camera.setMode("plan");
+  camera.frame(SETTLED_MS + 2 * FRAME_MS);
+  const plan = camera.savedView();
+  expect(camera.glideSettled()).toBe(true);
+  expect(camera.planLduPerPx()).not.toBeNull();
+  expect(plan.pitch).toBeCloseTo(Math.PI / 2, 5);
+  expect({ x: plan.targetX, z: plan.targetZ, distance: plan.distance }).toEqual({
+    x: original.targetX,
+    z: original.targetZ,
+    distance: original.distance,
+  });
+
+  camera.setMode("orbit");
+  camera.frame(SETTLED_MS + 3 * FRAME_MS);
+  expect(camera.glideSettled()).toBe(true);
+  expect(camera.planLduPerPx()).toBeNull();
+  expect(camera.savedView()).toEqual(original);
 });

@@ -212,3 +212,32 @@ test("a user's own figure files built from the library's printed hips and legs a
     hits: null,
   });
 });
+
+test("a user's own torso and leg files are sized by the studs their anti-studs take", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(OVERVIEW_ZOOM);
+  await editor.placeAt(BASEPLATE, LEGS_AT);
+  await editor.escape();
+  for (const [name, line, at, size] of [
+    ["my-torso.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 973.dat", { x: 0, z: 0 }, "2 × 1 studs"],
+    ["my-leg.ldr", "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3816b.dat", { x: 3 * STUD, z: 0 }, "1 × 1 studs"],
+  ] as const) {
+    const file = test.info().outputPath(name);
+    await writeFile(file, usersFile(name, line));
+    const model = await editor.importModel(file);
+    expect(model.status, model.text).toBe("placeable");
+    await editor.choose(model.item);
+    const seat = await seatOn(editor, page, at);
+    expect(seat.accepted, name).toBe(true);
+    expect(seat.joints, name).toBeGreaterThan(0);
+    await editor.clickAt(at);
+    await editor.escape();
+    await expect(
+      page.locator(`.palette [data-item="${model.item}"] .catalog-meta`),
+      name,
+    ).toHaveText(new RegExp(`· ${size}(?: ·|$)`, "u"));
+  }
+});

@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use brick_math::zeta16::{attach_pose16, connector_pose, Pose16};
 use rustc_hash::FxHashMap;
@@ -9,6 +9,7 @@ use crate::plan_track::{
 
 const BOUNDS_MARGIN_LDU: f64 = 1.0;
 
+#[derive(Clone, Copy, PartialEq)]
 pub struct SeamLine {
     pub along_x: bool,
     pub line: f64,
@@ -71,7 +72,7 @@ type VerdictKey = (usize, [i64; 8], i64);
 pub struct SeamKit {
     pub frames: Vec<SeamFrame>,
     verdicts: RefCell<FxHashMap<VerdictKey, bool>>,
-    judged: Cell<u64>,
+    judged: RefCell<Vec<SeamLine>>,
 }
 
 impl SeamKit {
@@ -79,14 +80,14 @@ impl SeamKit {
         SeamKit {
             frames,
             verdicts: RefCell::new(FxHashMap::default()),
-            judged: Cell::new(0),
+            judged: RefCell::new(Vec::new()),
         }
     }
 
-    pub fn clear(&self, frame: usize, travel: &Pose16, seams: &[SeamLine], scene: u64) -> bool {
-        if self.judged.get() != scene {
+    pub fn clear(&self, frame: usize, travel: &Pose16, seams: &[SeamLine]) -> bool {
+        if *self.judged.borrow() != seams {
             self.verdicts.borrow_mut().clear();
-            self.judged.set(scene);
+            *self.judged.borrow_mut() = seams.to_vec();
         }
         let key = (frame, travel.position, travel.heading);
         if let Some(&known) = self.verdicts.borrow().get(&key) {
@@ -119,24 +120,11 @@ pub fn frame_clear(frame: &SeamFrame, travel: &Pose16, seams: &[SeamLine]) -> bo
     laid_piece_findings(&region_of(seams), &frame.outline, &piece) & CROSSES_SEAM == 0
 }
 
-pub fn scene_key(seams: &[SeamLine]) -> u64 {
-    seams.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, seam| {
-        [
-            u64::from(seam.along_x),
-            seam.line.to_bits(),
-            seam.from.to_bits(),
-            seam.to.to_bits(),
-        ]
-        .iter()
-        .fold(hash, |h, &v| (h ^ v).wrapping_mul(0x0100_0000_01b3))
-    })
-}
-
 pub fn run_clear(kit: &SeamKit, start: Pose16, run: &[u8], seams: &[SeamLine]) -> usize {
     let mut travel = start;
     for (i, &frame) in run.iter().enumerate() {
         let piece = &kit.frames[usize::from(frame)];
-        if !kit.clear(usize::from(frame), &travel, seams, scene_key(seams)) {
+        if !kit.clear(usize::from(frame), &travel, seams) {
             return i;
         }
         travel = exit_of(piece, &travel);
@@ -232,5 +220,22 @@ mod tests {
         let seams = [seam(320.0)];
         assert_eq!(run_clear(&kit, pose(0, 0, 0), &[1], &seams), 0);
         assert_eq!(run_clear(&kit, pose(0, 0, 0), &[0], &seams), 1);
+    }
+
+    #[test]
+    fn a_run_is_judged_at_the_seam_where_it_is_after_the_tables_move() {
+        let kit = kit();
+        let run = [0; 5];
+        let start = pose(-64, 0, 0);
+        let seam = |line: f64, from: f64, to: f64| SeamLine {
+            along_x: false,
+            line,
+            from,
+            to,
+        };
+        let before = [seam(-640.0, -640.0, 800.0)];
+        assert_eq!(run_clear(&kit, start, &run, &before), 5);
+        let after = [seam(-800.0, -960.0, 480.0)];
+        assert_eq!(run_clear(&kit, start, &run, &after), 1);
     }
 }
