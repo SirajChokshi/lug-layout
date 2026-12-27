@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALONG_X, ALONG_Z } from "./plan-table-edges.ts";
-import { MEETING_FLOATS, meetingStretches } from "./seam-meetings.ts";
+import { besideOn, MEETING_FLOATS, meetingStretches } from "./seam-meetings.ts";
 
 function stretches(
   low: ReadonlyArray<number>,
@@ -49,5 +49,34 @@ describe("meetingStretches", () => {
     },
   ])("$name", ({ low, high, highAt, expected }) => {
     expect(stretches(low, high, highAt)).toEqual(expected);
+  });
+
+  it("tells on which of a footing's sides a neighbour stands flush, whichever of the two comes first", () => {
+    const plate = Float64Array.of(0, 0, 640, 640);
+    const sidesAt = (x: number, z: number) => {
+      const sides = meetingStretches(plate, 0, 0, plate, x, z, []);
+      return [
+        besideOn(sides, ALONG_Z, -1),
+        besideOn(sides, ALONG_Z, 1),
+        besideOn(sides, ALONG_X, -1),
+        besideOn(sides, ALONG_X, 1),
+      ];
+    };
+
+    expect({
+      left: sidesAt(-640, 0),
+      right: sidesAt(640, 320),
+      behind: sidesAt(-320, -640),
+      ahead: sidesAt(0, 640),
+      atACorner: sidesAt(640, 640),
+      aStudAway: sidesAt(660, 0),
+    }).toEqual({
+      left: [true, false, false, false],
+      right: [false, true, false, false],
+      behind: [false, false, true, false],
+      ahead: [false, false, false, true],
+      atACorner: [false, false, false, false],
+      aStudAway: [false, false, false, false],
+    });
   });
 });

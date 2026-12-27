@@ -6,6 +6,7 @@ import { carriedRuns } from "./carried-runs.ts";
 import { PlanDelta, WRITE_ADD } from "./plan-delta.ts";
 import { PlanEvaluation } from "./plan-evaluation.ts";
 import {
+  FACT_BESIDE,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
@@ -23,6 +24,7 @@ import {
   type TrainClearanceGap,
 } from "./plan-rules.ts";
 import type { RealElementsDescription } from "./real-element-issues.ts";
+import { meetingStretches } from "./seam-meetings.ts";
 import { OutlineEdges, TrackOutline } from "./track-outline.ts";
 
 const layoutKernel = freshLayoutKernel();
@@ -109,6 +111,7 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
       setDrawnNeverProduced: 0,
       explainedNeverProduced: 0,
       unverifiableElements: 0,
+      beside: 0,
       ...shaped.facts,
     },
     ...(shaped.realElements ? { realElements: shaped.realElements } : {}),
@@ -168,6 +171,42 @@ describe("seams between two tables pushed together", () => {
       ['Move it 41 studs toward "Back".'],
     ]);
     expect(checkPlan(backToBack, [at(-1)], null, ON_KERNEL).issues).toEqual([]);
+  });
+
+  it("says which moves take along what stands flush on the side they go to, and nothing about what stands along the seam", () => {
+    const plate = { footing: [0, 0, 32 * STUD_LDU, 32 * STUD_LDU] };
+    const [low, high] = [
+      [-32 * STUD_LDU, 0],
+      [32 * STUD_LDU, 0],
+    ] as const;
+    const advice = (across: number, ...flush: ReadonlyArray<readonly [number, number]>) => {
+      const footing = Float64Array.from(plate.footing);
+      const beside = flush.reduce(
+        (sides, [x, z]) => sides | meetingStretches(footing, 0, 0, footing, x, z, []),
+        0,
+      );
+      return seamMoves(sideBySide, placed(0, 1000 - across * 8, 200, { ...plate, facts: { beside } }));
+    };
+
+    expect({
+      alone: advice(1),
+      nearest: advice(1, high),
+      other: advice(1, low),
+      both: advice(1, low, high),
+      besideAlongTheSeam: advice(1, [0, 32 * STUD_LDU]),
+    }).toEqual({
+      alone: ['Move it 1 stud toward "B" or 31 studs toward "A".'],
+      nearest: [
+        'Move it 1 stud toward "B", along with what\'s beside it there, or 31 studs toward "A".',
+      ],
+      other: [
+        'Move it 1 stud toward "B" or 31 studs toward "A", along with what\'s beside it there.',
+      ],
+      both: [
+        'Move it 1 stud toward "B" or 31 studs toward "A", along with what\'s beside it on that side.',
+      ],
+      besideAlongTheSeam: ['Move it 1 stud toward "B" or 31 studs toward "A".'],
+    });
   });
 
   it("names the shortest move to either side that clears the plan under the allowed overhang, from anywhere across the seam", () => {
@@ -698,6 +737,7 @@ function editByEdit(plan: PlanRegion, placements: ReadonlyArray<PlanPlacement>) 
     delta.facts[at + FACT_SET_DRAWN_NEVER_PRODUCED] = facts?.setDrawnNeverProduced ?? 0;
     delta.facts[at + FACT_EXPLAINED_NEVER_PRODUCED] = facts?.explainedNeverProduced ?? 0;
     delta.facts[at + FACT_UNVERIFIABLE_ELEMENTS] = facts?.unverifiableElements ?? 0;
+    delta.facts[at + FACT_BESIDE] = facts?.beside ?? 0;
   });
   const described = new Map(placements.map(({ ref, realElements }) => [ref, realElements ?? null]));
   const evaluation = new PlanEvaluation(ON_KERNEL);

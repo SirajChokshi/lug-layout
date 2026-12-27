@@ -1213,6 +1213,7 @@ export interface TrackFootprint {
 }
 
 export interface TrackOwner {
+  readonly id: number;
   readonly handle: {
     readonly chunkKey: number;
     readonly slot: number;
@@ -10378,9 +10379,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   selectBody(pieces: ReadonlyArray<number>): boolean {
     const laid = this.layout.count;
-    if (this.runScratch.length < laid) this.runScratch = new Int32Array(laid * 2);
-    this.rootRuns(this.runScratch, laid);
-    const body = this.spansRuns(this.runScratch, pieces, laid)
+    const body = this.spansRuns(this.rootRuns(laid), pieces, laid)
       ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b)
       : NO_BODY;
     if (sameNumbers(body, this.selectedBody)) return false;
@@ -10394,26 +10393,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private writeRuns(delta: PlanDelta): void {
     const laid = this.layout.count;
+    const roots = this.rootRuns(laid);
     const runs = delta.writeTrackRuns(laid);
-    this.rootRuns(runs, laid);
-    if (!this.spansRuns(runs, this.selectedBody, laid)) return;
-    this.joinBody(runs, laid);
+    const spans = this.spansRuns(roots, this.selectedBody, laid);
+    if (spans) this.joinBody(roots, laid);
+    for (let p = 0; p < laid; p++) runs[p] = roots[p] ?? p;
+    this.carriers.forEach((carrier, c) => {
+      const run = roots[laid + c] ?? laid;
+      if (run < laid) delta.trackRunModels.set(carrier.model.id, run);
+    });
+    if (!spans) return;
     const scopes = delta.trackRunScopes;
     for (const piece of this.selectedBody) if (piece < laid) scopes[piece] = RUN_SELECTED;
   }
 
-  private rootRuns(runs: Int32Array, laid: number): void {
-    for (let p = 0; p < laid; p++) runs[p] = p;
-    const { endStart, endPlacement, endPartner } = this.graph;
-    for (let p = 0; p < laid; p++) {
+  private rootRuns(laid: number): Int32Array {
+    const { endStart, endPlacement, endPartner, placementCount } = this.graph;
+    const nodes = laid + this.carriers.length;
+    if (this.runScratch.length < nodes) this.runScratch = new Int32Array(nodes * 2);
+    const runs = this.runScratch;
+    const nodeOf = (p: number): number => (p < laid ? p : laid + (this.heldCarrier[p - laid] ?? 0));
+    for (let node = 0; node < nodes; node++) runs[node] = node;
+    for (let p = 0; p < placementCount; p++) {
       const last = endStart[p + 1] ?? 0;
       for (let end = endStart[p] ?? 0; end < last; end++) {
         const partner = endPartner[end] ?? NO_END;
-        const other = partner === NO_END ? p : (endPlacement[partner] ?? p);
-        if (other < laid) joinRuns(runs, p, other);
+        if (partner !== NO_END) joinRuns(runs, nodeOf(p), nodeOf(endPlacement[partner] ?? p));
       }
     }
-    for (let p = 0; p < laid; p++) runs[p] = runRoot(runs, p);
+    for (let node = 0; node < nodes; node++) runs[node] = runRoot(runs, node);
+    return runs;
   }
 
   private spansRuns(runs: Int32Array, pieces: ReadonlyArray<number>, laid: number): boolean {
@@ -10428,9 +10437,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private joinBody(runs: Int32Array, laid: number): void {
-    if (this.bodyMarks.length < laid) this.bodyMarks = new Uint8Array(laid * 2);
+    const nodes = laid + this.carriers.length;
+    if (this.bodyMarks.length < nodes) this.bodyMarks = new Uint8Array(nodes * 2);
     const marks = this.bodyMarks;
-    marks.fill(0, 0, laid);
+    marks.fill(0, 0, nodes);
     let body = laid;
     for (const piece of this.selectedBody) {
       if (piece >= laid) continue;
@@ -10438,7 +10448,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       body = Math.min(body, piece);
     }
     let rest = NO_RUN;
-    for (let p = 0; p < laid; p++) {
+    for (let p = 0; p < nodes; p++) {
       if (marks[p] === 1 || runs[p] !== body) continue;
       if (rest === NO_RUN) rest = p;
       runs[p] = rest;

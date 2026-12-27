@@ -45,6 +45,7 @@ export class PlanDelta {
   trackRunCount = 0;
   trackRuns = new Int32Array(INITIAL_ENTRIES);
   trackRunScopes = new Uint8Array(INITIAL_ENTRIES);
+  readonly trackRunModels = new Map<number, number>();
 
   reset(): void {
     this.cleared = false;
@@ -58,6 +59,7 @@ export class PlanDelta {
     this.trackRuns = roomInt32(this.trackRuns, pieces);
     this.trackRunScopes = roomUint8(this.trackRunScopes, pieces);
     this.trackRunScopes.fill(0, 0, pieces);
+    this.trackRunModels.clear();
     this.trackRunCount = pieces;
     this.trackRunsWritten = true;
     return this.trackRuns;

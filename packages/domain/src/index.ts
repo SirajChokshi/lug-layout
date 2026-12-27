@@ -388,7 +388,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
-export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
+export { RUN_ALONE, RUN_SELECTED, type MovingRun } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {
   PlanEvaluation,
@@ -427,6 +427,7 @@ export {
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
+  FACT_BESIDE,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

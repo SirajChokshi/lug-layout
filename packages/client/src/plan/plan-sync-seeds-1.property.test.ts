@@ -1,7 +1,13 @@
 import { FACT_FLAGS } from "@brr/domain";
 import { expect, it } from "vitest";
 import type { SupportVerdicts } from "./plan-service.ts";
-import { lcg, Pair, runsJoinedAndSplitAcrossASeam, withPlan } from "./plan-sync.test-support.ts";
+import {
+  lcg,
+  moduleJoinedToARunAcrossASeam,
+  Pair,
+  runsJoinedAndSplitAcrossASeam,
+  withPlan,
+} from "./plan-sync.test-support.ts";
 import { sweepSeeds } from "./seed-sweep.test-support.ts";
 
 const ALL_HELD: SupportVerdicts = { notHeld: new Set(), unmeasured: new Set() };
@@ -108,4 +114,16 @@ it("rewrites only the run labels of two runs crossing a seam out of step, joinin
     joined: true,
     split: apart,
   });
+});
+
+it("counts a module joined to a run in the run's moves off a seam while it's there, so none pushes the module off its table, and matches today's full recompute at each step", () => {
+  const pair = new Pair(8, lcg(8));
+  const moves = moduleJoinedToARunAcrossASeam(pair).map((rows) =>
+    rows.map((row) => /Move the whole run.*?\./.exec(row)?.[0]),
+  );
+  const alone = 'Move the whole run 4 studs toward "Seam 1600" or 12 toward "Seam 0".';
+  const joined = 'Move the whole run 4 studs toward "Seam 1600".';
+
+  expect(pair.mismatchList).toEqual([]);
+  expect(moves).toEqual([[alone], [joined], [alone], [joined], [alone]]);
 });

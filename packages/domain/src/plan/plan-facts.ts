@@ -1,4 +1,4 @@
-export const FACT_STRIDE = 13;
+export const FACT_STRIDE = 14;
 export const FACT_FLAGS = 0;
 export const FACT_OVERLAP_SEGMENT = 1;
 export const FACT_OVERLAP_SOURCE = 2;
@@ -12,6 +12,7 @@ export const FACT_NEVER_PRODUCED = 9;
 export const FACT_UNVERIFIABLE_ELEMENTS = 10;
 export const FACT_EXPLAINED_NEVER_PRODUCED = 11;
 export const FACT_SET_DRAWN_NEVER_PRODUCED = 12;
+export const FACT_BESIDE = 13;
 export const FLAG_UNMEASURED = 1;
 export const FLAG_ROAD_PART_SKIPPED = 2;
 export const FLAG_HOLD_UNKNOWN = 8;
@@ -28,6 +29,7 @@ export interface PlacementFacts {
   readonly setDrawnNeverProduced: number;
   readonly explainedNeverProduced: number;
   readonly unverifiableElements: number;
+  readonly beside: number;
 }
 
 export function clearFacts(facts: Int32Array, at: number): void {

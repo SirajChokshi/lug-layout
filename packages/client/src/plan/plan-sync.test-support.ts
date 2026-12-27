@@ -5,6 +5,7 @@ import {
   checkPlan,
   emptyFacts,
   FACT_CUSTOM_PARTS,
+  FACT_BESIDE,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
@@ -45,6 +46,7 @@ import {
   type LduRect,
   type PlacementKey,
   type PlanCheck,
+  type MovingRun,
   type PlanPlacement,
   type PlanRegion,
   type ReachBands,
@@ -310,7 +312,7 @@ interface DomainExtras {
 
 interface PieceGeometry {
   readonly outline: TrackOutline;
-  readonly run: ReadonlyArray<TrackOutline>;
+  readonly run: MovingRun;
 }
 
 function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFacts {
@@ -325,6 +327,7 @@ function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFa
     setDrawnNeverProduced: facts[FACT_SET_DRAWN_NEVER_PRODUCED] ?? 0,
     explainedNeverProduced: facts[FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
+    beside: facts[FACT_BESIDE] ?? 0,
   };
 }
 
@@ -829,12 +832,16 @@ const EDITS = 1_000;
 const MAX_MODELS = 24;
 const MAX_PIECES = 10;
 const CLEARANCE_TRAINS: ReadonlyArray<string> = ["my tall train", "my other train"];
+const MODULE_SHAPE: PlanShape = {
+  footing: Float64Array.of(0, 0, 640, 640),
+  occupancy: Float64Array.of(-20, 0, 660, 640),
+};
 const TEST_SHAPES: ReadonlyArray<PlanShape> = [
   {
     footing: Float64Array.of(0, 0, 40, 40, 80, 0, 120, 40),
     occupancy: Float64Array.of(0, 0, 120, 60),
   },
-  { footing: Float64Array.of(0, 0, 640, 640), occupancy: Float64Array.of(-20, 0, 660, 640) },
+  MODULE_SHAPE,
   { footing: Float64Array.of(-40, -40, 40, 40), occupancy: Float64Array.of(-40, -40, 40, 40) },
 ];
 const MAX_REGIONS = 3;
@@ -929,8 +936,18 @@ function straightAt(xStuds: number, zStuds: number): Pick<TestPiece, "outline" |
   };
 }
 
+const NO_PIECE = -1;
+
+function standsOn({ shape, handle }: TestModel): number[] {
+  return Array.from(shape?.footing ?? [], (at, k) => at + (k % 2 === 0 ? handle.x : handle.z));
+}
+
 class TestTrack implements PlanTrackSource {
   readonly pieces: TestPiece[] = [];
+  readonly joins = new Map<number, number>();
+  private joined: ReadonlyMap<number, number> = new Map();
+
+  constructor(private readonly models: () => ReadonlyArray<TestModel>) {}
 
   get pieceCount(): number {
     return this.pieces.length;
@@ -958,6 +975,14 @@ class TestTrack implements PlanTrackSource {
     this.pieces.forEach((piece, p) => {
       runs[p] = this.runOf(p, piece);
     });
+    for (const { id, shape } of this.models()) {
+      const p = this.joins.get(id) ?? (id % 3 === 0 ? id % this.pieces.length : NO_PIECE);
+      const piece = this.pieces[p];
+      if (piece && shape && shape.footing.length > 0) {
+        delta.trackRunModels.set(id, this.runOf(p, piece));
+      }
+    }
+    this.joined = new Map(delta.trackRunModels);
   }
 
   geometry(): Array<PieceGeometry | null> {
@@ -967,9 +992,19 @@ class TestTrack implements PlanTrackSource {
       const run = this.runOf(p, piece);
       runs.set(run, [...(runs.get(run) ?? []), piece.outline]);
     });
-    return this.pieces.map((piece, p) =>
-      piece.outline ? { outline: piece.outline, run: runs.get(this.runOf(p, piece)) ?? [] } : null,
-    );
+    const models = this.models().toSorted((a, b) => a.order - b.order);
+    const bodies = new Map<number, MovingRun>();
+    for (const [run, outlines] of runs) {
+      const footing = models.filter(({ id }) => this.joined.get(id) === run).flatMap(standsOn);
+      bodies.set(run, {
+        outlines,
+        footing: footing.length === 0 ? null : Float64Array.from(footing),
+      });
+    }
+    return this.pieces.map((piece, p) => {
+      const run = bodies.get(this.runOf(p, piece));
+      return piece.outline && run ? { outline: piece.outline, run } : null;
+    });
   }
 
   private runOf(p: number, piece: TestPiece): number {
@@ -1040,7 +1075,7 @@ export class Pair {
   readonly sut = new PlanService(this.sutBackend, layoutLink);
   readonly today = new TodaysPlanService(this.todayBackend);
   readonly delta = new PlanDelta();
-  readonly track = new TestTrack();
+  readonly track = new TestTrack(() => this.models);
   readonly throwing = new Set<WorldBox>();
   models: TestModel[] = [];
   removedLast: TestModel | null = null;
@@ -1138,6 +1173,7 @@ export class Pair {
     if (this.next() < 0.1) facts[FACT_UNMAPPED_REBRICKABLE] = 1 + this.int(5);
     if (this.next() < 0.1) facts[FACT_UNMAPPED_BRICKLINK] = 1 + this.int(5);
     if (this.next() < 0.1) facts[FACT_CUSTOM_PARTS] = 1 + this.int(5);
+    if (this.next() < 0.3) facts[FACT_BESIDE] = 1 + this.int(15);
     const partner = this.next();
     if (partner < 0.08 && this.models.length > 0) {
       facts[FACT_OVERLAP_SEGMENT] = MODEL_SEGMENT;
@@ -1761,7 +1797,7 @@ const OUT_OF_STEP_ROW_STUDS = 70;
 
 type SeamRows = ReadonlyArray<string>;
 
-export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, SeamRows, SeamRows] {
+function planWithASeam(pair: Pair): () => SeamRows {
   pair.both((s) =>
     s.createPlan({
       name: "Seam",
@@ -1781,11 +1817,15 @@ export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, S
       }),
     );
   }
-  const seamRows = (): SeamRows =>
+  return () =>
     pair.sut
       .issues(planId)
       .filter((issue) => issue.rule === "trackSeam")
       .map((issue) => issue.message);
+}
+
+export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, SeamRows, SeamRows] {
+  const seamRows = planWithASeam(pair);
   const inStep = pair.layStraights(IN_STEP_STUDS, IN_STEP_ROW_STUDS);
   const outOfStep = pair.layStraights(OUT_OF_STEP_STUDS, OUT_OF_STEP_ROW_STUDS);
   pair.compare();
@@ -1796,6 +1836,30 @@ export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, S
   const joined = seamRows();
   pair.relabel((p) => runs[p] ?? p);
   return [apart, joined, seamRows()];
+}
+
+export function moduleJoinedToARunAcrossASeam(pair: Pair): ReadonlyArray<SeamRows> {
+  const seamRows = planWithASeam(pair);
+  const first = pair.layStraights(OUT_OF_STEP_STUDS, OUT_OF_STEP_ROW_STUDS);
+  const runs = pair.track.pieces.map((piece) => piece.run);
+  const relabel = (): void => pair.relabel((p) => runs[p] ?? p);
+  const [minX, minZ] = [SEAM_ROOM_CHUNK_X * CHUNK, OUT_OF_STEP_ROW_STUDS * STUD_LDU - CHUNK / 2];
+  const box = { minX, minY: 0, minZ, maxX: minX + CHUNK, maxY: 8, maxZ: minZ + CHUNK };
+  const module = { ...pair.newModel(box), shape: MODULE_SHAPE, facts: emptyFacts() };
+  const seen: SeamRows[] = [];
+  const look = (step: () => void): void => {
+    step();
+    pair.compare();
+    seen.push(seamRows());
+  };
+  look(() => pair.place(module));
+  pair.track.joins.set(module.id, first);
+  look(relabel);
+  look(() => pair.remove(pair.models.indexOf(module)));
+  look(() => pair.place(module));
+  pair.track.joins.clear();
+  look(relabel);
+  return seen;
 }
 
 function recover(pair: Pair): void {
@@ -1832,6 +1896,10 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
   {
     name: "a label-only rewrite joins two runs crossing a seam out of step, then splits them",
     run: runsJoinedAndSplitAcrossASeam,
+  },
+  {
+    name: "a module at a table's edge joins a run crossing a seam out of step, leaves and comes back",
+    run: moduleJoinedToARunAcrossASeam,
   },
   {
     name: "track lay between model edits",

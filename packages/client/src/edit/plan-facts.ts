@@ -5,6 +5,7 @@ import {
   type BomLine,
   type CatalogSystem,
   type Crosswalk,
+  FACT_BESIDE,
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
@@ -537,13 +538,16 @@ export class PlanFacts {
   }
 
   private writeMeetings(model: PlacedModel, id: number): boolean {
+    const { facts } = model;
+    const before = facts[FACT_BESIDE];
     const meetings = this.meetingsOf(model, id);
-    if (sameMeetings(model.meetings, meetings)) return false;
+    if (sameMeetings(model.meetings, meetings)) return facts[FACT_BESIDE] !== before;
     model.meetings = meetings;
     return true;
   }
 
   private meetingsOf(model: PlacedModel, id: number): Float64Array {
+    model.facts[FACT_BESIDE] = 0;
     const footing = model.shape?.footing;
     if (!footing || footing.length === 0 || !this.stands(model, id)) return NO_MEETINGS;
     const met = this.met;
@@ -554,7 +558,7 @@ export class PlanFacts {
       const theirs = other.shape?.footing;
       if (other === model || !theirs || theirs.length === 0) continue;
       stretches.length = 0;
-      meetingStretches(
+      const sides = meetingStretches(
         footing,
         model.handle.x,
         model.handle.z,
@@ -564,9 +568,9 @@ export class PlanFacts {
         stretches,
       );
       const otherId = this.placedIdOf(other);
-      if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(other, otherId)) {
-        continue;
-      }
+      if (sides === 0 || otherId === NOT_PLACED || !this.stands(other, otherId)) continue;
+      model.facts[FACT_BESIDE] = (model.facts[FACT_BESIDE] ?? 0) | sides;
+      if (stretches.length === 0) continue;
       const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
       for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
         stretches[k + MEETING_JOINED] = joined;
@@ -824,6 +828,7 @@ export class PlanFacts {
       this.meetingsCurrent.delete(model);
       meetingsChanged = model.meetings !== NO_MEETINGS;
       model.meetings = NO_MEETINGS;
+      facts[FACT_BESIDE] = 0;
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
