@@ -9,8 +9,10 @@ import {
   type PlanTable,
 } from "@brr/domain";
 import type { Change, Reason, Subject } from "@brr/schema/outcome";
+import { planRecord } from "../plan/plan-document.ts";
 import { CHANGE, REASON, SUBJECT } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
+import { planSubject } from "./reason-subjects.ts";
 
 export interface PlanBox {
   readonly subject: Subject;
@@ -111,6 +113,39 @@ function tableSubject(table: PlanTable): Subject {
   return { kind: SUBJECT.table, id: table.id, name: table.name };
 }
 
+function plansNotIn(
+  plans: ReadonlyArray<PlanRegion>,
+  others: ReadonlyArray<PlanRegion>,
+): PlanRegion[] | null {
+  const left = others.map((plan) => JSON.stringify(planRecord(plan)));
+  const missing = plans.filter((plan) => {
+    const at = left.indexOf(JSON.stringify(planRecord(plan)));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+  return left.length === 0 ? missing : null;
+}
+
+function planCountChange({ before, after }: PlanChange): PlanEditOutcome | null {
+  const deleted =
+    after.regions.length < before.regions.length ? plansNotIn(before.regions, after.regions) : null;
+  if (deleted) {
+    return {
+      action: { name: "Delete", done: "Deleted" },
+      changes: deleted.map(({ id, name }) => ({ kind: "removed", subject: planSubject(id, name) })),
+      reasons: [],
+    };
+  }
+  const added =
+    before.regions.length < after.regions.length ? plansNotIn(after.regions, before.regions) : null;
+  if (!added || added.some(({ footprint }) => footprint.tables.length > 0)) return null;
+  return {
+    action: { name: "Add", done: "Added" },
+    changes: added.map(({ id, name }) => ({ kind: "added", subject: planSubject(id, name) })),
+    reasons: [],
+  };
+}
+
 function tableCountChange(change: PlanChange): PlanEditOutcome | null {
   const added: PlanTable[] = [];
   const removed: PlanTable[] = [];
@@ -153,6 +188,8 @@ export function planEditOutcome(
   change: PlanChange,
   boxes: ReadonlyArray<PlanBox>,
 ): PlanEditOutcome | null {
+  const plans = planCountChange(change);
+  if (plans) return plans;
   const changed = changedTables(change);
   if (changed.length === 0) return tableCountChange(change);
   const surfacesAfter = surfacesOf(change.after.regions);

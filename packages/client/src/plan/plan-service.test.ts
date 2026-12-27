@@ -7,6 +7,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { lduFromMm } from "@brr/math";
+import { settleOutcome } from "@brr/schema/outcome";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -22,6 +23,7 @@ import {
   RealElementStandIns,
   TRACK_OPEN_END,
   TRACK_REVERSING,
+  type PlanChange,
   type PieceBox,
   type PlacementKey,
   type PlanShape,
@@ -32,6 +34,8 @@ import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { outcomeText } from "../outcomes/outcome-text.ts";
+import { planEditOutcome } from "../outcomes/plan-outcome.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
 import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
@@ -854,6 +858,76 @@ it("adds no table when every free spot on a plan's room rectangles is taken, rat
   expect({ added, tables: tables?.map(({ rect }) => rect) }).toEqual({
     added: null,
     tables: [{ x: 0, z: 0, width: 1920, depth: 768 }],
+  });
+});
+
+it("adds a table in the one gap it exactly fits though the gap is off the 64 mm grid, then turned where only that fits, and reports no free spot after that", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Church hall",
+    roomWidthMm: 3800,
+    roomDepthMm: 1600,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const room = plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 3800, depth: 1600 },
+  });
+  const size = { width: 1900, depth: 800 };
+  for (const [x, z] of [
+    [1900, 0],
+    [0, 800],
+    [0, 0],
+  ] as const) {
+    plans.addTable(planId, { name: `Table ${x} ${z}`, rect: { x, z, ...size }, heightMm: 800 });
+  }
+  const tables = () => plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  plans.addNextTable(planId);
+  const flush = tables().at(-1)?.rect;
+  plans.updateVenueItem(planId, "rooms", room, {
+    rect: { x: 0, z: 0, width: 4600, depth: 1900 },
+  });
+  plans.addNextTable(planId);
+  const turned = tables().at(-1)?.rect;
+
+  expect({ flush, turned, full: plans.addNextTable(planId), tables: tables().length }).toEqual({
+    flush: { x: 1900, z: 800, width: 1900, depth: 800 },
+    turned: { x: 3800, z: 0, width: 800, depth: 1900 },
+    full: null,
+    tables: 5,
+  });
+});
+
+it("names the plan, not its tables, when a plan with tables is deleted between two others or an empty one is made", () => {
+  const { plans } = planService();
+  const changes: PlanChange[] = [];
+  plans.onEdit((change) => changes.push(change));
+  const said = () => {
+    const change = changes.at(-1);
+    const outcome = change ? planEditOutcome(change, []) : null;
+    if (!outcome) return null;
+    const settled = settleOutcome([...outcome.changes], [...outcome.reasons], "no-change");
+    return outcomeText(outcome.action, settled).headline;
+  };
+  const planned = ["Lobby", "Hall", "Annex"].map((name, i) => {
+    const planId = plans.createPlan({
+      name,
+      roomWidthMm: 8000,
+      roomDepthMm: 4000,
+      originChunkX: i * 100,
+      originChunkZ: 0,
+    });
+    const made = said();
+    plans.addNextTable(planId);
+    if (name !== "Lobby") plans.addNextTable(planId);
+    return { planId, made };
+  });
+  plans.removePlan(planned[1]?.planId ?? "");
+
+  expect({ made: planned.map(({ made }) => made), deleted: said() }).toEqual({
+    made: ["Added Lobby", "Added Hall", "Added Annex"],
+    deleted: "Deleted Hall",
   });
 });
 
