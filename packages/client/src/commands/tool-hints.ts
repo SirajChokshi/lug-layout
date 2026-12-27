@@ -250,7 +250,22 @@ function ridersText(riders: number | undefined): string {
   return riders === undefined ? "" : `, +${riders} on it`;
 }
 
-function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintView {
+function pasteHints(refusal: string | null, byKeyboard: boolean): ToolHint[] {
+  const drop = refusal === null ? "drop" : clickText("refused");
+  return [
+    ...(byKeyboard
+      ? [key("cursor-commit", refusal === null ? "drop here" : drop), key("cursor-forward", "move")]
+      : [gesture("Click", drop)]),
+    key("rotate", "rotate"),
+    key("cancel", "cancel"),
+  ];
+}
+
+function gestureView(
+  drag: GestureView,
+  tone: PlacementTone | undefined,
+  cursor: string | null,
+): HintView {
   switch (drag.kind) {
     case "box":
       return {
@@ -279,12 +294,11 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       return {
         tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "place"),
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails),
-        hints: [
-          gesture("Click", drag.refusal === null ? "drop" : clickText("refused")),
-          key("rotate", "rotate"),
-          key("cancel", "cancel"),
-        ],
+        detail:
+          [cursor, drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails)]
+            .filter((part) => part !== null)
+            .join(" · ") || null,
+        hints: pasteHints(drag.refusal, cursor !== null),
       };
     case "train": {
       const drops = drag.onRails && drag.refusal === null;
@@ -1436,7 +1450,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
       return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
-      if (snapshot.gesture) return gestureView(snapshot.gesture, placementFeedback(snapshot)?.tone);
+      if (snapshot.gesture) {
+        const tone = placementFeedback(snapshot)?.tone;
+        return gestureView(snapshot.gesture, tone, cursorText(snapshot));
+      }
       const primary = selection?.primary;
       if (primary?.kind === "child") {
         return {
