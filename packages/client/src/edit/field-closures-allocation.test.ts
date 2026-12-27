@@ -53,17 +53,17 @@ async function trackKitOutlines(): Promise<KitOutlines> {
 it("steps a pending layout module closure search a frame at a time without allocating, with inlining off", async () => {
   const outlines = await trackKitOutlines();
   const search = onKernel[1]();
-  const site: ClosureSite = {
+  const freshSite = (): ClosureSite => ({
     clearance: new TrackClearance(),
     support: { studlessTops: new TrackClearance(), supported: () => true },
     outlines,
     startOwner: NO_OWNER,
     goalOwner: NO_OWNER,
-  };
+  });
   const start = studPose(0, 0, 0);
   const goal = studPose(GOAL_AHEAD_STUDS, GOAL_OFF_LATTICE_STUDS, HALF_TURN);
   const begun = (): ClearClosureJob => {
-    const job = search.begin(outlines.kit, start, goal, site, NO_ALGEBRAIC_RUN);
+    const job = search.begin(outlines.kit, start, goal, freshSite(), NO_ALGEBRAIC_RUN);
     if (job.advance(STEP_WORK) !== null) throw new Error("the search settled on its first step");
     return job;
   };
