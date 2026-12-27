@@ -829,7 +829,7 @@ fn embedded_drawn(
 ) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
     let mut lines: Vec<String> = vec![
-        format!("0 {name}"),
+        format!("0 {}", title_text(&name)),
         format!("0 Name: {name}"),
         FRAME_ORIGIN.to_owned(),
     ];
@@ -1445,6 +1445,14 @@ mod tests {
         ]);
         let brick = format!("0 My brick\n{BRICK}\n");
         assert_reopens(vec![(original("3001.dat", &brick), &brick)]);
+    }
+
+    #[test]
+    fn a_cut_piece_labelled_with_a_word_the_format_uses_keeps_its_bricks() {
+        let office = format!("0 FILE office.ldr\n{BRICK}\n{PLATE}\n");
+        for label in ["File cabinet (Office).ldr", "NoFile box (Office).ldr"] {
+            assert_reopens(vec![(cut_from(label, &office), &office)]);
+        }
     }
 
     #[test]
