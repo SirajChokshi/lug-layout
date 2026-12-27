@@ -221,6 +221,7 @@ export function TrainTags({ play }: { readonly play: ITrainPlay }) {
       <TrainRoutes play={play} />
       <svg className="train-tags" ref={layerRef} role="group" aria-label="Trains on the table">
         {trains
+          .filter((train) => train.active !== false)
           .toSorted((a, b) => Number(a.index === driven) - Number(b.index === driven))
           .map((train) => (
             <Tag key={train.index} play={play} train={train} driven={train.index === driven} />

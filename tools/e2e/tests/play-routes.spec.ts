@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-import { EditorPage, TRACK_ITEM, nearestLattice } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, nearestLattice, serveLdrawLibrary } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const MY_LOG_TRAIN = fileURLToPath(
@@ -20,6 +20,7 @@ async function chosenRoutes(panel: Locator): Promise<number[]> {
 test("Run all trains sends each train on Station Street's passing siding off on its own route, and the builder can give one train another route", async ({
   page,
 }) => {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,

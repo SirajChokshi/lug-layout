@@ -27,6 +27,11 @@ const HTTP_NOT_FOUND = 404;
 const TRAILING_SLASHES = /\/+$/u;
 const SEARCH_PREFIXES = ["p/8/", "parts/", "p/"] as const;
 const UNPREFIXED_RANK = SEARCH_PREFIXES.length;
+const SEGMENTS_NO_LIBRARY_FILE_HAS: ReadonlySet<string> = new Set(["", ".", ".."]);
+
+function staysInTheLibrary(path: string): boolean {
+  return !path.split("/").some((segment) => SEGMENTS_NO_LIBRARY_FILE_HAS.has(segment));
+}
 
 function searchRank(path: string): number {
   const rank = SEARCH_PREFIXES.findIndex((prefix) => path.startsWith(prefix));
@@ -88,6 +93,7 @@ export class LdrawMirror {
   private async fetched(path: string): Promise<string | undefined> {
     if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
     const cacheKey = `ldraw-file/${this.pinnedPath(path)}`;
+    if (!staysInTheLibrary(path)) return undefined;
     const kept = await this.cache.get(cacheKey);
     if (kept !== undefined) return this.read(new TextDecoder().decode(kept));
     const url = this.url(path);

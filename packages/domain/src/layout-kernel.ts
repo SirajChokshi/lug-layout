@@ -929,6 +929,7 @@ export interface LayoutExports {
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_track_swap: Call;
   readonly brr_layout_track_run_frame: Call;
+  readonly brr_layout_rect_fit: Call;
   readonly brr_layout_track_plan: Call;
   readonly brr_layout_track_branch_side: Call;
   readonly brr_layout_track_straight_run: Call;
@@ -1132,6 +1133,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_ladder",
   "brr_layout_track_swap",
   "brr_layout_track_run_frame",
+  "brr_layout_rect_fit",
   "brr_layout_track_plan",
   "brr_layout_track_branch_side",
   "brr_layout_track_straight_run",
@@ -1359,6 +1361,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_track_swap: take("brr_layout_track_swap"),
     brr_layout_track_run_frame: take("brr_layout_track_run_frame"),
+    brr_layout_rect_fit: take("brr_layout_rect_fit"),
     brr_layout_track_plan: take("brr_layout_track_plan"),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
     brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
@@ -2438,10 +2441,6 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   overlap: 2,
 };
 const UNSEATABLE_OP = 3;
-const WARM_UNSEATABLE_OP = 4;
-const UNWARM_UNSEATABLE_OP = 5;
-const COPY_UNSEATABLE_OP = 6;
-const UNCOPY_UNSEATABLE_OP = 7;
 const TABLE_SEAM_OP = 8;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
@@ -3778,6 +3777,19 @@ export class LayoutKernel {
       (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
     this.memoryFloats().set(input, at);
     const count = this.exports.brr_layout_track_run_frame(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
+  fitSurfaces(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_rect_fit(input.length);
     if (count < 0) throw this.failure(count);
     return new Float64Array(
       this.exports.memory.buffer,
@@ -6877,7 +6889,6 @@ export class LayoutKernel {
     held: KernelConnectorModel,
     placed: ReadonlyArray<KernelConnectorModel>,
     placedCount: number,
-    warm: number | null = null,
   ): number {
     const wordsAt = this.reserveWords(UNSEATABLE_HEADER + placedCount * UNSEATABLE_PLACED);
     let floatCount = 3 + held.connectors.floats.length + held.sites.floats.length;
@@ -6909,27 +6920,9 @@ export class LayoutKernel {
       floats.set(model.sites.floats, f);
       f += model.sites.floats.length;
     }
-    const status =
-      warm === null
-        ? this.exports.brr_layout_check(UNSEATABLE_OP, 0)
-        : this.exports.brr_layout_check(WARM_UNSEATABLE_OP, warm);
+    const status = this.exports.brr_layout_check(UNSEATABLE_OP, 0);
     if (status !== 1) throw this.failure(status);
     return this.rows(1)[0] ?? -1;
-  }
-
-  unseatableRelease(token: number): void {
-    const status = this.exports.brr_layout_check(UNWARM_UNSEATABLE_OP, token);
-    if (status !== 1) throw this.failure(status);
-  }
-
-  unseatableCopy(copy: number, token: number | null): void {
-    const wordsAt = this.reserveWords(1);
-    this.wordView[wordsAt] = token ?? 0;
-    const status = this.exports.brr_layout_check(
-      token === null ? UNCOPY_UNSEATABLE_OP : COPY_UNSEATABLE_OP,
-      copy,
-    );
-    if (status !== 1) throw this.failure(status);
   }
 
   searchNew(): number {

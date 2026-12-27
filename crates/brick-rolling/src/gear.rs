@@ -66,6 +66,8 @@ pub struct Poser {
     ahead_coupled: bool,
     front_coupler_distance: f64,
     guide_spread: f64,
+    joint: usize,
+    joint_distance: f64,
 }
 
 impl Default for Poser {
@@ -78,12 +80,24 @@ impl Default for Poser {
             ahead_coupled: false,
             front_coupler_distance: 0.0,
             guide_spread: 0.0,
+            joint: 0,
+            joint_distance: 0.0,
         }
     }
 }
 
 fn length(dx: f64, dz: f64) -> f64 {
     (dx * dx + dz * dz).sqrt()
+}
+
+pub fn vehicle_length(geometry: &[f64; GEOMETRY_FIELDS]) -> f64 {
+    geometry[FRONT_COUPLER + C_X] - geometry[REAR_COUPLER + C_X]
+}
+
+pub fn turned_geometry(geometry: &[f64; GEOMETRY_FIELDS]) -> [f64; GEOMETRY_FIELDS] {
+    let mut poser = Poser::default();
+    poser.load(geometry, true);
+    poser.geometry
 }
 
 impl Poser {
@@ -145,6 +159,9 @@ impl Poser {
             } else {
                 self.pose(owner, trail);
             }
+            if k == self.joint {
+                self.joint_distance = self.front_coupler_distance;
+            }
             if poses.is_some() {
                 self.lift(owner, trail);
             }
@@ -163,6 +180,29 @@ impl Poser {
                 self.geometry[FRONT_COUPLER + C_X] - self.geometry[REAR_COUPLER + C_X];
         }
         self.front_coupler_distance
+    }
+
+    pub fn distance_to_vehicle<T: TrailOwner>(
+        &mut self,
+        owner: &T,
+        trail: &Trail,
+        geometry: &[[f64; GEOMETRY_FIELDS]],
+        first: usize,
+        cut: usize,
+    ) -> f64 {
+        self.joint = cut;
+        self.write_train(
+            owner,
+            trail,
+            false,
+            geometry,
+            first,
+            cut + 1,
+            None,
+            None,
+            None,
+        );
+        self.joint_distance
     }
 
     fn emit(

@@ -463,6 +463,7 @@ function returnToLayoutAfter(field: EventTarget | null): void {
 
 const ENTER_KEY = "Enter";
 const SPACE_KEY = " ";
+const ESCAPE_KEY = "Escape";
 const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Shift", "Control", "Meta", "Alt"]);
 const DIGIT = /^[1-9]$/u;
 
@@ -543,6 +544,7 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
+      if (event.key === ESCAPE_KEY && document.querySelector(":popover-open") !== null) return;
       const route = input.keyDown(keyPress(event, origins));
       if (route === "editor") event.preventDefault();
       else if (route === "editor-layout") {

@@ -4,6 +4,8 @@ mod facts;
 #[cfg(feature = "layout")]
 mod layout;
 mod profile;
+#[cfg(feature = "rolling")]
+mod rolling_plugins;
 
 #[cfg(feature = "roads")]
 pub use brick_roads as roads;
@@ -15,3 +17,5 @@ pub use facts::part_facts;
 #[cfg(feature = "layout")]
 pub use layout::layout_plugins;
 pub use profile::{profile, seal, Profile, ProfileError};
+#[cfg(feature = "rolling")]
+pub use rolling_plugins::motion_plugins;

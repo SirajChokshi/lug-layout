@@ -150,24 +150,63 @@ interface SavedCopy {
   readonly sheets: string;
   readonly sheetRecord: unknown;
   readonly stations: unknown;
+  readonly content: ReadonlyMap<string, unknown>;
 }
 
-function savedCopy(manifest: unknown, sheetRecord: unknown, stations?: unknown): SavedCopy | null {
+function contentOf(shards: ReadonlyMap<string, unknown>): ReadonlyMap<string, unknown> {
+  const content = new Map(shards);
+  content.delete(STATIONS_FILE);
+  return content;
+}
+
+async function contentIn(transaction: IDBTransaction): Promise<ReadonlyMap<string, unknown>> {
+  const store = transaction.objectStore(SHARD_STORE);
+  const [keys, values] = await Promise.all([
+    requestResult(store.getAllKeys()),
+    requestResult(store.getAll()),
+  ]);
+  const content = new Map<string, unknown>();
+  keys.forEach((key, i) => {
+    if (key !== STATIONS_FILE) content.set(String(key), values[i]);
+  });
+  return content;
+}
+
+function savedCopy(
+  manifest: unknown,
+  sheetRecord: unknown,
+  content: ReadonlyMap<string, unknown>,
+  stations?: unknown,
+): SavedCopy | null {
   if (typeof manifest !== "string") return null;
   return {
     manifest,
     sheets: sheetRecord === undefined ? "" : JSON.stringify(sheetRecord),
     sheetRecord,
     stations,
+    content,
   };
 }
 
-function movedSince(base: SavedCopy | undefined, stored: SavedCopy | null): boolean {
-  return (
-    base !== undefined &&
-    stored !== null &&
-    (base.manifest !== stored.manifest || base.sheets !== stored.sheets)
+function withoutView(manifest: string): string | null {
+  const parsed = parseJsonText(manifest, "manifest");
+  if (!parsed.ok) return null;
+  const value = parsed.value;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  return JSON.stringify(
+    Object.fromEntries(Object.entries(value).filter(([key]) => key !== "view")),
   );
+}
+
+function movedSince(base: SavedCopy | undefined, stored: SavedCopy | null): boolean {
+  if (base === undefined || stored === null) return false;
+  if (base.sheets !== stored.sheets || base.content.size !== stored.content.size) return true;
+  for (const [key, value] of base.content) {
+    if (!stored.content.has(key) || stored.content.get(key) !== value) return true;
+  }
+  if (base.manifest === stored.manifest) return false;
+  const before = withoutView(base.manifest);
+  return before === null || before !== withoutView(stored.manifest);
 }
 
 function sheetRecordIn(transaction: IDBTransaction): Promise<unknown> {
@@ -390,6 +429,30 @@ function changedManifest(change: WorldChange, storedManifest: unknown): WorldMan
 
 function manifestTextOf(manifest: WorldManifestV2): string {
   return canonicalJson(manifestToV3(manifest));
+}
+
+function manifestMarker(manifest: unknown): string {
+  return typeof manifest === "string" ? (/[ \t]+$/u.exec(manifest)?.[0] ?? "") : "";
+}
+
+function storedManifestText(
+  manifest: WorldManifestV2,
+  previous: unknown,
+  changed: boolean,
+): string {
+  const before = manifestMarker(previous);
+  let marker = before;
+  if (changed) {
+    do {
+      marker = Array.from(crypto.getRandomValues(new Uint32Array(2)), (value) =>
+        value.toString(2).padStart(32, "0"),
+      )
+        .join("")
+        .replaceAll("0", " ")
+        .replaceAll("1", "\t");
+    } while (marker === before);
+  }
+  return manifestTextOf(manifest) + marker;
 }
 
 function storedStationsText(stations: StoredStations | null): string | undefined {
@@ -616,13 +679,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       if (!(await this.listed(id))) return;
       const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
       const written = await this.withExistingWorld(id, async (db) => {
-        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
+        const transaction = db.transaction(
+          [MANIFEST_STORE, SHARD_STORE, SHEET_SET_STORE],
+          "readwrite",
+        );
         const done = transactionDone(transaction);
         const sheets = transaction.objectStore(SHEET_SET_STORE);
         const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
         const sheetRecord = requestResult(sheets.get(SHEET_SET_KEY));
         const removing = requestResult(transaction.objectStore(MANIFEST_STORE).get(REMOVING_KEY));
-        const stored = savedCopy(await manifest, await sheetRecord);
+        const content = await contentIn(transaction);
+        const stored = savedCopy(await manifest, await sheetRecord, content);
         const leftRemoval = (await removing) !== undefined;
         if ((leftRemoval && deleting) || movedSince(this.bases.get(id), stored)) {
           done.catch(() => undefined);
@@ -635,7 +702,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         const manifestText = stored?.manifest ?? this.bases.get(id)?.manifest;
         return manifestText === undefined
           ? null
-          : savedCopy(manifestText, sets, this.bases.get(id)?.stations);
+          : savedCopy(manifestText, sets, content, this.bases.get(id)?.stations);
       });
       if (written !== undefined && written !== null) this.bases.set(id, written);
     });
@@ -671,13 +738,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       if (!(await this.listed(id))) return;
       const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
       await this.withExistingWorld(id, async (db) => {
-        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
+        const transaction = db.transaction(
+          [MANIFEST_STORE, SHARD_STORE, SHEET_SET_STORE],
+          "readwrite",
+        );
         const done = transactionDone(transaction);
         const sheets = transaction.objectStore(SHEET_SET_STORE);
         const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
         const sheetRecord = requestResult(sheets.get(SHEET_SET_KEY));
         const removing = requestResult(transaction.objectStore(MANIFEST_STORE).get(REMOVING_KEY));
-        const stored = savedCopy(await manifest, await sheetRecord);
+        const content = await contentIn(transaction);
+        const stored = savedCopy(await manifest, await sheetRecord, content);
         if (deleting || (await removing) !== undefined || movedSince(this.bases.get(id), stored)) {
           done.catch(() => undefined);
           transaction.abort();
@@ -926,7 +997,8 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const texts = shardTexts(whole);
     const stations = shards.get(STATIONS_FILE);
     return (
-      manifest === manifestTextOf(changedManifest(whole, undefined)) &&
+      manifest.slice(0, manifest.length - manifestMarker(manifest).length) ===
+        manifestTextOf(changedManifest(whole, undefined)) &&
       shards.size === texts.size + (stations === undefined ? 0 : 1) &&
       [...texts].every(([key, text]) => shards.get(key) === text) &&
       (whole.stations === undefined || stations === storedStationsText(whole.stations))
@@ -973,6 +1045,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       const manifestRead = requestResult(manifests.get(MANIFEST_KEY));
       const removingRead = requestResult(manifests.get(REMOVING_KEY));
       const sheetRead = sheetRecordIn(transaction);
+      const content = await contentIn(transaction);
       const manifestText = await manifestRead;
       const sheetRecord = await sheetRead;
       if ((await removingRead) !== undefined) {
@@ -989,7 +1062,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         transaction.abort();
         throw found === "fresh" ? new WorldNotStored(id) : new WorldSavedElsewhere(id);
       }
-      if (expected === "stored" && movedSince(base, savedCopy(manifestText, sheetRecord))) {
+      if (
+        expected === "stored" &&
+        movedSince(base, savedCopy(manifestText, sheetRecord, content))
+      ) {
         done.catch(() => undefined);
         transaction.abort();
         throw new WorldSavedElsewhere(id);
@@ -1014,10 +1090,22 @@ export class IndexedDbWorldRepository implements IWorldRepository {
           else shards.put(stationsAfter, STATIONS_FILE);
         }
       }
-      const nextText = manifestTextOf(next);
+      const nextText = storedManifestText(
+        next,
+        manifestText,
+        expected === "fresh" || changesContent(change),
+      );
+      let contentAfter = content;
+      if (changesContent(change)) {
+        const updated = new Map(content);
+        for (const superChunk of change.drop) updated.delete(shardName(superChunk));
+        for (const superChunk of change.dropNotes) updated.delete(noteShardKey(superChunk));
+        for (const [key, text] of shardTexts(change)) updated.set(key, text);
+        contentAfter = updated;
+      }
       manifests.put(nextText, MANIFEST_KEY);
       await done;
-      return { next, copy: savedCopy(nextText, sheetRecord, stationsAfter) };
+      return { next, copy: savedCopy(nextText, sheetRecord, contentAfter, stationsAfter) };
     });
     if (written.copy !== null) this.bases.set(id, written.copy);
     return this.writeSummary(id, written.next);
@@ -1075,7 +1163,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const texts = await this.readTexts(id);
     const world = storedWorld(id, texts);
     if (!world.ok) return world;
-    const copy = savedCopy(texts.manifest, texts.sheetRecord, texts.shards.get(STATIONS_FILE));
+    const copy = savedCopy(
+      texts.manifest,
+      texts.sheetRecord,
+      contentOf(texts.shards),
+      texts.shards.get(STATIONS_FILE),
+    );
     if (copy !== null) this.bases.set(id, copy);
     return world;
   }
@@ -1188,12 +1281,16 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   private async writeRemoving(id: string, removing: boolean): Promise<void> {
     await this.withExistingWorld(id, async (db) => {
-      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE]), "readwrite");
+      const transaction = db.transaction(
+        withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]),
+        "readwrite",
+      );
       const done = transactionDone(transaction);
       const manifests = transaction.objectStore(MANIFEST_STORE);
       const manifest = requestResult(manifests.get(MANIFEST_KEY));
       const sheetRecord = sheetRecordIn(transaction);
-      const stored = savedCopy(await manifest, await sheetRecord);
+      const content = await contentIn(transaction);
+      const stored = savedCopy(await manifest, await sheetRecord, content);
       if (!removing) {
         manifests.delete(REMOVING_KEY);
       } else if (movedSince(this.bases.get(id), stored)) {
@@ -1211,13 +1308,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     id: string,
   ): Promise<{ readonly present: boolean; readonly moved: boolean }> {
     const found = await this.withExistingWorld(id, async (db) => {
-      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE]));
+      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]));
       const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
       const sheetRecord = sheetRecordIn(transaction);
+      const content = await contentIn(transaction);
       const manifestText = await manifest;
       return {
         present: manifestText !== undefined,
-        copy: savedCopy(manifestText, await sheetRecord),
+        copy: savedCopy(manifestText, await sheetRecord, content),
       };
     });
     return {
