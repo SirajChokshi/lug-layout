@@ -3,18 +3,18 @@ mod random_parts;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use brick_connect::{Mate, SnapShape};
+use brick_connect::SnapShape;
 use brick_layout::bodies::BodyWorld;
 use brick_layout::edit_checks::{EditChecks, EditWorlds, Joints};
 use brick_layout::solver::{ConnectionSolver, FamilyKind, Placed};
 use brick_layout::support::{LooseNode, SupportChains, SupportVerdict};
 use brick_layout::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU};
 use brick_layout::volume::VolumePose;
-use brick_layout::{Gender, LatticePose, PartKey, PlacementId, QuarterTurn, Rest, RestFaces};
+use brick_layout::{LatticePose, PartKey, PlacementId, QuarterTurn, Rest, RestFaces};
 use random::Random;
 use random_parts::{
-    any_part, connector, faces, load, posed, rests_of, round_rise, shapes, Face, Part, PartCell,
-    FULL, HALF, NEG_Y, POS_Y, STUD, TUBE,
+    any_part, connector, faces, lies_on_studs, load, mates, part_of, posed, rests_of, shapes, Part,
+    HALF, NEG_Y, POS_Y, STUD, TUBE,
 };
 
 const SCENES: u64 = 2_500;
@@ -43,10 +43,6 @@ type Seen = BTreeMap<&'static str, usize>;
 
 fn note(seen: &mut Seen, what: &'static str, met: bool) {
     *seen.entry(what).or_default() += usize::from(met);
-}
-
-fn part_of(parts: &[Part], placed: Placed) -> &Part {
-    &parts[placed.part.0 as usize]
 }
 
 struct Ends {
@@ -303,62 +299,8 @@ impl Scene {
     }
 
     fn mates(&self, held: Placed, standing: &[Stood]) -> Vec<(i32, bool)> {
-        let meet = |own: &Face, theirs: &Face| {
-            let apart = [0, 1, 2].map(|d| theirs.at[d] - own.at[d]);
-            let offset: i32 = (0..3).map(|d| apart[d] * own.along[d]).sum();
-            let [male, female] = match own.gender {
-                Gender::Male => [own, theirs],
-                _ => [theirs, own],
-            }
-            .map(|face| &self.shapes[usize::from(face.shape)]);
-            own.gender != theirs.gender
-                && theirs.along == own.along.map(|step| -step)
-                && apart == own.along.map(|step| step * offset)
-                && Mate::new(male, female).offsets().contains(offset)
-        };
-        let own = faces(part_of(&self.parts, held), held.pose);
-        let mut mates = Vec::new();
-        for Stood { placed: other, .. } in standing {
-            for theirs in faces(part_of(&self.parts, *other), other.pose) {
-                let meeting = own.iter().filter(|own| meet(own, &theirs));
-                mates.extend(meeting.map(|own| (other.owner, own.along[1] <= 0)));
-            }
-        }
-        mates
-    }
-
-    fn lies_on_studs(&self, held: Placed, under: Placed) -> bool {
-        let upward = faces(part_of(&self.parts, under), under.pose);
-        let upward = upward.iter().filter(|face| face.along[1] == 1);
-        let studs: Vec<[i32; 3]> = upward
-            .filter_map(|face| {
-                let [x, y, z] = face.at;
-                Some([x, y + round_rise(face.shape)?, z])
-            })
-            .collect();
-        let part = part_of(&self.parts, held);
-        part.cells.iter().any(|PartCell { cell, boxes, .. }| {
-            let corner = cell.map(|along| along * FULL);
-            let lowest = |b: &&[i32; 6]| boxes.iter().all(|other| b[4] <= other[4]);
-            let hollow = part.connectors.iter().any(|c| {
-                c.axis == NEG_Y
-                    && (0..FULL).contains(&(c.origin[0] - corner[0]))
-                    && (0..FULL).contains(&(c.origin[2] - corner[1]))
-                    && boxes.iter().filter(lowest).any(|b| c.origin[1] < b[5])
-            });
-            let mut undersides = boxes.iter().filter(lowest);
-            !hollow
-                && undersides.any(|&[x0, z0, x1, z1, bottom, _]| {
-                    let a = posed(held.pose, [corner[0] + x0, corner[1] + z0]);
-                    let b = posed(held.pose, [corner[0] + x1, corner[1] + z1]);
-                    let bottom = held.pose.y_plates * PLATE_SIXTEENTHS + bottom;
-                    studs.iter().any(|&[x, top, z]| {
-                        top == bottom
-                            && (x - a[0]) * (x - b[0]) <= 0
-                            && (z - a[1]) * (z - b[1]) <= 0
-                    })
-                })
-        })
+        let others: Vec<Placed> = standing.iter().map(|stood| stood.placed).collect();
+        mates(&self.parts, &self.shapes, held, &others)
     }
 
     fn resting(&self, on: &[Stood]) -> BTreeMap<i32, Vec<i32>> {
@@ -385,7 +327,7 @@ impl Scene {
         let mates = self.mates(held, &others);
         let clipped = mates.iter().filter(|(_, holding)| *holding);
         let under = others.iter().map(|other| other.placed);
-        let lain_on = under.filter(|&under| self.lies_on_studs(held, under));
+        let lain_on = under.filter(|&under| lies_on_studs(&self.parts, held, under));
         clipped
             .map(|&(partner, _)| partner)
             .chain(lain_on.map(|under| under.owner))
