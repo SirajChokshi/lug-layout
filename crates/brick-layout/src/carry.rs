@@ -249,10 +249,8 @@ pub fn carried(
             .filter(|candidate| {
                 let mut joined = mates.get(candidate).into_iter().flatten();
                 !goes.contains(candidate)
-                    && joined.any(|(partner, _)| {
-                        partner != candidate
-                            && (!moving.contains(partner) || stays.contains(partner))
-                    })
+                    && joined
+                        .any(|(partner, _)| !moving.contains(partner) || stays.contains(partner))
             })
             .collect();
         if left.is_empty() {
