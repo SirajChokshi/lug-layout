@@ -178,6 +178,10 @@ export function tableTypeRect(
   };
 }
 
+export type TurnedTables = ReadonlyMap<number, ReadonlySet<string>>;
+
+const NOT_TURNED: TurnedTables = new Map();
+
 function typeOf(table: PlanTable, types: ReadonlyArray<TableType>): TableType | undefined {
   return table.typeId === undefined ? undefined : types.find((type) => type.id === table.typeId);
 }
@@ -198,11 +202,37 @@ export function turnedTable(table: PlanTable): PlanTable {
   return { ...table, rect: { ...rect, width: rect.depth, depth: rect.width } };
 }
 
-function retypedTable(table: PlanTable, before?: TableType, after?: TableType): PlanTable {
+const isSquare = (type: TableType): boolean => type.widthMm === type.depthMm;
+
+export function turnsLostBySquaring(
+  regions: ReadonlyArray<PlanRegion>,
+  before: TableType,
+  after: TableType,
+): ReadonlySet<string> | null {
+  if (isSquare(before) || !isSquare(after)) return null;
+  const turned = regions.flatMap(({ footprint }) =>
+    footprint.tables.filter(
+      ({ typeId, rect }) => typeId === before.id && rect.width !== before.widthMm,
+    ),
+  );
+  return new Set(turned.map(({ id }) => id));
+}
+
+function retypedTable(
+  table: PlanTable,
+  turnedBeforeSquare: TurnedTables,
+  before?: TableType,
+  after?: TableType,
+): PlanTable {
   if (!after) return untyped(table);
   if (before === after) return table;
   const { rect } = table;
-  const size = tableTypeSize(after, before && rect.width !== before.widthMm ? 1 : 0);
+  const turned =
+    before !== undefined &&
+    (isSquare(before)
+      ? turnedBeforeSquare.get(before.id)?.has(table.id) === true
+      : rect.width !== before.widthMm);
+  const size = tableTypeSize(after, turned ? 1 : 0);
   const sized = rect.width === size.widthMm && rect.depth === size.depthMm;
   if (sized && table.heightMm === after.heightMm) return table;
   return {
@@ -327,12 +357,13 @@ export function retypedRegion(
   before: ReadonlyArray<TableType>,
   after: ReadonlyArray<TableType>,
   grow: BoundsGrower,
+  turnedBeforeSquare: TurnedTables = NOT_TURNED,
 ): PlanRegion {
   const placed = region.footprint.tables;
   const resized = placed.map((table) =>
     table.typeId === undefined
       ? table
-      : retypedTable(table, typeOf(table, before), typeOf(table, after)),
+      : retypedTable(table, turnedBeforeSquare, typeOf(table, before), typeOf(table, after)),
   );
   if (resized.every((table, i) => table === placed[i])) return region;
   const tables = keptFlush(placed, resized);

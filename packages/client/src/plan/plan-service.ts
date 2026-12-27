@@ -31,6 +31,7 @@ import {
   regionAroundEach,
   type BoundsGrower,
   retypedRegion,
+  turnsLostBySquaring,
   tableJoints,
   TRACK_SEGMENT,
   turnedTable,
@@ -735,6 +736,7 @@ export class PlanService implements IPlanService {
   private regions: ReadonlyArray<PlanRegion> = [];
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
+  private readonly turnedBeforeSquare = new Map<number, ReadonlySet<string>>();
   private topY = 0;
   private reach = false;
   private layoutTaken = true;
@@ -1442,6 +1444,7 @@ export class PlanService implements IPlanService {
 
   open(state: PlanState): void {
     this.displayed.clear();
+    this.turnedBeforeSquare.clear();
     this.dropWaitingEdits();
     this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
@@ -1450,6 +1453,7 @@ export class PlanService implements IPlanService {
 
   reload(state: PlanState): void {
     this.displayed.clear();
+    this.turnedBeforeSquare.clear();
     this.dropWaitingEdits();
     this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
@@ -1630,11 +1634,14 @@ export class PlanService implements IPlanService {
     if (!type) throw new Error(`no table type ${typeId}`);
     const updated = decode(TableTypeRecordV2, { ...type, ...patch, id: typeId }, "table type");
     if (!updated.ok) return updated.issues;
+    const turned = turnsLostBySquaring(this.regions, type, updated.value);
+    if (turned) this.turnedBeforeSquare.set(typeId, turned);
     this.setTableTypes(this.types.map((t) => (t.id === typeId ? updated.value : t)));
     return [];
   }
 
   removeTableType(typeId: number): void {
+    this.turnedBeforeSquare.delete(typeId);
     this.setTableTypes(this.types.filter((t) => t.id !== typeId));
   }
 
@@ -1642,7 +1649,13 @@ export class PlanService implements IPlanService {
     this.edit(() => {
       this.evaluation.resetChanges();
       this.regions = this.regions.map((region, i) => {
-        const retyped = retypedRegion(region, this.types, types, this.grow);
+        const retyped = retypedRegion(
+          region,
+          this.types,
+          types,
+          this.grow,
+          this.turnedBeforeSquare,
+        );
         if (retyped !== region) this.evaluation.replaceRegion(i, retyped);
         return retyped;
       });

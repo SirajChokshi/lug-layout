@@ -1039,6 +1039,49 @@ it("keeps tables that stand flush flush when their type's size is corrected, an 
   expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
 });
 
+it("keeps a turned table turned when its type's width and depth are swapped one after the other, in either order, though the type is square in between", () => {
+  const sizes = [{ widthMm: 1800 }, { depthMm: 750 }];
+  const swapped = [sizes, sizes.toReversed()].map((edits) => {
+    const { plans } = planService();
+    const trestle = plans.addTableType({
+      name: "Trestle",
+      widthMm: 750,
+      depthMm: 1800,
+      heightMm: 740,
+      owned: 3,
+      color: "#b58b5a",
+    });
+    if (!trestle.ok) throw new Error("the trestle type was refused");
+    const place = (minX: number, minZ: number, width: number, depth: number) =>
+      plans.drawTable(
+        {
+          minX: lduFromMm(minX),
+          minZ: lduFromMm(minZ),
+          maxX: lduFromMm(minX + width),
+          maxZ: lduFromMm(minZ + depth),
+        },
+        trestle.value,
+      );
+    const { planId, tableId } = place(0, 0, 750, 1800);
+    place(4000, 0, 750, 1800);
+    place(0, 4000, 1800, 750);
+    plans.turnTable(planId, tableId);
+    for (const edit of edits) plans.updateTableType(trestle.value, edit);
+    return plans
+      .plans()[0]
+      ?.footprint.tables.map(({ rect, typeId }) => [rect.width, rect.depth, typeId]);
+  });
+
+  const [turned, straight] = [
+    [750, 1800, 0],
+    [1800, 750, 0],
+  ];
+  expect(swapped).toEqual([
+    [turned, straight, turned],
+    [turned, straight, turned],
+  ]);
+});
+
 it("keeps a block of flush tables against the left and back walls when its type's width and then its depth are corrected, two turned tables filling the long one's width included", () => {
   const { plans } = planService();
   const trestle = plans.addTableType({

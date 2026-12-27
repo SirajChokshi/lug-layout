@@ -319,6 +319,7 @@ export {
   numberedByName,
   placedTableCounts,
   retypedRegion,
+  turnsLostBySquaring,
   tableName,
   tableNeeds,
   rememberTableEdit,
