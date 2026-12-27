@@ -111,6 +111,14 @@ class LineTally {
     this.lines.set(line.key, [section, { ...first, quantity: first.quantity + line.quantity }]);
   }
 
+  clear(): void {
+    this.lines.clear();
+  }
+
+  has(key: string): boolean {
+    return this.lines.has(key);
+  }
+
   groups(): ReadonlyArray<ShoppingGroup> {
     const entries = [...this.lines.values()];
     return SHOPPING_SECTIONS.flatMap((section) => {
@@ -154,6 +162,13 @@ export class ShoppingListBuilder {
 
   addTrack(partIndex: number, colorIndex: number, piece: PieceElement, quantity: number): void {
     this.addToBoth(this.partLine(partIndex, colorIndex, quantity, piece));
+  }
+
+  holds(add: (builder: ShoppingListBuilder) => void, key: string, setsAsParts: boolean): boolean {
+    this.asSets.clear();
+    this.asParts.clear();
+    add(this);
+    return (setsAsParts ? this.asParts : this.asSets).has(key);
   }
 
   addLaidTrackKind(kind: PieceKind, quantity: number): void {
