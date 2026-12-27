@@ -1726,6 +1726,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
   cancelGesture(): void;
   inOrder(run: () => void): void;
+  queuedEditsWaiting?(): boolean;
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void;
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void;
   moveSelectionToLayer(layer: number, eventTimeMs: number): void;
