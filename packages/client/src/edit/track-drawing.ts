@@ -4547,11 +4547,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private offCrossoverSpacing(a: number, b: number): boolean {
+    if (this.combined.frame(a).id !== this.combined.frame(b).id) return false;
     const spacing = this.crossoverOffset();
-    const [from, to] = [a, b].map((placement) => {
-      const placed = this.placedAt(placement);
-      return this.straightRouteStart(placed.part.catalogIndex, placed.placement);
-    });
+    const [from, to] = [a, b].map((placement) => this.straightLineOf(placement));
     if (!spacing || !from || !to) return false;
     if (normalizeHeading16(from.heading - to.heading) % HALF_TURN_16 !== 0) return false;
     const offset = sidewaysOffset(from, to.position);
