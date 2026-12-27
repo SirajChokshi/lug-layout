@@ -3600,14 +3600,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (frame.id === WORLD_TRACK_FRAME.id) continue;
       const { piece, pose, yPlates, rise } = this.laidPiece(p);
       this.reframe(p, this.runFrame(frame));
-      const keys = this.runEndKeys(frame, piece, pose, yPlates, rise);
-      loose.set(p, keys);
-      for (const key of keys) laidAt.set(key, [...(laidAt.get(key) ?? []), p]);
+      const ends = this.runEnds(frame, piece, pose, yPlates, rise);
+      loose.set(
+        p,
+        ends.map(({ faces }) => faces),
+      );
+      for (const { key } of ends) laidAt.set(key, [...(laidAt.get(key) ?? []), p]);
     }
     if (loose.size === 0) return;
     const runs = this.held.filter((piece) => piece.frame.id !== WORLD_TRACK_FRAME.id);
     for (const { frame, catalogIndex, placement, yPlates } of runs) {
-      const reached = this.runEndKeys(frame, catalogIndex, placement, yPlates, 0);
+      const reached = this.runEnds(frame, catalogIndex, placement, yPlates, 0).map(
+        ({ faces }) => faces,
+      );
       for (const key of reached) {
         for (const p of laidAt.get(key) ?? []) {
           reached.push(...(loose.get(p) ?? []));
@@ -3621,16 +3626,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
-  private runEndKeys(
+  private runEnds(
     frame: TrackFrame,
     piece: number,
     pose: Pose16,
     yPlates: number,
     rise: number,
-  ): string[] {
-    return this.pieceEndsAt(piece, pose, yPlates, rise).map(
-      (end) => `${runKey(frame)}@${endKeyOf(end.pose, end.yPlates)}`,
-    );
+  ): ReadonlyArray<{ readonly key: string; readonly faces: string }> {
+    return this.pieceEndsAt(piece, pose, yPlates, rise).map((end) => {
+      const at = `${runKey(frame)}@${endKeyOf(end.pose, end.yPlates)}`;
+      const { heading } = end.pose;
+      return {
+        key: `${at}@${normalizeHeading16(heading)}`,
+        faces: `${at}@${normalizeHeading16(heading + HALF_TURN_16)}`,
+      };
+    });
   }
 
   private reframe(p: number, frame: TrackFrame): void {
