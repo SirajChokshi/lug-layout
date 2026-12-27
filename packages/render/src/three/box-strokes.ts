@@ -2,12 +2,20 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { BoxGeometry, EdgesGeometry, Group, Line2NodeMaterial, type Color } from "three/webgpu";
 
-export interface StrokeStyle {
+export interface HaloedStrokeStyle {
   readonly haloSrgb: number;
   readonly coreSrgb: number;
   readonly haloPx: number;
   readonly corePx: number;
 }
+
+export interface CoreStrokeStyle {
+  readonly coreSrgb: number;
+  readonly corePx: number;
+  readonly haloPx?: undefined;
+}
+
+export type StrokeStyle = HaloedStrokeStyle | CoreStrokeStyle;
 
 export type StrokedShape = "box" | "footprint";
 
@@ -32,22 +40,26 @@ function unitSquareEdges(): LineSegmentsGeometry {
 
 export class BoxStrokes {
   private readonly edges: LineSegmentsGeometry;
-  private readonly halo: Line2NodeMaterial;
+  private readonly halo: Line2NodeMaterial | undefined;
+  private readonly haloPx: number;
   private readonly core: Line2NodeMaterial;
 
   constructor(
     private readonly style: StrokeStyle,
-    private readonly renderOrder: number,
+    private renderOrder: number,
     shape: StrokedShape = "box",
   ) {
     this.edges = shape === "box" ? unitBoxEdges() : unitSquareEdges();
-    this.halo = new Line2NodeMaterial({
-      color: style.haloSrgb,
-      linewidth: style.haloPx,
-      depthTest: false,
-      depthWrite: false,
-      transparent: true,
-    });
+    this.haloPx = style.haloPx ?? 0;
+    if (style.haloPx !== undefined) {
+      this.halo = new Line2NodeMaterial({
+        color: style.haloSrgb,
+        linewidth: style.haloPx,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+      });
+    }
     this.core = new Line2NodeMaterial({
       color: style.coreSrgb,
       linewidth: style.corePx,
@@ -66,22 +78,38 @@ export class BoxStrokes {
   }
 
   setPixelRatio(pixelRatio: number): void {
-    this.halo.linewidth = this.style.haloPx * pixelRatio;
+    if (this.halo) this.halo.linewidth = this.haloPx * pixelRatio;
     this.core.linewidth = this.style.corePx * pixelRatio;
   }
 
   box(): Group {
     const holder = new Group();
     holder.matrixAutoUpdate = false;
-    const halo = new LineSegments2(this.edges, this.halo);
-    const core = new LineSegments2(this.edges, this.core);
-    halo.renderOrder = this.renderOrder;
-    core.renderOrder = this.renderOrder + CORE_ORDER_STEP;
-    for (const stroke of [halo, core]) {
-      stroke.matrixAutoUpdate = false;
-      stroke.frustumCulled = false;
-    }
-    holder.add(halo, core);
+    if (this.halo) holder.add(this.stroke(this.halo, this.renderOrder));
+    holder.add(this.stroke(this.core, this.renderOrder + CORE_ORDER_STEP));
     return holder;
+  }
+
+  reorder(group: Group, renderOrder: number): void {
+    if (renderOrder === this.renderOrder) return;
+    this.renderOrder = renderOrder;
+    for (let i = 0; i < group.children.length; i++) {
+      const holder = group.children[i];
+      if (!holder) continue;
+      const count = holder.children.length;
+      for (let j = 0; j < count; j++) {
+        const stroke = holder.children[j];
+        if (stroke)
+          stroke.renderOrder = j === count - 1 ? renderOrder + CORE_ORDER_STEP : renderOrder;
+      }
+    }
+  }
+
+  private stroke(material: Line2NodeMaterial, renderOrder: number): LineSegments2 {
+    const stroke = new LineSegments2(this.edges, material);
+    stroke.renderOrder = renderOrder;
+    stroke.matrixAutoUpdate = false;
+    stroke.frustumCulled = false;
+    return stroke;
   }
 }
