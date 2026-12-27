@@ -8,6 +8,7 @@ use brick_layout::bodies::{Body, BodyWorld};
 use brick_layout::check::{
     CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, Support, NO_PLACEMENT,
 };
+use brick_layout::slanted::SlantedConnector;
 use brick_layout::solver::{ConnectionSolver, FamilyKind, Placed, SolverConnector};
 use brick_layout::stud_clearance::StudSolids;
 use brick_layout::technic_fit::{TechnicSet, NO_TECHNIC_ITEM};
@@ -332,6 +333,10 @@ impl Scene {
             return;
         }
         let gone = self.placed.swap_remove(random.below(self.placed.len()));
+        self.take_out(gone);
+    }
+
+    fn take_out(&mut self, gone: Placed) {
         self.revision += 1;
         self.solver.remove(gone).unwrap();
         self.bodies.remove(gone.owner).unwrap();
@@ -822,4 +827,116 @@ fn as_many_joints_made_by_more_of_the_part_win() {
     assert_eq!([at(-STUD_LDU), at(STUD_LDU)], [(2, 1), (2, 2)]);
     let near = joint_near(&mut scene, &mut Walker::default(), along_z(0, 3), 1);
     assert_eq!(near, Some(along_z(STUD_LDU, 3)));
+}
+
+const LEANING: [[f64; 3]; 3] = [[0.6, 0.8, 0.0], [-0.6, 0.8, 0.0], [0.0, 0.8, 0.6]];
+
+fn leaning(origin: [i32; 3], axis: [f64; 3], shape: u16) -> SlantedConnector {
+    let facing = if shape == PIN { 1.0 } else { -1.0 };
+    SlantedConnector {
+        origin: origin.map(f64::from),
+        axis: axis.map(|along| along * facing),
+        shape: u32::from(shape),
+        gender: (shape % 2) as u8,
+        instance: 0,
+        owner: NO_PLACEMENT,
+        slanted: true,
+    }
+}
+
+fn pin_and_hole_apart(axis: [f64; 3], studs: i32, plates: i32) -> Vec<SlantedConnector> {
+    let pin = [STUD_LDU / 2, 12, STUD_LDU / 2];
+    let hole = [
+        pin[0] - studs * STUD_LDU,
+        pin[1] - plates * PLATE_LDU,
+        pin[2],
+    ];
+    vec![leaning(pin, axis, PIN), leaning(hole, axis, HOLE)]
+}
+
+#[test]
+fn a_dragged_model_isn_t_held_by_its_own_tilted_pin_where_it_stood() {
+    let mut scene = standing(brick(1), &[(brick(1), along_x(0, 0))]);
+    for key in 0..2 {
+        let connectors = pin_and_hole_apart(LEANING[0], 2, 2);
+        scene
+            .bodies
+            .load_slanted(key, connectors, &scene.shapes)
+            .unwrap();
+    }
+    let in_the_air = along_x(2 * STUD_LDU, 2);
+    let answers = |scene: &mut Scene| {
+        let held = scene.checked(in_the_air, CheckOp::Cursor { support: true });
+        let dropped = scene.checked(in_the_air, CheckOp::Verdict);
+        (held.votes, held.support, dropped.accepted, dropped.footing)
+    };
+    let joined = (1, Support::Rests, true, Footing::Mated);
+    assert_eq!(answers(&mut scene), joined);
+    scene.lift(vec![scene.placed[0]]);
+    assert_eq!(
+        answers(&mut scene),
+        (0, Support::Hangs, false, Footing::Nothing)
+    );
+    scene.put_back();
+    assert_eq!(answers(&mut scene), joined);
+}
+
+#[test]
+fn a_dragged_model_is_judged_as_if_it_had_been_taken_out_of_the_world() {
+    let (mut dragged, mut joined, mut alone) = (0, 0, 0);
+    for seed in 0..SCENES {
+        let mut random = Random(seed);
+        let mut scene = Scene::any(&mut random);
+        for key in 0..PARTS {
+            let axis = random.among(&LEANING);
+            let studs = random.among(&[-2, -1, 0, 1, 2]);
+            let connectors = pin_and_hole_apart(axis, studs, random.among(&[0, 1, 2, 3]));
+            scene
+                .bodies
+                .load_slanted(key, connectors, &scene.shapes)
+                .unwrap();
+        }
+        if scene.placed.is_empty() {
+            continue;
+        }
+        let from = random.below(scene.placed.len());
+        let to = (from + 1 + random.below(2)).min(scene.placed.len());
+        scene.held = scene.placed[from].part;
+        let poses: Vec<LatticePose> = (0..QUESTIONS)
+            .map(|_| LatticePose {
+                turn: scene.placed[from].pose.turn,
+                ..any_pose(&mut random)
+            })
+            .collect();
+        let answers = |scene: &mut Scene| -> Vec<[Checked; 3]> {
+            poses
+                .iter()
+                .map(|&pose| {
+                    [
+                        CheckOp::Cursor { support: true },
+                        CheckOp::Verdict,
+                        CheckOp::Overlap,
+                    ]
+                    .map(|op| scene.checked(pose, op))
+                })
+                .collect()
+        };
+        let among_all = answers(&mut scene);
+        scene.lift(scene.placed[from..to].to_vec());
+        let lifted = answers(&mut scene);
+        scene.put_back();
+        let gone: Vec<Placed> = scene.placed.drain(from..to).collect();
+        for placed in gone {
+            scene.take_out(placed);
+        }
+        let without = answers(&mut scene);
+        for (pose, answers) in poses.iter().zip(lifted.iter().zip(&without)) {
+            assert_eq!(answers.0, answers.1, "seed {seed}, {pose:?}");
+        }
+        dragged += poses.len();
+        let mated = |answers: &[[Checked; 3]]| answers.iter().filter(|a| a[0].votes > 0).count();
+        joined += mated(&without);
+        alone += mated(&among_all) - mated(&without);
+    }
+    assert!(joined > 1_000 && alone > 500, "{dragged} {joined} {alone}");
 }

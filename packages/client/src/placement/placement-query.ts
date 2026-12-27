@@ -812,10 +812,14 @@ export class PlacementQuery<Group> {
     }
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
-    this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
-    const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
-    const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
-    const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
+    const { mates, joints, restsOn } = this.withoutWithheld(subject, () => {
+      this.search.evaluate(connected.model, pose, this.mates);
+      return {
+        mates: this.host.mateCounts(this.mates, connected.model, connected, pose),
+        joints: this.mates.jointCount + this.host.slantedJoints(connected, pose),
+        restsOn: this.host.restsOn(connected, pose),
+      };
+    });
     const seam = this.movedSeam(subject, pose);
     const settled = stage !== "provisional" && !verdict.waits;
     this.shownShapesWait = verdict.waits;

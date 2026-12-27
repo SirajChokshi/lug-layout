@@ -12919,6 +12919,10 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.layoutLink.slantedParts(connected, parts, ready);
     }
+    this.search.shapesChanged();
+    this.facts.noteShapesArrived();
+    this.queueFactFlush();
+    void Promise.resolve().then(() => this.refreshPreview(() => this.replayOrRehover()));
     if (waiting.size > 0) {
       void this.catalog.loadPartSolids(waiting).then(() => {
         if (this.layoutModule.status.state === "loaded") {
@@ -18474,7 +18478,7 @@ export class Editor implements IEditor, IEditedWorld {
     exempt: ReadonlySet<PlacedModel> = NO_MODELS,
   ): Reason | null {
     const level = this.raisedChoice();
-    if (level === null) return this.tableLevelRefusal(placeable, pose);
+    if (level === null) return this.tableLevelRefusal(placeable, pose, exempt);
     if (pose.yPlates >= level.plates) {
       const volumes = this.connectedOf(placeable).volumes;
       const owners = this.levelOwners;
@@ -18490,18 +18494,25 @@ export class Editor implements IEditor, IEditedWorld {
     return level.refusal;
   }
 
-  private tableLevelRefusal(placeable: Placeable, pose: LatticePose): Reason | null {
+  private tableLevelRefusal(
+    placeable: Placeable,
+    pose: LatticePose,
+    exempt: ReadonlySet<PlacedModel> = NO_MODELS,
+  ): Reason | null {
     const view = this.levels.levels();
     if (view === null || view.chosen === null) return null;
     const volumes = this.connectedOf(placeable).volumes;
     const owners = this.levelOwners;
     const count = this.search.restingOnInto(volumes, pose, null, owners);
-    if (count === 0) return null;
     const held = this.heldUnderside(placeable, pose);
+    let restsOnAnother = false;
     for (let i = 0; i < count; i++) {
       const owner = this.searchModels.get(owners[i] ?? -1);
+      if (owner !== undefined && exempt.has(owner)) continue;
       if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, Number.NaN)) return null;
+      restsOnAnother = true;
     }
+    if (!restsOnAnother) return null;
     const known = this.tableLevel;
     if (known?.view === view) return known.refusal;
     const row = view.rows.find((each) => each.plates === view.chosen);
@@ -25463,7 +25474,7 @@ export class Editor implements IEditor, IEditedWorld {
       const member = held.models[i];
       const pose = placement.modelPoses[i];
       if (member === undefined || pose === undefined) continue;
-      const refusal = this.tableLevelRefusal(member.placeable, pose);
+      const refusal = this.tableLevelRefusal(member.placeable, pose, held.exempt);
       if (refusal !== null)
         return { ...placement, refusal: this.refusedFor(member.placeable.id, pose, refusal) };
     }

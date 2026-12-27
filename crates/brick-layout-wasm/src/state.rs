@@ -2149,6 +2149,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_dragged_model_over_the_spot_it_left_rests_on_what_is_beside_it_and_not_on_itself() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let brick = [
+            0, 0, 0, 24, 0, 1, 0, 0, 24, 0, 0, 1, 7, 0, 0, 320, 320, 0, 384,
+        ];
+        state.words(brick.len());
+        state.words[..brick.len()].copy_from_slice(&brick);
+        let load = crate::volumes::LoadVolumes {
+            key: 3,
+            cells: 2,
+            groups: 1,
+            entries: 1,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(state.volumes_load(world, load), 0);
+        state.words(10);
+        state.words[..10].copy_from_slice(&[0; 10]);
+        assert_eq!(state.volumes_body(world, 3, 3, 10), 0);
+        state.words[0] = 97;
+        assert_eq!(state.volumes_item(world, 0, 1), 0);
+        let at = |x: i32, y_plates: i32| {
+            crate::volumes::volume_pose(x, 0, y_plates, 0)
+                .map(|pose| crate::volumes::Held { key: 3, pose })
+        };
+        let (dragged, beside) = (1, 2);
+        assert!(state.volumes_add(world, dragged, at(0, 0), 0) >= 0);
+        assert!(state.volumes_add(world, beside, at(40, 0), 0) >= 0);
+        let resting_at = |state: &mut State, x: i32| {
+            let count = state.volumes_resting_on(world, at(x, 3), -1);
+            assert!(count >= 0, "{count}");
+            let mut owners: Vec<i32> = state.out.iter().map(|&owner| owner as i32).collect();
+            owners.sort_unstable();
+            owners
+        };
+        assert_eq!(resting_at(&mut state, 0), [dragged]);
+        assert_eq!(resting_at(&mut state, 20), [dragged, beside]);
+        state.words[0] = dragged as u32;
+        assert_eq!(state.volumes_withhold(world, 1), 0);
+        assert_eq!(resting_at(&mut state, 0), [] as [i32; 0]);
+        assert_eq!(resting_at(&mut state, 20), [beside]);
+        assert_eq!(state.volumes_withhold(world, 0), 0);
+        assert_eq!(resting_at(&mut state, 20), [dragged, beside]);
+    }
+
+    #[test]
     fn names_the_first_cell_from_a_start_that_stands_on_the_table_and_none_past_the_last() {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;

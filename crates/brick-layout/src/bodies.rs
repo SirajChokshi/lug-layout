@@ -392,10 +392,11 @@ impl BodyWorld {
             rot: pose.rot,
         };
         let held_pose = seat(held.pose);
+        let withheld = &self.exemptions.withheld;
         let mut posed_held = false;
         POSED_HELD.with_borrow_mut(|held_posed| {
             for (owner, other) in &self.placed {
-                if moving == Some(*owner) {
+                if moving == Some(*owner) || withheld.contains(owner) {
                     continue;
                 }
                 let Some(placed_grid) = other.slanted_world.as_ref() else {

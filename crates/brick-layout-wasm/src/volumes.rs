@@ -951,13 +951,14 @@ impl State {
         let Some(world) = worlds.get_mut(handle as usize).and_then(Option::as_mut) else {
             return UNKNOWN_VOLUMES_WORLD;
         };
-        let (volumes, posed, _) = match world.split_held(held.key, held.pose) {
+        let (volumes, posed, exemptions) = match world.split_held(held.key, held.pose) {
             Ok(split) => split,
             Err(error) => return report(&mut self.out, error),
         };
         owners.clear();
         passed.clear();
         passed.extend(moving_of(moving));
+        passed.extend(&exemptions.withheld);
         let mut contact = OverlapHit::default();
         for c in 0..posed.count() {
             if posed.top_ldu[c] <= posed.bottom_ldu[c] {

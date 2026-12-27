@@ -3317,7 +3317,10 @@ export class LayoutSession {
         });
         return;
       case "slantedJoints": {
-        const joints = kernel.slantedJoints(this.slantedOf(call.body), call.pose);
+        const held = this.slantedOf(call.body);
+        const joints = this.search.withdrawn(new Set(call.withdrawn), () =>
+          kernel.slantedJoints(held, call.pose),
+        );
         this.editorReply(call.ticket, {
           op: "slantedJoints",
           joints: joints.slice(0, kernel.slantedJointLength()),

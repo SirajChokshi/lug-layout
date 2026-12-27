@@ -310,6 +310,7 @@ import {
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
   LAYOUT_DRIVE,
+  LAYOUT_LINK,
   LAYOUT_WORKER,
   MODEL_TABLES,
   PLAN_SERVICE,
@@ -34197,6 +34198,8 @@ const MY_BRICK_WITH_A_TURNED_HOLE = [
 ].join("\n");
 const TURNED_HOLE_MOUTH = 8;
 const OFF_MY_BRICK = 200;
+const PIN_OUT_OF_THE_TURNED_HOLE = [-22, -12] as const;
+const LOADS_SETTLE_MS = 200;
 
 async function holdingMyPinInATurnedHole() {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -34230,6 +34233,105 @@ async function holdingMyPinInATurnedHole() {
       .map((pose) => pose.replace(/^\S+ /u, ""));
   return { editor, backend, pinPoses, seated };
 }
+
+async function reopenedWithMyPinInATurnedHole() {
+  const repository = new MemoryRepository();
+  const encoder = new TextEncoder();
+  const building = await startNamingEditor(repository);
+  const world = await builtWorld(
+    building.editor,
+    repository,
+    "Pin in a turned hole",
+    async () => {
+      const { editor, backend } = building;
+      const brick = await importUserFile(
+        editor,
+        "my-brick-with-a-turned-hole.ldr",
+        encoder.encode(MY_BRICK_WITH_A_TURNED_HOLE),
+      );
+      const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+      await settledPlacer(editor, backend)(brick, 0, 0);
+      await chosen(editor, pin);
+      backend.aim(TURNED_HOLE_MOUTH, TURNED_HOLE_MOUTH);
+      await vi.waitFor(
+        () => {
+          editor.pointerMove(0, 0);
+          expect(editor.snapshot().hover?.placement?.accepted).toBe(true);
+        },
+        { timeout: 30_000 },
+      );
+      editor.click(0, 0, 0);
+      await tippedCopiesSettled(editor);
+      await queueSettled(editor);
+    },
+    2,
+  );
+  const { editor, backend, frame, container } = await startNamingEditor(repository);
+  await openedWorld(editor, world);
+  await queueSettled(editor);
+  editor.setPlacementMode("precise");
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const overlaps = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 30_000 });
+    return plans.issues(planId).filter(({ rule }) => rule === "overlap").length;
+  };
+  const refusal = async () => {
+    const gesture = await settledGesture(editor, frame);
+    if (gesture?.kind !== "move") throw new Error("nothing is dragged");
+    return gesture.refusal;
+  };
+  const takeOutAndBack = async () => {
+    const [x, z] = PIN_OUT_OF_THE_TURNED_HOLE;
+    selectAt(editor, backend, x, z);
+    editor.selectDragStart(0, 0, false);
+    await settledDragTo(editor, backend, frame, x + 400, z);
+    await settledDragTo(editor, backend, frame, x, z);
+  };
+  const catalog = container.get(PLACEABLE_CATALOG);
+  return { editor, catalog, overlaps, refusal, takeOutAndBack };
+}
+
+it("puts my own pin back in a hole turned 45 degrees when taking it out is the first thing I do in a reopened world", async () => {
+  const { editor, overlaps, refusal, takeOutAndBack } = await reopenedWithMyPinInATurnedHole();
+  const stood = posesOf(editor);
+
+  await takeOutAndBack();
+  await vi.waitFor(async () => expect(await refusal()).toBeNull());
+  editor.selectDragEnd(0, 0, 0);
+
+  expect(posesOf(editor)).toEqual(stood);
+  await vi.waitFor(async () => expect(await overlaps()).toBe(0));
+}, 120_000);
+
+it("lets my own pin back in a hole turned 45 degrees without another move once the shapes of its parts load", async () => {
+  const { catalog, refusal, takeOutAndBack } = await reopenedWithMyPinInATurnedHole();
+  const readiness = vi.spyOn(catalog.partSolids(), "readiness").mockReturnValue("loading");
+  const loads: Array<() => void> = [];
+  vi.spyOn(catalog, "loadPartSolids").mockImplementation(
+    () => new Promise((resolve) => loads.push(resolve)),
+  );
+  await takeOutAndBack();
+  const loading = await refusal();
+  readiness.mockRestore();
+  for (const loaded of loads) loaded();
+
+  expect(loading).toContain("overlaps my-brick-with-a-turned-hole");
+  await vi.waitFor(async () => expect(await refusal()).toBeNull());
+}, 120_000);
+
+it("asks once for the shapes of my own pin and the hole turned 45 degrees it was in, and says they overlap when those don't load", async () => {
+  const { catalog, refusal, takeOutAndBack } = await reopenedWithMyPinInATurnedHole();
+  const readiness = vi.spyOn(catalog.partSolids(), "readiness").mockReturnValue("loading");
+  const load = vi.spyOn(catalog, "loadPartSolids").mockImplementation(async () => {
+    readiness.mockReturnValue("missing");
+  });
+  await takeOutAndBack();
+  await new Promise((resolve) => setTimeout(resolve, LOADS_SETTLE_MS));
+
+  expect(await refusal()).toContain("overlaps my-brick-with-a-turned-hole");
+  expect(load).toHaveBeenCalledTimes(1);
+}, 120_000);
 
 it("puts my own pin in a hole turned 45 degrees when I press R and click before the pin's copy for that turn is ready", async () => {
   const { editor, pinPoses } = await holdingMyPinInATurnedHole();
@@ -38265,6 +38367,103 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
     })),
     back: { leaves: [], detail: expect.not.stringContaining("unjoins") },
     setPose,
+  });
+}, 120_000);
+
+const MY_LEANING_BRICK = [
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 28 -86 0 0 -0.6 0.8 0 0.8 0.6 -1 0 0 3700.dat",
+];
+const MY_LEANING_SIGN = [...MY_LEANING_BRICK, "1 0 -30 -40 0 0.8 -0.6 0 0.6 0.8 0 0 0 1 2780.dat"];
+const MY_SMOOTH_POST = [
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+  "1 7 0 8 0 1 0 0 0 1 0 0 0 1 3003.dat",
+];
+
+it("refuses a user's own leaning sign dragged half off a smooth post, though its tilted pin meets the hole it left where it stood, and sends no part shapes for it, but counts the same hole of another model and sends them", async () => {
+  const { editor, backend, frame, container } = await startEditorImportingInThread();
+  const shapes = vi.spyOn(container.get(LAYOUT_LINK), "slantedParts");
+  editor.setPlacementMode("precise");
+  const place = placer(editor, backend);
+  const own = (file: string, bricks: ReadonlyArray<string>) =>
+    importUserFile(editor, file, usersBricks(file, bricks));
+  const sign = await own("my-leaning-sign.ldr", MY_LEANING_SIGN);
+  const brick = await own("my-leaning-brick.ldr", MY_LEANING_BRICK);
+  const post = await own("my-smooth-post.ldr", MY_SMOOTH_POST);
+  await place(post, 420, 320);
+  const overThePost = async (z: number) => {
+    await place(sign, 320, z);
+    selectAt(editor, backend, 350, z);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(410, 320);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    if (gesture?.kind !== "move") throw new Error("the sign isn't being moved");
+    const { placement, refusal } = gesture;
+    editor.selectDragEnd(0, 0, 0);
+    return {
+      pose: placement?.pose,
+      refusal,
+      joined: (placement?.joints ?? 0) > 0,
+      joinedTo: new Set(
+        placement?.mates.flatMap(({ partners }) => partners.map(({ item }) => item)),
+      ),
+      shapesSent: shapes.mock.calls.length > 0,
+      stands: posesOf(editor).find((pose) => pose.startsWith(sign)),
+    };
+  };
+
+  const alone = await overThePost(320);
+  editor.undo(0);
+  await place(brick, 320, 320);
+  const { joined, joinedTo, shapesSent } = await overThePost(1000);
+
+  expect({ alone, besideTheBrick: { joined, joinedTo, shapesSent } }).toEqual({
+    alone: {
+      pose: { x: 380, z: 320, yPlates: 4, rot: 0 },
+      refusal: "my-leaning-sign: nothing here to rest on",
+      joined: false,
+      joinedTo: new Set(),
+      shapesSent: false,
+      stands: `${sign} 320,320 y0`,
+    },
+    besideTheBrick: { joined: true, joinedTo: new Set([brick]), shapesSent: true },
+  });
+}, 120_000);
+
+it("a user's own smooth step dragged one stud along the table names the slab its upper tile then lies on and not itself, though that tile is level with the lower one it left, and names nothing with no slab there", async () => {
+  const { editor, backend, frame } = await startEditorImportingInThread();
+  editor.setPlacementMode("precise");
+  const place = placer(editor, backend);
+  const tile = "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat";
+  const own = (file: string, bricks: ReadonlyArray<string>) =>
+    importUserFile(editor, file, usersBricks(file, bricks));
+  const step = await own("my-smooth-step.ldr", [tile, "1 4 20 -16 0 1 0 0 0 1 0 0 0 1 87079.dat"]);
+  const slab = await own("my-smooth-slab.ldr", [tile]);
+  const draggedOneStud = async (z: number) => {
+    await place(step, 0, z);
+    selectAt(editor, backend, 0, z);
+    editor.selectDragStart(0, 0, false);
+    const gesture = await settledDragTo(editor, backend, frame, 20, z);
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+    if (gesture?.kind !== "move") throw new Error("the step isn't being moved");
+    const { placement, refusal } = gesture;
+    return {
+      pose: placement?.pose,
+      refusal,
+      restsOn: placement?.restsOn.map(({ item }) => item),
+    };
+  };
+
+  const alone = await draggedOneStud(0);
+  await place(slab, 60, 200);
+  const besideTheSlab = await draggedOneStud(200);
+
+  expect({ alone, besideTheSlab }).toEqual({
+    alone: { pose: { x: 20, z: 0, yPlates: 0, rot: 0 }, refusal: null, restsOn: [] },
+    besideTheSlab: { pose: { x: 20, z: 200, yPlates: 0, rot: 0 }, refusal: null, restsOn: [slab] },
   });
 }, 120_000);
 
@@ -57298,6 +57497,33 @@ it("refuses to move a group where nothing on the chosen level lies under the poi
   expect(releasedOverNothing).toEqual(standing);
   expect(aimAt(-20 * STUD, 0)).toEqual({ y: MIDDLE_PLATES, onLevel: true });
   expect(aimAt(30 * STUD, 0)).toEqual({ y: MIDDLE_PLATES, onLevel: false });
+}, 180_000);
+
+it("moves a user's own smooth step one stud along the table with the table chosen in the plan, though its upper tile is then level with the lower one it left", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const step = await importUserFile(
+    editor,
+    "my-smooth-step.ldr",
+    usersBricks("my-smooth-step.ldr", [
+      "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+      "1 4 20 -16 0 1 0 0 0 1 0 0 0 1 87079.dat",
+    ]),
+  );
+  await place(step, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(0);
+  selectAt(editor, backend, 0, 0);
+  editor.selectDragStart(0, 0, false);
+  const oneStud = await settledDragTo(editor, backend, frame, STUD, 0);
+  editor.selectDragEnd(0, 0, 0);
+
+  expect(oneStud).toMatchObject({ kind: "move", refusal: null });
+  expect(posesOf(editor)).toContain(`${step} ${STUD},0 y0`);
 }, 180_000);
 
 it("refuses a group moved onto the top of a user's own part on another level, and moves it onto the table", async () => {

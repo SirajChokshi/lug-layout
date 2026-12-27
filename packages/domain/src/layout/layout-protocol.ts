@@ -831,6 +831,7 @@ export type EngineCall =
       readonly ticket: number;
       readonly body: number;
       readonly pose: KernelPose;
+      readonly withdrawn: Float64Array;
     }
   | {
       readonly op: "boxSeat";
