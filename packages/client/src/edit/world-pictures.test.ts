@@ -429,3 +429,73 @@ it("draws the picture of the world reopened at startup", async () => {
     { timeout: 30_000 },
   );
 }, 120_000);
+
+async function pictureOnceOpen(on: Tab, id: string): Promise<string | null> {
+  expect(await on.editor.openWorld(id)).toBe(true);
+  const session = on.container.get(WORLD_SESSION);
+  await expectWhenNotified(session, () => {
+    expect(session.view().opening).toBeNull();
+    expect(session.view().loadingLibrary).toBeNull();
+  });
+  return on.editor.worldPicture(id);
+}
+
+async function leaveFor(on: Tab, name: string): Promise<void> {
+  expect(await on.editor.newWorld(name)).toBe(true);
+  await saved(on, name);
+  on.container.get(WORLD_SESSION).dispose();
+}
+
+it("doesn't draw a world's picture again when the world opens unchanged, though its model files come in later", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await imported(first.editor, "my-wide-halt.ldr", HALT);
+  await place(first, cottage, 0, 0);
+  const garden = await saved(first, "Garden");
+  const drawn = await first.editor.worldPicture(garden.id);
+  expect(drawn).not.toBeNull();
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+  await saved(first, "Elsewhere");
+
+  for (let openings = 0; openings < 2; openings++) {
+    const later = await tab(origin);
+    expect(await pictureOnceOpen(later, garden.id)).toBe(drawn);
+    expect(later.renderer.counts.size).toBe(0);
+    later.container.get(WORLD_SESSION).dispose();
+  }
+}, 120_000);
+
+it("draws a world's picture once more when a model file that was missing is back", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, cottage, 400, 0);
+  const garden = await saved(first, "Garden");
+  await leaveFor(first, "Elsewhere");
+
+  const without = await tab(origin);
+  const repository = without.container.get(WORLD_REPOSITORY);
+  vi.spyOn(repository, "importedFile").mockResolvedValue(undefined);
+  const whole = await pictureOnceOpen(without, garden.id);
+  expect(without.renderer.counts.size).toBe(0);
+  await place(without, "ldraw:3811@2", 0, 0);
+  await saved(without, "Garden");
+  const partial = await without.editor.worldPicture(garden.id);
+  expect(partial).not.toBe(whole);
+  const partialCount = without.renderer.counts.get(partial ?? "") ?? 0;
+  expect(partialCount).toBeGreaterThan(0);
+  await leaveFor(without, "Harbour");
+
+  const again = await tab(origin);
+  const mended = await pictureOnceOpen(again, garden.id);
+  expect(again.renderer.counts.size).toBe(1);
+  expect(again.renderer.counts.get(mended ?? "")).toBeGreaterThan(partialCount);
+  await leaveFor(again, "Orchard");
+
+  const last = await tab(origin);
+  expect(await pictureOnceOpen(last, garden.id)).toBe(mended);
+  expect(last.renderer.counts.size).toBe(0);
+}, 120_000);

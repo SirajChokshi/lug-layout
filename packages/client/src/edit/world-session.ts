@@ -3200,7 +3200,7 @@ export class WorldSession implements IWorldSession {
     if (this.openingModels !== opened) return;
     this.openingModels = null;
     this.pictureHeld = false;
-    this.keepOpenPicture(this.current?.id ?? null, false);
+    this.keepOpenPicture(this.current?.id ?? null, true);
     this.update({ opening: null });
     this.reportSkippedModels(manifest.name, opened.refusals, failed);
     const waiting = this.openedWhenIn;
@@ -3771,11 +3771,17 @@ export class WorldSession implements IWorldSession {
         return;
       }
       if (this.unsavedContent()) return;
-      if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, members, now);
-      else this.pictures.keep(id, entry.savedAt, members);
+      const source = { savedAt: entry.savedAt, missing: this.itemsNotShown() };
+      if (unlessKept) this.pictures.keepUnlessKept(id, source, members, now);
+      else this.pictures.keep(id, source, members);
     };
     if (this.openingModels === null) capture();
     else void this.modelsIn.then(capture);
+  }
+
+  private itemsNotShown(): number {
+    const counts = this.editedWorld().loadReport().unloaded?.counts;
+    return counts ? counts.placements + counts.trackPieces + counts.trains : 0;
   }
 
   watchWorldPictures(listener: (id: string) => void): () => void {
