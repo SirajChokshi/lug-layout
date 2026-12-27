@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 97;
+pub const PROTOCOL: u32 = 98;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -1920,6 +1920,31 @@ pub(crate) mod tests {
             POSE_OUT_OF_REACH
         );
         assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
+    }
+
+    #[test]
+    fn withholding_a_placement_hides_its_top_until_another_group_is_withheld() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let at = |y_plates| crate::lattice::At::of(part, 0, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 7, at(0)), 0);
+        assert_eq!(state.rest_query(index, at(1), -1), 1);
+        state.words[0] = 7;
+        assert_eq!(state.rest_withhold(index, 1), 0);
+        assert_eq!(state.rest_query(index, at(1), -1), 0);
+        assert_eq!(state.rest_levels(index, at(1), 1, 4, -1), 0);
+        assert_eq!(state.rest_withhold(index, 0), 0);
+        assert_eq!(state.rest_query(index, at(1), -1), 1);
+        assert_ne!(state.rest_withhold(index + 1, 0), 0);
+        for withheld in [usize::MAX, 1 << 20] {
+            let (status, bytes) = bytes_allocated_by(|| state.rest_withhold(index, withheld));
+            assert_eq!((status, bytes), (crate::lattice::BAD_STAGING, 0));
+        }
     }
 
     #[test]

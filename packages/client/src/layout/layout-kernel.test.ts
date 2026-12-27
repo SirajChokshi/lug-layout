@@ -152,6 +152,23 @@ describe("the brick-layout module through its driver", () => {
     expect(layout.restQuery(index, REST_PART, { ...ORIGIN, yPlates: 1 }, -1)).toBe(1);
   });
 
+  it("hides the tops of withheld placements until the next group is withheld, without taking them out", async () => {
+    const layout = await kernel();
+    const index = layout.restNew();
+    layout.restLoad(index, REST_PART, ONE_PLATE_TOP_AND_BLOCK, 1, 1);
+    layout.restInsert(index, 1, REST_PART, ORIGIN);
+    const onTop = () => layout.restQuery(index, REST_PART, { ...ORIGIN, yPlates: 1 }, -1);
+
+    expect(onTop()).toBe(1);
+    layout.restWithhold(index, Uint32Array.of(1, 7), 2);
+    expect(onTop()).toBe(0);
+    expect(() => layout.restInsert(index, 1, REST_PART, ORIGIN)).toThrow(
+      "a placement is already in the layout module's rest faces",
+    );
+    layout.restWithhold(index, Uint32Array.of(7, 1), 1);
+    expect(onTop()).toBe(1);
+  });
+
   it("instantiates the module the composition root passes, and none when it passes none", async () => {
     const bytes = await engineModuleBytes("layout");
     expect(await installer({ layout: { bytes }, compiler: null, sim: null }).install()).toEqual({

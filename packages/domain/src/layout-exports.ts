@@ -147,6 +147,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_rest_unload: take("brr_layout_rest_unload", 3),
     brr_layout_rest_insert: take("brr_layout_rest_insert", 8),
     brr_layout_rest_remove: take("brr_layout_rest_remove", 2),
+    brr_layout_rest_withhold: take("brr_layout_rest_withhold", 2),
     brr_layout_rest_clear: take("brr_layout_rest_clear", 1),
     brr_layout_rest_query: take("brr_layout_rest_query", 8),
     brr_layout_rest_levels: take("brr_layout_rest_levels", 10),

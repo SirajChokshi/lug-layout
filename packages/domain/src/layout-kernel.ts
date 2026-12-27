@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 97;
+export const LAYOUT_PROTOCOL = 98;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -5608,6 +5608,11 @@ export class LayoutKernel {
 
   restRemove(index: number, placement: number): void {
     this.rest(this.exports.brr_layout_rest_remove(index, placement));
+  }
+
+  restWithhold(index: number, placements: Uint32Array, count: number): void {
+    this.stageLeadingWords(placements, count);
+    this.rest(this.exports.brr_layout_rest_withhold(index, count));
   }
 
   restClear(index: number): void {
