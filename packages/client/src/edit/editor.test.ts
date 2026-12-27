@@ -3892,7 +3892,13 @@ it("warns without blocking when the pinned sets' inventories show a never-produc
   const firstSets = plans.realSets(planId);
   const otherSets = plans.realSets(otherPlan);
   expect(firstSets).toHaveLength(1);
-  expect(otherSets).toEqual(firstSets);
+  expect(otherSets).toEqual(
+    firstSets.map((set) => ({
+      ...set,
+      label:
+        "2150-1 Train Station (1996) (on Other board, 167 studs from the left and 87 studs from the back)",
+    })),
+  );
   expect(plans.realSets(planId)).toBe(firstSets);
   expect(plans.realSets(otherPlan)).toBe(otherSets);
 
