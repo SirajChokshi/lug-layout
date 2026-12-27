@@ -23830,6 +23830,17 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private queueRoadTurn(): void {
+    const saved = this.saveActionInput();
+    saved.clickIntent = null;
+    const finish = (): void => {
+      this.settleRoadTurn();
+      this.deferredHover = true;
+    };
+    this.actionInputs.set(finish, saved);
+    this.queueContinuation(finish);
+  }
+
   private settleRoadTurn(): void {
     if (!this.active?.road || !this.hovering || this.pendingTurns === HELD_TURN) return;
     this.placeRot = this.ghostRot;
@@ -23881,6 +23892,20 @@ export class Editor implements IEditor, IEditedWorld {
           this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
           this.reframeFill();
         });
+        if (
+          !drafting &&
+          this.active?.road &&
+          this.hovering &&
+          this.state.snapRoads &&
+          this.placementMode() === "assist" &&
+          this.pendingTurns !== HELD_TURN &&
+          (this.deferredWork.has("turn") ||
+            this.ghostPending ||
+            this.query.awaitsPublish ||
+            this.query.searching)
+        ) {
+          this.queueRoadTurn();
+        }
         return;
       }
       const gesture = this.gesture;
