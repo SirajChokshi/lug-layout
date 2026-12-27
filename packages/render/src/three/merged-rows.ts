@@ -9,7 +9,7 @@ import {
   type Material,
   type Scene,
 } from "three/webgpu";
-import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
+import { edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import {
   MERGED_COLOR_AND_EDGE,
@@ -68,6 +68,32 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
   };
 }
 
+export interface LevelRow {
+  readonly mesh: ColorIndexedMesh;
+  readonly geometry: BufferGeometry;
+  readonly start: number;
+  readonly count: number;
+  readonly edgeId: number;
+}
+
+function rowsMatch(a: LevelRow, b: LevelRow): boolean {
+  return (
+    a.geometry === b.geometry && a.start === b.start && a.count === b.count && a.edgeId === b.edgeId
+  );
+}
+
+export function drawTheSame(
+  rows: ReadonlyArray<LevelRow>,
+  others: ReadonlyArray<LevelRow>,
+): boolean {
+  if (rows.length !== others.length) return false;
+  for (const [i, row] of rows.entries()) {
+    const other = others[i];
+    if (!other || !rowsMatch(row, other)) return false;
+  }
+  return true;
+}
+
 export class RowShapes {
   private readonly shapes = new WeakMap<BufferGeometry, RowShape>();
 
@@ -80,7 +106,7 @@ export class RowShapes {
     return shape;
   }
 
-  mergedBytes(row: ColorIndexedMesh): number {
+  mergedBytes(row: LevelRow): number {
     const { vertices, corners } = this.of(row.geometry);
     return row.count * (vertices.length * VERTEX_BYTES + corners.length * CORNER_BYTES);
   }
@@ -203,7 +229,7 @@ function dropUploadedArrays(geometry: BufferGeometry): void {
   }
 }
 
-function sphereRowsSortBy(rows: ReadonlyArray<ColorIndexedMesh>): Sphere {
+function sphereRowsSortBy(rows: ReadonlyArray<LevelRow>): Sphere {
   const sphere = new Sphere();
   for (const { geometry } of rows) {
     if (geometry.boundingSphere) sphere.center.add(geometry.boundingSphere.center);
@@ -226,12 +252,12 @@ class MergedMesh extends Mesh {
 }
 
 interface MergedSpan {
-  readonly rows: ReadonlyArray<ColorIndexedMesh>;
+  readonly rows: ReadonlyArray<LevelRow>;
   readonly corners: number;
   readonly sortsBy: Sphere;
 }
 
-function spanOf(rows: ReadonlyArray<ColorIndexedMesh>, shapes: RowShapes): MergedSpan {
+function spanOf(rows: ReadonlyArray<LevelRow>, shapes: RowShapes): MergedSpan {
   let corners = 0;
   for (const row of rows) corners += row.count * shapes.of(row.geometry).corners.length;
   return { rows, corners, sortsBy: sphereRowsSortBy(rows) };
@@ -244,19 +270,25 @@ class RowToMerge {
   private readonly edgeId: number;
 
   constructor(
-    row: ColorIndexedMesh,
+    { mesh, count, edgeId }: LevelRow,
     readonly shape: RowShape,
   ) {
-    this.count = row.count;
-    this.matrices = row.instanceMatrix.array;
-    this.colors = row.instanceColorIndex.array;
-    this.edgeId = edgeIdOf(row);
+    this.count = count;
+    this.matrices = mesh.instanceMatrix.array;
+    this.colors = mesh.instanceColorIndex.array;
+    this.edgeId = edgeId;
   }
 
   addTo(merged: MergedVertices, instance: number): void {
     const edgeId = edgeIdOfInstance(this.edgeId, instance);
     merged.add(this.shape, this.matrices, instance, this.colors[instance] ?? 0, edgeId);
   }
+}
+
+export interface LeftOutRows {
+  readonly tier: number;
+  readonly bytes: number;
+  readonly biggestRowBytes: number;
 }
 
 export class RowMerge {
@@ -270,8 +302,9 @@ export class RowMerge {
 
   constructor(
     readonly tier: number,
-    farRows: ReadonlyArray<ColorIndexedMesh>,
-    nearerRows: ReadonlyArray<ColorIndexedMesh>,
+    farRows: ReadonlyArray<LevelRow>,
+    nearerRows: ReadonlyArray<LevelRow>,
+    readonly leftOut: LeftOutRows | null,
     shapes: RowShapes,
   ) {
     const rows = [...farRows, ...nearerRows];
@@ -345,7 +378,7 @@ export class MergedRows {
     const geometry = merged.geometry();
     this.bytes = merged.bytes;
     this.mesh = new MergedMesh(geometry, material, merged.box.getBoundingSphere(new Sphere()));
-    this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
+    this.mesh.renderOrder = whole.rows[0]?.mesh.renderOrder ?? PART_RENDER_ORDER;
     this.dropArraysAfterDrawing();
   }
 
@@ -380,7 +413,7 @@ export class MergedRows {
     refill(geometry.getAttribute(MERGED_COLOR_AND_EDGE), merged.colorAndEdge);
     refill(geometry.index, merged.indices);
     merged.box.getBoundingSphere(this.mesh.boundingSphere);
-    this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
+    this.mesh.renderOrder = whole.rows[0]?.mesh.renderOrder ?? PART_RENDER_ORDER;
     this.dropArraysAfterDrawing();
   }
 
@@ -390,7 +423,7 @@ export class MergedRows {
     this.mesh.geometry.setDrawRange(0, span.corners);
     this.mesh.geometry.boundingSphere = span.sortsBy;
     this.mesh.visible = span.corners > 0;
-    for (const row of span.rows) row.visible = false;
+    for (const { mesh } of span.rows) mesh.visible = false;
   }
 
   hide(): void {
@@ -398,13 +431,28 @@ export class MergedRows {
     this.mesh.visible = false;
   }
 
+  drawFor(rebuilt: ReadonlyArray<LevelRow>): void {
+    const rows = this.whole.rows.map((row) => {
+      const same = rebuilt.find((candidate) => rowsMatch(candidate, row));
+      if (!same) throw new Error("a merged row is missing from its rebuilt chunk");
+      return same;
+    });
+    this.far = { ...this.far, rows: rows.slice(0, this.far.rows.length) };
+    this.whole = { ...this.whole, rows };
+  }
+
   restoreRows(): void {
-    if (this.shown) for (const row of this.shown.rows) row.visible = true;
+    if (this.shown) for (const { mesh } of this.shown.rows) mesh.visible = true;
     this.hide();
   }
 
   giveBack(): void {
     this.restoreRows();
+    this.dispose();
+  }
+
+  dispose(): void {
+    this.hide();
     this.mesh.geometry.dispose();
     this.mesh.dispose();
   }
