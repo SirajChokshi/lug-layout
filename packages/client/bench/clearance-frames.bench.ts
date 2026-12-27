@@ -48,7 +48,7 @@ const MUST_RUN: ReadonlyArray<string> = [
   ...GATED_ENTRIES,
   "queueTrainClearance",
   "recordVerdict",
-  "writeObstacleBoxes",
+  "obstacleParts",
   "startCheck",
   "continueCheck",
   "envelopeCheckStart",

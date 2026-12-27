@@ -1,4 +1,5 @@
 use brick_connect::Gender;
+use brick_layout::part_columns::{turned_columns, ColumnFrame, PartBox, PartColumn};
 use lug_engine::rolling::{
     riding_trains, AuthoredVehicle, BandStep, Bogie, Check, Contact, Coupler, CouplerFace,
     EdgeRail, Envelope, ExactRational, Guide, Guideway, LocalBox, Matrix, ModelFrame, Outline,
@@ -9,7 +10,10 @@ use lug_engine::track::laid::ZETA_COEFFICIENTS;
 use lug_engine::track::{LaidTrack, Route, Segment, TrackPose};
 
 use crate::faces::{Shapes, FACE_WORDS};
+use crate::held_at;
+use crate::lattice::BAD_POSE;
 use crate::state::State;
+use crate::volumes::{Held, VolumeWorlds};
 use crate::STATE;
 
 pub const ENVELOPE_CLEAR: i32 = 0;
@@ -31,6 +35,9 @@ const SECTION_WORDS: usize = 7;
 const GUIDE_FLOATS: usize = 4;
 const BOGIE_FLOATS: usize = 5;
 const BOX_FLOATS: usize = 6;
+const COLUMN_WORDS: usize = 8;
+const COLUMN_FRAME_FLOATS: usize = 4;
+const WHOLE_PARTS: u32 = 4;
 const GUIDE_BOGIE: u32 = 1;
 const SEGMENT_OUT_FLOATS: usize = 4;
 
@@ -39,9 +46,38 @@ pub struct Envelopes {
     guideways: Vec<Option<LaidTrack>>,
     envelopes: Vec<Option<Envelope>>,
     outlines: Vec<Option<Outline>>,
-    checks: Vec<Option<Check>>,
+    checks: Vec<Option<ModelCheck>>,
     pub(crate) out_floats: Vec<f64>,
     out_routes: Vec<u32>,
+}
+
+struct ModelParts {
+    world: u32,
+    held: Held,
+    boxes: Vec<(i32, PartBox)>,
+    stud_reach_ldu: f64,
+}
+
+impl ModelParts {
+    fn columns(&self, volumes: &mut VolumeWorlds) -> Option<Vec<WorldBox>> {
+        let Held { key, pose } = self.held;
+        let world = volumes.world_mut(self.world)?;
+        let columns = world.column_boxes(key, pose, &self.boxes, self.stud_reach_ldu)?;
+        Some(columns.iter().map(world_box).collect())
+    }
+}
+
+struct ModelCheck {
+    check: Check,
+    budget: u32,
+    parts: Option<ModelParts>,
+}
+
+fn world_box(b: &PartBox) -> WorldBox {
+    WorldBox {
+        min: [b[0], b[1], b[2]],
+        max: [b[3], b[4], b[5]],
+    }
 }
 
 fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
@@ -166,6 +202,56 @@ fn boxes_of(count: usize, floats: &mut Reader<'_, f64>) -> Option<Vec<LocalBox>>
     Some(boxes)
 }
 
+fn local_box(b: &PartBox) -> LocalBox {
+    LocalBox {
+        min: [b[0], b[1], b[2]],
+        max: [b[3], b[4], b[5]],
+    }
+}
+
+fn with_columns(
+    rigid: Rigid,
+    words: &mut Reader<'_, u32>,
+    floats: &mut Reader<'_, f64>,
+) -> Option<Rigid> {
+    let &[turn] = words.take(1)? else {
+        return None;
+    };
+    if turn == WHOLE_PARTS {
+        return Some(rigid);
+    }
+    let &[x, y, z, stud_reach_ldu] = floats.take(COLUMN_FRAME_FLOATS)? else {
+        return None;
+    };
+    let frame = ColumnFrame {
+        turn: u8::try_from(turn).ok().filter(|&turn| turn < 4)?,
+        offset_ldu: [x, y, z],
+        stud_reach_ldu,
+    };
+    let counts = words.take(rigid.parts().len())?;
+    let mut columns = Vec::with_capacity(counts.len());
+    for (whole, &count) in rigid.parts().iter().zip(counts) {
+        let staged = words.take((count as usize).checked_mul(COLUMN_WORDS)?)?;
+        let whole = [whole.min, whole.max].concat().try_into().ok()?;
+        let (staged, _) = staged.as_chunks::<COLUMN_WORDS>();
+        let own = staged.iter().map(|words| {
+            let [x, z, x0, z0, x1, z1, bottom, top] = words.map(|word| word as i32);
+            PartColumn {
+                cell: [x, z],
+                plan: [x0, z0, x1, z1],
+                height: [bottom, top],
+            }
+        });
+        columns.push(
+            turned_columns(own, &whole, &frame)
+                .iter()
+                .map(local_box)
+                .collect(),
+        );
+    }
+    rigid.with_columns(columns).ok()
+}
+
 fn guide(kind: u32, bogie: u32, x: f64, z: f64) -> Guide {
     if kind == GUIDE_BOGIE {
         Guide::Bogie(bogie as usize)
@@ -221,10 +307,20 @@ fn train_of(words: &mut Reader<'_, u32>, floats: &mut Reader<'_, f64>) -> Staged
     let Some(start_edges) = words.take(starts as usize) else {
         return Staged::Bad;
     };
-    let body = match Rigid::new(body) {
-        Ok(body) => body,
-        Err(_) => return Staged::Refused,
+    let Ok(body) = Rigid::new(body) else {
+        return Staged::Refused;
     };
+    let Some(body) = with_columns(body, words, floats) else {
+        return Staged::Bad;
+    };
+    for bogie in &mut gear {
+        if let Some(rigid) = bogie.rigid.take() {
+            let Some(rigid) = with_columns(rigid, words, floats) else {
+                return Staged::Bad;
+            };
+            bogie.rigid = Some(rigid);
+        }
+    }
     let section = Section::new(
         guide(front_kind, front_bogie, guides[0], guides[1]),
         guide(rear_kind, rear_bogie, guides[2], guides[3]),
@@ -659,22 +755,35 @@ impl State {
             })
     }
 
-    pub fn envelope_check(&mut self, handle: u32, boxes: usize, budget: u32, units: u32) -> i32 {
-        let Some(staged) = boxes
-            .checked_mul(BOX_FLOATS)
-            .and_then(|floats| self.floats.get(..floats))
-        else {
+    pub fn envelope_check(
+        &mut self,
+        handle: u32,
+        boxes: usize,
+        budget: u32,
+        units: u32,
+        world: u32,
+        held: Held,
+    ) -> i32 {
+        let mut floats = Reader::new(&self.floats);
+        let mut words = Reader::new(&self.words);
+        let (Some(staged), Some(&[stud_reach_ldu]), Some(instances)) = (
+            boxes
+                .checked_mul(BOX_FLOATS)
+                .and_then(|count| floats.take(count)),
+            floats.take(1),
+            words.take(boxes),
+        ) else {
             return BAD_ENVELOPE_STAGING;
         };
-        let obstacles: Vec<WorldBox> = staged
-            .as_chunks::<BOX_FLOATS>()
-            .0
-            .iter()
-            .map(|b| WorldBox {
-                min: [b[0], b[1], b[2]],
-                max: [b[3], b[4], b[5]],
-            })
-            .collect();
+        let staged = staged.as_chunks::<BOX_FLOATS>().0;
+        let obstacles: Vec<WorldBox> = staged.iter().map(world_box).collect();
+        let instances = instances.iter().map(|&instance| instance as i32);
+        let parts = ModelParts {
+            world,
+            held,
+            boxes: instances.zip(staged.iter().copied()).collect(),
+            stud_reach_ldu,
+        };
         let Envelopes {
             envelopes, checks, ..
         } = &mut self.envelopes;
@@ -684,7 +793,11 @@ impl State {
         if checks.len() <= handle as usize {
             checks.resize_with(handle as usize + 1, || None);
         }
-        checks[handle as usize] = Some(envelope.begin_check(&obstacles, budget));
+        checks[handle as usize] = Some(ModelCheck {
+            check: envelope.begin_check(&obstacles, budget),
+            budget,
+            parts: Some(parts),
+        });
         self.envelope_resume(handle, units)
     }
 
@@ -701,12 +814,21 @@ impl State {
         let Some(entry) = checks.get_mut(handle as usize) else {
             return NO_CHECK;
         };
-        let Some(check) = entry.as_mut() else {
+        let Some(running) = entry.as_mut() else {
             return NO_CHECK;
         };
-        let Progress::Done(verdict) = envelope.advance_check(check, units.max(1) as usize) else {
+        let Progress::Done(verdict) =
+            envelope.advance_check(&mut running.check, units.max(1) as usize)
+        else {
             return WORK_PENDING;
         };
+        if !matches!(verdict, Verdict::Clear) {
+            let parts = running.parts.take();
+            if let Some(columns) = parts.and_then(|parts| parts.columns(&mut self.volumes)) {
+                running.check = envelope.begin_check(&columns, running.budget);
+                return WORK_PENDING;
+            }
+        }
         *entry = None;
         self.out.clear();
         out_floats.clear();
@@ -861,15 +983,25 @@ pub extern "C" fn brr_layout_envelope_size(handle: u32) -> i32 {
     STATE.with_borrow(|state| state.envelope_size(handle))
 }
 
-#[allow(unsafe_code)]
+#[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
 pub extern "C" fn brr_layout_envelope_check(
     handle: u32,
     boxes: usize,
     budget: u32,
     units: u32,
+    world: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
 ) -> i32 {
-    STATE.with_borrow_mut(|state| state.envelope_check(handle, boxes, budget, units))
+    let Some(held) = held_at(key_low, key_high, x, z, y_plates, rot) else {
+        return BAD_POSE;
+    };
+    STATE.with_borrow_mut(|state| state.envelope_check(handle, boxes, budget, units, world, held))
 }
 
 #[allow(unsafe_code)]
