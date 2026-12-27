@@ -4535,6 +4535,7 @@ export class WorldSession implements IWorldSession {
     if (id === null || this.pictureHeld) return;
     const members = (): ReadonlyArray<GhostMember> | null =>
       this.current?.id === id &&
+      this.lease?.exclusive !== false &&
       this.openingModels === null &&
       !this.pictureHeld &&
       !this.unsavedContent()
@@ -4542,6 +4543,7 @@ export class WorldSession implements IWorldSession {
         : null;
     const capture = (): void => {
       if (this.current?.id !== id || this.openingModels !== null || this.pictureHeld) return;
+      if (this.lease?.exclusive === false) return;
       const entry = this.state.worlds.find((world) => world.id === id);
       if (!entry) {
         if (!now) {
