@@ -3076,7 +3076,9 @@ it("names the train that holds another at a switch: the held train's readout and
   const held = play.snapshot();
   play.throwSwitch(0);
   await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
-  const { notice, switches } = play.snapshot();
+  const { notice, switches, refusedThrows } = play.snapshot();
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().refusedThrows).toBe(refusedThrows + 1));
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
   play.drive(0);
   play.chooseDriven(onTheSwitch);
