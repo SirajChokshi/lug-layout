@@ -22893,11 +22893,17 @@ export class Editor implements IEditor, IEditedWorld {
     this.ghostRot = press.rot;
     this.resolvingFillPress = true;
     try {
-      if (press.reaim || (this.query.unpublished && !this.query.searching)) {
+      const kept = this.keptSnapHolds();
+      if (kept !== null) {
+        this.keepRoadSnap(kept);
+        this.aimAtKeptSnap(press.placeable, kept);
+      } else if (press.reaim || (this.query.unpublished && !this.query.searching)) {
         this.placeRot = press.rot;
         this.placeHeldGhost();
         press.reaim = false;
       }
+      this.query.commit();
+      if (kept === null) this.roadFallback(HELD_TURN);
       const anchor = this.fillAnchor(press.placeable);
       if (anchor.copyYPlates === null && (this.query.awaitsPublish || this.query.unpublished)) {
         throw LAYOUT_PENDING;
