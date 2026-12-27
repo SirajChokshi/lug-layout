@@ -1,8 +1,8 @@
 import type { CatalogCrosswalk } from "@brr/catalog";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
-import { importListing } from "../catalog/catalog-listing.ts";
 import type { LibraryPartsFile } from "@brr/schema/bundle";
 import { importedSha256, pieceOfRef } from "@brr/schema/world";
+import { isMovedPartTitle } from "../bom/part-labels.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import type {
   CatalogColorView,
@@ -31,43 +31,12 @@ export interface LibraryColourPart {
 }
 
 const LDRAW = "ldraw:";
+const MOVED_TO_TITLE = "~Moved to ";
 
-type PartCatalog = Pick<IPlaceableCatalog, "itemView" | "importedFile" | "parts" | "colors">;
-
-const singleFiles = new WeakMap<Placeable, ColourablePart | null>();
-
-function singleFilePart(catalog: PartCatalog, placeable: Placeable): ColourablePart | null {
-  const known = singleFiles.get(placeable);
-  if (known !== undefined) return known;
-  let found: ColourablePart | null = null;
-  const source = placeable.parts.count === 1 ? catalog.importedFile(placeable) : null;
-  const part = catalog.parts()[placeable.parts.partIndex[0] ?? -1];
-  const index = placeable.parts.colorIndex[0];
-  if (
-    source !== null &&
-    part !== undefined &&
-    index !== undefined &&
-    !/\.io$/iu.test(source.name)
-  ) {
-    const code = catalog.colors().codeAt(index);
-    const name = catalog.colors().nameOfCode(code);
-    const listing = importListing({
-      text: ldrawFileText(source.bytes),
-      partIds: [part.id],
-      instanceCount: 1,
-      ldrawColor: [code],
-      titleOf: () => part.title,
-      colorOf: () => (name === null ? undefined : { code, name, rgb: "" }),
-    });
-    if (listing.kind === "part" && part.id.startsWith(LDRAW)) {
-      found = { kind: "library", partId: part.id, color: code };
-    }
-  }
-  singleFiles.set(placeable, found);
-  return found;
-}
-
-export function colourablePart(catalog: PartCatalog, placeable: Placeable): ColourablePart | null {
+export function colourablePart(
+  catalog: Pick<IPlaceableCatalog, "itemView" | "importedPalettePart">,
+  placeable: Placeable,
+): ColourablePart | null {
   if (placeable.kind === "baseplate" || placeable.kind === "road-plate") {
     return { kind: "catalog", partId: placeable.group, color: placeable.worldColor };
   }
@@ -80,15 +49,22 @@ export function colourablePart(catalog: PartCatalog, placeable: Placeable): Colo
   }
   const view = catalog.itemView(placeable.id);
   const listing = view?.listing;
+  let item: string;
+  let color: number;
   if (view !== undefined && listing === undefined && view.officialSet !== true) {
-    return singleFilePart(catalog, placeable);
+    const single = catalog.importedPalettePart(placeable);
+    if (single === null) return null;
+    item = single.item;
+    color = single.color;
+  } else {
+    if (listing?.kind !== "part" && listing?.kind !== "variant") return null;
+    if (!view?.color) return null;
+    item = listing.item;
+    color = view.color.code;
   }
-  if (listing?.kind !== "part" && listing?.kind !== "variant") return null;
-  if (!listing.item.startsWith(LDRAW) || !view?.color) return null;
-  const at = listing.item.lastIndexOf("@");
-  return at < 0
-    ? null
-    : { kind: "library", partId: listing.item.slice(0, at), color: view.color.code };
+  if (!item.startsWith(LDRAW)) return null;
+  const at = item.lastIndexOf("@");
+  return at < 0 ? null : { kind: "library", partId: item.slice(0, at), color };
 }
 
 export function libraryColourParts(
@@ -127,6 +103,36 @@ export function libraryColourParts(
     if (entry !== undefined) parts.set(id, entry);
   }
   return parts;
+}
+
+export function withMovedPartColours(
+  library: ReadonlyMap<string, LibraryColourPart>,
+  selected: ReadonlyArray<ColourablePart>,
+  catalogParts: ReadonlyArray<{ readonly id: string; readonly title: string }>,
+): ReadonlyMap<string, LibraryColourPart> {
+  const missing = selected.filter((part) => part.kind === "library" && !library.has(part.partId));
+  if (missing.length === 0) return library;
+  const titles = new Map(catalogParts.map((part) => [part.id, part.title]));
+  const resolved = new Map(library);
+  for (const { partId } of missing) {
+    const seen = new Set<string>();
+    let current = partId;
+    while (!seen.has(current)) {
+      seen.add(current);
+      const entry = library.get(current);
+      if (entry !== undefined) {
+        resolved.set(partId, entry);
+        break;
+      }
+      const title = titles.get(current);
+      if (title === undefined || !isMovedPartTitle(current, title)) break;
+      current = `${LDRAW}${title
+        .slice(MOVED_TO_TITLE.length)
+        .trim()
+        .replace(/\.dat$/iu, "")}`;
+    }
+  }
+  return resolved;
 }
 
 export function catalogPartColours(

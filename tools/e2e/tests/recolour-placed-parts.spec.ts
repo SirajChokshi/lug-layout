@@ -116,3 +116,62 @@ test("selected single parts and a baseplate change to produced colours in place,
   await editor.reload();
   await expect.poll(async () => written(await editor.poses())).toEqual(written(final));
 });
+
+test("imported single baseplates and old part numbers change colour, while an incomplete model keeps its colour", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(500);
+  const colour = page.locator('[data-field="selection-colour"]');
+
+  const incompleteFile = test.info().outputPath("incomplete-model.ldr");
+  await writeFile(
+    incompleteFile,
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n1 4 100 0 0 1 0 0 0 1 0 0 0 1 missing-submodel.ldr\n",
+  );
+  const incomplete = await editor.importModel(incompleteFile);
+  expect(incomplete.status, incomplete.text).toBe("placeable");
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  await editor.select(ORIGIN);
+  await expect(page.locator(".selection-panel")).toContainText("incomplete-model.ldr");
+  await expect(colour).toHaveCount(0);
+  await editor.escape();
+  await editor.undo();
+  await expect.poll(async () => (await editor.poses()).length).toBe(0);
+
+  const cases = [
+    { name: "green-baseplate", line: "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat", to: 4 },
+    { name: "brown-baseplate", line: "1 6 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat", to: 2 },
+    { name: "old-plate", line: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat", to: BLUE },
+    { name: "old-beam", line: "1 71 0 0 0 1 0 0 0 1 0 0 0 1 33299.dat", to: 0 },
+    { name: "old-shock", line: "1 0 0 0 0 1 0 0 0 1 0 0 0 1 75348.dat", to: 8 },
+  ];
+  for (const c of cases) {
+    const file = test.info().outputPath(`${c.name}.ldr`);
+    await writeFile(file, `${c.line}\n`);
+    const imported = await editor.importModel(file);
+    expect(imported.status, imported.text).toBe("placeable");
+    await editor.clickAt(ORIGIN);
+    await editor.escape();
+    const placed = await editor.poses();
+    expect(placed).toHaveLength(1);
+    const before = placed[0];
+    if (before === undefined) throw new Error(`${c.name} wasn't placed`);
+    await editor.select({ x: before.x, z: before.z });
+    await expect(colour).toBeEnabled();
+    await colour.selectOption(String(c.to));
+    await expect
+      .poll(async () => (await editor.poses()).some((pose) => pose.item === before.item))
+      .toBe(false);
+    await expect(colour).toHaveValue(String(c.to));
+    expect(
+      (await editor.poses()).map(({ x, z, yPlates, rot }) => ({ x, z, yPlates, rot })),
+    ).toEqual(placed.map(({ x, z, yPlates, rot }) => ({ x, z, yPlates, rot })));
+    await editor.escape();
+    await editor.undo();
+    await editor.undo();
+    await expect.poll(async () => (await editor.poses()).length).toBe(0);
+  }
+});

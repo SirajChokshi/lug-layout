@@ -652,6 +652,7 @@ import {
   colourablePart,
   libraryColourParts,
   recolouredPartFile,
+  withMovedPartColours,
   type ColourablePart,
   type LibraryColourPart,
   type SelectionColours,
@@ -7572,14 +7573,15 @@ export class Editor implements IEditor, IEditedWorld {
     const library = parts.some((part) => part.kind === "library")
       ? await this.loadLibraryColours()
       : new Map<string, LibraryColourPart>();
+    const resolved = withMovedPartColours(library, parts, this.catalog.parts());
     return {
-      library,
+      library: resolved,
       colours: (part) => {
         switch (part.kind) {
           case "catalog":
             return catalogPartColours(this.state.catalog, part.partId);
           case "library":
-            return library.get(part.partId)?.colors ?? [];
+            return resolved.get(part.partId)?.colors ?? [];
           default: {
             const unhandled: never = part.kind;
             throw new Error(`unhandled ${String(unhandled)}`);
