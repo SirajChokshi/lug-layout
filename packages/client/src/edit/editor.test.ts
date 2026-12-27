@@ -10877,7 +10877,9 @@ it("retries a kiosk's failed custom-part merge at idle, and after a swap fails t
   const tookOut = await k.editor.takeOutSelected(0);
   await vi.waitFor(() => expect(k.kiosk().parts.count).toBe(3), { timeout: 60_000 });
 
-  expect({ afterIdle, failed, tookOut, restCustom: k.custom() }).toEqual({
+  const told = k.editor.snapshot().catalogError;
+
+  expect({ afterIdle, failed, tookOut, restCustom: k.custom(), told }).toEqual({
     afterIdle: { custom: 1, imports: 2 },
     failed: {
       placed: 0,
@@ -10886,6 +10888,53 @@ it("retries a kiosk's failed custom-part merge at idle, and after a swap fails t
     },
     tookOut: true,
     restCustom: 1,
+    told: null,
+  });
+}, 240_000);
+
+it("says nothing when the credits or the custom parts of a kiosk nobody has opened fail to download in the background", async () => {
+  vi.stubGlobal("requestIdleCallback", (run: () => void) => setTimeout(run, 0));
+  const failures = { manifest: 0, record: 0, merge: 0 };
+  let recordFails = true;
+  const background = async (): Promise<string | null> => {
+    const { editor } = await startEditor([PLACEABLE_SET], undefined, [], (bound) => {
+      const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+      const loadRecord = loader.loadModelRecord.bind(loader);
+      loader.loadModelRecord = (lod, name) => {
+        if (name !== SYNTHETIC_KIOSK || !recordFails) return loadRecord(lod, name);
+        failures.record++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      };
+      const loadManifest = loader.loadManifest.bind(loader);
+      loader.loadManifest = (lod) => {
+        if (failures.manifest > 0) return loadManifest(lod);
+        failures.manifest++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      };
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+      const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+      importer.importText = () => {
+        failures.merge++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    });
+    await vi.waitFor(
+      () => expect(recordFails ? failures.record === 1 : failures.merge === 2).toBe(true),
+      { timeout: 60_000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return editor.snapshot().catalogError;
+  };
+
+  const unread = await background();
+  recordFails = false;
+  const unmerged = await background();
+
+  expect({ unread, unmerged, failures }).toEqual({
+    unread: null,
+    unmerged: null,
+    failures: { manifest: 1, record: 1, merge: 2 },
   });
 }, 240_000);
 
