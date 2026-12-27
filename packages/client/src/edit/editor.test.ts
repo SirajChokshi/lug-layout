@@ -20500,6 +20500,30 @@ it("counts a saved plan's parts from the models the file holds though an Undo wa
   expect(archive?.ok && archive.value.outputs["parts.csv"]).toBe(parts.files.plainCsv);
 }, 120_000);
 
+it("moves a model onto another layer on the first press while a loose pin stands in the world, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const pin = await importUserFile(
+      editor,
+      "my-pin.ldr",
+      userRoadFile("my-pin.ldr", ["1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat"]),
+    );
+    await placeAt(BASEPLATE, 0, 0);
+    await placeAt(pin, 100 * STUD, 0);
+    const scenery = createdLayer(container.get(LAYER_SERVICE), "Scenery");
+    clickGround(editor, backend, 0, 0);
+    await workerAnswers(started);
+    editor.moveSelectionToLayer(scenery, 0);
+    await workerAnswers(started);
+    const { layer } = editor.dump().placements;
+    return { layers: Array.from(layer), scenery, undo: editor.snapshot().history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce.undo).toBe("move-to-layer");
+  expect(atOnce.layers.toSorted()).toEqual([BASE_LAYER_ID, atOnce.scenery]);
+}, 120_000);
+
 it("selects the model shift-clicked while a Delete still waits for the layout worker, though the view has moved on before the Delete is done", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend, placeAt } = started;
