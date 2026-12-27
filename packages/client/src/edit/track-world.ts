@@ -727,7 +727,8 @@ export class TrackWorld implements ITrackWorld {
     for (const [, end] of this.heldRanges.values()) held = Math.max(held, end);
     const hiddenHeld = new Uint8Array(held);
     for (const [model, [first, end]] of this.heldRanges) {
-      if (this.visibility.isHidden(model.handle.layer)) hiddenHeld.fill(1, first, end);
+      const { handle } = model;
+      if (!handle.live || this.visibility.isHidden(handle.layer)) hiddenHeld.fill(1, first, end);
     }
     track.showLabelLayers(this.visibility, hiddenHeld);
   }

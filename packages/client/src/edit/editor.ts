@@ -1329,8 +1329,9 @@ interface AwaitedHandSwap {
   readonly eventTimeMs: number;
 }
 
-interface QueuedClick extends Omit<QueuedPlacement, "item"> {
+interface QueuedClick extends Omit<QueuedPlacement, "item" | "rot"> {
   item: string;
+  rot: number;
   readonly waitsOnLayout: boolean;
   readonly waitsOnTurns?: boolean;
   readonly mode: PlacementMode;
@@ -5024,6 +5025,11 @@ function digestText(text: string): Promise<string> {
   return contentSha256(stampBytes.subarray(0, bytes.written));
 }
 
+interface HistoryStamp {
+  readonly sorted: string;
+  readonly unsorted: () => Promise<string>;
+}
+
 function stampNumber(_key: string, value: unknown): unknown {
   return typeof value === "bigint" ? `${value}n` : value;
 }
@@ -5386,6 +5392,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedStranded = new Set<number>();
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
+  private readonly storedTrainOrder = new WeakMap<ConsistRecordV1 | ConsistPose, number>();
   private olderNumbers = false;
   private convertedPlacements: ReadonlyArray<{ readonly x: number; readonly z: number }> = [];
   private convertedTrainTexts: ReadonlyArray<string> = [];
@@ -5517,6 +5524,7 @@ export class Editor implements IEditor, IEditedWorld {
   private modelTrackOwed = false;
   private editing = 0;
   private activeEdit: (() => void) | null = null;
+  private replayedEdit: (() => void) | null = null;
   private pendingTrackRaise: {
     owner: (() => void) | null;
     raised: number | null;
@@ -6214,10 +6222,14 @@ export class Editor implements IEditor, IEditedWorld {
         };
       }),
     built: (variant, held) => {
-      if (this.active?.id !== held) return;
-      const queued = this.queuedClick?.item === held ? this.queuedClick : null;
+      const active = this.active?.id;
+      if (active === undefined || !this.sameModel(active, held)) return;
+      const queued = this.queuedClick?.item === active ? this.queuedClick : null;
       if (queued === null && !this.hovering) return;
-      this.holdTurned(variant, 0);
+      const turn = queued?.rot ?? this.ghostRot;
+      if (this.turnOnCopy(isRot90(turn) ? turn : 0, active, variant) !== 0) return;
+      const heldRot = isRot90(this.ghostRot) ? this.ghostRot : 0;
+      this.holdTurned(variant, this.turnOnCopy(heldRot, active, variant));
       if (queued === null) this.rehover();
     },
   });
@@ -10826,9 +10838,7 @@ export class Editor implements IEditor, IEditedWorld {
       saved.drag = drag;
       if (this.afterQueuedClick.length > 0) {
         this.afterQueuedClick.push(() => {
-          const current = this.currentToolsAt(saved);
-          current.drag = saved.drag;
-          this.actionInputs.set(execute, current);
+          this.actionInputs.set(execute, this.inputBehindClick(saved));
           if (this.queuedEdits.length > 0) this.queuedEdits.push(execute);
           else if (!this.editSettled(execute)) {
             this.queuedEdits.unshift(execute);
@@ -11715,7 +11725,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.settleQueuedClick();
       return;
     }
-    carried.item = next;
+    this.moveClickTo(carried, next);
     this.queueClick(carried);
     if (this.active?.id === next) {
       queueMicrotask(() => {
@@ -11877,6 +11887,7 @@ export class Editor implements IEditor, IEditedWorld {
               holding = false;
             }
             if (queued?.item === id) this.replayClick(queued);
+            this.settleQueuedClick();
           });
         },
         (error: unknown) => {
@@ -11920,12 +11931,31 @@ export class Editor implements IEditor, IEditedWorld {
     this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
   }
 
+  private moveClickTo(queued: QueuedClick, item: string): void {
+    queued.rot = this.turnOnCopy(queued.rot, queued.item, item);
+    queued.item = item;
+  }
+
+  private turnOnCopy(rot: number, from: string, to: string): number {
+    if (from === to || !isRot90(rot)) return rot;
+    return (rot + this.turnBuiltInto(from) - this.turnBuiltInto(to)) & 3;
+  }
+
+  private turnBuiltInto(item: string): number {
+    return this.turnedFrames.familyOf(this.frameVariants.sourceOf(item))?.sourceRot ?? 0;
+  }
+
+  private sameModel(a: string, b: string): boolean {
+    return a === b || this.tippedModelSource(a) === this.tippedModelSource(b);
+  }
+
   private replayFrameClick(queued: QueuedClick): void {
     const current = this.state.pendingItem ?? this.active?.id;
     if (this.active?.id === queued.item) this.replayQueued(queued);
     else if (this.state.pendingItem === queued.item) this.queueClick(queued);
     else if (current !== undefined && this.continuesTippedModel(queued.item, current)) {
-      this.replayFrameClick({ ...queued, item: current });
+      this.moveClickTo(queued, current);
+      this.replayFrameClick(queued);
     } else this.settleQueuedClick();
   }
 
@@ -12464,7 +12494,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (current === undefined || !this.continuesTippedModel(kept.item, current)) {
         this.settleQueuedClick();
       } else {
-        kept.item = current;
+        this.moveClickTo(kept, current);
         this.trackTippedClick();
         if (replay) this.carryClick(kept);
         else this.queueClick(kept);
@@ -13146,11 +13176,32 @@ export class Editor implements IEditor, IEditedWorld {
     return saved;
   }
 
-  private currentToolsAt(cursor: ActionInput): ActionInput {
-    const current = this.saveActionInput();
-    for (const field of ACTION_CURSOR_FIELDS) copyActionField(current, cursor, field);
-    for (const field of ACTION_CURSOR_ARRAYS) current[field].set(cursor[field]);
-    return current;
+  private inputBehindClick(own: ActionInput): ActionInput {
+    const input = this.saveActionInput(own);
+    const ownItem = own.active?.id ?? own.pendingItem;
+    const heldItem = this.active?.id ?? this.state.pendingItem;
+    input.active = this.active;
+    input.activeRefId = this.activeRefId;
+    input.activeTrain = this.activeTrain;
+    input.mode = this.state.mode;
+    input.activeItem = this.state.activeItem;
+    input.pendingItem = this.state.pendingItem;
+    input.selection = this.selection.members;
+    input.selectionPivot = this.selection.rememberedPivot;
+    input.copied = this.copied;
+    if (ownItem !== null && heldItem !== null && this.sameModel(ownItem, heldItem)) {
+      input.ghostRot = this.turnOnCopy(own.ghostRot, ownItem, heldItem);
+      input.placeRot = this.turnOnCopy(own.placeRot, ownItem, heldItem);
+      return input;
+    }
+    input.ghostRot = this.ghostRot;
+    input.placeRot = this.placeRot;
+    input.pendingTurns = this.pendingTurns;
+    input.pendingTurnsAtX = this.pendingTurnsAtX;
+    input.pendingTurnsAtZ = this.pendingTurnsAtZ;
+    input.snapTurnTaken = this.snapTurnTaken;
+    input.keptRoadSnap = this.keptRoadSnap;
+    return input;
   }
 
   private writeActionCursor(input: ActionInput): void {
@@ -13247,8 +13298,10 @@ export class Editor implements IEditor, IEditedWorld {
       savedItem !== null &&
       currentItem !== null &&
       (input.pendingItem !== null || savedItem !== currentItem) &&
-      this.tippedModelSource(savedItem) === this.tippedModelSource(currentItem)
+      this.sameModel(savedItem, currentItem)
     ) {
+      input.ghostRot = this.turnOnCopy(input.ghostRot, savedItem, currentItem);
+      input.placeRot = this.turnOnCopy(input.placeRot, savedItem, currentItem);
       input.active = this.active;
       input.activeRefId = this.activeRefId;
       input.activeTrain = this.activeTrain;
@@ -13766,6 +13819,7 @@ export class Editor implements IEditor, IEditedWorld {
   private drainEdits(): void {
     try {
       for (let next = this.queuedEdits[0]; next; next = this.queuedEdits[0]) {
+        this.replayedEdit = next;
         try {
           if (!this.editSettled(next)) return;
         } catch (error) {
@@ -13774,6 +13828,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.queuedEdits.shift();
       }
     } finally {
+      this.replayedEdit = null;
       this.noteQueuedEdits();
     }
   }
@@ -16409,7 +16464,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.replayClick(queued);
       this.settleQueuedClick();
     };
-    if (queued.input) this.actionInputs.set(run, this.currentToolsAt(queued.input));
+    if (queued.input) this.actionInputs.set(run, queued.input);
     this.settleEdit(run);
   }
 
@@ -16434,6 +16489,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replayClick(queued: QueuedClick): void {
     const active = this.active;
+    const held = active?.id ?? this.state.pendingItem;
+    if (held !== null && this.sameModel(held, queued.item)) {
+      this.moveClickTo(queued, held);
+      if (active === null && !this.state.readOnly) {
+        this.queueClick(queued);
+        return;
+      }
+    }
     this.queueClick(null);
     if (
       !active ||
@@ -16470,13 +16533,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.clickHeld(active, queued.eventTimeMs);
     } catch (error) {
       if (isLayoutPending(error)) {
-        queued.item = this.active?.id ?? this.state.pendingItem ?? queued.item;
+        this.moveClickTo(queued, this.active?.id ?? this.state.pendingItem ?? queued.item);
       }
       throw error;
     } finally {
       this.replayReachLdu = null;
       this.replayMode = null;
-      this.ghostRot = ghostRot;
+      const now = this.active?.id ?? this.state.pendingItem ?? active.id;
+      this.ghostRot = this.turnOnCopy(ghostRot, active.id, now);
     }
     const remaining = this.queuedClick;
     const tipped = this.tippedClickHover;
@@ -17162,7 +17226,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const shown = this.shownEdits;
     if (this.unlessLayoutWaits(place) || this.shownEdits !== shown) return;
-    const next = this.activeEdit !== null && this.queuedEdits[0] === this.activeEdit ? 1 : 0;
+    const next = this.replayedEdit !== null && this.queuedEdits[0] === this.replayedEdit ? 1 : 0;
     this.rememberActionInput(place);
     this.queuedEdits.splice(next, 0, place);
     this.noteLayoutWaiting();
@@ -17600,9 +17664,8 @@ export class Editor implements IEditor, IEditedWorld {
           this.replayingInput = replaying;
         }
       };
-      const current = this.currentToolsAt(input);
-      this.actionInputs.set(run, current);
-      if (!this.editSettled(run)) this.queueAction(run, current);
+      this.actionInputs.set(run, this.inputBehindClick(input));
+      if (!this.editSettled(run)) this.queueAction(run);
     });
   }
 
@@ -28085,7 +28148,7 @@ export class Editor implements IEditor, IEditedWorld {
       return swap === undefined ? [] : [[serial, swap] as const];
     });
     return {
-      stamp: await stamp,
+      stamp: (await stamp).sorted,
       history,
       ...(moduleSwaps.length === 0 ? {} : { moduleSwaps }),
       titles: [...history.done, ...history.undone].flatMap(({ serial }) => {
@@ -28100,8 +28163,8 @@ export class Editor implements IEditor, IEditedWorld {
     const history = this.history;
     const revision = history.revision;
     const stamp = await this.historyStamp();
-    if (kept.stamp !== stamp || this.history !== history || history.revision !== revision)
-      return false;
+    const matches = kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted());
+    if (!matches || this.history !== history || history.revision !== revision) return false;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
       return false;
     this.stepTitles = new Map(kept.titles);
@@ -28166,7 +28229,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private async historyStamp(): Promise<string> {
+  private async historyStamp(): Promise<HistoryStamp> {
     const world = this.world;
     const refs = this.catalog.refs();
     const known = this.stampRefs;
@@ -28194,23 +28257,25 @@ export class Editor implements IEditor, IEditedWorld {
       digests.push(digest);
     }
     digests.sort();
-    const laid = JSON.stringify([digests, this.trackRecords()], stampNumber);
-    const rest = JSON.stringify(
-      [
-        this.consistRecords(),
-        this.annotations.records(),
-        this.plans.plans(),
-        this.plans.activePlanId(),
-        this.plans.tableTypes(),
-        this.layers.table().layers,
-        this.groupTable.groups,
-        this.events.event(),
-        this.stationList,
-        this.stationRouteList,
-      ],
-      stampRecord,
-    );
-    return digestText(laid + rest);
+    const laid = [digests, this.trackRecords()];
+    const rest = [
+      this.consistRecords(),
+      this.annotations.records(),
+      this.plans.plans(),
+      this.plans.activePlanId(),
+      this.plans.tableTypes(),
+      this.layers.table().layers,
+      this.groupTable.groups,
+      this.events.event(),
+      this.stationList,
+      this.stationRouteList,
+    ];
+    return {
+      sorted: await digestText(
+        JSON.stringify(laid, stampNumber) + JSON.stringify(rest, stampRecord),
+      ),
+      unsorted: () => digestText(JSON.stringify([...laid, ...rest], stampNumber)),
+    };
   }
 
   contents(): WorldContents {
@@ -28969,15 +29034,20 @@ export class Editor implements IEditor, IEditedWorld {
   ): RestoredConsists {
     const poses: ConsistPose[] = [];
     const unresolvedConsists: ConsistRecordV1[] = [];
-    for (const record of consists) {
+    for (const [index, record] of consists.entries()) {
+      const place = this.storedTrainOrder.get(record) ?? index;
+      const leaveOut = (): void => {
+        const current = this.currentConsist(record);
+        this.storedTrainOrder.set(current, place);
+        const listedId = this.unloadedIds.get(record);
+        if (listedId !== undefined) this.unloadedIds.set(current, listedId);
+        unresolvedConsists.push(current);
+      };
       const vehicles = [record, ...(record.coupled ?? [])];
       const known = vehicles.every(({ ref, color }) => resolve(ref, color));
       const piece = this.pieceRef(record.track, resolve);
       if (!known || !piece) {
-        const current = this.currentConsist(record);
-        const listedId = this.unloadedIds.get(record);
-        if (listedId !== undefined) this.unloadedIds.set(current, listedId);
-        unresolvedConsists.push(current);
+        leaveOut();
         continue;
       }
       const target = this.trainVehicle(record);
@@ -28986,7 +29056,7 @@ export class Editor implements IEditor, IEditedWorld {
         return resolved ? [{ ...resolved, reversed: vehicle.reversed }] : [];
       });
       if (!target || coupled.length + 1 < vehicles.length) {
-        unresolvedConsists.push(this.currentConsist(record));
+        leaveOut();
         continue;
       }
       const pose: ConsistPose = {
@@ -29002,8 +29072,9 @@ export class Editor implements IEditor, IEditedWorld {
         },
         coupled,
       };
+      this.storedTrainOrder.set(pose, place);
       if (consistPoseProblem(pose) === null) poses.push(pose);
-      else unresolvedConsists.push(this.currentConsist(record));
+      else leaveOut();
     }
     return { poses, unresolved: unresolvedConsists };
   }
@@ -29029,8 +29100,15 @@ export class Editor implements IEditor, IEditedWorld {
     const restored = new Set<PlacementHandle>();
     for (const consist of consists) {
       const split = this.splitRefused(consist);
+      const place = this.storedTrainOrder.get(consist) ?? Infinity;
+      const standing = this.consists.consists();
+      const later = standing.findIndex(
+        ({ pose }) => (this.storedTrainOrder.get(pose) ?? Infinity) > place,
+      );
+      let at = later < 0 ? standing.length : later;
       for (const pose of split.poses) {
-        const handle = this.consists.add(pose);
+        this.storedTrainOrder.set(pose, place);
+        const handle = this.consists.add(pose, at++);
         this.consistRefs.set(handle, this.history.adoptConsist(handle));
         this.parkConsist(handle);
       }
@@ -29069,6 +29147,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.convertedTrainTexts = [...this.convertedTrainTexts, text];
       }
     }
+    this.railYard.arrange(this.consists.consists());
     const convertedText =
       this.convertedTrainTexts.length === 0 ? null : this.convertedTrainTexts.join(". ");
     if (restored.size > 0 || convertedText !== (this.state.convertedTrains?.text ?? null)) {
