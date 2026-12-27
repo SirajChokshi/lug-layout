@@ -200,15 +200,21 @@ test("with no plan, the Checks row naming the selection is marked current and ke
         ).length,
       };
     }, COTTAGE_FILE);
+  const held = { focusedCurrent: "true", inChecks: true, namesCottage: true, current: 1 };
+  await expect.poll(heldBy).toEqual(held);
   const selected = await heldBy();
   const selection = await editor.root.getAttribute("data-selection");
   const nudged = [];
+  const cottagePosition = async () =>
+    (await editor.poses()).find((pose) => pose.item === cottage.item);
   for (let press = 0; press < 3; press += 1) {
+    const before = await cottagePosition();
     await editor.press("ArrowUp");
+    await expect.poll(cottagePosition).not.toEqual(before);
+    await expect.poll(heldBy).toEqual(held);
     nudged.push(await heldBy());
   }
   await page.screenshot({ path: test.info().outputPath("checks-row-current-after-nudges.png") });
-  const held = { focusedCurrent: "true", inChecks: true, namesCottage: true, current: 1 };
 
   expect({ selection, selected, nudged }).toEqual({
     selection: cottage.item,
