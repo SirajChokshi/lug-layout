@@ -14439,7 +14439,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "published": {
         const placement = this.query.group;
         if (moving && placement) {
-          const cursor = this.cursorShift(moving);
+          const cursor = this.keptHeldShift();
           try {
             const shown =
               this.failedTablesGroup(moving, cursor) ??
@@ -25979,6 +25979,10 @@ export class Editor implements IEditor, IEditedWorld {
     return same;
   }
 
+  private keptHeldShift(): { readonly dx: number; readonly dz: number } {
+    return { dx: this.keptHeldAt[KEPT_DX] ?? 0, dz: this.keptHeldAt[KEPT_DZ] ?? 0 };
+  }
+
   private aimHeld(held: HeldGroup): GroupPlacement {
     const loaded = this.pinHeldModels(held);
     if (
@@ -26006,7 +26010,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private proposedHeld(held: HeldGroup): GroupPlacement {
     this.forgetMatedGroup();
-    const cursor = { dx: this.keptHeldAt[KEPT_DX] ?? 0, dz: this.keptHeldAt[KEPT_DZ] ?? 0 };
+    const cursor = this.keptHeldShift();
     const failed = this.failedTablesGroup(held, cursor);
     if (failed) {
       this.leaveGroupQuery();
