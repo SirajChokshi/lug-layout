@@ -1352,17 +1352,24 @@ function addedLayersUsed(shards: ReadonlyArray<WorldShardV2>): number {
   return new Set(used).size;
 }
 
+function expectCarried(
+  referenced: Iterable<string>,
+  imports: ReadonlyArray<Pick<ImportedFile, "sha256">>,
+): void {
+  const carried = new Set(imports.map((file) => file.sha256));
+  for (const sha256 of referenced) {
+    if (!carried.has(sha256)) {
+      throw new Error(`it places an imported file (sha256 ${sha256}) that isn't stored here`);
+    }
+  }
+}
+
 function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
   const plans = planStateOf(manifest);
   if (!plans.ok) throw new Error(issueText(plans.issues));
   const trains = manifest.consists ?? [];
   const brought = referencedImports(shards, trains);
-  const carried = new Set(imports.map((file) => file.sha256));
-  for (const sha256 of referencedImports(shards, trains, manifest.models ?? [])) {
-    if (!carried.has(sha256)) {
-      throw new Error(`it places an imported file (sha256 ${sha256}) that isn't stored here`);
-    }
-  }
+  expectCarried(referencedImports(shards, trains, manifest.models ?? []), imports);
   return {
     name: manifest.name,
     bundleVersion: manifest.bundleVersion,
@@ -5605,6 +5612,7 @@ export class WorldSession implements IWorldSession {
         `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0, holdsStations)}`,
       );
     }
+    expectCarried(referencedImports(shards, []), imports);
     const carried = this.carriedFiles(imports);
     const parts = await this.savingMeanwhile(async () => {
       await this.ensureImports({ shards, consists: [] }, carried, null);
