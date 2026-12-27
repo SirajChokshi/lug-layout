@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.parse
 
 TURN = "Choose main CI run"
@@ -11,6 +12,9 @@ CONTINUE = "Deploy and continue main CI"
 RELEASE_STEP = "Release main CI turn"
 DEFER_STEP = "Defer this main commit to the next CI run"
 ACTIVE = ("queued", "in_progress", "pending", "waiting", "requested")
+RUNS = "actions/workflows/ci.yml/runs"
+SETTLE_SECONDS = 5
+SETTLE_READS = 7
 
 
 def api(path, method="GET", data=None):
@@ -42,13 +46,17 @@ def eligible(run):
     return run.get("head_branch") == "main" and run.get("event") in {"push", "workflow_dispatch"}
 
 
+def active(run):
+    return eligible(run) and run.get("status") != "completed"
+
+
 def active_runs():
-    runs = {}
+    listed = list(api(f"{RUNS}?branch=main&per_page=100")["workflow_runs"])
     for status in ACTIVE:
-        for run in pages(f"actions/workflows/ci.yml/runs?branch=main&status={status}", "workflow_runs"):
-            if eligible(run) and run.get("status") != "completed":
-                runs[run["id"]] = run
-    return list(runs.values())
+        listed += pages(f"{RUNS}?branch=main&status={status}", "workflow_runs")
+    ids = dict.fromkeys(run["id"] for run in listed if active(run))
+    runs = [api(f"actions/runs/{run_id}") for run_id in ids]
+    return [run for run in runs if active(run)]
 
 
 def coordinated_commit(commit):
@@ -61,9 +69,17 @@ def coordinated_commit(commit):
         raise
 
 
-def state(run):
-    jobs = list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
-    turn = next((job for job in jobs if job.get("name") == TURN), None)
+def jobs_of(run):
+    return list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
+
+
+def turn_of(jobs):
+    return next((job for job in jobs if job.get("name") == TURN), None)
+
+
+def state(run, jobs=None):
+    jobs = jobs_of(run) if jobs is None else jobs
+    turn = turn_of(jobs)
     if turn is None:
         if not jobs and run.get("status") != "completed" and coordinated_commit(run["head_sha"]):
             return "undecided"
@@ -85,13 +101,33 @@ def state(run):
     return "undecided"
 
 
+def decided_state(run):
+    for read in range(SETTLE_READS):
+        jobs = jobs_of(run)
+        found = state(run, jobs)
+        turn = turn_of(jobs)
+        started = turn is not None and (turn.get("status") == "in_progress" or turn.get("conclusion") == "success")
+        if found not in {"undecided", "failed"} or not started:
+            return found
+        if read + 1 < SETTLE_READS:
+            time.sleep(SETTLE_SECONDS)
+    return "full" if active(api(f"actions/runs/{run['id']}")) else found
+
+
+def running_full(current):
+    return next((run for run in active_runs() if run["id"] != current and decided_state(run) == "full"), None)
+
+
 def admit():
     current = int(os.environ["GITHUB_RUN_ID"])
     try:
-        for run in active_runs():
-            if run["id"] != current and state(run) == "full":
-                print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
-                return False
+        run = running_full(current)
+        if run is None:
+            time.sleep(SETTLE_SECONDS)
+            run = running_full(current)
+        if run is not None:
+            print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
+            return False
     except (subprocess.CalledProcessError, KeyError, ValueError) as error:
         print(f"::warning::Could not read other main CI runs; running full CI: {error}")
     return True
@@ -106,7 +142,7 @@ def follow():
             print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
             return
     query = urllib.parse.urlencode({"branch": "main", "head_sha": tip})
-    for run in pages(f"actions/workflows/ci.yml/runs?{query}", "workflow_runs"):
+    for run in pages(f"{RUNS}?{query}", "workflow_runs"):
         if eligible(run) and state(run) != "deferred":
             print(f"Latest main commit {tip} already has CI run {run['id']}.")
             return
