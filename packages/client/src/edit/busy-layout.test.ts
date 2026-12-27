@@ -766,3 +766,43 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it(
+  "shows how a loop would close when the engine is still checking the closing track",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    await chosen(editor, STRAIGHTS);
+    const lines = [
+      { from: -960, to: -320, z: 0 },
+      { from: 960, to: 640, z: 320 },
+    ];
+    for (const { from, to, z } of lines) {
+      backend.aim(from, z);
+      editor.pointerMove(0, 0);
+      await settled();
+      editor.dragStart(0, 0);
+      backend.aim(to, z);
+      editor.dragMove(0, 0);
+      await settled();
+      editor.dragEnd(0, 0, 0);
+      await settled();
+    }
+    const [closure] = editor.snapshot().track?.loops.closures ?? [];
+    if (!closure) throw new Error("no loop to close");
+    editor.previewTrackLoop(closure.key);
+    const waited = editor.layoutWaiting();
+    await settled();
+    const shown = editor.snapshot().track?.loops.previewed;
+    editor.previewTrackLoop(null);
+    await settled();
+
+    expect({ waited, shown, left: editor.snapshot().track?.loops.previewed }).toEqual({
+      waited: true,
+      shown: closure.key,
+      left: null,
+    });
+  },
+  TIMEOUT_MS,
+);
