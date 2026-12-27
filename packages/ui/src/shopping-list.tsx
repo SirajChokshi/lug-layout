@@ -16,9 +16,11 @@ function quantityOf(group: ShoppingGroup): number {
 export function ShoppingLines({
   list,
   thumbnails,
+  onShow,
 }: {
   readonly list: ShoppingList;
   readonly thumbnails: IPaletteThumbnails | null;
+  readonly onShow: (key: string, setsAsParts: boolean) => void;
 }) {
   const [setsAsParts, showSetsAsParts] = useState(false);
   const groups = setsAsParts ? list.asParts : list.asSets;
@@ -50,16 +52,23 @@ export function ShoppingLines({
             <ul>
               {group.lines.map((line) => (
                 <li key={line.key} className="shopping-line" data-line={line.key}>
-                  <Thumbnail item={line} />
-                  <span className="shopping-name">
-                    {line.label}
-                    {line.partsEach > 1 && (
-                      <span className="shopping-meta">
-                        {integer.format(line.partsEach)} parts each
-                      </span>
-                    )}
-                  </span>
-                  <span className="shopping-quantity">× {integer.format(line.quantity)}</span>
+                  <button
+                    type="button"
+                    className="shopping-show"
+                    title="Select and frame"
+                    onClick={() => onShow(line.key, setsAsParts)}
+                  >
+                    <Thumbnail item={line} />
+                    <span className="shopping-name">
+                      {line.label}
+                      {line.partsEach > 1 && (
+                        <span className="shopping-meta">
+                          {integer.format(line.partsEach)} parts each
+                        </span>
+                      )}
+                    </span>
+                    <span className="shopping-quantity">× {integer.format(line.quantity)}</span>
+                  </button>
                 </li>
               ))}
             </ul>

@@ -1586,6 +1586,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  selectShoppingLine(scope: BomScope, key: string, setsAsParts: boolean): WorldBox | null;
   selectInAssembly(node: number): void;
   takeOutSelected(eventTimeMs: number): Promise<boolean>;
   selectAll(): void;
@@ -1965,6 +1966,7 @@ interface BomContents extends PlacementContents {
   addPlaced(refId: number, count: number): void;
   addPiece(placement: number): void;
   addVehicle(counter: BomCounter, refId: number): void;
+  locateVehicle?(train: ConsistHandle, member: number): void;
 }
 
 function vehicleRefs({ refId, coupled }: ConsistPose): ReadonlyArray<number> {
@@ -13829,6 +13831,90 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  selectShoppingLine(scope: BomScope, key: string, setsAsParts: boolean): WorldBox | null {
+    const colors = this.bundleColors;
+    if (!colors) return null;
+    if (scope.kind === "selection" && this.selection.members.length === 0) return null;
+    const shopping = new ShoppingListBuilder(
+      this.catalog.parts(),
+      this.catalog.colors(),
+      colors,
+      this.catalogItems,
+    );
+    const track = this.trackWorld.drawing();
+    const members: SelectionMember[] = [];
+    let models: Map<string, PlacedModel> | null = null;
+    const modelMatches = new Map<number, boolean>();
+    const trackMatches = new Map<string, boolean>();
+    const matchesModel = (refId: number): boolean => {
+      let match = modelMatches.get(refId);
+      if (match === undefined) {
+        const placeable = this.placeableAt(refId);
+        match = shopping.holds((builder) => builder.addPlaced(placeable, 1), key, setsAsParts);
+        modelMatches.set(refId, match);
+      }
+      return match;
+    };
+    const contents: BomContents = {
+      addTo: () => {},
+      addPlaced: () => {},
+      addVehicle: () => {},
+      locate: (chunkKey, slot) => {
+        models ??= new Map(
+          this.placed.models().map((model) => [placementKeyText(model.handle), model] as const),
+        );
+        const model = models.get(placementKeyText({ chunkKey, slot }));
+        if (model && matchesModel(model.handle.refId)) members.push({ kind: "model", model });
+      },
+      locateVehicle: (train, member) => {
+        const refId = vehicleRefs(train.pose)[member];
+        if (refId !== undefined && matchesModel(refId))
+          members.push({ kind: "vehicle", train, member });
+      },
+      addPiece: (placement) => {
+        if (!track) return;
+        const { piece, color } = track.laidPiece(placement);
+        const trackKey = `${piece}:${color ?? ""}`;
+        let match = trackMatches.get(trackKey);
+        if (match === undefined) {
+          const part = track.pieceByIndex(piece);
+          const colorIndex = color === null ? part.color : this.catalog.colors().indexOfCode(color);
+          match = shopping.holds(
+            (builder) =>
+              builder.addTrack(part.partIndex, colorIndex, track.pieceSet.element(piece), 1),
+            key,
+            setsAsParts,
+          );
+          trackMatches.set(trackKey, match);
+        }
+        if (match) members.push({ kind: "track", placement });
+      },
+    };
+    this.scopedBom(scope, new BomCounter([], []), contents);
+    if (members.length === 0) return null;
+    this.forgetPick();
+    this.holdItem(null);
+    let chosen: ReadonlyArray<SelectionMember> = members;
+    if (members.length > 1) {
+      const trains = new Set<ConsistHandle>();
+      chosen = members.flatMap((member): SelectionMember[] => {
+        if (member.kind !== "vehicle") return [member];
+        if (trains.has(member.train)) return [];
+        trains.add(member.train);
+        return [{ kind: "train", train: member.train }];
+      });
+    }
+    this.select(chosen);
+    this.reportLeftOut(
+      chosen.filter((member) => this.onShownLockedLayer(member)).length,
+      chosen,
+      chosen.filter((member) => this.onHiddenLayer(member)).length,
+    );
+    const selected = this.selection.members;
+    const boxes = boxesOf(selected.length > 0 ? selected : members, this.views);
+    return boxes.length === 0 ? null : unionBox(boxes);
+  }
+
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null {
     const boxes = boxesOf(this.placementMembers(keys), this.views);
     return boxes.length === 0 ? null : unionBox(boxes);
@@ -18002,7 +18088,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private countTrain(handle: ConsistHandle, counter: BomCounter, contents: BomContents): number {
     const vehicles = vehicleRefs(handle.pose);
-    for (const refId of vehicles) contents.addVehicle(counter, refId);
+    for (const [member, refId] of vehicles.entries()) {
+      contents.addVehicle(counter, refId);
+      contents.locateVehicle?.(handle, member);
+    }
     return vehicles.length;
   }
 
@@ -18060,6 +18149,10 @@ export class Editor implements IEditor, IEditedWorld {
         contents.addPlaced(refId, count);
         placements += count;
       }
+      if (contents.locate) {
+        for (const { handle } of this.placed.models())
+          contents.locate(handle.chunkKey, handle.slot);
+      }
     } else {
       placements = countPlacements(this.world, contents, counter, region);
     }
@@ -18098,6 +18191,7 @@ export class Editor implements IEditor, IEditedWorld {
           continue;
         const refId = chunk.refId[slot] ?? 0;
         contents.addTo(counter, refId, chunk.colorId[slot] ?? 0);
+        contents.locate?.(chunk.key, slot);
         placements++;
         const name = nameAt(slot);
         if (name === null) continue;
@@ -18146,6 +18240,7 @@ export class Editor implements IEditor, IEditedWorld {
           const model = byId.get(source);
           if (!model) throw new Error(`plan row ${row} names model ${source}, which isn't placed`);
           contents.addTo(counter, model.handle.refId, model.handle.colorId);
+          contents.locate?.(model.handle.chunkKey, model.handle.slot);
           break;
         }
         case "track":
@@ -18180,9 +18275,18 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const placements = track ? this.selection.pieces : [];
     let placementCount = models.length + vehicles.length + placements.length;
-    for (const model of models) contents.addTo(counter, model.handle.refId, model.handle.colorId);
+    for (const model of models) {
+      contents.addTo(counter, model.handle.refId, model.handle.colorId);
+      contents.locate?.(model.handle.chunkKey, model.handle.slot);
+    }
     for (const train of trains) placementCount += this.countTrain(train, counter, contents);
     for (const refId of vehicles) contents.addVehicle(counter, refId);
+    if (contents.locateVehicle) {
+      for (const { train, member } of this.selection.vehicles) {
+        if (train.live && vehicleRefs(train.pose)[member] !== undefined)
+          contents.locateVehicle(train, member);
+      }
+    }
     for (const placement of placements) contents.addPiece(placement);
     const items = [
       ...models.map((model) => model.placeable.id),

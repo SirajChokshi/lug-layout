@@ -3445,13 +3445,25 @@ footer a {
   list-style: none;
 }
 
-.shopping-line {
+.shopping-show {
   display: grid;
+  box-sizing: border-box;
+  width: 100%;
   grid-template-columns: auto minmax(0, 1fr) auto;
   column-gap: var(--space-3);
   align-items: center;
-  padding: var(--space-1) 0;
+  padding: var(--space-1);
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
   font-size: var(--text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.shopping-show:hover {
+  background: var(--surface-hover);
 }
 
 .shopping-meta {
