@@ -49698,9 +49698,19 @@ it("checks the loose parts of a builder's own train against models and other tra
   const sideMember = yard
     .seatOf(coupled)
     ?.consist.vehicleModels.findIndex((model) => model.label === "my-wagon-with-bricks-beside.ldr");
-  editor.chooseItem(null);
   const sideBefore = yard.seatOf(coupled);
-  editor["select"]([{ kind: "vehicle", train: coupled, member: sideMember ?? 0 }]);
+  const pickLooseTestVehicle = (seat: RailSeat, member: number, z: number) => {
+    const position = member + 1;
+    for (let x = seat.solids.bounds[0] ?? 0; x <= (seat.solids.bounds[3] ?? 0); x += STUD) {
+      selectAt(editor, backend, x, z);
+      editor.click(0, 0, 0);
+      const primary = editor.snapshot().selection?.primary;
+      if (primary?.kind === "vehicle" && primary.position === position) return primary;
+    }
+    throw new Error("the vehicle with loose bricks could not be selected");
+  };
+  if (!sideBefore) throw new Error("the coupled train is missing");
+  pickLooseTestVehicle(sideBefore, sideMember ?? 0, couplingTrack);
   editor.rotate(0);
   expect(editor.snapshot().selectionRefusal).toBeNull();
   expect(yard.seatOf(yard.trains()[2]?.handle ?? coupled)).not.toBe(sideBefore);
@@ -49732,8 +49742,7 @@ it("checks the loose parts of a builder's own train against models and other tra
   const looseMember = beforeTurn.consist.vehicleModels.findIndex(
     (model) => model.label === "my-wagon-with-bricks-at-one-end.ldr",
   );
-  editor.chooseItem(null);
-  editor["select"]([{ kind: "vehicle", train: joined, member: looseMember }]);
+  pickLooseTestVehicle(beforeTurn, looseMember, turningTrack);
   editor.rotate(0);
   expect(editor.snapshot().selectionRefusal).toContain("would run into");
   expect(yard.seatOf(joined)).toBe(beforeTurn);
