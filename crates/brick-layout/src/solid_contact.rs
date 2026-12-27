@@ -51,6 +51,7 @@ const NOWHERE: Bounds = [
 ];
 const BOX_SLACK_LDU: f64 = 1e-3;
 const UNPROBED: f64 = f64::INFINITY;
+const CONTACT_DEPTH_LDU: f64 = 1.0 / 16.0;
 const VERDICT_SLOTS: usize = 1024;
 const RELATIVE_FLOATS: usize = 2 * MATRIX_FLOATS;
 const RAY_TERM_FLOATS: usize = 13;
@@ -82,6 +83,11 @@ impl Engagement {
         let across = [0, 1, 2].map(|k| d[k] - along * self.axis[k] / length);
         let radius = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
         (along, radius)
+    }
+
+    fn holds(&self, p: Point) -> bool {
+        let (along, radius) = self.polar(p);
+        along.abs() <= self.reach && radius <= self.radius
     }
 
     fn collar(mut self, female: &PartSolid, mf: &Matrix, male: &PartSolid, mm: &Matrix) -> Self {
@@ -232,6 +238,7 @@ pub struct SolidTable {
     scratch: Scratch,
     verdicts: Vec<Verdict>,
     waived: std::collections::HashMap<Vec<u64>, bool>,
+    studless: Option<Box<SolidTable>>,
 }
 
 impl SolidTable {
@@ -256,6 +263,7 @@ impl SolidTable {
             scratch: Scratch::default(),
             verdicts: vec![EMPTY_VERDICT; VERDICT_SLOTS],
             waived: std::collections::HashMap::new(),
+            studless: None,
         }
     }
 
@@ -271,6 +279,7 @@ impl SolidTable {
         if self.parts[part].is_some() {
             self.verdicts.fill(EMPTY_VERDICT);
             self.waived.clear();
+            self.studless = None;
         }
         self.probes[part] = vec![UNPROBED; solid.triangles.len() * AXES];
         let first = first_ray(&self.rays);
@@ -332,25 +341,55 @@ impl SolidTable {
                 w.collar(&loaded_a.solid, ma, &loaded_b.solid, mb)
             }
         });
-        let outside = |solid: &PartSolid| PartSolid {
-            bounds: solid.bounds,
-            triangles: solid.triangles[..solid.body_triangles].to_vec(),
-            body_triangles: 0,
-            stud_frames: solid.stud_frames.clone(),
-            stud_primitive: solid.stud_primitive.clone(),
+        let rays = self.rays;
+        let studless = self
+            .studless
+            .get_or_insert_with(|| Box::new(SolidTable::new(rays, Vec::new())));
+        for (part, loaded) in [(a, loaded_a), (b, loaded_b)] {
+            if !studless.holds(part) {
+                studless.load(part, without_studs(&loaded.solid));
+            }
+        }
+        if studless.surfaces_cross(a, ma, b, mb, waiver.as_ref())? {
+            return Some(true);
+        }
+        Some(
+            studless.holds_material_of(a, ma, b, mb, waiver.as_ref())
+                || studless.holds_material_of(b, mb, a, ma, waiver.as_ref()),
+        )
+    }
+
+    fn holds_material_of(
+        &self,
+        outer: usize,
+        outer_at: &Matrix,
+        inner: usize,
+        inner_at: &Matrix,
+        waiver: Option<&Engagement>,
+    ) -> bool {
+        let (Some(Some(outer)), Some(Some(inner)), Some(to_outer)) = (
+            self.parts.get(outer),
+            self.parts.get(inner),
+            invert_affine(outer_at),
+        ) else {
+            return false;
         };
-        let mut kept_a = outside(&loaded_a.solid);
-        let mut kept_b = outside(&loaded_b.solid);
-        kept_a.body_triangles = kept_a.triangles.len();
-        kept_b.body_triangles = kept_b.triangles.len();
-        let slot_a = self.parts.len();
-        self.load(slot_a, kept_a);
-        self.load(slot_a + 1, kept_b);
-        let crosses = self.surfaces_cross(slot_a, ma, slot_a + 1, mb, waiver.as_ref());
-        self.parts.truncate(slot_a);
-        self.probes.truncate(slot_a);
-        self.verdicts.fill(EMPTY_VERDICT);
-        crosses
+        let shared = Shared {
+            rays: &self.rays,
+            primitives: &self.primitives,
+        };
+        let inner_to_outer = compose_affine(&to_outer, inner_at);
+        inner.solid.triangles.iter().any(|face| {
+            let centre = centroid(face);
+            facing(face).is_some_and(|across| {
+                [CONTACT_DEPTH_LDU, -CONTACT_DEPTH_LDU].iter().any(|depth| {
+                    let beside = [0, 1, 2].map(|k| centre[k] + across[k] * depth);
+                    place_in(&shared, outer, posed_point(&inner_to_outer, beside)) == INSIDE
+                        && place_in(&shared, inner, beside) == INSIDE
+                        && !waiver.is_some_and(|w| w.holds(posed_point(inner_at, beside)))
+                })
+            })
+        })
     }
 
     fn surfaces_cross(
@@ -412,11 +451,9 @@ impl SolidTable {
                 let q = &moved[index];
                 if triangle_bounds_meet(p, q) && triangles_cross(p, q) {
                     if let Some(w) = waiver {
-                        let inside = crossing_points(p, q).into_iter().all(|local| {
-                            let world = transform_point(ma, local[0], local[1], local[2]);
-                            let (along, radius) = w.polar(world);
-                            along.abs() <= w.reach && radius <= w.radius
-                        });
+                        let inside = crossing_points(p, q)
+                            .into_iter()
+                            .all(|local| w.holds(posed_point(ma, local)));
                         if inside {
                             continue;
                         }
@@ -545,6 +582,29 @@ impl SolidTable {
         }
         false
     }
+}
+
+fn without_studs(solid: &PartSolid) -> PartSolid {
+    PartSolid {
+        bounds: solid.bounds,
+        triangles: solid.triangles[..solid.body_triangles].to_vec(),
+        body_triangles: solid.body_triangles,
+        stud_frames: Vec::new(),
+        stud_primitive: Vec::new(),
+    }
+}
+
+fn facing(triangle: &Triangle) -> Option<Point> {
+    let [ax, ay, az, bx, by, bz, cx, cy, cz] = *triangle;
+    let along = |x, y, z| [x - ax, y - ay, z - az];
+    brick_math::vec3::unit(brick_math::vec3::cross(
+        along(bx, by, bz),
+        along(cx, cy, cz),
+    ))
+}
+
+fn posed_point(m: &Matrix, [x, y, z]: Point) -> Point {
+    transform_point(m, x, y, z)
 }
 
 fn segment_hits(from: Point, to: Point, t: &Triangle) -> Option<Point> {
