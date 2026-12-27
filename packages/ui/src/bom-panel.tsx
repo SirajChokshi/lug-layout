@@ -21,7 +21,7 @@ import {
   type UnmappedLine,
   type UnloadedLine,
 } from "@brr/client";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
@@ -371,7 +371,7 @@ function unmappedColourLabel(names: PartNames, ldrawColor: number): string {
     : colourLabel(names, ldrawColor);
 }
 
-function UnmappedLines({
+const UnmappedLines = memo(function UnmappedLines({
   catalog,
   name,
   names,
@@ -404,7 +404,7 @@ function UnmappedLines({
       </ul>
     </details>
   );
-}
+});
 
 const MISSING_TEXT: Readonly<Record<UnmappedLine["missing"], string>> = {
   part: "part",
@@ -475,6 +475,15 @@ export function BomPanel({
   );
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   const open = chosenOpen ?? defaultOpen;
+  const [opening, setOpening] = useState(false);
+  const rowsShown = open || opening;
+  const countedScope = bom?.scope;
+  const showLine = useCallback(
+    (lineKey: string, setsAsParts: boolean): void => {
+      if (countedScope) onShow(countedScope, lineKey, setsAsParts);
+    },
+    [countedScope, onShow],
+  );
 
   return (
     <section
@@ -497,7 +506,9 @@ export function BomPanel({
           </span>
         }
         open={open}
+        onSummaryClick={() => setOpening(true)}
         onOpenChange={(shown) => {
+          setOpening(false);
           if (shown !== open) setChosenOpen(shown);
         }}
       >
@@ -643,7 +654,8 @@ export function BomPanel({
           <ShoppingLines
             list={bom.shopping}
             thumbnails={thumbnails}
-            onShow={(lineKey, setsAsParts) => onShow(bom.scope, lineKey, setsAsParts)}
+            shown={rowsShown}
+            onShow={showLine}
           />
         )}
         <div role="status">
@@ -790,6 +802,7 @@ export function BomPanel({
             bom={bom}
             context={context}
             stem={bom?.name ?? ""}
+            shown={rowsShown}
           />
         )}
       </InspectorSection>

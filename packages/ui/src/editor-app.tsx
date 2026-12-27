@@ -11,6 +11,7 @@ import {
   shellModeCommand,
   shellModeForTool,
   shownShellMode,
+  type BomScope,
   type EditorActionId,
   type EditorOptions,
   type EditorSnapshot,
@@ -623,6 +624,15 @@ function EditorShell({
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const showShoppingLine = useCallback(
+    (scope: BomScope, key: string, setsAsParts: boolean): void => {
+      const box = editor.selectShoppingLine(scope, key, setsAsParts);
+      if (!box) return;
+      camera.focus(boxInContext(box));
+      if (narrow) setDrawer(null);
+    },
+    [editor, camera, narrow],
+  );
   const revealCanvas = useCallback(() => setDrawer((open) => (open === "side" ? null : open)), []);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
@@ -1019,13 +1029,7 @@ function EditorShell({
                 plans={plans}
                 thumbnails={palette.thumbnails}
                 defaultOpen={mode === "plan"}
-                onShow={(scope, key, setsAsParts) => {
-                  const box = editor.selectShoppingLine(scope, key, setsAsParts);
-                  if (box) {
-                    camera.focus(boxInContext(box));
-                    if (narrow) setDrawer(null);
-                  }
-                }}
+                onShow={showShoppingLine}
               />
             ) : (
               <DeferredPanelsFallback

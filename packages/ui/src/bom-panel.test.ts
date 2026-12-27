@@ -151,11 +151,11 @@ function panelIn(container: Container) {
     source,
     ownedParts: props.ownedParts,
     listed,
-    show: (bom: BillOfMaterials, selectionLabel: string | null = null) => {
+    show: (bom: BillOfMaterials, selectionLabel: string | null = null, defaultOpen = true) => {
       edits++;
       listed.mockImplementation(async (_source, scope) => ({ ...bom, scope }));
       vi.spyOn(source, "bomRevision").mockReturnValue(`edit ${edits}`);
-      rerender(createElement(BomPanel, { ...props, selectionLabel }));
+      rerender(createElement(BomPanel, { ...props, selectionLabel, defaultOpen }));
     },
   };
 }
@@ -350,3 +350,74 @@ it.each(["selection", "world"] as const)(
     await screen.findByText(/buy 3/u);
   },
 );
+
+function setOpen(summary: HTMLElement, open: boolean): void {
+  const details = summary.closest("details");
+  if (!details) throw new Error("no fold here");
+  details.open = open;
+  fireEvent(details, new Event("toggle"));
+}
+
+function placedBricks(quantity: number): BillOfMaterials {
+  return partsList({
+    parts: quantity,
+    shopping: {
+      asSets: [
+        {
+          section: "parts",
+          lines: [
+            {
+              key: "brick",
+              id: "brick",
+              label: "Brick",
+              thumbnail: null,
+              partsEach: 1,
+              quantity,
+            },
+          ],
+        },
+      ],
+      asParts: [],
+      splitsSets: true,
+      trackNeeded: null,
+    },
+  });
+}
+
+it("leaves a folded parts list's lines out of the page, and lists them as last counted once it is opened", async () => {
+  const panel = panelIn(clientContainer());
+  panel.show(placedBricks(1), null, false);
+  await screen.findByText("1 part · 0 pieces");
+  const folded = screen.queryAllByText("Brick").length;
+  panel.show(placedBricks(2), null, false);
+  await screen.findByText("2 parts · 0 pieces");
+  const heading = screen.getByRole("heading", { name: "Parts list" });
+  setOpen(heading, true);
+  const opened = screen.getByText("Brick").closest("li")?.textContent;
+  fireEvent.click(screen.getByRole("checkbox", { name: "Show sets as parts" }));
+  setOpen(heading, false);
+  setOpen(heading, true);
+
+  expect({ folded, opened }).toEqual({ folded: 0, opened: "Brick× 2" });
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "Show sets as parts" }).checked,
+  ).toBe(true);
+});
+
+it("lists the own vs buy lines only while Per line is open", async () => {
+  const panel = panelIn(clientContainer());
+  const owned = { name: "mine.csv", parts: [], total: 0, rejected: [] };
+  vi.spyOn(panel.ownedParts, "load").mockResolvedValue();
+  vi.spyOn(panel.ownedParts, "view").mockReturnValue({ loaded: true, owned, problem: null });
+  vi.spyOn(panel.service, "ownVsBuy").mockResolvedValue(toBuyReport(1));
+  panel.show(partsList());
+  const summary = await screen.findByText("Per line (1)");
+  const table = screen.getByRole("table", { hidden: true });
+  const rows = () => table.querySelectorAll("tbody tr").length;
+  const folded = rows();
+  setOpen(summary, true);
+  const open = rows();
+  setOpen(summary, false);
+
+  expect({ folded, open, foldedAgain: rows() }).toEqual({ folded: 0, open: 1, foldedAgain: 0 });
+});
