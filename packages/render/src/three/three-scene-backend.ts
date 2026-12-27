@@ -1371,6 +1371,7 @@ const NO_OWNERS: ReadonlyArray<number> = [];
 class RowMerging {
   bytes = 0;
   nextAt = NO_MERGE_WANTED;
+  glassWaits = false;
   readonly outOfRoom = new Set<ChunkRecord>();
   readonly holders = new Set<ChunkRecord>();
   readonly spare: MergedRows[] = [];
@@ -2080,7 +2081,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly rowShapes = new RowShapes();
   private readonly chunkMerging = new RowMerging(MOST_MERGED_CHUNK_BYTES);
   private readonly vehicleMerging = new RowMerging(MOST_MERGED_VEHICLE_BYTES);
-  private glassWaits = false;
   private glassLeftOut = false;
   private glassBytes = 0;
 
@@ -2373,20 +2373,22 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const mesh = record.meshes[row];
       if (!mesh?.visible || !isSeeThroughRow(mesh)) continue;
       record.glassWaits = true;
-      this.glassWaits = true;
+      record.merging.glassWaits = true;
       return;
     }
   }
 
   private glassDue(): boolean {
-    return this.glassWaits && !this.meshesWait();
+    return this.vehicleMerging.glassWaits || (this.chunkMerging.glassWaits && !this.meshesWait());
   }
 
   private joinDueGlass(): void {
     if (!this.glassDue()) return;
-    this.glassWaits = false;
     const until = performance.now() + JOINING_GLASS_MS_PER_FRAME;
+    this.vehicleMerging.glassWaits = false;
     for (const { body } of this.vehicles.values()) this.joinWaitingGlass(body, until);
+    if (this.meshesWait()) return;
+    this.chunkMerging.glassWaits = false;
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (record) this.joinWaitingGlass(record, until);
@@ -2396,7 +2398,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private joinWaitingGlass(record: ChunkRecord, until: number): void {
     if (!record.glassWaits) return;
     if (performance.now() >= until) {
-      this.glassWaits = true;
+      record.merging.glassWaits = true;
       return;
     }
     record.glassWaits = false;
@@ -2404,31 +2406,58 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private joinGlass(record: ChunkRecord): void {
-    for (const glass of record.glass.filter(({ mesh }) => !mesh.visible)) {
-      this.dropGlass(record, glass);
-    }
-    for (const { look, rows } of this.glassByLook(record)) {
-      if (rows.length < 2) continue;
+    const wanted = this.glassByLook(record).filter(({ rows }) => rows.length > 1);
+    const outdated = record.glass.filter(
+      (glass) => !glass.mesh.visible || !wanted.some(({ rows }) => glass.joins(rows)),
+    );
+    for (const glass of outdated) this.dropGlass(record, glass);
+    for (const { look, rows } of wanted) {
+      if (record.glass.some((glass) => glass.joins(rows))) continue;
+      let bytes = 0;
+      for (const row of rows) bytes += this.rowShapes.mergedBytes(row);
+      if (!this.makeGlassRoom(record.tier, bytes)) {
+        this.leaveGlassOut(record);
+        return;
+      }
       const materialAt = (tier: number): Material =>
         this.mergedMaterials(record, tier).mergedRows(look);
       const glass = new JoinedGlass(rows, this.rowShapes, materialAt, record.tier);
-      if (this.glassBytes + glass.bytes > MOST_JOINED_GLASS_BYTES) {
-        glass.giveBack();
-        record.glassLeftOut = true;
-        this.glassLeftOut = true;
-        return;
-      }
       this.glassBytes += glass.bytes;
       record.holdGlass(glass);
       this.drawnRowsChanged();
     }
   }
 
-  private glassByLook(record: ChunkRecord): Iterable<GlassOfLook> {
+  private makeGlassRoom(tier: number, bytes: number): boolean {
+    let over = this.glassBytes + bytes - MOST_JOINED_GLASS_BYTES;
+    const spared: Array<readonly [record: ChunkRecord, glass: JoinedGlass]> = [];
+    for (let i = 0; i < this.chunkList.length && over > 0; i++) {
+      const record = this.chunkList[i];
+      for (const glass of record?.glass ?? []) {
+        if (!record || (glass.mesh.visible && record.tier <= tier)) continue;
+        spared.push([record, glass]);
+        over -= glass.bytes;
+      }
+    }
+    if (over > 0) return false;
+    for (const [record, glass] of spared) {
+      if (glass.mesh.visible) this.leaveGlassOut(record);
+      this.dropGlass(record, glass);
+    }
+    return true;
+  }
+
+  private leaveGlassOut(record: ChunkRecord): void {
+    record.glassLeftOut = true;
+    this.glassLeftOut = true;
+  }
+
+  private glassByLook(record: ChunkRecord): ReadonlyArray<GlassOfLook> {
     const byLook = new Map<number, GlassOfLook>();
     for (let row = 0; row < record.meshCount; row++) {
       const mesh = record.meshes[row];
-      if (!(mesh instanceof ColorIndexedMesh) || !mesh.visible || !isSeeThroughRow(mesh)) continue;
+      if (!(mesh instanceof ColorIndexedMesh) || !isSeeThroughRow(mesh)) continue;
+      if (!mesh.visible && !record.glass.some((glass) => glass.standsInFor(mesh))) continue;
       const look = this.rowLookOf(record, row);
       if (look.alpha === OPAQUE_ALPHA) continue;
       const glass = byLook.get(look.key) ?? { look, rows: [], items: 0 };
@@ -2437,7 +2466,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       glass.rows.push(mesh);
       byLook.set(look.key, glass);
     }
-    return byLook.values();
+    return [...byLook.values()];
   }
 
   private rowLookOf({ rows: { meshes }, tier }: ChunkRecord, row: number): MaterialLook {
@@ -2452,17 +2481,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.glassBytes -= glass.bytes;
     record.dropGlass(glass);
     this.drawnRowsChanged();
-    if (!this.glassLeftOut) return;
-    this.glassLeftOut = false;
-    for (const { body } of this.vehicles.values()) this.retryLeftOutGlass(body);
-    for (let i = 0; i < this.chunkList.length; i++) {
-      const chunk = this.chunkList[i];
-      if (chunk) this.retryLeftOutGlass(chunk);
-    }
+    this.retryLeftOutGlass();
   }
 
-  private retryLeftOutGlass(record: ChunkRecord): void {
-    if (record.glassLeftOut) this.joinGlassOf(record);
+  private retryLeftOutGlass(): void {
+    if (!this.glassLeftOut) return;
+    this.glassLeftOut = false;
+    for (const { body } of this.vehicles.values()) if (body.glassLeftOut) this.joinGlassOf(body);
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (record?.glassLeftOut) this.joinGlassOf(record);
+    }
   }
 
   private mergeOnceRested(record: ChunkRecord): void {
@@ -5473,7 +5502,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (record) this.placeChunk(key, record.page);
     }
     this.rebuildKeys.length = 0;
-    if (this.retieredRecords.length > 0) this.retryOutOfRoom(this.chunkMerging);
+    if (this.retieredRecords.length > 0) {
+      this.retryOutOfRoom(this.chunkMerging);
+      this.retryLeftOutGlass();
+    }
     for (const record of this.retieredRecords) {
       if (record.maskedMatrices !== null || this.chunkWaits(record)) this.maskStandIns(record);
     }

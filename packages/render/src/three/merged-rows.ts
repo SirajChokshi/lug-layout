@@ -9,6 +9,7 @@ import {
   type Material,
   type Scene,
 } from "three/webgpu";
+import { bodyCornersOf } from "./body-corners.ts";
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import {
@@ -32,6 +33,7 @@ export interface RowShape {
   readonly normals: ArrayLike<number>;
   readonly vertices: Uint32Array;
   readonly corners: Uint32Array;
+  readonly bodyVertices: number;
   readonly fixedColors: Uint32Array | null;
 }
 
@@ -49,8 +51,11 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
   const vertexOf = new Int32Array(position.count).fill(UNUSED);
   const vertices = new Uint32Array(Math.min(index.count, position.count));
   const corners = new Uint32Array(index.count);
+  const bodyCorners = bodyCornersOf(geometry);
   let used = 0;
+  let bodyVertices = 0;
   for (let c = 0; c < corners.length; c++) {
+    if (c === bodyCorners) bodyVertices = used;
     const source = index.getX(c);
     if (vertexOf[source] === UNUSED) {
       vertexOf[source] = used;
@@ -64,6 +69,7 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
     normals: geometry.getAttribute("normal").array,
     vertices: drawn,
     corners,
+    bodyVertices: bodyVertices || used,
     fixedColors: fixedColorsOf(geometry, drawn),
   };
 }
@@ -177,6 +183,10 @@ export class MergedVertices {
     }
     this.vertex = first + vertices.length;
     this.corner = firstCorner + corners.length;
+  }
+
+  get vertices(): number {
+    return this.vertex;
   }
 
   get bytes(): number {

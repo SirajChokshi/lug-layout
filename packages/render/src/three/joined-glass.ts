@@ -1,4 +1,5 @@
 import {
+  Box3,
   Matrix4,
   Mesh,
   OrthographicCamera,
@@ -21,9 +22,13 @@ import {
 import type { ColorIndexedMesh } from "./plastic-materials.ts";
 
 const LEVEL_VIEW = 1e-6;
+const VECTOR_FLOATS = 3;
+const WITHIN_CHUNK = 1 / 64;
 
 const toGlass = new Matrix4();
 const eye = new Vector3();
+const vertex = new Vector3();
+const body = new Box3();
 
 function placeEye(camera: Camera, mesh: Mesh): void {
   toGlass.copy(mesh.matrixWorld).invert();
@@ -99,7 +104,7 @@ class JoinedRow {
     if (!placed) throw new Error("only see-through rows are joined as glass");
     const { matrices, colorIndices, from } = placed;
     for (let instance = 0; instance < this.count; instance++) {
-      merged.box.makeEmpty();
+      const vertices = merged.vertices;
       merged.add(
         shape,
         matrices,
@@ -107,18 +112,18 @@ class JoinedRow {
         colorIndices[from + instance] ?? 0,
         edgeIdOfInstance(this.edgeId, instance),
       );
-      merged.box.min.toArray(boxes, (first + instance) * BOX_FLOATS);
-      merged.box.max.toArray(boxes, (first + instance) * BOX_FLOATS + 3);
+      body.makeEmpty();
+      for (let v = vertices; v < vertices + shape.bodyVertices; v++) {
+        body.expandByPoint(vertex.fromArray(merged.positions, v * VECTOR_FLOATS));
+      }
+      body.min.toArray(boxes, (first + instance) * BOX_FLOATS);
+      body.max.toArray(boxes, (first + instance) * BOX_FLOATS + VECTOR_FLOATS);
     }
   }
 }
 
-function sphereAround(boxes: Float32Array, merged: MergedVertices): Sphere {
-  const { box } = merged;
-  box.makeEmpty();
-  const corner = new Vector3();
-  for (let o = 0; o < boxes.length; o += 3) box.expandByPoint(corner.fromArray(boxes, o));
-  return box.getBoundingSphere(new Sphere());
+function sortedWithinChunk({ center, radius }: Sphere): Sphere {
+  return new Sphere(center.clone().multiplyScalar(WITHIN_CHUNK), radius);
 }
 
 export class JoinedGlass {
@@ -156,8 +161,8 @@ export class JoinedGlass {
     const geometry = merged.geometry();
     const { index } = geometry;
     if (!index) throw new Error("joined glass is drawn by its index");
-    const sphere = sphereAround(boxes, merged);
-    geometry.boundingSphere = sphere;
+    const sphere = merged.box.getBoundingSphere(new Sphere());
+    geometry.boundingSphere = sortedWithinChunk(sphere);
     this.bytes = merged.bytes;
     const order = new GlassOrder(boxes, items);
     this.mesh = new GlassMesh(geometry, materialAt(tier), sphere, order, index, firstCorners);
@@ -168,6 +173,14 @@ export class JoinedGlass {
       dropUploadedVertices(geometry);
       this.mesh.onAfterRender = Mesh.prototype.onAfterRender;
     };
+  }
+
+  joins(rows: ReadonlyArray<ColorIndexedMesh>): boolean {
+    return this.rows.length === rows.length && this.rows.every(({ row }, i) => row === rows[i]);
+  }
+
+  standsInFor(mesh: ColorIndexedMesh): boolean {
+    return this.mesh.visible && this.rows.some(({ row }) => row === mesh);
   }
 
   showAt(tier: number): void {
@@ -181,5 +194,6 @@ export class JoinedGlass {
   giveBack(): void {
     if (this.mesh.visible) for (const { row } of this.rows) row.visible = true;
     this.mesh.geometry.dispose();
+    this.mesh.dispose();
   }
 }

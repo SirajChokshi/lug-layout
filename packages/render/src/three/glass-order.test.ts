@@ -89,28 +89,62 @@ it("compares two boxes along every axis they stand apart on, so three that can't
   expect(drawnFrom(order, [260, 300, 280])).toEqual([1, 2, 0]);
 });
 
-it("draws every box once when each hides the next in a ring", () => {
-  const order = orderOf([
-    [
-      [0, 0, 0],
-      [100, 10, 10],
-    ],
-    [
-      [90, -5, -90],
-      [100, 0, 10],
-    ],
-    [
-      [90, -5, -90],
-      [100, 100, -80],
-    ],
-    [
-      [0, 5, -90],
-      [10, 100, 10],
-    ],
-  ]);
+const RING: ReadonlyArray<Box> = [
+  [
+    [0, 0, 0],
+    [100, 10, 10],
+  ],
+  [
+    [90, -5, -90],
+    [100, 0, 10],
+  ],
+  [
+    [90, -5, -90],
+    [100, 100, -80],
+  ],
+  [
+    [0, 5, -90],
+    [10, 100, 10],
+  ],
+];
+const IN_FRONT_OF_THE_RING: Box = [
+  [10, 70, -40],
+  [40, 100, -20],
+];
 
-  expect(drawnFrom(order, [500, 500, 500]).toSorted()).toEqual([0, 1, 2, 3]);
+it("draws every box once when each hides the next in a ring, and one that stands in front of them after the one it hides", () => {
+  const eye: Point = [500, 500, 500];
+  const [front = -1, , , , behind = -1] = [0, 1, 2, 3, 4].map((box) =>
+    drawnFrom(orderOf([IN_FRONT_OF_THE_RING, ...RING]), eye).indexOf(box),
+  );
+
+  expect(drawnFrom(orderOf(RING), eye).toSorted()).toEqual([0, 1, 2, 3]);
+  expect(front).toBeGreaterThan(behind);
 });
+
+const LOWER: Box = [
+  [0, 0, 0],
+  [4, 100, 80],
+];
+const UPPER: Box = [
+  [0, 96, 0],
+  [4, 196, 80],
+];
+
+it.each([
+  { listed: "lower first", boxes: [LOWER, UPPER], above: [0, 1], below: [1, 0] },
+  { listed: "upper first", boxes: [UPPER, LOWER], above: [1, 0], below: [0, 1] },
+])(
+  "draws the nearer of two panes that stand on each other in one plane last, whichever way their ends overlap, $listed",
+  ({ boxes, above, below }) => {
+    const order = orderOf(boxes);
+
+    expect({
+      above: drawnFrom(order, [300, 500, 40]),
+      below: drawnFrom(order, [300, -500, 40]),
+    }).toEqual({ above, below });
+  },
+);
 
 const CELLS = 5;
 const CELL_LDU = 40;

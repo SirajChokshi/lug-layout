@@ -4716,7 +4716,7 @@ describe("a chunk's see-through parts", () => {
       waits: false,
       fromFront: [0, 40, 80, 120],
       fromBehind: [120, 80, 40, 0],
-      fromAmong: [0, 40, 120, 80],
+      fromAmong: [0, 120, 80, 40],
     });
   });
 

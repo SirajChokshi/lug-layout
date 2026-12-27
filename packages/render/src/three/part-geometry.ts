@@ -7,6 +7,7 @@ import {
 } from "@brr/catalog";
 import { BufferAttribute, BufferGeometry } from "three/webgpu";
 import { COLOR_CHANNELS, INSTANCE_MATRIX_FLOATS } from "../scene-backend.ts";
+import { markBodyCorners } from "./body-corners.ts";
 import { ColoredMeshBuilder } from "./colored-mesh-builder.ts";
 import { boxAround, sphereAround } from "./drawn-bounds.ts";
 import { OPAQUE_ALPHA } from "./plastic-materials.ts";
@@ -222,7 +223,7 @@ export function studdedBodyGeometry(
     }
     vertex += piece.positions.length / 3;
   }
-  return geometry(positions, normals, indices);
+  return markBodyCorners(geometry(positions, normals, indices), body?.indices.length ?? 0);
 }
 
 export interface FixedColorGeometry {
@@ -260,6 +261,8 @@ export function fixedColorGeometries(
       color,
     );
   }
+  const bodyCorners = new Map<number, number>();
+  for (const [alpha, builder] of builders) bodyCorners.set(alpha, builder.corners);
   if (translucentStuds) {
     const { studs, primitives } = translucentStuds;
     for (let s = 0; s < studs.studPrimitiveIndex.length; s++) {
@@ -275,7 +278,8 @@ export function fixedColorGeometries(
     const built = builder.build();
     if (!built) continue;
     const { positions, normals, indices, colors } = built;
-    result.push({ alpha, geometry: geometry(positions, normals, indices, colors) });
+    const colored = geometry(positions, normals, indices, colors);
+    result.push({ alpha, geometry: markBodyCorners(colored, bodyCorners.get(alpha) ?? 0) });
   }
   return result;
 }

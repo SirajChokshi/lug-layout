@@ -20,6 +20,10 @@ export class ColoredMeshBuilder {
     this.mostVertices = Math.max(this.mostVertices, mesh.positions.length / 3);
   }
 
+  get corners(): number {
+    return this.indexCount;
+  }
+
   build(): ColoredMeshArrays | undefined {
     if (this.indexCount === 0) return undefined;
     const indices = new Uint32Array(this.indexCount);

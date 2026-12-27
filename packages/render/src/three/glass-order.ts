@@ -30,17 +30,23 @@ function facesPassed(faces: Float64Array, eye: number): number {
 
 export class GlassOrder {
   readonly drawn: Uint16Array;
-  private readonly waiting: Uint16Array;
+  private readonly farthestFirst: Uint16Array;
+  private readonly farness: Float64Array;
+  private readonly placed: Uint8Array;
   private readonly faces: ReadonlyArray<Float64Array>;
   private readonly passed = new Int32Array(AXES).fill(-2);
   private readonly eye = new Float64Array(AXES);
+  private slot = 0;
+  private changed = false;
 
   constructor(
     private readonly boxes: Float32Array,
     readonly items: number,
   ) {
     this.drawn = new Uint16Array(items);
-    this.waiting = new Uint16Array(items);
+    this.farthestFirst = Uint16Array.from({ length: items }, (_, item) => item);
+    this.farness = new Float64Array(items);
+    this.placed = new Uint8Array(items);
     this.faces = Array.from({ length: AXES }, (_, axis) => facesAlong(boxes, items, axis));
   }
 
@@ -63,52 +69,73 @@ export class GlassOrder {
 
   private reorder(): boolean {
     this.compareAll();
-    const { items, drawn, waiting } = this;
-    let changed = false;
-    for (let slot = 0; slot < items; slot++) {
-      const item = this.nextDrawn();
-      waiting[item] = items;
-      for (let other = 0; other < items; other++) {
-        if (earlier[item * items + other] === 1 && (waiting[other] ?? 0) < items) {
-          waiting[other] = (waiting[other] ?? 0) - 1;
-        }
-      }
-      if (drawn[slot] === item) continue;
-      drawn[slot] = item;
-      changed = true;
-    }
-    return changed;
+    this.sortByFarness();
+    this.placed.fill(0);
+    this.slot = 0;
+    this.changed = false;
+    for (let i = 0; i < this.items; i++) this.placeBehindFirst(this.farthestFirst[i] ?? 0);
+    return this.changed;
   }
 
-  private nextDrawn(): number {
-    const { items, waiting } = this;
-    let next = 0;
-    for (let item = 1; item < items; item++) {
-      if ((waiting[item] ?? 0) < (waiting[next] ?? 0)) next = item;
+  private placeBehindFirst(item: number): void {
+    const { items, placed, drawn } = this;
+    if (placed[item] === 1) return;
+    placed[item] = 1;
+    for (let i = 0; i < items; i++) {
+      const other = this.farthestFirst[i] ?? 0;
+      if (placed[other] === 0 && earlier[other * items + item] === 1) this.placeBehindFirst(other);
     }
-    return next;
+    if (drawn[this.slot] !== item) {
+      drawn[this.slot] = item;
+      this.changed = true;
+    }
+    this.slot++;
+  }
+
+  private sortByFarness(): void {
+    const { items, farthestFirst, farness } = this;
+    for (let item = 0; item < items; item++) farness[item] = this.farnessOf(item);
+    for (let i = 1; i < items; i++) {
+      const item = farthestFirst[i] ?? 0;
+      const far = farness[item] ?? 0;
+      let at = i;
+      for (; at > 0 && (farness[farthestFirst[at - 1] ?? 0] ?? 0) < far; at--) {
+        farthestFirst[at] = farthestFirst[at - 1] ?? 0;
+      }
+      farthestFirst[at] = item;
+    }
+  }
+
+  private farnessOf(item: number): number {
+    const { boxes, eye } = this;
+    let farness = 0;
+    for (let axis = 0; axis < AXES; axis++) {
+      const at = eye[axis] ?? 0;
+      if (Number.isNaN(at)) continue;
+      const low = boxes[item * BOX_FLOATS + axis] ?? 0;
+      const middle = (low + (boxes[item * BOX_FLOATS + AXES + axis] ?? 0)) / 2;
+      farness += Number.isFinite(at) ? (middle - at) ** 2 : -Math.sign(at) * middle;
+    }
+    return farness;
   }
 
   private compareAll(): void {
-    const { items, waiting } = this;
+    const { items } = this;
     if (earlier.length < items * items) earlier = new Uint8Array(items * items);
-    waiting.fill(0);
     for (let a = 0; a < items; a++) {
       earlier[a * items + a] = 0;
       for (let b = a + 1; b < items; b++) {
         const first = this.hidden(a, b);
         earlier[a * items + b] = first === FIRST ? 1 : 0;
         earlier[b * items + a] = first === SECOND ? 1 : 0;
-        if (first === FIRST) waiting[b] = (waiting[b] ?? 0) + 1;
-        if (first === SECOND) waiting[a] = (waiting[a] ?? 0) + 1;
       }
     }
   }
 
   private hidden(a: number, b: number): number {
     const { boxes, eye } = this;
-    let widest = Number.NEGATIVE_INFINITY;
-    let hiddenOnWidest = 0;
+    let mostApart = Number.NEGATIVE_INFINITY;
+    let hiddenOnMostApart = 0;
     let apart = false;
     let hidden = 0;
     for (let axis = 0; axis < AXES; axis++) {
@@ -116,23 +143,24 @@ export class GlassOrder {
       const aHigh = boxes[a * BOX_FLOATS + AXES + axis] ?? 0;
       const bLow = boxes[b * BOX_FLOATS + axis] ?? 0;
       const bHigh = boxes[b * BOX_FLOATS + AXES + axis] ?? 0;
-      const aBelow = bLow - aHigh >= aLow - bHigh;
-      const gap = aBelow ? bLow - aHigh : aLow - bHigh;
+      const between = bLow + bHigh - aLow - aHigh;
+      const aBelow = between >= 0;
       const at = eye[axis] ?? 0;
       const seenFromAbove = at >= (aBelow ? bLow : aLow);
       const seenFromBelow = at < (aBelow ? aHigh : bHigh);
       const behind =
         seenFromAbove === seenFromBelow ? 0 : seenFromAbove === aBelow ? FIRST : SECOND;
-      if (gap > widest) {
-        widest = gap;
-        hiddenOnWidest = behind;
+      const apartness = Math.abs(between) / (aHigh - aLow + bHigh - bLow);
+      if (apartness > mostApart) {
+        mostApart = apartness;
+        hiddenOnMostApart = behind;
       }
-      if (gap < -TOUCHING_LDU) continue;
+      if ((aBelow ? bLow - aHigh : aLow - bHigh) < -TOUCHING_LDU) continue;
       if (behind === 0) return 0;
       if (apart && behind !== hidden) return 0;
       apart = true;
       hidden = behind;
     }
-    return apart ? hidden : hiddenOnWidest;
+    return apart ? hidden : hiddenOnMostApart;
   }
 }
