@@ -443,12 +443,13 @@ export class InputController implements IInputController {
       this.runMatch(match, press.timeStampMs);
     }
     if (
-      drivesHeldPart(match.id) &&
       focus.kind === "control" &&
       !focus.inDialog &&
-      (holdsPart(this.editor.snapshot()) ||
-        holdsPaste(this.editor.snapshot()) ||
-        this.editor.snapshot().mode === "track")
+      (match.id === "paste" ||
+        (drivesHeldPart(match.id) &&
+          (holdsPart(this.editor.snapshot()) ||
+            holdsPaste(this.editor.snapshot()) ||
+            this.editor.snapshot().mode === "track")))
     ) {
       return "editor-layout";
     }

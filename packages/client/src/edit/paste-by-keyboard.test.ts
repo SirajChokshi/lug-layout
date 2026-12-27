@@ -1,7 +1,7 @@
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
 import { toolHints } from "../commands/tool-hints.ts";
-import { LAYOUT_FOCUS } from "../input/key-focus.ts";
+import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
 import { INPUT_CONTROLLER, SIM_WORKER_FACTORY } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -12,6 +12,12 @@ const ON_LAYOUT = { x: 200, z: 440 };
 const FAR_STUDS = 8;
 const TOWER_BRICKS = 5;
 const RAY_LENGTH_LDU = 10_000;
+const TOOLBAR_BUTTON = {
+  kind: "control",
+  role: "button",
+  origin: "keyboard",
+  inDialog: false,
+} satisfies KeyFocus;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -30,7 +36,10 @@ async function copiedBrick() {
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   const input = container.get(INPUT_CONTROLLER);
-  const press = (key: string, modifiers: { ctrlKey?: boolean; shiftKey?: boolean } = {}) =>
+  const press = (
+    key: string,
+    changes: { ctrlKey?: boolean; shiftKey?: boolean; focus?: KeyFocus } = {},
+  ) =>
     input.keyDown({
       key,
       ctrlKey: false,
@@ -41,7 +50,7 @@ async function copiedBrick() {
       composing: false,
       timeStampMs: 0,
       focus: LAYOUT_FOCUS,
-      ...modifiers,
+      ...changes,
     });
   const placed = () => {
     const { x, z } = editor.dump().placements;
@@ -140,6 +149,28 @@ it(
       dropped: { ...ON_LAYOUT, yPlates: topLdu / PLATE_LDU },
       gesture: null,
       cursor: null,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "drops a copy pasted while a toolbar button has the keyboard focus on the next Enter, for the layout takes the focus, unless the button is in a dialog",
+  async () => {
+    const { editor, press, placed } = await copiedBrick();
+    editor.pointerLeave();
+
+    const pasted = press("v", { ctrlKey: true, focus: TOOLBAR_BUTTON });
+    const focus = pasted === "editor-layout" ? LAYOUT_FOCUS : TOOLBAR_BUTTON;
+    const entered = press("Enter", { focus });
+    const dropped = { bricks: placed().length, gesture: editor.snapshot().gesture };
+    const inDialog = press("v", { ctrlKey: true, focus: { ...TOOLBAR_BUTTON, inDialog: true } });
+
+    expect({ pasted, entered, dropped, inDialog }).toEqual({
+      pasted: "editor-layout",
+      entered: "editor",
+      dropped: { bricks: 2, gesture: null },
+      inDialog: "editor",
     });
   },
   TIMEOUT_MS,
