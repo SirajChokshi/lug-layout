@@ -1,5 +1,7 @@
 #[path = "blocker_cases.rs"]
 mod blockers;
+#[path = "ramp_cases.rs"]
+mod ramp_cases;
 #[path = "../../brick-layout/tests/random/mod.rs"]
 mod random;
 
@@ -8,6 +10,7 @@ use std::f64::consts::PI;
 
 use blockers::{any_blocker, any_covering};
 use brick_math::trig::{cos, planar_length, sin};
+use ramp_cases::{any_arming, any_band, any_ramp_question, ramp_answer, ramp_kit, ramp_scene};
 use random::Random;
 
 use super::*;
@@ -223,8 +226,8 @@ impl Scene {
                 None => state.clearance_drop(handle as u32),
             }
         }
-        for (kit, ask) in self.ramps.iter().filter(|_| ramps) {
-            assert_eq!(asked(&mut state, *kit, ask), 0);
+        if ramps {
+            state.tracks.ramps = ramp_scene(&self.ramps, pieces);
         }
         state
     }
@@ -265,20 +268,45 @@ fn verdict(seed: u64, out: &[u32]) -> (bool, Vec<u32>) {
 
 type Said = (i32, Vec<u32>);
 
+fn begun(site: &mut StrokeSite<'_>, ask: &Ask) -> Drag {
+    let start = ask.floats[..COEFFICIENTS].try_into().unwrap();
+    if ask.op == OP_STUDLESS {
+        let frames = ask.words[1..].iter().map(|&frame| frame as usize);
+        let scan = StudlessScan::new(site, frames.collect(), start, ask.headings[0], ask.owners);
+        return Drag::Studless(scan.unwrap());
+    }
+    let entry = Entry {
+        connector: [0.0; COEFFICIENTS],
+        heading: 8,
+    };
+    let stroke = 3 * ask.words[2] as usize;
+    let goal = Goal {
+        coefficients: ask.floats[COEFFICIENTS..2 * COEFFICIENTS]
+            .try_into()
+            .unwrap(),
+        heading: ask.headings[1],
+        owner: ask.owners[1],
+    };
+    let from = FollowStart {
+        stroke: StrokePath::of(&ask.floats[ask.floats.len() - stroke..]).unwrap(),
+        start,
+        heading: ask.headings[0],
+        entries: vec![entry; ask.words[1] as usize],
+        goal: (ask.words[0] & FLAG_GOAL != 0).then_some(goal),
+        start_owner: ask.owners[0],
+        clears: ask.words[0] & FLAG_CLEARS != 0,
+        from_arc: 0.0,
+    };
+    Drag::Follow(Box::new(Follow::new(site, from).unwrap()))
+}
+
 fn alone(scene: &Scene, pieces: &[Piece], kit: u32, ask: &Ask, seed: u64) -> Vec<Said> {
     let armed = scene.arms && scene.last_armed == (kit, ask.clearance);
     let mut state = scene.opened(pieces, armed);
-    let handle = asked(&mut state, kit, ask) as usize;
-    let Some(Job {
-        work: Work::Drag(mut drag),
-        ..
-    }) = state.tracks.jobs[handle].take()
-    else {
-        return Vec::new();
-    };
     let handles = [kit, ask.clearance as u32, ask.tops as u32];
     let run = |site: &mut StrokeSite<'_>| {
         let mut said = Vec::new();
+        let mut drag = begun(site, ask);
         loop {
             let (status, out) = told(&mut drag, site);
             said.push((status, out));
@@ -468,84 +496,6 @@ fn any_run(random: &mut Random, scene: &Scene, pieces: &[Piece]) -> Ask {
     }
 }
 
-fn ramp_kit(pieces: &[Piece]) -> Ask {
-    let mut words = vec![pieces.len() as u32, pieces.len() as u32];
-    let mut floats = Vec::new();
-    for (index, piece) in pieces.iter().enumerate() {
-        words.extend([index as u32, u32::from(index != 2)]);
-        floats.extend([0.0, 0.0, 0.0, 2.0, 4.0]);
-        floats.extend([0.0; COEFFICIENTS]);
-        floats.push(8.0);
-        floats.extend(piece.step);
-        floats.push(f64::from(piece.turn));
-        let [near, far] = [0.5, STRAIGHT - 0.5].map(|along| along * 16.0 * STUD);
-        let side = 1.5 * 16.0 * STUD;
-        floats.extend([near, -side, near, side, far, -side, far, side]);
-    }
-    Ask {
-        op: OP_RAMP_KIT,
-        words,
-        floats,
-        ..Ask::default()
-    }
-}
-
-fn any_band(random: &mut Random, scene: &Scene) -> Ask {
-    let [clearance, tops] = scene.two_near_armed(random);
-    let low = random.below(7) as u32;
-    let mut words = vec![low, low + random.below(3) as u32];
-    for handle in [clearance, tops] {
-        let count = scene.standing(handle).len();
-        words.push(count as u32);
-        words.extend((0..count).map(|_| random.below(4) as u32));
-    }
-    words.push(0);
-    Ask {
-        op: OP_RAMP_BAND,
-        clearance,
-        tops,
-        words,
-        floats: vec![0.0],
-        ..Ask::default()
-    }
-}
-
-fn any_arming(random: &mut Random, scene: &Scene) -> Ask {
-    let bands = scene.ramps.iter().filter(|(_, ask)| ask.op == OP_RAMP_BAND);
-    let known: Vec<usize> = bands.map(|(_, ask)| ask.clearance).collect();
-    let clearance = match known.len() {
-        0 => scene.any_two(random)[0],
-        count => known[random.below(count)],
-    };
-    let words = vec![
-        u32::from(!odds(random, 5)),
-        random.below(4) as u32,
-        2 + random.below(6) as u32,
-        1 + random.below(2) as u32,
-    ];
-    Ask {
-        op: OP_RAMP_DRAG,
-        clearance,
-        tops: clearance,
-        words,
-        ..Ask::default()
-    }
-}
-
-fn any_ramp_question(random: &mut Random, scene: &Scene) -> Ask {
-    let pose = any_pose(random);
-    let rests = odds(random, 2);
-    let mut ask = any_arming(random, scene);
-    ask.op = if rests { OP_RAMP_REST } else { OP_RAMP_END };
-    ask.headings[0] = pose.heading;
-    ask.owners[0] = random.below(6) as i32 - 1;
-    ask.words = [3, if rests { 7 } else { 2 }, if rests { 4 } else { 8 }]
-        .map(|limit| random.below(limit) as u32)
-        .to_vec();
-    ask.floats = pose.at.to_vec();
-    ask
-}
-
 #[test]
 fn a_track_drag_kept_open_among_others_edits_and_questions_answers_as_one_alone_would() {
     let pieces = [0, 1, -1].map(piece);
@@ -613,19 +563,22 @@ fn a_track_drag_kept_open_among_others_edits_and_questions_answers_as_one_alone_
                     }
                 }
                 5..=7 => {
-                    let (kit, ask) = match scene.ramps.first() {
-                        Some(&(kit, _)) if random.below(7) > 0 => (
-                            kit,
-                            if odds(random, 3) {
-                                any_arming(random, &scene)
-                            } else {
-                                any_band(random, &scene)
-                            },
-                        ),
-                        _ => (kit, ramp_kit(&pieces)),
+                    let (kit, asks) = match scene.ramps.first() {
+                        Some(&(kit, _)) if random.below(7) > 0 => {
+                            let count = 1 + random.below(4);
+                            let mut asks: Vec<Ask> =
+                                (0..count).map(|_| any_band(random, &scene)).collect();
+                            if odds(random, 2) {
+                                asks = vec![any_arming(random, &scene)];
+                            }
+                            (kit, asks)
+                        }
+                        _ => (kit, vec![ramp_kit(&pieces)]),
                     };
-                    assert_eq!(asked(&mut state, kit, &ask), 0, "{told}");
-                    scene.stage(kit, ask);
+                    for ask in asks {
+                        assert_eq!(asked(&mut state, kit, &ask), 0, "{told}");
+                        scene.stage(kit, ask);
+                    }
                 }
                 8..=11 => {
                     let ask = any_run(random, &scene, &pieces);
@@ -670,8 +623,10 @@ fn a_track_drag_kept_open_among_others_edits_and_questions_answers_as_one_alone_
                 21 | 22 => {
                     let ask = any_ramp_question(random, &scene);
                     let kit = scene.ramps.first().map_or(kit, |&(kit, _)| kit);
-                    let wanted = asked(&mut scene.opened(&pieces, true), kit, &ask);
-                    note("a ramp rests", wanted == 1);
+                    let wanted = ramp_answer(&scene.opened(&pieces, true), kit, &ask);
+                    let ends = ask.op == OP_RAMP_END;
+                    note("a ramp rests", wanted == 1 && !ends);
+                    note("a ramp's end is seated", wanted == 1 && ends);
                     assert_eq!(asked(&mut state, kit, &ask), wanted, "{told}, {ask:?}");
                 }
                 23 => {
