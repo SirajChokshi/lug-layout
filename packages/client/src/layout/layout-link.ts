@@ -548,10 +548,12 @@ class AnswerStore {
   }
 
   private setRoom(room: number): void {
-    this.room = room;
-    this.words = new Float64Array(room);
-    this.starts = new Int32Array(room / RECORD_WORDS);
+    const words = new Float64Array(room);
+    const starts = new Int32Array(room / RECORD_WORDS);
     this.owners = Array.from({ length: room / RECORD_WORDS }, () => null);
+    this.words = words;
+    this.starts = starts;
+    this.room = room;
     this.oldest = 0;
     this.restart();
   }
@@ -636,6 +638,7 @@ class AnswerSlot {
     this.answerAt = this.store.write(this, answer, count);
     this.answerCount = count;
     this.answered = true;
+    this.repeats = false;
   }
 
   read(cursor: LayoutCursor): LayoutCursor {
@@ -2387,8 +2390,12 @@ export class LayoutLink {
       this.find(op, generation, generationB, hash, args, argCount) ??
       (claims ? this.claim(op, generation, generationB, hash, args, argCount) : null);
     if (!slot) return;
+    this.keep(slot, reply.answer, reply.answerCount, reply.error);
+  }
+
+  private keep(slot: AnswerSlot, answer: Float64Array, count: number, error: unknown): void {
     slot.used = ++this.uses;
-    slot.answerWith(reply.answer, reply.answerCount, reply.error);
+    if (!slot.answered) slot.answerWith(answer, count, error);
   }
 
   private landedHover(reply: Extract<LayoutReply, { kind: "hovered" }>, follow: number): void {
@@ -2450,8 +2457,7 @@ export class LayoutLink {
       const slot =
         this.find(op, lane, laneB, hash, args, argCount) ??
         this.claim(op, lane, laneB, hash, args, argCount);
-      slot.used = ++this.uses;
-      slot.answerWith(this.hoverArgsView(answerAt, answerCount), answerCount, reply.error);
+      this.keep(slot, this.hoverArgsView(answerAt, answerCount), answerCount, reply.error);
     }
     const lifted = words[HOVER_REPLY.lifted] ?? 0;
     if (!followUp) {
