@@ -3815,6 +3815,80 @@ footer a {
   pointer-events: none;
 }
 
+.signal-mark {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+}
+
+.signal-mark-light {
+  fill: var(--surface-panel-solid);
+  stroke: var(--text-primary);
+  stroke-width: 2;
+}
+
+.signal-mark[data-state="stop"] .signal-mark-light {
+  fill: var(--status-danger);
+  stroke: var(--surface-panel-solid);
+}
+
+.signal-mark[data-state="go"] .signal-mark-light {
+  fill: var(--status-ok);
+  stroke: var(--surface-panel-solid);
+}
+
+.signal-mark[data-state="off"] .station-mark-label {
+  fill: var(--text-primary);
+}
+
+.signal-mark:focus-visible .signal-mark-light {
+  stroke: var(--focus-visible);
+  stroke-width: 3;
+}
+
+.play-signals h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
+}
+
+.play-signal-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.play-signal-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.play-signal-name {
+  overflow-wrap: anywhere;
+}
+
+.play-signal-actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.play-signal-actions button[data-signal-set="stop"][aria-pressed="true"] {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.play-signal-actions button[data-signal-set="go"][aria-pressed="true"] {
+  background: var(--status-ok-soft);
+  color: var(--status-ok);
+}
+
 .switch-lever {
   color: var(--text-primary);
   pointer-events: auto;
@@ -4031,6 +4105,21 @@ footer a {
 
 .play-run-all {
   width: 100%;
+}
+
+.play-coupling {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.play-coupling h3,
+.play-coupling p {
+  margin: 0;
+}
+
+.play-coupling h3 {
+  font-size: inherit;
 }
 
 .play-train-route-row {

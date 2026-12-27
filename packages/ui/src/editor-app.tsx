@@ -89,6 +89,7 @@ import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { ShowcaseBar, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
+import { SignalMarks } from "./signal-marks.tsx";
 import { StationMarks, SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
 import { TrainTags } from "./train-tags.tsx";
@@ -721,6 +722,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <StationMarks play={play} />
+      <SignalMarks play={play} />
       <HotbarDock
         editor={editor}
         snapshot={snapshot}

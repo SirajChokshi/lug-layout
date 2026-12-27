@@ -179,6 +179,8 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     trainZLdu: 0,
     switches: [],
     stations: [],
+    signals: [],
+    choosingSignals: false,
     markingStations: false,
     stationsNotice: null,
     autopilot: "off",
