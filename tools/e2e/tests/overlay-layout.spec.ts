@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   EditorPage,
   STUD,
@@ -36,7 +36,7 @@ const POINTERS = [
 
 const SHELL_MODES = ["build", "plan", "play"] as const;
 
-const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
+const MODES = ["select", "place", "track", "road", "notes", "plan"] as const;
 type Mode = (typeof MODES)[number];
 
 const COLUMN_STATES = [
@@ -45,6 +45,8 @@ const COLUMN_STATES = [
   { name: "side panel open", open: ["toggle-side-drawer"] },
   { name: "library, then side panel opened", open: ["toggle-library", "toggle-side-drawer"] },
 ] as const;
+
+const COLUMN_TOGGLES = ["toggle-library", "toggle-side-panel"] as const;
 
 const READY_TIMEOUT_MS = 150_000;
 const ACTION_TIMEOUT_MS = 30_000;
@@ -583,185 +585,358 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
   }).toEqual({ onScreen: true, pointerEvents: "none" });
 }
 
-for (const viewport of PHONE_VIEWPORTS) {
-  test.describe(`phone ${viewport.width}×${viewport.height}`, () => {
-    test.use({
-      viewport: { width: viewport.width, height: viewport.height },
-      hasTouch: true,
-      actionTimeout: ACTION_TIMEOUT_MS,
-    });
-    test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
-      page,
-    }) => {
-      await openEditor(page, "station-street");
-      const unreachable: Record<string, ReadonlyArray<string>> = {};
-      for (const mode of SHELL_MODES) {
-        await chooseShellMode(page, mode);
-        await settle(page);
-        unreachable[mode] = [
-          ...(await page.evaluate(unreachableToolstripControls)),
-          ...(await toolstripStopsClippedByTab(page)),
-        ];
-      }
-      expect(unreachable).toEqual({ build: [], plan: [], play: [] });
-    });
-
-    test("in the 2D plan over a raised run, the Levels menu stays reachable open and closed and its list stays on screen", async ({
-      page,
-    }) => {
-      const editor = await EditorPage.open(page);
-      for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
-      await editor.choose(TRACK_ITEM);
-      for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
-      await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
-      await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
-      await editor.escape();
-      await chooseShellMode(page, "plan");
-      await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
-      const levels = page.locator(".toolstrip").getByRole("button", { name: "Levels" });
-      await levels.scrollIntoViewIfNeeded();
-      await expect(levels).toBeInViewport({ ratio: 1 });
-      await expect(levels).toHaveAttribute("aria-expanded", "false");
-      expect(await page.evaluate(unreachableToolstripControls)).toEqual([]);
+async function expectOverlaysApartIn(page: Page, viewport: Viewport, mode: Mode): Promise<void> {
+  await enterMode(page, mode);
+  await expectLibraryListInView(page, viewport);
+  await expectLibraryHeadClickable(page);
+  await expectOverlaysApart(page, viewport);
+  const toggle = page.locator('[data-action="toggle-library"]');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expectOverlaysApart(page, viewport);
+  const { layout } = viewport;
+  const sideToggle = page.locator('[data-action="toggle-side-panel"]');
+  await expect(sideToggle).toHaveCount(layout === "compact" ? 1 : 0);
+  switch (layout) {
+    case "wide":
+      return;
+    case "compact":
+      await sideToggle.click();
+      await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
       await expectOverlaysApart(page, viewport);
-      const menu = page.locator(".toolstrip .menu-list");
-      for (const chosen of [RAISED_RUN_PLATES, 0] as const) {
-        await levels.tap();
-        await expect(levels).toHaveAttribute("aria-expanded", "true");
-        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
-        await menu.locator(`[data-action="level-${chosen}"]`).tap();
-        await expect(menu).toHaveCount(0);
-        await expect(levels).toHaveAttribute("aria-expanded", "false");
-        expect(await page.evaluate(unreachableToolstripControls)).toEqual([]);
-        await expectOverlaysApart(page, viewport);
-      }
-      await levels.tap();
-      await expect(levels).toHaveAttribute("aria-expanded", "true");
-      expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
-      await levels.tap();
-      await expect(menu).toHaveCount(0);
-      await expect(levels).toHaveAttribute("aria-expanded", "false");
-    });
-
-    test("every toolstrip button's tip is whole on screen when Tab reaches the button, in Build and Play", async ({
-      page,
-    }) => {
-      await openEditor(page);
-      const clipped: Record<string, ReadonlyArray<string>> = {};
-      for (const mode of ["build", "play"] as const) {
-        await chooseShellMode(page, mode);
-        clipped[mode] = await toolTipsOffScreenByTab(page);
-      }
-      expect(clipped).toEqual({ build: [], play: [] });
-    });
-
-    test("a drawer toggle opened from the keyboard keeps its tip down while its drawer is open", async ({
-      page,
-    }) => {
-      await openEditor(page);
-      const tipsShown: Record<string, boolean> = {};
-      for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
-        const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
-        await button.focus();
-        await page.keyboard.press("Shift+Tab");
-        await page.keyboard.press("Tab");
-        await expect(button).toBeFocused();
-        await page.keyboard.press("Enter");
-        await expect(button).toHaveAttribute("aria-expanded", "true");
-        await expect(button).toBeFocused();
-        tipsShown[toggle] = await button.locator(".tool-tip").isVisible();
-        await page.keyboard.press("Enter");
-        await expect(button).toHaveAttribute("aria-expanded", "false");
-      }
-      expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
-    });
-
-    test("a notice shown while a drawer is open stays painted whole above the drawer's top edge and keeps announcing in the Notices region", async ({
-      page,
-    }) => {
-      await openEditor(page, "station-street");
-      const notices = page.getByRole("region", { name: "Notices" });
-      await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
-      await expect(notices).toHaveCount(0);
-      const notice = notices.getByRole("alert");
-      for (const [toggle, drawer] of [
-        ["toggle-library", ".library"],
-        ["toggle-side-drawer", ".side-panel"],
-      ] as const) {
-        await showDrawer(page, toggle);
-        await settle(page);
-        await page.locator("input.model-file-import").setInputFiles(UNDRAWN_FILE);
-        await expect(notice).toContainText(UNDRAWN_FILE.name);
-        await settle(page);
-        const placed = await page.evaluate(noticeOverDrawer, drawer);
-        expect({
-          painted: placed.painted,
-          aboveDrawer: placed.noticeBottom <= placed.drawerTop,
-        }).toEqual({
-          painted: true,
-          aboveDrawer: true,
-        });
-        await expectOverlaysApart(page, viewport);
-        await notice.getByRole("button", { name: "Dismiss" }).click();
-        await expect(notices).toHaveCount(0);
-        await closeDrawers(page);
-      }
-    });
-
-    test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
-      page,
-    }) => {
-      await openEditor(page, "station-street");
-      await expect(page.locator(".canvas-key")).toBeVisible();
-      for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
-        await showDrawer(page, toggle);
-        await expectOverlaysApart(page, viewport);
-        await closeDrawers(page);
-      }
-    });
-
-    test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
-      page,
-    }) => {
-      await page.addInitScript(
-        (stored) => localStorage.setItem("brr.hotbar", stored),
-        JSON.stringify({
-          version: 1,
-          clock: 1,
-          slots: [{ item: GREEN_BASEPLATE, pick: GREEN_BASEPLATE, lastUsed: 1, pinned: false }],
-        }),
-      );
-      await openEditor(page, "station-street");
-      await enterMode(page, "place");
-      await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();
-      await expect(page.locator(".canvas-key")).toBeVisible();
-      const spills: Record<string, ReadonlyArray<string>> = {};
-      for (const { name, open } of COLUMN_STATES) {
-        await closeDrawers(page);
-        for (const toggle of open) await showDrawer(page, toggle);
-        await settle(page);
-        spills[name] = await page.evaluate(centreSpills);
-      }
-      expect(spills).toEqual(Object.fromEntries(COLUMN_STATES.map(({ name }) => [name, []])));
-    });
-
-    test("the Find palette's Layers command opens the side drawer on the Layers panel", async ({
-      page,
-    }) => {
-      await openEditor(page);
+      return;
+    case "narrow": {
       const drawerToggle = page.locator('.toolstrip [data-action="toggle-side-drawer"]');
-      await expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
-      await page.locator('.toolstrip [data-action="open-palette"]').tap();
-      await page.locator(".cmdk-input").fill("layers");
-      await page.locator('.cmdk-result[data-result="command:show-layers"]').tap();
-      await expect(page.locator(".cmdk")).toHaveCount(0);
+      await drawerToggle.click();
       await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
-      const layers = page.locator(".side-panel .layers-panel");
-      await expect(layers).toHaveJSProperty("open", true);
-      await expect(layers.locator("> summary")).toBeFocused();
-      await expect(layers.locator(".layer-list")).toBeInViewport();
+      await expect(page.locator(".side-panel")).toBeVisible();
+      await expectOverlaysApart(page, viewport);
+      return;
+    }
+    default: {
+      const unhandled: never = layout;
+      throw new Error(`unhandled layout ${String(unhandled)}`);
+    }
+  }
+}
+
+async function backToSelecting(page: Page, { layout }: Viewport): Promise<void> {
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "idle");
+  if (layout === "narrow") {
+    await closeDrawers(page);
+    return;
+  }
+  for (const action of COLUMN_TOGGLES) {
+    const folded = page.locator(`[data-action="${action}"][aria-expanded="false"]`);
+    if ((await folded.count()) > 0) await folded.click();
+    await expect(folded).toHaveCount(0);
+  }
+}
+
+async function expectStatusInTheStatusBar(page: Page): Promise<void> {
+  const placed = (): Promise<{
+    readonly footer: string;
+    readonly statusInFooter: boolean;
+    readonly dock: string;
+  }> =>
+    page.evaluate(() => {
+      const editor = document.querySelector(".editor");
+      const footer = document.querySelector(".editor-footer");
+      const status = document.querySelector(".tool-hud");
+      const dock = document.querySelector(".hotbar-dock")?.getBoundingClientRect();
+      if (!editor || !footer || !status || !dock) {
+        return { footer: "missing", statusInFooter: false, dock: "missing" };
+      }
+      const bar = footer.getBoundingClientRect();
+      const reach = (token: string): number =>
+        Number.parseFloat(getComputedStyle(editor).getPropertyValue(token));
+      const library = document.querySelector(".library")?.getBoundingClientRect();
+      const libraryDown = library !== undefined && library.bottom >= bar.top - 1;
+      const left = (libraryDown ? library.right : 0) + reach("--panel-gap");
+      const right = innerWidth - reach("--side-column") - reach("--panel-gap");
+      const floats =
+        dock.height === 0 ||
+        (Math.abs(bar.top - dock.bottom - reach("--panel-gap")) < 1 &&
+          Math.abs(dock.left - left - (right - dock.right)) < 1);
+      return {
+        footer: [bar.top, bar.height].map(Math.round).join(" "),
+        statusInFooter: footer.contains(status),
+        dock: floats
+          ? "floats"
+          : `at ${[dock.left, dock.top, dock.right, dock.bottom].map(Math.round).join(" ")}`,
+      };
     });
+  const seen: Array<Awaited<ReturnType<typeof placed>>> = [];
+  for (const mode of ["select", "place", "track"] as const) {
+    await enterMode(page, mode);
+    await settle(page);
+    seen.push(await placed());
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  }
+  const [selecting] = seen;
+
+  expect(seen.map(({ footer }) => footer)).toEqual(seen.map(() => selecting?.footer));
+  expect(seen.map(({ statusInFooter, dock }) => ({ statusInFooter, dock }))).toEqual(
+    seen.map(() => ({ statusInFooter: true, dock: "floats" })),
+  );
+}
+
+async function expectStatusBarUnscrolledByTheWheel(page: Page): Promise<void> {
+  const bar = page.locator(".editor-footer");
+  await bar.getByRole("link", { name: "Credits" }).hover();
+  await page.mouse.wheel(0, WHEEL_PX);
+  const scrolledPx = await page.evaluate(scrollTopAtRest, {
+    selector: ".editor-footer",
+    restFrames: SCROLL_REST_FRAMES,
   });
+  const hiddenPx = await bar.evaluate((footer) => footer.scrollHeight - footer.clientHeight);
+  expect({ hiddenPx, scrolledPx }).toEqual({ hiddenPx: 0, scrolledPx: 0 });
+}
+
+async function expectMenusInView(page: Page): Promise<void> {
+  const placements: Record<string, MenuPlacement> = {};
+  for (const [name, trigger] of [
+    ["File", page.locator(".menubar .menu-button", { hasText: "File" })],
+    ["Annotate", page.getByRole("button", { name: "Annotate", exact: true })],
+    ["Zoom", page.getByRole("button", { name: "Zoom", exact: true })],
+  ] as const) {
+    await trigger.click();
+    placements[name] = await page.locator(".menu-list").evaluate(menuPlacement);
+    await page.keyboard.press("Escape");
+  }
+  expect(placements).toEqual({
+    File: MENU_IN_VIEW,
+    Annotate: MENU_IN_VIEW,
+    Zoom: MENU_IN_VIEW,
+  });
+}
+
+async function expectMenusOverTheirButtonsWithoutAnchors(page: Page): Promise<void> {
+  await page.evaluate(withoutAnchorPositioning);
+  const placements: Record<string, MenuPlacement & { readonly overButton: boolean }> = {};
+  for (const name of ["Annotate", "Zoom"] as const) {
+    await page.getByRole("button", { name, exact: true }).click();
+    const list = page.locator(".toolstrip .menu-list");
+    placements[name] = {
+      ...(await list.evaluate(menuPlacement)),
+      overButton: await list.evaluate(overItsButton),
+    };
+    await page.keyboard.press("Escape");
+  }
+  const inView = { ...MENU_IN_VIEW, overButton: true };
+  expect(placements).toEqual({ Annotate: inView, Zoom: inView });
+}
+
+async function expectTipsDownWhileDrawersAreOpen(page: Page): Promise<void> {
+  const tipsShown: Record<string, boolean> = {};
+  for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
+    const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+    await button.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(button).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await expect(button).toBeFocused();
+    tipsShown[toggle] = await button.locator(".tool-tip").isVisible();
+    await page.keyboard.press("Enter");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+  }
+  expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
+}
+
+async function expectLayersCommandToOpenTheLayersPanel(page: Page): Promise<void> {
+  const drawerToggle = page.locator('.toolstrip [data-action="toggle-side-drawer"]');
+  await expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
+  await page.locator('.toolstrip [data-action="open-palette"]').tap();
+  await page.locator(".cmdk-input").fill("layers");
+  await page.locator('.cmdk-result[data-result="command:show-layers"]').tap();
+  await expect(page.locator(".cmdk")).toHaveCount(0);
+  await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
+  const layers = page.locator(".side-panel .layers-panel");
+  await expect(layers).toHaveJSProperty("open", true);
+  await expect(layers.locator("> summary")).toBeFocused();
+  await expect(layers.locator(".layer-list")).toBeInViewport();
+}
+
+async function expectRefusedHoverInItsBoxes(
+  page: Page,
+  viewport: Viewport,
+  editor: EditorPage,
+): Promise<void> {
+  await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+  await editor.aim(GREEN_BASEPLATE, FIVE_STUDS_OVER);
+  await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "warn");
+  await expectChipOnScreen(page, viewport);
+  await expectOverlaysApart(page, viewport);
+  await page.keyboard.down("Alt");
+  await expect(page.locator('[data-action="placement-mode"]')).toHaveAttribute("data-held", "");
+  await expectChipOnScreen(page, viewport);
+  await expectOverlaysApart(page, viewport);
+  await page.keyboard.up("Alt");
+}
+
+async function expectHeightKeyAndLevelsClear(
+  page: Page,
+  viewport: Viewport,
+  editor: EditorPage,
+): Promise<void> {
+  await editor.serveLdrawLibrary();
+  for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
+  await page.keyboard.press("p");
+  await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+  await editor.choose(TRACK_ITEM);
+  for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
+  await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
+  await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+  await page.locator(".canvas-key summary").click();
+  await expect(page.locator(".scale-bar")).toBeVisible();
+  await expect(page.locator(".height-key")).toBeVisible();
+  await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
+  const levels = page.getByRole("button", { name: "Levels" });
+  await levels.scrollIntoViewIfNeeded();
+  await expect(levels).toBeInViewport({ ratio: 1 });
+  await expect(levels).toHaveAttribute("aria-expanded", "false");
+  await expectOverlaysApart(page, viewport);
+  const menu = page.locator(".toolstrip .menu-list");
+  await levels.click();
+  await expect(levels).toHaveAttribute("aria-expanded", "true");
+  expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+  await menu.locator(`[data-action="level-${RAISED_RUN_PLATES}"]`).click();
+  await expect(menu).toHaveCount(0);
+  await expect(levels).toHaveAttribute("aria-expanded", "false");
+  await expect(levels).toContainText(`${RAISED_RUN_PLATES} plates`);
+  await expectOverlaysApart(page, viewport);
+  await levels.click();
+  await expect(levels).toHaveAttribute("aria-expanded", "true");
+  expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(levels).toHaveAttribute("aria-expanded", "false");
+  await expectOverlaysApart(page, viewport);
+}
+
+async function expectLevelsInReachByTouch(page: Page, viewport: Viewport): Promise<void> {
+  await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+  const levels = page.locator(".toolstrip").getByRole("button", { name: "Levels" });
+  await levels.scrollIntoViewIfNeeded();
+  await expect(levels).toBeInViewport({ ratio: 1 });
+  await expect(levels).toHaveAttribute("aria-expanded", "false");
+  expect(await page.evaluate(unreachableToolstripControls)).toEqual([]);
+  await expectOverlaysApart(page, viewport);
+  const menu = page.locator(".toolstrip .menu-list");
+  for (const chosen of [RAISED_RUN_PLATES, 0] as const) {
+    await levels.tap();
+    await expect(levels).toHaveAttribute("aria-expanded", "true");
+    expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+    await menu.locator(`[data-action="level-${chosen}"]`).tap();
+    await expect(menu).toHaveCount(0);
+    await expect(levels).toHaveAttribute("aria-expanded", "false");
+    expect(await page.evaluate(unreachableToolstripControls)).toEqual([]);
+    await expectOverlaysApart(page, viewport);
+  }
+  await levels.tap();
+  await expect(levels).toHaveAttribute("aria-expanded", "true");
+  expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+  await levels.tap();
+  await expect(menu).toHaveCount(0);
+  await expect(levels).toHaveAttribute("aria-expanded", "false");
+}
+
+async function expectTipsWholeByTab(page: Page): Promise<void> {
+  const clipped: Record<string, ReadonlyArray<string>> = {};
+  for (const mode of ["build", "play"] as const) {
+    await chooseShellMode(page, mode);
+    clipped[mode] = await toolTipsOffScreenByTab(page);
+  }
+  expect(clipped).toEqual({ build: [], play: [] });
+}
+
+async function expectCanvasKeyClear(page: Page, viewport: Viewport): Promise<void> {
+  const key = page.locator(".canvas-key");
+  await expect(key).toBeVisible();
+  await expect(key.locator("[data-cue]")).not.toHaveCount(0);
+  await expectOverlaysApart(page, viewport);
+  await page.keyboard.press("p");
+  await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+  await expect(page.locator(".scale-bar")).toBeVisible();
+  await expect(key).toBeVisible();
+  await expectOverlaysApart(page, viewport);
+}
+
+async function expectOverlaysApartInPlay(page: Page, viewport: Viewport): Promise<void> {
+  await chooseShellMode(page, "play");
+  await showDrawer(page, "toggle-side-drawer");
+  const cab = page.locator("section.play-panel");
+  await expect(cab).toBeVisible();
+  await expect(page.locator(".library")).toBeHidden();
+  await expect(cab).toHaveAttribute("data-play-status", "running");
+  await expectOverlaysApart(page, viewport);
+  await page.keyboard.press("]");
+  await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
+  await expectOverlaysApart(page, viewport);
+}
+
+async function expectToolstripInReach(page: Page): Promise<void> {
+  const unreachable: Record<string, ReadonlyArray<string>> = {};
+  for (const mode of SHELL_MODES) {
+    await chooseShellMode(page, mode);
+    await settle(page);
+    unreachable[mode] = [
+      ...(await page.evaluate(unreachableToolstripControls)),
+      ...(await toolstripStopsClippedByTab(page)),
+    ];
+  }
+  expect(unreachable).toEqual({ build: [], plan: [], play: [] });
+}
+
+async function expectOpenDrawersOverTheCanvasKey(page: Page, viewport: Viewport): Promise<void> {
+  await expect(page.locator(".canvas-key")).toBeVisible();
+  for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
+    await showDrawer(page, toggle);
+    await expectOverlaysApart(page, viewport);
+    await closeDrawers(page);
+  }
+}
+
+function raisedNotice(page: Page): Locator {
+  return page.getByRole("region", { name: "Notices" }).getByRole("alert");
+}
+
+async function raiseNotice(page: Page): Promise<void> {
+  await page.locator("input.model-file-import").setInputFiles(UNDRAWN_FILE);
+  await expect(raisedNotice(page)).toContainText(UNDRAWN_FILE.name);
+}
+
+async function dismissNotice(page: Page): Promise<void> {
+  await raisedNotice(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByRole("region", { name: "Notices" })).toHaveCount(0);
+}
+
+async function expectNoticesAboveDrawers(page: Page, viewport: Viewport): Promise<void> {
+  for (const [toggle, drawer] of [
+    ["toggle-library", ".library"],
+    ["toggle-side-drawer", ".side-panel"],
+  ] as const) {
+    await showDrawer(page, toggle);
+    await settle(page);
+    await raiseNotice(page);
+    await settle(page);
+    const placed = await page.evaluate(noticeOverDrawer, drawer);
+    expect({
+      painted: placed.painted,
+      aboveDrawer: placed.noticeBottom <= placed.drawerTop,
+    }).toEqual({
+      painted: true,
+      aboveDrawer: true,
+    });
+    await expectOverlaysApart(page, viewport);
+    await dismissNotice(page);
+    await closeDrawers(page);
+  }
 }
 
 for (const pointer of POINTERS) {
@@ -772,172 +947,83 @@ for (const pointer of POINTERS) {
         hasTouch: pointer.hasTouch,
         actionTimeout: ACTION_TIMEOUT_MS,
       });
-      for (const mode of MODES) {
-        test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout or opened as a drawer in the narrow one, and nothing covers the library's own header controls`, async ({
-          page,
-        }) => {
-          await openEditor(page);
-          await expect(page.locator(".editor")).toHaveAttribute("data-layout", viewport.layout);
-          await enterMode(page, mode);
-          await expectLibraryListInView(page, viewport);
-          await expectLibraryHeadClickable(page);
-          await expectOverlaysApart(page, viewport);
-          const toggle = page.locator('[data-action="toggle-library"]');
-          await toggle.click();
-          await expect(toggle).toHaveAttribute("aria-expanded", "false");
-          await expectOverlaysApart(page, viewport);
-          const { layout } = viewport;
-          const sideToggle = page.locator('[data-action="toggle-side-panel"]');
-          await expect(sideToggle).toHaveCount(layout === "compact" ? 1 : 0);
-          switch (layout) {
-            case "wide":
-              return;
-            case "compact":
-              await sideToggle.click();
-              await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
-              await expectOverlaysApart(page, viewport);
-              return;
-            case "narrow": {
-              const drawerToggle = page.locator('.toolstrip [data-action="toggle-side-drawer"]');
-              await drawerToggle.click();
-              await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
-              await expect(page.locator(".side-panel")).toBeVisible();
-              await expectOverlaysApart(page, viewport);
-              return;
-            }
-            default: {
-              const unhandled: never = layout;
-              throw new Error(`unhandled layout ${String(unhandled)}`);
-            }
-          }
-        });
-      }
 
-      test("the open File, Annotate and Zoom menus each stay on screen without scrolling sideways, each label and key hint stays inside its row, and each last item scrolls into view inside its list", async ({
+      test("in an empty world the overlays, menus and status bar keep apart, on screen and in reach, whichever tool or mode is on", async ({
         page,
       }) => {
         await openEditor(page);
-        const placements: Record<string, MenuPlacement> = {};
-        for (const [name, trigger] of [
-          ["File", page.locator(".menubar .menu-button", { hasText: "File" })],
-          ["Annotate", page.getByRole("button", { name: "Annotate", exact: true })],
-          ["Zoom", page.getByRole("button", { name: "Zoom", exact: true })],
-        ] as const) {
-          await trigger.click();
-          placements[name] = await page.locator(".menu-list").evaluate(menuPlacement);
-          await page.keyboard.press("Escape");
+        await expect(page.locator(".editor")).toHaveAttribute("data-layout", viewport.layout);
+        if (viewport.layout === "narrow") {
+          await test.step("a drawer toggle opened from the keyboard keeps its tip down while its drawer is open", () =>
+            expectTipsDownWhileDrawersAreOpen(page));
+          await test.step("every toolstrip button's tip is whole on screen when Tab reaches the button, in Build and Play", () =>
+            expectTipsWholeByTab(page));
+          await chooseShellMode(page, "build");
         }
-        expect(placements).toEqual({
-          File: MENU_IN_VIEW,
-          Annotate: MENU_IN_VIEW,
-          Zoom: MENU_IN_VIEW,
-        });
-      });
-
-      test("without CSS anchor positioning, the open Annotate and Zoom menus each sit over their button's span and stay on screen, each label and key hint inside its row", async ({
-        page,
-      }) => {
-        await openEditor(page);
-        await page.evaluate(withoutAnchorPositioning);
-        const placements: Record<string, MenuPlacement & { readonly overButton: boolean }> = {};
-        for (const name of ["Annotate", "Zoom"] as const) {
-          await page.getByRole("button", { name, exact: true }).click();
-          const list = page.locator(".toolstrip .menu-list");
-          placements[name] = {
-            ...(await list.evaluate(menuPlacement)),
-            overButton: await list.evaluate(overItsButton),
-          };
-          await page.keyboard.press("Escape");
+        await test.step("the tool's status sits in the status bar, which keeps one height, and the hotbar floats a panel gap above it, centred between the columns, whether selecting, holding a part or laying track", () =>
+          expectStatusInTheStatusBar(page));
+        await backToSelecting(page, viewport);
+        await test.step("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", () =>
+          expectStatusBarUnscrolledByTheWheel(page));
+        await test.step("the open File, Annotate and Zoom menus each stay on screen without scrolling sideways, each label and key hint stays inside its row, and each last item scrolls into view inside its list", () =>
+          expectMenusInView(page));
+        for (const mode of MODES) {
+          await test.step(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout or opened as a drawer in the narrow one, and nothing covers the library's own header controls`, () =>
+            expectOverlaysApartIn(page, viewport, mode));
+          await backToSelecting(page, viewport);
         }
-        const inView = { ...MENU_IN_VIEW, overButton: true };
-        expect(placements).toEqual({ Annotate: inView, Zoom: inView });
+        await chooseShellMode(page, "build");
+        if (viewport.layout === "narrow") {
+          await test.step("the Find palette's Layers command opens the side drawer on the Layers panel", () =>
+            expectLayersCommandToOpenTheLayersPanel(page));
+          await closeDrawers(page);
+        }
+        await test.step("without CSS anchor positioning, the open Annotate and Zoom menus each sit over their button's span and stay on screen, each label and key hint inside its row", () =>
+          expectMenusOverTheirButtonsWithoutAnchors(page));
       });
 
-      test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
-        page,
-      }) => {
-        await openEditor(page);
-        const bar = page.locator(".editor-footer");
-        await bar.getByRole("link", { name: "Credits" }).hover();
-        await page.mouse.wheel(0, WHEEL_PX);
-        const scrolledPx = await page.evaluate(scrollTopAtRest, {
-          selector: ".editor-footer",
-          restFrames: SCROLL_REST_FRAMES,
-        });
-        const hiddenPx = await bar.evaluate((footer) => footer.scrollHeight - footer.clientHeight);
-        expect({ hiddenPx, scrolledPx }).toEqual({ hiddenPx: 0, scrolledPx: 0 });
-      });
-
-      test("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away", async ({
-        page,
-      }) => {
-        await openEditor(page, "station-street");
-        await chooseShellMode(page, "play");
-        await showDrawer(page, "toggle-side-drawer");
-        const cab = page.locator("section.play-panel");
-        await expect(cab).toBeVisible();
-        await expect(page.locator(".library")).toBeHidden();
-        await expect(cab).toHaveAttribute("data-play-status", "running");
-        await expectOverlaysApart(page, viewport);
-        await page.keyboard.press("]");
-        await expect
-          .poll(async () => Number(await cab.getAttribute("data-speed")))
-          .toBeGreaterThan(0);
-        await expectOverlaysApart(page, viewport);
-      });
-
-      test("the canvas key that names Station Street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
-        page,
-      }) => {
-        await openEditor(page, "station-street");
-        const key = page.locator(".canvas-key");
-        await expect(key).toBeVisible();
-        await expect(key.locator("[data-cue]")).not.toHaveCount(0);
-        await expectOverlaysApart(page, viewport);
-        await page.keyboard.press("p");
-        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
-        await expect(page.locator(".scale-bar")).toBeVisible();
-        await expect(key).toBeVisible();
-        await expectOverlaysApart(page, viewport);
-      });
-
-      test("the track height key, the Levels menu open and closed, and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
+      test("a refused hover's hint and chip, then the height key over a raised run, stay in their boxes, on screen and clear of every overlay", async ({
         page,
       }) => {
         const editor = await EditorPage.open(page);
-        await editor.serveLdrawLibrary();
-        for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
-        await page.keyboard.press("p");
-        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
-        await editor.choose(TRACK_ITEM);
-        for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
-        await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
-        await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+        await test.step("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", () =>
+          expectRefusedHoverInItsBoxes(page, viewport, editor));
+        await editor.escape();
+        await editor.undo();
+        expect(await editor.poses()).toEqual([]);
+        await test.step("the track height key, the Levels menu open and closed, and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", () =>
+          expectHeightKeyAndLevelsClear(page, viewport, editor));
+        if (viewport.layout !== "narrow") return;
+        await editor.escape();
         await page.locator(".canvas-key summary").click();
-        await expect(page.locator(".scale-bar")).toBeVisible();
-        await expect(page.locator(".height-key")).toBeVisible();
-        await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
-        const levels = page.getByRole("button", { name: "Levels" });
-        await levels.scrollIntoViewIfNeeded();
-        await expect(levels).toBeInViewport({ ratio: 1 });
-        await expect(levels).toHaveAttribute("aria-expanded", "false");
-        await expectOverlaysApart(page, viewport);
-        const menu = page.locator(".toolstrip .menu-list");
-        await levels.click();
-        await expect(levels).toHaveAttribute("aria-expanded", "true");
-        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
-        await menu.locator(`[data-action="level-${RAISED_RUN_PLATES}"]`).click();
-        await expect(menu).toHaveCount(0);
-        await expect(levels).toHaveAttribute("aria-expanded", "false");
-        await expect(levels).toContainText(`${RAISED_RUN_PLATES} plates`);
-        await expectOverlaysApart(page, viewport);
-        await levels.click();
-        await expect(levels).toHaveAttribute("aria-expanded", "true");
-        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
-        await page.keyboard.press("Escape");
-        await expect(menu).toHaveCount(0);
-        await expect(levels).toHaveAttribute("aria-expanded", "false");
-        await expectOverlaysApart(page, viewport);
+        await chooseShellMode(page, "plan");
+        await test.step("in the 2D plan over a raised run, the Levels menu stays reachable open and closed and its list stays on screen", () =>
+          expectLevelsInReachByTouch(page, viewport));
+      });
+
+      test("on Station Street the canvas key, the notices and Play's controls keep clear of every other overlay", async ({
+        page,
+      }) => {
+        await openEditor(page, "station-street");
+        const notices = page.getByRole("region", { name: "Notices" });
+        await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
+        await test.step("the canvas key that names Station Street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", () =>
+          expectCanvasKeyClear(page, viewport));
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "orbit");
+        await raiseNotice(page);
+        await test.step("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away and a notice up", () =>
+          expectOverlaysApartInPlay(page, viewport));
+        await dismissNotice(page);
+        if (viewport.layout !== "narrow") return;
+        await test.step("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", () =>
+          expectToolstripInReach(page));
+        await chooseShellMode(page, "build");
+        await closeDrawers(page);
+        await test.step("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", () =>
+          expectOpenDrawersOverTheCanvasKey(page, viewport));
+        await test.step("a notice shown while a drawer is open stays painted whole above the drawer's top edge and keeps announcing in the Notices region", () =>
+          expectNoticesAboveDrawers(page, viewport));
       });
 
       test("the showcase view leaves only its own bar and the status bar over the layout, apart and on screen, in Build and while the train loop's train runs", async ({
@@ -963,76 +1049,32 @@ for (const pointer of POINTERS) {
         await expect(cab).toHaveAttribute("data-play-status", "running");
       });
 
-      test("the tool's status sits in the status bar, which keeps one height, and the hotbar floats a panel gap above it, centred between the columns, whether selecting, holding a part or laying track", async ({
-        page,
-      }) => {
-        await openEditor(page);
-        const placed = (): Promise<{
-          readonly footer: string;
-          readonly statusInFooter: boolean;
-          readonly dock: string;
-        }> =>
-          page.evaluate(() => {
-            const editor = document.querySelector(".editor");
-            const footer = document.querySelector(".editor-footer");
-            const status = document.querySelector(".tool-hud");
-            const dock = document.querySelector(".hotbar-dock")?.getBoundingClientRect();
-            if (!editor || !footer || !status || !dock) {
-              return { footer: "missing", statusInFooter: false, dock: "missing" };
-            }
-            const bar = footer.getBoundingClientRect();
-            const reach = (token: string): number =>
-              Number.parseFloat(getComputedStyle(editor).getPropertyValue(token));
-            const library = document.querySelector(".library")?.getBoundingClientRect();
-            const libraryDown = library !== undefined && library.bottom >= bar.top - 1;
-            const left = (libraryDown ? library.right : 0) + reach("--panel-gap");
-            const right = innerWidth - reach("--side-column") - reach("--panel-gap");
-            const floats =
-              dock.height === 0 ||
-              (Math.abs(bar.top - dock.bottom - reach("--panel-gap")) < 1 &&
-                Math.abs(dock.left - left - (right - dock.right)) < 1);
-            return {
-              footer: [bar.top, bar.height].map(Math.round).join(" "),
-              statusInFooter: footer.contains(status),
-              dock: floats
-                ? "floats"
-                : `at ${[dock.left, dock.top, dock.right, dock.bottom].map(Math.round).join(" ")}`,
-            };
-          });
-        const seen: Array<Awaited<ReturnType<typeof placed>>> = [];
-        for (const mode of ["select", "place", "track"] as const) {
-          await enterMode(page, mode);
-          await settle(page);
-          seen.push(await placed());
-          await page.keyboard.press("Escape");
-          await page.keyboard.press("Escape");
-        }
-        const [selecting] = seen;
-
-        expect(seen.map(({ footer }) => footer)).toEqual(seen.map(() => selecting?.footer));
-        expect(seen.map(({ statusInFooter, dock }) => ({ statusInFooter, dock }))).toEqual(
-          seen.map(() => ({ statusInFooter: true, dock: "floats" })),
-        );
-      });
-
-      test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
-        page,
-      }) => {
-        const editor = await EditorPage.open(page);
-        await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
-        await editor.aim(GREEN_BASEPLATE, FIVE_STUDS_OVER);
-        await expect(page.locator(".tool-hud")).toHaveAttribute("data-tone", "warn");
-        await expectChipOnScreen(page, viewport);
-        await expectOverlaysApart(page, viewport);
-        await page.keyboard.down("Alt");
-        await expect(page.locator('[data-action="placement-mode"]')).toHaveAttribute(
-          "data-held",
-          "",
-        );
-        await expectChipOnScreen(page, viewport);
-        await expectOverlaysApart(page, viewport);
-        await page.keyboard.up("Alt");
-      });
+      if (viewport.layout === "narrow") {
+        test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
+          page,
+        }) => {
+          await page.addInitScript(
+            (stored) => localStorage.setItem("brr.hotbar", stored),
+            JSON.stringify({
+              version: 1,
+              clock: 1,
+              slots: [{ item: GREEN_BASEPLATE, pick: GREEN_BASEPLATE, lastUsed: 1, pinned: false }],
+            }),
+          );
+          await openEditor(page, "station-street");
+          await enterMode(page, "place");
+          await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();
+          await expect(page.locator(".canvas-key")).toBeVisible();
+          const spills: Record<string, ReadonlyArray<string>> = {};
+          for (const { name, open } of COLUMN_STATES) {
+            await closeDrawers(page);
+            for (const toggle of open) await showDrawer(page, toggle);
+            await settle(page);
+            spills[name] = await page.evaluate(centreSpills);
+          }
+          expect(spills).toEqual(Object.fromEntries(COLUMN_STATES.map(({ name }) => [name, []])));
+        });
+      }
     });
   }
 }
