@@ -1,7 +1,7 @@
-import type { ShoppingGroup, ShoppingList, TrackNeeded } from "@brr/client";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import type { IPaletteThumbnails, ShoppingGroup, ShoppingList, TrackNeeded } from "@brr/client";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ShoppingLines } from "./shopping-list.tsx";
 
 afterEach(cleanup);
@@ -50,6 +50,7 @@ it("counts the track a layout needs, models included, apart from the Track lines
     createElement(ShoppingLines, {
       list: listOf([LAID_TRACK, MY_JUNCTION], needed(53, 6)),
       thumbnails: null,
+      shown: true,
       onShow: () => {},
     }),
   );
@@ -65,6 +66,7 @@ it("shows the track only a model carries in the track needed, with no empty Trac
     createElement(ShoppingLines, {
       list: listOf([MY_JUNCTION], needed(6, 6)),
       thumbnails: null,
+      shown: true,
       onShow: () => {},
     }),
   );
@@ -73,4 +75,50 @@ it("shows the track only a model carries in the track needed, with no empty Trac
   expect(countOf(screen.getByRole("region", { name: "Track needed" }))).toBe(
     "6 track pieces, including 6 in models",
   );
+});
+
+function bricksAndPlates(bricks: number): ShoppingList {
+  return listOf(
+    [
+      {
+        section: "parts",
+        lines: [line("brick", "Brick", bricks), line("plate", "Plate", 4)],
+      },
+    ],
+    needed(4, 0),
+  );
+}
+
+it("draws again only the lines whose count an edit changed", () => {
+  const drawn: string[] = [];
+  const urls = new Map<string, string>();
+  vi.spyOn(urls, "get").mockImplementation((id) => {
+    drawn.push(id);
+    return `blob:${id}`;
+  });
+  const view = { urls, failed: new Set<string>() };
+  const thumbnails: IPaletteThumbnails = {
+    subscribe: () => () => {},
+    snapshot: () => view,
+    request: () => () => {},
+  };
+  const onShow = vi.fn<(key: string, setsAsParts: boolean) => void>();
+  const listed = (list: ShoppingList) =>
+    createElement(ShoppingLines, { list, thumbnails, shown: true, onShow });
+  const before = bricksAndPlates(2);
+  const { rerender } = render(listed(before));
+  const first = new Set(drawn.splice(0));
+  rerender(listed(before));
+  const nothingChanged = drawn.splice(0);
+  rerender(listed(bricksAndPlates(3)));
+
+  expect({ first, nothingChanged, changed: new Set(drawn) }).toEqual({
+    first: new Set(["brick", "plate"]),
+    nothingChanged: [],
+    changed: new Set(["brick"]),
+  });
+  const brick = screen.getByText("Brick").closest("button");
+  expect(brick?.textContent).toContain("× 3");
+  if (brick) fireEvent.click(brick);
+  expect(onShow).toHaveBeenCalledExactlyOnceWith("brick", false);
 });

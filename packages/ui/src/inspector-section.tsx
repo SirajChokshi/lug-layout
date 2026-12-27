@@ -7,6 +7,7 @@ export function InspectorSection({
   className,
   open = true,
   onOpenChange,
+  onSummaryClick,
   actions,
   children,
   ...details
@@ -16,6 +17,7 @@ export function InspectorSection({
   readonly className: string;
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
+  readonly onSummaryClick?: () => void;
   readonly actions?: ReactNode;
   readonly children?: ReactNode;
 } & Omit<ComponentProps<"details">, "className" | "onToggle" | "open" | "title">) {
@@ -27,7 +29,7 @@ export function InspectorSection({
       open={open}
       onToggle={(event) => onOpenChange?.(event.currentTarget.open)}
     >
-      <summary className="inspector-section-head">
+      <summary className="inspector-section-head" onClick={onSummaryClick}>
         <Icon name="chevron" />
         <h2 className="inspector-section-title">{title}</h2>
         {glance !== undefined && <span className="inspector-section-glance">{glance}</span>}

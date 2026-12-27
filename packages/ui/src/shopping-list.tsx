@@ -6,7 +6,7 @@ import {
   type ShoppingList,
   type TrackNeeded,
 } from "@brr/client";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -47,13 +47,55 @@ function TrackKinds({ needed }: { readonly needed: TrackNeeded }) {
   );
 }
 
-export function ShoppingLines({
+const ShoppingRow = memo(function ShoppingRow({
+  line,
+  id,
+  label,
+  thumbnail,
+  partsEach,
+  quantity,
+  setsAsParts,
+  onShow,
+}: {
+  readonly line: string;
+  readonly id: string;
+  readonly label: string;
+  readonly thumbnail: string | null;
+  readonly partsEach: number;
+  readonly quantity: number;
+  readonly setsAsParts: boolean;
+  readonly onShow: (key: string, setsAsParts: boolean) => void;
+}) {
+  return (
+    <li className="shopping-line" data-line={line}>
+      <button
+        type="button"
+        className="shopping-show"
+        title="Select and frame"
+        onClick={() => onShow(line, setsAsParts)}
+      >
+        <Thumbnail item={{ id, thumbnail }} />
+        <span className="shopping-name">
+          {label}
+          {partsEach > 1 && (
+            <span className="shopping-meta">{integer.format(partsEach)} parts each</span>
+          )}
+        </span>
+        <span className="shopping-quantity">× {integer.format(quantity)}</span>
+      </button>
+    </li>
+  );
+});
+
+export const ShoppingLines = memo(function ShoppingLines({
   list,
   thumbnails,
+  shown,
   onShow,
 }: {
   readonly list: ShoppingList;
   readonly thumbnails: IPaletteThumbnails | null;
+  readonly shown: boolean;
   readonly onShow: (key: string, setsAsParts: boolean) => void;
 }) {
   const [setsAsParts, showSetsAsParts] = useState(false);
@@ -85,26 +127,18 @@ export function ShoppingLines({
               <span className="shopping-count">{integer.format(quantityOf(group))}</span>
             </h3>
             <ul>
-              {group.lines.map((line) => (
-                <li key={line.key} className="shopping-line" data-line={line.key}>
-                  <button
-                    type="button"
-                    className="shopping-show"
-                    title="Select and frame"
-                    onClick={() => onShow(line.key, setsAsParts)}
-                  >
-                    <Thumbnail item={line} />
-                    <span className="shopping-name">
-                      {line.label}
-                      {line.partsEach > 1 && (
-                        <span className="shopping-meta">
-                          {integer.format(line.partsEach)} parts each
-                        </span>
-                      )}
-                    </span>
-                    <span className="shopping-quantity">× {integer.format(line.quantity)}</span>
-                  </button>
-                </li>
+              {(shown ? group.lines : []).map((line) => (
+                <ShoppingRow
+                  key={line.key}
+                  line={line.key}
+                  id={line.id}
+                  label={line.label}
+                  thumbnail={line.thumbnail}
+                  partsEach={line.partsEach}
+                  quantity={line.quantity}
+                  setsAsParts={setsAsParts}
+                  onShow={onShow}
+                />
               ))}
             </ul>
           </section>
@@ -112,4 +146,4 @@ export function ShoppingLines({
       </div>
     </ThumbnailsContext>
   );
-}
+});
