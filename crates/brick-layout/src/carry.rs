@@ -127,6 +127,27 @@ fn layer_contacts(worlds: &EditWorlds<'_>, layer: &CarryLayer) -> (Vec<i32>, Vec
     (under, above)
 }
 
+#[derive(Default)]
+struct Resting {
+    under: FxHashMap<i32, Vec<i32>>,
+}
+
+impl Resting {
+    fn under(&mut self, worlds: &EditWorlds<'_>, owner: i32) -> &[i32] {
+        self.under
+            .entry(owner)
+            .or_insert_with(|| worlds.bodies.resting_under(owner))
+    }
+
+    fn holding_up(&mut self, worlds: &EditWorlds<'_>, owner: i32) -> Vec<i32> {
+        let under = self.under(worlds, owner).to_vec();
+        under
+            .into_iter()
+            .filter(|&holder| !self.under(worlds, holder).contains(&owner))
+            .collect()
+    }
+}
+
 pub fn carried(
     worlds: &mut EditWorlds<'_>,
     candidates: &[CarryItem],
@@ -134,17 +155,16 @@ pub fn carried(
 ) -> Result<Vec<u32>, EditError> {
     let mut holders: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
     let moving: FxHashSet<CarryItem> = candidates.iter().copied().collect();
+    let mut resting = Resting::default();
 
     for &candidate in candidates {
         if let CarryItem::Model(owner) = candidate {
             if worlds.bodies.holds(owner) {
-                let found = worlds
-                    .bodies
-                    .resting_under(owner)
-                    .into_iter()
-                    .map(CarryItem::Model)
-                    .collect::<Vec<_>>();
-                holders.entry(candidate).or_default().extend(found);
+                let found = resting.holding_up(worlds, owner);
+                holders
+                    .entry(candidate)
+                    .or_default()
+                    .extend(found.into_iter().map(CarryItem::Model));
             }
         }
     }
