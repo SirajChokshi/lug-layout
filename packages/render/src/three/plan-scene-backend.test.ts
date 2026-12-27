@@ -69,6 +69,9 @@ const LOW_DECK_LDU = 16;
 const HIGH_DECK_LDU = 64;
 const DECK_MID_LDU = 4;
 const DECK_TOP_LDU = 8;
+const RAIL_TOP_LDU = 24;
+const SLEEPER_TOP_LDU = 8;
+const STUD_HEIGHT_LDU = 4;
 const DECK_POINTS: ReadonlyArray<readonly [number, number]> = [
   [0, 5],
   [0, -5],
@@ -472,7 +475,7 @@ describe("the plan scene", () => {
     );
   });
 
-  it("draws a small model standing on a taller one's low ground after it, each pixel at its own height, and the bare pixels round them at the nearest one's", () => {
+  it("draws a small model standing on a taller one's low ground before it, so the taller one's clear roof blends over it, each pixel at its own height, and the bare pixels round them at the nearest one's", () => {
     const backend = backendWithPalette();
     const [towerTop, groundDrop, carTop, rest] = [200, 192, 24, 8];
     backend.plan.setSprite(0, {
@@ -511,7 +514,7 @@ describe("the plan scene", () => {
       drops: [-1, 0, 1, 2, 3, 4, 5].map((column) => dropAt(column)),
       below: [0, 4].map((column) => dropAt(column, 1)),
     }).toEqual({
-      tops: [towerTop, rest + carTop],
+      tops: [rest + carTop, towerTop],
       drops: [0, 0, 0, 0, groundDrop, groundDrop, groundDrop],
       below: [0, groundDrop],
     });
@@ -1081,6 +1084,23 @@ describe("the plan scene", () => {
       ...DECK_POINTS.flatMap(() => toneColors(0, 1).fill),
     ]);
   });
+
+  it("draws a raised part's deck above the studs it can stand on and below everything the part itself shows", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, { ...raisedTestLines(), topY: RAIL_TOP_LDU });
+    backend.setChunk(5, {
+      ...chunkWithStuds(0, []),
+      matrices: Float32Array.from(placedAt(HIGH_DECK_LDU, 0)),
+    });
+    backend.plan.prepare(planScale(1, 1));
+    const { deckPositions } = shadedTrack(backend);
+    const heights = deckPositions.filter((_, i) => i % 3 === 1).map((y) => y - HIGH_DECK_LDU);
+
+    expect(heights).toHaveLength(DECK_POINTS.length);
+    expect(Math.min(...heights)).toBeGreaterThan(STUD_HEIGHT_LDU);
+    expect(Math.max(...heights)).toBeLessThan(SLEEPER_TOP_LDU);
+  });
+
   it("leaves a held modular's street side to the held glyph's own arrow in the 2D plan, hiding the 3D ghost's arrow there, and shows it again in 3D", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());

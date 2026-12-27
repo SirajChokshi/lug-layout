@@ -177,6 +177,7 @@ const SPRITE_RENDER_ORDER = 0;
 const SOFT_GLYPH_RENDER_ORDER = 0.5;
 const STAND_IN_FLAT_LDU = 8;
 const STAND_IN_CLEARANCE_LDU = 4;
+const DECK_OVER_STUDS_LDU = 4.5;
 const DOT_RENDER_ORDER = 1;
 const OUTLINE_COLOR = 0x262626;
 const DECK_HALO_COLOR = 0xffffff;
@@ -461,8 +462,8 @@ function mirrored(page: InstancePage, part: number): boolean {
   return (e[m] ?? 0) * (e[m + 10] ?? 0) - (e[m + 8] ?? 0) * (e[m + 2] ?? 0) < 0;
 }
 
-function midY(lines: PlanPartLines): number {
-  return (lines.topY + lines.bottomY) / 2;
+function deckY({ topY, bottomY }: PlanPartLines): number {
+  return Math.min(bottomY + DECK_OVER_STUDS_LDU, (topY + bottomY) / 2);
 }
 
 interface MarkerTile {
@@ -1503,7 +1504,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const sourceOf = new Uint32Array(total);
     const instanceOf = new Uint32Array(total);
     const heights = new Float32Array(total);
-    const rests = new Float32Array(total);
     const perPage = new Uint32Array(this.spriteMaterials.length);
     let drawn = 0;
     for (let s = 0; s < sources.length; s++) {
@@ -1515,16 +1515,13 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         sourceOf[drawn] = s;
         instanceOf[drawn] = i;
         heights[drawn] = this.spriteY(instances, i, slot);
-        rests[drawn] = this.filling ? 0 : (instances.rest[i] ?? 0);
         perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
         drawn++;
       }
     }
     const order = new Uint32Array(drawn);
     for (let n = 0; n < drawn; n++) order[n] = n;
-    order.sort(
-      (a, b) => (rests[a] ?? 0) - (rests[b] ?? 0) || (heights[a] ?? 0) - (heights[b] ?? 0) || a - b,
-    );
+    order.sort((a, b) => (heights[a] ?? 0) - (heights[b] ?? 0) || a - b);
     for (let page = 0; page < perPage.length; page++) {
       const count = perPage[page] ?? 0;
       const material = (this.filling ? this.standInSpriteMaterials : this.spriteMaterials)[page];
@@ -1941,7 +1938,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           raisedCentreAt,
         );
         this.shade(page, n, lines, lines.deck, deckColors, deckAt, true);
-        deckAt = placeSegments(page, n, midY(lines), lines.deck, batch, deck, deckAt);
+        deckAt = placeSegments(page, n, deckY(lines), lines.deck, batch, deck, deckAt);
         edgeAt = this.placeEdges(page, n, lines, batch, edgeFrom, edgeTo, edgeInk, edgeAt);
       }
     }
