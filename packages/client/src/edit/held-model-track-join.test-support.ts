@@ -4,6 +4,7 @@ import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -54,7 +55,7 @@ const WIDE_HALT = usersFile("my-wide-halt.ldr", [
 function usersImport(file: string, bytes: () => Promise<Uint8Array>): HeldItem {
   return async (editor) => {
     expect(await editor.importModelFile({ name: file, bytes: await bytes() })).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const item = editor.snapshot().modelImport?.item;
     if (!item) throw new Error(`${file} didn't import`);
     return item;
@@ -103,9 +104,9 @@ export async function heldBesideALaidRun({
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
-    timeout: 60_000,
-  });
+  await expectWhenNotified(editor, () =>
+    expect(editor.snapshot().engine.layout.state).not.toBe("loading"),
+  );
   const item = await heldItem(editor);
   await chosen(editor, item);
   const placeable = container
