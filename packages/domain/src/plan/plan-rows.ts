@@ -1,7 +1,8 @@
-import { STUD_LDU } from "@brr/math";
 import { IdTable } from "../id-table.ts";
 import { FACT_STRIDE, clearFacts } from "./plan-facts.ts";
 import { BOX_STRIDE, type PlacementKey } from "./plan-rules.ts";
+import { locatedLabel, locationText, type LocationArea } from "./location-text.ts";
+import type { PlanRegion } from "./plan-region.ts";
 import { NO_PLAN_SHAPE, ShapeTable, type PlanShape } from "./plan-shape.ts";
 import { NO_MEETINGS } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
@@ -23,6 +24,17 @@ export const LABEL_NUMBERED = 1;
 export const LABEL_NAMED = 2;
 
 const SEGMENTS = 2;
+const MODULE_CELL_LDU = 640;
+const MAX_MODULE_CELLS = 16;
+
+const NO_MODULES: ReadonlyArray<number> = [];
+
+interface ModuleIndex {
+  readonly cells: Map<string, number[]>;
+  readonly large: number[];
+  readonly order: Map<number, number>;
+  readonly keys: Map<string, number>;
+}
 const INITIAL_ROWS = 64;
 const INITIAL_SLOTS = 128;
 
@@ -30,10 +42,8 @@ export function notHeld(held: number): boolean {
   return held === NOT_HELD || held === CARRIED_TRACK_NOT_HELD || held === HELD_BY_UNHELD;
 }
 
-export function placementLabel(kind: number, base: string, a: number, b: number): string {
-  if (kind === LABEL_NUMBERED) return `${base} #${a}`;
-  if (kind === LABEL_NAMED) return base;
-  return `${base} at stud ${a / STUD_LDU}, ${b / STUD_LDU}`;
+export function placementLabel(kind: number, base: string, a: number): string {
+  return kind === LABEL_NUMBERED ? `${base} #${a}` : base;
 }
 
 function grownInt32(
@@ -177,10 +187,12 @@ export class PlanRows {
   private freeCount = 0;
   private allocated = 0;
   private readonly models = new IdTable(INITIAL_SLOTS);
+  private moduleIndex: ModuleIndex | null = null;
   private trackRows = new Int32Array(INITIAL_ROWS).fill(NO_ROW);
   private readonly strings = new StringTable();
 
   add(segment: number, source: number, rank: number): number {
+    this.moduleIndex = null;
     const row = this.allocate();
     this.segment[row] = segment;
     this.source[row] = source;
@@ -203,6 +215,7 @@ export class PlanRows {
   }
 
   remove(row: number): void {
+    this.moduleIndex = null;
     this.order.unlink(this, row);
     const source = this.source[row] ?? 0;
     if (this.segment[row] === TRACK_SEGMENT) this.trackRows[source] = NO_ROW;
@@ -216,6 +229,7 @@ export class PlanRows {
   }
 
   clear(): void {
+    this.moduleIndex = null;
     this.order.clear();
     this.models.clear();
     this.trackRows.fill(NO_ROW);
@@ -242,6 +256,7 @@ export class PlanRows {
   }
 
   write(row: number, slot: number, ref: string, labelKind: number, labelBase: string): void {
+    this.moduleIndex = null;
     this.slot[row] = slot;
     this.ref[row] = this.strings.intern(ref);
     this.labelKind[row] = labelKind;
@@ -265,8 +280,121 @@ export class PlanRows {
       this.labelKind[row] ?? LABEL_AT,
       this.strings.value(this.labelBase[row] ?? 0),
       this.labelA[row] ?? 0,
-      this.labelB[row] ?? 0,
     );
+  }
+
+  areaOf(row: number): LocationArea {
+    if (this.boxState[row] === BOX_PLAN_UNREADABLE) {
+      return {
+        name: this.nameOf(row),
+        minX: Number.NaN,
+        minZ: Number.NaN,
+        maxX: Number.NaN,
+        maxZ: Number.NaN,
+      };
+    }
+    const at = row * BOX_STRIDE;
+    return {
+      name: this.nameOf(row),
+      minX: this.box[at] ?? Number.NaN,
+      minZ: this.box[at + 2] ?? Number.NaN,
+      maxX: this.box[at + 3] ?? Number.NaN,
+      maxZ: this.box[at + 5] ?? Number.NaN,
+    };
+  }
+
+  private modules(): ModuleIndex {
+    if (this.moduleIndex !== null) return this.moduleIndex;
+    const cells = new Map<string, number[]>();
+    const large: number[] = [];
+    const order = new Map<number, number>();
+    const keys = new Map<string, number>();
+    for (let row = this.first(); row !== NO_ROW; row = this.after(row)) {
+      if (this.segment[row] !== MODEL_SEGMENT) break;
+      order.set(row, order.size);
+      keys.set(`${this.chunkKey[row] ?? 0}:${this.slot[row] ?? 0}`, row);
+      if (this.boxState[row] === BOX_PLAN_UNREADABLE) continue;
+      const at = row * BOX_STRIDE;
+      const minX = Math.floor((this.box[at] ?? Number.NaN) / MODULE_CELL_LDU);
+      const minZ = Math.floor((this.box[at + 2] ?? Number.NaN) / MODULE_CELL_LDU);
+      const maxX = Math.floor((this.box[at + 3] ?? Number.NaN) / MODULE_CELL_LDU);
+      const maxZ = Math.floor((this.box[at + 5] ?? Number.NaN) / MODULE_CELL_LDU);
+      const count = (maxX - minX + 1) * (maxZ - minZ + 1);
+      if (!(count <= MAX_MODULE_CELLS)) {
+        if (Number.isFinite(count)) large.push(row);
+        continue;
+      }
+      for (let cx = minX; cx <= maxX; cx++) {
+        for (let cz = minZ; cz <= maxZ; cz++) {
+          const key = `${cx}:${cz}`;
+          const cell = cells.get(key);
+          if (cell === undefined) cells.set(key, [row]);
+          else cell.push(row);
+        }
+      }
+    }
+    this.moduleIndex = { cells, large, order, keys };
+    return this.moduleIndex;
+  }
+
+  moduleAt(
+    x: number,
+    z: number,
+    self = NO_ROW,
+    bottom = Number.POSITIVE_INFINITY,
+  ): LocationArea | null {
+    const index = this.modules();
+    let found = NO_ROW;
+    let foundArea = -1;
+    let foundBottom = Number.POSITIVE_INFINITY;
+    const cell =
+      index.cells.get(`${Math.floor(x / MODULE_CELL_LDU)}:${Math.floor(z / MODULE_CELL_LDU)}`) ??
+      NO_MODULES;
+    for (const candidates of [cell, index.large]) {
+      for (const row of candidates) {
+        if (row === self) continue;
+        const at = row * BOX_STRIDE;
+        const minX = this.box[at] ?? Number.NaN;
+        const minY =
+          this.boxState[row] === BOX_READ ? (this.box[at + 1] ?? Number.NaN) : Number.NaN;
+        const minZ = this.box[at + 2] ?? Number.NaN;
+        const maxX = this.box[at + 3] ?? Number.NaN;
+        const maxZ = this.box[at + 5] ?? Number.NaN;
+        if (!(x >= minX && x <= maxX && z >= minZ && z <= maxZ && minY < bottom)) continue;
+        const area = (maxX - minX) * (maxZ - minZ);
+        const earlier =
+          found !== NO_ROW && (index.order.get(row) ?? 0) < (index.order.get(found) ?? 0);
+        if (
+          minY < foundBottom ||
+          (minY === foundBottom && (area > foundArea || (area === foundArea && earlier)))
+        ) {
+          found = row;
+          foundArea = area;
+          foundBottom = minY;
+        }
+      }
+    }
+    return found === NO_ROW ? null : this.areaOf(found);
+  }
+
+  locatedLabelOf(row: number, regions: ReadonlyArray<PlanRegion>): string {
+    if (this.labelKind[row] !== LABEL_AT) return this.labelOf(row);
+    const area = this.areaOf(row);
+    const visible = Number.isFinite(area.minX) && Number.isFinite(area.minZ);
+    const x = visible ? area.minX : (this.labelA[row] ?? Number.NaN);
+    const z = visible ? area.minZ : (this.labelB[row] ?? Number.NaN);
+    const bottom =
+      this.boxState[row] === BOX_READ ? (this.box[row * BOX_STRIDE + 1] ?? Number.NaN) : Number.NaN;
+    return locatedLabel(
+      this.nameOf(row),
+      locationText(x, z, regions, (px, pz) =>
+        this.moduleAt(px, pz, row, Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY),
+      ),
+    );
+  }
+
+  modelAtKey(chunkKey: number, slot: number): number {
+    return this.modules().keys.get(`${chunkKey}:${slot}`) ?? NO_ROW;
   }
 
   keyOf(row: number): PlacementKey {
