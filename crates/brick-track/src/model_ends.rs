@@ -390,11 +390,13 @@ struct Vote {
 }
 
 impl Vote {
-    fn weight(&self) -> (bool, u32) {
-        (
-            self.seated,
-            if self.exact { self.anchors } else { self.spots },
-        )
+    fn settles(&self) -> bool {
+        self.seated && self.exact
+    }
+
+    fn weight(&self) -> (bool, bool, u32) {
+        let votes = if self.exact { self.anchors } else { self.spots };
+        (self.seated, self.settles(), votes)
     }
 }
 
@@ -448,15 +450,15 @@ fn settle(
     let tied = votes
         .get(1)
         .is_some_and(|vote| vote.weight() == votes[0].weight());
-    let settled = votes.first().is_some_and(|vote| vote.seated && vote.exact);
+    let settled = votes.first().is_some_and(Vote::settles);
     let rivals: Vec<Zeta16> = votes
         .iter()
         .skip(1)
-        .filter(|vote| vote.seated || (!settled && vote.exact))
+        .filter(|vote| vote.settles() || (!settled && (vote.seated || vote.exact)))
         .map(|vote| subtract(&vote.shift, &votes[0].shift))
         .collect();
     let winner = votes.first().filter(|vote| {
-        vote.seated || (vote.weight().1 >= AGREEING_OFF_LATTICE && !tied && rivals.is_empty())
+        vote.seated || (vote.weight().2 >= AGREEING_OFF_LATTICE && !tied && rivals.is_empty())
     });
     let Some(winner) = winner else {
         state.ambiguous = before.0;
@@ -995,6 +997,21 @@ mod tests {
             let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
             assert_eq!(found, poses);
         }
+    }
+
+    #[test]
+    fn a_run_printed_in_full_keeps_its_place_when_its_far_end_is_near_a_stud_by_chance() {
+        let run: Vec<usize> = "RSSLLSSLSSSSLRRLRLLLLRLLSLLRLRLRL"
+            .chars()
+            .map(|turn| match turn {
+                'L' => LEFT,
+                'R' => LEFT_LAID_BACKWARDS,
+                _ => STRAIGHT,
+            })
+            .collect();
+        let (ends, poses) = laid_from(0, &run, 6);
+        let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
+        assert_eq!(found, poses);
     }
 
     #[test]
