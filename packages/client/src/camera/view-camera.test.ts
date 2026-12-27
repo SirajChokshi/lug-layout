@@ -583,6 +583,29 @@ describe.each<ViewMode>(["orbit", "plan"])(
   },
 );
 
+it.each<ViewMode>(["orbit", "plan"])(
+  "Fit all keeps the table around a small layout clear of the side panels in the %s view",
+  (mode) => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(248, 60, 296, 40);
+    camera.setFitAllOverlays(() => []);
+    camera.fitAllAtOnce(Float64Array.of(0, 0, 0, 640, 24, 320));
+    const out = new Float64Array(2);
+
+    for (const x of [-160, 800]) {
+      for (const z of [-160, 480]) {
+        expect(camera.ndcOf(x, 0, z, out)).toBe(true);
+        const screenX = ((1 + (out[0] ?? Number.NaN)) * WIDTH_PX) / 2;
+        const screenY = ((1 - (out[1] ?? Number.NaN)) * HEIGHT_PX) / 2;
+        expect(screenX).toBeGreaterThanOrEqual(248);
+        expect(screenX).toBeLessThanOrEqual(WIDTH_PX - 296);
+        expect(screenY).toBeGreaterThanOrEqual(60);
+        expect(screenY).toBeLessThanOrEqual(HEIGHT_PX - 40);
+      }
+    }
+  },
+);
+
 it("refuses a target that isn't a finite ground point, leaving the view where it was", () => {
   const camera = settledCamera("orbit");
   camera.jumpTo(320, 160);

@@ -144,6 +144,7 @@ export class ViewCamera {
   private motionReduced = false;
   private framing: Float64Array | null = null;
   private framingAll = false;
+  private fittingBetweenOverlays = false;
   private readFitAllOverlays: (() => ReadonlyArray<ScreenRect>) | null = null;
   private tweenStartMs = Number.NaN;
   private landingYaw = Number.NaN;
@@ -217,11 +218,19 @@ export class ViewCamera {
   }
 
   private get safeWidthShare(): number {
-    return clamp(1 - (this.safeLeftPx + this.safeRightPx) / this.widthPx, MIN_SAFE_SHARE, 1);
+    return clamp(
+      1 - (this.safeLeftPx + this.safeRightPx) / this.widthPx,
+      this.fittingBetweenOverlays ? 0 : MIN_SAFE_SHARE,
+      1,
+    );
   }
 
   private get safeHeightShare(): number {
-    return clamp(1 - (this.safeTopPx + this.safeBottomPx) / this.heightPx, MIN_SAFE_SHARE, 1);
+    return clamp(
+      1 - (this.safeTopPx + this.safeBottomPx) / this.heightPx,
+      this.fittingBetweenOverlays ? 0 : MIN_SAFE_SHARE,
+      1,
+    );
   }
 
   private get aspect(): number {
@@ -824,10 +833,10 @@ export class ViewCamera {
 
   private aimAtFitAll(boxes: Float64Array, out: Pose): void {
     this.aimAt(boxes, out);
-    const overlays = (this.readFitAllOverlays?.() ?? []).filter(
+    if (this.readFitAllOverlays === null) return;
+    const overlays = this.readFitAllOverlays().filter(
       (overlay) => overlay.right > overlay.left && overlay.bottom > overlay.top,
     );
-    if (overlays.length === 0) return;
     const union = unionBox(boxes);
     const tableY = Math.min(0, union.minY);
     const withTable = new Float64Array(boxes.length + BOX_FLOATS);
@@ -843,19 +852,36 @@ export class ViewCamera {
       ],
       boxes.length,
     );
-    const blocking = (pose: Pose): ScreenRect | undefined => {
-      const bounds = this.screenBounds(withTable, pose);
-      return overlays.find((overlay) => intersects(bounds, overlay));
-    };
-    const first = blocking(out);
-    if (!first) return;
-
     const original: SafeInsets = {
       left: this.safeLeftPx,
       top: this.safeTopPx,
       right: this.safeRightPx,
       bottom: this.safeBottomPx,
     };
+    const outside = (pose: Pose): boolean => {
+      const bounds = this.screenBounds(withTable, pose);
+      return (
+        bounds.left < original.left - 0.5 ||
+        bounds.top < original.top - 0.5 ||
+        bounds.right > this.widthPx - original.right + 0.5 ||
+        bounds.bottom > this.heightPx - original.bottom + 0.5
+      );
+    };
+    const blocking = (pose: Pose): ScreenRect | undefined => {
+      const bounds = this.screenBounds(withTable, pose);
+      return overlays.find((overlay) => intersects(bounds, overlay));
+    };
+    if (!outside(out) && !blocking(out)) return;
+
+    const withWholeTable = new Pose();
+    withWholeTable.copy(out);
+    this.aimAt(withTable, withWholeTable);
+    const first = blocking(withWholeTable);
+    if (!first) {
+      out.copy(withWholeTable);
+      return;
+    }
+
     const found: Pose[] = [];
     const visited = new Set<string>();
     const search = (insets: SafeInsets, overlay: ScreenRect): void => {
@@ -874,9 +900,7 @@ export class ViewCamera {
       for (const cut of cuts) {
         const width = this.widthPx - cut.left - cut.right;
         const height = this.heightPx - cut.top - cut.bottom;
-        if (width < this.widthPx * MIN_SAFE_SHARE || height < this.heightPx * MIN_SAFE_SHARE) {
-          continue;
-        }
+        if (width <= 0 || height <= 0) continue;
         const key = `${cut.left},${cut.top},${cut.right},${cut.bottom}`;
         if (visited.has(key)) continue;
         visited.add(key);
@@ -889,12 +913,14 @@ export class ViewCamera {
         this.aimAt(withTable, candidate);
         const next = blocking(candidate);
         if (next) search(cut, next);
-        else found.push(candidate);
+        else if (!outside(candidate)) found.push(candidate);
       }
     };
     try {
+      this.fittingBetweenOverlays = true;
       search(original, first);
     } finally {
+      this.fittingBetweenOverlays = false;
       this.safeLeftPx = original.left;
       this.safeTopPx = original.top;
       this.safeRightPx = original.right;
@@ -906,6 +932,7 @@ export class ViewCamera {
       null,
     );
     if (best) out.copy(best);
+    else if (outside(out)) out.copy(withWholeTable);
   }
 
   private framePlan(box: WorldBox, out: Pose): void {
