@@ -18847,12 +18847,12 @@ it.each([-640, -400, -300])(
       pose: [-540, 260],
       snap: "snapped",
     });
-    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
     editor.click(0, 0, 0);
     expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
       placements: 2,
       refusedClicks: 0,
-      roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
+      roads: { joinedCells: 28, mismatchedCells: 0, overlaps: 0 },
     });
   },
   240_000,
@@ -18870,7 +18870,7 @@ it("road-snaps a road plate dragged into the level-crossing set out to the flush
   expect(posesOf(editor).filter((pose) => pose.startsWith("ldraw:44336p04@72"))).toEqual([
     "ldraw:44336p04@72 -540,260 y0",
   ]);
-  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
+  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 28, mismatchedCells: 0 });
 }, 240_000);
 
 it("reads a road plate held over a placed road plate of another thickness as refused, as the click is", async () => {
@@ -19340,7 +19340,7 @@ function streetChecked(file: string) {
   };
 }
 
-it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a road part off the studs' angles lists a road check not made yet", async () => {
+it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and a road part off the studs' angles is checked too", async () => {
   const file = "my-street-with-a-car.ldr";
   const mirroredFile = "my-mirrored-street-with-a-car.ldr";
 
@@ -19374,9 +19374,9 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedTile: {
-      placed: { skippedModels: 1, notMade: 2 },
+      placed: { skippedModels: 0, notMade: 1 },
       removed: { skippedModels: 0, notMade: 1 },
-      undone: { skippedModels: 1, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 1 },
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedStuddedPlate: {
@@ -19393,6 +19393,63 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
     },
   });
 }, 300_000);
+
+it.each([false, true])(
+  "joins two imported copies of a user's own angled road part and checks the plan (mirrored: %s)",
+  async (mirrored) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const file = "my-angled-slab.mpd";
+    const rotation = mirrored ? "-1 0 0 0 1 0 0.5 0 1" : "1 0 0 0 1 0 -0.5 0 1";
+    const source = [
+      `0 FILE ${file}`,
+      "0 A builder's own angled street",
+      `0 Name: ${file}`,
+      `1 72 0 0 0 ${rotation} my-angled-slab.dat`,
+      "0 NOFILE",
+      `0 FILE my-angled-slab.dat
+0 My angled street slab
+0 Name: my-angled-slab.dat
+0 Author: lug-layout test
+0 !LDRAW_ORG Part
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+4 16 100 0 -50 100 0 50 -100 0 50 -100 0 -50
+4 16 -100 8 50 100 8 50 100 8 -50 -100 8 -50
+4 16 -100 8 -50 100 8 -50 100 0 -50 -100 0 -50
+4 16 100 0 50 100 8 50 -100 8 50 -100 0 50
+4 16 -100 0 50 -100 8 50 -100 8 -50 -100 0 -50
+4 16 100 8 -50 100 8 50 100 0 50 100 0 -50
+0 NOFILE`,
+      "",
+    ].join("\n");
+    const item = await importUserFile(editor, file, new TextEncoder().encode(source));
+    const refId = catalog.itemRefId(item);
+    const placeable = refId === null ? undefined : catalog.placeables()[refId];
+    expect(placeable?.skippedRoadParts).toBe(0);
+    expect(
+      Array.from(placeable?.road?.road ?? []).filter((cell) => cell === 1).length,
+    ).toBeGreaterThan(40);
+
+    const plans = container.get(PLAN_SERVICE);
+    const planId = oneTableRoom(plans);
+    const place = placer(editor, backend);
+    await place(item, 320, 320);
+    editor.setPlacementMode("precise");
+    await place(item, 320 + (mirrored ? -200 : 200), 320 + (mirrored ? -100 : 100));
+    expect(editor.snapshot().placements).toBe(2);
+    expect(editor.snapshot().roads.joinedCells).toBeGreaterThan(0);
+    expect(editor.snapshot().roads.mismatchedCells).toBe(0);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    expect(plans.contents(planId)?.roadPartSkippedModels).toBe(0);
+    expect(
+      planCoverage(plans, planId).notMade.filter((row) =>
+        /road/iu.test(`${row.label} ${row.detail}`),
+      ),
+    ).toEqual([]);
+  },
+  120_000,
+);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
@@ -30370,8 +30427,8 @@ it.each([
     },
     facing: " · Street side faces right",
     meets: {
-      beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
-      offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
+      beyondReach: ["Flush with 3811 32×32 along 57 studs, at a step"],
+      offACell: ["Flush with 3811 32×32 along 121 studs, at a step"],
     },
     beyondReach: { at: [160, 0], lifts: "Click replaces 2 plates and lays 3 plates around it" },
     track: "",

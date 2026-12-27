@@ -1,6 +1,7 @@
 use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 
+use crate::contact::RoadPatch;
 use crate::surface::{SurfaceCells, NO_STUD, NO_TOP};
 
 const SIXTEENTHS: f64 = SIXTEENTHS_PER_LDU as f64;
@@ -85,7 +86,7 @@ fn road_when_upright(part: &PartTop) -> bool {
     let Some(mut builder) = Builder::new(grid, 1) else {
         return false;
     };
-    builder.claim_by_boxes(&[alone]);
+    builder.claim_by_boxes(&[alone], &[]);
     builder.read_top_surface(0, &UPRIGHT, surface);
     builder.read_studs(0, &UPRIGHT, part);
     builder.surface().is_some()
@@ -221,6 +222,68 @@ fn identified_height(t: &Transform, x: f64, y: f64, z: f64) -> Option<i32> {
     ((raw - whole).abs() / SIXTEENTHS <= IDENTIFY_ACCEPTED_LDU).then_some(whole as i32)
 }
 
+#[derive(Clone, Copy)]
+struct AngledPlane {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    origin_x: f64,
+    origin_z: f64,
+}
+
+impl AngledPlane {
+    fn of(t: &Transform, y: f64) -> Option<AngledPlane> {
+        if direction(t, 0.0, 1.0, 0.0) != Some(Axis::PosY) || upright_on_lattice(t) {
+            return None;
+        }
+        let (a, b, c, d) = (t[0], t[2], t[8], t[10]);
+        let det = a * d - b * c;
+        if det == 0.0 || !det.is_finite() {
+            return None;
+        }
+        Some(AngledPlane {
+            a: d / det,
+            b: -b / det,
+            c: -c / det,
+            d: a / det,
+            origin_x: moved(t, X_COLUMN, 0.0, y, 0.0),
+            origin_z: moved(t, Z_COLUMN, 0.0, y, 0.0),
+        })
+    }
+
+    fn local(&self, x: f64, z: f64) -> [f64; 2] {
+        let (dx, dz) = (x - self.origin_x, z - self.origin_z);
+        [self.a * dx + self.b * dz, self.c * dx + self.d * dz]
+    }
+}
+
+fn local_cell(surface: &TopCells, [x, z]: [f64; 2]) -> Option<usize> {
+    let index = |value: f64, origin: i32, count: usize| -> Option<usize> {
+        let offset = value * SIXTEENTHS - f64::from(origin);
+        if count == 0 || !(offset >= -IDENTIFIED && offset <= count as f64 * CELL + IDENTIFIED) {
+            return None;
+        }
+        let nearest = round_half_up(offset / CELL);
+        let index = if (offset - nearest * CELL).abs() <= IDENTIFIED {
+            nearest
+        } else {
+            (offset / CELL).floor()
+        };
+        Some((index.max(0.0) as usize).min(count - 1))
+    };
+    let column = index(x, surface.origin[0], surface.columns)?;
+    let row = index(z, surface.origin[1], surface.rows)?;
+    Some(row * surface.columns + column)
+}
+
+fn part_plane(instance: &PartInstance, part: &PartTop) -> Option<AngledPlane> {
+    let y = part.surface.as_ref().map_or(part.bounds.max_y, |surface| {
+        f64::from(surface.top) / SIXTEENTHS
+    });
+    AngledPlane::of(&instance.transform, y)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     NotRoad,
@@ -289,11 +352,70 @@ impl Builder {
         span(from_row, to_row).flat_map(move |row| columns.clone().map(move |c| row * width + c))
     }
 
-    fn claim_by_boxes(&mut self, instances: &[PartInstance]) {
+    fn centre(&self, cell: usize) -> [f64; 2] {
+        let column = cell % self.columns;
+        let row = cell / self.columns;
+        [
+            (self.origin_x + column as f64 * CELL + HALF_CELL) / SIXTEENTHS,
+            (self.origin_z + row as f64 * CELL + HALF_CELL) / SIXTEENTHS,
+        ]
+    }
+
+    fn angled_cells(
+        &self,
+        instance: &PartInstance,
+        part: &PartTop,
+        plane: &AngledPlane,
+    ) -> Vec<usize> {
+        let t = &instance.transform;
+        let b = &part.bounds;
+        let y = part
+            .surface
+            .as_ref()
+            .map_or(b.max_y, |surface| f64::from(surface.top) / SIXTEENTHS);
+        let mut bounds = PartInstance {
+            min_x: f64::INFINITY,
+            min_z: f64::INFINITY,
+            max_x: f64::NEG_INFINITY,
+            max_z: f64::NEG_INFINITY,
+            ..*instance
+        };
+        for x in [b.min_x, b.max_x] {
+            for z in [b.min_z, b.max_z] {
+                let wx = moved(t, X_COLUMN, x, y, z);
+                let wz = moved(t, Z_COLUMN, x, y, z);
+                bounds.min_x = bounds.min_x.min(wx);
+                bounds.max_x = bounds.max_x.max(wx);
+                bounds.min_z = bounds.min_z.min(wz);
+                bounds.max_z = bounds.max_z.max(wz);
+            }
+        }
+        self.cells_under(&bounds)
+            .filter(|&cell| {
+                let [x, z] = self.centre(cell);
+                let [lx, lz] = plane.local(x, z);
+                lx >= b.min_x - IDENTIFY_ACCEPTED_LDU
+                    && lx <= b.max_x + IDENTIFY_ACCEPTED_LDU
+                    && lz >= b.min_z - IDENTIFY_ACCEPTED_LDU
+                    && lz <= b.max_z + IDENTIFY_ACCEPTED_LDU
+            })
+            .collect()
+    }
+
+    fn instance_cells(&self, instance: &PartInstance, part: Option<&PartTop>) -> Vec<usize> {
+        if let Some(part) = part {
+            if let Some(plane) = part_plane(instance, part) {
+                return self.angled_cells(instance, part, &plane);
+            }
+        }
+        self.cells_under(instance).collect()
+    }
+
+    fn claim_by_boxes(&mut self, instances: &[PartInstance], parts: &[PartTop]) {
         let mut highest = vec![f64::NEG_INFINITY; self.top.len()];
         for (i, instance) in instances.iter().enumerate() {
             self.instance_top[i] = identified_sixteenths(instance.max_y).unwrap_or(NO_TOP);
-            let cells: Vec<usize> = self.cells_under(instance).collect();
+            let cells = self.instance_cells(instance, parts.get(instance.part));
             for cell in cells {
                 self.covered[cell] = 1;
                 highest[cell] = highest[cell].max(instance.max_y);
@@ -311,7 +433,7 @@ impl Builder {
             } else {
                 f64::from(identified)
             };
-            let cells: Vec<usize> = self.cells_under(instance).collect();
+            let cells = self.instance_cells(instance, parts.get(instance.part));
             for cell in cells {
                 let cell_top = self.top[cell];
                 if cell_top == NO_TOP {
@@ -370,6 +492,40 @@ impl Builder {
                 } else if self.kind[cell] != Kind::FlatTop {
                     self.kind[cell] = Kind::Pocket;
                 }
+            }
+        }
+    }
+
+    fn read_angled_top(&mut self, index: usize, instance: &PartInstance, part: &PartTop) {
+        let Some(surface) = &part.surface else {
+            return;
+        };
+        let Some(plane) = part_plane(instance, part) else {
+            return;
+        };
+        let y = f64::from(surface.top) / SIXTEENTHS;
+        let Some(height) = identified_height(&instance.transform, 0.0, y, 0.0) else {
+            return;
+        };
+        if height != self.instance_top[index] {
+            return;
+        }
+        for cell in self.angled_cells(instance, part, &plane) {
+            if self.top[cell] != height {
+                continue;
+            }
+            let Some(local) = local_cell(
+                surface,
+                plane.local(self.centre(cell)[0], self.centre(cell)[1]),
+            ) else {
+                continue;
+            };
+            match surface.cells.get(local).copied() {
+                Some(CELL_FLAT) => self.kind[cell] = Kind::FlatTop,
+                Some(CELL_POCKET) if self.kind[cell] != Kind::FlatTop => {
+                    self.kind[cell] = Kind::Pocket;
+                }
+                _ => {}
             }
         }
     }
@@ -442,17 +598,116 @@ impl Builder {
         }
     }
 
+    fn read_angled_stud(&mut self, index: usize, t: &Transform, part: &PartTop, m: &Transform) {
+        let (sx, sy, sz) = (m[TRANSLATION], m[4 + TRANSLATION], m[8 + TRANSLATION]);
+        let Some(surface) = &part.surface else {
+            self.read_stud(index, t, m);
+            return;
+        };
+        let top_y = f64::from(surface.top) / SIXTEENTHS;
+        let Some(plane) = AngledPlane::of(t, top_y) else {
+            self.read_stud(index, t, m);
+            return;
+        };
+        let Some(y) = identified_height(t, sx, sy, sz) else {
+            self.block_around(t, sx, sy, sz);
+            return;
+        };
+        let stud_x = moved(t, X_COLUMN, sx, top_y, sz) * SIXTEENTHS;
+        let stud_z = moved(t, Z_COLUMN, sx, top_y, sz) * SIXTEENTHS;
+        let reach_x = (t[0].abs() + t[2].abs()) * (CELL + HALF_CELL) + IDENTIFIED;
+        let reach_z = (t[8].abs() + t[10].abs()) * (CELL + HALF_CELL) + IDENTIFIED;
+        let range = |centre: f64, reach: f64, origin: f64, count: usize| {
+            let from = ((centre - reach - origin - HALF_CELL) / CELL)
+                .ceil()
+                .max(0.0);
+            let to = ((centre + reach - origin - HALF_CELL) / CELL)
+                .floor()
+                .min(count as f64 - 1.0);
+            if from <= to {
+                from as usize..to as usize + 1
+            } else {
+                0..0
+            }
+        };
+        let columns = range(stud_x, reach_x, self.origin_x, self.columns);
+        let rows = range(stud_z, reach_z, self.origin_z, self.rows);
+        let stud_cell = local_cell(surface, [sx, sz]);
+        let recessed_here = stud_cell.filter(|&cell| {
+            let column = cell % surface.columns;
+            let row = cell / surface.columns;
+            let cx = f64::from(surface.origin[0]) + column as f64 * CELL + HALF_CELL;
+            let cz = f64::from(surface.origin[1]) + row as f64 * CELL + HALF_CELL;
+            surface.cells[cell] == CELL_POCKET
+                && (sx * SIXTEENTHS - cx).abs() <= IDENTIFIED
+                && (sz * SIXTEENTHS - cz).abs() <= IDENTIFIED
+        });
+        for row in rows {
+            for column in columns.clone() {
+                let cell = row * self.columns + column;
+                let top = self.top[cell];
+                if top == NO_TOP {
+                    continue;
+                }
+                let [wx, wz] = self.centre(cell);
+                let local = plane.local(wx, wz);
+                let own = local_cell(surface, local);
+                let [px, pz] = own.map_or(local, |own| {
+                    [
+                        (f64::from(surface.origin[0])
+                            + (own % surface.columns) as f64 * CELL
+                            + HALF_CELL)
+                            / SIXTEENTHS,
+                        (f64::from(surface.origin[1])
+                            + (own / surface.columns) as f64 * CELL
+                            + HALF_CELL)
+                            / SIXTEENTHS,
+                    ]
+                });
+                let dx = (sx - px).abs() * SIXTEENTHS;
+                let dz = (sz - pz).abs() * SIXTEENTHS;
+                if y == top {
+                    if dx < CELL - IDENTIFIED && dz < CELL - IDENTIFIED {
+                        self.kind[cell] = Kind::NotRoad;
+                        if dx < HALF_CELL && dz < HALF_CELL {
+                            self.stud[cell] = top;
+                        }
+                    }
+                    continue;
+                }
+                let sunk = recessed_here.is_some()
+                    && local_cell(surface, local) == recessed_here
+                    && y < top
+                    && self.instance_top[index] == top
+                    && self.kind[cell] == Kind::Pocket
+                    && self.reaching_top[cell] == OWN_TOP_ONLY
+                    && self.below[cell] <= y;
+                if sunk {
+                    self.stud[cell] = self.stud[cell].max(y);
+                }
+            }
+        }
+    }
+
     fn read_studs(&mut self, index: usize, t: &Transform, part: &PartTop) {
-        let instance_top = self.instance_top[index];
+        let angled = AngledPlane::of(t, 0.0).is_some();
         for m in &part.studs {
-            if column_direction(t, m, Y_COLUMN) != Some(Axis::PosY) {
-                continue;
+            if angled && column_direction(t, m, Y_COLUMN) == Some(Axis::PosY) {
+                self.read_angled_stud(index, t, part, m);
+            } else {
+                self.read_stud(index, t, m);
             }
-            let (sx, sy, sz) = (m[TRANSLATION], m[4 + TRANSLATION], m[8 + TRANSLATION]);
-            match identified_point(t, sx, sy, sz) {
-                Some(at) => self.place_stud(instance_top, at),
-                None => self.block_around(t, sx, sy, sz),
-            }
+        }
+    }
+
+    fn read_stud(&mut self, index: usize, t: &Transform, m: &Transform) {
+        if column_direction(t, m, Y_COLUMN) != Some(Axis::PosY) {
+            return;
+        }
+        let (sx, sy, sz) = (m[TRANSLATION], m[4 + TRANSLATION], m[8 + TRANSLATION]);
+        match identified_point(t, sx, sy, sz) {
+            Some(at) => self.place_stud(self.instance_top[index], at),
+            None => self.block_around(t, sx, sy, sz),
         }
     }
 
@@ -476,10 +731,117 @@ impl Builder {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct PartsSurface {
     pub cells: Option<SurfaceCells>,
     pub skipped_parts: usize,
+    pub patches: Vec<crate::contact::RoadPatch>,
+}
+
+fn contact_patches(
+    grid: CellGrid,
+    instances: &[PartInstance],
+    parts: &[PartTop],
+) -> Vec<crate::contact::RoadPatch> {
+    if !instances
+        .iter()
+        .any(|instance| part_plane(instance, &parts[instance.part]).is_some())
+    {
+        return Vec::new();
+    }
+    let mut patches = Vec::new();
+    for instance in instances {
+        let part = &parts[instance.part];
+        let t = &instance.transform;
+        let Some(top) = identified_sixteenths(instance.max_y) else {
+            continue;
+        };
+        let upright = direction(t, 0.0, 1.0, 0.0) == Some(Axis::PosY);
+        if let (true, Some(surface)) = (upright, &part.surface) {
+            let y = f64::from(surface.top) / SIXTEENTHS;
+            if identified_height(t, 0.0, y, 0.0) != Some(top) {
+                continue;
+            }
+            let mut used = vec![false; surface.columns * surface.rows];
+            let present = |column: usize, row: usize| {
+                surface
+                    .cells
+                    .get(row * surface.columns + column)
+                    .is_some_and(|&cell| cell != CELL_NONE)
+            };
+            for row in 0..surface.rows {
+                for column in 0..surface.columns {
+                    if used[row * surface.columns + column] || !present(column, row) {
+                        continue;
+                    }
+                    let mut end_column = column + 1;
+                    while end_column < surface.columns
+                        && !used[row * surface.columns + end_column]
+                        && present(end_column, row)
+                    {
+                        end_column += 1;
+                    }
+                    let mut end_row = row + 1;
+                    while end_row < surface.rows
+                        && (column..end_column)
+                            .all(|c| !used[end_row * surface.columns + c] && present(c, end_row))
+                    {
+                        end_row += 1;
+                    }
+                    for r in row..end_row {
+                        for c in column..end_column {
+                            used[r * surface.columns + c] = true;
+                        }
+                    }
+                    let x = (f64::from(surface.origin[0]) + column as f64 * CELL) / SIXTEENTHS;
+                    let z = (f64::from(surface.origin[1]) + row as f64 * CELL) / SIXTEENTHS;
+                    let width = (end_column - column) as f64 * CELL / SIXTEENTHS;
+                    let depth = (end_row - row) as f64 * CELL / SIXTEENTHS;
+                    patches.push(RoadPatch {
+                        origin: [moved(t, X_COLUMN, x, y, z), moved(t, Z_COLUMN, x, y, z)],
+                        u: [t[0] * width, t[8] * width],
+                        v: [t[2] * depth, t[10] * depth],
+                        top: f64::from(top),
+                    });
+                }
+            }
+        } else if upright {
+            let b = &part.bounds;
+            let width = b.max_x - b.min_x;
+            let depth = b.max_z - b.min_z;
+            patches.push(RoadPatch {
+                origin: [
+                    moved(t, X_COLUMN, b.min_x, b.max_y, b.min_z),
+                    moved(t, Z_COLUMN, b.min_x, b.max_y, b.min_z),
+                ],
+                u: [t[0] * width, t[8] * width],
+                v: [t[2] * depth, t[10] * depth],
+                top: f64::from(top),
+            });
+        } else {
+            patches.push(RoadPatch::rectangle(
+                instance.min_x,
+                instance.min_z,
+                instance.max_x,
+                instance.max_z,
+                f64::from(top),
+            ));
+        }
+    }
+    let region = RoadPatch::rectangle(
+        grid.min_x,
+        grid.min_z,
+        grid.min_x + grid.columns as f64 * CELL / SIXTEENTHS,
+        grid.min_z + grid.rows as f64 * CELL / SIXTEENTHS,
+        0.0,
+    );
+    patches.retain(|patch| {
+        patch.meets_region(&RoadPatch {
+            top: patch.top,
+            ..region
+        })
+    });
+    patches
 }
 
 pub fn surface_of_parts(
@@ -494,30 +856,43 @@ pub fn surface_of_parts(
         return None;
     }
     let mut builder = Builder::new(grid, instances.len())?;
-    builder.claim_by_boxes(instances);
+    builder.claim_by_boxes(instances, parts);
     let mut road_parts: Vec<Option<bool>> = vec![None; parts.len()];
     let mut skipped_parts = 0;
     for (i, instance) in instances.iter().enumerate() {
-        let Some(surface) = &parts[instance.part].surface else {
+        let part = &parts[instance.part];
+        let Some(surface) = &part.surface else {
             continue;
         };
         if direction(&instance.transform, 0.0, 1.0, 0.0) == Some(Axis::PosY)
             && !upright_on_lattice(&instance.transform)
         {
-            let road = *road_parts[instance.part]
-                .get_or_insert_with(|| road_when_upright(&parts[instance.part]));
-            if road {
-                skipped_parts += 1;
+            if part_plane(instance, part).is_some() {
+                builder.read_angled_top(i, instance, part);
+            } else {
+                let road =
+                    *road_parts[instance.part].get_or_insert_with(|| road_when_upright(part));
+                if road {
+                    skipped_parts += 1;
+                }
             }
+            continue;
         }
         builder.read_top_surface(i, &instance.transform, surface);
     }
     for (i, instance) in instances.iter().enumerate() {
         builder.read_studs(i, &instance.transform, &parts[instance.part]);
     }
+    let cells = builder.surface();
+    let patches = if cells.is_some() {
+        contact_patches(grid, instances, parts)
+    } else {
+        Vec::new()
+    };
     Some(PartsSurface {
-        cells: builder.surface(),
+        cells,
         skipped_parts,
+        patches,
     })
 }
 
@@ -952,7 +1327,7 @@ mod tests {
     }
 
     #[test]
-    fn a_part_turned_off_the_lattice_or_upside_down_gives_no_road() {
+    fn a_part_upside_down_gives_no_road_and_a_turned_part_is_read() {
         let shapes = [tile(&["f"])];
         let eighth = std::f64::consts::FRAC_1_SQRT_2;
         let off = [
@@ -995,7 +1370,7 @@ mod tests {
         let plain = at(IDENTITY, [-10.0, 0.0, -10.0]);
         assert_eq!(skipped(&[(0, plain), (0, mirrored_x(plain))]), 0);
         assert_eq!(skipped(&[(0, mirrored_z(turned(1))), (1, off)]), 0);
-        assert_eq!(skipped(&[(0, off)]), 1);
+        assert_eq!(skipped(&[(0, off)]), 0);
         let tipped = [
             1.0, 0.0, 0.0, 0.0, 0.0, eighth, -eighth, 0.0, 0.0, eighth, eighth, 0.0,
         ];
@@ -1006,8 +1381,147 @@ mod tests {
         assert_eq!(skipped(&[(0, tipped)]), 0);
         assert_eq!(
             skipped(&[(0, plain), (0, off), (0, upside_down), (2, off)]),
-            1
+            0
         );
+    }
+
+    #[test]
+    fn angled_and_mirrored_roads_follow_their_own_lanes_pockets_and_curbs() {
+        let road = shape(
+            [-80.0, 0.0, -60.0],
+            [80.0, PLATE, 60.0],
+            Some(&[
+                "ffffffff", "ffffffff", "fpfpfpfp", "ffffffff", "ffffffff", "ffffffff",
+            ]),
+            &[
+                [-70.0, PLATE, -50.0],
+                [-50.0, PLATE, -50.0],
+                [-30.0, PLATE, -50.0],
+                [-10.0, PLATE, -50.0],
+                [10.0, PLATE, -50.0],
+                [30.0, PLATE, -50.0],
+                [50.0, PLATE, -50.0],
+                [70.0, PLATE, -50.0],
+                [-50.0, PLATE - 4.0, -10.0],
+                [-10.0, PLATE - 4.0, -10.0],
+                [70.0, PLATE - 4.0, -10.0],
+            ],
+        );
+        let tower = shape([-20.0, 0.0, -20.0], [20.0, 3.0 * PLATE, 20.0], None, &[]);
+        let shapes = [road, tower];
+        let g = grid(-120.0, -120.0, 12, 12);
+        for (c, s) in [
+            (
+                std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+            ),
+            (0.8, 0.6),
+            (0.6, -0.8),
+        ] {
+            let pose = [c, 0.0, s, 0.0, 0.0, 1.0, 0.0, 0.0, -s, 0.0, c, 0.0];
+            for t in [pose, mirrored_x(pose)] {
+                let surface = read(&shapes, &[(0, t)], g).expect("angled road");
+                let mut pockets = 0;
+                let mut curbs = 0;
+                for cell in 0..surface.top.len() {
+                    let wx = -110.0 + (cell % 12) as f64 * 20.0;
+                    let wz = -110.0 + (cell / 12) as f64 * 20.0;
+                    let lx = t[0] * wx + t[8] * wz;
+                    let lz = t[2] * wx + t[10] * wz;
+                    let inside = lx.abs() <= 80.0 && lz.abs() <= 60.0;
+                    assert_eq!(surface.occupied[cell], u8::from(inside), "{wx} {wz}");
+                    if !inside {
+                        assert_eq!(surface.road[cell], 0);
+                        continue;
+                    }
+                    let column = ((lx + 80.0) / 20.0).floor().clamp(0.0, 7.0) as usize;
+                    let row = ((lz + 60.0) / 20.0).floor().clamp(0.0, 5.0) as usize;
+                    let pocket = row == 2 && column % 2 == 1;
+                    let empty_pocket = row == 2 && column == 5;
+                    let expected = row != 0 && !empty_pocket;
+                    assert_eq!(
+                        surface.road[cell],
+                        u8::from(expected),
+                        "world {wx},{wz} local {lx},{lz} row {row} column {column}"
+                    );
+                    if pocket && !empty_pocket {
+                        pockets += 1;
+                        assert_eq!(surface.stud[cell], ((PLATE - 4.0) * 16.0) as i32);
+                    }
+                    if row == 0 {
+                        curbs += 1;
+                    }
+                }
+                assert!(pockets > 0 && curbs > 0);
+
+                let covered = read(&shapes, &[(0, t), (1, t)], g).expect("road beside tower");
+                let reversed = read(&shapes, &[(1, t), (0, t)], g).expect("road beside tower");
+                assert_eq!(covered, reversed);
+                assert!(
+                    covered.road.iter().filter(|&&r| r == 1).count()
+                        < surface.road.iter().filter(|&&r| r == 1).count()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn angled_roads_join_only_where_their_actual_surfaces_touch() {
+        use std::rc::Rc;
+
+        use crate::network::RoadNetwork;
+        use crate::placed::RoadPlacement;
+        use crate::surface::RoadSurface;
+
+        let slab = tile(&["ffffffffff"; 5]);
+        let t = [0.8, 0.0, 0.6, 0.0, 0.0, 1.0, 0.0, 0.0, -0.6, 0.0, 0.8, 0.0];
+        for t in [t, mirrored_x(t)] {
+            let shapes = [Shape {
+                min: slab.min,
+                max: slab.max,
+                top: slab.top.clone(),
+            }];
+            let built = surface_of_parts(
+                grid(-120.0, -120.0, 12, 12),
+                &[instance(&shapes, 0, t)],
+                std::slice::from_ref(&slab.top),
+            )
+            .unwrap();
+            let mut surface =
+                RoadSurface::new(0, -120, -120, 12, 12, built.cells.unwrap()).unwrap();
+            surface.set_patches(built.patches);
+            let surface = Rc::new(surface);
+            let joined = |x: i32, z: i32, rot: u8| {
+                let rotate = |x: i32, z: i32| match rot {
+                    0 => (x, z),
+                    1 => (z, -x),
+                    2 => (-x, -z),
+                    _ => (-z, x),
+                };
+                let (x, z) = rotate(x, z);
+                let mut network = RoadNetwork::new();
+                for (id, x, z) in [(1, 0, 0), (2, x, z)] {
+                    network
+                        .add(&RoadPlacement {
+                            id,
+                            x,
+                            z,
+                            y_ldu: 0,
+                            rot,
+                            surface: Rc::clone(&surface),
+                        })
+                        .unwrap();
+                }
+                network.report(None).joined_cells
+            };
+            let sign = if t[0] < 0.0 { -1 } else { 1 };
+            for rot in 0..4 {
+                assert!(joined(sign * 160, -120, rot) > 0, "end join, turn {rot}");
+                assert!(joined(60, 80, rot) > 0, "side join, turn {rot}");
+                assert_eq!(joined(0, 140, rot), 0, "gap, turn {rot}");
+                assert_eq!(joined(0, -140, rot), 0, "gap, turn {rot}");
+            }
+        }
     }
 
     #[test]
