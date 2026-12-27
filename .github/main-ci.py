@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.parse
 
 TURN = "Choose main CI run"
@@ -11,6 +12,12 @@ CONTINUE = "Deploy and continue main CI"
 RELEASE_STEP = "Release main CI turn"
 DEFER_STEP = "Defer this main commit to the next CI run"
 ACTIVE = ("queued", "in_progress", "pending", "waiting", "requested")
+RUNS = "actions/workflows/ci.yml/runs"
+GATED = "bundle"
+SETTLE_SECONDS = 5
+SETTLE_READS = 7
+RECHECK_SECONDS = 15
+READ_ATTEMPTS = 3
 
 
 def api(path, method="GET", data=None):
@@ -42,13 +49,20 @@ def eligible(run):
     return run.get("head_branch") == "main" and run.get("event") in {"push", "workflow_dispatch"}
 
 
+def active(run):
+    return eligible(run) and run.get("status") != "completed"
+
+
 def active_runs():
-    runs = {}
+    listed = list(api(f"{RUNS}?branch=main&per_page=100")["workflow_runs"])
     for status in ACTIVE:
-        for run in pages(f"actions/workflows/ci.yml/runs?branch=main&status={status}", "workflow_runs"):
-            if eligible(run) and run.get("status") != "completed":
-                runs[run["id"]] = run
-    return list(runs.values())
+        listed += pages(f"{RUNS}?branch=main&status={status}", "workflow_runs")
+    runs = {run["id"]: run for run in listed if active(run)}
+    return sorted(runs.values(), key=lambda run: (run.get("status") == "pending", run["id"]))
+
+
+def still_active(run):
+    return active(api(f"actions/runs/{run['id']}"))
 
 
 def coordinated_commit(commit):
@@ -61,39 +75,78 @@ def coordinated_commit(commit):
         raise
 
 
-def state(run):
-    jobs = list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
-    turn = next((job for job in jobs if job.get("name") == TURN), None)
+def jobs_of(run):
+    return list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
+
+
+def job_named(jobs, name):
+    return next((job for job in jobs if job.get("name") == name), None)
+
+
+def succeeded(job, name):
+    return job is not None and any(
+        step["name"] == name and step.get("conclusion") == "success" for step in job.get("steps") or []
+    )
+
+
+def state(run, jobs=None):
+    jobs = jobs_of(run) if jobs is None else jobs
+    turn = job_named(jobs, TURN)
     if turn is None:
         if not jobs and run.get("status") != "completed" and coordinated_commit(run["head_sha"]):
             return "undecided"
         return "legacy"
     if turn.get("conclusion") == "skipped":
         return "legacy"
-    steps = {step["name"]: step.get("conclusion") for step in turn.get("steps") or []}
-    if steps.get(DEFER_STEP) == "success":
+    gated = job_named(jobs, GATED)
+    if succeeded(turn, DEFER_STEP):
         return "deferred"
-    if steps.get(RUN_STEP) == "success":
-        for job in jobs:
-            if job.get("name") == CONTINUE:
-                for step in job.get("steps") or []:
-                    if step.get("name") == RELEASE_STEP and step.get("conclusion") == "success":
-                        return "released"
-        return "full"
-    if turn.get("status") == "completed" or run.get("status") == "completed":
+    if succeeded(turn, RUN_STEP) or (gated is not None and gated.get("conclusion") != "skipped"):
+        return "released" if succeeded(job_named(jobs, CONTINUE), RELEASE_STEP) else "full"
+    if gated is not None and turn.get("conclusion") == "success":
+        return "deferred"
+    if run.get("status") == "completed" or turn.get("conclusion") not in {None, "success"}:
         return "failed"
     return "undecided"
 
 
+def decided_state(run):
+    for read in range(SETTLE_READS):
+        jobs = jobs_of(run)
+        found = state(run, jobs)
+        turn = job_named(jobs, TURN)
+        started = turn is not None and (turn.get("status") == "in_progress" or turn.get("conclusion") == "success")
+        if found != "undecided" or not started:
+            return found
+        if read + 1 < SETTLE_READS:
+            time.sleep(SETTLE_SECONDS)
+    return "full"
+
+
+def running_full(current):
+    return next(
+        (run for run in active_runs() if run["id"] != current and decided_state(run) == "full" and still_active(run)),
+        None,
+    )
+
+
 def admit():
     current = int(os.environ["GITHUB_RUN_ID"])
-    try:
-        for run in active_runs():
-            if run["id"] != current and state(run) == "full":
-                print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
-                return False
-    except (subprocess.CalledProcessError, KeyError, ValueError) as error:
-        print(f"::warning::Could not read other main CI runs; running full CI: {error}")
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
+            run = running_full(current)
+            if run is None:
+                time.sleep(RECHECK_SECONDS)
+                run = running_full(current)
+            break
+        except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+            if attempt == READ_ATTEMPTS:
+                print(f"::warning::Could not read other main CI runs; running full CI: {error}")
+                return True
+            time.sleep(SETTLE_SECONDS)
+    if run is not None:
+        print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
+        return False
     return True
 
 
@@ -102,11 +155,11 @@ def follow():
     for run in active_runs():
         if os.environ.get("GITHUB_JOB") == "main-continue" and str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
             continue
-        if state(run) in {"full", "undecided"}:
+        if state(run) in {"full", "undecided"} and still_active(run):
             print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
             return
     query = urllib.parse.urlencode({"branch": "main", "head_sha": tip})
-    for run in pages(f"actions/workflows/ci.yml/runs?{query}", "workflow_runs"):
+    for run in pages(f"{RUNS}?{query}", "workflow_runs"):
         if eligible(run) and state(run) != "deferred":
             print(f"Latest main commit {tip} already has CI run {run['id']}.")
             return
