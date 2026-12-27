@@ -1,7 +1,7 @@
-import { refusedOutcome, type Reason } from "@brr/schema/outcome";
+import { refusedOutcome, type Change, type Reason } from "@brr/schema/outcome";
 import { describe, expect, it } from "vitest";
 import { OutcomeChannel, RECENT_OUTCOMES, reportRefused } from "./outcome-channel.ts";
-import { REASON } from "./outcome-codes.ts";
+import { CHANGE, REASON } from "./outcome-codes.ts";
 
 const MORE_THAN_KEPT = RECENT_OUTCOMES + 8;
 const OVERLAPS: Reason = { code: REASON.explained, subjects: [], detail: "overlaps my-cottage" };
@@ -116,5 +116,27 @@ describe("OutcomeChannel", () => {
       afterReport: { recent: true, shown: true },
       afterDrop: { recent: true, shown: true },
     });
+  });
+
+  it("adds a change to a report in its place, tells its listeners, and leaves a report it no longer keeps alone", () => {
+    const outcomes = new OutcomeChannel();
+    const forgotten = reportRefused(outcomes, placing(0), OVERLAPS);
+    reportedMany(outcomes, RECENT_OUTCOMES - 1);
+    const laid = outcomes.report(placing(1), { status: "applied", changes: [], reasons: [] });
+    const later = reportRefused(outcomes, placing(2), OVERLAPS, "document");
+    let told = 0;
+    outcomes.subscribe(() => told++);
+    const loop: Change = { kind: "extension", code: CHANGE.loopClosed, subjects: [] };
+    outcomes.addChange(forgotten, loop);
+    outcomes.addChange(laid, loop);
+
+    expect(told).toBe(1);
+    expect(outcomes.latest()).toBe(later);
+    expect(outcomes.latestOn("canvas")).toEqual({
+      ...laid,
+      outcome: { ...laid.outcome, changes: [loop] },
+      text: { ...laid.text, headline: "Placed 1, closed the loop" },
+    });
+    expect(serials(outcomes.shown())).toEqual(serialsFrom(3, later.serial));
   });
 });
