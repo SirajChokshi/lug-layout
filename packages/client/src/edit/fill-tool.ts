@@ -34,6 +34,7 @@ export function nextFillGrid(studs: number): number {
 
 export interface FillView {
   readonly supportRefusal?: Reason;
+  readonly supportRefusalText?: string;
   readonly wanted: number;
   readonly refused: number;
   readonly alreadyThere: number;

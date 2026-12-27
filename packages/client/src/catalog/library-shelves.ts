@@ -14,6 +14,7 @@ const STATIONS: LibraryShelf = { id: "stations", label: "Stations" };
 const TRAINS: LibraryShelf = { id: "trains", label: "Trains" };
 export const YOUR_MODELS: LibraryShelf = { id: "yours", label: "Your models" };
 export const OTHER_SETS: LibraryShelf = { id: "other", label: "Other sets" };
+export const MODEL_KINDS: ReadonlySet<string> = new Set(["station", "train"]);
 const SHELVES_BEFORE_THEMES: ReadonlyArray<LibraryShelf> = [YOUR_MODELS];
 const SHELVES_AFTER_THEMES: ReadonlyArray<LibraryShelf> = [STATIONS, TRAINS, OTHER_SETS];
 

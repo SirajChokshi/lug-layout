@@ -461,7 +461,12 @@ fn part_cells<'s, L: Library>(
         .lattice(&baked.instances, &drawn_shapes)
         .map_err(|e| format!("{reference}: {e}"))?;
     let cover = baker
-        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .cover(
+            &baked.instances,
+            &drawn_shapes,
+            lattice.as_ref(),
+            CoverShard::WHOLE,
+        )
         .map_err(|e| format!("{reference}: {e}"))?;
     let per_instance = vec![sites; baked.instances.len()];
     let found = unseatable(&baked.instances, &per_instance);
@@ -1353,7 +1358,7 @@ fn run(args: &Args) -> Result<(), String> {
             Some(cached) => (cached["file"].clone(), cached["summary"].clone()),
             None => {
                 let cover = baker
-                    .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
+                    .cover(&drawn, &drawn_shapes, lattice.as_ref(), CoverShard::WHOLE)
                     .map_err(|e| format!("{file}: {e}"))?;
                 let pair = (cover_json(&cover), cover_summary(&cover));
                 if let (Some(path), Lod::Standard) = (&cached, args.lod) {
@@ -1511,8 +1516,37 @@ fn run(args: &Args) -> Result<(), String> {
             )
             .map_err(|e| format!("{file}: {e}"))?;
             let whole = overlay.instances;
+            let mut overlay_extractor = ConnectorExtractor::new(
+                ShadowSnaps::new(&overlay.library, &shadow).patched(ShadowPatches {
+                    files: &patch_files,
+                    verified: &verified,
+                    copies: &copies,
+                }),
+                PrimitiveConnectors::new(
+                    &overlay.library,
+                    PrimitiveTable::from_json(&primitive_table)?,
+                ),
+                InferredFeatures::new(&overlay.library, section_vocabulary.clone(), probe_part)?,
+            );
+            let mut overlay_extractions: HashMap<String, Extraction> = HashMap::new();
+            let mut whole_shapes = Vec::with_capacity(whole.len());
+            for (instance, drawn) in whole.iter().zip(&drawn_index) {
+                let shape = match drawn {
+                    Some(index) => drawn_shapes[*index].clone(),
+                    None => overlay_baker
+                        .lattice_shape(&instance.part)
+                        .map_err(|e| format!("{file}: {e}"))?
+                        .with_receptors(lattice_receptors(extraction(
+                            &mut overlay_extractor,
+                            &mut overlay_extractions,
+                            &format!("parts/{}", instance.part),
+                        ))),
+                };
+                whole_shapes.push(shape);
+            }
+            let drawn: Vec<&LatticeShape> = whole_shapes.iter().collect();
             let whole_cover = overlay_baker
-                .cover(&whole, lattice.as_ref(), CoverShard::WHOLE)
+                .cover(&whole, &drawn, lattice.as_ref(), CoverShard::WHOLE)
                 .map_err(|e| format!("{file}: {e}"))?;
             let mut whole_lattice = lattice_json.clone();
             if let Some(lattice) = &lattice {

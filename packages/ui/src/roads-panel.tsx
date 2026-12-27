@@ -5,10 +5,10 @@ import {
   type RoadIssueView,
   type RoadJoinView,
 } from "@brr/client";
+import { useSyncExternalStore } from "react";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { CueGlyph } from "./canvas-key.tsx";
 import { CrossingSummary } from "./crossing-summary.tsx";
-import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -72,14 +72,16 @@ function issueText(snapshot: ShellSnapshot, issue: RoadIssueView): string {
 
 interface RoadsPanelProps {
   readonly editor: IEditor;
-  readonly camera: IEditorCamera;
   readonly snapshot: ShellSnapshot;
 }
 
-export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
-  const { roads, showJoins } = snapshot;
-  if (roads.placements === 0) return null;
-  const crossings = snapshot.track?.crossings ?? [];
+export function RoadsPanel({ editor, snapshot }: RoadsPanelProps) {
+  const editingRoad = useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => editor.editingRoad,
+  );
+  const { roads } = snapshot;
+  if (!editingRoad || roads.placements === 0) return null;
   return (
     <section
       className="inspector roads-panel"
@@ -99,14 +101,25 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
           </li>
         ))}
       </ul>
-      <label className="road-joins-toggle">
-        <input
-          type="checkbox"
-          checked={showJoins}
-          onChange={(event) => editor.setShowJoins(event.target.checked)}
-        />
-        Show edges on the table <kbd>{shortcutText("toggle-joins")}</kbd>
-      </label>
+    </section>
+  );
+}
+
+export function RoadChecks({
+  editor,
+  camera,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly camera: IEditorCamera;
+  readonly snapshot: ShellSnapshot;
+}) {
+  const { roads } = snapshot;
+  const crossings = snapshot.track?.crossings ?? [];
+  if (roads.placements === 0) return null;
+  if (roads.toLookAt.length === 0 && crossings.length === 0) return null;
+  return (
+    <div className="road-checks">
       {roads.toLookAt.length > 0 && (
         <ol className="road-issues" aria-label="Road edges to look at">
           {roads.toLookAt.map((issue, index) => (
@@ -150,6 +163,6 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
           </ol>
         </div>
       )}
-    </section>
+    </div>
   );
 }

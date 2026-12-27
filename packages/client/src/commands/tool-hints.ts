@@ -880,9 +880,9 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
     tone: placing > 0 || fill.refused === 0 ? "place" : "warn",
     title: `Filling ${fill.wanted} × ${name}`,
     detail:
-      fill.supportRefusal === undefined
+      fill.supportRefusalText === undefined
         ? detail
-        : [reasonText(fill.supportRefusal), detail].filter((part) => part !== null).join(" · "),
+        : [fill.supportRefusalText, detail].filter((part) => part !== null).join(" · "),
   };
 }
 
@@ -1273,7 +1273,11 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
     case "place": {
       const held = heldItem(snapshot);
       if (held?.tables === "loading") return loadingView(snapshot, held);
-      const name = itemLabel(snapshot.catalog, snapshot.activeItem);
+      const name =
+        snapshot.heldOfferedLabel !== null &&
+        !snapshot.catalog.some((item) => item.id === snapshot.activeItem)
+          ? snapshot.heldOfferedLabel.replaceAll("_", " ")
+          : itemLabel(snapshot.catalog, snapshot.activeItem);
       if (snapshot.fillDraft) {
         return {
           ...fillingView(snapshot.fillDraft, name),

@@ -63,7 +63,7 @@ test("after a key press leaves Play, the pressed Build shows the pressed style a
   expect(focused.background).not.toBe(pressed.background);
 });
 
-test("the library's held track system shows the pressed toggles' style and the other track systems' choices don't look more pressed", async ({
+test("the inspector's chosen track system shows the pressed toggles' style and the other track systems' choices don't look more pressed", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -73,16 +73,16 @@ test("the library's held track system shows the pressed toggles' style and the o
   const accentInk = await tokenColor(page, "--accent-ink");
   await editor.choose(TRACK_ITEM);
   await page.mouse.move(0, 0);
-  const held = page.locator(`.palette-primary[data-item="${TRACK_ITEM}"]`);
-  const other = page.locator('.palette [data-track-category][aria-checked="false"]').first();
-  await expect(held).toHaveAttribute("aria-pressed", "true");
+  const held = page.locator('.track-tool-section [data-brush][aria-checked="true"]');
+  const other = page.locator('.track-tool-section [data-brush][aria-checked="false"]').first();
+  await expect(held).toHaveAttribute("aria-checked", "true");
   await expect(other).toHaveAttribute("aria-checked", "false");
   const heldTrack = await restingLookOf(held);
   const otherTrack = await restingLookOf(other);
 
   expect(heldTrack).toMatchObject({
     borderColor: accent,
-    background: accentSoft,
+    background: accentSoftStrong,
     color: accentInk,
   });
   expect([accent, accentSoft, accentSoftStrong]).not.toContain(otherTrack.background);
@@ -95,6 +95,7 @@ test("a colour or file input in the side panel reached from the keyboard shows t
   const ring = await tokenColor(page, "--focus-visible");
   await editor.chooseMode("plan");
   await page.locator('[data-action="new-plan"]').click();
+  await page.locator('[data-action="new-table-type"]').click();
   const controls = {
     colour: page.locator('form[aria-label="New table type"] input[type="color"]'),
     file: page.locator('.own-vs-buy input[type="file"]'),

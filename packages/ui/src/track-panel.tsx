@@ -13,6 +13,8 @@ import {
   studsText,
   noFitText,
   type IEditor,
+  type IPlanService,
+  type IPaletteSearch,
   type LoopClosureView,
   type TrackBlock,
   type TrackBrushChoice,
@@ -26,7 +28,7 @@ import {
   type TrackView,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { useId } from "react";
+import { useCallback, useId, useSyncExternalStore } from "react";
 import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
@@ -52,8 +54,8 @@ function angleText(gap: TrackGapView): string {
   return `${Math.abs(gap.headingErrorDegrees)}° out of line (${steps} curve ${steps === 1 ? "step" : "steps"})`;
 }
 
-function gapText(gap: TrackGapView): string {
-  const where = `at stud ${studs.format(gap.xStuds)}, ${studs.format(gap.zStuds)}`;
+function gapText(gap: TrackGapView, plans: IPlanService): string {
+  const where = plans.location(gap.a.xLdu, gap.a.zLdu);
   return `Two open ends ${offsetText(gap)}, ${angleText(gap)}, ${where}. They don't join exactly.`;
 }
 
@@ -183,7 +185,7 @@ function unsupportedText(track: TrackView): string {
 }
 
 function lowBridgesText(track: TrackView): string {
-  if (track.lowClearance === null) return "not checked until a train is measured";
+  if (track.lowClearance === null) return "waiting for the catalog's train measurements";
   if (track.lowClearance === 0) return "none";
   const last = track.lastLowClearance;
   const lastLaid = last ? ` (last laid: ${lowClearanceText(last)})` : "";
@@ -226,7 +228,13 @@ function commitText(track: TrackView): string {
   }
 }
 
-export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
+export function TrackPanel({
+  snapshot,
+  plans,
+}: {
+  readonly snapshot: ShellSnapshot;
+  readonly plans: IPlanService;
+}) {
   const { track } = snapshot;
   if (!track || (snapshot.mode !== "track" && track.pieces === 0)) return null;
   const rows: Array<readonly [string, string]> = [
@@ -317,7 +325,7 @@ export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
               key={`${gap.a.xLdu},${gap.a.zLdu},${gap.b.xLdu},${gap.b.zLdu}`}
               className="mismatch"
             >
-              {gapText(gap)}
+              {gapText(gap, plans)}
             </li>
           ))}
         </ul>
@@ -423,6 +431,20 @@ function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
   return `Not drawable: ${groups.join("; ")}`;
 }
 
+function selectedBrush(snapshot: ShellSnapshot): TrackBrushChoice | undefined {
+  const category = snapshot.trackBrushes.find((choice) => choice.brush === snapshot.trackCategory);
+  if (
+    category !== undefined &&
+    category.tool === null &&
+    category.pieces > 0 &&
+    category.thirdPartyVendor !== null &&
+    snapshot.allowThirdParty
+  ) {
+    return category;
+  }
+  return snapshot.trackBrushes.find((choice) => choice.active);
+}
+
 function TrackBrushRow({
   editor,
   snapshot,
@@ -431,46 +453,108 @@ function TrackBrushRow({
   readonly snapshot: ShellSnapshot;
 }) {
   const noteId = useId();
-  const drawable = snapshot.trackBrushes.filter((choice) => choice.tool !== null);
-  if (drawable.length === 0) return null;
-  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  const drawable = snapshot.trackBrushes.filter((choice) =>
+    choice.thirdPartyVendor === null
+      ? choice.tool !== null
+      : snapshot.allowThirdParty && (choice.tool !== null || choice.pieces > 0),
+  );
+  const active = selectedBrush(snapshot);
   const undrawable = snapshot.trackBrushes.filter((choice) => choice.tool === null);
   return (
-    <div className="property-row track-brush-panel" data-track-brush={active?.brush ?? ""}>
-      <span className="property-label">System</span>
-      <div
-        className="segmented track-brushes"
-        role="radiogroup"
-        aria-label="Draw with"
-        aria-describedby={undrawable.length > 0 ? noteId : undefined}
-      >
-        {drawable.map((choice) => (
-          <button
-            key={choice.brush}
-            type="button"
-            role="radio"
-            className="track-brush"
-            data-brush={choice.brush}
-            aria-checked={choice.active}
-            disabled={snapshot.readOnly}
-            title={brushTitle(choice)}
-            onClick={() => editor.chooseTrackBrush(choice.brush)}
+    <>
+      {snapshot.trackBrushes.length === 0 ? (
+        snapshot.trackTools.length > 0 && (
+          <div className="property-row track-brush-panel">
+            <span className="property-label">System</span>
+            <div className="segmented track-brushes" role="radiogroup" aria-label="Draw with">
+              {snapshot.trackTools.map((tool) => {
+                const item = snapshot.catalog.find((candidate) => candidate.id === tool.item);
+                return (
+                  <button
+                    key={tool.item}
+                    type="button"
+                    role="radio"
+                    className="track-brush"
+                    data-brush={tool.item}
+                    aria-checked={tool.active}
+                    disabled={snapshot.readOnly}
+                    title={item?.label}
+                    onClick={() => editor.chooseItem(tool.item)}
+                  >
+                    {item?.shortLabel ?? tool.item}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )
+      ) : (
+        <div className="property-row track-brush-panel" data-track-brush={active?.brush ?? ""}>
+          <span className="property-label">System</span>
+          <div
+            className="segmented track-brushes"
+            role="radiogroup"
+            aria-label="Draw with"
+            aria-describedby={undrawable.length > 0 ? noteId : undefined}
           >
-            <span
-              className="track-brush-swatch"
-              aria-hidden="true"
-              style={{ background: choice.color?.rgb ?? "transparent" }}
-            />
-            {choice.label}
-          </button>
-        ))}
-      </div>
-      {undrawable.length > 0 && (
-        <p id={noteId} className="property-note">
-          {notDrawableText(undrawable)}
-        </p>
+            {drawable.map((choice) => (
+              <button
+                key={choice.brush}
+                type="button"
+                role="radio"
+                className="track-brush"
+                data-brush={choice.brush}
+                aria-checked={active?.brush === choice.brush}
+                disabled={snapshot.status !== "ready"}
+                title={brushTitle(choice)}
+                onClick={() => editor.chooseTrackBrush(choice.brush)}
+              >
+                <span
+                  className="track-brush-swatch"
+                  aria-hidden="true"
+                  style={{ background: choice.color?.rgb ?? "transparent" }}
+                />
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          {undrawable.length > 0 && (
+            <p id={noteId} className="property-note">
+              {notDrawableText(undrawable)}
+            </p>
+          )}
+        </div>
       )}
-    </div>
+      {snapshot.thirdPartyVendors.length > 0 && (
+        <div className="property-row">
+          <span className="property-label">Third-party</span>
+          <label className="property-check" title="Not LEGO parts">
+            <input
+              type="checkbox"
+              data-third-party-toggle=""
+              checked={snapshot.allowThirdParty}
+              disabled={snapshot.readOnly}
+              onChange={(event) => {
+                const allow = event.currentTarget.checked;
+                editor.setAllowThirdParty(allow);
+                const first = snapshot.trackBrushes.find(
+                  (choice) => choice.thirdPartyVendor !== null && choice.pieces > 0,
+                );
+                if (allow && first !== undefined && editor.snapshot().allowThirdParty) {
+                  editor.chooseTrackBrush(first.brush);
+                }
+              }}
+            />
+            {`Third-party track (${snapshot.thirdPartyVendors.join(", ")})`}
+          </label>
+          {snapshot.thirdPartyRefusal !== null && (
+            <p className="property-note" role="status" data-third-party-refusal="">
+              {snapshot.thirdPartyRefusal}
+            </p>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -670,13 +754,28 @@ function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly trac
 export function TrackToolSection({
   editor,
   snapshot,
+  search,
+  revealed = false,
 }: {
   readonly editor: IEditor;
   readonly snapshot: ShellSnapshot;
+  readonly search: IPaletteSearch;
+  readonly revealed?: boolean;
 }) {
-  if (snapshot.mode !== "track") return null;
+  const browsing = useSyncExternalStore(
+    useCallback((listener: () => void) => search.subscribe(listener), [search]),
+    () => search.snapshot().tab === "track",
+  );
+  const active = selectedBrush(snapshot);
+  if (snapshot.mode !== "track") {
+    if (!browsing && !revealed && snapshot.thirdPartyRefusal === null) return null;
+    return (
+      <InspectorSection className="track-tool-section" title="Track" glance={active?.label}>
+        <TrackBrushRow editor={editor} snapshot={snapshot} />
+      </InspectorSection>
+    );
+  }
   const { track } = snapshot;
-  const active = snapshot.trackBrushes.find((choice) => choice.active);
   const extend = track?.extend ?? null;
   const closing = track !== null && !snapshot.readOnly && track.openEnds >= 2;
   return (

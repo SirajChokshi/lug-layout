@@ -14,6 +14,9 @@ export { RoadFit } from "./road-fit.ts";
 export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
   KernelRoadWorld,
+  type CrossingSnap,
+  type RoadHeldColumns,
+  type RoadKernelPose,
   LIVE_ROAD_VIEW,
   NO_REFILL,
   RefillTiles,
@@ -63,6 +66,7 @@ export {
   type PlacementRef,
   type PlacementRequest,
   type PoseChange,
+  type StationsChange,
   type TaggedPose,
   type TrackChange,
   type TrackPieceAt,
@@ -370,6 +374,7 @@ export {
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
+export { locatedLabel, locationText, type LocationArea } from "./plan/location-text.ts";
 export {
   PlanEvaluation,
   type MarkedEndCounts,
@@ -436,7 +441,6 @@ export {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
-  studPointText,
 } from "./plan/track-issue-rows.ts";
 export { drawingKit, type DrawingKit, type TurnSign } from "./track/drawing-kit.ts";
 export {
@@ -697,8 +701,11 @@ export {
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
   LayoutKernel,
+  MODEL_ARTICULATION,
   MODEL_BOXES,
   MODEL_KEEP_CONNECTORS,
+  readArticulation,
+  articulatedMatrix,
   MODEL_PART,
   MODEL_PRIMITIVES,
   MODEL_STUDS,
@@ -780,6 +787,7 @@ export {
   type ModelJob,
   type ModelJobResult,
   stageModelTable,
+  type KernelArticulation,
   type KernelModelTable,
   type KernelTableInstances,
   type KernelTablePart,
@@ -822,6 +830,7 @@ export {
   type KernelBesidePiece,
   type KernelBesideSite,
   SOLVER_FAMILIES,
+  TRACK_FAMILY,
   boxSeatOf,
   type SolverFamily,
   KernelSeam,

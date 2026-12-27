@@ -1,4 +1,4 @@
-import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
+import { locatedLabel, type PlacementKey } from "@brr/domain";
 import { rankedRows, type CatalogRow } from "../catalog/catalog-results.ts";
 import {
   catalogItemOf,
@@ -10,7 +10,7 @@ import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
 import type { LibrarySearchView } from "../catalog/library-part-search.ts";
-import { LibraryQuery } from "../catalog/library-query.ts";
+import { LibraryQuery, type WordLookupSource } from "../catalog/library-query.ts";
 import type { OmrSetHit } from "../catalog/omr-set-index.ts";
 import type { OmrSetSearchView } from "../catalog/omr-set-search.ts";
 import type { PaletteHit, PaletteIndex } from "../catalog/palette-index.ts";
@@ -89,7 +89,8 @@ export interface PaletteSources {
   readonly remote: CatalogSearchView;
   readonly rowOfPart: ReadonlyMap<string, string>;
   readonly library: Pick<LibrarySearchView, "query" | "hits" | "offered">;
-  readonly assemblies: Pick<AssemblyIndex, "search">;
+  readonly assemblies: Pick<AssemblyIndex, "search" | "hasWord">;
+  readonly otherWordSources: ReadonlyArray<WordLookupSource>;
   readonly sets: Pick<OmrSetSearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
   readonly placed: (
@@ -283,7 +284,7 @@ function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
     item,
     catalogKind: catalogKind(item),
     key: copy.key,
-    label: placementLabel(LABEL_AT, copy.name ?? item.label, copy.x, copy.z),
+    label: locatedLabel(copy.name ?? item.label, copy.location),
   };
 }
 
@@ -482,8 +483,12 @@ export function searchPalette(
     .split(/\s+/u)
     .filter((word) => word !== "");
   if (words.length === 0) return browse(sources);
-  const parsed = LibraryQuery.parse(query);
   const { library, rowOfPart, index } = sources;
+  const parsed = LibraryQuery.parse(query).withCatalogWords([
+    index,
+    sources.assemblies,
+    ...sources.otherWordSources,
+  ]);
   const hits = paletteHits(index, parsed, {
     entryOfPart: rowOfPart,
     hits: library.query === parsed.text ? library.offered : [],

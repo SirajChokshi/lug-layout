@@ -12,7 +12,13 @@ import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import {
+  fitGroundMap,
+  sampleGround,
+  trackGroundPointerInput,
+  type GroundMap,
+  type GroundSample,
+} from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
@@ -22,6 +28,13 @@ const WORKING_VIEW_DISTANCE_LDU = 2_600;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
+const TRACK_TOOL_BRUSHES: Readonly<Record<string, string>> = {
+  "track:ldraw:74746": NINE_VOLT_TRACK,
+  "track:ldraw:74746@8": "rebrickable-theme:236@8",
+  "track:ldraw:53401": "rebrickable-theme:66",
+  "track:ldraw:3240bc01": "rebrickable-theme:234",
+  "track:ldraw:3228bc01": "rebrickable-theme:235",
+};
 
 const READY_TIMEOUT_MS = 150_000;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
@@ -519,6 +532,8 @@ export async function serveLdrawLibrary(context: BrowserContext): Promise<RawLib
   return { served: () => served };
 }
 
+const pointerTracking = new WeakSet<Page>();
+
 export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;
@@ -561,6 +576,10 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
+    if (!pointerTracking.has(page)) {
+      await page.addInitScript(trackGroundPointerInput);
+      pointerTracking.add(page);
+    }
     await page.goto(
       `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
       { waitUntil: "domcontentloaded" },
@@ -722,12 +741,6 @@ export class EditorPage {
     return { x, z };
   }
 
-  private async sample(point: ScreenPoint): Promise<void> {
-    if (!(await this.onCanvas(point))) return;
-    const hover = await this.hoverAt(point);
-    if (hover) this.samples.push({ ...point, ...hover });
-  }
-
   private async readoutPlane(): Promise<string> {
     return this.root.evaluate((root) => {
       if (root.getAttribute("data-mode") !== "track") return "ground";
@@ -745,11 +758,14 @@ export class EditorPage {
     this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const step of SAMPLE_STEPS_PX) {
-      for (const gx of SAMPLE_GRID) {
-        for (const gy of SAMPLE_GRID) {
-          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
-        }
-      }
+      this.samples.push(
+        ...(await sampleGround(
+          this.page,
+          SAMPLE_GRID.flatMap((gx) =>
+            SAMPLE_GRID.map((gy) => ({ sx: centre.sx + gx * step, sy: centre.sy + gy * step })),
+          ),
+        )),
+      );
       if (samplesSpanRows(this.samples)) break;
     }
     if ((await this.viewAtRest()) !== view) {
@@ -791,11 +807,14 @@ export class EditorPage {
       }
       const hover = await this.hoverAt(point);
       if (hover?.x === target.x && hover.z === target.z) return point;
-      for (const dx of LOCAL_SAMPLES_PX) {
-        for (const dy of LOCAL_SAMPLES_PX) {
-          await this.sample({ sx: point.sx + dx, sy: point.sy + dy });
-        }
-      }
+      this.samples.push(
+        ...(await sampleGround(
+          this.page,
+          LOCAL_SAMPLES_PX.flatMap((dx) =>
+            LOCAL_SAMPLES_PX.map((dy) => ({ sx: point.sx + dx, sy: point.sy + dy })),
+          ),
+        )),
+      );
       this.map = fitGroundMap(this.samples);
     }
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
@@ -852,27 +871,62 @@ export class EditorPage {
     );
   }
 
+  private async openTrackInspector(): Promise<void> {
+    if ((await this.root.getAttribute("data-mode")) !== "track") {
+      await this.page.locator('[data-action="draw-track"]').click();
+      await expect(this.root).toHaveAttribute("data-mode", "track");
+    }
+    await showDrawer(this.page, "toggle-side-drawer");
+    const dock = this.page.locator('.side-panel [data-action="toggle-side-panel"]');
+    if ((await dock.count()) > 0 && (await dock.getAttribute("aria-expanded")) === "false") {
+      await dock.click();
+    }
+    const section = this.page.locator(".track-tool-section");
+    if ((await section.getAttribute("open")) === null) {
+      await section.locator("> summary").click();
+    }
+  }
+
   async chooseTrackSystem(brush: string): Promise<void> {
-    await showDrawer(this.page, "toggle-library");
-    const category = this.page.locator(`.palette [data-track-category="${brush}"]`);
+    await this.openTrackInspector();
+    const category = this.page.locator(`.track-tool-section [data-brush="${brush}"]`);
     await category.click();
     await expect(category).toHaveAttribute("aria-checked", "true");
+    await showDrawer(this.page, "toggle-library");
   }
 
   private async revealTrackItem(item: string): Promise<void> {
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     if (!item.startsWith(TRACK_ITEM_PREFIX) || (await button.count()) > 0) return;
-    await showDrawer(this.page, "toggle-library");
-    const systems = this.page.locator(".palette [data-track-category]");
+    await this.openTrackInspector();
+    const systems = this.page.locator(".track-tool-section [data-brush]");
     const count = await systems.count();
     for (let system = 0; system < count; system++) {
+      await showDrawer(this.page, "toggle-side-drawer");
       await systems.nth(system).click();
-      if ((await button.count()) > 0) return;
+      if ((await button.count()) > 0) {
+        await showDrawer(this.page, "toggle-library");
+        return;
+      }
     }
-    throw new Error(`no track system in the library lists ${item}`);
+    throw new Error(`no track system lists ${item}`);
   }
 
   async pick(item: string): Promise<void> {
+    if (item.startsWith("track:")) {
+      await this.openTrackInspector();
+      const brush = TRACK_TOOL_BRUSHES[item] ?? item;
+      const mapped = this.page.locator(`.track-tool-section [data-brush="${brush}"]`);
+      const choice =
+        (await mapped.count()) > 0
+          ? mapped
+          : this.page.locator(`.track-tool-section [data-brush="${item}"]`);
+      await choice.click();
+      await expect(choice).toHaveAttribute("aria-checked", "true");
+      await expect(this.root).toHaveAttribute("data-mode", "track");
+      await closeDrawers(this.page);
+      return;
+    }
     await showDrawer(this.page, "toggle-library");
     await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);
@@ -1332,9 +1386,9 @@ export class EditorPage {
 
   async openPlanFile(file: string): Promise<void> {
     await UsersOwnParts.of(this.page.context()).learn(file);
-    await this.page
-      .locator('input[aria-label="Open a .brrplan.zip plan file"]')
-      .setInputFiles(file);
+    const chooser = this.page.waitForEvent("filechooser");
+    await chooseFromFileMenu(this.page, "open-plan");
+    await (await chooser).setFiles(file);
   }
 
   private async importOutcome(name: string): Promise<ModelImport> {
@@ -1607,7 +1661,7 @@ export class EditorPage {
 
   async showPlanIssue(rule: string, text: string | RegExp): Promise<void> {
     await this.page
-      .locator(`.plan-checks > li[data-check="${rule}"] .plan-issue`)
+      .locator(`.layout-checks .plan-checks > li[data-check="${rule}"] .plan-issue`)
       .filter({ hasText: text })
       .click();
     await this.settle();

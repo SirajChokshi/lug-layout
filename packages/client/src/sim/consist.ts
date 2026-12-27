@@ -25,6 +25,7 @@ export interface ConsistVehicle {
   readonly reversed: boolean;
   readonly spec: VehicleSpec;
   readonly couplers: VehicleCouplers;
+  readonly sharedBogies?: VehicleCouplers;
   readonly body: RigidBodyInstances;
   readonly frontBogie: RigidBodyInstances | null;
   readonly rearBogie: RigidBodyInstances | null;
@@ -313,6 +314,83 @@ export function memberVehicles(
   }));
 }
 
+function turnedRows<T extends Float32Array | Float64Array>(source: T): T {
+  const out = source.slice() as T;
+  for (let at = 0; at < out.length; at += INSTANCE_MATRIX_FLOATS) {
+    for (let col = 0; col < 4; col++) {
+      out[at + col] = -(source[at + col] ?? 0);
+      out[at + 8 + col] = -(source[at + 8 + col] ?? 0);
+    }
+  }
+  return out;
+}
+
+function turnedBody(body: RigidBodyInstances): RigidBodyInstances {
+  return {
+    instances: body.instances,
+    matrices: turnedRows(body.matrices),
+    transforms: turnedRows(body.transforms),
+  };
+}
+
+function turnedGuide(g: GuideGeometry): GuideGeometry {
+  return {
+    pivotXLdu: -g.pivotXLdu,
+    pivotZLdu: -g.pivotZLdu,
+    leadAxleXLdu: -g.trailAxleXLdu,
+    trailAxleXLdu: -g.leadAxleXLdu,
+    axleZLdu: -g.axleZLdu,
+    pivots: g.pivots,
+  };
+}
+
+function turnedCoupler(c: CouplerGeometry): CouplerGeometry {
+  switch (c.mount) {
+    case "body":
+      return { xLdu: -c.xLdu, zLdu: -c.zLdu, mount: "body" };
+    case "frontBogie":
+      return { xLdu: -c.xLdu, zLdu: -c.zLdu, mount: "rearBogie" };
+    case "rearBogie":
+      return { xLdu: -c.xLdu, zLdu: -c.zLdu, mount: "frontBogie" };
+    default: {
+      const unhandled: never = c.mount;
+      throw new Error(`unhandled coupler mount ${String(unhandled)}`);
+    }
+  }
+}
+
+export function turnedVehicle(vehicle: ConsistVehicle): ConsistVehicle {
+  const { spec } = vehicle;
+  const geometry = spec.geometry;
+  return {
+    ...vehicle,
+    reversed: !vehicle.reversed,
+    spec: {
+      ...spec,
+      frontBogieLdu: spec.lengthLdu - spec.rearBogieLdu,
+      rearBogieLdu: spec.lengthLdu - spec.frontBogieLdu,
+      ...(geometry
+        ? {
+            geometry: {
+              front: turnedGuide(geometry.rear),
+              rear: turnedGuide(geometry.front),
+              frontCoupler: turnedCoupler(geometry.rearCoupler),
+              rearCoupler: turnedCoupler(geometry.frontCoupler),
+            },
+          }
+        : {}),
+      ...(spec.ends ? { ends: [spec.ends[1], spec.ends[0]] as const } : {}),
+    },
+    couplers: { front: vehicle.couplers.rear, rear: vehicle.couplers.front },
+    ...(vehicle.sharedBogies
+      ? { sharedBogies: { front: vehicle.sharedBogies.rear, rear: vehicle.sharedBogies.front } }
+      : {}),
+    body: turnedBody(vehicle.body),
+    frontBogie: vehicle.rearBogie && turnedBody(vehicle.rearBogie),
+    rearBogie: vehicle.frontBogie && turnedBody(vehicle.frontBogie),
+  };
+}
+
 export function consistVehicles(
   model: Omit<PartModel, "studCover">,
   name: string,
@@ -360,6 +438,10 @@ export function consistVehicles(
       reversed,
       spec: vehicleSpec(vehicle, reversed),
       couplers: couplersOf(orientation),
+      sharedBogies: {
+        front: guideAt(orientation, "front").articulated,
+        rear: guideAt(orientation, "rear").articulated,
+      },
       body: rigidBody(model, bodyInstances(vehicle), vehicle, sign, 0, 0),
       frontBogie: bogieBody("front"),
       rearBogie: bogieBody("rear"),

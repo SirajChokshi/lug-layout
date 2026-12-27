@@ -87,7 +87,11 @@ interface CheckLine {
 }
 
 async function checkLines(page: Page): Promise<ReadonlyArray<CheckLine>> {
-  return page.locator(".plan-checks > li[data-check]").evaluateAll((items) =>
+  const quiet = page.locator(".layout-checks details.plan-quiet");
+  if ((await quiet.count()) > 0 && (await quiet.getAttribute("open")) === null) {
+    await quiet.locator("> summary").click();
+  }
+  return page.locator(".layout-checks .plan-checks > li[data-check]").evaluateAll((items) =>
     items.map((item) => {
       const tally = item.firstElementChild?.textContent ?? "";
       const line = item instanceof HTMLElement ? (item.innerText.split("\n")[0] ?? "") : "";
@@ -140,7 +144,7 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
 }) => {
   const { editor, imported, laid } = await shedOffTheTableBesideARun(page);
   const ranks = (
-    await page.locator(".plan-checks > li[data-check]").evaluateAll((rows) =>
+    await page.locator(".layout-checks .plan-checks > li[data-check]").evaluateAll((rows) =>
       rows.map((row) => ({
         errors: Number(row.getAttribute("data-check-errors")),
         warnings: Number(row.getAttribute("data-check-warnings")),
@@ -155,7 +159,7 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   const shedRow = await shown(editor, SHED_AT);
   await page.screenshot({ path: test.info().outputPath("own-model-off-the-table.png") });
   await editor.goTo(BEHIND_THE_VIEW);
-  await editor.showPlanIssue("trackOpenEnd", new RegExp(`#${RUN_STRAIGHTS}$`, "u"));
+  await editor.showPlanIssue("trackOpenEnd", new RegExp(`Open end of .*#${RUN_STRAIGHTS} `, "u"));
   const openEndRow = await shown(editor, LAST_PIECE_CENTRE);
   await page.screenshot({ path: test.info().outputPath("open-end.png") });
 
@@ -267,13 +271,15 @@ test("a world file in which a user's own shed stands on laid track lists it unde
     {
       rule: "unsupported",
       severity: "error",
-      message: expect.stringMatching(/^my-shed\.ldr at stud \d+, \d+ isn't held: /u),
+      message: expect.stringMatching(
+        /^my-shed\.ldr \(on Table 1, [\d.]+ studs? from the left and [\d.]+ studs? from the back\) isn't held: /u,
+      ),
     },
     {
       rule: "overlap",
       severity: "error",
       message: expect.stringMatching(
-        /^my-shed\.ldr at stud \d+, \d+ overlaps Train Track 9V Straight #\d\.$/u,
+        /^my-shed\.ldr \(on Table 1, [\d.]+ studs? from the left and [\d.]+ studs? from the back\) overlaps Train Track 9V Straight #\d\.$/u,
       ),
     },
   ]);
@@ -293,7 +299,7 @@ test("the issue row naming the selection is marked current, and keeps the keyboa
   page,
 }) => {
   await shedOffTheTableBesideARun(page);
-  const rows = page.locator(".plan-checks button.plan-issue");
+  const rows = page.locator(".layout-checks .plan-checks button.plan-issue");
   const shedRow = rows.filter({ hasText: SHED }).first();
   await page.keyboard.press("Shift");
   await shedRow.focus();
@@ -305,8 +311,9 @@ test("the issue row naming the selection is marked current, and keeps the keyboa
       return {
         focusedCurrent: focused?.getAttribute("aria-current") ?? null,
         namesShed: focused?.textContent?.startsWith(`${severity} ${shedName}`) ?? false,
-        current: document.querySelectorAll('.plan-checks button.plan-issue[aria-current="true"]')
-          .length,
+        current: document.querySelectorAll(
+          '.layout-checks .plan-checks button.plan-issue[aria-current="true"]',
+        ).length,
       };
     }, SHED);
   await expect(rows.and(page.locator('[aria-current="true"]'))).toHaveCount(1);
@@ -348,10 +355,10 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   await editor.placeAt(wall.item, GLOWING_WALL_AT);
   await editor.escape();
   const lines = await checkLines(page);
-  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  const openEnds = page.locator('.layout-checks .plan-checks > li[data-check="trackOpenEnd"]');
   await openEnds.scrollIntoViewIfNeeded();
   await page
-    .locator('section[aria-label="Plan issues"]')
+    .locator("details.layout-checks")
     .screenshot({ path: test.info().outputPath("open-ends-check.png") });
   const openEndRows = await openEnds.locator(":scope > .plan-issues .plan-issue").allInnerTexts();
 
@@ -359,8 +366,8 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   expect(empty.filter((line) => line.rows > 0)).toEqual([]);
   expect({
     line: lines.find((line) => line.rule === "trackOpenEnd"),
-    plasticRunEnds: openEndRows.filter((row) => row.includes(`on ${PLASTIC_RUN}`)).length,
-    laidRunEnds: openEndRows.filter((row) => row.includes("on Train Track 9V Straight")).length,
+    plasticRunEnds: openEndRows.filter((row) => row.includes(`of ${PLASTIC_RUN}`)).length,
+    laidRunEnds: openEndRows.filter((row) => row.includes("of Train Track 9V Straight")).length,
     realElements: lines.filter((line) => line.rule.startsWith("realElements")),
   }).toEqual({
     line: { rule: "trackOpenEnd", tally: "4 errors", words: "Open track ends", rows: 4 },
@@ -399,15 +406,15 @@ test("a rule that holds both warnings and errors says which row is which in word
   await editor.dragTrack(SIDING_RUN_START, SIDING_RUN_END);
   await editor.escape();
   await editor.escape();
-  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  const openEnds = page.locator('.layout-checks .plan-checks > li[data-check="trackOpenEnd"]');
   await openEnds.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath("mixed-severity-rows.png") });
   const warnings = openEnds.locator('li[data-severity="warning"]');
   const errors = openEnds.locator('li[data-severity="error"]');
   const rows = { warnings: await warnings.count(), errors: await errors.count() };
   const said = {
-    warnings: await warnings.getByRole("button", { name: /^Warning Dead-end siding at /u }).count(),
-    errors: await errors.getByRole("button", { name: /^Error Open end at /u }).count(),
+    warnings: await warnings.getByRole("button", { name: /^Warning Dead-end siding of /u }).count(),
+    errors: await errors.getByRole("button", { name: /^Error Open end of /u }).count(),
   };
 
   expect(rows.warnings * rows.errors).toBeGreaterThan(0);

@@ -49,7 +49,7 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
   await editor.placeAt(booth.item, BOOTH_ON_THE_FRONT_EDGE);
   await editor.escape();
   await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  await expect(page.locator(".layout-checks [data-unmeasured]")).toHaveCount(0);
   const onOpenFloor = await rowsOf(editor);
 
   await editor.addVenueItem("rooms", ROOM_FROM_THE_TABLES_BACK);
@@ -59,7 +59,7 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
   await editor.saved();
   const walledIn = await rowsOf(editor);
   const [pose] = await editor.poses();
-  await page.locator(".plan-checks").first().scrollIntoViewIfNeeded();
+  await page.locator("details.layout-checks").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath("venue-reach-public-aisle.png") });
 
   await page.locator('[data-venue="aisles"]').first().locator("select").selectOption("crew");
@@ -72,7 +72,7 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
     walledIn: [
       {
         rule: "reach",
-        message: `${BOOTH_FILE} at stud ${pose.x / 20}, ${pose.z / 20} is out of reach: part of it is more than 750 mm from every table edge you can stand at.`,
+        message: `${BOOTH_FILE} (on Table 1, ${(pose.x - 320 - TABLE[0].x) / 20} studs from the left and ${(pose.z - 320 - TABLE[0].z) / 20} studs from the back) is out of reach: part of it is more than 750 mm from every table edge you can stand at.`,
       },
     ],
     fromTheCrewAisle: [],

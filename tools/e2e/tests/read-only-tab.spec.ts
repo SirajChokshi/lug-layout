@@ -175,6 +175,9 @@ test("two tabs of one world take turns editing it: the following tab places a us
   expect(await second.select(NEXT_MODEL_AT)).toContain(signalBox.item);
   await second.dragFrom(NEXT_MODEL_AT, { x: NEXT_MODEL_AT.x, z: NEXT_MODEL_AT.z + 80 });
   await expect(page.getByText("Following another tab")).toHaveCount(1);
+  await expect
+    .poll(async () => (await second.poses()).toSorted(byPositionThenItem))
+    .not.toEqual(placedBySecond.poses);
   await second.saved();
   const moved = await worldAndVerdict(second);
   expect(moved.poses).not.toEqual(placedBySecond.poses);
@@ -213,7 +216,6 @@ test("a stale tab on a browser without Web Locks can't save over the newer copy 
   const newerTab = await context.newPage();
   const newer = await EditorPage.open(newerTab);
   await newer.zoom(900);
-  await stale.zoom(900);
   await expect.poll(async () => (await newer.poses()).length).toBe(1);
   await newer.select(REMOVED_AT);
   await newer.press("Delete");
@@ -229,9 +231,18 @@ test("a stale tab on a browser without Web Locks can't save over the newer copy 
     [STALE_AT.x, STALE_AT.z],
   ]);
 
-  page.once("dialog", (dialog) => void dialog.accept());
+  const browserDialogs: string[] = [];
+  page.on("dialog", (native) => {
+    browserDialogs.push(native.message());
+    void native.dismiss();
+  });
   await page.locator('[data-action="open-newer-save"]').click();
+  const confirmation = page.getByRole("alertdialog", { name: /^Open the newer copy of /u });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Open newer copy" }).click();
+  await expect(confirmation).toHaveCount(0);
   await expect(stale.root).toHaveAttribute("data-save", "saved");
+  expect(browserDialogs).toEqual([]);
   await expect(page.getByText("Not saved: another tab saved newer work")).toHaveCount(0);
   expect(await stale.poses()).toEqual([]);
 
