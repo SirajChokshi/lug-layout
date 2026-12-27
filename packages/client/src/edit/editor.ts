@@ -4594,6 +4594,17 @@ function withLoopClosed(extra: EditExtra | null): EditExtra {
   };
 }
 
+const REMEMBERED_LOOP_STATES = 1024;
+
+interface LoopEdit {
+  readonly state: number;
+  reported: ReportedOutcome | null;
+}
+
+interface LoopClosure {
+  readonly edit: LoopEdit | null;
+}
+
 function placedKind(placed: PartCount): Subject["kind"] {
   return isLoosePart(placed) ? SUBJECT.loosePart : SUBJECT.placement;
 }
@@ -21768,6 +21779,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const trackChanged = changesTrack(edit);
     const documentOnly = changesDocumentOnly(edit);
+    this.tellClosedLoop();
+    const previousLoop = this.loopAwaited;
+    const circuitsBefore =
+      trackChanged || edit.changes.length > 0
+        ? (previousLoop?.circuitsBefore ?? this.settledCircuits())
+        : null;
     applyData(() => this.applyConsists(edit));
     const placement: { edit: PlacedEdit | null } = { edit: null };
     applyData(() => {
@@ -21776,16 +21793,9 @@ export class Editor implements IEditor, IEditedWorld {
       for (const model of applied.removed) this.unsearchable(model);
       for (const model of applied.added) this.searchable(model);
     });
-    let closedLoop = false;
-    let circuitsAwaited: number | null = null;
     let drawTrack = nothingToDraw;
     applyData(() => {
-      const circuitsBefore = trackChanged ? this.settledCircuits() : null;
       drawTrack = this.trackWorld.applyData(edit.track);
-      if (circuitsBefore === null) return;
-      const circuits = this.settledCircuits();
-      if (circuits === null) circuitsAwaited = circuitsBefore;
-      else closedLoop = circuits > circuitsBefore;
     });
     if (groups !== null && documentOnly) this.partsRevision++;
     applyData(() => this.relistPlacedAgain());
@@ -21867,11 +21877,39 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.layoutChanged();
     }
-    const reported = this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
-    this.loopAwaited =
-      reported === null || circuitsAwaited === null
-        ? null
-        : { reported, circuitsBefore: circuitsAwaited };
+    const loopState = this.history.nextUndoSerial() ?? 0;
+    const loopChanged =
+      trackChanged ||
+      carriedTrackChanged ||
+      (!documentOnly && (this.modelTrackOwed || this.deferredWork.has("model track")));
+    const tracksLoop = loopChanged && circuitsBefore !== null;
+    if (tracksLoop && previousLoop === null) {
+      this.rememberCircuits(this.history.serialBefore(edit.step), circuitsBefore);
+    }
+    const circuitsAfter = tracksLoop ? this.settledCircuits() : null;
+    const loopEdit: LoopEdit = { state: loopState, reported: null };
+    const loopEdits: ReadonlyArray<LoopEdit> = tracksLoop
+      ? [...(previousLoop?.edits ?? []), loopEdit]
+      : [];
+    const closed =
+      circuitsBefore !== null && circuitsAfter !== null
+        ? this.closedLoop(circuitsBefore, loopEdits, circuitsAfter)
+        : null;
+    const closedCurrent = closed !== null && closed.edit === loopEdit;
+    const reported = this.reportEdit(edit, closedCurrent ? withLoopClosed(extra) : extra);
+    loopEdit.reported = reported;
+    if (tracksLoop) {
+      this.loopAwaited =
+        circuitsBefore !== null && circuitsAfter === null
+          ? { circuitsBefore, edits: loopEdits }
+          : null;
+      if (circuitsAfter !== null) this.rememberCircuits(loopState, circuitsAfter);
+      if (closed !== null && !(closedCurrent && reported !== null)) {
+        this.showClosedLoop(closed, loopEdits);
+      }
+    } else if (previousLoop !== null) {
+      this.tellClosedLoop();
+    }
     const joined = joins !== null && this.joinedSince(joins);
     this.markVersionStale();
     let hovered: EditorSnapshot["hover"];
@@ -21939,21 +21977,77 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private loopAwaited: {
-    readonly reported: ReportedOutcome;
+    readonly edits: ReadonlyArray<LoopEdit>;
     readonly circuitsBefore: number;
   } | null = null;
 
+  private readonly loopCircuits = new Map<number, number>();
+
   private settledCircuits(): number | null {
     return this.trackWorld.drawing()?.graphSettling ? null : this.trackWorld.closedCircuits();
+  }
+
+  private rememberCircuits(state: number, circuits: number): void {
+    const known = this.loopCircuits.get(state);
+    if (known !== undefined && known !== circuits) this.loopCircuits.clear();
+    this.loopCircuits.delete(state);
+    this.loopCircuits.set(state, circuits);
+    if (this.loopCircuits.size > REMEMBERED_LOOP_STATES) {
+      const oldest = this.loopCircuits.keys().next();
+      if (!oldest.done) this.loopCircuits.delete(oldest.value);
+    }
+  }
+
+  private closedLoop(
+    circuitsBefore: number,
+    edits: ReadonlyArray<LoopEdit>,
+    final: number,
+  ): LoopClosure | null {
+    let before = circuitsBefore;
+    let start = 0;
+    let closed: LoopClosure | null = null;
+    for (let i = 0; i < edits.length; i++) {
+      const edit = edits[i];
+      const circuits = i === edits.length - 1 ? final : this.loopCircuits.get(edit?.state ?? 0);
+      if (circuits === undefined) continue;
+      if (circuits > before) closed = { edit: i === start ? (edit ?? null) : null };
+      else if (circuits < before) closed = null;
+      before = circuits;
+      start = i + 1;
+    }
+    return closed ?? (final > circuitsBefore ? { edit: null } : null);
+  }
+
+  private showClosedLoop(closed: LoopClosure, edits: ReadonlyArray<LoopEdit>): void {
+    if (!edits.some((edit) => edit.reported !== null)) return;
+    const original = closed.edit?.reported ?? null;
+    if (original === null) {
+      this.outcomes.report(
+        { name: "Closed the track loop", done: "" },
+        settleOutcome([LOOP_CLOSED], [], "no-change"),
+      );
+      return;
+    }
+    if (this.outcomes.latestOn(original.surface)?.serial === original.serial) {
+      this.outcomes.addChange(original, LOOP_CLOSED);
+      return;
+    }
+    this.outcomes.report(
+      original.action,
+      { ...original.outcome, changes: [...original.outcome.changes, LOOP_CLOSED] },
+      original.surface,
+    );
   }
 
   private tellClosedLoop(): void {
     if (this.loopAwaited === null) return;
     const circuits = this.settledCircuits();
     if (circuits === null) return;
-    const { reported, circuitsBefore } = this.loopAwaited;
+    const { edits, circuitsBefore } = this.loopAwaited;
     this.loopAwaited = null;
-    if (circuits > circuitsBefore) this.outcomes.addChange(reported, LOOP_CLOSED);
+    const closed = this.closedLoop(circuitsBefore, edits, circuits);
+    this.rememberCircuits(this.history.nextUndoSerial() ?? 0, circuits);
+    if (closed !== null) this.showClosedLoop(closed, edits);
   }
 
   private fillJoins(changes: ReadonlyArray<{ readonly to: PlacementRequest["to"] }>): boolean {
@@ -33159,6 +33253,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.deferredWork.clear();
     this.trackJoinSoundBefore = null;
     this.loopAwaited = null;
+    this.loopCircuits.clear();
     this.queuedClick = null;
     this.afterQueuedClick.length = 0;
     this.followingActions = null;

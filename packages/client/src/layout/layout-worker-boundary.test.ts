@@ -794,3 +794,219 @@ it("says a loop closed once the layout worker has answered, for the edit that cl
     redone: "Redid delete 1 track piece",
   });
 }, 240_000);
+
+it.each(["drawn", "imported"] as const)(
+  "says a loop closed once when quick successive track edits close %s track, and not when they leave it open or another world opens",
+  async (source) => {
+    const wires: Wire[] = [];
+    const { editor, backend, container } = await editorOn(wires, source === "imported");
+    const outcomes = container.get(OUTCOMES);
+    const lay = async (from: readonly [number, number], to: readonly [number, number]) => {
+      backend.aim(...from);
+      editor.pointerMove(0, 0);
+      await settle(wires);
+      editor.dragStart(0, 0);
+      for (let step = 1; step <= 16; step++) {
+        const [x, z] = [0, 1].map(
+          (k) => (from[k] ?? 0) + (((to[k] ?? 0) - (from[k] ?? 0)) * step) / 16,
+        );
+        backend.aim(x ?? 0, z ?? 0);
+        editor.dragMove(0, 0);
+        await settle(wires);
+      }
+      editor.dragEnd(0, 0, 0);
+      await settle(wires);
+    };
+    if (source === "imported") {
+      const name = "my-track-module-fixed.ldr";
+      const item = await importedOn(wires, editor, name, await milsFixture(name));
+      await pumped(wires, chosen(editor, item));
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+      await settledHover(wires, editor);
+      editor.click(0, 0, 0);
+      for (let k = 0; k < SETTLE_ROUNDS && editor.snapshot().placements === 0; k++) {
+        await settle(wires);
+      }
+      await settle(wires);
+    }
+    const importedEnds = editor.dump().trackEnds;
+    editor.chooseItem(trackToolId("ldraw:74746"));
+    await settle(wires);
+    if (source === "imported") await lay([-400, 4800], [400, 4800]);
+    else await lay([-400, 0], [400, 0]);
+    const ends = [0, ZETA16_ORDER / 2].map((heading) => {
+      const end = (source === "imported" ? importedEnds : editor.dump().trackEnds).find(
+        (open) => open.heading === heading,
+      );
+      if (!end) throw new Error("a straight run has two ends");
+      return {
+        x: Math.round(end.xLdu / STUD_LDU) * STUD_LDU,
+        z: Math.round(end.zLdu / STUD_LDU) * STUD_LDU,
+      };
+    });
+    const [east, west] = ends;
+    if (!east || !west) throw new Error("a straight run has two ends");
+    await lay([east.x, east.z], [west.x, west.z]);
+    editor.chooseItem(null);
+    await settle(wires);
+    editor.undo(0);
+    await settle(wires);
+    editor.undo(0);
+    await settle(wires);
+
+    const quick = async (steps: ReadonlyArray<"undo" | "redo">, leave = false) => {
+      const before = outcomes.latest()?.serial ?? 0;
+      for (const wire of wires) wire.holdMain = true;
+      for (const step of steps) editor[step](0);
+      const opening = leave ? editor.newWorld("Second") : null;
+      if (opening !== null) await new Promise((resolve) => setTimeout(resolve, 50));
+      for (const wire of wires) wire.holdMain = false;
+      if (opening !== null && !(await opening)) throw new Error("the second world didn't open");
+      await settle(wires);
+      await settle(wires);
+      return {
+        latest: outcomes.latest()?.text.headline,
+        closed: outcomes
+          .recent()
+          .filter(
+            (reported) =>
+              reported.serial > before && /closed the (track )?loop/iu.test(reported.text.headline),
+          )
+          .map((reported) => reported.text.headline),
+        openEnds: editor.dump().trackEnds.length,
+      };
+    };
+
+    expect(editor.snapshot().placements).toBe(source === "imported" ? 1 : 0);
+    const closed = await quick(["redo", "redo"]);
+    const openedAndClosed = await quick(["undo", "redo"]);
+    const reopened = await quick(["undo", "undo"]);
+    const closedAndReopened = await quick(["redo", "redo", "undo"]);
+    const closedAgain = await quick(["redo"]);
+    const slow = async (step: "undo" | "redo") => {
+      editor[step](0);
+      await settle(wires);
+    };
+    const laySeparate = async (z: number) => {
+      editor.chooseItem(trackToolId("ldraw:74746"));
+      await settle(wires);
+      await lay([-400, z], [400, z]);
+      editor.chooseItem(null);
+      await settle(wires);
+    };
+    await laySeparate(6400);
+    await slow("undo");
+    await slow("undo");
+    const closedThenUnrelated = await quick(["redo", "redo"]);
+    await slow("undo");
+    await slow("undo");
+    editor["loopCircuits"].clear();
+    const unseenThenUnrelated = await quick(["redo", "redo"]);
+    await slow("undo");
+
+    const carrierBetween = async () => {
+      if (source === "drawn") return null;
+      await laySeparate(8000);
+      editor.selectAll();
+      editor["select"](editor["selection"].members.filter((member) => member.kind === "model"));
+      editor.deleteSelection(0);
+      await settle(wires);
+      await laySeparate(9600);
+      const restoredBetween = await quick(["undo", "undo", "undo"]);
+      const openedBetween = await quick(["redo", "redo", "redo"]);
+      await slow("undo");
+      await slow("undo");
+      await slow("undo");
+      const moveCarrier = async (dz: number) => {
+        editor.selectAll();
+        editor["select"](editor["selection"].members.filter((member) => member.kind === "model"));
+        editor.moveSelectionBy(0, dz, 0);
+        await settle(wires);
+      };
+      await moveCarrier(-1600);
+      await moveCarrier(1600);
+      await laySeparate(11200);
+      await slow("undo");
+      await slow("undo");
+      const restoredThenUnrelated = await quick(["redo", "redo"]);
+      for (let k = 0; k < 3; k++) await slow("undo");
+      return { restoredBetween, openedBetween, restoredThenUnrelated };
+    };
+    const carrier = await carrierBetween();
+
+    editor.undo(0);
+    await settle(wires);
+    editor.undo(0);
+    await settle(wires);
+    const separateEnds = source === "imported" ? 2 : 0;
+    const left = await quick(["redo", "redo"], true);
+
+    expect({ closed, openedAndClosed, reopened, closedAndReopened, closedAgain, left }).toEqual({
+      closed: {
+        latest: expect.stringMatching(/^Redid lay \d+ track pieces, closed the loop$/u),
+        closed: [expect.stringMatching(/^Redid lay \d+ track pieces, closed the loop$/u)],
+        openEnds: separateEnds,
+      },
+      openedAndClosed: {
+        latest: expect.stringMatching(/^Redid lay \d+ track pieces, closed the loop$/u),
+        closed: [expect.stringMatching(/^Redid lay \d+ track pieces, closed the loop$/u)],
+        openEnds: separateEnds,
+      },
+      reopened: {
+        latest: expect.stringMatching(/^Undid lay \d+ track pieces$/u),
+        closed: [],
+        openEnds: separateEnds,
+      },
+      closedAndReopened: {
+        latest: expect.stringMatching(/^Undid lay \d+ track pieces$/u),
+        closed: [],
+        openEnds: 2 + separateEnds,
+      },
+      closedAgain: {
+        latest: expect.stringMatching(/^Redid lay \d+ track pieces, closed the loop$/u),
+        closed: [expect.stringMatching(/^Redid lay \d+ track pieces, closed the loop$/u)],
+        openEnds: separateEnds,
+      },
+      left: {
+        latest: expect.not.stringMatching(/closed the (track )?loop/iu),
+        closed: [],
+        openEnds: 0,
+      },
+    });
+    const closing = closedAgain.latest;
+    const unrelatedClosed = {
+      latest: closing,
+      closed: [closing],
+      openEnds: separateEnds + 2,
+    };
+    expect.soft({ closedThenUnrelated, unseenThenUnrelated }).toEqual({
+      closedThenUnrelated: unrelatedClosed,
+      unseenThenUnrelated: {
+        latest: "Closed the track loop",
+        closed: ["Closed the track loop"],
+        openEnds: separateEnds + 2,
+      },
+    });
+    const undoClosed = "Undid delete my-track-module-fixed.ldr, closed the loop";
+    const expectedCarrier = {
+      restoredBetween: {
+        latest: undoClosed,
+        closed: [undoClosed],
+        openEnds: 2,
+      },
+      openedBetween: {
+        latest: expect.not.stringMatching(/closed the (track )?loop/iu),
+        closed: [],
+        openEnds: 8,
+      },
+      restoredThenUnrelated: {
+        latest: "Redid move 1 model and 2 track pieces, closed the loop",
+        closed: ["Redid move 1 model and 2 track pieces, closed the loop"],
+        openEnds: 4,
+      },
+    };
+    expect(carrier).toEqual(source === "imported" ? expectedCarrier : null);
+  },
+  240_000,
+);
