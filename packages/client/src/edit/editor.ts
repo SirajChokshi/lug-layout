@@ -26444,6 +26444,7 @@ export class Editor implements IEditor, IEditedWorld {
     pieces: ReadonlyArray<PieceMember>,
     action: GroupAction,
   ): RidingTrains {
+    this.waitForTrainPlaces();
     const trains = this.railYard.trains();
     if (trains.length === 0) return NOTHING_RIDES;
     const rails = this.railYard.rails();
@@ -26512,10 +26513,18 @@ export class Editor implements IEditor, IEditedWorld {
     return { trains: riding, block: null };
   }
 
+  private waitForTrainPlaces(): void {
+    if (!this.trackWorld.drawing()?.graphSettling) return;
+    if (this.consists.consists().some((train) => this.railYard.seatOf(train) === null)) {
+      throw LAYOUT_PENDING;
+    }
+  }
+
   private trainsAboard(
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<PieceMember>,
   ): ReadonlyArray<CopiedTrain> {
+    this.waitForTrainPlaces();
     const rails = this.railYard.rails();
     if (!rails) return [];
     const laid = this.trackWorld.pieceCount;
@@ -28156,6 +28165,7 @@ export class Editor implements IEditor, IEditedWorld {
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<number>,
   ): ConsistHandle[] {
+    this.waitForTrainPlaces();
     const laid = this.trackWorld.pieceCount;
     const placements = [...pieces];
     for (const model of models) {
