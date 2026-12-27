@@ -307,6 +307,7 @@ export interface IRailYard {
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint>;
   footprintInto(seat: RailSeat, vehicle: number, out: FootprintOut): void;
   planOutlineInto(seat: RailSeat, vehicle: number, out: Float64Array, offset: number): void;
+  trainWithin(area: WorldBox, except: ReadonlySet<ConsistHandle>): boolean;
   standingClash(
     parts: PosedParts,
     skip: ReadonlySet<number>,
@@ -1541,6 +1542,25 @@ export class RailYard implements IRailYard {
     const underRear = rigidLift(seat.poses, at, REAR_BOGIE);
     out.railTopLdu = railTopY + Math.min(underFront, underRear);
     out.topLdu = y + highest;
+  }
+
+  trainWithin(area: WorldBox, except: ReadonlySet<ConsistHandle>): boolean {
+    for (let p = 0; p < this.parked.length; p++) {
+      const parked = this.parked[p];
+      if (!parked?.seat || except.has(parked.handle)) continue;
+      const { bounds } = parked.seat.solids;
+      if (
+        (bounds[0] ?? 0) < area.maxX &&
+        (bounds[1] ?? 0) < area.maxY &&
+        (bounds[2] ?? 0) < area.maxZ &&
+        (bounds[3] ?? 0) > area.minX &&
+        (bounds[4] ?? 0) > area.minY &&
+        (bounds[5] ?? 0) > area.minZ
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   standingClash(
