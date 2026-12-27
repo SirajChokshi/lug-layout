@@ -4,9 +4,7 @@ import {
   IMPORT_DIRECTORY,
   STATIONS_FILE,
   KitIndexEntry,
-  MANIFEST_FILE,
   NoteShardV2,
-  WORLD_FILE_REASON,
   WorldDocumentIndex,
   WorldHeader,
   WorldIndexEntry,
@@ -89,9 +87,8 @@ const WORLD_STORES: ReadonlyArray<StoreSpec> = [
 ];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
 const VERSIONS_KEY = "versions";
-const VERSION_KEY = /^versions\/(?<version>[1-9][0-9]*)$/u;
 const VERSIONS_STORE = "versions";
-export const VERSIONS_DATABASE_PREFIX = "brr-versions-";
+const VERSIONS_DATABASE_PREFIX = "brr-versions-";
 const VERSIONS_STORES: ReadonlyArray<StoreSpec> = [{ name: VERSIONS_STORE }];
 
 export interface ShardFile {
@@ -330,10 +327,6 @@ export function worldDatabaseName(id: string): string {
   return `${WORLD_DATABASE_PREFIX}${id}`;
 }
 
-export function versionsDatabaseName(id: string): string {
-  return `${VERSIONS_DATABASE_PREFIX}${id}`;
-}
-
 function noteShardKey(superChunk: SuperChunk): string {
   return `${NOTE_SHARD_KEY_PREFIX}${shardName(superChunk)}`;
 }
@@ -475,22 +468,6 @@ function checkedForSave<T>(decoded: Decoded<T>, references: (value: T) => Issue[
   return value;
 }
 
-function savedArchive(
-  zip: Decoded<ReadonlyMap<string, Uint8Array>>,
-): Decoded<ReadonlyMap<string, Uint8Array>> {
-  if (!zip.ok || zip.value.has(MANIFEST_FILE)) return zip;
-  return {
-    ok: false,
-    issues: [
-      {
-        path: "archive",
-        message: `is a ZIP file with no ${MANIFEST_FILE}`,
-        code: WORLD_FILE_REASON.notSaved,
-      },
-    ],
-  };
-}
-
 interface StoredTexts {
   readonly manifest: unknown;
   readonly shards: ReadonlyMap<string, unknown>;
@@ -500,33 +477,14 @@ function versionKey(version: number): string {
   return `${VERSIONS_KEY}/${version}`;
 }
 
-function listedVersions(text: unknown): ReadonlyArray<unknown> {
+function versionEntries(text: unknown): WorldVersionEntry[] {
   if (typeof text !== "string") return [];
   const json = parseJsonText(text, VERSIONS_KEY);
-  return json.ok && Array.isArray(json.value) ? json.value : [];
-}
-
-function versionEntry(listed: unknown): WorldVersionEntry | null {
-  const entry = decode(WorldVersionEntry, listed);
-  return entry.ok ? entry.value : null;
-}
-
-function versionEntries(text: unknown): WorldVersionEntry[] {
-  return listedVersions(text).flatMap((listed) => versionEntry(listed) ?? []);
-}
-
-function newestVersion(
-  versions: ReadonlyArray<WorldVersionEntry>,
-  keys: ReadonlyArray<IDBValidKey>,
-): number {
-  const copies = keys.flatMap((key) => {
-    const copy = VERSION_KEY.exec(String(key))?.groups?.["version"];
-    return copy === undefined ? [] : [Number(copy)];
+  if (!json.ok || !Array.isArray(json.value)) return [];
+  return json.value.flatMap((value: unknown) => {
+    const entry = decode(WorldVersionEntry, value);
+    return entry.ok ? [entry.value] : [];
   });
-  return [...versions.map(({ version }) => version), ...copies].reduce(
-    (newest, version) => Math.max(newest, version),
-    0,
-  );
 }
 
 function versionTexts(value: unknown): StoredTexts | null {
@@ -658,9 +616,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       if (!(await this.listed(id))) return;
       const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
       const written = await this.withExistingWorld(id, async (db) => {
-        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite", {
-          durability: "strict",
-        });
+        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
         const done = transactionDone(transaction);
         const sheets = transaction.objectStore(SHEET_SET_STORE);
         const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
@@ -853,12 +809,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async relistStored(): Promise<void> {
     if (typeof this.factory.databases !== "function") return;
-    const deleted = await this.tombstonedIds().catch(() => new Set<string>());
-    const listed = new Set((await this.list()).map(({ id }) => id));
+    const deleted = await this.tombstonedIds();
     for (const { name } of await this.factory.databases()) {
       if (!name?.startsWith(WORLD_DATABASE_PREFIX)) continue;
       const id = name.slice(WORLD_DATABASE_PREFIX.length);
-      if (!deleted.has(id) && !listed.has(id)) await this.relist(id).catch(() => null);
+      if (!deleted.has(id)) await this.relist(id);
     }
   }
 
@@ -1130,15 +1085,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     create: boolean,
     use: (store: IDBObjectStore, transaction: IDBTransaction) => Promise<T>,
   ): Promise<T | undefined> {
-    const name = versionsDatabaseName(id);
+    const name = `${VERSIONS_DATABASE_PREFIX}${id}`;
     const db = create
       ? await openDatabase(this.factory, name, VERSIONS_STORES)
       : await openExistingDatabase(this.factory, name, VERSIONS_STORES, 1);
     if (db === null) return undefined;
     try {
-      const transaction = db.transaction(VERSIONS_STORE, create ? "readwrite" : "readonly", {
-        durability: create ? "strict" : "default",
-      });
+      const transaction = db.transaction(VERSIONS_STORE, create ? "readwrite" : "readonly");
       const result = await use(transaction.objectStore(VERSIONS_STORE), transaction);
       return result;
     } finally {
@@ -1151,23 +1104,22 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     decodedOrThrow(storedWorld(id, texts), VERSION_NOT_SAVED);
     const entry = await this.withVersions(id, true, async (store, transaction) => {
       const done = transactionDone(transaction);
-      const list: unknown = await requestResult(store.get(VERSIONS_KEY));
-      const versions = versionEntries(list);
+      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
       if (versions.length >= MOST_VERSIONS) {
         done.catch(() => undefined);
         transaction.abort();
         throw new Error(`this world keeps ${MOST_VERSIONS} versions; delete one to save another`);
       }
-      const newest = newestVersion(versions, await requestResult(store.getAllKeys()));
+      const newest = versions.reduce((most, saved) => Math.max(most, saved.version), 0);
       const saved = decodedOrThrow(
         decode(WorldVersionEntry, { version: newest + 1, name, savedAt: Date.now() }, "version"),
         VERSION_NOT_SAVED,
       );
-      store.add(
+      store.put(
         { manifest: texts.manifest, shards: Object.fromEntries(texts.shards) },
         versionKey(saved.version),
       );
-      store.put(canonicalJson([...listedVersions(list), saved]), VERSIONS_KEY);
+      store.put(canonicalJson([...versions, saved]), VERSIONS_KEY);
       await done;
       return saved;
     });
@@ -1196,12 +1148,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   async removeVersion(id: string, version: number): Promise<void> {
     await this.withVersions(id, true, async (store, transaction) => {
       const done = transactionDone(transaction);
-      const listed = listedVersions(await requestResult(store.get(VERSIONS_KEY)));
+      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
       store.delete(versionKey(version));
-      store.put(
-        canonicalJson(listed.filter((saved) => versionEntry(saved)?.version !== version)),
-        VERSIONS_KEY,
-      );
+      store.put(canonicalJson(versions.filter((saved) => saved.version !== version)), VERSIONS_KEY);
       await done;
     });
   }
@@ -1219,7 +1168,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         transaction.objectStore(WORLD_INDEX_STORE).delete(id);
         await transactionDone(transaction);
       });
-      await deleteDatabase(this.factory, versionsDatabaseName(id)).catch(() => undefined);
+      await deleteDatabase(this.factory, `${VERSIONS_DATABASE_PREFIX}${id}`);
     } catch (error) {
       await this.writeRemoving(id, false).catch(() => undefined);
       this.deleting.delete(id);
@@ -1348,12 +1297,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   async readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>> {
-    const zip = savedArchive(await readZip(bytes));
-    return zip.ok ? this.readFiles(zip.value, readWorldArchive, "kept") : zip;
+    const zip = await readZip(bytes);
+    return zip.ok ? this.readFiles(zip.value, readWorldArchive) : zip;
   }
 
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>> {
-    return this.readFiles(files, readWorldFiles, "kept");
+    return this.readFiles(files, readWorldFiles);
   }
 
   packPlanArchive(archive: PlanArchive): Uint8Array {
@@ -1369,14 +1318,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   async readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>> {
-    const zip = savedArchive(await readZip(bytes));
-    return zip.ok ? this.readFiles(zip.value, readPlanFiles, "refused") : zip;
+    const zip = await readZip(bytes);
+    return zip.ok ? this.readFiles(zip.value, readPlanFiles) : zip;
   }
 
   private async readFiles<T extends ArchiveTexts>(
     files: ReadonlyMap<string, Uint8Array>,
     readTexts: (texts: ReadonlyMap<string, string>) => Decoded<T>,
-    missingModels: "kept" | "refused",
   ): Promise<Decoded<T & { readonly imports: ReadonlyArray<ImportedFile> }>> {
     const texts = new Map<string, string>();
     const imports: ImportedFile[] = [];
@@ -1410,7 +1358,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     );
     const carried = new Set(imports.map((file) => file.sha256));
     for (const sha256 of referenced) {
-      if (!carried.has(sha256) && missingModels === "refused") {
+      if (!carried.has(sha256)) {
         issues.push({
           path: `${IMPORT_DIRECTORY}${sha256}`,
           message: "is used by a placement but missing",

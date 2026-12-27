@@ -18,7 +18,6 @@ import {
   ElementExistence,
   ElementExistenceFile,
   PartTableFile,
-  PinnedOmrErrataFile,
   CompilerFlexibleDonors,
   SectionVocabularyFile,
   type BundleColor,
@@ -195,10 +194,6 @@ export async function openBundle(
       tableDepthLdu: index.tablePlane.depthBelowTopLdu,
       vehicles: index.compiler.vehicles ?? null,
       track: importTrackContext(index),
-      omrErrata:
-        index.omrErrata === undefined
-          ? null
-          : await decodedFile(PinnedOmrErrataFile, join(directory, index.omrErrata.file)),
     },
   };
 }

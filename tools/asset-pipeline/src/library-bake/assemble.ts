@@ -1,9 +1,7 @@
 import { parseGlb } from "@brr/catalog/glb";
 import {
-  encodeCatalogPack,
   LIBRARY_BAKE_BUCKETS,
   LIBRARY_BAKE_FORMAT,
-  LIBRARY_BAKE_PACK_LISTING,
   libraryBakeBucket,
   ROLLING_STEPS_PER_LDU,
   rollingDiagnosticsFit,
@@ -12,7 +10,6 @@ import {
   type LibraryBakeBucket,
   type LibraryBakeIndex,
   type LibraryBakeOptions,
-  type LibraryBakePack,
   type LibraryBakePart,
   type LibraryBakePin,
   type RollingDiagnosticsFile,
@@ -24,7 +21,6 @@ import { dirname, join } from "node:path";
 import * as v from "valibot";
 import { replaceDirectory } from "../catalog/run-directory.ts";
 import { contentAddressedName } from "../publish.ts";
-import { writeRecordPacks, type RecordPackGroups } from "./record-packs.ts";
 
 export const LIBRARY_BAKE_INDEX = "library-bake.json";
 export const LIBRARY_BAKE_PIN = "tools/asset-pipeline/library-bake.json";
@@ -52,7 +48,6 @@ export interface LibraryBakeInputs {
   readonly out: string;
   readonly source: GithubMirror;
   readonly options: LibraryBakeOptions;
-  readonly packs: RecordPackGroups;
 }
 
 function sha256(bytes: Uint8Array | string): string {
@@ -142,38 +137,12 @@ async function writeBuckets(
   return files;
 }
 
-function writePacks(
-  out: string,
-  groups: RecordPackGroups,
-  parts: Readonly<Record<string, LibraryBakePart>>,
-): Promise<Pick<LibraryBakeIndex, "packs">> {
-  const outside = new Set(Object.values(groups).flatMap(({ outsideBundle }) => outsideBundle));
-  const packed = async (ids: ReadonlyArray<string>): Promise<Uint8Array> => {
-    const listing: LibraryBakePack = { parts: {} };
-    const files = new Map<string, Uint8Array>();
-    for (const id of ids) {
-      const part = parts[id];
-      if (part === undefined) continue;
-      listing.parts[id] = part;
-      for (const file of outside.has(id) ? [part.record, part.glb] : [part.record]) {
-        files.set(file, await readFile(join(out, file)));
-      }
-    }
-    const listed = new TextEncoder().encode(JSON.stringify(listing));
-    return encodeCatalogPack([[LIBRARY_BAKE_PACK_LISTING, listed], ...files]);
-  };
-  const compiled = Object.entries(groups).map(
-    ([name, group]) => [name, group.parts.filter((id) => Object.hasOwn(parts, id))] as const,
-  );
-  return writeRecordPacks(out, ".pack", compiled, packed);
-}
-
 export async function assembleLibraryBake(inputs: LibraryBakeInputs): Promise<LibraryBakePin> {
   return replaceDirectory(inputs.out, (staging) => assembleInto(staging, inputs));
 }
 
 async function assembleInto(out: string, inputs: LibraryBakeInputs): Promise<LibraryBakePin> {
-  const { build, source, options, packs } = inputs;
+  const { build, source, options } = inputs;
   const parts: Record<string, LibraryBakePart> = {};
   const diagnostics: DiagnosticsRows = {};
   const failed: Record<string, string> = {};
@@ -209,7 +178,6 @@ async function assembleInto(out: string, inputs: LibraryBakeInputs): Promise<Lib
     licenses: [...licenses].toSorted(),
     buckets: await writeBuckets(out, parts, diagnostics),
     failed,
-    ...(await writePacks(out, packs, parts)),
   };
   const text = JSON.stringify(index);
   await writeFile(join(out, LIBRARY_BAKE_INDEX), text);

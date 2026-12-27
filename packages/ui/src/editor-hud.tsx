@@ -13,7 +13,6 @@ import type {
 } from "@brr/client";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { degrees, type PanelProps } from "./editor-panels.tsx";
-import { InspectorSection } from "./inspector-section.tsx";
 import { ImportPipelineRows } from "./import-report.tsx";
 import { TrackPanel } from "./track-panel.tsx";
 import { isCompactLayout } from "./use-compact-layout.ts";
@@ -487,26 +486,24 @@ export function EditorHud({
     ]);
   }
   return (
-    <InspectorSection
-      title="Stats"
+    <details
       className="editor-hud"
-      glance={
-        <>
-          <span className="hud-glance">{glance}</span>
-          {snapshot.meshes.undrawnParts.length > 0 && (
-            <span className="hud-glance hud-glance-warning">
-              {undrawnGlance(snapshot.meshes.undrawnParts.length)}
-            </span>
-          )}
-        </>
-      }
       open={open || snapshot.error !== null}
-      onOpenChange={(opened) => {
-        setOpen(opened);
-        panels.setOpen("stats", opened);
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+        panels.setOpen("stats", event.currentTarget.open);
       }}
     >
-      {snapshot.status === "loading" && <p>Loading the bundle…</p>}
+      <summary title={open ? "Fold the stats away" : "Show the editor's stats and readouts"}>
+        <h2>Stats</h2>
+        <span className="hud-glance">{glance}</span>
+        {snapshot.meshes.undrawnParts.length > 0 && (
+          <span className="hud-glance hud-glance-warning">
+            {undrawnGlance(snapshot.meshes.undrawnParts.length)}
+          </span>
+        )}
+      </summary>
+      {snapshot.status === "loading" && <p>Loading the bundle and the 10 sets…</p>}
       {snapshot.error !== null && <p className="error">{snapshot.error}</p>}
       <dl>
         {rows.map(([label, value]) => (
@@ -524,6 +521,6 @@ export function EditorHud({
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
       <RoadJoins editor={editor} snapshot={snapshot} />
-    </InspectorSection>
+    </details>
   );
 }

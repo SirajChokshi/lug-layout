@@ -111,7 +111,7 @@ impl RoadIndex {
                 }
             }
         }
-        brick_math::sort(&mut entries);
+        entries.sort_unstable();
         let mut index = RoadIndex::default();
         for (e, &(key, placement)) in entries.iter().enumerate() {
             if index.keys.last() != Some(&key) {

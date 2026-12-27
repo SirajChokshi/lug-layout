@@ -11,13 +11,11 @@ import {
 import type { IPartRecords } from "./library-bake-store.ts";
 
 const LOADS_AT_ONCE = 12;
-const CHARACTERS_READ_AT_ONCE = 256 * 1024;
 const IDENTITY_AT_ORIGIN = "0 0 0 1 0 0 0 1 0 0 0 1";
 const INHERIT_COLOR = 16;
 const NO_PART = "";
 
 export type PrefetchJob = Omit<ImportJob, "text" | "fileName">;
-export type PartReach = "packed" | "library";
 
 type Load = () => Promise<unknown>;
 
@@ -37,23 +35,6 @@ class LoadLane {
     }
     this.running--;
   }
-}
-
-function recordOptions(job: PrefetchJob): Parameters<IPartRecords["lookup"]>[1] {
-  const { source, studPrimitives, unofficialAllowlist, primitives } = job;
-  return { source, studPrimitives, unofficialAllowlist, primitives };
-}
-
-export async function openRecordIndexes(
-  records: IPartRecords | null,
-  connectors: PartConnectorSource,
-  job: PrefetchJob,
-  reach: PartReach,
-): Promise<void> {
-  await Promise.allSettled([
-    records?.lookup([], recordOptions(job)),
-    reach === "library" ? connectors.read(NO_PART) : null,
-  ]);
 }
 
 export class RecordPrefetch {
@@ -93,20 +74,17 @@ export class RecordPrefetch {
     }
   }
 
+  async indexes(): Promise<void> {
+    const { source, studPrimitives, unofficialAllowlist, primitives } = this.job;
+    const options = { source, studPrimitives, unofficialAllowlist, primitives };
+    await Promise.allSettled([this.records?.lookup([], options), this.connectors.read(NO_PART)]);
+  }
+
   async models(texts: ReadonlyArray<string>): Promise<void> {
-    let ids: string[] = [];
-    let read = 0;
     for (const text of texts) {
-      if (read >= CHARACTERS_READ_AT_ONCE) {
-        await this.parts(ids);
-        await this.turn();
-        ids = [];
-        read = 0;
-      }
-      ids.push(...this.unseenParts(text));
-      read += text.length;
+      await this.turn();
+      await this.parts(this.unseenParts(text));
     }
-    await this.parts(ids);
   }
 
   private unseenParts(text: string): string[] {
@@ -121,8 +99,12 @@ export class RecordPrefetch {
   private async parts(ids: ReadonlyArray<string>): Promise<void> {
     const { job, records } = this;
     const bundled = new Set(job.bundlePartIds);
-    for (const id of ids) this.lane.add(() => this.connectors.read(id));
-    const pinned = await records?.lookup(ids, recordOptions(job));
+    const pinned = await records?.lookup(ids, {
+      source: job.source,
+      studPrimitives: job.studPrimitives,
+      unofficialAllowlist: job.unofficialAllowlist,
+      primitives: job.primitives,
+    });
     for (const id of ids) {
       const part = pinned?.get(id);
       if (records !== null && part !== undefined) {
@@ -131,6 +113,7 @@ export class RecordPrefetch {
         }
         this.lane.add(() => records.bytes(part.record));
       }
+      this.lane.add(() => this.connectors.read(id));
     }
   }
 }

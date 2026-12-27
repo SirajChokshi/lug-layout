@@ -1,4 +1,3 @@
-import { ldrawColorText } from "@brr/catalog";
 import type {
   MappedElement,
   RealElements,
@@ -29,7 +28,7 @@ function partText(part: string): string {
 }
 
 function colorText(ldrawColor: number, colorName: ColorName): string {
-  return colorName(ldrawColor) ?? `colour ${ldrawColorText(ldrawColor)}`;
+  return colorName(ldrawColor)?.replaceAll("_", " ") ?? `colour ${ldrawColor}`;
 }
 
 function pairText(element: MappedElement | UnverifiableElement, colorName: ColorName): string {

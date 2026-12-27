@@ -194,16 +194,8 @@ function placementWith(patch: Json): Json {
   return { ...RICH_SHARD, placements: replaced(rows(RICH_SHARD, "placements"), 0, patch) };
 }
 
-function trackWith(patch: Json): Json {
-  return { ...RICH_SHARD, track: replaced(rows(RICH_SHARD, "track"), 0, patch) };
-}
-
 function noteWith(index: number, patch: Json): Json {
   return { ...RICH_NOTES, notes: replaced(rows(RICH_NOTES, "notes"), index, patch) };
-}
-
-function farCancelling(studs: string, rootTwos: string): string[] {
-  return [studs, "0", `-${rootTwos}`, "0", "0", "0", rootTwos, "0"];
 }
 
 const MISFIT =
@@ -254,14 +246,14 @@ describe("world schema v2", () => {
     [
       "a schema version newer than this app reads",
       4,
-      { message: "is 4, newer than the schema version 3 this app reads", code: "lug:file-newer" },
+      "is 4, newer than the schema version 3 this app reads",
     ],
-    ["a schema version this app never wrote", 0, { message: "must be 1, 2 or 3" }],
-  ])("refuses a world with %s before reading anything else", (_name, schemaVersion, issue) => {
+    ["a schema version this app never wrote", 0, "must be 1, 2 or 3"],
+  ])("refuses a world with %s before reading anything else", (_name, schemaVersion, message) => {
     const files = withJson(RICH, MANIFEST_FILE, (json) => ({ ...json, schemaVersion, layers: [] }));
     expect(readWorldFiles(files)).toEqual({
       ok: false,
-      issues: [{ path: `${MANIFEST_FILE}.schemaVersion`, ...issue }],
+      issues: [{ path: `${MANIFEST_FILE}.schemaVersion`, message }],
     });
   });
 
@@ -618,31 +610,9 @@ describe("world schema v2", () => {
     ["a fractional owner", placementWith({ owner: 1.5 }), "$.placements.0.owner"],
     ["a negative group", placementWith({ group: -1 }), "$.placements.0.group"],
     ["an unknown key", placementWith({ contributor: 4 }), "$.placements.0.contributor"],
-    [
-      "a model further off the stud grid than half a stud",
-      placementWith({ offGrid: [0, 10.5] }),
-      "$.placements.0.offGrid.1",
-    ],
-    [
-      "a track piece whose coefficients cancel but don't fit in sixteenths of an LDU",
-      trackWith({ position: farCancelling("6882627592338442563", "4866752642924153522") }),
-      "$.track.0.position.0",
-    ],
   ])("rejects a shard with %s at its path", (_name, value, path) => {
     const decoded = decode(WorldShardV2, value);
     expect(decoded.ok ? [] : decoded.issues.map((issue) => issue.path)).toContain(path);
-  });
-
-  it.each([
-    ["a model half a stud off the grid", () => placementWith({ offGrid: [10, -10] })],
-    [
-      "a track piece whose coefficients cancel and fit in sixteenths of an LDU",
-      () => trackWith({ position: farCancelling("5964153172084899", "4217293152016490") }),
-    ],
-  ])("opens %s and reads back what it wrote", (_name, shard) => {
-    const opened = readOk(withJson(RICH, "shards/0_0.json", shard));
-
-    expect(readOk(written(opened)).shards).toEqual(opened.shards);
   });
 
   it.each([
@@ -689,28 +659,6 @@ describe("world schema v2", () => {
         ],
       }),
       "$.notes.0.outline.1.0",
-    ],
-    [
-      "a zone corner at a fraction of an LDU",
-      noteWith(0, {
-        outline: [
-          [0, 0],
-          [20.5, 0],
-          [20, 20],
-        ],
-      }),
-      "$.notes.0.outline.1.0",
-    ],
-    [
-      "a zone corner too large for a number",
-      noteWith(0, {
-        outline: [
-          [0, 0],
-          [20, 0],
-          [20, Number.POSITIVE_INFINITY],
-        ],
-      }),
-      "$.notes.0.outline.2.1",
     ],
     ["a text zero studs high", noteWith(1, { heightStuds: 0 }), "$.notes.1.heightStuds"],
     ["a text off the stud lattice", noteWith(1, { x: 210 }), "$.notes.1.x"],

@@ -11,7 +11,6 @@ export function creditsForExport(
     ...view,
     sets: view.sets.filter((set) => placedSets.has(set.name)),
     generated: [],
-    correctedOmrFiles: [],
     imported,
   };
 }

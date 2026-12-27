@@ -467,7 +467,7 @@ struct Search {
     nodes: Vec<Node>,
     links: Vec<Link>,
     open: NodeHeap,
-    best: FxHashMap<Key, Vec<(Option<u8>, f64)>>,
+    best: FxHashMap<Key, f64>,
     final_x: f64,
     final_z: f64,
     lower_bound: f64,
@@ -477,7 +477,6 @@ struct Search {
     current: Option<u32>,
     next_frame: usize,
     saw_blocked_join: bool,
-    one_per_spot: bool,
 }
 
 enum SearchEnd {
@@ -504,7 +503,6 @@ impl Search {
             current: None,
             next_frame: 0,
             saw_blocked_join: false,
-            one_per_spot: false,
         };
         search.build_table(site);
         let root_key = key_of(&ORIGIN, site.ends.start_heading);
@@ -528,7 +526,7 @@ impl Search {
             laid_box: [0.0; 4],
         });
         search.open.push(0, root.priority);
-        search.reached(root_key, None, 0.0);
+        search.best.insert(root_key, 0.0);
         search
     }
 
@@ -682,7 +680,7 @@ impl Search {
                         return Ok(Some(SearchEnd::Found(self.run_of(current))));
                     }
                     let key = key_of(&node.coefficients, node.heading);
-                    if self.outranked(&key, node.frame, node.cost, false) {
+                    if self.best.get(&key).copied().unwrap_or(-1.0) < node.cost {
                         self.expanded += 1;
                         continue;
                     }
@@ -697,24 +695,6 @@ impl Search {
         }
     }
 
-    fn outranked(&self, key: &Key, frame: Option<u8>, cost: f64, ties: bool) -> bool {
-        self.best.get(key).is_some_and(|reached| {
-            reached.iter().any(|&(ending, seen)| {
-                if self.one_per_spot || ending == frame {
-                    seen < cost || (ties && seen == cost)
-                } else {
-                    seen + SEGMENT_COST <= cost
-                }
-            })
-        })
-    }
-
-    fn reached(&mut self, key: Key, frame: Option<u8>, cost: f64) {
-        let reached = self.best.entry(key).or_default();
-        reached.retain(|&(ending, _)| !self.one_per_spot && ending != frame);
-        reached.push((frame, cost));
-    }
-
     fn expand(&mut self, site: &Site<'_>, current: u32) -> Result<(), Halt> {
         let node = self.nodes[current as usize];
         for frame in self.next_frame..site.kit.frames.len() {
@@ -727,16 +707,17 @@ impl Search {
             let mut coefficients = node.coefficients;
             add_rotated(&piece.delta, node.heading as i32, &mut coefficients, 1.0);
             let heading = normalize_heading(node.heading as i32 + piece.turn);
-            let ending = Some(frame as u8);
-            let segment = if node.frame == ending {
+            let segment = if node.frame == Some(frame as u8) {
                 0.0
             } else {
                 SEGMENT_COST
             };
             let cost = node.cost + PIECE_COST + piece.length_ldu + segment;
             let key = key_of(&coefficients, heading);
-            if self.outranked(&key, ending, cost, true) {
-                continue;
+            if let Some(&seen) = self.best.get(&key) {
+                if seen <= cost {
+                    continue;
+                }
             }
             let last = site.is_final(&coefficients, heading);
             if self.piece_blocked(site, &node, frame, last)? {
@@ -754,13 +735,13 @@ impl Search {
                     pieces,
                     cost,
                     parent: Some(current),
-                    frame: ending,
+                    frame: Some(frame as u8),
                 },
             );
             if child.priority >= self.ceiling {
                 continue;
             }
-            self.reached(key, ending, cost);
+            self.best.insert(key, cost);
             let index = self.nodes.len() as u32;
             let priority = child.priority;
             let laid = &piece.boxes[node.heading];
@@ -980,11 +961,6 @@ fn search_step(
             (Phase::Done(outcome.clone()), Step::Done(outcome))
         }
         Ok(None) => (Phase::Searching(prepared, search), Step::Pending),
-        Ok(Some(SearchEnd::Limit)) if !search.one_per_spot => {
-            let mut fallback = Box::new(Search::new(site, search.lower_bound, search.ceiling));
-            fallback.one_per_spot = true;
-            search_step(site, prepared, fallback, budget, expanded)
-        }
         Ok(Some(end)) => {
             let outcome = finish(prepared, search.saw_blocked_join, end);
             (Phase::Done(outcome.clone()), Step::Done(outcome))
@@ -1014,7 +990,7 @@ fn cheapest_first(site: &Site<'_>, runs: &[Vec<u8>]) -> Vec<Candidate> {
             cost: site.cost_of(moves),
         })
         .collect();
-    brick_math::sort_by(&mut candidates, |a, b| a.cost.total_cmp(&b.cost));
+    candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
     candidates
 }
 

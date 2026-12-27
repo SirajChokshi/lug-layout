@@ -1,9 +1,8 @@
 import {
   KernelTrackNetwork,
   LAID_TRACK_OWNER,
-  type NetworkMember,
-  TrackNetworkService,
   WORLD_NETWORK_FRAME,
+  type NetworkMember,
 } from "@brr/domain";
 import { pose16, zeta16 } from "@brr/math";
 import { allocationWindows } from "@brr/config/allocation";
@@ -11,7 +10,8 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { getHeapStatistics } from "node:v8";
 import { expect, it } from "vitest";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { layoutKernelOf } from "./layout-module.test-support.ts";
+import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { TrackNetworkService } from "./track-network.ts";
 
 const OWNER = 7;
 const PIECE = 0;
@@ -181,7 +181,8 @@ it("frees a deleted owner's slots in the layout module's network, so placing and
 }, 120_000);
 
 it("re-syncs laid track into the layout module's network from new member objects each time, constructing no typed array once warm", async () => {
-  const service = new TrackNetworkService(await moduleKernel());
+  const service = new TrackNetworkService();
+  service.useKernel(await moduleKernel());
   const laid = (): NetworkMember[] =>
     Array.from({ length: LAID_PIECES }, (_, piece) => ({
       ...TEMPLATE,

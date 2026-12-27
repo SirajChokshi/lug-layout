@@ -104,7 +104,7 @@ export class SwitchRoutes implements ISwitchRoutes {
     if (play.status !== "running" || play.switches.length !== rails.switchStates.length) {
       return rails.switchStates;
     }
-    return play.switches.map((view) => view.leg);
+    return play.switches.map((view) => (view.diverging ? 1 : 0));
   }
 
   private compute(): boolean {

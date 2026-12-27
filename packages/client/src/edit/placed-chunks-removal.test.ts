@@ -1,8 +1,4 @@
-import {
-  layoutKernelForTests,
-  testLayoutVolumes,
-  testRoads,
-} from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { EditHistory, World } from "@brr/domain";
 import { CHUNK_LDU, chunkOf } from "@brr/math";
@@ -16,7 +12,7 @@ import { modelPlaceable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
-const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
+const planTestKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GREEN_GROCER = "10185-1";

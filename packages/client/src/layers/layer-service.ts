@@ -9,17 +9,15 @@ import type { Reason } from "@brr/schema/outcome";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import { BASE_LAYER_ID, type LayerKind } from "@brr/schema/world";
 import { injectable } from "inversify";
-import { REASON, REMEDY, type LayerReasonCode } from "../outcomes/outcome-codes.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import { layerSubject } from "../outcomes/reason-subjects.ts";
-
-export type LayerReason = Reason & { readonly code: LayerReasonCode };
 
 export interface ILayerService extends LayerLocks {
   subscribe(listener: () => void): () => void;
   table(): LayerTable;
   activeLayer(): number;
   setActiveLayer(id: number): ReadonlyArray<Issue>;
-  activeLayerReason(): LayerReason | null;
+  activeLayerReason(): Reason | null;
   create(name: string, kind: LayerKind): Decoded<number>;
   rename(id: number, name: string): ReadonlyArray<Issue>;
   move(id: number, position: number): ReadonlyArray<Issue>;
@@ -54,7 +52,7 @@ export class LayerService implements ILayerService {
   private contents: LayerContents = () => "can't be removed before the editor is ready";
   private current = LayerTable.base;
   private active = BASE_LAYER_ID;
-  private layerReason: LayerReason | null = null;
+  private layerReason: Reason | null = null;
   private reasonLayer = -1;
 
   subscribe(listener: () => void): () => void {
@@ -88,7 +86,7 @@ export class LayerService implements ILayerService {
     return [];
   }
 
-  activeLayerReason(): LayerReason | null {
+  activeLayerReason(): Reason | null {
     const layer = this.current.layer(this.active);
     if (!layer) throw new Error(`the active layer ${this.active} isn't in the layer table`);
     const code = layer.locked ? REASON.layerLocked : layer.visible ? null : REASON.layerHidden;
@@ -102,12 +100,7 @@ export class LayerService implements ILayerService {
       return known;
     }
     this.reasonLayer = this.active;
-    const remedy = code === REASON.layerLocked ? REMEDY.unlockLayer : REMEDY.showLayer;
-    this.layerReason = {
-      code,
-      subjects: [layerSubject(this.active, layer.name)],
-      remedies: [{ code: remedy, subjects: [] }],
-    };
+    this.layerReason = { code, subjects: [layerSubject(this.active, layer.name)] };
     return this.layerReason;
   }
 

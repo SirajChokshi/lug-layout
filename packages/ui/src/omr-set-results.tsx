@@ -8,7 +8,6 @@ import type {
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { importModelFiles, MODEL_FILE_ACCEPT } from "./model-files.ts";
-import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { pickDragProps } from "./palette-drag.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -44,7 +43,7 @@ function ImportOwnFile({
         className="world-import"
         type="file"
         accept={MODEL_FILE_ACCEPT}
-        aria-label="Import your own file of this set (.io, .ldr, .mpd, .dat)"
+        aria-label="Import your own file of this set (.io, .ldr, .mpd)"
         onChange={(event) => {
           const files = [...(event.currentTarget.files ?? [])];
           event.currentTarget.value = "";
@@ -132,7 +131,6 @@ export function OmrSetRow({
           onClick={() => place(main)}
           {...dragged(main)}
         >
-          <PaletteDragSurface draggable={!readOnly} />
           {heading}
         </button>
       ) : (
@@ -151,7 +149,6 @@ export function OmrSetRow({
               onClick={() => place(model)}
               {...dragged(model)}
             >
-              <PaletteDragSurface draggable={!readOnly} />
               {loading(model)}
             </button>
           ))}

@@ -137,7 +137,7 @@ it("publishes every file the assembly wrote under shadow-library/, with the pinn
   const { pin, out } = await assembled();
   const store = new RecordingStore();
 
-  await uploadPublication(shadowLibraryPublication, store, out, pin, "gzip");
+  await uploadPublication(shadowLibraryPublication, store, out, pin);
 
   const pinnedIndex = contentAddressedName(SHADOW_LIBRARY_INDEX_FILE, pin.index.sha256);
   const indexKey = `shadow-library/${pinnedIndex}`;

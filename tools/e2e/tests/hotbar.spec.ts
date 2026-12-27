@@ -178,7 +178,7 @@ test("an imported model left out of a new world's catalog leaves the hotbar ther
   await worlds.getByLabel("New world").fill("Elsewhere");
   await worlds.getByRole("button", { name: "Create" }).click();
   await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
-  await expect(page.locator(".welcome")).toHaveCount(0);
+  await startEmpty(page);
   await editor.saved();
   await editor.reload();
   await startEmpty(page);

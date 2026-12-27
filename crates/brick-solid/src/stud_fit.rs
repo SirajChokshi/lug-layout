@@ -1,10 +1,9 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use crate::lattice::{downward, AxisPose, LatticeInstance, LatticeReceptor};
 use brick_connect::{FaceSection, Mate, ShapeError, SnapShape, CAP_ROOT, ROUND};
 use brick_math::affine::Vec3;
 use brick_math::identify::sixteenths;
-use brick_math::units::SIXTEENTHS_PER_LDU;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudShape {
@@ -17,13 +16,6 @@ const SEATED_OFFSET_SIXTEENTHS: i32 = 0;
 const ROOTED_ON_THE_FLOOR: u8 = CAP_ROOT;
 const FIXED: bool = false;
 const UNGROUPED: Option<&str> = None;
-
-fn root_of(stud_root: Vec3) -> Option<[i64; 3]> {
-    match stud_root.map(sixteenths) {
-        [Some(x), Some(y), Some(z)] => Some([x, y, z]),
-        _ => None,
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StudFit {
@@ -58,48 +50,37 @@ impl StudFit {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReceptorSeats {
-    holders: HashMap<[i64; 3], Vec<usize>>,
+    seats: HashSet<(usize, [i64; 3])>,
+    roots: HashSet<[i64; 3]>,
     takes_studs: bool,
 }
 
 impl ReceptorSeats {
     pub fn of(instances: &[LatticeInstance]) -> ReceptorSeats {
-        let mut holders: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
-        let mut takes_studs = false;
-        for (index, instance) in instances.iter().enumerate() {
-            for receptor in instance.receptors {
-                if !downward(instance.matrix.rotate(receptor.axis)) {
-                    continue;
-                }
-                takes_studs = true;
-                if let Some(root) = root_of(instance.matrix.apply(receptor.origin)) {
-                    let held = holders.entry(root).or_default();
-                    if held.last() != Some(&index) {
-                        held.push(index);
-                    }
-                }
-            }
-        }
+        let taken: Vec<(usize, Vec3)> = instances
+            .iter()
+            .enumerate()
+            .flat_map(|(index, instance)| {
+                instance
+                    .receptors
+                    .iter()
+                    .filter(|receptor| downward(instance.matrix.rotate(receptor.axis)))
+                    .map(move |receptor| (index, instance.matrix.apply(receptor.origin)))
+            })
+            .collect();
+        let seats = taken
+            .iter()
+            .filter_map(|&(index, at)| {
+                let [x, y, z] = at.map(sixteenths);
+                Some((index, [x?, y?, z?]))
+            })
+            .collect::<HashSet<_>>();
+        let roots = seats.iter().map(|&(_, root)| root).collect();
         ReceptorSeats {
-            holders,
-            takes_studs,
+            seats,
+            roots,
+            takes_studs: !taken.is_empty(),
         }
-    }
-
-    pub fn holding(&self, stud_root: Vec3) -> impl Iterator<Item = usize> + '_ {
-        root_of(stud_root)
-            .and_then(|root| self.holders.get(&root))
-            .into_iter()
-            .flatten()
-            .copied()
-    }
-
-    pub fn roots_at(&self, y: f64) -> impl Iterator<Item = Vec3> + '_ {
-        let level = sixteenths(y);
-        self.holders
-            .keys()
-            .filter(move |root| Some(root[1]) == level)
-            .map(|root| root.map(|step| step as f64 / f64::from(SIXTEENTHS_PER_LDU)))
     }
 
     pub fn takes_studs(&self) -> bool {
@@ -107,11 +88,17 @@ impl ReceptorSeats {
     }
 
     pub fn taken(&self, stud_root: Vec3) -> bool {
-        root_of(stud_root).is_some_and(|root| self.holders.contains_key(&root))
+        match stud_root.map(sixteenths) {
+            [Some(x), Some(y), Some(z)] => self.roots.contains(&[x, y, z]),
+            _ => false,
+        }
     }
 
     pub fn seats(&self, instance: usize, stud_root: Vec3) -> bool {
-        self.holding(stud_root).any(|held| held == instance)
+        match stud_root.map(sixteenths) {
+            [Some(x), Some(y), Some(z)] => self.seats.contains(&(instance, [x, y, z])),
+            _ => false,
+        }
     }
 }
 

@@ -256,9 +256,7 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
             used[other] = true;
             members.push(member);
         }
-        brick_math::sort_by(&mut members, |a, b| {
-            (&a.from, a.instance).cmp(&(&b.from, b.instance))
-        });
+        members.sort_by(|a, b| (&a.from, a.instance).cmp(&(&b.from, b.instance)));
         let mut chain: Vec<Member> = Vec::new();
         let mut reach: Option<BandStep> = None;
         for member in members {
@@ -368,7 +366,7 @@ pub fn joined_assemblies(
             }
             !shares
         });
-        brick_math::sort(&mut merged);
+        merged.sort_unstable();
         joined.push(merged);
     }
     joined
@@ -625,7 +623,7 @@ fn end_sixteenths(end: f64, cylinder: bool, inward: fn(f64) -> f64) -> Option<i3
 }
 
 pub fn merged_bands(mut bands: Vec<ReadBand>) -> Vec<ReadBand> {
-    brick_math::sort_by(&mut bands, |a, b| {
+    bands.sort_by(|a, b| {
         (a.axis, a.at)
             .cmp(&(b.axis, b.at))
             .then(a.lo.total_cmp(&b.lo))

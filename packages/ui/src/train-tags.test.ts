@@ -27,7 +27,6 @@ const TRAIN: PlayTrainView = {
   named: false,
   vehicles: 2,
   lengthLdu: 400,
-  targetLduPerS: 0,
   speedLduPerS: 0,
   direction: 1,
   derailSpeedLduPerS: 0,
@@ -45,9 +44,7 @@ const TRAIN: PlayTrainView = {
 const SWITCH: PlaySwitchView = {
   index: 0,
   label: "Switch 1",
-  leg: 0,
-  branch: null,
-  branches: 1,
+  diverging: false,
   lock: null,
   refused: false,
   setByTrain: false,

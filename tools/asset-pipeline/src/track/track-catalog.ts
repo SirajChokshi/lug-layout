@@ -203,7 +203,6 @@ interface NativePiece {
   readonly size: TrackPieceSize;
   readonly partFrame: NativePartFrame;
   readonly railTopY: string;
-  readonly form: { readonly others: ReadonlyArray<string>; readonly setRoute: number } | null;
   readonly checks: ReadonlyArray<{
     readonly marker: string;
     readonly derivation: NativeDerivation;
@@ -535,11 +534,6 @@ function officialPiece(
     })),
     size: native.size,
     partFrame: partFrame(native.partFrame),
-    ...(native.form === null
-      ? {}
-      : {
-          form: { others: native.form.others.map(bundlePartId), setRoute: native.form.setRoute },
-        }),
     ...(fromHelp === undefined
       ? {}
       : { poseSource: helpPose(library, native.part, fromHelp.derivation) }),

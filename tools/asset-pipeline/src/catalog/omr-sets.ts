@@ -14,7 +14,6 @@ import * as v from "valibot";
 import { byCodePoints } from "../code-point-order.ts";
 import { download, downloadUrl } from "../fetch-ldraw.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "../fetch-retry.ts";
-import { pinnedDownloader, type PinnedDownloader } from "../github-archive-fallback.ts";
 import { csvRecords, themePath, themeTable } from "./rebrickable-sets.ts";
 
 const MODEL_FILE = /^(?<set>\d+-\d+)(?!\d)(?<variant>[^/]*)\.mpd$/u;
@@ -126,14 +125,14 @@ async function pinnedBytes(
   pin: OmrLibraryPin,
   directory: string,
   file: string,
-  downloadPinned: PinnedDownloader["read"],
+  network: RetryingFetch,
 ): Promise<void> {
   const pinned = pin.files[file];
   if (pinned === undefined) return;
   const path = join(directory, file);
   const present = await readFile(path).catch(() => null);
   if (present !== null && sha256(present) === pinned.sha256) return;
-  const bytes = await downloadPinned(file, pinned.sha256);
+  const bytes = await download(pin.source, file, network);
   if (bytes === undefined || sha256(bytes) !== pinned.sha256) {
     throw new Error(`${downloadUrl(pin.source, file)} isn't the file omr-library.json pins`);
   }
@@ -147,29 +146,12 @@ export async function restoreOmrLibrary(
 ): Promise<void> {
   await mkdir(directory, { recursive: true });
   const pending = Object.keys(pin.files);
-  const remaining = new Set(pending);
-  const downloadPinned = pinnedDownloader(
-    pin.source,
-    () => [...remaining],
-    network,
-    (path) => download(pin.source, path, network),
-  );
   const worker = async (): Promise<void> => {
     for (let file = pending.shift(); file !== undefined; file = pending.shift()) {
-      await pinnedBytes(pin, directory, file, downloadPinned.read);
-      remaining.delete(file);
+      await pinnedBytes(pin, directory, file, network);
     }
   };
-  const workers = Array.from({ length: FETCH_CONCURRENCY }, worker);
-  try {
-    await Promise.all(workers);
-  } catch (error) {
-    pending.length = 0;
-    throw error;
-  } finally {
-    await Promise.allSettled(workers);
-    await downloadPinned.close();
-  }
+  await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker));
 }
 
 export function omrLibraryProblems(

@@ -24,8 +24,6 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
-  type RoadWorld,
-  liftVerdictOf,
   type StreetSide,
 } from "./kernel-roads.ts";
 export {
@@ -38,15 +36,7 @@ export {
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";
-export {
-  attachCoverage,
-  coverageKernelOf,
-  NO_COVERAGE_KERNEL,
-  type CoverAnswer,
-  type CoverageKernel,
-  type CoverageRemote,
-  type RequiredTrackPlan,
-} from "./kernel-cover.ts";
+export { attachCoverage, NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -148,9 +138,6 @@ export {
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
 export {
-  AIM_X,
-  AIM_Z,
-  RAIL_AIM_FLOATS,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   RailRun,
@@ -283,7 +270,6 @@ export {
   roomOriginCentredOn,
   roomRect,
   studsInside,
-  wallBounds,
   type EndMark,
   type LduRect,
   type IsolatedLoop,
@@ -302,13 +288,7 @@ export {
   type VenueItems,
   type VenueList,
 } from "./plan/plan-region.ts";
-export {
-  tableJoints,
-  topOfEachTable,
-  withTablesJoined,
-  withoutTable,
-  type TableJoint,
-} from "./plan/table-tops.ts";
+export { tableJoints, withTablesJoined, withoutTable, type TableJoint } from "./plan/table-tops.ts";
 export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-ends.ts";
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
@@ -436,7 +416,6 @@ export {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
-  FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
@@ -496,7 +475,6 @@ export {
   TRACK_DRAG_RAMP_KIT,
   TRACK_DRAG_RAMP_REST,
   TRACK_DRAG_RAMP_END,
-  TrackDrag,
   type TrackDrag as TrackDragEngine,
 } from "./kernel-track-drag.ts";
 export { bindSeamKit } from "./kernel-track-drag.ts";
@@ -603,8 +581,6 @@ export {
 export {
   brickLinkWantedListXml,
   plainBomCsv,
-  type FileColorOf,
-  type FileColorRef,
   rebrickableCsv,
   type UncountedItem,
   type UncountedWhy,
@@ -614,7 +590,6 @@ export {
   ownVsBuy,
   partsLedger,
   readOwnedPartsCsv,
-  summedOwnedParts,
   type BudgetCost,
   type PartsBudget,
   type PartsLedger,
@@ -710,22 +685,18 @@ export {
   type RestModel,
   type RestVerdict,
 } from "./connect/kernel-rest-faces.ts";
-export { layoutExportsFrom, type LayoutExports } from "./layout-exports.ts";
 export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
+  LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   TILING_TILE_WORDS,
   type TilingCover,
   type TilingInput,
-  type TileAlignInput,
-  type BoundsGrowth,
-  type TilingTops,
   SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
   LayoutKernel,
-  bindShapeMates,
   MODEL_BOXES,
   MODEL_KEEP_CONNECTORS,
   MODEL_PART,
@@ -734,8 +705,9 @@ export {
   MODEL_TRACK,
   MODEL_TRACK_CATALOG,
   MODEL_VOLUMES,
+  layoutExportsFrom,
   type KernelBogie,
-  VersionChanges,
+  KernelChanges,
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
   type KernelClearance,
@@ -766,8 +738,6 @@ export {
   type KernelEndFitOf,
   type KernelModelAt,
   type KernelBranchSide,
-  type KernelStrokeLine,
-  type KernelStrokeLines,
   type KernelFitMiss,
   type KernelTrainSection,
   CANDIDATE_GAP,
@@ -779,7 +749,6 @@ export {
   CANDIDATE_POSITION,
   CANDIDATE_TARGET,
   CANDIDATE_WORDS,
-  MAX_CANDIDATES,
   CONNECTOR_GROUP,
   CONNECTOR_HEADING,
   CONNECTOR_HEIGHT,
@@ -796,9 +765,6 @@ export {
   stageShapes,
   stagedFaceCount,
   stagedShapeCounts,
-  stagedBodyWords,
-  stagedVolumeWords,
-  stagedRestWords,
   stagedShapeWords,
   readModelTable,
   readModelJobs,
@@ -821,14 +787,14 @@ export {
   type FaceColumns,
   type KernelShapes,
   type StagedShapeCounts,
+  type LayoutExportName,
+  type LayoutExports,
   type KernelHeld,
   type PartLoad,
   type LayoutPluginInfo,
-  type HeldBody,
   type SnapAim,
   SCREEN_REACH,
   SCREEN_FLOATS,
-  type SnapOverAim,
   type KernelCompletion,
   type KernelJoin,
   type KernelProposals,
@@ -856,7 +822,6 @@ export {
   type KernelBesidePiece,
   type KernelBesideSite,
   SOLVER_FAMILIES,
-  TRACK_FAMILY,
   boxSeatOf,
   type SolverFamily,
   KernelSeam,
@@ -873,10 +838,6 @@ export {
   type KernelPlanOutline,
   PLAN_ASK_FINDINGS,
   PLAN_ASK_SEAMS,
-  PLAN_ASK_RECTS_SEAM,
-  PLAN_ASK_BOUNDS_SEAM,
-  PLAN_ASK_TABLES,
-  PLAN_ASK_MARKS,
   PLAN_ASK_REACH,
   PLAN_ASK_ONE_TABLE,
   PLAN_ROOM_UNPLANNED,
@@ -899,41 +860,16 @@ export {
   NETWORK_POSE_WORDS,
   NETWORK_SEAT_WORDS,
   type NetworkAmongEnd,
-  type KernelJoinTarget,
   type NetworkEndsJoined,
-  SUPPORT_QUERY_WORDS,
-  CLEAR_QUERY_WORDS,
-  type ClosureKernel,
-  type KernelClosureStatus,
-  type NetworkAmongKernel,
-  type KernelClosureBegin,
-  type KernelKit,
-  type KernelLadder,
-  type KernelLaidPiece,
-  type KernelPose,
-  type RoadPlacedBox,
-  type RoadParts,
-  type BuiltRoadSurface,
-  type ConnectorKernel,
-  type SupportRidersQuery,
-  LAID_TRACK_OWNER,
-  OUTER_LOOP_WONT_CLOSE,
-  OUTER_LOOP_NO_SPACING,
-  OUTER_LOOP_UNEVEN_SIDE,
-  OUTER_LOOP_OFF_LATTICE,
   RAILS_MIXED,
   RAILS_BAND_ONLY,
   type KernelEndRail,
 } from "./layout-kernel.ts";
-export {
-  movedTrackMarks,
-  outlinePlanFindings,
-  outlineSeamFindings,
-  rectsOutOfReach,
-} from "./kernel-track-plan.ts";
+export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
 export { instanceRotations, withInstanceRotations } from "./instance-rotations.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {
+  LAID_TRACK_OWNER,
   NO_EXCEPT,
   NO_TRACK_INSTANCE,
   NetworkMates,
@@ -991,91 +927,6 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
-export {
-  SETTLED_AT_ONCE,
-  placementChoice,
-  type BodyFacts,
-  type Footing,
-  type PlacementBody,
-  type PlacementChoice,
-  type PlacementWindow,
-  type RestsOnTable,
-  type SearchStep,
-  type Stranding,
-  type TableColumns,
-} from "./layout/kernel-search-world.ts";
-export { HELD_PLACEMENT, KernelHoleWorld, type IHoleWorld } from "./layout/kernel-hole-world.ts";
-export {
-  TrackNetworkService,
-  sameMember,
-  type ITrackNetwork,
-} from "./layout/kernel-track-network-service.ts";
-export { KernelBodyIndex } from "./layout/kernel-body-index.ts";
-export {
-  assembleBody,
-  assembleModel,
-  type BuiltBody,
-  type HeldCells,
-  type IBodyIndex,
-  type SearchBody,
-  type TableCellCovered,
-} from "./connect/body-index.ts";
-export { RestFaces } from "./connect/rest-faces.ts";
-export { FrozenVolumes, type PlaceableColumns } from "./connect/placeable-volumes.ts";
-export { FrozenTechnic } from "./connect/frozen-technic.ts";
-export { StudSolids, type StudSources } from "./connect/stud-solids.ts";
-export { ConnectorLines, acrossU, acrossV } from "./connect/connector-lines.ts";
-export { partBoxes, type PartBoxes } from "./connect/part-boxes.ts";
-export { PosedCells } from "./connect/posed-cells.ts";
-export { placementBefore } from "./connect/placement-order.ts";
-export {
-  CONNECTOR_KIND_NAMES,
-  EDIT_CHECK_CODES,
-  type WorkerEditCheck,
-  LAYOUT_ASK,
-  LAYOUT_BATCH,
-  LAYOUT_EDIT,
-  TRACK_ENGINE,
-  readValue,
-  writeValue,
-  writeInts,
-  writeFloats,
-  valueLength,
-  SNAP_LATTICE_NAMES,
-  type ConnectorCall,
-  type BodyDefinition,
-  type ClosureCall,
-  type ClosureStepped,
-  type EnvelopeCall,
-  type EnvelopeReply,
-  type EngineCall,
-  type EngineReply,
-  type EditorAnswer,
-  type SlantedOpening,
-  type RoadCall,
-  type LayoutAskOp,
-  type LayoutEditOp,
-  type LayoutFacts,
-  type LayoutReply,
-  type LayoutRequest,
-  type ModelDefinition,
-  type ShapeDefinitions,
-  type SolidFacts,
-  SOLID_MATRIX_WORDS,
-  HOVER_FOLLOW,
-  HOVER_REPLY,
-} from "./layout/layout-protocol.ts";
-export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
-export {
-  KernelMates,
-  KernelPoses,
-  KernelSearchWorld,
-  type KernelWorldNetwork,
-  type WorldBody,
-  type WorldModel,
-} from "./layout/kernel-search-world.ts";
-export { ABSENT, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";
-export { resumableClearClosure } from "./layout/closure-factory.ts";
 export {
   addRunIssues,
   carriedRuns,

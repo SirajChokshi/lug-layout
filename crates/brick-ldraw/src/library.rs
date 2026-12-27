@@ -8,11 +8,6 @@ pub trait Library {
     fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
         self.source(path).map(|text| Rc::new(ldraw::parse(text)))
     }
-
-    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.source(path)
-            .map(|text| Rc::new(ldraw::parse_exact(text)))
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

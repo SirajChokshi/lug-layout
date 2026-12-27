@@ -7,11 +7,7 @@ import type { SetAssemblyView } from "./set-assemblies.ts";
 
 export interface AssemblyPlacementView {
   readonly pending: string | null;
-  readonly refused: {
-    readonly item: string;
-    readonly reason: string;
-    readonly transient: boolean;
-  } | null;
+  readonly refused: { readonly item: string; readonly reason: string } | null;
 }
 
 export interface IAssemblyPlacer {
@@ -44,14 +40,7 @@ export class AssemblyPlacer implements IAssemblyPlacer {
       .catch((error: unknown): ModelFileOutcome => ({ kind: "refused", reason: errorText(error) }));
     this.set({
       pending: null,
-      refused:
-        outcome.kind === "refused"
-          ? {
-              item: assembly.item,
-              reason: outcome.reason,
-              transient: outcome.retry !== undefined,
-            }
-          : null,
+      refused: outcome.kind === "refused" ? { item: assembly.item, reason: outcome.reason } : null,
     });
     return outcome.kind === "added";
   }

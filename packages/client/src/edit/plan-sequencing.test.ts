@@ -1,4 +1,3 @@
-import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -8,7 +7,6 @@ import {
 import {
   EditHistory,
   PlanDelta,
-  SnapShapes,
   World,
   type AppliedEdit,
   type TaggedPose,
@@ -34,14 +32,10 @@ import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import {
-  layoutLinkForTests,
-  layoutVolumesOn,
-  testRoads,
-} from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
-const link = await layoutLinkForTests();
-const onKernel = await trackKernelFor();
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GROUND_PARTS = ["ldraw:3811", "ldraw:30225b"];
@@ -122,11 +116,11 @@ class Sequence {
     new RecordingBackend(),
     new RecordingPlanScene(),
     undefined,
-    layoutVolumesOn(link, new SnapShapes()),
+    kernel,
   );
-  readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+  readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   readonly plansBackend = new RecordingBackend();
-  readonly plans = withRegions(new PlanService(this.plansBackend, link));
+  readonly plans = withRegions(new PlanService(this.plansBackend, { kernel }));
   readonly delta = new PlanDelta();
   readonly refs: PlacementRef[] = [];
   readonly mismatches: unknown[] = [];
@@ -273,7 +267,7 @@ class Sequence {
 
   check(step: number): void {
     const rebuiltBackend = new RecordingBackend();
-    const rebuilt = withRegions(new PlanService(rebuiltBackend, link));
+    const rebuilt = withRegions(new PlanService(rebuiltBackend, { kernel }));
     const delta = new PlanDelta();
     writeFullRebuild(delta, this.placed.models(), this.drawing);
     rebuilt.apply(delta);

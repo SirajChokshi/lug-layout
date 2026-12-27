@@ -7,7 +7,6 @@ import {
   chooseFromFileMenu,
   chooseShellMode,
   editStateText,
-  layoutIdle,
   serveLdrawLibrary,
 } from "./editor-page.ts";
 
@@ -65,7 +64,6 @@ export async function showStarters(page: Page): Promise<void> {
 }
 
 async function openedWorld(page: Page): Promise<StarterContents> {
-  await layoutIdle(page);
   const state: { world: { placements: { refId: ReadonlyArray<number> } } } = JSON.parse(
     await editStateText(page),
   );

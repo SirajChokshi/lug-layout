@@ -22,7 +22,6 @@ import type { LabelView } from "../edit/size-labels.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { ANNOTATION_SERVICE, LAYER_SERVICE, PLACEABLE_CATALOG } from "../tokens.ts";
 import type { IAnnotationService } from "./annotation-service.ts";
-import { bottomLayerFirst } from "./note-order.ts";
 import { NoteSketch, SELECTED_RGB, rgbOf } from "./note-sketch.ts";
 import type {
   NoteDraftKind,
@@ -167,9 +166,6 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   private textViews: ReadonlyArray<NoteTextView> = [];
   private legendViews: ReadonlyArray<NoteLegendView> = [];
   private textedVersion = -1;
-  private ordered: ReadonlyArray<NoteEntry> = [];
-  private orderedNotes: ReadonlyArray<NoteEntry> = [];
-  private orderedLayers: ReadonlyArray<LayerRecordV2> = [];
   private readonly cover = new Float64Array(4 * PROJECTION_FLOATS);
   private readonly clipped = new Float64Array(PROJECTION_FLOATS);
   private readonly corners = new Float64Array(8);
@@ -470,14 +466,7 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   }
 
   entries(): ReadonlyArray<NoteEntry> {
-    const notes = this.annotations.notes();
-    const { layers } = this.layers.table();
-    if (notes !== this.orderedNotes || layers !== this.orderedLayers) {
-      this.orderedNotes = notes;
-      this.orderedLayers = layers;
-      this.ordered = bottomLayerFirst(notes, (entry) => entry.note.layer, { layers });
-    }
-    return this.ordered;
+    return this.annotations.notes();
   }
 
   editable(entry: NoteEntry): boolean {

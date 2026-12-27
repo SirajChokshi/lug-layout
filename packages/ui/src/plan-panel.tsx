@@ -15,6 +15,7 @@ import {
   latticeStudsText,
   realSetsText,
   issueTallyText,
+  planTally,
   lduFromMm,
   loopKey,
   lowestFreeName,
@@ -23,7 +24,9 @@ import {
   notMadeSummary,
   placedTableCounts,
   placementKeyText,
+  planCoverage,
   studPointText,
+  planVerdict,
   planVerdictReason,
   planVerdictText,
   roomOriginCentredOn,
@@ -31,8 +34,6 @@ import {
   shortTableTypes,
   tableNeeds,
   tableShortText,
-  mmRectFromWorld,
-  wallBounds,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -53,18 +54,17 @@ import {
   type PlacementKey,
   type PlanRuleRow,
   type PlanTable,
+  type PlanVerdict,
   type RuleCoverage,
   type SeamTally,
   type TableTop,
   type TableType,
-  type TablePatch,
   type TableTypeInput,
   type VenueInput,
   type VenueItems,
   type VenueList,
 } from "@brr/client";
 import { UnderlaySection } from "./underlay-section.tsx";
-import { InspectorSection } from "./inspector-section.tsx";
 import {
   createContext,
   memo,
@@ -74,23 +74,21 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import { OwnerField } from "./builders.tsx";
+import { downloadBlob } from "./download.ts";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
+import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
-import { useCanvasReveal } from "./canvas-reveal.ts";
 import { usePrintRequest } from "./print-request.ts";
-import { useFocusFirstField } from "./use-focus-first-field.ts";
-import { keepFocusNear } from "./use-editor-input.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
-const DEFAULT_AISLE_DEPTH_MM = 1000;
-const PLAN_PANEL = ".plan-panel";
 const FOLDED_PAST = 8;
 const ITEM_OPENING_FRAMES = 10;
 const VERDICT_HOLD_MS = 1000;
@@ -149,9 +147,7 @@ function CommitInput<T>({
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();
-        if (event.key !== "Escape" || !typing) return;
-        event.stopPropagation();
-        revert();
+        if (event.key === "Escape") revert();
       }}
     />
   );
@@ -266,16 +262,12 @@ function positive(mm: number): boolean {
 
 function TableFields({
   table,
-  leftWallMm,
-  backWallMm,
   typed,
   onChange,
 }: {
   readonly table: PlanTable;
-  readonly leftWallMm: number;
-  readonly backWallMm: number;
   readonly typed: boolean;
-  readonly onChange: (patch: TablePatch) => void;
+  readonly onChange: (patch: Partial<Pick<PlanTable, "rect" | "heightMm">>) => void;
 }) {
   const { rect } = table;
   return (
@@ -285,26 +277,26 @@ function TableFields({
           label="Width"
           name={`${table.id}-width`}
           mm={rect.width}
-          onCommit={(width) => positive(width) && onChange({ rect: { width } })}
+          onCommit={(width) => positive(width) && onChange({ rect: { ...rect, width } })}
         />
         <StudCmFields
           label="Depth"
           name={`${table.id}-depth`}
           mm={rect.depth}
-          onCommit={(depth) => positive(depth) && onChange({ rect: { depth } })}
+          onCommit={(depth) => positive(depth) && onChange({ rect: { ...rect, depth } })}
         />
       </fieldset>
       <StudCmFields
         label="From left wall"
         name={`${table.id}-x`}
-        mm={rect.x - leftWallMm}
-        onCommit={(mm) => onChange({ rect: { x: leftWallMm + mm } })}
+        mm={rect.x}
+        onCommit={(x) => onChange({ rect: { ...rect, x } })}
       />
       <StudCmFields
         label="From back wall"
         name={`${table.id}-z`}
-        mm={rect.z - backWallMm}
-        onCommit={(mm) => onChange({ rect: { z: backWallMm + mm } })}
+        mm={rect.z}
+        onCommit={(z) => onChange({ rect: { ...rect, z } })}
       />
       <fieldset className="plan-edits" disabled={typed}>
         <div className="stud-cm">
@@ -327,23 +319,19 @@ function DrawTablesButton({
   editor,
   drawing,
   label,
-  title,
 }: {
   readonly editor: IEditor;
   readonly drawing: boolean;
   readonly label: string;
-  readonly title?: string;
 }) {
   return (
     <button
       type="button"
       data-action="draw-table"
-      title={title}
       aria-pressed={drawing}
       onClick={() => editor.setTableTool(!drawing)}
     >
-      {drawing ? "Done drawing tables" : label}
-      <span className="key-hint"> (B)</span>
+      {drawing ? "Done drawing tables (B)" : label}
     </button>
   );
 }
@@ -355,23 +343,33 @@ function RectFields({
 }: {
   readonly prefix: string;
   readonly rect: MmRect;
-  readonly onChange: (rect: Readonly<Partial<MmRect>>) => void;
+  readonly onChange: (rect: MmRect) => void;
 }) {
   return (
     <>
-      <MmField name={`${prefix}-x`} label="x mm" value={rect.x} onCommit={(x) => onChange({ x })} />
-      <MmField name={`${prefix}-z`} label="z mm" value={rect.z} onCommit={(z) => onChange({ z })} />
+      <MmField
+        name={`${prefix}-x`}
+        label="x mm"
+        value={rect.x}
+        onCommit={(x) => onChange({ ...rect, x })}
+      />
+      <MmField
+        name={`${prefix}-z`}
+        label="z mm"
+        value={rect.z}
+        onCommit={(z) => onChange({ ...rect, z })}
+      />
       <MmField
         name={`${prefix}-width`}
         label="width mm"
         value={rect.width}
-        onCommit={(width) => onChange({ width })}
+        onCommit={(width) => onChange({ ...rect, width })}
       />
       <MmField
         name={`${prefix}-depth`}
         label="depth mm"
         value={rect.depth}
-        onCommit={(depth) => onChange({ depth })}
+        onCommit={(depth) => onChange({ ...rect, depth })}
       />
     </>
   );
@@ -415,13 +413,10 @@ function PlanItems({
   );
 }
 
-function planGlance(active: PlanRegion | null, plans: IPlanService): string | null {
-  if (!active) return null;
-  return `${active.name} · ${planVerdictText(plans.displayedCoverage(active.id).verdict)}`;
+function planGlance(active: PlanRegion | null, plans: IPlanService): string {
+  if (!active) return "No plan yet";
+  return `${active.name} · ${planVerdictText(planVerdict(plans, active.id))}`;
 }
-
-const STAGE_NOTE =
-  "The ground under the layout is a display stage, not a planned table. Check this layout or Draw a table plans real ones, and they stand on the stage.";
 
 function NewPlanForm({
   camera,
@@ -524,28 +519,18 @@ function FillTablesButton({
   );
 }
 
-const FIT_TABLE_HINT = "Sizes this table round the models on it, on the 8-stud grid";
-const FIT_TABLE_OFF =
-  "Off: this table already fits the models standing mostly on it, none stands on it, or fitting it would run into a table, obstacle, aisle or wall beside it";
-
 const TableRow = memo(function TableRow({
   planId,
   table,
-  leftWallMm,
-  backWallMm,
   type,
   studs,
-  fittable,
   plans,
   roster,
 }: {
   readonly planId: string;
   readonly table: PlanTable;
-  readonly leftWallMm: number;
-  readonly backWallMm: number;
   readonly type: TableType | undefined;
   readonly studs: string;
-  readonly fittable: boolean;
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
@@ -571,20 +556,12 @@ const TableRow = memo(function TableRow({
         >
           Turn
         </button>
-        <button
-          type="button"
-          onClick={(event) => {
-            keepFocusNear(event.currentTarget, PLAN_PANEL);
-            plans.removeTable(planId, table.id);
-          }}
-        >
+        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
           Remove
         </button>
       </div>
       <TableFields
         table={table}
-        leftWallMm={leftWallMm}
-        backWallMm={backWallMm}
         typed={type !== undefined}
         onChange={(patch) => plans.updateTable(planId, table.id, patch)}
       />
@@ -598,17 +575,6 @@ const TableRow = memo(function TableRow({
       <p className="plan-meta" data-table-studs={table.id}>
         {studs}
       </p>
-      {table.typeId === undefined && (
-        <button
-          type="button"
-          data-action="fit-table"
-          title={fittable ? FIT_TABLE_HINT : FIT_TABLE_OFF}
-          disabled={!fittable}
-          onClick={() => plans.fitTable(planId, table.id)}
-        >
-          Fit to models
-        </button>
-      )}
     </div>
   );
 });
@@ -617,6 +583,11 @@ const ADD_TABLE_HINT =
   "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).";
 const ADD_TABLE_FLOOR_FULL =
   "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
+
+interface FloorFull {
+  readonly planId: string;
+  readonly tables: number;
+}
 
 function TablesEditor({
   editor,
@@ -637,17 +608,17 @@ function TablesEditor({
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
-  const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
-  const walls = mmRectFromWorld(plan, wallBounds(plan));
-  const refused = fullFootprint === plan.footprint;
+  const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
+  const tables = plan.footprint.tables.length;
+  const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
   const addTable = () => {
     const added = plans.addNextTable(plan.id);
-    setFullFootprint(added === null ? plan.footprint : null);
+    setFloorFull(added === null ? { planId: plan.id, tables } : null);
   };
   return (
     <section className="plan-section">
       <h3>Tables</h3>
-      <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables" />
+      <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables (B)" />
       <FillTablesButton
         editor={editor}
         held={held}
@@ -675,11 +646,8 @@ function TablesEditor({
             key={table.id}
             planId={plan.id}
             table={table}
-            leftWallMm={walls.x}
-            backWallMm={walls.z}
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
-            fittable={plans.fittedTable(plan.id, table.id) !== null}
             plans={plans}
             roster={roster}
           />
@@ -768,210 +736,6 @@ function placedText(type: TableType, placed: number | null): string {
   return `${placed} placed / ${type.owned} owned`;
 }
 
-type ReportIssues = (issues: Parameters<typeof issuesText>[0]) => void;
-
-function TableTypeRow({
-  editor,
-  plans,
-  type,
-  placed,
-  armed,
-  report,
-}: {
-  readonly editor: IEditor;
-  readonly plans: IPlanService;
-  readonly type: TableType;
-  readonly placed: number | null;
-  readonly armed: boolean;
-  readonly report: ReportIssues;
-}) {
-  const [editing, setEditing] = useState(false);
-  const form = useRef<HTMLDivElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
-  useFocusFirstField(form, editing);
-  const close = (revert: boolean): void => {
-    if (revert) {
-      const row = toggle.current?.closest(".plan-item");
-      for (const [key, stored] of [
-        ["name", type.name],
-        ["color", type.color],
-      ] as const) {
-        const input = row?.querySelector<HTMLInputElement>(`input[name="${field(key)}"]`);
-        if (input) input.value = stored;
-      }
-    }
-    toggle.current?.focus();
-    setEditing(false);
-  };
-  const field = (key: string): string => `table-type-${type.id}-${key}`;
-  const update = (patch: Partial<TableTypeInput>): void =>
-    report(plans.updateTableType(type.id, patch));
-  return (
-    <div
-      className="plan-item"
-      data-table-type={type.id}
-      role="group"
-      aria-label={type.name}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !editing) return;
-        event.stopPropagation();
-        close(true);
-      }}
-    >
-      <div className="plan-item-head">
-        {editing ? (
-          <>
-            <input
-              key={type.color}
-              type="color"
-              name={field("color")}
-              aria-label="Table type colour"
-              defaultValue={type.color}
-              onBlur={(event) =>
-                event.target.value !== type.color && update({ color: event.target.value })
-              }
-            />
-            <CommitInput
-              type="text"
-              className="table-type-name"
-              name={field("name")}
-              ariaLabel="Table type name"
-              value={type.name}
-              parse={namedText}
-              onCommit={(name) => update({ name })}
-            />
-          </>
-        ) : (
-          <strong>
-            <span className="table-swatch" style={{ background: type.color }} />
-            {type.name}
-          </strong>
-        )}
-        <span
-          className={placed !== null && placed > type.owned ? "plan-warnings" : "plan-meta"}
-          data-placed={placed ?? 0}
-        >
-          {placedText(type, placed)}
-        </span>
-        <button
-          type="button"
-          data-action="place-table-type"
-          aria-pressed={armed}
-          onClick={() => editor.armTableType(armed ? null : type.id)}
-        >
-          {armed ? "Placing" : "Place"}
-          {armed && <span className="key-hint"> (Esc)</span>}
-        </button>
-        <button
-          ref={toggle}
-          type="button"
-          data-action="edit-table-type"
-          aria-expanded={editing}
-          onClick={() => (editing ? close(false) : setEditing(true))}
-        >
-          {editing ? "Done" : "Edit…"}
-        </button>
-      </div>
-      {editing && (
-        <div ref={form} className="table-type-edit">
-          <div className="plan-grid">
-            <MmField
-              name={field("widthMm")}
-              label="Width mm"
-              value={type.widthMm}
-              onCommit={(widthMm) => update({ widthMm })}
-            />
-            <MmField
-              name={field("depthMm")}
-              label="Depth mm"
-              value={type.depthMm}
-              onCommit={(depthMm) => update({ depthMm })}
-            />
-            <MmField
-              name={field("heightMm")}
-              label="Height mm"
-              value={type.heightMm}
-              onCommit={(heightMm) => update({ heightMm })}
-            />
-            <MmField
-              name={field("owned")}
-              label="Owned"
-              value={type.owned}
-              onCommit={(owned) => update({ owned })}
-            />
-          </div>
-          <button type="button" onClick={() => plans.removeTableType(type.id)}>
-            Remove
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function NewTableType({
-  report,
-  add,
-}: {
-  readonly report: ReportIssues;
-  readonly add: (input: TableTypeInput) => boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const form = useRef<HTMLFormElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  useFocusFirstField(form, open);
-  const close = (): void => {
-    setOpen(false);
-    report([]);
-    requestAnimationFrame(() => opener.current?.focus());
-  };
-  return (
-    <>
-      {!open && (
-        <button
-          ref={opener}
-          type="button"
-          data-action="new-table-type"
-          onClick={() => setOpen(true)}
-        >
-          New table type…
-        </button>
-      )}
-      {open && (
-        <form
-          ref={form}
-          className="table-type-new"
-          aria-label="New table type"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.stopPropagation();
-            close();
-          }}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (add(newTableType(event.currentTarget))) close();
-          }}
-        >
-          {TABLE_TYPE_FIELDS.map(([key, label, type, initial]) => (
-            <label className="mm-field" key={key}>
-              <span>{label}</span>
-              <input type={type} name={`new-table-type-${key}`} defaultValue={initial} />
-            </label>
-          ))}
-          <div className="table-type-actions">
-            <button type="button" onClick={close}>
-              Cancel
-            </button>
-            <button type="submit" className="button-primary" data-action="add-table-type">
-              Add table type
-            </button>
-          </div>
-        </form>
-      )}
-    </>
-  );
-}
-
 function TableLibrary({
   editor,
   plans,
@@ -984,32 +748,117 @@ function TableLibrary({
   readonly armedType: number | null;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
-  const report: ReportIssues = (issues) =>
+  const report = (issues: Parameters<typeof issuesText>[0]): void =>
     setProblem(issues.length === 0 ? null : issuesText(issues));
   const region = plans.plans().find((plan) => plan.id === planId);
   const counts = region ? placedTableCounts(region) : null;
   return (
     <section className="plan-section" aria-label="Table library" onChange={() => setProblem(null)}>
       <h3>Table library</h3>
-      {plans.tableTypes().map((type) => (
-        <TableTypeRow
-          key={type.id}
-          editor={editor}
-          plans={plans}
-          type={type}
-          placed={counts ? (counts.get(type.id) ?? 0) : null}
-          armed={armedType === type.id}
-          report={report}
-        />
-      ))}
-      <NewTableType
-        report={report}
-        add={(input) => {
-          const added = plans.addTableType(input);
+      {plans.tableTypes().map((type) => {
+        const placed = counts ? (counts.get(type.id) ?? 0) : null;
+        const armed = armedType === type.id;
+        const field = (key: string): string => `table-type-${type.id}-${key}`;
+        const update = (patch: Partial<TableTypeInput>): void =>
+          report(plans.updateTableType(type.id, patch));
+        return (
+          <div
+            className="plan-item"
+            key={type.id}
+            data-table-type={type.id}
+            role="group"
+            aria-label={type.name}
+          >
+            <div className="plan-item-head">
+              <input
+                key={type.color}
+                type="color"
+                name={field("color")}
+                aria-label="Table type colour"
+                defaultValue={type.color}
+                onBlur={(event) =>
+                  event.target.value !== type.color && update({ color: event.target.value })
+                }
+              />
+              <CommitInput
+                type="text"
+                className="table-type-name"
+                name={field("name")}
+                ariaLabel="Table type name"
+                value={type.name}
+                parse={namedText}
+                onCommit={(name) => update({ name })}
+              />
+              <button
+                type="button"
+                data-action="place-table-type"
+                aria-pressed={armed}
+                onClick={() => editor.armTableType(armed ? null : type.id)}
+              >
+                {armed ? "Placing (Esc)" : "Place"}
+              </button>
+            </div>
+            <div className="plan-grid">
+              <MmField
+                name={field("widthMm")}
+                label="Width mm"
+                value={type.widthMm}
+                onCommit={(widthMm) => update({ widthMm })}
+              />
+              <MmField
+                name={field("depthMm")}
+                label="Depth mm"
+                value={type.depthMm}
+                onCommit={(depthMm) => update({ depthMm })}
+              />
+              <MmField
+                name={field("heightMm")}
+                label="Height mm"
+                value={type.heightMm}
+                onCommit={(heightMm) => update({ heightMm })}
+              />
+              <MmField
+                name={field("owned")}
+                label="Owned"
+                value={type.owned}
+                onCommit={(owned) => update({ owned })}
+              />
+            </div>
+            <div className="plan-item-head">
+              <span
+                className={placed !== null && placed > type.owned ? "plan-warnings" : "plan-meta"}
+                data-placed={placed ?? 0}
+              >
+                {placedText(type, placed)}
+              </span>
+              <button type="button" onClick={() => plans.removeTableType(type.id)}>
+                Remove
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      <form
+        className="table-type-new"
+        aria-label="New table type"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const added = plans.addTableType(newTableType(form));
           report(added.ok ? [] : added.issues);
-          return added.ok;
+          if (added.ok) form.reset();
         }}
-      />
+      >
+        {TABLE_TYPE_FIELDS.map(([key, label, type, initial]) => (
+          <label className="mm-field" key={key}>
+            <span>{label}</span>
+            <input type={type} name={`new-table-type-${key}`} defaultValue={initial} />
+          </label>
+        ))}
+        <button type="submit" data-action="add-table-type">
+          Add table type
+        </button>
+      </form>
       {problem && (
         <p className="plan-errors" role="alert">
           {problem}
@@ -1106,13 +955,7 @@ function VenueSection<L extends VenueList, T extends string>({
           >
             <div className="plan-item-head">
               <strong id={`${ids}-${item.id}`}>{item.name}</strong>
-              <button
-                type="button"
-                onClick={(event) => {
-                  keepFocusNear(event.currentTarget, PLAN_PANEL);
-                  plans.removeVenueItem(plan.id, list, item.id);
-                }}
-              >
+              <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
                 Remove
               </button>
             </div>
@@ -1139,23 +982,18 @@ function VenueSection<L extends VenueList, T extends string>({
           </div>
         ))}
       </PlanItems>
-      {action}{" "}
-      {newItem && (
-        <button
-          type="button"
-          data-action={`add-${list}`}
-          onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
-        >
-          Add {noun.toLowerCase()}
-        </button>
-      )}
+      {action ??
+        (newItem && (
+          <button
+            type="button"
+            data-action={`add-${list}`}
+            onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
+          >
+            Add {noun.toLowerCase()}
+          </button>
+        ))}
     </section>
   );
-}
-
-function newAisleRect(roomWidthMm: number, roomDepthMm: number): MmRect {
-  const depth = Math.min(roomDepthMm, DEFAULT_AISLE_DEPTH_MM);
-  return { x: 0, z: roomDepthMm - depth, width: roomWidthMm, depth };
 }
 
 function VenueEditors({
@@ -1220,11 +1058,6 @@ function VenueEditors({
         title="Aisles"
         noun="Aisle"
         nouns="aisles"
-        newItem={(name): VenueInput<"aisles"> => ({
-          name,
-          rect: newAisleRect(roomWidthMm, roomDepthMm),
-          side: "crew",
-        })}
         action={
           <button
             type="button"
@@ -1269,31 +1102,22 @@ function itemSelector({ list, id }: PlanItem): string {
     : `[data-venue="${list}"][data-venue-item="${escaped}"]`;
 }
 
-function focusItem(from: HTMLElement, planId: string, item: PlanItem): void {
-  const page = from.ownerDocument;
+function focusItem(from: HTMLElement, item: PlanItem): void {
+  const panel = from.closest("details.plan-panel");
+  const list = panel?.querySelector<HTMLDetailsElement>(
+    `details.plan-items[data-list="${item.list}"]`,
+  );
+  if (list && !list.open) list.open = true;
   let frames = 0;
   const attempt = (): void => {
-    const panel = page.querySelector<HTMLDetailsElement>(
-      `details.plan-panel[data-active-plan="${CSS.escape(planId)}"]`,
-    );
-    const shown = panel !== null && panel.closest("[hidden]") === null;
-    if (shown) {
-      if (!panel.open) panel.open = true;
-      const list = panel.querySelector<HTMLDetailsElement>(
-        `details.plan-items[data-list="${item.list}"]`,
-      );
-      if (list && !list.open) list.open = true;
-      const target = panel.querySelector<HTMLElement>(itemSelector(item));
-      target?.focus();
-      if (target && page.activeElement === target) return;
-    }
-    if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
+    const target = panel?.querySelector<HTMLElement>(itemSelector(item));
+    if (target) target.focus();
+    else if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
   };
   attempt();
 }
 
 export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
-type ShowItem = (from: HTMLElement, item: PlanItem) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -1372,7 +1196,7 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
   return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
 }
 
-export const MarksLocked = createContext(false);
+const MarksLocked = createContext(false);
 
 function MarkButton({
   action,
@@ -1416,7 +1240,6 @@ function IssueRow({
   selected,
   currentRow,
   onShow,
-  onShowItem,
   onMarkEnd,
   onMarkLoop,
 }: {
@@ -1424,7 +1247,6 @@ function IssueRow({
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem?: ShowItem | undefined;
   readonly onMarkEnd?: MarkEnd | undefined;
   readonly onMarkLoop?: MarkLoop | undefined;
 }) {
@@ -1454,9 +1276,7 @@ function IssueRow({
         <button
           type="button"
           className="plan-issue"
-          onClick={(event) => {
-            onShowItem?.(event.currentTarget, item);
-          }}
+          onClick={(event) => focusItem(event.currentTarget, item)}
         >
           {text}
         </button>
@@ -1485,14 +1305,12 @@ function IssueGroupRow({
   selected,
   currentRow,
   onShow,
-  onShowItem,
 }: {
   readonly group: IssueGroup;
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem: ShowItem | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
@@ -1529,7 +1347,6 @@ function IssueGroupRow({
                   selected={selected}
                   currentRow={currentRow}
                   onShow={onShow}
-                  onShowItem={onShowItem}
                 />
               ))}
             </ul>
@@ -1553,7 +1370,6 @@ export function IssueRows({
   selection,
   currentRow,
   onShow,
-  onShowItem,
   onMarkEnd,
   onMarkLoop,
 }: {
@@ -1561,7 +1377,6 @@ export function IssueRows({
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem?: ShowItem | undefined;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
 }) {
@@ -1577,7 +1392,6 @@ export function IssueRows({
             selected={selected}
             currentRow={currentRow}
             onShow={onShow}
-            onShowItem={onShowItem}
             onMarkEnd={onMarkEnd}
             onMarkLoop={onMarkLoop}
           />
@@ -1589,7 +1403,6 @@ export function IssueRows({
             selected={selected}
             currentRow={currentRow}
             onShow={onShow}
-            onShowItem={onShowItem}
           />
         ),
       )}
@@ -1598,12 +1411,6 @@ export function IssueRows({
 }
 
 const TABLES_OWNED: CheckWords = { passing: "Tables owned", failing: "Tables to get" };
-
-function tablesOwnedState(plans: IPlanService, region: PlanRegion): "none" | "owned" | "short" {
-  const types = plans.tableTypes();
-  if (tableNeeds(region, types).types.length === 0) return "none";
-  return shortTableTypes(region, types).length > 0 ? "short" : "owned";
-}
 
 function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
   const region = plans.plans().find((plan) => plan.id === planId);
@@ -1833,7 +1640,6 @@ function RuleRow({
   selection,
   currentRow,
   onShow,
-  onShowItem,
   onMarkEnd,
   onMarkLoop,
 }: {
@@ -1844,7 +1650,6 @@ function RuleRow({
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem: ShowItem;
   readonly onMarkEnd: MarkEnd;
   readonly onMarkLoop: MarkLoop;
 }) {
@@ -1870,7 +1675,6 @@ function RuleRow({
         selection={selection}
         currentRow={currentRow}
         onShow={onShow}
-        onShowItem={onShowItem}
         {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
         {...(row.rule === "trackReversing" ? { onMarkLoop } : {})}
       />
@@ -1919,79 +1723,46 @@ function NotMadeChecks({
   );
 }
 
-function quiet(coverage: RuleCoverage): boolean {
-  return coverage.kind === "ok" || coverage.kind === "nothingToCheck";
-}
-
-function holdsMarks(row: PlanRuleRow, plan: PlanRegion, plans: IPlanService): boolean {
-  if (row.rule === "trackOpenEnd") return plans.markedEnds(plan.id).length > 0;
-  if (row.rule === "trackReversing") {
-    return plans.isolatedLoops(plan.id).some((loop) => loop.stale);
+function verdictClass(verdict: PlanVerdict): string {
+  switch (verdict.kind) {
+    case "buildable":
+      return "plan-ok";
+    case "waiting":
+      return verdict.tally.errors + verdict.tally.warnings === 0
+        ? "plan-unchecked"
+        : "plan-warnings";
+    case "toFix":
+      return verdict.tally.errors > 0 ? "plan-errors" : "plan-warnings";
+    case "unchecked":
+      return "plan-errors";
+    default: {
+      const unhandled: never = verdict;
+      throw new Error(`unhandled verdict ${String(unhandled)}`);
+    }
   }
-  return false;
 }
 
-function quietText(passed: number, idle: number): string {
-  const passes = `${counted(passed, "check", "checks")} ${passed === 1 ? "passes" : "pass"}`;
-  if (idle === 0) return passes;
-  const idles = `${idle === 1 ? "has" : "have"} nothing to check`;
-  if (passed === 0) return `${counted(idle, "check", "checks")} ${idles}`;
-  return `${passes} · ${idle} ${idles}`;
-}
-
-function QuietChecks({
-  passed,
-  idle,
-  noted,
-  children,
-}: {
-  readonly passed: number;
-  readonly idle: number;
-  readonly noted: boolean;
-  readonly children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  if (passed + idle === 0 && !noted) return null;
-  return (
-    <details
-      className="plan-quiet"
-      data-passed={passed}
-      data-idle={idle}
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>{passed + idle > 0 ? quietText(passed, idle) : "Plan notes"}</summary>
-      <ul className="plan-checks plan-checks-quiet">{children}</ul>
-    </details>
-  );
-}
-
-export function PlanChecks({
+function PlanChecks({
   camera,
   editor,
   plans,
   plan,
-  onShowPlan,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly plan: PlanRegion;
-  readonly onShowPlan: (planId: string) => void;
 }) {
   const planId = plan.id;
-  const showItem: ShowItem = (from, item) => {
-    onShowPlan(planId);
-    focusItem(from, planId, item);
-  };
-  const coverage = plans.displayedCoverage(planId);
+  const coverage = planCoverage(plans, planId);
   const { verdict } = coverage;
+  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const seams = plans.seamTally(planId);
   const reason = planVerdictReason(verdict);
   const announced = useSettledText(
-    `${plan.name} rules: ${planVerdictText(verdict)}`,
+    `Plan rules: ${planVerdictText(verdict)}`,
     VERDICT_HOLD_MS,
     planId,
   );
@@ -2000,13 +1771,11 @@ export function PlanChecks({
   const section = useRef<HTMLElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
   const hold = useFocusKeptOnCurrentRow(section, currentRow);
-  const revealCanvas = useCanvasReveal();
   const show: ShowPlacements = (placements) => {
     hold();
     editor.selectPlacements(placements);
     const box = editor.placementsBox(placements);
     if (box) camera.focus(boxInContext(box));
-    revealCanvas();
   };
   const markEnd: MarkEnd = (issue, kind) => {
     if (issue.end) plans.markEnd(planId, issue.end, kind);
@@ -2014,30 +1783,19 @@ export function PlanChecks({
   const markLoop: MarkLoop = (issue, isolated) => {
     if (issue.loop) plans.markLoopIsolated(planId, issue.loop.pieces, isolated);
   };
-  const folds = (row: PlanRuleRow): boolean =>
-    quiet(row.coverage) && row.issues.length === 0 && !holdsMarks(row, plan, plans);
-  const folded = coverage.rules.filter(folds);
-  const listed = coverage.rules.filter((row) => !folds(row));
-  const tablesOwned = tablesOwnedState(plans, plan);
-  const passed = folded.filter((row) => row.coverage.kind === "ok").length;
-  const idle = folded.length - passed;
-  const ruleRow = (row: PlanRuleRow) => (
-    <RuleRow
-      key={row.rule}
-      row={row}
-      seams={seams}
-      plan={plan}
-      plans={plans}
-      onMarkEnd={markEnd}
-      onMarkLoop={markLoop}
-      onShowItem={showItem}
-      selection={selected}
-      currentRow={currentRow}
-      onShow={show}
-    />
-  );
   return (
-    <section className="plan-section" aria-label={`${plan.name} checks`} ref={section}>
+    <section className="plan-section" aria-label="Plan issues" id={PLAN_RULES_ID} ref={section}>
+      <h3>
+        Plan rules:{" "}
+        <span
+          className={verdictClass(verdict)}
+          data-plan-verdict={verdict.kind}
+          data-plan-errors={tally.errors}
+          data-plan-warnings={tally.warnings}
+        >
+          {planVerdictText(verdict)}
+        </span>
+      </h3>
       <p className="visually-hidden" role="status" aria-atomic="true">
         {announced}
       </p>
@@ -2048,19 +1806,23 @@ export function PlanChecks({
         selection={selected}
         currentRow={currentRow}
         onShow={show}
-        onShowItem={showItem}
       />
       <ul className="plan-checks">
-        {listed.map(ruleRow)}
-        {tablesOwned === "short" && <TablesOwned plans={plans} planId={planId} />}
-      </ul>
-      <QuietChecks
-        passed={passed + (tablesOwned === "owned" ? 1 : 0)}
-        idle={idle}
-        noted={customParts > 0 || realSets !== null}
-      >
-        {folded.map(ruleRow)}
-        {tablesOwned === "owned" && <TablesOwned plans={plans} planId={planId} />}
+        {coverage.rules.map((row) => (
+          <RuleRow
+            key={row.rule}
+            row={row}
+            seams={seams}
+            plan={plan}
+            plans={plans}
+            onMarkEnd={markEnd}
+            onMarkLoop={markLoop}
+            selection={selected}
+            currentRow={currentRow}
+            onShow={show}
+          />
+        ))}
+        <TablesOwned plans={plans} planId={planId} />
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
@@ -2071,7 +1833,7 @@ export function PlanChecks({
             {REAL_SET_TITLE}: {realSets}
           </li>
         )}
-      </QuietChecks>
+      </ul>
       {unmeasured > 0 && (
         <p className="plan-errors" data-unmeasured={unmeasured}>
           {counted(unmeasured, "placement", "placements")} not measured yet
@@ -2126,31 +1888,16 @@ function ActivePlan({
   readonly armedType: number | null;
 }) {
   const printRequest = usePrintRequest();
-  const revealCanvas = useCanvasReveal();
   return (
     <>
       <div className="plan-actions">
-        <button
-          type="button"
-          data-action="view-plan"
-          onClick={() => {
-            camera.viewPlan(plan.id);
-            revealCanvas();
-          }}
-        >
+        <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
           View from above
         </button>
         <button type="button" data-action="print-sheets" onClick={printRequest.request}>
           Print sheets
         </button>
-        <button
-          type="button"
-          disabled={readOnly}
-          onClick={(event) => {
-            keepFocusNear(event.currentTarget, PLAN_PANEL);
-            plans.removePlan(plan.id);
-          }}
-        >
+        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
           Delete plan
         </button>
       </div>
@@ -2219,6 +1966,9 @@ function ActivePlan({
           </span>
         )}
       </p>
+      <MarksLocked value={readOnly}>
+        <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      </MarksLocked>
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
@@ -2238,6 +1988,75 @@ function ActivePlan({
   );
 }
 
+function PlanFiles({
+  editor,
+  plan,
+  ready,
+  readOnly,
+}: {
+  readonly editor: IEditor;
+  readonly plan: PlanRegion | null;
+  readonly ready: boolean;
+  readonly readOnly: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const onSave = (planId: string): void => {
+    void editor.exportPlan(planId).then((file) => {
+      if (file) {
+        downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: "application/zip" }));
+      }
+    });
+  };
+  const onOpen = (event: ChangeEvent<HTMLInputElement>): void => {
+    const field = event.currentTarget;
+    const file = field.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        field.value = "";
+      });
+  };
+  return (
+    <>
+      <div className="plan-actions" role="group" aria-label="Plan files">
+        {plan && (
+          <button
+            type="button"
+            data-action="save-plan"
+            disabled={!ready}
+            onClick={() => onSave(plan.id)}
+          >
+            Save plan file
+          </button>
+        )}
+        <button
+          type="button"
+          data-action="open-plan"
+          disabled={!ready || readOnly}
+          onClick={() => input.current?.click()}
+        >
+          Open plan file
+        </button>
+        <input
+          ref={input}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Open a .brrplan.zip plan file"
+          onChange={onOpen}
+        />
+      </div>
+      <p className="plan-file-note">
+        A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
+        Trains, notes and table types stay in the world file, which File &gt; Export the world
+        (.brr.zip) saves.
+      </p>
+    </>
+  );
+}
+
 export function PlanPanel({
   camera,
   editor,
@@ -2253,7 +2072,6 @@ export function PlanPanel({
   readOnly,
   armedType,
   drawingAisles,
-  reveals = 0,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
@@ -2269,7 +2087,6 @@ export function PlanPanel({
   readonly ready: boolean;
   readonly readOnly: boolean;
   readonly armedType: number | null;
-  readonly reveals?: number;
 }) {
   usePlanVersion(plans);
   const regions = plans.plans();
@@ -2278,12 +2095,12 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
-  const panel = useRef<HTMLDetailsElement>(null);
+  const heading = useRef<HTMLElement>(null);
   const headingToFocus = useRef<string | null>(null);
   useEffect(() => {
     if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
     headingToFocus.current = null;
-    panel.current?.querySelector("summary")?.focus();
+    heading.current?.focus();
   });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
@@ -2305,27 +2122,24 @@ export function PlanPanel({
       else revealedPrint.current = printRequests;
       return;
     }
-    const printing = panel.current?.querySelector(".print-sheets");
+    const printing = heading.current?.closest(".plan-panel")?.querySelector(".print-sheets");
     if (!printing) return;
     revealedPrint.current = printRequests;
     printing.scrollIntoView({ block: "start" });
     printing.querySelector<HTMLElement>("select, button")?.focus({ preventScroll: true });
   }, [activeId, canPlan, editor, printRequests]);
-  const [openedForReveal, setOpenedForReveal] = useState(reveals);
-  if (reveals !== openedForReveal) {
-    setOpenedForReveal(reveals);
-    setOpen(true);
-  }
   return (
-    <InspectorSection
-      ref={panel}
-      title="Plan"
+    <details
       className="plan-panel"
-      glance={<span className="plan-glance">{planGlance(active, plans)}</span>}
+      aria-label="Plan"
       data-active-plan={active?.id ?? ""}
       open={open}
-      onOpenChange={setOpen}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
+      <summary ref={heading}>
+        <h2>Plan</h2>
+        <span className="plan-glance">{planGlance(active, plans)}</span>
+      </summary>
       {regions.length > 1 && (
         <select
           aria-label="Active plan"
@@ -2357,12 +2171,15 @@ export function PlanPanel({
         />
       ) : (
         <>
+          <p className="plan-stage-note">
+            The ground under the layout is a display stage, not a planned table. Table under layout
+            or Draw a table plans real ones, and they stand on the stage.
+          </p>
           <PlanEdits readOnly={readOnly}>
             <div className="plan-actions">
               <button
                 type="button"
                 data-action="check-layout"
-                title={STAGE_NOTE}
                 disabled={!ready || plans.placementCount() === 0}
                 onClick={() => editor.checkLayout()}
               >
@@ -2378,21 +2195,15 @@ export function PlanPanel({
               </button>
             </div>
             <p className="plan-note">
-              {plans.placementCount() === 0
-                ? "Place a model or lay track first, then check the layout or print its sheets."
-                : "Draws a table under everything you've laid and checks it against the plan rules."}
+              Draws a table under everything you've laid and checks it against the plan rules.
             </p>
-            <DrawTablesButton
-              editor={editor}
-              drawing={drawing}
-              label="Draw a table"
-              title={STAGE_NOTE}
-            />
+            <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
           </PlanEdits>
         </>
       )}
-      <UnderlaySection key={editor.snapshot().world?.id} underlay={underlay} readOnly={readOnly} />
+      <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
+      <UnderlaySection underlay={underlay} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
         <NewPlanForm
           camera={camera}
@@ -2402,6 +2213,6 @@ export function PlanPanel({
           }}
         />
       </PlanEdits>
-    </InspectorSection>
+    </details>
   );
 }

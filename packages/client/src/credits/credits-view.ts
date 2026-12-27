@@ -4,7 +4,6 @@ import type {
   BundleModelEntry,
   BundleSource,
   ModelErratum,
-  PinnedOmrErrataFile,
 } from "@brr/schema/bundle";
 
 const COMPILED_LOD: BundleLod = "standard";
@@ -71,13 +70,6 @@ export interface ImportedModelCredit {
   readonly authors: ReadonlyArray<string>;
   readonly licenses: ReadonlyArray<string>;
   readonly parts: ImportPartCredits | null;
-  readonly errata: ReadonlyArray<ModelErratum>;
-}
-
-export interface CorrectedOmrFileCredit {
-  readonly name: string;
-  readonly sha256: string;
-  readonly errata: ReadonlyArray<ModelErratum>;
 }
 
 export interface DataSourceCredit {
@@ -108,8 +100,6 @@ export interface CreditsView {
   readonly sets: ReadonlyArray<SetCredit>;
   readonly generated: ReadonlyArray<GeneratedModelCredit>;
   readonly imported: ReadonlyArray<ImportedModelCredit>;
-  readonly correctedOmrFiles: ReadonlyArray<CorrectedOmrFileCredit>;
-  readonly pinnedOmrErrata: Readonly<Record<string, ReadonlyArray<ModelErratum>>>;
   readonly dataSources: ReadonlyArray<DataSourceCredit>;
   readonly dataPackages: ReadonlyArray<DataPackageCredit>;
   readonly counts: CreditCounts;
@@ -167,7 +157,6 @@ function firstManifest(manifests: ReadonlyArray<LodManifest>): BundleManifest {
 export function buildCredits(
   manifests: ReadonlyArray<LodManifest>,
   dataPackages: ReadonlyArray<DataPackageCredit>,
-  omrErrata: PinnedOmrErrataFile | null = null,
 ): CreditsView {
   const reference = firstManifest(manifests);
   const credited = new Map<string, LicensedFile>();
@@ -227,8 +216,6 @@ export function buildCredits(
     sets,
     generated,
     imported: [],
-    correctedOmrFiles: correctedOmrFiles(omrErrata, models),
-    pinnedOmrErrata: omrErrata?.files ?? {},
     dataSources: [...dataSources].map(([source, usedFor]) => ({ source, usedFor })),
     dataPackages,
     counts: {
@@ -256,25 +243,6 @@ export function setTitle(set: SetCredit): string {
   return set.title === null ? set.name : `${set.name} ${set.title}${year}`;
 }
 
-function correctedOmrFiles(
-  omrErrata: PinnedOmrErrataFile | null,
-  models: ReadonlyMap<string, BundleModelEntry>,
-): ReadonlyArray<CorrectedOmrFileCredit> {
-  if (omrErrata === null) return [];
-  const baked = new Set([...models.values()].map((model) => model.sha256));
-  return Object.entries(omrErrata.files)
-    .filter(([sha256]) => !baked.has(sha256))
-    .map(([sha256, errata]) => ({ name: omrErrata.models[sha256] ?? sha256, sha256, errata }))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
-}
-
-function errataLines(indent: string, errata: ReadonlyArray<ModelErratum>): string[] {
-  return errata.map(
-    (erratum) =>
-      `${indent}Modified from OMR, line ${erratum.line}: ${erratum.from} → ${erratum.to}. ${erratum.summary}`,
-  );
-}
-
 function filesText(count: number): string {
   return count === 1 ? "1 file" : `${count} files`;
 }
@@ -300,7 +268,6 @@ function importedLines(
     `  ${model.name} (sha256 ${model.sha256})`,
     `    Authors: ${model.authors.join("; ") || "none given"}`,
     `    License: ${model.licenses.join("; ") || licenseText(null)}`,
-    ...errataLines("    ", model.errata),
     ...(model.parts === null
       ? [`    ${PARTS_STILL_CHECKED}`]
       : [
@@ -357,7 +324,11 @@ export function creditsText(view: CreditsView): string {
       `  ${set.sections} submodel sections, ${set.instances} part instances, ${set.inlinePartsResolved} inline part ${set.inlinePartsResolved === 1 ? "copy" : "copies"} replaced by the official part`,
       `  File: ${set.source}`,
     );
-    lines.push(...errataLines("  ", set.errata));
+    for (const erratum of set.errata) {
+      lines.push(
+        `  Modified from OMR, line ${erratum.line}: ${erratum.from} → ${erratum.to}. ${erratum.summary}`,
+      );
+    }
     if (set.setSource !== null) lines.push(`  Set name and year: ${set.setSource}`);
   }
   if (view.generated.length > 0) {
@@ -368,12 +339,6 @@ export function creditsText(view: CreditsView): string {
   }
   if (view.imported.length > 0) {
     lines.push("", "Imported models", ...importedLines(view.imported, view.builds));
-  }
-  if (view.correctedOmrFiles.length > 0) {
-    lines.push("", "More sets OMR files corrected on import");
-    for (const file of view.correctedOmrFiles) {
-      lines.push(`  ${file.name} (sha256 ${file.sha256})`, ...errataLines("    ", file.errata));
-    }
   }
   lines.push("", "Connector data");
   for (const data of view.dataPackages) {

@@ -25,18 +25,16 @@ export function enterShellMode(
   editor: IEditor,
   camera: IEditorCamera,
   play: ITrainPlay,
-  chosen: ShellMode,
 ): void {
   if (mode === "play") {
     void play.start();
     camera.setMode("orbit");
     return;
   }
-  const returning = mode === chosen && play.snapshot().status !== "idle";
   play.stop();
   if (mode === "build") editor.setTableTool(false);
   if (mode === "plan" && from !== "plan") editor.putDownTrack();
-  if (!returning) camera.setMode(mode === "plan" ? "plan" : "orbit");
+  camera.setMode(mode === "plan" ? "plan" : "orbit");
 }
 
 export function leavePlayForTool(editor: IEditor, play: ITrainPlay): void {

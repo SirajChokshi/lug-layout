@@ -14,8 +14,8 @@ import {
   BundleIndex,
   CreditTableFile,
   CrosswalkFile,
+  decodeCatalogPack,
   ElementExistenceFile,
-  PinnedOmrErrataFile,
   LibraryPartsFile,
   OmrSetsFile,
   RealSetInputsFile,
@@ -36,9 +36,9 @@ import {
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { inject, injectable } from "inversify";
 import type * as v from "valibot";
-import { bundleFileReads, decodedBundleJson } from "./bundle-file-reads.ts";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { NO_SEAT_OFFSET } from "./part-bundle.ts";
@@ -77,9 +77,8 @@ import type {
 } from "./part-bundle.ts";
 import { FetchPool, type FetchLane, type FetchPoolPolicy } from "./fetch-pool.ts";
 import { MeshPacks } from "./mesh-packs.ts";
-import { NO_GEOMETRY } from "./undrawn-part.ts";
 import type { ILinkProgress } from "./link-progress/link-progress.ts";
-import { markedBody, silenceBounded, type SilenceWatch } from "./link-progress/silence-watch.ts";
+import { markedBody, silenceBounded } from "./link-progress/silence-watch.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -178,6 +177,15 @@ function connectorPackPaths(
 
 const utf8 = new TextDecoder();
 
+async function gunzipped(bytes: ArrayBuffer, path: string): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  try {
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (error) {
+    throw new Error(`${path} isn't a whole gzip-compressed catalog pack`, { cause: error });
+  }
+}
+
 function joined(chunks: ReadonlyArray<Uint8Array>, length: number): ArrayBuffer {
   const only = chunks.length === 1 ? chunks[0] : undefined;
   if (
@@ -198,16 +206,16 @@ function joined(chunks: ReadonlyArray<Uint8Array>, length: number): ArrayBuffer 
 
 async function download(
   url: string,
-  watch: SilenceWatch,
+  signal: AbortSignal,
   link: ILinkProgress,
 ): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal: watch.signal });
+  const response = await fetch(url, { signal });
   link.markProgress();
   if (!response.ok) {
     throw new AssetResponseError(url, response.status, retryAfterMs(response.headers));
   }
   if (response.body === null) return new ArrayBuffer(0);
-  const { chunks, length } = await markedBody(response.body, link, watch);
+  const { chunks, length } = await markedBody(response.body, link);
   return joined(chunks, length);
 }
 
@@ -228,7 +236,7 @@ export class HttpAssetFetcher implements IAssetFetcher {
 
   private get(path: string): Promise<ArrayBuffer> {
     const url = `${this.baseUrl.replace(/\/$/u, "")}/${path}`;
-    return silenceBounded(url, this.link, (watch) => download(url, watch, this.link));
+    return silenceBounded(url, this.link, (signal) => download(url, signal, this.link));
   }
 }
 
@@ -247,6 +255,10 @@ async function reaching<T>(path: string, read: () => Promise<T>): Promise<T> {
   }
 }
 
+async function unpackedFiles(packed: ArrayBuffer, path: string): Promise<CatalogPackFiles> {
+  return decodedOrThrow(decodeCatalogPack(await gunzipped(packed, path)), path);
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
@@ -263,7 +275,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly realSetInputFiles = new Map<BundleLod, Promise<RealSetInputsFile | null>>();
-  private readonly omrErrataFiles = new Map<BundleLod, Promise<PinnedOmrErrataFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
     Promise<ElementExistenceFile | null>
@@ -317,7 +328,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     schema: TSchema,
     path: string,
   ): Promise<v.InferOutput<TSchema>> {
-    return decodedBundleJson(schema, await this.text(path), path);
+    return decodedOrThrow(decode(schema, JSON.parse(await this.text(path))), path);
   }
 
   private cached<K, T>(cache: Map<K, Promise<T>>, key: K, load: () => Promise<T>): Promise<T> {
@@ -347,7 +358,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private async packedFiles(path: string, lane: FetchLane): Promise<CatalogPackFiles> {
-    return bundleFileReads().unpacked(await this.bytes(path, lane), path);
+    return unpackedFiles(await this.bytes(path, lane), path);
   }
 
   async loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
@@ -369,7 +380,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
           part.glyph && read(part.glyph.file),
         ]);
         const path = `${lod}/${part.shape.file}`;
-        const shape = decodedBundleJson(PartShape, utf8.decode(shapeBytes), path);
+        const shape = decodedOrThrow(decode(PartShape, JSON.parse(utf8.decode(shapeBytes))), path);
         return {
           ...shapeRecord(shape, names),
           ...(glyph ? { glyph } : {}),
@@ -387,7 +398,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       return async (file) => new Uint8Array(await this.startBytes(`${lod}/${file}`));
     }
     const path = `${lod}/${pack.file}`;
-    const files = await bundleFileReads().unpacked(await this.startBytes(path), path);
+    const files = await unpackedFiles(await this.startBytes(path), path);
     return async (file) => {
       const packed = files.get(file);
       if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
@@ -543,24 +554,31 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       const text = new TextDecoder().decode(bytes);
       return {
         sha256,
-        file: decodedBundleJson(SectionVocabularyFile, text, path),
+        file: decodedOrThrow(decode(SectionVocabularyFile, JSON.parse(text)), path),
       };
     });
   }
 
   private flexibleDonorsFile(lod: BundleLod): Promise<CompilerFlexibleDonors | null> {
-    return this.cached(this.flexibleDonorTables, lod, async () => {
-      const { compiler } = await this.loadIndex(lod);
-      if (!compiler?.flexibleDonors) return null;
-      const { file, sha256 } = compiler.flexibleDonors;
-      const path = `${lod}/${file}`;
-      const bytes = await this.bytes(path, "structural");
-      const digest = await sha256Hex(bytes);
-      if (digest !== sha256) {
-        throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
-      }
-      return decodedBundleJson(CompilerFlexibleDonors, new TextDecoder().decode(bytes), path);
-    });
+    let pinned = this.flexibleDonorTables.get(lod);
+    if (pinned === undefined) {
+      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
+        if (!compiler?.flexibleDonors) return null;
+        const { file, sha256 } = compiler.flexibleDonors;
+        const path = `${lod}/${file}`;
+        const bytes = await this.bytes(path, "structural");
+        const digest = await sha256Hex(bytes);
+        if (digest !== sha256) {
+          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+        }
+        return decodedOrThrow(
+          decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
+          path,
+        );
+      });
+      this.flexibleDonorTables.set(lod, pinned);
+    }
+    return pinned;
   }
 
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
@@ -578,11 +596,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   async importContext(lod: BundleLod): Promise<ImportContext> {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
-    const [sectionVocabulary, omrErrata, flexibleDonors] = await Promise.all([
-      this.pinnedSectionVocabulary(lod),
-      this.loadOmrErrata(lod),
-      this.flexibleDonorsFile(lod),
-    ]);
+    const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
+    const flexibleDonors = await this.flexibleDonorsFile(lod);
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
@@ -604,7 +619,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
       libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
-      omrErrata,
     };
   }
 
@@ -620,7 +634,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private connectorJson(packs: ConnectorIndexPaths | null): ReadJson {
-    const read: ReadJson = async (path) => bundleFileReads().parsed(await this.text(path));
+    const read: ReadJson = async (path) => JSON.parse(await this.text(path));
     return packs === null ? read : packedConnectorJson(read, packs);
   }
 
@@ -691,9 +705,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const cached = this.crosswalks.get(lod);
     if (cached) return cached;
     const loading = this.loadManifest(lod).then(async ({ crosswalk }) =>
-      decodedBundleJson(
-        CrosswalkFile,
-        await this.text(`${lod}/${crosswalk.file}`),
+      decodedOrThrow(
+        decode(CrosswalkFile, JSON.parse(await this.text(`${lod}/${crosswalk.file}`))),
         `${lod}/${crosswalk.file}`,
       ),
     );
@@ -740,14 +753,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     });
   }
 
-  private loadOmrErrata(lod: BundleLod): Promise<PinnedOmrErrataFile | null> {
-    return this.cached(this.omrErrataFiles, lod, async () => {
-      const { omrErrata } = await this.loadIndex(lod);
-      if (omrErrata === undefined) return null;
-      return this.hashedJson(PinnedOmrErrataFile, lod, omrErrata);
-    });
-  }
-
   private async hashedJson<const TSchema extends v.GenericSchema>(
     schema: TSchema,
     lod: BundleLod,
@@ -758,7 +763,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     if ((await sha256Hex(bytes)) !== ref.sha256) {
       throw new Error(`${path} differs from the SHA-256 the manifest names`);
     }
-    return decodedBundleJson(schema, new TextDecoder().decode(bytes), path);
+    return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), path);
   }
 
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
@@ -787,7 +792,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       const available = manifest.models.map((model) => model.name).join(", ");
       throw new Error(`model "${name}" is not in the bundle (available: ${available})`);
     }
-    const file = decodedBundleJson(ModelFile, await this.text(`${lod}/${entry.file}`), entry.file);
+    const file = decodedOrThrow(
+      decode(ModelFile, JSON.parse(await this.text(`${lod}/${entry.file}`))),
+      entry.file,
+    );
     const manifestParts = new Map(manifest.parts.map((part) => [part.id, part]));
     const parts = file.parts.map((id) => {
       const part = manifestParts.get(id);
@@ -848,7 +856,7 @@ function compiledPartAsset(
 
 interface StudArrays {
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint32Array;
+  readonly studColors: Uint16Array;
   readonly studMatrices: Float32Array;
 }
 
@@ -859,7 +867,7 @@ function studArrays(
 ): StudArrays {
   const studCount = studs.length;
   const studPrimitiveIndex = new Uint8Array(studCount);
-  const studColors = new Uint32Array(studCount);
+  const studColors = new Uint16Array(studCount);
   const studMatrices = new Float32Array(studCount * MATRIX_FLOATS);
   for (let i = 0; i < studCount; i++) {
     const stud = studs[i];
@@ -973,8 +981,7 @@ function toPartAsset(
     producedColor: part.displayColor?.ldraw,
     producedColors: part.producedColors,
     boundsMax: part.bounds.max,
-    mesh:
-      glb.document.meshes[0]?.primitives.length === 0 ? NO_GEOMETRY : readPartMesh(glb, part.id),
+    mesh: readPartMesh(glb, part.id),
     ...studArrays(part.id, glb.document.extras.studs, studPrimitiveNames),
     technic: glb.document.extras.technic ?? null,
     rolling: glb.document.extras.rolling ?? null,

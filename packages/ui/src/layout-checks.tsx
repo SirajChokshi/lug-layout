@@ -1,8 +1,7 @@
-import { InspectorSection } from "./inspector-section.tsx";
 import {
   checksHeldWarning,
   issueTallyText,
-  planTally,
+  planVerdict,
   planVerdictText,
   type IEditor,
   type IEditorCamera,
@@ -12,8 +11,7 @@ import {
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { IssueRows, MarksLocked, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
-import { useCanvasReveal } from "./canvas-reveal.ts";
+import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -69,13 +67,12 @@ function glanceText(
 ): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
   const parts: string[] = heldWarning === null ? [] : ["held warning"];
-  if (active)
-    parts.push(`${active.name}: ${shortVerdict(plans.displayedCoverage(active.id).verdict)}`);
+  if (active) parts.push(`${active.name}: ${shortVerdict(planVerdict(plans, active.id))}`);
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
-  } else if (!active && placed > 0) {
-    parts.push("no warnings");
+  } else if (!active) {
+    parts.push(placed === 0 ? "nothing placed" : "no warnings");
   }
   return parts.join(" · ");
 }
@@ -96,16 +93,27 @@ function OutsideChecks({
   readonly onShow: ShowPlacements;
 }) {
   const title = anyPlan ? "Outside any plan" : "Layout rules";
-  if (placed === 0 || issues.length === 0) return null;
+  if (placed === 0) return null;
+  if (issues.length === 0) {
+    return (
+      <p className="plan-note" data-sandbox-warnings={0}>
+        {title}: no warnings
+      </p>
+    );
+  }
   return (
-    <details className="layout-checks-outside" open={issues.length <= FOLDED_PAST}>
+    <details
+      className="layout-checks-outside"
+      open={issues.length <= FOLDED_PAST}
+      data-sandbox-warnings={issues.length}
+    >
       <summary className="plan-warnings">
         {title}: {counted(issues.length, "warning", "warnings")}
       </summary>
       <IssueRows issues={issues} selection={selection} currentRow={currentRow} onShow={onShow} />
       <p className="plan-note">
         Outside a plan these are warnings to look at. Inside a plan they're errors to fix, except a
-        dead-end siding and track that's a part of your own, which stay warnings.
+        dead-end siding, which stays a warning.
       </p>
     </details>
   );
@@ -139,28 +147,24 @@ export function LayoutChecks({
   const placed = plans.placementCount();
   const selected = editor.selectedPlacements();
   const currentRow = useRef<HTMLButtonElement>(null);
-  const revealCanvas = useCanvasReveal();
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const box = editor.placementsBox(placements);
     if (box) camera.focus(box);
-    revealCanvas();
   };
   return (
-    <InspectorSection
-      title="Checks"
+    <details
       className="layout-checks"
-      glance={
-        <span
-          className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
-          data-sandbox-warnings={outside.length}
-        >
+      aria-label="Checks"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <h2>Checks</h2>
+        <span className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}>
           {glanceText(plans, outside.length, placed, heldWarning)}
         </span>
-      }
-      open={open}
-      onOpenChange={setOpen}
-    >
+      </summary>
       {heldWarning === null ? null : (
         <p className="plan-warnings checks-held" data-checks-held={heldWarning}>
           {heldWarning}
@@ -183,33 +187,15 @@ export function LayoutChecks({
       ) : (
         <ul className="layout-checks-plans">
           {regions.map((plan) => {
-            const { verdict } = plans.displayedCoverage(plan.id);
-            const tally = verdict.kind === "unchecked" ? planTally(plans, plan.id) : verdict.tally;
+            const verdict = planVerdict(plans, plan.id);
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
-                <div className="layout-checks-plan-head">
-                  <span
-                    className={verdictClass(verdict)}
-                    data-plan-verdict={verdict.kind}
-                    data-plan-errors={tally.errors}
-                    data-plan-warnings={tally.warnings}
-                  >
-                    <span data-plan-name>{plan.name}</span>:{" "}
-                    <span data-plan-verdict-text>{planVerdictText(verdict)}</span>
-                  </span>
-                  <button type="button" onClick={() => onShowPlan(plan.id)}>
-                    Show
-                  </button>
-                </div>
-                <MarksLocked value={readOnly}>
-                  <PlanChecks
-                    camera={camera}
-                    editor={editor}
-                    plans={plans}
-                    plan={plan}
-                    onShowPlan={onShowPlan}
-                  />
-                </MarksLocked>
+                <span className={verdictClass(verdict)}>
+                  {plan.name}: {planVerdictText(verdict)}
+                </span>{" "}
+                <button type="button" onClick={() => onShowPlan(plan.id)}>
+                  Show
+                </button>
               </li>
             );
           })}
@@ -223,6 +209,6 @@ export function LayoutChecks({
         currentRow={currentRow}
         onShow={show}
       />
-    </InspectorSection>
+    </details>
   );
 }

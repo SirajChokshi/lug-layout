@@ -4,13 +4,10 @@ import {
   MAX_CLOSURE_WORK,
   SUPPORT_QUERY_FRAME,
   SUPPORT_QUERY_WORK_LEFT,
-  closureClearingOf,
-  closureDragOf,
-  closureEndOf,
-  type ClosureKernel,
   type KernelClosureBegin,
+  type LayoutKernel,
 } from "../layout-kernel.ts";
-import type { TrackDrag } from "../kernel-track-drag.ts";
+import { trackDragOf, type TrackDrag } from "../kernel-track-drag.ts";
 import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-closure.ts";
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
@@ -19,7 +16,6 @@ import { ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.t
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
-const CLEARING = new Float64Array(4);
 
 type MirrorTarget = {
   readonly clearance: TrackClearance;
@@ -129,9 +125,20 @@ class KernelClosureJob implements ClearClosureJob {
     const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
     if (!frame) throw new RangeError(`asked frame ${query[SUPPORT_QUERY_FRAME]}`);
     skips.clear();
-    if (!clearingAsked) return this.site.support.supported(frame, closureEndOf(this.start, query));
-    const [blocker = -1, x = 0, z = 0, heading = 0] = closureClearingOf(query, CLEARING);
-    return this.site.support.clears?.(blocker, frame, x, z, heading, skips) ?? false;
+    if (!clearingAsked)
+      return this.site.support.supported(frame, this.owner.kernel.closureEnd(this.start, query));
+    const clearing = this.owner.kernel.closureClearing(query);
+    const clears = this.site.support.clears;
+    return (
+      clears?.(
+        clearing[0] ?? -1,
+        frame,
+        clearing[1] ?? 0,
+        clearing[2] ?? 0,
+        clearing[3] ?? 0,
+        skips,
+      ) ?? false
+    );
   }
 
   drop(): void {
@@ -146,8 +153,8 @@ export class KernelClearClosure implements ResumableClearClosure {
   readonly query = new Int32Array(CLEAR_QUERY_WORDS);
   readonly skips = new ObstacleSkips();
 
-  constructor(readonly kernel: ClosureKernel) {
-    this.engine = closureDragOf(kernel);
+  constructor(readonly kernel: LayoutKernel) {
+    this.engine = trackDragOf(kernel);
     this.mirrors = new ClearanceMirrors(this.engine);
   }
 

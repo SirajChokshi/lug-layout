@@ -12,7 +12,8 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
-import { layoutKernelForTests, layoutKernelOf } from "./layout-module.test-support.ts";
+import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
 
 const tableKernel = await layoutKernelForTests();
 

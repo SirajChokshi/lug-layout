@@ -20,10 +20,7 @@ export interface TurnedFrameHost {
   foldedOf(
     variantShift: readonly [number, number, number],
     folded: readonly [number, number, number],
-  ): Promise<{
-    readonly folded: readonly [number, number, number];
-    readonly moved: boolean;
-  } | null>;
+  ): { readonly folded: readonly [number, number, number]; readonly moved: boolean } | null;
   built(variant: string, held: string): void;
 }
 
@@ -71,7 +68,7 @@ export class TurnedFrames {
       if (outcome.kind === "refused") return outcome;
       const own = this.host.fileShiftOf(outcome.item);
       if (own === null) return { kind: "refused", reason: "the turned copy did not load" };
-      const next = await this.host.foldedOf(own, compensation);
+      const next = this.host.foldedOf(own, compensation);
       if (next === null) return { kind: "refused", reason: "the layout engine is not loaded" };
       if (!next.moved) return outcome;
       compensation[0] = next.folded[0];

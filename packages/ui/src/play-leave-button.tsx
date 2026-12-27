@@ -25,8 +25,9 @@ export function PlayLeaveButton({
       disabled={play.status === "loading"}
       onClick={onLeave}
     >
-      {running ? "Leave play" : `Back to ${MODE_NAMES[returnTo]}`}
-      <span className="key-hint"> ({shortcutText("play")})</span>
+      {running
+        ? `Leave play (${shortcutText("play")})`
+        : `Back to ${MODE_NAMES[returnTo]} (${shortcutText("play")})`}
     </button>
   );
 }

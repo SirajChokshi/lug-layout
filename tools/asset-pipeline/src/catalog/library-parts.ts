@@ -26,7 +26,6 @@ export interface LibraryPartsInputs {
   readonly inventoryColors: InventoryColorCounts;
   readonly ldrawColors: ReadonlySet<number>;
   readonly partGroups: ReadonlyMap<string, string>;
-  readonly partNames: ReadonlyMap<string, string>;
   readonly unseated: ReadonlySet<string>;
 }
 
@@ -124,20 +123,6 @@ function inventoryUses(counts: ReadonlyMap<number, number> | undefined): number 
   return uses;
 }
 
-const WORD_BREAK = /[^\p{L}\p{N}./'’]+/u;
-
-function words(text: string): ReadonlyArray<string> {
-  return text
-    .toLowerCase()
-    .split(WORD_BREAK)
-    .filter((word) => /[\p{L}\p{N}]/u.test(word));
-}
-
-function wordsBeyond(name: string, { title, keywords }: LdrawPartFacts): string {
-  const known = new Set([title, ...keywords].flatMap(words));
-  return [...new Set(words(name))].filter((word) => !known.has(word)).join(" ");
-}
-
 function byId(a: ListedPart, b: ListedPart): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -205,9 +190,6 @@ export function deriveLibraryParts(
       parts: {
         id: listed.map((part) => part.id),
         title: listed.map((part) => part.facts.title),
-        otherWords: listed.map((part) =>
-          wordsBeyond(inputs.partNames.get(part.rebrickable) ?? "", part.facts),
-        ),
         category: listed.map((part) => categoryIndex.get(part.category) ?? 0),
         keywords: listed.map((part) => [...part.facts.keywords]),
         rebrickable: listed.map((part) => part.rebrickable),

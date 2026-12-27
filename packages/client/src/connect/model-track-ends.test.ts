@@ -1,21 +1,10 @@
-import { trackKernelFor, layoutLinkForTests } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import {
-  ConnectionSolver,
-  LayerTable,
-  MateReport,
-  ModelConnectors,
-  NO_INSTANCE,
-  SOLVER_FAMILIES,
-  TRACK_FAMILY,
-  TrackEndFinder,
-  TrackNetworkService,
-} from "@brr/domain";
+import { LayerTable, MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
 import {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
   STUD_LDU,
@@ -33,11 +22,12 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel, layoutConfig } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { carrierAtOrigin } from "../edit/track-carrier.test-support.ts";
 import { TrackDrawing } from "../edit/track-drawing.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { SNAP_MATING } from "../tokens.ts";
+import { CONNECTION_SOLVER, SNAP_MATING } from "../tokens.ts";
+import { TRACK_FAMILY } from "./finders.ts";
 import {
   heldRuns,
   latticeFrame,
@@ -51,8 +41,7 @@ import { catalogPieceOf, chainedPoses, instancesAt } from "./track-instances.tes
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const link = await layoutLinkForTests();
-const onKernel = await trackKernelFor();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const FLOAT_LDU = 1e-6;
@@ -90,7 +79,7 @@ const container = new Container();
 let bundle: PartBundle;
 
 function laid(partIds: ReadonlyArray<string>, start = pose16(STUD_POINT, 0)): TrackDrawing {
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   for (const [partId, placement] of chain(start, partIds)) {
     drawing.applyTrack(
       drawing.arrangementChange(
@@ -178,7 +167,7 @@ function turnedCircle(): Array<readonly [string, Pose16]> {
 }
 
 function inRunFrames(ends: ModelTrackEnds): TrackDrawing {
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const identity = latticeFrame(0, 0, 0);
   if (!identity) throw new Error("the origin is not a lattice frame");
   const held = heldRuns(ends, identity, 0, 1);
@@ -207,13 +196,7 @@ function sortedEnds(
 }
 
 beforeAll(async () => {
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      ...(await layoutConfig()),
-    }),
-  );
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   await installTestLayoutKernel(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -228,7 +211,7 @@ beforeAll(async () => {
 describe("modelTrackEnds", () => {
   it("recovers exactly the open ends of a run that turns a corner through curves", () => {
     const drawing = cornerRun();
-    const ends = modelTrackEnds(link, asModel(drawing), bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(kernel, asModel(drawing), bundle.parts, bundle.trackCatalog);
     expect(ends.uncertified).toEqual([]);
     expect(ends.pieces).toHaveLength(drawing.pieceCount);
     const recovered = sortedEnds(
@@ -248,8 +231,8 @@ describe("modelTrackEnds", () => {
 
   it("identifies a run written with every matrix entry rounded to three decimals exactly as at full precision", () => {
     const instances = asModel(cornerRun());
-    const exact = modelTrackEnds(link, instances, bundle.parts, bundle.trackCatalog);
-    const ends = modelTrackEnds(link, printed(instances), bundle.parts, bundle.trackCatalog);
+    const exact = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(kernel, printed(instances), bundle.parts, bundle.trackCatalog);
     expect(ends.uncertified).toEqual([]);
     expect(ends.pieces).toHaveLength(exact.pieces.length);
     ends.pieces.forEach((piece, i) => {
@@ -261,9 +244,9 @@ describe("modelTrackEnds", () => {
   it("identifies straights a model places as 2865, which LDraw moved to 74746, exactly as 74746 joined to the curves beside them, and reports one turned off the field as an unidentified straight", () => {
     const own = asModel(cornerRun());
     const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
-    const expected = modelTrackEnds(link, own, bundle.parts, bundle.trackCatalog);
+    const expected = modelTrackEnds(kernel, own, bundle.parts, bundle.trackCatalog);
     const ends = modelTrackEnds(
-      link,
+      kernel,
       withPlacedTrackParts(old, bundle.parts, placedCatalogSubParts(bundle.trackCatalog)),
       bundle.parts,
       bundle.trackCatalog,
@@ -276,7 +259,7 @@ describe("modelTrackEnds", () => {
     const matrices = Float64Array.from(old.matrices);
     turnedAboutItsOrigin(matrices, straight, OFF_FIELD_RADIANS);
     const turned = modelTrackEnds(
-      link,
+      kernel,
       withPlacedTrackParts(
         { ...old, matrices },
         bundle.parts,
@@ -296,11 +279,11 @@ describe("modelTrackEnds", () => {
     const curve = Array.from(instances.partIndex).findIndex(
       (part) => bundle.parts[part]?.id === CURVE_PART,
     );
-    const exact = modelTrackEnds(link, instances, bundle.parts, bundle.trackCatalog);
+    const exact = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
     const matrices = Float64Array.from(instances.matrices);
     turnedAboutItsOrigin(matrices, curve, OFF_FIELD_RADIANS);
     const turned = modelTrackEnds(
-      link,
+      kernel,
       { ...instances, matrices },
       bundle.parts,
       bundle.trackCatalog,
@@ -313,13 +296,13 @@ describe("modelTrackEnds", () => {
   it("never seats a straight on the stud lattice when a neighbour's own anchor puts it at the field element 3.59e-5 LDU away", () => {
     const run = [STRAIGHT_PART, CURVE_PART, CURVE_PART, CURVE_PART];
     const seated = modelTrackEnds(
-      link,
+      kernel,
       writtenAt(chain(pose16(STUD_POINT, 0), run)),
       bundle.parts,
       bundle.trackCatalog,
     );
     const nudged = modelTrackEnds(
-      link,
+      kernel,
       writtenAt(chain(pose16(addZeta16(STUD_POINT, NEAREST_ELEMENT_TO_A_STUD_POINT), 0), run)),
       bundle.parts,
       bundle.trackCatalog,
@@ -341,7 +324,7 @@ describe("modelTrackEnds", () => {
           : entry,
       ),
     };
-    const ends = modelTrackEnds(link, offByTheLimit, bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(kernel, offByTheLimit, bundle.parts, bundle.trackCatalog);
     expect(ends.uncertified).toEqual([]);
     expect(ends.pieces).toHaveLength(1);
     expect(pose16Equals(ends.pieces[0]?.placement ?? pose16(STUD_POINT, 1), straight[1])).toBe(
@@ -365,7 +348,7 @@ describe("modelTrackEnds", () => {
       const written = (offByTheLimit.matrices[curve + k] ?? 0) - (exact.matrices[curve + k] ?? 0);
       expect(written).toBeGreaterThan(CERTIFIED_RESIDUAL_LIMIT_LDU);
     }
-    const ends = modelTrackEnds(link, offByTheLimit, bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(kernel, offByTheLimit, bundle.parts, bundle.trackCatalog);
     expect(ends.uncertified).toEqual([]);
     expect(ends.pieces.map((piece) => piece.placement)).toEqual(
       run.map(([, placement]) => placement),
@@ -375,14 +358,14 @@ describe("modelTrackEnds", () => {
   it("leaves a lone piece off the stud lattice unanchored, since one window candidate alone could be a stray of rounded data", () => {
     const [lone] = chain(pose16(STUD_POINT, 1), [CURVE_PART]);
     if (!lone) throw new Error("no piece laid");
-    const ends = modelTrackEnds(link, writtenAt([lone]), bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(kernel, writtenAt([lone]), bundle.parts, bundle.trackCatalog);
     expect(ends.uncertified).toEqual([{ partId: CURVE_PART, reason: "noAnchor" }]);
   });
 
   it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses, in a window that holds its true origin", () => {
     const circle = turnedCircle();
     const ends = modelTrackEnds(
-      link,
+      kernel,
       printed(writtenAt(circle)),
       bundle.parts,
       bundle.trackCatalog,
@@ -429,7 +412,7 @@ describe("modelTrackEnds", () => {
         matrices[o] = (matrices[o] ?? 0) + shiftLdu;
       }
       const instances = { ...writtenAt(turnedCircle()), matrices };
-      return modelTrackEnds(link, instances, bundle.parts, bundle.trackCatalog);
+      return modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
     };
     expect(moved([]).runs.map((run) => run.pieces.length)).toEqual([CIRCLE_CURVES]);
     const inside = moved([
@@ -451,7 +434,7 @@ describe("modelTrackEnds", () => {
     const duplicated = circle[0];
     if (!duplicated) throw new Error("no piece to duplicate");
     const ends = modelTrackEnds(
-      link,
+      kernel,
       printed(writtenAt([...circle, duplicated])),
       bundle.parts,
       bundle.trackCatalog,
@@ -464,11 +447,16 @@ describe("modelTrackEnds", () => {
 
   it("never joins a run frame's end to another run frame or to world track at the same exact pose", () => {
     const open = chain(pose16(STUD_POINT, TURNED_A_STEP), [CURVE_PART, CURVE_PART, CURVE_PART]);
-    const ends = modelTrackEnds(link, printed(writtenAt(open)), bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(
+      kernel,
+      printed(writtenAt(open)),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
     const [run] = ends.runs;
     const first = run?.pieces[0];
     if (!run || !first) throw new Error("no run frame");
-    const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+    const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const identity = latticeFrame(0, 0, 0);
     if (!identity) throw new Error("the origin is not a lattice frame");
     const held = [...heldRuns(ends, identity, 0, 1), ...heldRuns(ends, identity, 0, 2)];
@@ -495,20 +483,18 @@ describe("modelTrackEnds", () => {
 
   it("joins a model's track to another model's exactly where the laid run continues, and not a plate above it", () => {
     const mating = container.get(SNAP_MATING);
-    const network = new TrackNetworkService(kernel);
-    const solver = new ConnectionSolver(mating, SOLVER_FAMILIES, [new TrackEndFinder(network)]);
-    solver.useKernel(kernel);
+    const solver = container.get(CONNECTION_SOLVER);
     const twoStraights = [STRAIGHT_PART, STRAIGHT_PART];
     const [, , continued] = chain(pose16(STUD_POINT, 0), [...twoStraights, STRAIGHT_PART]);
     if (!continued) throw new Error("a chain of three straights has a third");
     const run = modelTrackEnds(
-      link,
+      kernel,
       asModel(laid(twoStraights)),
       bundle.parts,
       bundle.trackCatalog,
     );
     const next = modelTrackEnds(
-      link,
+      kernel,
       asModel(laid(twoStraights, continued[1])),
       bundle.parts,
       bundle.trackCatalog,
