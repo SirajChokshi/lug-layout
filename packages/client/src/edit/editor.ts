@@ -19227,6 +19227,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleOr("facts", this.flushFactsNow);
   }
 
+  private settleFacts(): void {
+    if (this.facts.owes || this.deferredWork.has("facts")) this.factsQueued = true;
+    this.flushQueuedFacts();
+    if (this.facts.owes || this.deferredWork.has("facts")) throw LAYOUT_PENDING;
+  }
+
   private readonly flushFactsNow = (): void => {
     const updated = this.facts.flush(this.factUpdates);
     if (updated > 0) {
@@ -23983,7 +23989,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private leavesStanding({ exempt, pieces }: GroupEdit): EditExtra | null {
-    this.flushQueuedFacts();
+    this.settleFacts();
     const indices = pieces.flatMap(({ index }) => index ?? []);
     const left = this.carriedAlong.with([...exempt], indices, () => false);
     const subjects = [
@@ -26375,7 +26381,7 @@ export class Editor implements IEditor, IEditedWorld {
     pieces: ReadonlyArray<number>,
   ): GroupRiders {
     if (models.length + pieces.length === 0) return NO_RIDERS;
-    this.flushQueuedFacts();
+    this.settleFacts();
     const hanging: PlacedModel[] = [];
     for (;;) {
       const carried = this.carriedAlong.with([...models, ...hanging], pieces);
