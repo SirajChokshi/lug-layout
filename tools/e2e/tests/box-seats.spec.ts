@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, type ScreenPoint } from "./editor-page.ts";
+import { EditorPage, type DumpedPlacementHover, type ScreenPoint } from "./editor-page.ts";
 
 const ORIGIN = { x: 0, z: 0 };
 const OVERVIEW_ZOOM = 300;
@@ -104,6 +104,23 @@ async function faceTheDoor(editor: EditorPage, page: Page): Promise<void> {
   await editor.waitForFarTierAndMeshesSettled();
 }
 
+async function settledHover(editor: EditorPage, page: Page): Promise<DumpedPlacementHover | null> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  let hover: DumpedPlacementHover | null = null;
+  await expect
+    .poll(async () => {
+      hover = await editor.hoverPlacement();
+      return hover === null || (hover.settled && hover.turnSettled);
+    })
+    .toBe(true);
+  return hover;
+}
+
 async function doorWindow(editor: EditorPage, page: Page): Promise<ScreenPoint> {
   const footprint = (await editor.footprints())[0]?.box;
   if (!footprint) throw new Error("the coach wall has no footprint");
@@ -116,8 +133,7 @@ async function doorWindow(editor: EditorPage, page: Page): Promise<ScreenPoint> 
     for (let dx = -120; dx <= 120; dx += 12) {
       const point = { sx: centre.sx + dx, sy: centre.sy + dy };
       await page.mouse.move(point.sx, point.sy);
-      await page.waitForTimeout(300);
-      const hover = await editor.hoverPlacement();
+      const hover = await settledHover(editor, page);
       if (hover?.accepted && hover.joints > 0) return point;
     }
   }

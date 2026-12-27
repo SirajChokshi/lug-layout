@@ -3,6 +3,7 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
@@ -100,7 +101,7 @@ function myModuleOnItsOwnBaseplate(): Uint8Array {
 
 async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;

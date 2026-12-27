@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  isPublicationPublished,
   missingPublicationFiles,
   publicationIndexKey,
   reusablePublication,
@@ -112,6 +113,25 @@ it("publishes every file an index tree names, the pinned index last and each wit
   const types = [...store.objects].map(([key, { type }]) => [key.split(".").at(-1), type]);
   expect(types).toContainEqual(["glb", "model/gltf-binary"]);
   expect(await verifyServedPublication(shelf, store.read, pin, "all")).toEqual([]);
+});
+
+it("takes a library without inner indexes as published once its index is stored, without asking for its files", async () => {
+  const index = encoder.encode(JSON.stringify({ items: ["a.glb", "b.json"] }));
+  const pin = { index: { file: "shelf.json", sha256: sha256Hex(index) }, items: 2 };
+  const asked: string[] = [];
+  const store = {
+    has: async (key: string): Promise<boolean> => {
+      asked.push(key);
+      return false;
+    },
+    get: async (key: string): Promise<Uint8Array | undefined> => {
+      asked.push(key);
+      return index;
+    },
+  };
+
+  expect(await isPublicationPublished(shelf, store, pin)).toBe(true);
+  expect(asked).toEqual([publicationIndexKey(shelf, pin)]);
 });
 
 it("reports unserved, tampered and miscounted files and refuses an index that isn't the pinned one", async () => {

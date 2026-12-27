@@ -65,6 +65,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
@@ -88,6 +89,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
+import { StarterWorlds } from "./starter-worlds.ts";
 import {
   declareStarterImports,
   declareStarterOutsideParts,
@@ -995,7 +997,7 @@ it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
     const first = editor.snapshot().world?.id ?? "";
     await edit(editor, backend);
-    await vi.waitFor(() =>
+    await expectWhenNotified(editor, () =>
       expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
     );
     const before = await repository.read(first);
@@ -1079,6 +1081,8 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
 
   const opened = await container.get(WORLD_SESSION).importWorldFiles(files, "Loop and brick");
   const { placements, readOnly, unloaded } = editor.snapshot();
+  container.rebind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
+  const restarted = container.get(STARTER_WORLDS);
 
   expect({
     opened,
@@ -1086,12 +1090,14 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
     readOnly,
     notLoaded: unloaded.length,
     offered: starters.view().open,
+    offeredOnRestart: restarted.view().open,
   }).toEqual({
     opened: "done",
     placements: 0,
     readOnly: false,
     notLoaded: 1,
     offered: false,
+    offeredOnRestart: false,
   });
 }, 120_000);
 
@@ -1123,7 +1129,7 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+  await expectWhenNotified(editor, () => expect(editor.snapshot().world?.save).toBe("failed"));
 
   const downloaded = await starters.open(downloadFails);
   const afterDownload = starters.view();

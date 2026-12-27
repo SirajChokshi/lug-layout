@@ -14,7 +14,6 @@ const MY_WAGONS = fileURLToPath(
 const NOT_THE_PINNED_FILE = "0 a file the index doesn't pin\n";
 const PALETTE_SET = "7936-1";
 const IMPORTED_TIMEOUT_MS = 180_000;
-const QUIET_AFTER_READY_MS = 5_000;
 const PALETTE_SET_FILE = new URL(`../../../.cache/omr/${PALETTE_SET}.mpd`, import.meta.url);
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const OWN_PLATE = [
@@ -172,7 +171,14 @@ test("the editor fetches the real-set inputs only once a More sets pick has down
     downloaded = true;
     await route.fulfill({ status: 200, body: bytes });
   });
-  await page.waitForTimeout(QUIET_AFTER_READY_MS);
+  await editor.waitForFarTierAndMeshesSettled();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestIdleCallback(() => requestIdleCallback(() => resolve()));
+      }),
+  );
+  expect(inputRequests).toEqual([]);
 
   await editor.searchSets(PALETTE_SET);
   const refused = await editor.pickOmrModel(`${PALETTE_SET}.mpd`);
@@ -389,7 +395,10 @@ test("a set's download keeps the aim its own pick came from, whatever the builde
         timeout: IMPORTED_TIMEOUT_MS,
       },
     );
-    await page.waitForTimeout(1_000);
+    await expect(page.locator("#edit-state")).toHaveAttribute("data-held-tables", "ready", {
+      timeout: IMPORTED_TIMEOUT_MS,
+    });
+    await editor.waitForFarTierAndMeshesSettled();
     await page.context().unroute(`${index.baseUrl}**`, download);
     return (await editor.toolHud()).includes("hide the cursor");
   };

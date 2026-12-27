@@ -6,6 +6,7 @@ import type { PierCourse } from "@brr/schema/bundle";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   InThreadModelImporter,
@@ -108,7 +109,7 @@ it("reads the same pier geometry from a user's own one-part file of every kit co
   for (const course of pierCourses.courses) {
     const part = course.part.replace(/^ldraw:/u, "");
     expect(await editor.importModelFile(userFile(part))).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const item = editor.snapshot().modelImport?.item;
     const pier = catalog.placeables().find((candidate) => candidate?.id === item);
     if (!pier) throw new Error(`my ${part} course isn't in the catalog`);
@@ -230,7 +231,7 @@ async function pierEditor(worker: boolean) {
         bytes: new TextEncoder().encode(tall.replaceAll("my-tall-brick.dat", part)),
       }),
     ).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   };
   return { container, editor, catalog, pier, tall, extendedTall, importTall, pool };
 }
@@ -260,7 +261,7 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
   });
   await vi.waitFor(() => expect(editor.cancelImport()).toBe(true));
   await abandoned.catch(() => false);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   await importTall("my-library-named-brick.mpd", "3001.dat");
   const mixed = await pier(PIER_PLATES + BRICK_PLATES);
   expect(mixed.map(({ heights }) => heights)).toEqual([[BRICK_LDU, TALL_BRICK_LDU]]);
@@ -283,7 +284,7 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
       bytes: new TextEncoder().encode(taller),
     }),
   ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const learned = catalog.pierCourses().courses.map((course) => course.part);
   const stacked = 2 * PIER_PLATES + BRICK_PLATES;
   expect(await pier(stacked)).toEqual([
@@ -294,6 +295,22 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     },
   ]);
   expect(catalog.pierCourses().courses.map((course) => course.part)).toEqual(learned);
+}, 120_000);
+
+it("builds piers from an own brick whose file was read ahead for a world the builder left before it was placed", async () => {
+  const { catalog, pier, tall, importTall, pool } = await pierEditor(true);
+  const stopReadingAhead = catalog.prefetchImports([
+    {
+      name: "my-left-bricks.mpd",
+      sha256: "1".repeat(64),
+      bytes: new TextEncoder().encode(tall),
+    },
+  ]);
+  await vi.waitFor(() => expect(pool.known).toHaveLength(1));
+  stopReadingAhead();
+  await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");
+
+  expect((await pier()).map(({ heights }) => heights)).toEqual([[TALL_BRICK_LDU]]);
 }, 120_000);
 
 it("stacks own bricks from separate imports after a cancelled import retires the import worker", async () => {
@@ -308,7 +325,7 @@ it("stacks own bricks from separate imports after a cancelled import retires the
   catalog.cancelImports();
   await abandoned.catch(() => false);
   expect(pool.retired).toBe(1);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   expect(
     await editor.importModelFile({
       name: "my-taller-bricks.mpd",
@@ -317,7 +334,7 @@ it("stacks own bricks from separate imports after a cancelled import retires the
       ),
     }),
   ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const learned = catalog.pierCourses();
   const lower = learned.courses.find((course) => course.part.endsWith("/my-tall-brick.dat"))?.part;
   const upper = learned.courses.find((course) =>
@@ -345,7 +362,7 @@ it("pairs own bricks that two overlapping imports bring in", async () => {
   for (const file of files) editor.prepareModelFile(file);
   const imported = await Promise.all(files.map((file) => editor.importModelFile(file)));
   expect(imported).toEqual([true, true]);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const learned = catalog.pierCourses();
   const [lower, upper] = learned.courses.map((course) => course.part);
   expect(learned.courses).toHaveLength(2);
