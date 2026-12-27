@@ -4142,8 +4142,8 @@ function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): st
   return [refId, colorId, x, z, yPlates, rot].join(" ");
 }
 
-function laidPieceKey({ ref, heading, position, yPlates, rise }: TrackRecordV2): string {
-  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0]);
+function laidPieceKey({ ref, heading, position, yPlates, rise, color }: TrackRecordV2): string {
+  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0, color ?? null]);
 }
 
 function modelView(model: PlacedModel): PlacedModelView {
