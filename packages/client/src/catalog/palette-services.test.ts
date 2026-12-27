@@ -2618,19 +2618,21 @@ describe("one search for the library and Find", () => {
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
     });
-    const bytes = await myWagons();
-    expect(await editor.importModelFile({ name: MY_WAGONS_FILE, bytes })).toBe(true);
-    const wagons = editor.snapshot().modelImport?.item ?? "";
-    await chosen(editor, wagons);
+    const bytes = await readFile(
+      new URL("../../../import/test-data/my-goods-shed.ldr", import.meta.url),
+    );
+    expect(await editor.importModelFile({ name: "my-goods-shed.ldr", bytes })).toBe(true);
+    const model = editor.snapshot().modelImport?.item ?? "";
+    await chosen(editor, model);
     const drag = container.get(PALETTE_DRAG);
     backend.aim(0, 0);
-    drag.start(wagons);
+    drag.start(model);
     drag.drop(0, 0, 0);
     drag.end();
-    await vi.waitFor(() => expect(placedItems(editor)).toEqual([wagons]));
+    await vi.waitFor(() => expect(placedItems(editor)).toEqual([model]));
     editor.chooseItem(null);
-    const [copy] = editor.placedCopies(new Set([wagons]));
-    if (copy === undefined) throw new Error("the wagons weren't placed");
+    const [copy] = editor.placedCopies(new Set([model]));
+    if (copy === undefined) throw new Error("the model wasn't placed");
     editor.selectPlacements([copy.key]);
     editor.labelSelection({ name: "Harbour freight" }, 0);
 
