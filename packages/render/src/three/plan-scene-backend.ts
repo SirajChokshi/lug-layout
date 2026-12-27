@@ -10,7 +10,6 @@ import {
   Color,
   DoubleSide,
   Float32BufferAttribute,
-  BufferGeometry as LineGeometry,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -19,6 +18,7 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
+  Sphere,
   Vector2,
   type Node,
 } from "three/webgpu";
@@ -104,7 +104,13 @@ import {
   type InstancePage,
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
-import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import {
+  PLAN_CENTRE_X,
+  PLAN_CENTRE_Z,
+  PLAN_LDU_PER_PX,
+  PLAN_REACH,
+  PLAN_STUD_PITCH_PX,
+} from "./plan-scale.ts";
 import { tintColor, tintedNode, writeTint } from "./plan-tint.ts";
 import { PlanTrackJoins } from "./plan-track-joins.ts";
 import {
@@ -158,6 +164,7 @@ function dimmedOrder(paint: LevelPaint, activeOrder: number): number {
 
 const BATCH_CHUNKS = 8;
 const BATCH_LDU = BATCH_CHUNKS * CHUNK_LDU;
+const DOTS_OUTSIDE_BATCH_LDU = CHUNK_LDU;
 const QUARTER_TURN = Math.PI / 2;
 const QUAD_POSITIONS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
 const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
@@ -217,10 +224,14 @@ class Bounds {
     this.maxZ = Math.max(this.maxZ, z);
   }
 
-  sphereOf(geometry: InstancedBufferGeometry): void {
-    geometry.computeBoundingSphere();
-    const sphere = geometry.boundingSphere;
-    if (!sphere) return;
+  addPoints(positions: Float32Array): void {
+    for (let v = 0; v < positions.length; v += LINE_VERTEX_FLOATS) {
+      this.add(positions[v] ?? 0, positions[v + 1] ?? 0, positions[v + 2] ?? 0);
+    }
+  }
+
+  sphereOf(geometry: BufferGeometry): void {
+    const sphere = (geometry.boundingSphere ??= new Sphere());
     sphere.center.set(
       (this.minX + this.maxX) / 2,
       (this.minY + this.maxY) / 2,
@@ -229,6 +240,20 @@ class Bounds {
     sphere.radius =
       Math.hypot(this.maxX - this.minX, this.maxY - this.minY, this.maxZ - this.minZ) / 2;
   }
+}
+
+function boundPoints(geometry: BufferGeometry, positions: Float32Array): void {
+  const bounds = new Bounds();
+  bounds.addPoints(positions);
+  bounds.sphereOf(geometry);
+}
+
+function lineGeometry(positions: Float32Array, colors: Float32Array | null): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
+  if (colors) geometry.setAttribute("color", new BufferAttribute(colors, RGB));
+  boundPoints(geometry, positions);
+  return geometry;
 }
 
 function instancedQuad(
@@ -441,6 +466,15 @@ function holdsOrigin(batch: PlanBatch, originX: number, originZ: number): boolea
   );
 }
 
+function inView(batch: PlanBatch, scale: Float64Array): boolean {
+  const x = (scale[PLAN_CENTRE_X] ?? 0) - batch.originX;
+  const z = (scale[PLAN_CENTRE_Z] ?? 0) - batch.originZ;
+  const outsideX = Math.max(-x, x - BATCH_LDU, 0);
+  const outsideZ = Math.max(-z, z - BATCH_LDU, 0);
+  const reach = (scale[PLAN_REACH] ?? 0) + DOTS_OUTSIDE_BATCH_LDU;
+  return outsideX * outsideX + outsideZ * outsideZ <= reach * reach;
+}
+
 function bottomAt(page: InstancePage, part: number, bottomY: number, x: number, z: number): number {
   const m = part * MATRIX4_FLOATS;
   const e = page.matrices;
@@ -516,6 +550,7 @@ class PlanBatch {
   readonly placements = new Map<number, PlanInstances>();
   readonly parts = new Map<number, InstancePage>();
   dirty = false;
+  undotted = false;
   standInStale = true;
   standInWaits = false;
   standInShown = 0;
@@ -719,6 +754,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
+  private readonly undotted: PlanBatch[] = [];
   private readonly waitingBatches: PlanBatch[] = [];
   private readonly ownerStandIns = new Map<number, PlanBatch>();
   private readonly partStandIns = new Map<number, Set<PlanBatch>>();
@@ -1128,6 +1164,25 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerGroup.visible = !far;
     this.worldMarkerGroup.visible = far;
     if (far) this.refreshWorldMarkers();
+    this.showDetail(detail);
+    if (detail !== FULL_DETAIL) return;
+    for (let i = this.undotted.length - 1; i >= 0; i--) {
+      const batch = this.undotted[i];
+      if (batch && inView(batch, scale)) this.dotBatch(i);
+    }
+  }
+
+  private dotBatch(index: number): void {
+    const batch = this.undotted[index];
+    const last = this.undotted.pop();
+    if (!batch || !last) return;
+    if (last !== batch) this.undotted[index] = last;
+    batch.undotted = false;
+    for (const paint of this.paints()) this.addDots(batch, paint);
+    this.studDimCache.clear();
+  }
+
+  private showDetail(detail: number): void {
     if (detail === this.detail) return;
     this.detail = detail;
     for (const batch of this.batches.values()) {
@@ -1455,20 +1510,23 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private rebuild(batch: PlanBatch): void {
     batch.dirty = false;
-    this.studDimCache.clear();
     disposeChildren(batch.group);
     if (batch.empty) {
       this.root.remove(batch.group);
       this.rebuildStandIn(batch);
       this.batches.delete(batch.key);
+      if (batch.undotted) this.undotted.splice(this.undotted.indexOf(batch), 1);
       return;
     }
     if (this.band.active) this.addLevelParts(batch);
     else this.addSprites(batch);
     for (const paint of this.paints()) {
       this.addPartGlyphs(batch, paint);
-      this.addDots(batch, paint);
       this.addLevelLines(batch, paint);
+    }
+    if (!batch.undotted) {
+      batch.undotted = true;
+      this.undotted.push(batch);
     }
     batch.group.updateMatrixWorld(true);
   }
@@ -1859,7 +1917,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         geometry,
         paint === ACTIVE_LEVEL ? this.dots : this.dimmedDots,
         dimmedOrder(paint, DOT_RENDER_ORDER),
-      );
+      ).updateMatrixWorld(true);
     }
   }
 
@@ -2055,9 +2113,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   ): void {
     if (positions.length === 0) return;
     const dimmed = paint !== ACTIVE_LEVEL;
-    const geometry = new BufferGeometry();
-    geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
-    geometry.setAttribute("color", new BufferAttribute(colors, RGB));
+    const geometry = lineGeometry(positions, colors);
     if (dimmed)
       this.addMesh(
         batch,
@@ -2076,10 +2132,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     paint: LevelPaint,
   ): void {
     if (positions.length === 0) return;
-    const geometry = new LineGeometry();
-    geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
-    if (colors) geometry.setAttribute("color", new BufferAttribute(colors, RGB));
-    const lines = new LineSegments(geometry, material);
+    const lines = new LineSegments(lineGeometry(positions, colors), material);
     lines.matrixAutoUpdate = false;
     lines.renderOrder = dimmedOrder(paint, PLAN_TRACK_LINE_RENDER_ORDER);
     lines.visible = this.shows(material);
