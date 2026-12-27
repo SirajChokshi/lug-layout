@@ -54,7 +54,7 @@
   "group-edit-programs.spec.ts › turning and nudging a selected group of imported models compiles no shader program and creates no GPU buffer once warm, and undoing both gives back every GPU buffer they took": 13,
   "held-connector-snap.spec.ts › a held 9V switch turns onto a laid curve's 22.5 degree open end by whichever of its ends is held beside it, and a click lays it there joined": 24,
   "held-model-join-chip.spec.ts › a user's own file of 9V straights held over a laid run's open end names the end it joins by the pointer, in the Key's own mark, while the Key stays folded, and drops it where it joins nothing": 20,
-  "held-model-join-chip.spec.ts › on touch › a finger resting over a laid run's open end with a user's own file of 9V straights held names the end it joins beside the finger, before it lifts": 18,
+  "held-model-join-chip.spec.ts › on touch › a finger tapping over a laid run's open end with a user's own file of 9V straights held names the end it joins in the placement preview, before it is placed": 18,
   "held-plan-outline.spec.ts › in the 2D plan a moved selection and the track tool's held pieces draw from their own glyphs in ink on a white halo, a refused piece in the refusal colour, and a moved selection or a piece over a table's edge in the overhang colour": 96,
   "held-plan-outline.spec.ts › in the 2D plan a user's own model held over a green baseplate is outlined along its footprint in ink on a white halo, the outline turns with R, and it takes the refusal colour where the model can't go": 20,
   "hidden-seats.spec.ts › a library torso held over library hips and legs on a baseplate takes the hip pegs, never baseplate studs hidden under the legs: at the default slant and close, the cursor on the top of the hips": 66,

@@ -90,6 +90,7 @@ import { Minimap } from "./minimap.tsx";
 import { LibraryBudgetProvider } from "./library-budget.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
+import { TouchPlacement } from "./touch-placement.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
@@ -818,6 +819,7 @@ function EditorShell({
           </>
         )}
       </LiveSnapshot>
+      <TouchPlacement editor={editor} input={input} hidden={showcaseOn || mode === "play"} />
       <Toasts notices={notices} />
       <header className="chrome">
         <div className="menubar">

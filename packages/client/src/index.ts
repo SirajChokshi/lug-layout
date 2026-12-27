@@ -596,6 +596,9 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  holdsTouchPlacement,
+  type TouchDirection,
+  type TouchPlacement,
   type CanvasCursor,
   type CanvasDrag,
   type DragKind,

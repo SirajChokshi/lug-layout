@@ -1732,6 +1732,20 @@ export interface EditorOptions {
   readonly tier: ChunkTier | null;
 }
 
+interface TouchPlacementAim {
+  readonly ray: Float64Array;
+  readonly sideRays: Float64Array;
+  sideAssist: boolean;
+  sideTrack: boolean;
+  hitX: number;
+  hitZ: number;
+  ndcX: number;
+  ndcY: number;
+  planeY: number;
+}
+
+export type TouchPlacementResult = "placed" | "refused" | "waiting";
+
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   readonly comparison: VersionComparison | null;
   exportLdraw(): Promise<ExportedWorld>;
@@ -1778,6 +1792,12 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectNext(step: 1 | -1): void;
   holdPointer(pressed: boolean): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
+  previewTouchPlacement(ndcX: number, ndcY: number): boolean;
+  adjustTouchPlacement(dx: number, dz: number): void;
+  confirmTouchPlacement(eventTimeMs: number): TouchPlacementResult;
+  clearTouchPlacement(touch?: boolean): void;
+  touchPlacementPending(): boolean;
+  endTouchFill(ndcX: number, ndcY: number, eventTimeMs: number): boolean;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPiece(ndcX: number, ndcY: number): void;
@@ -6110,6 +6130,9 @@ export class Editor implements IEditor, IEditedWorld {
   private keptAimHolding = false;
   private keptAimMode: EditorMode = "select";
   private keptAimGesture: NonNullable<Editor["gesture"]>["kind"] | null = null;
+  private touchAim: TouchPlacementAim | null = null;
+  private replayingTouchClick = false;
+  private readonly touchDeferredClicks = new WeakSet<() => void>();
   private assistLdu = 0;
   private readonly query: PlacementQuery<GroupPlacement>;
   private readonly betweenFrames = new BetweenFrames(() => this.assistUntilLayoutWaits());
@@ -12879,24 +12902,26 @@ export class Editor implements IEditor, IEditedWorld {
           const queued = this.queuedClick;
           let holding = true;
           let firstPending: boolean | null = null;
-          this.settleEdit(() => {
-            if (holding) {
-              const pending = this.state.pendingItem;
-              if (pending !== id && !(pending === null && this.active?.id === id)) {
+          this.settleEdit(() =>
+            this.withTouchReplay(() => {
+              if (holding) {
+                const pending = this.state.pendingItem;
+                if (pending !== id && !(pending === null && this.active?.id === id)) {
+                  holding = false;
+                  return;
+                }
+                if (pending === id) this.continueHold(id);
                 holding = false;
-                return;
               }
-              if (pending === id) this.continueHold(id);
-              holding = false;
-            }
-            firstPending ??= queued?.item === id;
-            const before = this.queuedEdits.slice();
-            if (firstPending && queued !== null) {
-              this.replayClick(queued);
-              firstPending = false;
-            }
-            if (!this.holdActionsBehindEdits(before)) this.settleQueuedClick();
-          });
+              firstPending ??= queued?.item === id;
+              const before = this.queuedEdits.slice();
+              if (firstPending && queued !== null) {
+                this.replayClick(queued);
+                firstPending = false;
+              }
+              if (!this.holdActionsBehindEdits(before)) this.settleQueuedClick();
+            }),
+          );
         },
         (error: unknown) => {
           if (this.state.pendingItem !== id) return;
@@ -13181,6 +13206,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private keptAimFrame(): void {
     if (!this.keptAim || this.aimStillKept() || !this.hovering) return;
+    if (this.touchAim !== null) {
+      this.restoreTouchPlacement();
+      this.aimed();
+      this.keptAim = false;
+      return;
+    }
     const ndcX = this.keptAimNdcX;
     const ndcY = this.keptAimNdcY;
     this.pointerMove(ndcX, ndcY);
@@ -18211,11 +18242,44 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replayQueued(queued: QueuedClick): void {
     const run = (): void => {
-      this.replayClick(queued);
+      this.withTouchReplay(() => this.replayClick(queued));
       this.settleQueuedClick();
     };
     if (queued.input) this.actionInputs.set(run, queued.input);
     this.withClickIntent(queued.intent, () => this.settleEdit(run));
+  }
+
+  private withConfirmedTouchAim(aim: TouchPlacementAim | null, run: () => void): void {
+    const current = this.touchAim;
+    this.touchAim = aim;
+    try {
+      this.withTouchReplay(run);
+    } finally {
+      if (current !== aim) {
+        this.touchAim = current;
+        this.keptAim = false;
+        if (current !== null) {
+          this.restoreTouchPlacement();
+          this.aimed();
+          this.keptAim = false;
+        } else if (this.state.keyboardCursor === null) {
+          this.pointerLeave();
+        }
+      }
+    }
+  }
+
+  private withTouchReplay(run: () => void): void {
+    const outer = this.replayingTouchClick;
+    this.replayingTouchClick = outer || this.touchAim !== null;
+    try {
+      run();
+    } finally {
+      this.replayingTouchClick = outer;
+      if (!outer && this.touchAim !== null) {
+        for (const listener of this.listeners) listener();
+      }
+    }
   }
 
   private runBehindClick(input: ActionInput, run: () => void): void {
@@ -18383,6 +18447,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.tippedClickHover = null;
     if (remaining !== null) {
       this.deferredHover = true;
+      return;
+    }
+    if (this.touchAim !== null) {
+      this.restoreTouchPlacement();
+      this.aimed();
+      this.keptAim = false;
       return;
     }
     const outer = this.replayingInput;
@@ -19014,6 +19084,167 @@ export class Editor implements IEditor, IEditedWorld {
     return { action: "group", groups: [id], before: this.groupTable, after: table };
   }
 
+  previewTouchPlacement(ndcX: number, ndcY: number): boolean {
+    this.keptAim = false;
+    if (this.state.keyboardCursor !== null) {
+      this.update({ keyboardCursor: null });
+      this.showGuides();
+    }
+    this.pointerMove(ndcX, ndcY);
+    if (!this.hovering) {
+      if (this.touchAim !== null) {
+        this.restoreTouchPlacement();
+        this.aimed();
+        this.keptAim = false;
+      }
+      return this.touchAim !== null;
+    }
+    const aim = this.touchAim ?? {
+      ray: new Float64Array(RAY_FLOATS),
+      sideRays: new Float64Array(12),
+      sideAssist: false,
+      sideTrack: false,
+      hitX: 0,
+      hitZ: 0,
+      ndcX: 0,
+      ndcY: 0,
+      planeY: 0,
+    };
+    aim.ray.set(this.ray);
+    aim.sideAssist = this.castSideRay(ASSIST_TOLERANCE_PX);
+    aim.sideRays.set(this.sideRay, 0);
+    aim.sideTrack = this.castSideRay(TRACK_END_PICK_PX);
+    aim.sideRays.set(this.sideRay, 6);
+    aim.hitX = this.hitX;
+    aim.hitZ = this.hitZ;
+    aim.ndcX = ndcX;
+    aim.ndcY = ndcY;
+    const drawing = this.drawingTrack();
+    aim.planeY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
+    this.touchAim = aim;
+    return true;
+  }
+
+  private restoreTouchPlacement(): void {
+    const aim = this.touchAim;
+    if (aim === null) return;
+    this.keptAimNdcX = aim.ndcX;
+    this.keptAimNdcY = aim.ndcY;
+    this.keptAimHitX = aim.hitX;
+    this.keptAimHitZ = aim.hitZ;
+    this.keptAimHoverX = nearestStud(aim.hitX);
+    this.keptAimHoverZ = nearestStud(aim.hitZ);
+    this.keptAimRay.set(aim.ray);
+    this.keptAimSideRays.set(aim.sideRays);
+    this.keptAimSideAssist = aim.sideAssist;
+    this.keptAimSideTrack = aim.sideTrack;
+    this.keptAimNavigations = this.camera.navigations();
+    this.keptAimPlaneY = aim.planeY;
+    this.keptAimHolding = this.active !== null || this.state.pendingItem !== null;
+    this.keptAimMode = this.state.mode;
+    this.keptAimGesture = this.gesture?.kind ?? null;
+    this.keptAim = true;
+    this.hovering = this.groundHit(aim.ndcX, aim.ndcY);
+  }
+
+  adjustTouchPlacement(dx: number, dz: number): void {
+    const aim = this.touchAim;
+    if (aim === null) return;
+    aim.hitX += dx;
+    aim.hitZ += dz;
+    aim.ray[0] = (aim.ray[0] ?? 0) + dx;
+    aim.ray[2] = (aim.ray[2] ?? 0) + dz;
+    for (const at of [0, 6]) {
+      aim.sideRays[at] = (aim.sideRays[at] ?? 0) + dx;
+      aim.sideRays[at + 2] = (aim.sideRays[at + 2] ?? 0) + dz;
+    }
+    this.restoreTouchPlacement();
+    this.aimed();
+    this.keptAim = false;
+  }
+
+  confirmTouchPlacement(eventTimeMs: number): TouchPlacementResult {
+    const aim = this.touchAim;
+    if (aim === null || this.state.readOnly) return "refused";
+    const before = this.state;
+    const refusals = this.refusals;
+    this.restoreTouchPlacement();
+    const queuedBefore = new Set(this.queuedEdits);
+    this.replayingTouchClick = true;
+    try {
+      this.click(aim.ndcX, aim.ndcY, eventTimeMs);
+    } finally {
+      this.replayingTouchClick = false;
+      this.keptAim = false;
+    }
+    for (let index = 0; index < this.queuedEdits.length; index++) {
+      const run = this.queuedEdits[index];
+      if (run === undefined || queuedBefore.has(run)) continue;
+      const deferred = (): void => {
+        try {
+          this.withConfirmedTouchAim(aim, () => {
+            this.restoreTouchPlacement();
+            try {
+              run();
+            } finally {
+              this.keptAim = false;
+            }
+            if (this.touchAim === aim) {
+              this.restoreTouchPlacement();
+              this.aimed();
+              this.keptAim = false;
+            }
+          });
+        } finally {
+          queueMicrotask(() => {
+            if (this.touchAim === aim && !this.touchPlacementPending()) {
+              for (const listener of this.listeners) listener();
+            }
+          });
+        }
+      };
+      this.touchDeferredClicks.add(deferred);
+      const input = this.actionInputs.get(run);
+      if (input !== undefined) this.actionInputs.set(deferred, input);
+      if (this.continuations.has(run)) this.continuations.add(deferred);
+      if (this.releasedEdits.has(run)) this.releasedEdits.add(deferred);
+      if (this.pendingPicks.has(run)) this.pendingPicks.add(deferred);
+      const cutoff = this.followingCutoffs.get(run);
+      if (cutoff !== undefined) this.followingCutoffs.set(deferred, cutoff);
+      if (this.followingActions === run) this.followingActions = deferred;
+      this.queuedEdits[index] = deferred;
+    }
+    if (this.touchPlacementPending()) return "waiting";
+    const after = this.state;
+    if (
+      this.refusals !== refusals ||
+      (after.history === before.history &&
+        after.placements === before.placements &&
+        after.lastUse === before.lastUse)
+    ) {
+      this.restoreTouchPlacement();
+      this.aimed();
+      this.keptAim = false;
+      return "refused";
+    }
+    this.clearTouchPlacement();
+    return "placed";
+  }
+
+  touchPlacementPending(): boolean {
+    return (
+      this.replayingTouchClick ||
+      this.clickQueued() ||
+      this.pinDrop !== null ||
+      this.queuedEdits.some((run) => this.touchDeferredClicks.has(run))
+    );
+  }
+
+  clearTouchPlacement(touch = false): void {
+    this.touchAim = null;
+    if (this.state.keyboardCursor === null) this.pointerLeave(touch);
+  }
+
   click(ndcX: number, ndcY: number, eventTimeMs: number): void {
     const intent = this.clickIntent ?? this.newClickIntent();
     if (intent.cancelled && this.placingClick()) intent.placement = true;
@@ -19104,12 +19335,22 @@ export class Editor implements IEditor, IEditedWorld {
     const args = this.clickHeldArgs;
     args.active = active;
     args.eventTimeMs = eventTimeMs;
-    const settled = this.queuedEdits.length === 0 && this.editSettled(this.clickHeldNow);
+    const replaying = this.replayedEdit ?? this.activeEdit;
+    const touch =
+      replaying !== null &&
+      this.queuedEdits[0] === replaying &&
+      this.touchDeferredClicks.has(replaying);
+    const settled = (this.queuedEdits.length === 0 || touch) && this.editSettled(this.clickHeldNow);
     args.active = null;
     if (settled) return;
     const held = this.active?.id ?? this.state.pendingItem ?? active.id;
     const pick = this.clickedPick(held, eventTimeMs);
-    const retry = (): void => this.replayClick(pick);
+    const aim = this.touchAim;
+    const retry = (): void => {
+      if (touch) this.withConfirmedTouchAim(aim, () => this.replayClick(pick));
+      else this.replayClick(pick);
+    };
+    if (touch) this.touchDeferredClicks.add(retry);
     const input = pick.input ?? this.saveActionInput();
     this.actionInputs.set(retry, input);
     const current = this.replayedEdit ?? this.activeEdit;
@@ -23130,11 +23371,37 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private fillDragEnd(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.settleOr("drag end", () => this.endFillDrag(fill, ndcX, ndcY, eventTimeMs));
+  endTouchFill(ndcX: number, ndcY: number, eventTimeMs: number): boolean {
+    if (this.railDragging) {
+      this.railDragging = false;
+      return this.previewTouchPlacement(ndcX, ndcY);
+    }
+    const fill = this.fillTool;
+    if (fill?.drafting) {
+      this.fillDragEnd(fill, ndcX, ndcY, eventTimeMs, true);
+      return this.touchAim !== null;
+    }
+    this.dragEnd(ndcX, ndcY, eventTimeMs);
+    return false;
   }
 
-  private endFillDrag(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
+  private fillDragEnd(
+    fill: FillTool,
+    ndcX: number,
+    ndcY: number,
+    eventTimeMs: number,
+    previewSingle = false,
+  ): void {
+    this.settleOr("drag end", () => this.endFillDrag(fill, ndcX, ndcY, eventTimeMs, previewSingle));
+  }
+
+  private endFillDrag(
+    fill: FillTool,
+    ndcX: number,
+    ndcY: number,
+    eventTimeMs: number,
+    previewSingle = false,
+  ): void {
     if (this.groundHit(ndcX, ndcY)) {
       const moved = fill.drag(this.hitX, this.hitZ);
       const aligned = fill.previewing && this.alignFill(fill);
@@ -23163,7 +23430,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!started || !placeable) {
       fill.end();
       fill.cancel();
-      this.click(ndcX, ndcY, eventTimeMs);
+      if (previewSingle) this.previewTouchPlacement(ndcX, ndcY);
+      else this.click(ndcX, ndcY, eventTimeMs);
       return;
     }
     this.showHeldGhost(placeable);

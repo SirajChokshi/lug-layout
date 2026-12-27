@@ -156,6 +156,10 @@ test.describe("a 320 px phone", () => {
     await showDrawer(page, "toggle-library");
     await page.locator('.palette [data-section="baseplates"] [data-item]').first().tap();
     await tapCanvas(page, { x: 0.5, y: 0.75 });
+    const preview = page.getByRole("region", { name: "Placement preview" });
+    const place = preview.getByRole("button", { name: "Place", exact: true });
+    await expect(place).toBeEnabled();
+    await place.tap();
     const slot = page.locator(".hotbar-slot").first();
     await expect(slot).toBeVisible();
     await expect
