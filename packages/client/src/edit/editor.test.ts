@@ -484,6 +484,7 @@ import type { PlaySnapshot, SwitchLock } from "../play/train-play.ts";
 import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
 import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import { polyline } from "./stroke-corpus.test-support.ts";
 import {
   MY_MODULAR_SHOP,
   MY_WALK_THROUGH_SHOP,
@@ -12821,6 +12822,291 @@ async function startTrainImportingEditor(
   await loadCatalogItem(started.catalog, LOCOMOTIVE);
   return started;
 }
+
+const MY_OFF_GRID_SIDING = "my-off-grid-siding.ldr";
+const MY_SIDING_BRICK = "ldraw:3001";
+const ACROSS_MY_SIDING_STUDS = [
+  [18.5, 15.5],
+  [19.1, -16.5],
+  [18.5, -64.5],
+] as const;
+const ALL_AROUND_MY_SIDING = [
+  [-2400, -2400],
+  [2400, 2400],
+] as const;
+
+async function myOffGridSiding() {
+  const started = await storingEditor(new IDBFactory());
+  const siding = await importUserFile(
+    started.editor,
+    MY_OFF_GRID_SIDING,
+    await readFile(new URL(`../../../import/test-data/${MY_OFF_GRID_SIDING}`, import.meta.url)),
+  );
+  return { ...started, siding };
+}
+
+type SidingEditor = Awaited<ReturnType<typeof myOffGridSiding>>;
+
+async function crossedAtOrigin({ editor, backend, catalog, siding }: SidingEditor): Promise<void> {
+  await placer(editor, backend)(siding, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  heldTrackStroke(
+    editor,
+    backend,
+    catalog,
+    polyline(ACROSS_MY_SIDING_STUDS).map(([x, z]) => [x * STUD, z * STUD] as const),
+  );
+  editor.chooseItem(null);
+}
+
+async function mySidingCrossed(): Promise<SidingEditor> {
+  const mine = await myOffGridSiding();
+  await crossedAtOrigin(mine);
+  return mine;
+}
+
+function partsDrawnAt(
+  backend: HeadlessBackend,
+  chunks: Iterable<
+    Pick<ChunkInstances, "originX" | "originZ" | "count" | "partIndex" | "matrices">
+  >,
+) {
+  return [...chunks].flatMap((chunk) =>
+    Array.from({ length: chunk.count }, (_, i) => ({
+      part: backend.partIds[chunk.partIndex[i] ?? 0] ?? "",
+      x: chunk.originX + (chunk.matrices[i * INSTANCE_MATRIX_FLOATS + 3] ?? Number.NaN),
+      z: chunk.originZ + (chunk.matrices[i * INSTANCE_MATRIX_FLOATS + 11] ?? Number.NaN),
+    })),
+  );
+}
+
+function trackByMySiding(editor: IEditor, backend: HeadlessBackend) {
+  const { placements, trackEnds, laidTrack } = editor.dump();
+  const [x = 0] = placements.x;
+  const [z = 0] = placements.z;
+  const [rot = 0] = placements.rot;
+  const local = (worldX: number, worldZ: number) => {
+    let at = [worldX - x, worldZ - z] as const;
+    for (let turn = 0; turn < rot; turn++) at = [-at[1], at[0]];
+    return at.map((ldu) => Math.round(ldu * 10) / 10).join(",");
+  };
+  const rails = new Set(laidTrack.map(({ ref }) => ref));
+  return {
+    sidings: placements.refId.length,
+    laid: laidTrack.length,
+    offGrid: laidTrack.filter((piece) => piece.runFrame !== undefined).length,
+    joins: editor.snapshot().track?.joins,
+    openEnds: trackEnds
+      .map((end) => `${local(end.xLdu, end.zLdu)} h${(end.heading + 4 * rot) % ZETA16_ORDER}`)
+      .toSorted(),
+    drawn: partsDrawnAt(backend, backend.chunks.values())
+      .filter(({ part }) => rails.has(part))
+      .map((at) => `${at.part} ${local(at.x, at.z)}`)
+      .toSorted(),
+  };
+}
+
+const MY_SIDING_KEPT: ReadonlyArray<
+  readonly [string, (mine: SidingEditor) => Promise<Pick<SidingEditor, "editor" | "backend">>]
+> = [
+  [
+    "saved in a plan file and opened in an empty world",
+    async ({ editor, container }) => {
+      const { planId } = container
+        .get(PLAN_SERVICE)
+        .drawTable({ minX: -2560, minZ: -2560, maxX: 2560, maxZ: 2560 });
+      const saved = await editor.exportPlan(planId);
+      if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+      const opened = await storingEditor(new IDBFactory());
+      expect(await opened.editor.openPlan({ name: saved.fileName, bytes: saved.bytes })).toBe(true);
+      return opened;
+    },
+  ],
+  [
+    "saved as a kit and placed from the kit's file in another world",
+    async ({ editor, backend }) => {
+      boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+      const saved = await editor.saveKit("My crossed siding", "personal");
+      if (!saved) throw new Error(`the kit wasn't saved: ${editor.snapshot().fileError}`);
+      const club = await storingEditor(new IDBFactory());
+      expect(await club.editor.addKitFiles(oneKitFile(saved.bytes))).toBe(true);
+      expect(await club.editor.placeKit(club.editor.snapshot().kits[0]?.id ?? "")).toBe(true);
+      clickGround(club.editor, club.backend, 640, 320);
+      return club;
+    },
+  ],
+  [
+    "added to a show's world as a member's world",
+    async ({ editor }) => {
+      const world = await editor.exportWorld();
+      const show = await storingEditor(new IDBFactory());
+      const file = { name: world.fileName, bytes: world.bytes };
+      expect(await show.editor.addToWorld(file)).toBe(true);
+      clickGround(show.editor, show.backend, 640, 320);
+      return show;
+    },
+  ],
+  [
+    "copied and pasted, with the first siding removed after",
+    async (mine) => {
+      boxSelect(mine.editor, mine.backend, ...ALL_AROUND_MY_SIDING);
+      mine.editor.copySelection();
+      mine.editor.pasteClipboard();
+      clickGround(mine.editor, mine.backend, 6400, 0);
+      boxSelect(mine.editor, mine.backend, ...ALL_AROUND_MY_SIDING);
+      mine.editor.deleteSelection(0);
+      return mine;
+    },
+  ],
+  [
+    "moved together with the siding",
+    async (mine) => {
+      boxSelect(mine.editor, mine.backend, ...ALL_AROUND_MY_SIDING);
+      mine.editor.moveSelectionBy(320, 640, 0);
+      return mine;
+    },
+  ],
+  [
+    "turned together with the siding",
+    async (mine) => {
+      boxSelect(mine.editor, mine.backend, ...ALL_AROUND_MY_SIDING);
+      mine.editor.rotate(0);
+      return mine;
+    },
+  ],
+];
+
+describe("track drawn across my own siding, which sits off the stud grid", () => {
+  it.each(MY_SIDING_KEPT)(
+    "stays on the siding when it's %s",
+    async (_, keep) => {
+      const mine = await mySidingCrossed();
+      const drawn = trackByMySiding(mine.editor, mine.backend);
+      const { editor, backend } = await keep(mine);
+
+      expect(drawn).toMatchObject({ sidings: 1, laid: 6, offGrid: 6 });
+      expect(trackByMySiding(editor, backend)).toEqual(drawn);
+    },
+    240_000,
+  );
+
+  it("shows every piece as soon as it's drawn", async () => {
+    const { editor, backend } = await mySidingCrossed();
+    const { laid, drawn } = trackByMySiding(editor, backend);
+
+    expect({ laid, drawn: drawn.length }).toEqual({ laid: 6, drawn: 6 });
+  }, 240_000);
+
+  it("is on the siding in the world's picture, and under the cursor while a turned copy of the two is held", async () => {
+    const { editor, backend, container } = await mySidingCrossed();
+    const fromFirstBrick = (parts: ReturnType<typeof partsDrawnAt>) => {
+      const [brick] = parts
+        .filter(({ part }) => part === MY_SIDING_BRICK)
+        .toSorted((a, b) => a.x - b.x);
+      if (!brick) throw new Error("the siding's bricks aren't drawn");
+      return parts
+        .map(({ part, x, z }) => `${part} ${Math.round(x - brick.x)},${Math.round(z - brick.z)}`)
+        .toSorted();
+    };
+    const drawn = partsDrawnAt(backend, backend.chunks.values());
+    const laid = new Set(editor.dump().laidTrack.map(({ ref }) => ref));
+    const pictured = container.get(TRACK_WORLD).laidInstances();
+    if (!pictured) throw new Error("the picture has no laid track");
+    const ghost = vi.spyOn(backend, "setGhost");
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.copySelection();
+    editor.pasteClipboard();
+    editor.rotate(0);
+    const held = ghost.mock.lastCall?.[0];
+    if (!held) throw new Error("the copy isn't held");
+
+    const spots = (parts: ReturnType<typeof partsDrawnAt>) =>
+      parts.map(({ part, x, z }) => `${part} ${Math.round(x)},${Math.round(z)}`).toSorted();
+    expect(spots(partsDrawnAt(backend, [pictured]))).toEqual(
+      spots(drawn.filter(({ part }) => laid.has(part))),
+    );
+    expect(fromFirstBrick(partsDrawnAt(backend, [held]))).toEqual(fromFirstBrick(drawn));
+  }, 240_000);
+
+  it("stays where it was drawn when a turned siding placed before it is deleted and another is placed turned round", async () => {
+    const mine = await myOffGridSiding();
+    const { editor, backend, siding } = mine;
+    const placeTurned = (turns: number) => {
+      editor.chooseItem(siding);
+      for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+      clickGround(editor, backend, 6400, 0);
+      for (let turn = turns; turn < 4; turn++) editor.rotate(0);
+      editor.chooseItem(null);
+    };
+    placeTurned(1);
+    await crossedAtOrigin(mine);
+    const track = editor.dump().laidTrack;
+    const ends = trackEndsOf(editor);
+    boxSelect(editor, backend, [4000, -2400], [8800, 2400]);
+    editor.deleteSelection(0);
+    placeTurned(2);
+
+    expect(turnedPoses(editor)).toEqual([`${siding} 0,0 y0 r0`, `${siding} 6400,0 y0 r2`]);
+    expect(track.filter((piece) => piece.runFrame !== undefined)).toHaveLength(6);
+    expect(editor.dump().laidTrack).toEqual(track);
+    expect(trackEndsOf(editor)).toHaveLength(ends.length);
+  }, 240_000);
+
+  it("can be picked on its own, moved off the siding and moved back onto it", async () => {
+    const { editor, backend } = await mySidingCrossed();
+    const drawn = trackByMySiding(editor, backend);
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "track" });
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.moveSelectionBy(0, 640, 0);
+    const moved = trackByMySiding(editor, backend);
+    editor.moveSelectionBy(0, -640, 0);
+
+    expect(moved).toMatchObject({ sidings: 1, laid: 6, offGrid: 6 });
+    expect(moved.openEnds).not.toEqual(drawn.openEnds);
+    expect(editor.snapshot().selectionRefusal).toBeNull();
+    expect(trackByMySiding(editor, backend)).toEqual(drawn);
+  }, 240_000);
+
+  it("stays where it was drawn when another of my files, with my own track part laid off the stud grid, is placed", async () => {
+    const { editor, backend } = await mySidingCrossed();
+    const track = editor.dump().laidTrack;
+    const name = "my-turned-straights.mpd";
+    const straights = userPartFile(
+      name,
+      [
+        "1 4 0 -24 400 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 16 0.000 0 0.000 0.924 0 0.383 0 1 0 -0.383 0 0.924 my-straight.dat",
+        "1 16 295.641 0 -122.459 0.924 0 0.383 0 1 0 -0.383 0 0.924 my-straight.dat",
+      ],
+      [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
+    );
+    const item = await importUserFile(editor, name, straights);
+    const { placements, reason } = await placer(editor, backend)(item, 6400, 0);
+
+    expect({ placements, reason }).toEqual({ placements: 2, reason: null });
+    expect(modelTrackState(editor)).toMatchObject({ derived: 2, runFrame: 6 });
+    expect(editor.dump().laidTrack).toEqual(track);
+  }, 240_000);
+
+  it("goes back to where it was drawn when turning it with the siding is undone, and turns again when that's redone", async () => {
+    const { editor, backend } = await mySidingCrossed();
+    const drawn = trackByMySiding(editor, backend);
+    const before = { poses: turnedPoses(editor), ends: trackEndsOf(editor) };
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.rotate(0);
+    const turned = { poses: turnedPoses(editor), ends: trackEndsOf(editor) };
+    editor.undo(0);
+    const undone = { poses: turnedPoses(editor), ends: trackEndsOf(editor) };
+    const undoneTrack = trackByMySiding(editor, backend);
+    editor.redo(0);
+
+    expect(turned.poses).not.toEqual(before.poses);
+    expect(undone).toEqual(before);
+    expect(undoneTrack).toEqual(drawn);
+    expect({ poses: turnedPoses(editor), ends: trackEndsOf(editor) }).toEqual(turned);
+    expect(trackByMySiding(editor, backend)).toEqual(drawn);
+  }, 240_000);
+});
 
 describe("adding a member's file to this world", () => {
   it("holds a member's world under the cursor like a kit, turns it with R, places its parts and track at their relative poses as one new group in one undo step with its run joining the show's end to end, names the train, room and table it leaves behind, and holds the member's plan file the same way", async () => {

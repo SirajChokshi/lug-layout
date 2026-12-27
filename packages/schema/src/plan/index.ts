@@ -41,7 +41,7 @@ export { planShards, worldShardOfPlan, type PlanShardV1, type PlanTrackRecordV1 
 export const PLAN_SCHEMA_VERSION = 5;
 const PLAN_SCHEMA_VERSIONS = [1, 2, 3, 4, PLAN_SCHEMA_VERSION] as const;
 const EVENT_AND_SHEETS_SCHEMA = 4;
-const TRACK_COLOR_SCHEMA = 5;
+const TRACK_COLOR_AND_FRAME_SCHEMA = 5;
 const NEW_IN_EVENT_AND_SHEETS_SCHEMA = `is new in plan schema ${EVENT_AND_SHEETS_SCHEMA}, and this file says it's older`;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
@@ -281,7 +281,7 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   if (!decoded.ok) return decoded;
   const manifest = migratePlanManifest(decoded.value);
   const decodeShard: ShardDecoder<PlanShardV1> =
-    decoded.value.schemaVersion >= TRACK_COLOR_SCHEMA ? decodePlanShard : decodeShardV1;
+    decoded.value.schemaVersion >= TRACK_COLOR_AND_FRAME_SCHEMA ? decodePlanShard : decodeShardV1;
   const read = readShardFiles(files, manifest.shards, decodeShard);
   const credits = files.get(CREDITS_FILE);
   const issues: Issue[] = [

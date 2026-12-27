@@ -25,6 +25,7 @@ import {
   PLATE_LDU,
   POSE16_IDENTITY,
   STUD_LDU,
+  attachPose16,
   planeHypot,
   pose16,
   posesJoin16,
@@ -1093,6 +1094,10 @@ it(
   TIMEOUT_MS,
 );
 
+function framesIn(layout: TrackDrawing): ReadonlyArray<number | undefined> {
+  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPiece(p).frame?.id);
+}
+
 function restoredIn(
   records: ReturnType<TrackDrawing["records"]>,
   pieces: ReadonlyArray<FramedTrackPiece>,
@@ -1103,13 +1108,30 @@ function restoredIn(
   if (!restored.ok) return false;
   const carrier = carrierAtOrigin(pieces.length);
   layout.syncHeld(pieces, [carrier]);
-  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPiece(p)).every(
-    (at) => at.frame?.id === frame.id,
-  );
+  return framesIn(layout).every((id) => id === frame.id);
 }
 
 const USERS_OFF_GRID_FILE = "my-off-grid-siding.ldr";
 const USERS_OFF_GRID = new URL(`../../../import/test-data/${USERS_OFF_GRID_FILE}`, import.meta.url);
+const SIDING_ON_TABLE_PLATES = 1;
+const ACROSS_USERS_SIDING = polyline([
+  [40.5, 24.5],
+  [41.1, -7.5],
+  [40.5, -55.5],
+]);
+const ONE_HEADING_STEP = 1;
+
+async function usersSidingRun(xLdu: number, frameId: number) {
+  const track = modelTrackEnds(
+    link,
+    await importedInstances(USERS_OFF_GRID_FILE, await readFile(USERS_OFF_GRID, "utf8")),
+    bundle.parts,
+    bundle.trackCatalog,
+  );
+  const at = latticeFrame(xLdu, 0, 0);
+  if (!at) throw new Error("the siding stands on the stud grid");
+  return heldRuns(track, at, SIDING_ON_TABLE_PLATES, frameId);
+}
 
 it(
   "with Smart track on, a stroke pressed on or across a user's off-grid siding placed as a model lays a switch or crossing in that siding's own run frame, joined exactly to it",
@@ -1194,6 +1216,62 @@ it(
         restored: true,
       })),
     );
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "track drawn across the second of two copies of a user's off-grid siding joins that copy again when the world is reopened",
+  async () => {
+    const runs = [await usersSidingRun(-6400, 1), await usersSidingRun(0, 2)];
+    const carriers = runs.map((run) => carrierAtOrigin(run.length));
+    const drawn = drawing(true);
+    drawn.syncHeld(runs.flat(), carriers);
+    const { outcome } = stroke(drawn, ACROSS_USERS_SIDING);
+    const reopened = drawing(true);
+    const restored = reopened.restore(drawn.records());
+    reopened.syncHeld(runs.flat(), carriers);
+
+    const onSecond = outcome.change.lay.map(() => 2);
+    expect(onSecond.length).toBeGreaterThan(1);
+    expect(restored.ok).toBe(true);
+    expect(framesIn(drawn)).toEqual(onSecond);
+    expect(framesIn(reopened)).toEqual(onSecond);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "track drawn across a user's off-grid siding stays with that siding when the world is reopened, though another siding's end touches it at a slant",
+  async () => {
+    const run = await usersSidingRun(0, 2);
+    const drawn = drawing(true);
+    drawn.syncHeld(run, [carrierAtOrigin(run.length)]);
+    const { outcome } = stroke(drawn, ACROSS_USERS_SIDING);
+    const [straight] = run;
+    const [crossing] = outcome.change.lay;
+    if (!straight || !crossing) throw new Error("a crossing is laid on the siding's straights");
+    const { piece, pose, yPlates, rise } = crossing;
+    const [straightEnd] = drawn.pieceEndsAt(straight.catalogIndex, POSE16_IDENTITY, 0, 0);
+    const siding = run.flatMap((at) =>
+      drawn.pieceEndsAt(at.catalogIndex, at.placement, at.yPlates, 0),
+    );
+    const farEnd = drawn
+      .pieceEndsAt(piece, pose, yPlates, rise)
+      .find((end) => !siding.some((met) => posesJoin16(met.pose, end.pose)));
+    if (!straightEnd || !farEnd) throw new Error("the crossing has an end off the siding");
+    const slanted = pose16(farEnd.pose.position, farEnd.pose.heading + ONE_HEADING_STEP);
+    const touching = {
+      ...straight,
+      placement: attachPose16(straightEnd.pose, slanted),
+      frame: { ...straight.frame, id: 1 },
+    };
+    const reopened = drawing(true);
+    const restored = reopened.restore(drawn.records());
+    reopened.syncHeld([touching, ...run], [carrierAtOrigin(1), carrierAtOrigin(run.length)]);
+
+    expect(restored.ok).toBe(true);
+    expect(framesIn(reopened)).toEqual(outcome.change.lay.map(() => 2));
   },
   TIMEOUT_MS,
 );
