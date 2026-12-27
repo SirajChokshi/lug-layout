@@ -49923,6 +49923,54 @@ it("couples a user's own wagons in front of a user's own caboose where the coupl
   expect(cabooseShift).toBeLessThan(1);
 }, 240_000);
 
+const LINE_ENDS_IN_CURVES = ["straight", "straight", "straight", "left", "left"] as const;
+const AHEAD_OF_THE_LAST_TRAIN_X = 47 * STUD;
+const ROUNDED_HEADS_LDU = 2;
+
+it("turns a train round, either way, where it stands at the end of a line that ends in curves, and couples a caboose in front of it there, never saying it would run past the end while the line is free ahead", async () => {
+  const { editor, backend, container, catalog } = await startEditor([
+    LOCOMOTIVE.slice(4),
+    CABOOSE.slice(4),
+  ]);
+  for (const item of [LOCOMOTIVE, CABOOSE]) await loadCatalogItem(catalog, item);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-8 * STUD, 0], [8 * STUD, 0]);
+  for (const turn of LINE_ENDS_IN_CURVES) editor.extendTrack(turn, 0);
+  editor.dropTrackEnd();
+  const end = editor.dump().trackEnds.toSorted((a, b) => b.xLdu - a.xLdu)[0];
+  if (!end) throw new Error("the line has no open end");
+  await placer(editor, backend)(LOCOMOTIVE, end.xLdu, end.zLdu);
+  editor.chooseItem(null);
+  const yard = container.get(RAIL_YARD);
+  const outline = () => Float64Array.from(yard.standingFootprints()[0]?.outline ?? []);
+  const placed = outline();
+  selectAt(editor, backend, end.xLdu, end.zLdu);
+  const turnRound = () => {
+    editor.rotate(0);
+    return editor.snapshot().selectionRefusal;
+  };
+  const turned = [turnRound(), turnRound()];
+  const turnedBack = cornerShift(placed, outline());
+  turned.push(turnRound());
+  const frontFree = outline();
+  await chosen(editor, CABOOSE);
+  backend.aim(AHEAD_OF_THE_LAST_TRAIN_X, 0);
+  editor.pointerMove(0, 0);
+  const hover = editor.snapshot().hover;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const last = Float64Array.from(yard.standingFootprints().at(-1)?.outline ?? []);
+
+  expect(turned).toEqual([null, null, null]);
+  expect(turnedBack).toBeLessThan(ROUNDED_HEADS_LDU);
+  expect({ couples: hover?.couples?.end, refusal: hover?.refusal }).toEqual({
+    couples: "front",
+    refusal: null,
+  });
+  expect(trainLabels(editor)).toEqual([`${CABOOSE_NAME} + 1`]);
+  expect(cornerShift(frontFree, last)).toBeLessThan(ROUNDED_HEADS_LDU);
+}, 120_000);
+
 const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
 const OPEN_GROUND: PlanPoint = [0, 4000];
