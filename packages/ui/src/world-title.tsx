@@ -36,7 +36,11 @@ interface ReadOnlyFlag {
   readonly title?: string;
 }
 
-function readOnlyFlagOf(newerStations: boolean, savedElsewhere: boolean): ReadOnlyFlag {
+function readOnlyFlagOf(
+  { newerStations, partUnread }: WorldFileView,
+  savedElsewhere: boolean,
+): ReadOnlyFlag {
+  if (partUnread) return { text: "Read-only: part of it can't be read" };
   if (newerStations) return { text: "Read-only: newer stations.json" };
   if (savedElsewhere) return { text: "Not saved: another tab saved newer work" };
   return {
@@ -104,7 +108,7 @@ export function WorldTitle({
   const pictureStatus = useShownPictureStatus(picture);
   const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
   if (world === null) return null;
-  const readOnlyFlag = readOnlyFlagOf(world.newerStations, savedElsewhere);
+  const readOnlyFlag = readOnlyFlagOf(world, savedElsewhere);
   const flagged = mayBeCleared(snapshot);
   const quiet =
     narrow &&

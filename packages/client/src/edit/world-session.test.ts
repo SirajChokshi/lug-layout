@@ -128,7 +128,7 @@ import type {
   WorldLoadReport,
   WorldSessionView,
 } from "./world-session.ts";
-import { unusedVersionName } from "./world-session.ts";
+import { readOnlyReason, unusedVersionName } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -595,6 +595,10 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
         ...(world.stations ? { stations: world.stations } : {}),
       },
     };
+  }
+
+  async readReadablePart(): Promise<null> {
+    return null;
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -3753,6 +3757,8 @@ class FaultySaves {
   }
 }
 
+const FAR_COLUMN = 100;
+
 function storedShardTexts(origin: IDBFactory, id: string): Promise<ReadonlyMap<string, string>> {
   return new Promise((resolve, reject) => {
     const opening = origin.open(worldDatabaseName(id));
@@ -3765,6 +3771,24 @@ function storedShardTexts(origin: IDBFactory, id: string): Promise<ReadonlyMap<s
       texts.addEventListener("success", () => {
         db.close();
         resolve(new Map(names.result.map((name, i) => [String(name), String(texts.result[i])])));
+      });
+    });
+  });
+}
+
+async function damageOneArea(origin: IDBFactory, id: string): Promise<void> {
+  const [area] = (await storedShardTexts(origin, id)).keys();
+  if (area === undefined) throw new Error("the world has no area to damage");
+  await new Promise<void>((resolve, reject) => {
+    const opening = origin.open(worldDatabaseName(id));
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const writing = db.transaction("shards", "readwrite");
+      writing.objectStore("shards").put("x", area);
+      writing.addEventListener("complete", () => {
+        db.close();
+        resolve();
       });
     });
   });
@@ -5527,6 +5551,98 @@ describe("saved versions", () => {
     expect(await session.openWorld(id)).toBe(true);
     const recovered = await repository.read(id);
     expect(recovered.ok && recovered.value.stations).toEqual(stations);
+  });
+
+  it("can still be opened when one of the world's areas is damaged, since the world opens read-only with the rest", async () => {
+    const origin = new IDBFactory();
+    const before = await sessionOnIndexedDb({ origin });
+    before.session.placementsEdited(before.edited.place(0));
+    before.session.placementsEdited(before.edited.place(FAR_COLUMN));
+    expect(await before.session.saveVersion("Before the show")).toBe(true);
+    const id = before.session.view().world?.id ?? "";
+    before.session.dispose();
+    await damageOneArea(origin, id);
+
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const opened = session.view();
+
+    expect({
+      id: opened.world?.id,
+      worlds: worldNames(session),
+      partUnread: opened.world?.partUnread,
+      readOnly: opened.readOnly,
+      refusal: readOnlyReason(opened),
+      placements: opened.world?.placements,
+      said: opened.fileError,
+      takesEditing: await session.takeEditing(),
+      following: container.get(INPUT_CONTROLLER).followingOtherTab(),
+    }).toEqual({
+      id,
+      worlds: ["World 1"],
+      partUnread: true,
+      readOnly: true,
+      refusal: REASON.partUnread,
+      placements: 1,
+      said: `"World 1" opened without 1 of its 2 areas, because this browser can't read that back. The world is read-only here and its saved copy is left as it is. Reload the page to try again, open a saved version (File > Versions), or export this world and open the exported file to go on without what's missing.`,
+      takesEditing: false,
+      following: false,
+    });
+
+    expect(await session.openVersion(1)).toBe(true);
+    const version = session.view();
+    expect({
+      name: version.world?.name,
+      placements: version.world?.placements,
+      partUnread: version.world?.partUnread,
+      readOnly: version.readOnly,
+      said: version.fileError,
+    }).toEqual({
+      name: "World 1, Before the show",
+      placements: 2,
+      partUnread: undefined,
+      readOnly: false,
+      said: null,
+    });
+  });
+
+  it("aren't the only way back from a damaged area, since the world never saves over its stored copy and exports the rest", async () => {
+    const origin = new IDBFactory();
+    const before = await sessionOnIndexedDb({ origin });
+    before.session.placementsEdited(before.edited.place(0));
+    before.session.placementsEdited(before.edited.place(FAR_COLUMN));
+    await vi.waitFor(() => expect(before.session.view().unsavedEdits).toBe(false));
+    const id = before.session.view().world?.id ?? "";
+    before.session.dispose();
+    await damageOneArea(origin, id);
+    const damaged = await storedShardTexts(origin, id);
+
+    const { session, edited, repository } = await sessionOnIndexedDb({ origin });
+    const exported = await repository.readArchive((await session.exportWorld()).bytes);
+    session.placementsEdited(edited.place(1));
+    const saved = await session.saveWorld();
+
+    expect({
+      exported: exported.ok && exported.value.manifest.placements,
+      saved,
+      stored: await storedShardTexts(origin, id),
+    }).toEqual({ exported: 1, saved: false, stored: damaged });
+  });
+
+  it("can still be opened when none of what the world placed can be read", async () => {
+    const origin = new IDBFactory();
+    const before = await versionedWorld({ origin });
+    before.session.dispose();
+    await damageOneArea(origin, before.id);
+
+    const { session } = await sessionOnIndexedDb({ origin });
+
+    expect({ id: session.view().world?.id, readOnly: session.view().readOnly }).toEqual({
+      id: before.id,
+      readOnly: true,
+    });
+    expect(session.view().fileError).toContain("opened without any of its parts and track");
+    expect(await session.openVersion(1)).toBe(true);
+    expect(session.view().world?.placements).toBe(2);
   });
 
   it("don't open, and keep the open world, when the version's copy can't be read", async () => {

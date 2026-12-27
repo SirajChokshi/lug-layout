@@ -346,6 +346,10 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     };
   }
 
+  async readReadablePart(): Promise<null> {
+    return null;
+  }
+
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
     if (this.failSaves) throw new DOMException("", "QuotaExceededError");
     const world: MemoryWorld = this.worlds.get(id) ?? {

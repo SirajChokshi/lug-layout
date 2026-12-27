@@ -110,6 +110,14 @@ export interface StoredWorld {
   readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 
+export interface PartlyReadWorld {
+  readonly world: StoredWorld;
+  readonly areas: number;
+  readonly unreadAreas: number;
+  readonly notesUnread: boolean;
+  readonly stationsUnread: boolean;
+}
+
 export interface LibraryImport extends ImportedFile {
   readonly number: number;
 }
@@ -202,6 +210,7 @@ export interface IWorldRepository {
     stations?: StoredStations | null,
   ): Promise<WorldIndexEntry>;
   read(id: string): Promise<Decoded<StoredWorld>>;
+  readReadablePart(id: string): Promise<PartlyReadWorld | null>;
   save(id: string, change: WorldChange): Promise<WorldIndexEntry>;
   restore(
     id: string,
@@ -426,7 +435,8 @@ function storedText<T>(
 ): Decoded<T> {
   const text = texts.get(key);
   if (typeof text !== "string") {
-    return { ok: false, issues: [{ path, message: "is in the manifest but not stored" }] };
+    const message = texts.has(key) ? "can't be read" : "is in the manifest but not stored";
+    return { ok: false, issues: [{ path, message }] };
   }
   const json = parseJsonText(text, path);
   return json.ok ? decodeStored(json.value, path) : json;
@@ -588,6 +598,71 @@ function storedWorld(id: string, texts: StoredTexts): Decoded<StoredWorld> {
     ok: true,
     value: { id, manifest: manifest.value, ...mended, notes, ...(stations ? { stations } : {}) },
   };
+}
+
+function readablePart(id: string, texts: StoredTexts): PartlyReadWorld | null {
+  if (typeof texts.manifest !== "string") return null;
+  const json = parseJsonText(texts.manifest, "manifest");
+  const manifest = json.ok ? decodeWorldManifest(json.value, "manifest") : json;
+  if (!manifest.ok) return null;
+  const { shards: areas, noteShards } = manifest.value;
+  const only = (
+    shards: ReadonlyArray<ShardEntryV1>,
+    notes: ReadonlyArray<NoteShardEntryV2>,
+    stations: boolean,
+  ): Decoded<StoredWorld> => {
+    const kept = new Map(texts.shards);
+    if (!stations) kept.delete(STATIONS_FILE);
+    const part = worldManifest(manifest.value, shards, notes);
+    return storedWorld(id, { manifest: canonicalJson(part), shards: kept });
+  };
+  const readAreas = areas.filter((area) => only([area], [], false).ok);
+  const readNotes = noteShards.filter((entry) => only([], [entry], false).ok);
+  const stationsRead = only([], [], true).ok;
+  const world = only(readAreas, readNotes, stationsRead);
+  if (!world.ok) return null;
+  return {
+    world: world.value,
+    areas: areas.length,
+    unreadAreas: areas.length - readAreas.length,
+    notesUnread: readNotes.length < noteShards.length,
+    stationsUnread: !stationsRead,
+  };
+}
+
+async function allTexts(db: IDBDatabase): Promise<StoredTexts & { readonly sheetRecord: unknown }> {
+  const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]));
+  const store = transaction.objectStore(SHARD_STORE);
+  const [manifest, sheetRecord, keys, values] = await Promise.all([
+    requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY)),
+    sheetRecordIn(transaction),
+    requestResult(store.getAllKeys()),
+    requestResult(store.getAll()),
+  ]);
+  const shards = new Map<string, unknown>();
+  keys.forEach((key, i) => shards.set(String(key), values[i]));
+  return { manifest, sheetRecord, shards };
+}
+
+async function textsOneByOne(
+  db: IDBDatabase,
+): Promise<StoredTexts & { readonly sheetRecord: unknown }> {
+  const opened = db.transaction(withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]));
+  const [manifest, sheetRecord, keys] = await Promise.all([
+    requestResult(opened.objectStore(MANIFEST_STORE).get(MANIFEST_KEY)),
+    sheetRecordIn(opened),
+    requestResult(opened.objectStore(SHARD_STORE).getAllKeys()),
+  ]);
+  const shards = new Map<string, unknown>();
+  for (const key of keys) {
+    const text = await readText(db, key).catch(() => undefined);
+    shards.set(String(key), text);
+  }
+  return { manifest, sheetRecord, shards };
+}
+
+async function readText(db: IDBDatabase, key: IDBValidKey): Promise<unknown> {
+  return requestResult(db.transaction(SHARD_STORE).objectStore(SHARD_STORE).get(key));
 }
 
 @injectable()
@@ -1069,19 +1144,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private async readTexts(id: string): Promise<StoredTexts & { readonly sheetRecord: unknown }> {
-    const texts = await this.withExistingWorld(id, async (db) => {
-      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]));
-      const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
-      const sheetRecord = sheetRecordIn(transaction);
-      const store = transaction.objectStore(SHARD_STORE);
-      const [keys, values] = await Promise.all([
-        requestResult(store.getAllKeys()),
-        requestResult(store.getAll()),
-      ]);
-      const shards = new Map<string, unknown>();
-      keys.forEach((key, i) => shards.set(String(key), values[i]));
-      return { manifest: await manifest, sheetRecord: await sheetRecord, shards };
-    });
+    const texts = await this.withExistingWorld(id, (db) =>
+      allTexts(db).catch(() => textsOneByOne(db)),
+    );
     return texts ?? { manifest: undefined, sheetRecord: undefined, shards: new Map() };
   }
 
@@ -1094,6 +1159,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   read(id: string): Promise<Decoded<StoredWorld>> {
     return this.inTurn(id, () => this.readCopy(id));
+  }
+
+  readReadablePart(id: string): Promise<PartlyReadWorld | null> {
+    return this.inTurn(id, async () => readablePart(id, await this.readTexts(id)));
   }
 
   private async settleLeftRemoval(id: string): Promise<void> {
