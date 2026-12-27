@@ -537,6 +537,7 @@ const TableRow = memo(function TableRow({
   type,
   studs,
   fittable,
+  editor,
   plans,
   roster,
 }: {
@@ -547,6 +548,7 @@ const TableRow = memo(function TableRow({
   readonly type: TableType | undefined;
   readonly studs: string;
   readonly fittable: boolean;
+  readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
@@ -568,7 +570,7 @@ const TableRow = memo(function TableRow({
           type="button"
           data-action="turn-table"
           title="Turn 90°"
-          onClick={() => plans.turnTable(planId, table.id)}
+          onClick={() => editor.editTables(() => plans.turnTable(planId, table.id))}
         >
           Turn
         </button>
@@ -576,7 +578,7 @@ const TableRow = memo(function TableRow({
           type="button"
           onClick={(event) => {
             keepFocusNear(event.currentTarget, PLAN_PANEL);
-            plans.removeTable(planId, table.id);
+            editor.editTables(() => plans.removeTable(planId, table.id));
           }}
         >
           Remove
@@ -587,7 +589,7 @@ const TableRow = memo(function TableRow({
         leftWallMm={leftWallMm}
         backWallMm={backWallMm}
         typed={type !== undefined}
-        onChange={(patch) => plans.updateTable(planId, table.id, patch)}
+        onChange={(patch) => editor.editTables(() => plans.updateTable(planId, table.id, patch))}
       />
       <OwnerField
         roster={roster}
@@ -605,7 +607,7 @@ const TableRow = memo(function TableRow({
           data-action="fit-table"
           title={fittable ? FIT_TABLE_HINT : FIT_TABLE_OFF}
           disabled={!fittable}
-          onClick={() => plans.fitTable(planId, table.id)}
+          onClick={() => editor.editTables(() => plans.fitTable(planId, table.id))}
         >
           Fit to models
         </button>
@@ -681,6 +683,7 @@ function TablesEditor({
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
             fittable={plans.fittedTable(plan.id, table.id) !== null}
+            editor={editor}
             plans={plans}
             roster={roster}
           />

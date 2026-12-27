@@ -310,6 +310,79 @@ it("at the corner two tables share, moves both tables' edges there together from
   });
 });
 
+it("shows a dropped table where it was dropped until the drop lands, takes a press there or where it is still drawn as a press on it, snaps others to it, and lets go of it once the drop is settled", () => {
+  const { plans } = planTool([table(0, 0), table(3 * WIDE, 0)]);
+  const drops: Array<() => void> = [];
+  const tool = new TableTool(plans, 0, (planId, tableId, to, settled) => {
+    drops.push(() => {
+      plans.placeTable(planId, tableId, to);
+      settled();
+    });
+  });
+  tool.planChanged();
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    tool.end();
+  };
+  const seen = () => ({
+    numbers: tool.labels().flatMap(({ id, x, z }) => (id.endsWith("-number") ? [[x, z]] : [])),
+    outlined: tool.guides().filter(({ kind }) => kind === "draft").length,
+  });
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return [tool.press, tool.pressedTable];
+  };
+  const FORWARD = 2 * DEEP;
+  const middle = [WIDE / 2, DEEP / 2] as const;
+
+  drag(middle, [WIDE / 2, DEEP / 2 + FORWARD]);
+  const waiting = {
+    pressedWhereItWasDropped: pressAt(WIDE / 2, DEEP / 2 + FORWARD),
+    pressedWhereItIsStillDrawn: pressAt(...middle),
+    pressedOnTheFloor: pressAt(WIDE / 2, 1.5 * DEEP),
+    ...seen(),
+  };
+  drag([3.5 * WIDE, DEEP / 2], [1.5 * WIDE + STUD_LDU, DEEP / 2 + FORWARD]);
+  tool.hoverAt(WIDE / 2, DEEP / 2 + FORWARD, CLEAR);
+  tool.begin(WIDE / 2, DEEP / 2 + FORWARD, CLEAR);
+  tool.move(WIDE / 2, DEEP / 2 + 2 * FORWARD);
+  for (const drop of drops.splice(0)) {
+    drop();
+    tool.planChanged();
+  }
+  const held = tool.press;
+  tool.end();
+  for (const drop of drops.splice(0)) {
+    drop();
+    tool.planChanged();
+  }
+  const surfaces = plans.regionView(plans.activePlanId() ?? "").tables.map((top) => top.surface);
+
+  expect({ waiting, held, settled: { ...seen(), surfaces } }).toEqual({
+    waiting: {
+      pressedWhereItWasDropped: ["move", 1],
+      pressedWhereItIsStillDrawn: ["move", 1],
+      pressedOnTheFloor: ["draw", null],
+      numbers: [
+        [WIDE / 2, DEEP / 2 + FORWARD],
+        [3.5 * WIDE, DEEP / 2],
+      ],
+      outlined: 4,
+    },
+    held: "move",
+    settled: {
+      numbers: [
+        [WIDE / 2, DEEP / 2 + 2 * FORWARD],
+        [1.5 * WIDE, DEEP / 2 + FORWARD],
+      ],
+      outlined: 0,
+      surfaces: [table(0, 2 * FORWARD), table(WIDE, FORWARD)],
+    },
+  });
+});
+
 it("never lets a resize deepen an overlap a whole-table move left: the edges growing into the overlapped table hold and name it, and an edge growing away from it still moves", () => {
   const { surfaces, drag: dragged } = planTool([table(0, 0), table(WIDE, DEEP)]);
   const overlap = () => {

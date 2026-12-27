@@ -20389,6 +20389,69 @@ it("turns a pasted table and its track once for each press of R, though the layo
   });
 }, 120_000);
 
+it("keeps a table and what stands on it together, whatever is done to the table before the layout worker has let its last drop land: dragged back, dragged on, resized from an edge, turned or typed elsewhere, with a drag held while the answers arrive", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const plans = container.get(PLAN_SERVICE);
+    await placeAt(BASEPLATE, 640, 640);
+    editor.chooseItem(null);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+    await workerAnswers(started);
+    editor.setTableTool(true);
+    const press = (x: number, z: number, toX: number, toZ: number): void => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(toX, toZ);
+      editor.dragMove(0, 0);
+    };
+    const drag = (x: number, z: number, toX: number, toZ: number): void => {
+      press(x, z, toX, toZ);
+      editor.dragEnd(0, 0, 0);
+    };
+    const tableId = () => plans.regionView(planId).tables[0]?.id ?? "";
+    const seen = async (what: string) => {
+      const answered = await workerAnswers(started);
+      const { minX, minZ, maxX, maxZ } = plans.regionView(planId).tables[0]?.surface ?? {};
+      const at = `${what}: ${minX} ${minZ} to ${maxX} ${maxZ}, ${posesOf(editor).join(" ")}`;
+      return answered ? at : `${at}, never answered`;
+    };
+    const log: string[] = [];
+
+    drag(300, 300, 940, 300);
+    drag(940, 300, 300, 300);
+    log.push(await seen("dragged there and back"));
+    drag(300, 300, 940, 300);
+    drag(1600, 300, 2240, 300);
+    drag(2240, 300, 960, 300);
+    drag(640, 1280, 640, 1600);
+    log.push(await seen("dragged on, back past there, then its front edge pulled out"));
+    drag(300, 300, 940, 300);
+    editor.editTables(() => plans.updateTable(planId, tableId(), { rect: { x: 0, z: 0 } }));
+    log.push(await seen("dragged, then typed to the corner"));
+    editor.undo(0);
+    drag(940, 300, 300, 300);
+    editor.editTables(() => plans.turnTable(planId, tableId()));
+    log.push(await seen("dragged back, then turned"));
+    await placeAt(BASEPLATE, 640, 2560);
+    editor.setTableTool(true);
+    press(300, 300, 940, 300);
+    const heldAnswered = await workerAnswers(started);
+    editor.dragEnd(0, 0, 0);
+    log.push(await seen(`held while the worker answered (${heldAnswered})`));
+    return log;
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual([
+    `dragged there and back: 0 0 to 1280 1280, ${BASEPLATE} 640,640 y0`,
+    `dragged on, back past there, then its front edge pulled out: 0 0 to 1280 1600, ${BASEPLATE} 640,640 y0`,
+    `dragged, then typed to the corner: 0 0 to 1280 1600, ${BASEPLATE} 1280,640 y0`,
+    `dragged back, then turned: 0 0 to 1600 1280, ${BASEPLATE} 640,640 y0`,
+    `held while the worker answered (true): 640 0 to 2240 1280, ${BASEPLATE} 1280,640 y0 ${BASEPLATE} 640,2560 y0`,
+  ]);
+}, 240_000);
+
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend } = started;

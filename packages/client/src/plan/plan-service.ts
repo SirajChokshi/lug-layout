@@ -312,7 +312,12 @@ export interface IPlanService {
     marks?: MarkMoves,
     scope?: PlanEditScope,
   ): void;
-  placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
+  placeTables(
+    planId: string,
+    placements: ReadonlyArray<TablePlacement>,
+    marks?: MarkMoves,
+    scope?: PlanEditScope,
+  ): void;
   turnTable(planId: string, tableId: string): void;
   fittedTable(planId: string, tableId: string): LduRect | null;
   fitTable(planId: string, tableId: string): void;

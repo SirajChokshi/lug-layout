@@ -1811,6 +1811,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setTableTool(on: boolean): void;
   armTableType(typeId: number | null): void;
   armAisles(on: boolean): void;
+  editTables(edit: () => void): void;
   checkLayout(): void;
   setNoteTool(tool: NoteToolKind | null): void;
   finishNote(): void;
@@ -11172,10 +11173,13 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.tables;
       if (tables?.dragging) {
         if (this.groundHit(ndcX, ndcY)) tables.move(this.hitX, this.hitZ);
+        const drop = tables.release();
         this.settleOr("table end", () => {
-          if (tables.dragging) tables.end();
+          if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+          drop();
           this.showGuides();
         });
+        this.showGuides();
         return;
       }
       this.showGuides();
@@ -18953,35 +18957,48 @@ export class Editor implements IEditor, IEditedWorld {
     this.select([]);
   }
 
-  private readonly moveTable: TableMove = (planId, tableId, from, to) => {
-    this.settleEdit(() => this.moveTableNow(planId, tableId, from, to));
+  private readonly moveTable: TableMove = (planId, tableId, to, settled) => {
+    const takesLayout = this.plans.tablesTakeLayout();
+    this.settleEdit(() => {
+      if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+      if (!this.moveTableNow(planId, tableId, to, takesLayout, settled)) settled();
+    });
   };
 
-  private moveTableNow(planId: string, tableId: string, from: LduRect, to: LduRect): void {
-    const dx = nearestStud(to.minX - from.minX);
-    const dz = nearestStud(to.minZ - from.minZ);
-    const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
+  private moveTableNow(
+    planId: string,
+    tableId: string,
+    to: LduRect,
+    takesLayout: boolean,
+    settled: () => void,
+  ): boolean {
+    const table = this.plans.regionView(planId).tables.find(({ id }) => id === tableId);
+    if (!table) return false;
+    const { minX, minZ, maxX, maxZ } = table.surface;
+    const dx = nearestStud(to.minX - minX);
+    const dz = nearestStud(to.minZ - minZ);
+    const taken = takesLayout && (dx !== 0 || dz !== 0);
     const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
     const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
     const carried = this.withoutHeldBack(standing);
     const left = standing.length - carried.length;
-    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): void => {
-      this.plans.placeTable(planId, tableId, to, marks, (notify) => {
+    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): true => {
+      const landed = { ...to, maxX: to.minX + maxX - minX, maxZ: to.minZ + maxZ - minZ };
+      this.plans.placeTable(planId, tableId, landed, marks, (notify) => {
         this.tableLayout = layout;
         try {
           notify();
         } finally {
           this.tableLayout = null;
         }
+        settled();
       });
+      return true;
     };
     const kept = new Set(carried);
     const heldBack =
       left > 0 ? [explained(leavesHeldBack(standing.filter((member) => !kept.has(member))))] : [];
-    if (keys !== null && carried.length === 0) {
-      place({ carried: null, reasons: heldBack });
-      return;
-    }
+    if (keys !== null && carried.length === 0) return place({ carried: null, reasons: heldBack });
     const locked = this.lockedStanding(carried);
     const edit = keys === null || locked !== null ? null : this.groupEdit(carried, "carry", true);
     const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
@@ -18994,7 +19011,7 @@ export class Editor implements IEditor, IEditedWorld {
         MOVE_TABLE_AND_LAYOUT,
         settleOutcome([], [why, explained(TABLE_ALONE)], "refused"),
       );
-      return;
+      return false;
     }
     const opens = this.opensJoins(edit, placement);
     const leaves = this.leftJoins(edit, placement).length;
@@ -19007,7 +19024,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
         : []),
     ];
-    place({ carried: { edit, placement }, reasons }, this.markMoves(planId, edit, dx, dz));
+    return place({ carried: { edit, placement }, reasons }, this.markMoves(planId, edit, dx, dz));
   }
 
   private markMoves(planId: string, edit: GroupEdit, dx: number, dz: number): MarkMoves {
@@ -20143,6 +20160,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "table") return;
     tables.armAisles(true);
     this.showGuides();
+  }
+
+  editTables(edit: () => void): void {
+    if (this.editing === 0 && this.queuedEdits.length > 0) this.queueAction(edit);
+    else edit();
   }
 
   checkLayout(): void {
@@ -29473,6 +29495,7 @@ export class Editor implements IEditor, IEditedWorld {
       }),
     );
     this.queuedEdits.length = 0;
+    this.tables?.forgetDropped();
     this.dropWaits(ANOTHER_WORLD_OPENED);
     this.tableFillLoad = null;
     this.fillLoadWait = null;
