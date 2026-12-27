@@ -18,6 +18,10 @@ import {
   stageStudSolids,
   type KernelShapes,
   SUPPORT_QUERY_WORDS,
+  SUPPORT_QUERY_WORK_LEFT,
+  CLEAR_QUERY_BLOCKER,
+  type ClosureAhead,
+  type ClosureAheadAnswer,
   UNKNOWN_COVER_SET,
   CLEAR_QUERY_WORDS,
   type KernelClearance,
@@ -895,6 +899,7 @@ export class LayoutSession {
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
   private readonly jobs = new Map<number, number>();
+  private readonly closurePrefetch = new Map<number, ClosurePrefetch>();
   private readonly query = new Int32Array(Math.max(SUPPORT_QUERY_WORDS, CLEAR_QUERY_WORDS));
   private readonly stepped: {
     readonly kind: "closureStep";
@@ -903,6 +908,7 @@ export class LayoutSession {
     readonly query: Int32Array;
     run: ReadonlyArray<number>;
     blocker: number;
+    ahead?: ReadonlyArray<ClosureAhead>;
   } = {
     kind: "closureStep",
     job: 0,
@@ -3488,34 +3494,117 @@ export class LayoutSession {
         return;
       }
       case "advance": {
-        const status: KernelClosureStatus = kernel.closureAdvance(
-          handleOf(this.jobs, call.job),
-          call.budget,
-          this.query,
-        );
+        const handle = handleOf(this.jobs, call.job);
+        let prefetch = this.closurePrefetch.get(call.job);
+        if (!prefetch) {
+          prefetch = { answers: new Map(), clearing: new Map(), support: true };
+          this.closurePrefetch.set(call.job, prefetch);
+        }
+        let status: KernelClosureStatus = kernel.closureAdvance(handle, call.budget, this.query);
+        while (status === "support" || status === "clearing") {
+          const key = closureQueryKey(status, this.query);
+          const known = prefetch.answers.get(key);
+          if (!known) break;
+          prefetch.answers.delete(key);
+          const left = this.query[SUPPORT_QUERY_WORK_LEFT] ?? 0;
+          if (left <= 0) {
+            prefetch.answers.set(key, known);
+            status = "pending";
+            break;
+          }
+          kernel.closureAnswer(handle, known.supported, {
+            ids: known.skips,
+            length: known.skips.length,
+          });
+          status = kernel.closureAdvance(handle, left, this.query);
+        }
         const stepped = this.stepped;
         stepped.job = call.job;
         stepped.status = status;
         stepped.run = status === "exact" ? kernel.closureRun() : NO_RUN;
         stepped.blocker = status === "blocked" ? kernel.closureBlocker() : 0;
+        stepped.ahead =
+          status === "support" || status === "clearing"
+            ? this.closureAhead(handle, status, prefetch)
+            : NO_CLOSURE_AHEAD;
         this.reply(stepped);
         return;
       }
-      case "answer":
+      case "answer": {
         kernel.closureAnswer(handleOf(this.jobs, call.job), call.supported, {
           ids: call.skips,
           length: call.skips.length,
         });
+        const prefetch = this.closurePrefetch.get(call.job);
+        if (prefetch) {
+          const current = prefetch.current;
+          if (current)
+            rememberClosureAnswer(prefetch, current.status, current.query, call.supported);
+          prefetch.current = null;
+          for (const answer of call.ahead ?? []) {
+            prefetch.answers.set(closureQueryKey(answer.status, answer.query), answer);
+            rememberClosureAnswer(prefetch, answer.status, answer.query, answer.supported);
+          }
+        }
         return;
+      }
       case "drop":
         kernel.closureDrop(handleOf(this.jobs, call.job));
         this.jobs.delete(call.job);
+        this.closurePrefetch.delete(call.job);
         return;
       default: {
         const unhandled: never = call;
         throw new Error(`unhandled closure call ${String(unhandled)}`);
       }
     }
+  }
+
+  private closureAhead(
+    handle: number,
+    status: "support" | "clearing",
+    prefetch: ClosurePrefetch,
+  ): ReadonlyArray<ClosureAhead> {
+    const kernel = this.kernel;
+    prefetch.current = { status, query: this.query.slice() };
+    const found = new Map<string, ClosureAhead>();
+    const primary = closureQueryKey(status, this.query);
+    for (let branch = 0; branch < 2 && found.size < CLOSURE_AHEAD; branch++) {
+      const copy = kernel.closureClone(handle);
+      try {
+        const query = this.query.slice();
+        let current: KernelClosureStatus = status;
+        let budget = CLOSURE_AHEAD_WORK;
+        while ((current === "support" || current === "clearing") && budget > 0) {
+          const key = closureQueryKey(current, query);
+          const known = prefetch.answers.get(key);
+          if (known) {
+            kernel.closureAnswer(copy, known.supported, {
+              ids: known.skips,
+              length: known.skips.length,
+            });
+          } else {
+            if (key !== primary && !found.has(key)) {
+              if (found.size >= CLOSURE_AHEAD) break;
+              found.set(key, { status: current, query: query.slice() });
+            }
+            const blocker = query[CLEAR_QUERY_BLOCKER] ?? -1;
+            const predicted =
+              current === "clearing" ? (prefetch.clearing.get(blocker) ?? true) : prefetch.support;
+            kernel.closureAnswer(copy, branch === 0 ? predicted : !predicted);
+          }
+          current = kernel.closureAdvance(copy, budget, query);
+          budget =
+            current === "support" || current === "clearing"
+              ? (query[SUPPORT_QUERY_WORK_LEFT] ?? 0)
+              : 0;
+        }
+      } finally {
+        kernel.closureDrop(copy);
+      }
+      if (found.size >= CLOSURE_AHEAD / 2) break;
+    }
+    return [...found.values()];
   }
 
   private proposals(proposals: KernelProposals | null): void {
@@ -3609,4 +3698,34 @@ function copySet(from: ReadonlySet<number>, to: Set<number>): void {
   if (sameIds(from, to)) return;
   if (to.size > 0) to.clear();
   for (const value of from) to.add(value);
+}
+
+const CLOSURE_AHEAD = 64;
+const CLOSURE_AHEAD_WORK = 16384;
+const NO_CLOSURE_AHEAD: ReadonlyArray<ClosureAhead> = [];
+
+interface ClosurePrefetch {
+  readonly answers: Map<string, ClosureAheadAnswer>;
+  readonly clearing: Map<number, boolean>;
+  support: boolean;
+  current?: ClosureAhead | null;
+}
+
+function closureQueryKey(status: "support" | "clearing", query: Int32Array): string {
+  const words: number[] = [];
+  for (let k = 0; k < SUPPORT_QUERY_WORK_LEFT; k++) words.push(query[k] ?? 0);
+  if (status === "clearing") {
+    for (let k = CLEAR_QUERY_BLOCKER; k < CLEAR_QUERY_WORDS; k++) words.push(query[k] ?? -1);
+  }
+  return `${status}:${words.join(",")}`;
+}
+
+function rememberClosureAnswer(
+  prefetch: ClosurePrefetch,
+  status: "support" | "clearing",
+  query: Int32Array,
+  supported: boolean,
+): void {
+  if (status === "clearing") prefetch.clearing.set(query[CLEAR_QUERY_BLOCKER] ?? -1, supported);
+  else prefetch.support = supported;
 }

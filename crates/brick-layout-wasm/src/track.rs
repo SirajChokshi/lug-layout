@@ -1857,6 +1857,23 @@ impl State {
         slot(&mut self.tracks.jobs, job)
     }
 
+    pub fn closure_clone(&mut self, handle: u32) -> i32 {
+        let Some(job) = get(&self.tracks.jobs, handle) else {
+            return UNKNOWN_CLOSURE;
+        };
+        let Work::Closure(closure) = &job.work else {
+            return UNKNOWN_CLOSURE;
+        };
+        let copy = Job {
+            kit: job.kit,
+            clearance: job.clearance,
+            studless_tops: job.studless_tops,
+            work: Work::Closure(closure.clone()),
+            saved: Default::default(),
+        };
+        slot(&mut self.tracks.jobs, copy)
+    }
+
     pub fn closure_drop(&mut self, handle: u32) {
         if let Some(entry) = self.tracks.jobs.get_mut(handle as usize) {
             *entry = None;
@@ -2230,6 +2247,12 @@ pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32, skips: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0, skips))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_clone(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_clone(handle))
 }
 
 #[allow(unsafe_code)]

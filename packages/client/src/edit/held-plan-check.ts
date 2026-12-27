@@ -261,7 +261,12 @@ export class HeldPlanCheck {
     pose.rot = rot;
     this.issues.length = 0;
     this.tally.clear();
-    this.collect(placeable, regions);
+    try {
+      this.collect(placeable, regions);
+    } catch (error) {
+      this.placeable = null;
+      throw error;
+    }
     this.tallyIssues();
     return this.recall();
   }

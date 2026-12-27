@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 87;
+export const LAYOUT_PROTOCOL = 88;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1057,6 +1057,18 @@ export const CLEAR_QUERY_PLACED_HEADING = CLEAR_QUERY_BLOCKER + 1;
 export const CLEAR_QUERY_X_STUDS = CLEAR_QUERY_PLACED_HEADING + 1;
 export const CLEAR_QUERY_Z_STUDS = CLEAR_QUERY_X_STUDS + 2;
 export const CLEAR_QUERY_WORDS = CLEAR_QUERY_Z_STUDS + 2;
+
+export interface ClosureAhead {
+  readonly status: "support" | "clearing";
+  readonly query: Int32Array;
+}
+
+export interface ClosureAheadAnswer {
+  readonly status: "support" | "clearing";
+  readonly query: Int32Array;
+  readonly supported: boolean;
+  readonly skips: Int32Array;
+}
 
 export type ClearsModel<Frame, Skips> = (
   id: number,
@@ -4629,6 +4641,12 @@ export class LayoutKernel {
     }
     const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0, count);
     if (status < 0) throw this.failure(status);
+  }
+
+  closureClone(handle: number): number {
+    const copy = this.exports.brr_layout_closure_clone(handle);
+    if (copy < 0) throw this.failure(copy);
+    return copy;
   }
 
   closureDrop(handle: number): void {

@@ -57,6 +57,7 @@ type NoticeSource =
   | "catalog"
   | "part-meshes"
   | "frame"
+  | "converted-trains"
   | "smart-track";
 
 interface SourcedNotice extends Notice {
@@ -293,6 +294,7 @@ export class NoticeService implements INotices {
   private meshFailed = false;
   private toldFileError = false;
   private frameRefusal: string | null = null;
+  private convertedTrains: EditorSnapshot["convertedTrains"] = null;
   private toldOutcome = 0;
   private shownOutcome = 0;
   private outcomeOffer: OutcomeOffer | null = null;
@@ -450,6 +452,13 @@ export class NoticeService implements INotices {
     if (meshes.requestedMeshFailed !== this.meshFailed) {
       this.meshFailed = meshes.requestedMeshFailed;
       this.show("part-meshes", this.meshFailed ? this.partsUndrawn : null);
+    }
+    if (snapshot.convertedTrains !== this.convertedTrains) {
+      this.convertedTrains = snapshot.convertedTrains;
+      this.show(
+        "converted-trains",
+        this.convertedTrains === null ? null : { tone: "warn", text: this.convertedTrains.text },
+      );
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;

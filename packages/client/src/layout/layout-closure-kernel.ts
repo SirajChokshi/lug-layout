@@ -1,5 +1,8 @@
 import {
   CLEAR_QUERY_WORDS,
+  SUPPORT_QUERY_WORK_LEFT,
+  type ClosureAhead,
+  type ClosureAheadAnswer,
   type ClosureKernel,
   type ClosureStepped,
   type KernelClosureBegin,
@@ -14,6 +17,13 @@ interface Steps {
   inFlight: boolean;
   status: KernelClosureStatus | null;
   readonly query: Int32Array;
+  ahead: ReadonlyArray<ClosureAhead>;
+  nextAhead: number;
+  buffered: {
+    readonly supported: boolean;
+    readonly skips: Int32Array;
+    readonly ahead: ClosureAheadAnswer[];
+  } | null;
   run: ReadonlyArray<number>;
   blocker: number;
   finished: boolean;
@@ -64,6 +74,9 @@ export class LayoutClosureKernel implements ClosureKernel {
     steps.status = step.status;
     const { query } = steps;
     for (let k = 0; k < query.length; k++) query[k] = step.query[k] ?? 0;
+    steps.ahead = step.ahead ?? [];
+    steps.nextAhead = 0;
+    steps.buffered = null;
     steps.run = step.status === "exact" ? [...step.run] : NO_RUN;
     steps.blocker = step.blocker;
   };
@@ -254,6 +267,9 @@ export class LayoutClosureKernel implements ClosureKernel {
       inFlight: false,
       status: null,
       query: new Int32Array(CLEAR_QUERY_WORDS),
+      ahead: [],
+      nextAhead: 0,
+      buffered: null,
       run: NO_RUN,
       blocker: 0,
       finished: false,
@@ -281,6 +297,7 @@ export class LayoutClosureKernel implements ClosureKernel {
     if (status !== "support" && status !== "clearing") steps.status = null;
     steps.finished = FINISHED.has(status);
     query.set(steps.query);
+    if (steps.buffered) query[SUPPORT_QUERY_WORK_LEFT] = budget;
     this.run = steps.run;
     this.blocker = steps.blocker;
     return status;
@@ -304,12 +321,41 @@ export class LayoutClosureKernel implements ClosureKernel {
       return;
     }
     const steps = this.jobs.get(job);
+    const ids = skips ? skips.ids.slice(0, skips.length) : new Int32Array(0);
+    if (steps && (steps.buffered || steps.ahead.length > 0)) {
+      if (steps.buffered) {
+        const current = steps.ahead[steps.nextAhead - 1];
+        if (current) {
+          steps.buffered.ahead.push({
+            status: current.status,
+            query: current.query,
+            supported,
+            skips: ids,
+          });
+        }
+      } else {
+        steps.buffered = { supported, skips: ids, ahead: [] };
+      }
+      const next = steps.ahead[steps.nextAhead];
+      if (next) {
+        steps.nextAhead++;
+        steps.status = next.status;
+        steps.query.set(next.query);
+        return;
+      }
+      const buffered = steps.buffered;
+      steps.buffered = null;
+      steps.ahead = [];
+      steps.status = null;
+      this.link.closure({ op: "answer", job, ...buffered });
+      return;
+    }
     if (steps) steps.status = null;
     this.link.closure({
       op: "answer",
       job,
       supported,
-      skips: skips ? skips.ids.slice(0, skips.length) : new Int32Array(0),
+      skips: ids,
     });
   }
 

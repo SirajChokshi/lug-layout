@@ -551,6 +551,7 @@ export interface UnloadedCounts {
 
 export interface WorldLoadReport {
   readonly moved: Reason | null;
+  readonly converted?: ReadonlyArray<{ readonly x: number; readonly z: number }>;
   readonly unloaded: { readonly counts: UnloadedCounts; readonly reason: Reason } | null;
 }
 
@@ -616,7 +617,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
-  selectionContents(): Decoded<KitContents>;
+  kitSelectionContents(): Promise<Decoded<KitContents>>;
   holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>>;
   holdMemberFile(name: string, carried: CarriedMemberFile): Promise<HeldMemberFile>;
   trainLabels(
@@ -2264,6 +2265,8 @@ export class WorldSession implements IWorldSession {
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
     if (this.documentDirty) this.dirty.forgetStored();
+    this.touchConvertedTrains();
+    const conversions = this.editedWorld().loadReport().converted ?? null;
     this.contentSaving = this.unsavedContent();
     const mended = this.contentSaving ? this.ungrouped : [];
     this.dirty.touchShards(mended);
@@ -2320,6 +2323,7 @@ export class WorldSession implements IWorldSession {
           this.contentSaving = false;
         });
       this.dirty.accept(change);
+      if (this.current?.id === current.id) this.storedConversions = conversions;
       if (!restored) this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       if (restored) this.undoHistoryKept = null;
@@ -3287,6 +3291,7 @@ export class WorldSession implements IWorldSession {
     this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
     this.sheetSets.showWorld(this.openSheetSets);
     this.dirty.clear();
+    this.storedConversions = null;
     this.savedNotes.reset(notes);
     this.cameraDirty = false;
     this.consistsDirty = false;
@@ -3565,6 +3570,19 @@ export class WorldSession implements IWorldSession {
       this.consistsDirty = true;
       this.scheduleSave();
     }
+    if (this.canSave() && this.touchConvertedTrains()) this.scheduleSave();
+  }
+
+  private storedConversions: ReadonlyArray<{ readonly x: number; readonly z: number }> | null =
+    null;
+
+  private touchConvertedTrains(): boolean {
+    const converted = this.editedWorld().loadReport().converted;
+    if (converted === undefined || converted.length === 0 || converted === this.storedConversions)
+      return false;
+    for (const { x, z } of converted) this.dirty.touch(x, z);
+    this.consistsDirty = true;
+    return true;
   }
 
   private async loadWorld(
@@ -3691,6 +3709,7 @@ export class WorldSession implements IWorldSession {
     if (placedLate) {
       const issues = await this.editedWorld().addArrived(manifest.name);
       if (issues.length > 0) throw new Error(issueText(issues));
+      this.touchConvertedTrains();
     }
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;
@@ -5186,13 +5205,15 @@ export class WorldSession implements IWorldSession {
 
   async saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {
     let saved: ExportedWorld | null = null;
+    const contents = this.edited?.kitSelectionContents();
+    void contents?.catch(() => undefined);
     await this.fileAction(
       "saving the kit",
       async () => {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         const kitName = decode(WorldName, name.trim(), "kit name");
         if (!kitName.ok) throw new Error(issueText(kitName.issues));
-        const read = this.editedWorld().selectionContents();
+        const read = await (contents ?? this.editedWorld().kitSelectionContents());
         if (!read.ok) throw new Error(issueText(read.issues));
         const { placements, track, placed, laysThirdParty, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
@@ -5601,6 +5622,7 @@ export class WorldSession implements IWorldSession {
   private async renameOpened(name: string): Promise<string | null> {
     const current = this.current;
     if (!current?.id || current.name === name) return null;
+    if (this.touchConvertedTrains()) await this.saveNow();
     try {
       await this.repository.save(current.id, {
         header: { ...this.header(current), name },

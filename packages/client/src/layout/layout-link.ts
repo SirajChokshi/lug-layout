@@ -597,6 +597,8 @@ export class LayoutLink {
   private editorEpoch = 0;
   private readonly editorTickets = new Map<string, number>();
   private readonly editorAnswers = new Map<number, EditorAnswer | null>();
+  private readonly editorUsed = new Map<number, number>();
+  private editorPruneAt = EDITOR_TICKETS;
   private readonly engineTickets = new Map<string, number>();
   private readonly engineAnswers = new Map<number, EngineReply>();
   private epoch = 0;
@@ -919,6 +921,8 @@ export class LayoutLink {
     this.engineTickets.clear();
     this.editorTickets.clear();
     this.editorAnswers.clear();
+    this.editorUsed.clear();
+    this.editorPruneAt = EDITOR_TICKETS;
     this.editorEpoch++;
     this.engineAnswers.clear();
     this.supportAnswer = null;
@@ -1037,6 +1041,7 @@ export class LayoutLink {
         }
         if (this.editorAnswers.has(reply.ticket)) {
           this.editorAnswers.set(reply.ticket, reply.answer);
+          this.editorUsed.set(reply.ticket, ++this.uses);
         }
         this.arrive();
         return;
@@ -1608,25 +1613,41 @@ export class LayoutLink {
     const key = this.editorKey(query);
     const known = this.editorTickets.get(key);
     if (known !== undefined) {
+      this.editorUsed.set(known, ++this.uses);
       const answer = this.editorAnswers.get(known);
       if (answer) return answer;
       throw LAYOUT_PENDING;
     }
+    if (this.editorTickets.size >= this.editorPruneAt) this.pruneEditorQueries();
     const ticket = this.nextEngineTicket++;
     this.editorTickets.set(key, ticket);
     this.editorAnswers.set(ticket, null);
-    if (this.editorTickets.size > EDITOR_TICKETS) {
-      const oldest = this.editorTickets.entries().next().value;
-      if (oldest) {
-        this.editorTickets.delete(oldest[0]);
-        this.editorAnswers.delete(oldest[1]);
-      }
-    }
+    this.editorUsed.set(ticket, ++this.uses);
     this.owedReplies++;
     this.engine(call(ticket));
     const landed = this.editorAnswers.get(ticket);
     if (landed) return landed;
     throw LAYOUT_PENDING;
+  }
+
+  private pruneEditorQueries(): void {
+    const current = this.editorKey("");
+    for (const [key, ticket] of this.editorTickets) {
+      if (this.editorTickets.size < EDITOR_TICKETS) break;
+      if (
+        !key.startsWith(current) ||
+        (this.editorAnswers.get(ticket) &&
+          (this.editorUsed.get(ticket) ?? 0) <= this.previousBatchStart)
+      ) {
+        this.editorTickets.delete(key);
+        this.editorAnswers.delete(ticket);
+        this.editorUsed.delete(ticket);
+      }
+    }
+    this.editorPruneAt =
+      this.editorTickets.size < EDITOR_TICKETS
+        ? EDITOR_TICKETS
+        : this.editorTickets.size + EDITOR_TICKETS;
   }
 
   heldBy(asked: Int32Array, count: number, connections: Int32Array): void {
@@ -2650,6 +2671,7 @@ export class LayoutLink {
     this.batchStart = this.uses;
     this.arena.beginBatch();
     if (this.overflow.size > 0) this.overflow.forEach(this.pruneOverflow);
+    if (this.editorTickets.size > EDITOR_TICKETS) this.pruneEditorQueries();
   }
 
   private claim(

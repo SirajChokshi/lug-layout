@@ -31,7 +31,7 @@ import {
 } from "../commands/editor-commands.ts";
 import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
-import type { IEditor, LayoutEditIntent } from "../edit/editor.ts";
+import type { DeferredPointerGesture, IEditor, LayoutEditIntent } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
@@ -161,6 +161,7 @@ interface Drag {
   lastNdcX: number;
   lastNdcY: number;
   moved: boolean;
+  deferred: DeferredPointerGesture | null;
 }
 
 function marqueeOf(drag: Drag, clientX: number, clientY: number): Marquee {
@@ -381,6 +382,20 @@ export class InputController implements IInputController {
       if (closesOverlay(match.id)) this.shell?.closeOverlay();
       return "editor";
     }
+    if (
+      key === ESCAPE &&
+      this.drag?.deferred != null &&
+      this.drag.moved &&
+      (match.id === "cancel" || match.id === "select-tool")
+    ) {
+      this.drag.deferred.escape(() => {
+        const resolved = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+        if (resolved !== null && this.enabled(resolved.id)) {
+          this.runMatchNow(resolved, press.timeStampMs);
+        }
+      });
+      return "editor";
+    }
     const block = commandBlocker(
       match.id,
       this.editor.snapshot(),
@@ -475,11 +490,11 @@ export class InputController implements IInputController {
   }
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
+    if (match.id === "save") this.shell?.commitFocusedField?.();
     this.editor.inOrder(() => this.runMatchNow(match, eventTimeMs));
   }
 
   private runMatchNow(match: CommandMatch, eventTimeMs: number): void {
-    if (match.id === "save") this.shell?.commitFocusedField?.();
     if (match.id === "pick-slot") {
       this.keyboardPick = this.hotbar.snapshot().slots[match.slot] !== undefined;
       this.hotbar.pick(match.slot);
@@ -539,15 +554,13 @@ export class InputController implements IInputController {
     const { ndcX, ndcY } = pointer;
     if (kind === "pan") this.grabView(ndcX, ndcY);
     const pending = pointer.touch;
-    const toolDrag =
-      kind === "click" &&
-      !this.playing() &&
-      !this.viewing() &&
-      !pending &&
-      this.editor.dragStart(ndcX, ndcY);
+    const editable = kind === "click" && !this.playing() && !this.viewing() && !pending;
+    const deferred = editable ? this.editor.deferPointerGesture(ndcX, ndcY) : null;
+    const toolDrag = editable && deferred === null && this.editor.dragStart(ndcX, ndcY);
     this.editor.holdPointer(true);
     this.drag = {
       kind: toolDrag ? "tool" : kind,
+      deferred,
       pending,
       touch: pointer.touch,
       pointerId: pointer.pointerId,
@@ -613,7 +626,10 @@ export class InputController implements IInputController {
     active.pending = false;
     if (active.kind !== "click" || this.playing() || this.viewing()) return;
     this.editor.pointerMove(active.startNdcX, active.startNdcY);
-    if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
+    active.deferred = this.editor.deferPointerGesture(active.startNdcX, active.startNdcY);
+    if (active.deferred === null && this.editor.dragStart(active.startNdcX, active.startNdcY)) {
+      active.kind = "tool";
+    }
   }
 
   private panView(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
@@ -689,6 +705,20 @@ export class InputController implements IInputController {
           CLICK_SLOP_PX;
       if (crossing) active.moved = true;
       if (crossing && active.pending) this.settleTouch(active);
+      if (active.deferred !== null) {
+        active.lastX = pointer.clientX;
+        active.lastY = pointer.clientY;
+        active.lastNdcX = ndcX;
+        active.lastNdcY = ndcY;
+        this.editor.pointerMove(ndcX, ndcY);
+        active.deferred.move(ndcX, ndcY, crossing, pointer.ctrlKey || pointer.metaKey);
+        const resolved = active.deferred.kind();
+        this.publish({
+          drag: resolved,
+          marquee: resolved === "box" ? marqueeOf(active, pointer.clientX, pointer.clientY) : null,
+        });
+        return;
+      }
       if (crossing && (active.kind === "click" || active.kind === "extend")) {
         this.startDragging(active, pointer);
       } else if (active.kind === "orbit") {
@@ -723,11 +753,16 @@ export class InputController implements IInputController {
     this.drag = null;
     this.publish({ drag: null, marquee: null });
     if (cancelled) {
-      this.abandonDrag(finished.kind);
+      if (finished.deferred !== null) finished.deferred.abandon();
+      else this.abandonDrag(finished.kind);
       return;
     }
     if (finished.pending) this.settleTouch(finished);
     const { ndcX, ndcY, timeStampMs } = pointer;
+    if (finished.deferred !== null) {
+      finished.deferred.end(ndcX, ndcY, timeStampMs, finished.moved, offCanvas);
+      return;
+    }
     if (finished.kind === "tool") {
       this.editor.dragEnd(ndcX, ndcY, timeStampMs);
       return;
