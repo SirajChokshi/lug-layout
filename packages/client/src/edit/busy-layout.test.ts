@@ -600,6 +600,9 @@ it(
 
     const once = { tracks: [3], ramps: [4], times: 1 };
     expect({ nudged, turned, undone }).toEqual({ nudged: once, turned: once, undone: once });
+  },
+  TIMEOUT_MS,
+);
 
 async function afterTrain(
   atOnce: boolean,
