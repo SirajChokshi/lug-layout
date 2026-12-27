@@ -2722,22 +2722,41 @@ export class LayoutLink {
     return answer.out;
   }
 
+  private nextModelTable = 0;
+
   modelTableLater(staged: StagedModelTable): Promise<Uint32Array> {
+    const query = `modelTable:${this.nextModelTable++}`;
+    const key = `${ANY_WORLD}${query}`;
     return new Promise((resolve, reject) => {
+      const fail = (error: unknown): void => {
+        this.forgetEditorQuery(key);
+        reject(error);
+      };
       const attempt = (): void => {
         try {
-          resolve(this.modelBuild(staged));
+          const answer = this.buildQuery(query, (ticket) => ({ op: "modelBuild", ticket, staged }));
+          if (answer.op !== "modelBuild") throw LAYOUT_PENDING;
+          this.forgetEditorQuery(key);
+          resolve(answer.out);
         } catch (error) {
           if (!isLayoutPending(error)) {
-            reject(error);
+            fail(error);
             return;
           }
           this.flush();
-          void this.idle().then(attempt, reject);
+          void this.idle().then(attempt, fail);
         }
       };
       attempt();
     });
+  }
+
+  private forgetEditorQuery(key: string): void {
+    const ticket = this.editorTickets.get(key);
+    if (ticket === undefined) return;
+    this.editorTickets.delete(key);
+    this.editorAnswers.delete(ticket);
+    this.editorUsed.delete(ticket);
   }
 
   guidewayRiding(
