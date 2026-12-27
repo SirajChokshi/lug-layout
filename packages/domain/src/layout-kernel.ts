@@ -6499,6 +6499,25 @@ export class LayoutKernel {
     return status;
   }
 
+  joinedBegin(items: Float64Array, count: number): void {
+    const at =
+      (this.exports.brr_layout_floats(items.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(items, at);
+    const status = this.exports.brr_layout_joined_begin(count);
+    if (status < 0) throw this.failure(status);
+  }
+
+  joinedStep(count: number, partners: Int32Array | null): number {
+    if (partners !== null) {
+      const at = this.reserveWords(count);
+      const words = this.memoryWords();
+      for (let k = 0; k < count; k++) words[at + k] = partners[k] ?? 0;
+    }
+    const status = this.exports.brr_layout_joined_step(count, partners === null ? -1 : count);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
   supportRemove(node: number): void {
     this.exports.brr_layout_support_remove(node);
   }

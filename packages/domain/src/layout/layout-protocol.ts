@@ -99,6 +99,7 @@ export const LAYOUT_ASK = {
   builtStudsUp: 43,
   trackSnapOver: 44,
   roadCrossing: 45,
+  joinedComponents: 46,
   raySeats: 49,
   groupCheck: 50,
   groupAccepts: 51,

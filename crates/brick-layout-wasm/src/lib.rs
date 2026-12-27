@@ -10,6 +10,7 @@ mod envelope;
 #[cfg(test)]
 mod excuse_cases;
 mod faces;
+mod joined;
 mod lattice;
 mod mate;
 mod model;

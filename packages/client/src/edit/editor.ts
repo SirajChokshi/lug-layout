@@ -29460,51 +29460,29 @@ export class Editor implements IEditor, IEditedWorld {
     chosen: ReadonlyArray<PlacedModel>,
     withResting = false,
   ): ReadonlyArray<number> {
-    const parent = chosen.map((_, index) => index);
+    const parent = this.search.joinedComponents(
+      chosen.map((model) => ({
+        placement: this.searchIds.get(model.id),
+        connectors: () => this.connectedOf(model.placeable).model,
+        pose: latticePoseOf(model.handle),
+        box: model.box,
+      })),
+    );
+    if (!withResting) return parent;
     const root = (index: number): number => {
       let at = index;
       while (parent[at] !== at) at = parent[at] ?? at;
       return at;
     };
-    const carries = chosen.map((carrier) => this.searchIds.has(carrier.id));
-    const mates = new Int32Array(chosen.length);
+    const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
     this.eachTogether(chosen.length, (i) => {
       const model = chosen[i];
-      if (!model || !carries[i]) return;
-      if (chosen.some((other, j) => j !== i && carries[j] && boxesTouch(model.box, other.box))) {
-        mates[i] = this.mateCountOf(model);
+      if (!model) return;
+      for (const under of this.restsOn(model)) {
+        const j = indexOf.get(under);
+        if (j !== undefined) parent[root(i)] = root(j);
       }
     });
-    this.eachTogether(chosen.length, (j) => {
-      const carrier = chosen[j];
-      if (!carrier) return;
-      const id = this.searchIds.get(carrier.id);
-      if (id === undefined) return;
-      const touching = chosen.flatMap((model, i) =>
-        i !== j && (mates[i] ?? 0) > 0 && root(i) !== root(j) && boxesTouch(model.box, carrier.box)
-          ? [i]
-          : [],
-      );
-      if (touching.length === 0) return;
-      this.search.withdrawn(new Set([id]), () => {
-        this.eachTogether(touching.length, (k) => {
-          const i = touching[k] ?? 0;
-          const model = chosen[i];
-          if (model && this.mateCountOf(model) < (mates[i] ?? 0)) parent[root(i)] = root(j);
-        });
-      });
-    });
-    if (withResting) {
-      const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
-      this.eachTogether(chosen.length, (i) => {
-        const model = chosen[i];
-        if (!model) return;
-        for (const under of this.restsOn(model)) {
-          const j = indexOf.get(under);
-          if (j !== undefined) parent[root(i)] = root(j);
-        }
-      });
-    }
     return parent.map((_, index) => root(index));
   }
 
