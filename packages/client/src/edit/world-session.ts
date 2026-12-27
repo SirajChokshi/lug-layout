@@ -58,6 +58,7 @@ import {
   type UnderlayRecordV2,
   type LeftOutPieceV2,
   stationsFile,
+  type SignalRecordV1,
   type StationRecordV1,
   type StationRouteV1,
   isNewerStations,
@@ -170,7 +171,7 @@ import { variantSourceTag } from "../catalog/catalog-listing.ts";
 import { NOT_AN_UNDERLAY_IMAGE, underlayImageType } from "../underlay/underlay-image.ts";
 import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
-import { exportFileName } from "./export-file-name.ts";
+import { exportFileName, exportOwnerName } from "./export-file-name.ts";
 import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { turnedFrameVariantFile, type FrameTurn } from "./turned-frame-file.ts";
@@ -434,6 +435,7 @@ export interface WorldContents {
   readonly stations: ReadonlyArray<StationRecordV1>;
   readonly stationRoutes: ReadonlyArray<StationRouteV1>;
   readonly stationNextId: number;
+  readonly signals?: ReadonlyArray<SignalRecordV1>;
 }
 
 export interface StoredContents {
@@ -445,6 +447,7 @@ export interface StoredContents {
   readonly stations: ReadonlyArray<StationRecordV1>;
   readonly stationRoutes: ReadonlyArray<StationRouteV1>;
   readonly stationNextId: number;
+  readonly signals?: ReadonlyArray<SignalRecordV1>;
   readonly newerStations: NewerStationsFile | null;
   readonly document: WorldDocument;
   readonly plans: PlanState;
@@ -1021,6 +1024,7 @@ function storedContents(
       notes: worldNotes(notes),
       stations: kept?.stations ?? [],
       stationRoutes: kept?.routes ?? [],
+      signals: kept?.signals ?? [],
       stationNextId: kept === null ? 0 : (kept.nextId ?? nextStationIdOf(kept.stations)),
       newerStations: newer,
       document: worldDocument(manifest),
@@ -2587,7 +2591,7 @@ export class WorldSession implements IWorldSession {
       return;
     }
     if (notice === "edit-wanted") {
-      if (!lease.exclusive || !lease.canHandOver) return;
+      if (tab === this.tab || !lease.exclusive || !lease.canHandOver) return;
       if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
       else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
       return;
@@ -3415,7 +3419,12 @@ export class WorldSession implements IWorldSession {
   private keptStations(contents: WorldContents): StoredStations | null {
     return (
       this.current?.newerStations ??
-      stationsFile(contents.stations, contents.stationRoutes, contents.stationNextId)
+      stationsFile(
+        contents.stations,
+        contents.stationRoutes,
+        contents.stationNextId,
+        contents.signals,
+      )
     );
   }
 
@@ -4053,7 +4062,11 @@ export class WorldSession implements IWorldSession {
       });
       const worldId = current.id;
       return {
-        fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
+        fileName: exportFileName(
+          exportOwnerName(current.name, manifest.event?.title),
+          [],
+          WORLD_ARCHIVE_EXTENSION,
+        ),
         bytes,
         delivered: () => {
           if (worldId !== null) this.modelsExported(worldId, imports);
@@ -4253,7 +4266,7 @@ export class WorldSession implements IWorldSession {
       shards.map(shardEntry),
     );
     const fileName = exportFileName(
-      this.current?.name ?? "",
+      exportOwnerName(this.current?.name ?? "", event?.title),
       [region.name],
       PLAN_ARCHIVE_EXTENSION,
     );
@@ -4563,7 +4576,10 @@ export class WorldSession implements IWorldSession {
       throw new Error("the file holds no parts or track");
     }
     const stations = archive.value.stations ?? null;
-    const holdsStations = isNewerStations(stations) || (stations?.stations.length ?? 0) > 0;
+    const holdsStations =
+      isNewerStations(stations) ||
+      (stations?.stations.length ?? 0) > 0 ||
+      (stations?.signals?.length ?? 0) > 0;
     if (consists.length > 0 || notes.length > 0 || holdsStations) {
       const trains = this.editedWorld().trainLabels(consists, imports);
       throw new Error(

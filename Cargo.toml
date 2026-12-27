@@ -16,6 +16,7 @@ members = [
   "crates/brick-plugin",
   "crates/brick-roads",
   "crates/brick-rolling",
+  "crates/brick-signals",
   "crates/brick-sim-wasm",
   "crates/brick-solid",
   "crates/brick-studio",
@@ -40,6 +41,7 @@ brick-math = { path = "crates/brick-math" }
 brick-outcome = { path = "crates/brick-outcome" }
 brick-plugin = { path = "crates/brick-plugin" }
 brick-roads = { path = "crates/brick-roads" }
+brick-signals = { path = "crates/brick-signals" }
 brick-rolling = { path = "crates/brick-rolling" }
 brick-solid = { path = "crates/brick-solid" }
 brick-studio = { path = "crates/brick-studio" }

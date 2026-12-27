@@ -26,11 +26,13 @@ export function loadSession(
     obstacles: load.obstacles ?? null,
   };
   const session = createSession(scenario);
+  const trackside = load.trackside ? session.simulation.setTrackside(load.trackside) : null;
   return {
     session,
     loaded: {
       layout: session.layout,
       routes: session.simulation.routes?.offered ?? [],
+      ...(trackside ? { trackside } : {}),
     },
   };
 }

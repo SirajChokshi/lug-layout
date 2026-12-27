@@ -21,6 +21,10 @@ export class WordIndex {
     this.ordered = null;
   }
 
+  has(word: string): boolean {
+    return this.rowsOf.has(word);
+  }
+
   *uses(): Iterable<readonly [string, number]> {
     for (const [word, rows] of this.rowsOf) yield [word, rows.length];
   }

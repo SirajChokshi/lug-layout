@@ -142,6 +142,7 @@ export type {
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export { replaceChoices } from "./edit/replace-choices.ts";
+export type { SelectionColours } from "./edit/selection-colours.ts";
 export { fillGridText, OWN_SIZE_FILL_STUDS, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
@@ -425,6 +426,7 @@ export {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   SCALE_BAR,
   BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
@@ -454,6 +456,7 @@ export type {
   PlayRouteView,
   PlayRouteLines,
 } from "./play/train-play.ts";
+export type { PlaySignalState, PlaySignalView } from "./play/play-signals.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -595,6 +598,7 @@ export {
   type OutcomeSurface,
   type ReportedOutcome,
 } from "./outcomes/outcome-channel.ts";
+export type { ConfirmRequest, IConfirmations } from "./outcomes/confirmations.ts";
 export {
   actionLabel,
   outcomeText,
@@ -627,6 +631,7 @@ export { noFitText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
+  noExactJoinText,
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
@@ -734,6 +739,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
@@ -774,8 +780,13 @@ export type {
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { broughtTableCount } from "./bom/brought-tables.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
-export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
-export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
+export { SHOPPING_SECTION_LABEL, TRACK_KIND_LABEL } from "./bom/shopping-list.ts";
+export type {
+  ShoppingGroup,
+  ShoppingList,
+  ShoppingSection,
+  TrackNeeded,
+} from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   BomLine,
