@@ -597,6 +597,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     leaveOpenWorld: () => Promise<void>,
   ): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
+  takeUncoupledCars(): ReadonlyArray<{ readonly x: number; readonly z: number }>;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   settleGesture(): Promise<boolean>;
   addArrived(worldName: string): Promise<ReadonlyArray<Issue>>;
@@ -3461,6 +3462,15 @@ export class WorldSession implements IWorldSession {
       this.consistsDirty = true;
       this.scheduleSave();
     }
+    this.uncoupledCarsStand();
+  }
+
+  private uncoupledCarsStand(): void {
+    const cars = this.editedWorld().takeUncoupledCars();
+    if (cars.length === 0 || this.state.readOnly || this.current?.id == null) return;
+    for (const { x, z } of cars) this.dirty.touch(x, z);
+    this.consistsDirty = true;
+    this.scheduleSave();
   }
 
   private async loadWorld(
@@ -3587,6 +3597,7 @@ export class WorldSession implements IWorldSession {
     if (placedLate) {
       const issues = await this.editedWorld().addArrived(manifest.name);
       if (issues.length > 0) throw new Error(issueText(issues));
+      this.uncoupledCarsStand();
     }
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;

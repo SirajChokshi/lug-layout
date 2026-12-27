@@ -5130,6 +5130,7 @@ export class Editor implements IEditor, IEditedWorld {
   private stampWorld: World | null = null;
   private stampRefs: ReadonlyArray<string> | null = null;
   private worldsLoaded = 0;
+  private uncoupledCars: ReadonlyArray<{ readonly x: number; readonly z: number }> = [];
   private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
@@ -25298,6 +25299,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!restored.ok) return restored.issues;
     this.copied = this.copied && this.copiedElsewhere(this.copied);
     this.worldsLoaded += 1;
+    this.uncoupledCars = [];
     this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
@@ -25451,6 +25453,7 @@ export class Editor implements IEditor, IEditedWorld {
     const restored = new Set<PlacementHandle>();
     for (const consist of consists) {
       const split = this.splitRefused(consist);
+      this.uncoupledCars = [...this.uncoupledCars, ...split.refused];
       for (const pose of split.poses) {
         const handle = this.consists.add(pose);
         this.consistRefs.set(handle, this.history.adoptConsist(handle));
@@ -25785,6 +25788,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   openedWithOlderNumbers(): boolean {
     return this.olderNumbers;
+  }
+
+  takeUncoupledCars(): ReadonlyArray<{ readonly x: number; readonly z: number }> {
+    const cars = this.uncoupledCars;
+    this.uncoupledCars = [];
+    return cars;
   }
 
   private trainVehicle({

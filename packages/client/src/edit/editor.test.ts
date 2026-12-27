@@ -2758,7 +2758,7 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   expect(labels()).toEqual([whole]);
 }, 240_000);
 
-it("opens a world saved with a coupled car that no longer runs, naming that car and keeping it as a model", async () => {
+async function worldWithUnseatedWagons() {
   const { editor, backend, catalog, container } = await startEditor(
     [LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
@@ -2811,6 +2811,11 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
       file.sha256 === seated.sha256 ? { ...file, sha256: unseatedSha, bytes: unseated } : file,
     ),
   });
+  return { saved, unseatedSha };
+}
+
+it("opens a world saved with a coupled car that no longer runs, naming that car and keeping it as a model", async () => {
+  const { saved, unseatedSha } = await worldWithUnseatedWagons();
   const sim = new InThreadSim();
   const reopened = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -2869,6 +2874,80 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
   ).toBe(true);
   expect(await wagonsAt()).toEqual(wagonsStood);
 }, 240_000);
+
+async function wagonStoringEditor(imports: Promise<void>) {
+  return startEditor([LOCOMOTIVE.slice(4)], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new HeldImporter(
+          new InThreadModelImporter(loader, servedConnectors(loader)),
+          imports,
+          (fileName) => fileName === MY_WAGONS_FILE,
+        ),
+      );
+    bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+  });
+}
+
+it.each(["with the world", "after the world opened"] as const)(
+  "still stores a saved train's car that no longer runs, its file read %s, once the world is renamed and opened again",
+  async (arrival) => {
+    const { saved, unseatedSha } = await worldWithUnseatedWagons();
+    const files = Promise.withResolvers<void>();
+    const { editor, container } = await wagonStoringEditor(files.promise);
+    const repository = container.get(WORLD_REPOSITORY);
+    const read = await repository.readArchive(saved);
+    if (!read.ok) throw new Error(issueText(read.issues));
+    await repository.putImportedFiles(read.value.imports);
+    const { id } = await repository.create(
+      worldHeader(read.value.manifest),
+      read.value.shards,
+      read.value.notes,
+    );
+    const stored = async () => {
+      const world = await repository.read(id);
+      if (!world.ok) throw new Error(issueText(world.issues));
+      const { manifest, shards } = world.value;
+      const wagons = shards.flatMap(({ placements }) =>
+        placements.filter(({ ref }) => ref === `import:${unseatedSha}`),
+      );
+      return { name: manifest.name, trains: manifest.consists, wagons };
+    };
+    const cars = (await stored()).trains?.flatMap(({ ref, coupled = [] }) => [
+      ref,
+      ...coupled.map((car) => car.ref),
+    ]);
+    expect(cars).toEqual([LOCOMOTIVE, `import:${unseatedSha}`]);
+
+    if (arrival === "with the world") files.resolve();
+    const opening = editor.openWorld(id);
+    if (arrival === "after the world opened") {
+      await snapshotWhen(
+        editor,
+        (snapshot) => snapshot.opening !== null && snapshot.world?.id === id,
+      );
+      files.resolve();
+    }
+    expect(await opening).toBe(true);
+    await modelsIn(editor);
+    await editor.renameWorld(id, "Renamed");
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+    expect(await editor.newWorld("Second")).toBe(true);
+    expect(await editor.openWorld(id)).toBe(true);
+    await modelsIn(editor);
+
+    expect(await stored()).toEqual({
+      name: "Renamed",
+      trains: [expect.objectContaining({ ref: LOCOMOTIVE })],
+      wagons: [expect.objectContaining({ ref: `import:${unseatedSha}` })],
+    });
+    expect(editor.snapshot().placements).toBe(1);
+  },
+  240_000,
+);
 
 it("seats the More sets well car's magnet when its pinned file is imported", async () => {
   const { editor, catalog } = await startConnectingEditor();

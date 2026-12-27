@@ -318,6 +318,10 @@ class BaseplateWorld implements IEditedWorld {
     return false;
   }
 
+  takeUncoupledCars(): ReadonlyArray<{ readonly x: number; readonly z: number }> {
+    return [];
+  }
+
   async load(
     { shards, groups }: StoredContents,
     _worldName: string,
