@@ -528,26 +528,23 @@ impl CircleLattice {
         coaxial
             .iter()
             .filter_map(|span| {
-                let mut bearings: Vec<f64> = triangles[span.triangles.clone()]
+                let mut corners: Vec<(f64, Vec3)> = triangles[span.triangles.clone()]
                     .iter()
                     .flat_map(|t| t.points)
                     .map(|p| radial_vector(p, axis))
-                    .filter(|&d| d != [0.0, 0.0, 0.0])
-                    .map(|d| atan2(dot(d, e2), dot(d, e1)))
+                    .filter(|&d| !identifies_each(d, [0.0, 0.0, 0.0]))
+                    .map(|d| (atan2(dot(d, e2), dot(d, e1)), d))
                     .collect();
-                bearings.sort_by(f64::total_cmp);
-                bearings.dedup_by(|a, b| (*a - *b).abs() <= f64::EPSILON * 64.0);
-                let n = bearings.len();
-                let gaps = (0..n).map(|k| {
-                    let gap = bearings[(k + 1) % n] - bearings[k];
-                    if gap <= 0.0 {
-                        gap + 2.0 * PI
-                    } else {
-                        gap
-                    }
-                });
-                let gap = gaps.fold(f64::INFINITY, f64::min);
-                (n >= 2 && gap.is_finite()).then(|| (2.0 * PI / gap).round() as usize)
+                brick_math::sort_by(&mut corners, |a, b| a.0.total_cmp(&b.0));
+                let next = corners.iter().cycle().skip(1);
+                let gap = corners
+                    .iter()
+                    .zip(next)
+                    .filter(|(corner, next)| !same_corner(corner.1, next.1))
+                    .map(|(corner, next)| next.0 - corner.0)
+                    .map(|gap| if gap <= 0.0 { gap + 2.0 * PI } else { gap })
+                    .fold(f64::INFINITY, f64::min);
+                gap.is_finite().then(|| (2.0 * PI / gap).round() as usize)
             })
             .min()
             .unwrap_or(0)
@@ -1341,6 +1338,12 @@ fn depth_span(triangle: &Triangle, axis: &BoreAxis) -> (f64, f64) {
 
 fn inside_bore(radius: f64, inside: f64) -> bool {
     radius < inside && !identifies(radius - inside)
+}
+
+fn same_corner(a: Vec3, b: Vec3) -> bool {
+    let radius = length(a).min(length(b));
+    let on_circle = |v: Vec3| unit(v).map(|c| c * radius);
+    identifies_each(on_circle(a), on_circle(b))
 }
 
 fn same_direction(a: Vec3, b: Vec3) -> bool {
