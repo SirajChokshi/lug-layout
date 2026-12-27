@@ -220,7 +220,7 @@ fn offer_track(scene: &Scene, walker: &mut Walker, window: &WalkWindow) -> bool 
 fn holds(scene: &mut Scene, checked: &Checked, pose: LatticePose) -> bool {
     match checked.support {
         Support::Rests | Support::RestsPressingUp => true,
-        Support::Hangs | Support::RestsOnAddedPins => scene.stands_on(pose).is_some(),
+        Support::Hangs => scene.stands_on(pose).is_some(),
     }
 }
 

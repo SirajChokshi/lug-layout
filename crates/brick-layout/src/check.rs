@@ -121,7 +121,6 @@ pub enum Support {
     Hangs,
     Rests,
     RestsPressingUp,
-    RestsOnAddedPins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -757,11 +756,7 @@ impl Checker {
             self.joints.fresh();
         }
         let support = if !carried {
-            if self.bridged(worlds, query)? > 0 {
-                Support::RestsOnAddedPins
-            } else {
-                Support::Hangs
-            }
+            Support::Hangs
         } else if presses_up {
             Support::RestsPressingUp
         } else {

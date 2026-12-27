@@ -1193,11 +1193,7 @@ impl Walker {
             moving: aim.moving,
             plugin_votes: 0,
             plugin_mates: self.plugin.mates_at(pose),
-            pins: if op == CheckOp::Support {
-                aim.pins
-            } else {
-                None
-            },
+            pins: None,
         };
         Ok(checker.check(worlds, &query, op)?)
     }
@@ -1224,7 +1220,7 @@ impl Walker {
     ) -> Result<bool, WalkError> {
         match support {
             Support::Rests | Support::RestsPressingUp => Ok(true),
-            Support::Hangs | Support::RestsOnAddedPins => self.rests_loose_at(worlds, aim, pose),
+            Support::Hangs => self.rests_loose_at(worlds, aim, pose),
         }
     }
 
