@@ -154,7 +154,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const schedule = (command: "newest" | "admit" | "follow", world: World): World => {
+const schedule = (command: "newest" | "admit" | "follow" | "hand-over", world: World): World => {
   const state = join(root, "github.json");
   writeFileSync(state, JSON.stringify(world));
   execFileSync("python3", ["-c", driver, script, command], {
@@ -163,9 +163,8 @@ const schedule = (command: "newest" | "admit" | "follow", world: World): World =
       PATH: `${root}:${process.env["PATH"] ?? ""}`,
       FAKE_GITHUB: state,
       GITHUB_REPOSITORY: "example/repository",
-      GITHUB_RUN_ID: String(newer.id),
+      GITHUB_RUN_ID: command === "follow" ? "99" : String(newer.id),
       GITHUB_SHA: newer.head_sha,
-      GITHUB_JOB: command === "admit" ? "main-turn" : "follow-up",
       GITHUB_OUTPUT: join(root, "output"),
     },
     encoding: "utf8",
@@ -237,6 +236,11 @@ describe("main CI admission", () => {
     expect(answer("admit", { tip: "commit-3", runs: [newer] })).toBe("run=false");
   });
 
+  it("defers to an admitted run whose first look at main ran out of time", () => {
+    const slow = older({ jobs: [[{ ...cancelled(), name: NEWEST }, decided(RUN_STEP)]] });
+    expect(admission([slow, newer])).toBe("run=false");
+  });
+
   it("reads the other runs again after a failed read", () => {
     expect(admission([older(), newer], 1)).toBe("run=false");
   });
@@ -296,6 +300,38 @@ describe("main CI follow-up", () => {
       tip: newer.head_sha,
       runs: [older({ jobs: [[unrecorded]] }), deferred],
     });
+    expect(world.dispatched).toBeUndefined();
+  });
+});
+
+describe("a main CI run that is about to cancel itself", () => {
+  const started = [{ ref: "main", inputs: { follow_up: true } }];
+
+  it("starts CI for its own commit when the run it deferred to has just finished", () => {
+    const world = schedule("hand-over", {
+      tip: newer.head_sha,
+      runs: [older({ status: "completed" }), newer],
+    });
+    expect(world.dispatched).toEqual(started);
+  });
+
+  it("starts CI for a newer commit whose own run already deferred", () => {
+    const latest = run(3, [[cancelled(DEFER_STEP)]], { status: "completed" });
+    const world = schedule("hand-over", {
+      tip: latest.head_sha,
+      runs: [older({ status: "completed" }), newer, latest],
+    });
+    expect(world.dispatched).toEqual(started);
+  });
+
+  it("leaves main's latest commit to the full run that is still active", () => {
+    const world = schedule("hand-over", { tip: newer.head_sha, runs: [older(), newer] });
+    expect(world.dispatched).toBeUndefined();
+  });
+
+  it("leaves a newer commit to its own run that hasn't decided yet", () => {
+    const latest = run(3, [[{ ...undecided("in_progress"), name: NEWEST }]]);
+    const world = schedule("hand-over", { tip: latest.head_sha, runs: [newer, latest] });
     expect(world.dispatched).toBeUndefined();
   });
 });

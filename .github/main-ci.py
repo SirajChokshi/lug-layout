@@ -98,7 +98,8 @@ def state(run, jobs=None):
     jobs = jobs_of(run) if jobs is None else jobs
     newest = job_named(jobs, NEWEST)
     turn = job_named(jobs, TURN)
-    if left_to_a_later_run(newest) or left_to_a_later_run(turn):
+    left = succeeded(newest, DEFER_STEP) or left_to_a_later_run(newest if turn is None else turn)
+    if left and not succeeded(turn, RUN_STEP):
         return "deferred"
     if turn is None and newest is not None:
         return "failed" if run.get("status") == "completed" else "undecided"
@@ -177,21 +178,24 @@ def decide(question):
     return True
 
 
-def follow():
+def follow(deferring=False):
+    own = int(os.environ["GITHUB_RUN_ID"])
     tip = main_tip()
-    for run in active_runs():
-        if os.environ.get("GITHUB_JOB") == "main-continue" and str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
-            continue
-        if state(run) in {"full", "undecided"} and still_active(run):
-            print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
-            return
     query = urllib.parse.urlencode({"branch": "main", "head_sha": tip})
     for run in pages(f"{RUNS}?{query}", "workflow_runs"):
-        if eligible(run) and state(run) != "deferred":
+        if eligible(run) and not (deferring and run["id"] == own) and state(run) != "deferred":
             print(f"Latest main commit {tip} already has CI run {run['id']}.")
+            return
+    for run in active_runs():
+        if run["id"] != own and state(run) in {"full", "undecided"} and still_active(run):
+            print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
             return
     api("actions/workflows/ci.yml/dispatches", "POST", {"ref": "main", "inputs": {"follow_up": True}})
     print(f"Started CI for latest main commit {tip}.")
+
+
+def hand_over():
+    follow(deferring=True)
 
 
 def deploy():
@@ -202,16 +206,16 @@ def deploy():
 
 def main():
     questions = {"newest": is_newest, "admit": admit}
-    if len(sys.argv) != 2 or sys.argv[1] not in {*questions, "follow", "deploy"}:
-        raise SystemExit("usage: main-ci.py newest|admit|follow|deploy")
-    if sys.argv[1] == "deploy":
-        deploy()
-    elif sys.argv[1] in questions:
-        run = decide(questions[sys.argv[1]])
+    actions = {"follow": follow, "hand-over": hand_over, "deploy": deploy}
+    command = sys.argv[1] if len(sys.argv) == 2 else None
+    if command in questions:
+        run = decide(questions[command])
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
             file.write(f"run={'true' if run else 'false'}\n")
+    elif command in actions:
+        actions[command]()
     else:
-        follow()
+        raise SystemExit("usage: main-ci.py newest|admit|follow|hand-over|deploy")
 
 
 if __name__ == "__main__":
