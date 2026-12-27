@@ -777,6 +777,7 @@ import {
   importAction,
   importOutcome,
   importSkips,
+  namedFile,
   NO_SKIPS,
   unreadConnectorParts,
   withReason,
@@ -1802,7 +1803,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(reach: PartReach): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
-  openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
+  openBlueBrickFile(file: ModelFileInput, beside?: ReadonlyArray<string>): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
@@ -9907,7 +9908,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  async openBlueBrickFile(file: ModelFileInput): Promise<boolean> {
+  async openBlueBrickFile(
+    file: ModelFileInput,
+    beside: ReadonlyArray<string> = [],
+  ): Promise<boolean> {
     const shown = {
       file: file.name,
       item: null,
@@ -9922,11 +9926,18 @@ export class Editor implements IEditor, IEditedWorld {
     ).catch((error: unknown) => (error instanceof ImportCancelled ? error : errorText(error)));
     const action = blueBrickAction(file.name);
     if (opened instanceof ImportCancelled) return this.layoutCancelled(action);
+    const leftOut = beside.map(namedFile);
+    const leftOutReasons = leftOut.length === 0 ? [] : [reasonFor(REASON.besideMap, leftOut)];
     if (typeof opened === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
-      reportRefused(this.outcomes, action, explained(opened), "document");
+      this.outcomes.report(
+        action,
+        settleOutcome([], [explained(opened), ...leftOutReasons], "refused"),
+        "document",
+      );
       return false;
     }
+    const told = opened.reason === null ? [] : [explained(opened.reason)];
     this.update({ modelImport: { ...shown, status: "opened", reason: opened.reason } });
     this.outcomes.report(
       action,
@@ -9936,8 +9947,14 @@ export class Editor implements IEditor, IEditedWorld {
             kind: "added",
             subject: { kind: SUBJECT.world, id: this.state.world?.id ?? file.name },
           },
+          ...leftOut.map((subject): Change => ({
+            kind: "skipped",
+            subject,
+            count: 1,
+            reason: 0,
+          })),
         ],
-        opened.reason === null ? [] : [explained(opened.reason)],
+        [...leftOutReasons, ...told],
         "refused",
       ),
       "document",

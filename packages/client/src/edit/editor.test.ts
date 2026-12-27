@@ -58762,6 +58762,25 @@ describe("BlueBrick maps", () => {
     );
   }, 240_000);
 
+  it("names the files dropped with a map, which opens on its own, whether the map opens or not", async () => {
+    const { editor, container } = await startImportingEditor();
+    const said = () => saidLast(container.get(OUTCOMES));
+
+    const notAMap = { name: "notes.bbm", bytes: new TextEncoder().encode("not a map") };
+    await editor.openBlueBrickFile(notAMap, ["shed.ldr"]);
+    const refused = said()?.detail;
+    await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"), ["shed.ldr", "yard.bbm"]);
+
+    expect(refused).toMatch(
+      /; shed\.ldr was left out, because a BlueBrick map opens on its own: drop it again separately$/u,
+    );
+    expect(said()).toMatchObject({
+      headline: '"club-square.bbm" opened as a world, skipped 2 files',
+      detail:
+        "shed.ldr and yard.bbm were left out, because a BlueBrick map opens on its own: drop them again separately; Left out: 3811.14 (1): colour not offered (Yellow).",
+    });
+  }, 240_000);
+
   it("places nothing of a map in another world a builder opens while the map's parts are still loading, and says to import it again", async () => {
     const { editor } = await startImportingEditor();
     await editor.newWorld("Club show");
