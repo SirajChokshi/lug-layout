@@ -236,12 +236,19 @@ export async function uploadPublication<TPin>(
   return { uploaded, present };
 }
 
-function isPublicationPublished<TPin>(
+export async function isPublicationPublished<TPin>(
   publication: Publication<TPin>,
-  store: ObjectStore,
+  store: Pick<PrunableStore, "has" | "get">,
   pin: TPin,
 ): Promise<boolean> {
-  return store.has(publicationIndexKey(publication, pin));
+  const index = await store.get(publicationIndexKey(publication, pin));
+  if (index === undefined) return false;
+  const { indexes, leaves } = publication.list(publication.indexFile, index, pin);
+  const filesBesideIndexes = indexes.length === 0 ? [] : leaves;
+  const stored = await Promise.all(
+    filesBesideIndexes.map((file) => store.has(objectKey(publication, file))),
+  );
+  return stored.every(Boolean);
 }
 
 export async function verifyServedPublication<TPin>(

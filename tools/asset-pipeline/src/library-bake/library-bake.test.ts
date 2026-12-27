@@ -24,6 +24,7 @@ import { afterEach, expect, it } from "vitest";
 import { liveBundleLibraryBakeIndexes } from "../pointer/live-bundles.ts";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
 import {
+  isPublicationPublished,
   movePointer,
   publicationIndexKey,
   pruneUnreferenced,
@@ -261,6 +262,36 @@ it("packs a world's compiled parts with their records, and the GLBs of those the
   await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
   const kept = await libraryBakePointer.references(pin.index, (key) => store.get(key));
   expect(kept.files.map(({ key }) => key)).toContain(`library-bake/${pack.file}`);
+});
+
+it("publishes a library again when an earlier release's prune deleted a pack its index names, and uploads only that pack", async () => {
+  const inputs = await build([[{ id: "ldraw:3001" }, { id: "ldraw:3040b" }]]);
+  const pin = await assembleLibraryBake({
+    ...inputs,
+    source: SOURCE,
+    options: OPTIONS,
+    packs: { town: { parts: ["ldraw:3001"], outsideBundle: [] } },
+  });
+  const [pack] = (await readIndex(inputs.out)).packs ?? [];
+  if (!pack) throw new Error("no pack");
+  const store = new MemoryStore();
+  const isPublished = () => isPublicationPublished(libraryBakePublication, store, pin);
+  const upload = () => uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
+
+  const beforeUpload = await isPublished();
+  await upload();
+  const uploaded = await isPublished();
+  await store.delete([`library-bake/${pack.file}`]);
+  const pruned = await isPublished();
+  const restored = await upload();
+
+  expect({ beforeUpload, uploaded, pruned }).toEqual({
+    beforeUpload: false,
+    uploaded: true,
+    pruned: false,
+  });
+  expect(restored.uploaded).toBe(1);
+  expect(await isPublished()).toBe(true);
 });
 
 it("lists failures and ships no file for them, files a part whatever licences its sources name, and files a glyph issue in place of its glyph", async () => {
