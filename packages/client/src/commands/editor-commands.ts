@@ -1199,9 +1199,10 @@ function worldBlocker(
         ? REASON.editorStopped
         : REASON.editorLoading,
     );
-  if (id === "export-world" && snapshot.status === "stopped") return null;
+  const exporting = id === "export-world" || id === "export-ldraw";
+  if (exporting && snapshot.status === "stopped") return null;
   if (snapshot.status !== "ready") return notReady(snapshot);
-  if (id === "export-world" || id === "export-ldraw") return null;
+  if (exporting) return null;
   if (id === "save-plan") return snapshot.activePlan === null ? refused(REASON.noPlan) : null;
   if (play !== undefined && inPlay(play.status)) return refused(REASON.playing);
   switch (id) {

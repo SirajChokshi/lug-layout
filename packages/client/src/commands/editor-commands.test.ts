@@ -350,12 +350,17 @@ describe("file commands", () => {
     ]).toEqual([false, true, true, true]);
   });
 
-  it("still exports the open world once the editor has stopped, when nothing else can get its edits out, and exports nothing while it loads", () => {
-    expect([
-      live({ ...ready, status: "stopped", error: "Error: WebGL2 context lost" }),
-      live({ ...ready, status: "loading" }),
-      live({ ...ready, status: "stopped", world: null }),
-    ]).toEqual([["export-world"], [], []]);
+  it("still exports the open world and its LDraw file once the editor has stopped, when nothing else can get its edits out, and exports nothing while it loads", () => {
+    const snapshots: ReadonlyArray<EditorSnapshot> = [
+      { ...ready, status: "stopped", error: "Error: WebGL2 context lost" },
+      { ...ready, status: "loading" },
+      { ...ready, status: "stopped", world: null },
+    ];
+    expect(
+      snapshots.map((snapshot) =>
+        [...FILE_COMMANDS, "export-ldraw" as const].filter((id) => commandEnabled(id, snapshot)),
+      ),
+    ).toEqual([["export-world", "export-ldraw"], [], []]);
   });
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
