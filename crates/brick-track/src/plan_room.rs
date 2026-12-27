@@ -1,9 +1,13 @@
 use std::cmp::Ordering;
 
 use crate::plan_track::{
-    laid_findings, Exact, ExactFrame, ExactPoint, ExactSegment, LaidPiece, Outline, PlanRegion,
-    Rect, OFF_TABLES, OVERHANGS_TABLES,
+    laid_findings, Exact, ExactFrame, LaidPiece, Outline, PlanRegion, Rect, OFF_TABLES,
+    OVERHANGS_TABLES,
 };
+
+mod slide;
+
+use slide::Track;
 
 pub const ROOM_UNPLANNED: u32 = 0;
 pub const ROOM_FITS: u32 = 1;
@@ -26,13 +30,6 @@ struct Table {
     surface: Box2,
     grown: Box2,
     group: usize,
-}
-
-#[derive(Clone)]
-struct Line {
-    a: Exact,
-    b: Exact,
-    c: Exact,
 }
 
 fn le(a: &Exact, b: &Exact) -> bool {
@@ -61,10 +58,6 @@ fn max(a: &Exact, b: &Exact) -> Exact {
 
 fn zero() -> Exact {
     Exact::whole(0.into())
-}
-
-fn one() -> Exact {
-    Exact::whole(1.into())
 }
 
 impl Box2 {
@@ -107,17 +100,20 @@ impl Box2 {
         dx.mul(&dx).add(&dz.mul(&dz))
     }
 
-    fn holds(&self, x: &Exact, z: &Exact) -> bool {
-        le(&self.min_x, x) && le(x, &self.max_x) && le(&self.min_z, z) && le(z, &self.max_z)
+    fn contains(&self, inner: &Box2) -> bool {
+        le(&self.min_x, &inner.min_x)
+            && le(&inner.max_x, &self.max_x)
+            && le(&self.min_z, &inner.min_z)
+            && le(&inner.max_z, &self.max_z)
     }
 
-    fn corners(&self) -> [(Exact, Exact); 4] {
-        [
-            (self.min_x.clone(), self.min_z.clone()),
-            (self.min_x.clone(), self.max_z.clone()),
-            (self.max_x.clone(), self.min_z.clone()),
-            (self.max_x.clone(), self.max_z.clone()),
-        ]
+    fn quarter_turned(&self) -> Box2 {
+        Box2 {
+            min_x: self.max_z.neg(),
+            min_z: self.min_x.clone(),
+            max_x: self.min_z.neg(),
+            max_z: self.max_x.clone(),
+        }
     }
 
     fn union(&self, other: &Box2) -> Box2 {
@@ -164,31 +160,6 @@ fn tables_of(frame: &ExactFrame, regions: &[PlanRegion]) -> Vec<Table> {
     tables
 }
 
-fn bounds_of(segments: &[ExactSegment]) -> Option<Box2> {
-    let mut bound: Option<Box2> = None;
-    for segment in segments {
-        for point in segment {
-            let x = point.real();
-            let z = point.imaginary();
-            bound = Some(match bound {
-                None => Box2 {
-                    min_x: x.clone(),
-                    min_z: z.clone(),
-                    max_x: x,
-                    max_z: z,
-                },
-                Some(all) => Box2 {
-                    min_x: min(&all.min_x, &x),
-                    min_z: min(&all.min_z, &z),
-                    max_x: max(&all.max_x, &x),
-                    max_z: max(&all.max_z, &z),
-                },
-            });
-        }
-    }
-    bound
-}
-
 fn chosen_group(tables: &[Table], track: &Box2) -> Option<usize> {
     let groups = tables.iter().map(|table| table.group + 1).max()?;
     let mut areas = vec![zero(); groups];
@@ -209,259 +180,6 @@ fn chosen_group(tables: &[Table], track: &Box2) -> Option<usize> {
             .min_by(|a, b| a.surface.apart(track).compare(&b.surface.apart(track)))
             .map(|table| table.group)
     })
-}
-
-fn inside(tables: &[Box2], x: &Exact, z: &Exact) -> bool {
-    tables.iter().any(|table| table.holds(x, z))
-}
-
-fn sorted(values: &mut Vec<Exact>) {
-    values.sort_by(Exact::compare);
-    values.dedup_by(|a, b| a.same(b));
-}
-
-fn segment_inside(tables: &[Box2], [a, b]: &ExactSegment, dx: &Exact, dz: &Exact) -> bool {
-    let ax = a.real().add(dx);
-    let az = a.imaginary().add(dz);
-    let ex = b.real().sub(&a.real());
-    let ez = b.imaginary().sub(&a.imaginary());
-    let bx = ax.add(&ex);
-    let bz = az.add(&ez);
-    if !inside(tables, &ax, &az) || !inside(tables, &bx, &bz) {
-        return false;
-    }
-    let mut cuts = vec![zero(), one()];
-    let mut cut = |t: Exact| {
-        if lt(&zero(), &t) && lt(&t, &one()) {
-            cuts.push(t);
-        }
-    };
-    for table in tables {
-        if !ex.is_zero() {
-            cut(table.min_x.sub(&ax).div(&ex));
-            cut(table.max_x.sub(&ax).div(&ex));
-        }
-        if !ez.is_zero() {
-            cut(table.min_z.sub(&az).div(&ez));
-            cut(table.max_z.sub(&az).div(&ez));
-        }
-    }
-    sorted(&mut cuts);
-    cuts.windows(2).all(|pair| {
-        let t = pair[0].add(&pair[1]).half();
-        inside(tables, &ax.add(&ex.mul(&t)), &az.add(&ez.mul(&t)))
-    })
-}
-
-fn reflex_corners(tables: &[Box2]) -> Vec<(Exact, Exact)> {
-    let mut corners: Vec<(Exact, Exact)> = Vec::new();
-    let xs: Vec<Exact> = tables
-        .iter()
-        .flat_map(|t| [t.min_x.clone(), t.max_x.clone()])
-        .collect();
-    let zs: Vec<Exact> = tables
-        .iter()
-        .flat_map(|t| [t.min_z.clone(), t.max_z.clone()])
-        .collect();
-    for table in tables {
-        for (x, z) in table.corners() {
-            let left = xs.iter().filter(|v| lt(v, &x)).max_by(|a, b| a.compare(b));
-            let right = xs.iter().filter(|v| lt(&x, v)).min_by(|a, b| a.compare(b));
-            let below = zs.iter().filter(|v| lt(v, &z)).max_by(|a, b| a.compare(b));
-            let above = zs.iter().filter(|v| lt(&z, v)).min_by(|a, b| a.compare(b));
-            let (Some(left), Some(right), Some(below), Some(above)) = (left, right, below, above)
-            else {
-                continue;
-            };
-            let sides = [left.add(&x).half(), right.add(&x).half()];
-            let ends = [below.add(&z).half(), above.add(&z).half()];
-            let around = sides
-                .iter()
-                .flat_map(|sx| ends.iter().map(move |sz| (sx, sz)))
-                .filter(|(sx, sz)| inside(tables, sx, sz))
-                .count();
-            if around == 3 && !corners.iter().any(|(cx, cz)| cx.same(&x) && cz.same(&z)) {
-                corners.push((x, z));
-            }
-        }
-    }
-    corners
-}
-
-fn kept(values: &mut Vec<Exact>, lo: &Exact, hi: &Exact) {
-    values.retain(|value| le(lo, value) && le(value, hi));
-    sorted(values);
-}
-
-struct Search<'a> {
-    segments: &'a [ExactSegment],
-    tables: &'a [Box2],
-}
-
-impl Search<'_> {
-    fn fits_at(&self, dx: &Exact, dz: &Exact) -> bool {
-        self.segments
-            .iter()
-            .all(|segment| segment_inside(self.tables, segment, dx, dz))
-    }
-
-    fn box_fits(&self, track: &Box2) -> bool {
-        let boxed = [
-            [
-                Exact::plane(&track.min_x, &track.min_z),
-                Exact::plane(&track.max_x, &track.min_z),
-            ],
-            [
-                Exact::plane(&track.max_x, &track.min_z),
-                Exact::plane(&track.max_x, &track.max_z),
-            ],
-            [
-                Exact::plane(&track.max_x, &track.max_z),
-                Exact::plane(&track.min_x, &track.max_z),
-            ],
-            [
-                Exact::plane(&track.min_x, &track.max_z),
-                Exact::plane(&track.min_x, &track.min_z),
-            ],
-        ];
-        self.tables.iter().any(|across| {
-            self.tables.iter().any(|down| {
-                let dx = across.min_x.sub(&track.min_x);
-                let dz = down.min_z.sub(&track.min_z);
-                boxed
-                    .iter()
-                    .all(|side| segment_inside(self.tables, side, &dx, &dz))
-            })
-        })
-    }
-
-    fn fits_somewhere(&self, track: &Box2, span: &Box2) -> bool {
-        let wide = track.max_x.sub(&track.min_x);
-        let deep = track.max_z.sub(&track.min_z);
-        if lt(&span.max_x.sub(&span.min_x), &wide) || lt(&span.max_z.sub(&span.min_z), &deep) {
-            return false;
-        }
-        if self.box_fits(track) {
-            return true;
-        }
-        let low_x = span.min_x.sub(&track.min_x);
-        let low_z = span.min_z.sub(&track.min_z);
-        let high_x = span.max_x.sub(&track.max_x);
-        let high_z = span.max_z.sub(&track.max_z);
-        let mut xs = vec![low_x.clone(), high_x.clone()];
-        let mut zs = vec![low_z.clone(), high_z.clone()];
-        let mut lines_x: Vec<Exact> = self
-            .tables
-            .iter()
-            .flat_map(|t| [t.min_x.clone(), t.max_x.clone()])
-            .collect();
-        let mut lines_z: Vec<Exact> = self
-            .tables
-            .iter()
-            .flat_map(|t| [t.min_z.clone(), t.max_z.clone()])
-            .collect();
-        sorted(&mut lines_x);
-        sorted(&mut lines_z);
-        let mut vertices: Vec<(Exact, Exact)> = Vec::new();
-        for point in self.segments.iter().flatten() {
-            let (x, z) = (point.real(), point.imaginary());
-            if !vertices.iter().any(|(vx, vz)| vx.same(&x) && vz.same(&z)) {
-                vertices.push((x, z));
-            }
-        }
-        for (vx, vz) in &vertices {
-            for line in &lines_x {
-                xs.push(line.sub(vx));
-            }
-            for line in &lines_z {
-                zs.push(line.sub(vz));
-            }
-        }
-        let corners = reflex_corners(self.tables);
-        let mut slanted: Vec<Line> = Vec::new();
-        for [a, b] in self.segments {
-            let ex = b.real().sub(&a.real());
-            let ez = b.imaginary().sub(&a.imaginary());
-            if ex.is_zero() || ez.is_zero() {
-                continue;
-            }
-            for (cx, cz) in &corners {
-                let line = Line {
-                    a: ez.clone(),
-                    b: ex.neg(),
-                    c: ez
-                        .mul(&cx.sub(&a.real()))
-                        .sub(&ex.mul(&cz.sub(&a.imaginary()))),
-                };
-                let known = slanted.iter().any(|other| {
-                    line.a.mul(&other.b).sub(&other.a.mul(&line.b)).is_zero()
-                        && line.a.mul(&other.c).sub(&other.a.mul(&line.c)).is_zero()
-                });
-                if !known {
-                    slanted.push(line);
-                }
-            }
-        }
-        for (i, one_line) in slanted.iter().enumerate() {
-            for z in &zs {
-                xs.push(one_line.c.sub(&one_line.b.mul(z)).div(&one_line.a));
-            }
-            for other in &slanted[i + 1..] {
-                let det = one_line.a.mul(&other.b).sub(&other.a.mul(&one_line.b));
-                if !det.is_zero() {
-                    xs.push(
-                        one_line
-                            .c
-                            .mul(&other.b)
-                            .sub(&other.c.mul(&one_line.b))
-                            .div(&det),
-                    );
-                }
-            }
-        }
-        kept(&mut xs, &low_x, &high_x);
-        kept(&mut zs, &low_z, &high_z);
-        let mut columns = Vec::with_capacity(xs.len() * 2);
-        for pair in xs.windows(2) {
-            columns.push(pair[0].clone());
-            columns.push(pair[0].add(&pair[1]).half());
-        }
-        columns.push(high_x);
-        for x in &columns {
-            let mut rows = zs.clone();
-            for line in &slanted {
-                let z = line.c.sub(&line.a.mul(x)).div(&line.b);
-                if le(&low_z, &z) && le(&z, &high_z) {
-                    rows.push(z);
-                }
-            }
-            sorted(&mut rows);
-            for (index, z) in rows.iter().enumerate() {
-                if self.fits_at(x, z) {
-                    return true;
-                }
-                if index > 0 && self.fits_at(x, &rows[index - 1].add(z).half()) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-}
-
-fn turned(segments: &[ExactSegment], quarters: usize) -> Vec<ExactSegment> {
-    segments
-        .iter()
-        .map(|segment| {
-            segment.clone().map(|point| {
-                let mut point: ExactPoint = point;
-                for _ in 0..quarters % QUARTER_TURNS {
-                    point = point.quarter_turn();
-                }
-                point
-            })
-        })
-        .collect()
 }
 
 fn push_float(out: &mut Vec<u32>, value: f64) {
@@ -489,7 +207,7 @@ pub fn laid_room(
             .get(piece.outline)
             .is_some_and(|o| o.ends.len() > 2)
     }));
-    let Some(track) = bounds_of(&segments) else {
+    let Some(shape) = Track::of(&segments) else {
         out.extend([ROOM_UNPLANNED, 0]);
         for _ in 0..4 {
             push_float(&mut out, 0.0);
@@ -497,9 +215,10 @@ pub fn laid_room(
         out.push(branching);
         return Some(out);
     };
+    let track = &shape.bounds;
     let wide = frame.ldu(&track.max_x.sub(&track.min_x));
     let deep = frame.ldu(&track.max_z.sub(&track.min_z));
-    let Some(group) = chosen_group(&tables, &track) else {
+    let Some(group) = chosen_group(&tables, track) else {
         out.extend([ROOM_UNPLANNED, 0]);
         push_float(&mut out, wide);
         push_float(&mut out, deep);
@@ -528,13 +247,12 @@ pub fn laid_room(
     let reach = reach.unwrap_or_else(|| span.clone());
     let off = out.iter().any(|&found| found & OFF != 0);
     let fits_turned = |quarters: usize| {
-        let shape = turned(&segments, quarters);
-        let bound = bounds_of(&shape).unwrap_or_else(|| track.clone());
-        Search {
-            segments: &shape,
-            tables: &grown,
-        }
-        .fits_somewhere(&bound, &reach)
+        let turned =
+            |area: &Box2| (0..quarters).fold(area.clone(), |area, _| area.quarter_turned());
+        shape.slides_onto(
+            &grown.iter().map(turned).collect::<Vec<_>>(),
+            &turned(&reach),
+        )
     };
     let fit = if !off {
         ROOM_FITS
@@ -571,12 +289,10 @@ pub fn on_one_table(
             let outline = outlines.get(piece.outline)?;
             let mut segments = Vec::new();
             frame.segments(outline, &piece.pose, &mut segments);
-            let held = tables.iter().any(|table| {
-                segments.iter().all(|segment| {
-                    segment_inside(std::slice::from_ref(table), segment, &zero(), &zero())
-                })
-            });
-            Some(u32::from(tables.is_empty() || held))
+            let held = tables.is_empty()
+                || Track::of(&segments)
+                    .is_none_or(|track| tables.iter().any(|table| table.contains(&track.bounds)));
+            Some(u32::from(held))
         })
         .collect()
 }
@@ -585,6 +301,7 @@ pub fn on_one_table(
 mod tests {
     use super::*;
     use crate::plan_track::OutlineEdge;
+    use brick_math::trig::{cos, sin};
     use brick_math::zeta16::Pose16;
 
     const UNIT: i64 = 1 << 10;
@@ -638,7 +355,7 @@ mod tests {
             pose,
             bounds: {
                 let frame = ExactFrame::of(&[], std::slice::from_ref(outline), &[]);
-                let bound = bounds_of(&segments).expect("an outline has edges");
+                let bound = Track::of(&segments).expect("an outline has edges").bounds;
                 rect(
                     frame.ldu(&bound.min_x),
                     frame.ldu(&bound.min_z),
@@ -751,6 +468,33 @@ mod tests {
         assert_eq!(
             verdict(&room(&tables, &wedge, [-10, 0], false), 1).0,
             ROOM_OFF_HERE
+        );
+    }
+
+    #[test]
+    fn a_round_track_fits_past_a_cut_corner_but_not_onto_an_elbow_of_tables() {
+        let round: Vec<[i64; 2]> = (0..512)
+            .map(|k| {
+                let turn = f64::from(k) * std::f64::consts::TAU / 512.0;
+                [cos(turn), sin(turn)].map(|along| (along * 900.0).round() as i64)
+            })
+            .collect();
+        let round = polygon(&round);
+        let cut_corner = vec![region(vec![
+            rect(0.0, 0.0, 1920.0, 1680.0),
+            rect(0.0, 1680.0, 1680.0, 1920.0),
+        ])];
+        assert_eq!(
+            verdict(&room(&cut_corner, &round, [10, 10], true), 1).0,
+            ROOM_OFF_HERE
+        );
+        let elbow = vec![region(vec![
+            rect(0.0, 0.0, 1920.0, 960.0),
+            rect(0.0, 960.0, 960.0, 1920.0),
+        ])];
+        assert_eq!(
+            verdict(&room(&elbow, &round, [48, 48], true), 1).0,
+            ROOM_TOO_BIG
         );
     }
 
