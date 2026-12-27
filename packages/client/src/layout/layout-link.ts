@@ -2623,7 +2623,7 @@ export class LayoutLink {
       cursor += 3 + tail;
       const answerCount = words[cursor] ?? 0;
       const answerAt = argsAt + argCount;
-      this.reserveHoverArena(answerCount);
+      this.reserveHoverArena(argCount + answerCount);
       const stored = this.hoverArena;
       for (let k = 0; k < answerCount; k++) stored[answerAt + k] = words[cursor + 1 + k] ?? 0;
       cursor += 1 + answerCount;

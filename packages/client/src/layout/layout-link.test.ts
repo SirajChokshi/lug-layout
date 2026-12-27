@@ -44,6 +44,7 @@ const QUESTIONS_AT_ONCE = 5000;
 const JOBS_IN_TURN = 20;
 const TURNS_EACH = 6;
 const HOVERED_SPOT = 7;
+const LONG_QUESTION_WORDS = 3000;
 const SPOTS_HOVERED = 200;
 const HOVER_SWEEPS = 20;
 const NO_DRIVE = { until: () => undefined };
@@ -435,6 +436,34 @@ it("keeps the second half of a hover's answer though thousands of questions were
   await passMessages();
 
   pointAt(HOVERED_SPOT);
+  expect(link.ask(LAYOUT_ASK.accepts).next()).toBe(42);
+});
+
+it("reads the answer to a first hover whose question fills all the room hovers have", async () => {
+  let asked = 0;
+  const { link } = await linkHovering(() => [
+    1,
+    0,
+    HOVER_FOLLOW.none,
+    LAYOUT_ASK.accepts,
+    asked,
+    0,
+    1,
+    42,
+  ]);
+  const askAboutMany = (): void => {
+    const words = link.request();
+    for (let k = 0; k < LONG_QUESTION_WORDS; k++) words.push(k);
+    asked = words.count;
+  };
+  askAboutMany();
+  expect(() => link.hover({ model: -1, volumes: -1, baseTop: 0, flags: 0, turnWalk: 0 })).toThrow(
+    "hasn't answered yet",
+  );
+  link.flush();
+  await link.idle();
+
+  askAboutMany();
   expect(link.ask(LAYOUT_ASK.accepts).next()).toBe(42);
 });
 
