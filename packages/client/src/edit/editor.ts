@@ -11360,8 +11360,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layOnPiers(prepared, layer, change, lay, eventTimeMs, used);
       return;
     }
-    const depth = this.history.undoDepth;
-    const redo = this.history.redoDepth;
+    const { revision } = this.history;
     this.tracks.setPiering(true);
     this.catalogRecovered("piers");
     this.update(this.tracks.view());
@@ -11377,9 +11376,7 @@ export class Editor implements IEditor, IEditedWorld {
         return this.whenLayoutAnswers(() => {
           this.tracks.setPiering(false);
           const unchanged =
-            this.trackWorld.drawing() === track &&
-            this.history.undoDepth === depth &&
-            this.history.redoDepth === redo;
+            this.trackWorld.drawing() === track && this.history.revision === revision;
           if (!unchanged) {
             this.tracks.abandonLay();
             this.update(this.tracks.view());
