@@ -8777,6 +8777,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   };
 
+  private readonly showLateCrossings = (): void => {
+    this.showCrossingsNow();
+    this.settleOr("checked track view", this.publishCheckedTrack);
+  };
+
   private writeObstacleBoxes(
     placeable: Placeable,
     x: number,
@@ -11443,17 +11448,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setTrackRampPlates(plates: number): void {
-    if (!this.tracks.setRampPlates(plates)) return;
-    if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
-    else this.repaintTrackPreview();
-    this.update(this.tracks.view());
+    this.settleEdit(() => {
+      if (!this.tracks.setRampPlates(plates)) return;
+      if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
+      else this.repaintTrackPreview();
+      this.update(this.tracks.view());
+    });
   }
 
   setTrackBuildPiers(on: boolean): void {
-    if (this.state.readOnly) return;
-    this.tracks.setBuildPiers(on);
-    this.preparePiers();
-    this.update(this.tracks.view());
+    this.settleEdit(() => {
+      if (this.state.readOnly) return;
+      this.tracks.setBuildPiers(on);
+      this.preparePiers();
+      this.update(this.tracks.view());
+    });
   }
 
   cycleTrackChoice(step: 1 | -1): void {
@@ -11524,13 +11533,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseTrackBrush(brush: string): void {
-    const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
-    if (!choice) return;
-    if (this.state.mode === "track" && choice.tool !== null) {
-      this.chooseItemNow(choice.tool);
-      return;
-    }
-    if (this.tracks.chooseBrush(brush)) this.update(this.tracks.view());
+    this.settleEdit(() => {
+      const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
+      if (!choice) return;
+      if (this.state.mode === "track" && choice.tool !== null) {
+        this.chooseItemNow(choice.tool);
+        return;
+      }
+      if (this.tracks.chooseBrush(brush)) this.update(this.trackViewSoon());
+    });
   }
 
   chooseItem(id: string | null): void {
@@ -19589,6 +19600,7 @@ export class Editor implements IEditor, IEditedWorld {
     const started = performance.now();
     const models = this.placed.models();
     const roadModels = models.filter((model) => model.placeable.road !== null);
+    const crossingsLate = this.roadFollowUpsOwed;
     const roadsChanged = !sameModels(roadModels, this.liveRoads.models);
     const besideChanged = this.liveRoads.noteSurroundings(models);
     if (!roadsChanged && !besideChanged && !this.roadReportOwed) return;
@@ -19625,6 +19637,7 @@ export class Editor implements IEditor, IEditedWorld {
         ].slice(0, LISTED_ROAD_ISSUES),
       },
     });
+    if (crossingsLate) this.settleOr("crossings", this.showLateCrossings);
   }
 
   private roadIssues(report: RoadJoinReport): ReadonlyArray<RoadIssueView> {
@@ -21986,7 +21999,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   setSmartTrack(on: boolean): void {
     this.tracks.setSmart(on);
-    this.update(this.tracks.view());
+    this.update(this.trackViewSoon());
   }
 
   setPlayView(on: boolean): void {
