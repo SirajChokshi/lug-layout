@@ -16,7 +16,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pull-request:
+    name: check
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: plan
+        run: node tools/verify/src/cli.ts plan
+      - if: ${{ steps.plan.outputs.early != '[]' }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - id: lint
+        if: ${{ steps.plan.outputs.early != '[]' }}
+        uses: ./.github/actions/test-lane
+        with:
+          lane: lint
+      - name: Every job this change needs passed, and no commit credits Claude
+        run: node tools/verify/src/cli.ts check
+        env:
+          PULL_REQUEST_LINT: ${{ steps.lint.outcome }}
+
   plan:
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -80,7 +111,7 @@ jobs:
   built:
     name: ${{ matrix.name }}
     needs: [plan, inputs]
-    if: ${{ !cancelled() && !failure() && needs.plan.outputs.built != '[]' }}
+    if: ${{ !cancelled() && !failure() && github.event_name != 'pull_request' && needs.plan.outputs.built != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -106,8 +137,9 @@ jobs:
           turbo-key: ${{ needs.plan.outputs.turbo-key }}
 
   check:
+    name: ${{ github.event_name == 'pull_request' && 'check (landing group)' || 'check' }}
     needs: [plan, inputs, early, built]
-    if: ${{ always() }}
+    if: ${{ always() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
