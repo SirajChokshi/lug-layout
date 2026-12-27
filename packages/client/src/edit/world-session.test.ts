@@ -7358,6 +7358,49 @@ describe("worlds and models left unreachable", () => {
     );
   });
 
+  it("refuses another member's file from the moment one is picked, and a shelf kit while it's read, so the first member's layout stays on its way to the cursor, and takes the next one after it", async () => {
+    const edited = new ModelYard();
+    const { session, repository, container } = await sessionOnIndexedDb({ edited });
+    const { bytes } = await shedArchive(repository);
+    await session.addKitFiles(oneKitFile(bytes));
+    const shelfKit = session.view().kits[0]?.id ?? "";
+    const landing = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    edited.reached = async (step) => {
+      if (step !== "hold") return;
+      waiting.resolve();
+      await landing.promise;
+    };
+    const ada = { name: "adas-shed.brr.zip", bytes };
+    const bob = { name: "bobs-shed.brr.zip", bytes };
+
+    const picked = [session.addToWorld(ada), session.addToWorld(bob)];
+    await waiting.promise;
+    picked.push(session.addToWorld(bob), session.placeKit(shelfKit));
+    landing.resolve();
+    const taken = await Promise.all(picked);
+    const held = edited.heldKits.length;
+    const refusals = container
+      .get(OUTCOMES)
+      .recent()
+      .filter(({ outcome }) => outcome.status === "refused")
+      .map(({ text }) => `${text.headline}: ${text.detail}`);
+    const next = await session.addToWorld(bob);
+    const kitAfterKit = await Promise.all([session.placeKit(shelfKit), session.placeKit(shelfKit)]);
+
+    expect({ taken, held, refusals, next, kitAfterKit }).toEqual({
+      taken: [true, false, false, false],
+      held: 1,
+      refusals: [
+        "Add to this world: an import is still running",
+        "Add to this world: an import is still running",
+        "Place the kit: an import is still running",
+      ],
+      next: true,
+      kitAfterKit: [true, true],
+    });
+  });
+
   it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
