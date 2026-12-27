@@ -1,3 +1,6 @@
+use std::cell::OnceCell;
+
+use crate::pieces_left::PiecesLeft;
 use crate::polygon::{edge_normals, Polygon};
 use brick_math::units::STUD_LDU;
 
@@ -70,6 +73,7 @@ pub struct KitFrames {
     pub min_length_ldu: f64,
     pub basis_x: [f64; COEFFICIENTS],
     pub basis_z: [f64; COEFFICIENTS],
+    pub pieces_left: OnceCell<PiecesLeft>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +84,11 @@ pub struct Placement {
 }
 
 impl KitFrames {
+    pub fn pieces_left(&self) -> &PiecesLeft {
+        self.pieces_left
+            .get_or_init(|| PiecesLeft::new(&self.frames))
+    }
+
     pub fn placement(
         &self,
         frame: usize,

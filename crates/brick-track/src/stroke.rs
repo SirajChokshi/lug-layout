@@ -1055,6 +1055,7 @@ mod tests {
             min_length_ldu: LENGTH,
             basis_x: std::array::from_fn(|k| basis(k).0),
             basis_z: std::array::from_fn(|k| basis(k).1),
+            pieces_left: Default::default(),
         }
     }
 

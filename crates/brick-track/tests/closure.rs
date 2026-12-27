@@ -300,6 +300,7 @@ fn kit(moves: [Move; 3]) -> KitFrames {
         min_length_ldu: moves[1].length,
         basis_x: basis(cos),
         basis_z: basis(sin),
+        pieces_left: Default::default(),
     }
 }
 
@@ -644,7 +645,7 @@ fn what_blocks_a_piece_is_the_first_outline_it_overlaps_past_the_ones_it_joins()
 }
 
 #[test]
-fn a_long_detour_still_closes_when_keeping_each_last_piece_reaches_the_search_limit() {
+fn a_long_detour_past_a_building_closes() {
     let cases = [
         (
             vec![1, 2, 2, 2, 0, 0, 2, 2, 2],
@@ -688,6 +689,20 @@ fn a_long_detour_still_closes_when_keeping_each_last_piece_reaches_the_search_li
             vec![0, 0, 0, 1, 1, 1, 1, 1, 1, 0],
             vec![[1220.0, -260.0, 1700.0, 60.0]],
             vec![2, 2, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 0],
+        ),
+        (
+            vec![0, 0, 0, 0, 1, 1, 1, 1, 1],
+            vec![[1200.0, -80.0, 1360.0, 80.0]],
+            vec![
+                2, 2, 2, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2,
+            ],
+        ),
+        (
+            vec![0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1],
+            vec![[1200.0, -80.0, 1360.0, 80.0]],
+            vec![
+                2, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2,
+            ],
         ),
     ];
     let kit = kit(GENTLE);

@@ -6,6 +6,7 @@ mod gap_pieces;
 use std::collections::{HashMap, HashSet};
 
 use brick_track::clearance::studless_top_blocker;
+use brick_track::pieces_left::{PiecesLeft, RunEnd};
 use brick_track::polygon::outline_box;
 use brick_track::{
     Algebraic, ClearClosure, Clearance, ClosureEnds, Entry, Frame, KitFrames, Outcome, Step,
@@ -21,7 +22,7 @@ const SCENES: u64 = 252;
 const ROUNDS: usize = 3;
 const MOST_PIECES: usize = 17;
 const MOST_EXTRA_PIECES: usize = 5;
-const KNOWN_PIECES: usize = 11;
+const KNOWN_PIECES: usize = 12;
 const DETOUR_PIECES: usize = 48;
 
 const WAYS: [Way; 6] = [
@@ -296,12 +297,12 @@ fn kit() -> KitFrames {
         min_length_ldu: MOVES[1].length,
         basis_x: std::array::from_fn(|k| sin_cos(k as f64 / 16.0).1),
         basis_z: std::array::from_fn(|k| sin_cos(k as f64 / 16.0).0),
+        pieces_left: Default::default(),
     }
 }
 
 struct Solved {
     outcome: Outcome,
-    searched_twice: bool,
     questions: usize,
 }
 
@@ -332,18 +333,13 @@ fn solve(scene: &Scene, kit: &KitFrames, told: &Algebraic, slice: u32) -> Solved
     let mut closure = ClearClosure::new(ends, told.clone());
     closure.ask_clearing();
     let mut asked = HashSet::new();
-    let mut expanded = 0;
-    let mut searched_twice = false;
     loop {
         let step = closure.advance(kit, &solids, &tops, &mut slice.clone());
-        searched_twice |= closure.expanded() < expanded;
-        expanded = closure.expanded();
         match step {
             Step::Pending => {}
             Step::Done(outcome) => {
                 return Solved {
                     outcome,
-                    searched_twice,
                     questions: asked.len(),
                 };
             }
@@ -543,10 +539,7 @@ fn a_gap_is_closed_past_what_stands_whenever_a_run_a_few_pieces_longer_is_clear(
                         count("past counting");
                     } else {
                         let best = slow.cheapest(run.len()).unwrap();
-                        let [found, least] = [cost(run), cost(&best)];
-                        let as_short = (found.0, found.1) == (least.0, least.1);
-                        let cheap = found == least || solved.searched_twice && as_short;
-                        assert!(cheap, "scene {seed} {run:?} {best:?}");
+                        assert_eq!(cost(run), cost(&best), "scene {seed}");
                         count("a detour");
                     }
                 }
@@ -583,4 +576,55 @@ fn a_gap_is_closed_past_what_stands_whenever_a_run_a_few_pieces_longer_is_clear(
     for (what, least) in LEAST_REACHED {
         assert!(reached(what) >= least, "{what} {tally:?}");
     }
+}
+
+#[test]
+fn the_pieces_left_to_an_end_are_the_fewest_that_reach_it_wherever_it_is() {
+    let kit = kit();
+    let left = kit.pieces_left();
+    assert_eq!(left.most() as usize, KNOWN_PIECES);
+    let known = fewest_left();
+    let end = |at: At| RunEnd {
+        coefficients: at.position.map(|c| c as f64),
+        heading: at.heading as usize,
+    };
+    let random = &mut Random(1);
+    let mut past = 0;
+    for (&from, &pieces) in &known {
+        let goal = At {
+            position: OFF.map(|_| random.below(2_000) as i64 - 1_000),
+            heading: random.below(16) as i64,
+        };
+        let between = |from| left.between(&end(placed(goal, from)), &end(goal));
+        assert_eq!(between(from), Some(pieces as u32), "{from:?} {goal:?}");
+        let earlier = before(from, random.below(MOVES.len()));
+        if !known.contains_key(&earlier) {
+            assert_eq!(between(earlier), None, "{earlier:?} {goal:?}");
+            past += 1;
+        }
+    }
+    assert!(past > 10_000, "{past}");
+}
+
+#[test]
+fn pieces_too_long_to_note_are_left_uncounted() {
+    let long = Move {
+        exit: At {
+            position: [10_000, 0, 0, 0, 0, 0, 0, 0],
+            heading: 0,
+        },
+        ..MOVES[0]
+    };
+    let outlines = vec![vec![0.0; 8]; HEADINGS];
+    let delta = long.exit.position.map(|c| c as f64);
+    let frame = Frame::new(delta, 0, long.length, [[0.0; 4]; HEADINGS], outlines);
+    let left = PiecesLeft::new(&[frame]);
+    let end = |pieces: usize| RunEnd {
+        coefficients: delta.map(|c| c * pieces as f64),
+        heading: 0,
+    };
+    let counted: Vec<_> = (0..9).map(|n| left.between(&end(0), &end(n))).collect();
+    assert_eq!(left.most(), 3);
+    assert_eq!(counted[..4], [0, 1, 2, 3].map(Some));
+    assert_eq!(counted[4..], [None; 5]);
 }
