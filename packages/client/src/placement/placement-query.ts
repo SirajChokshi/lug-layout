@@ -88,6 +88,7 @@ export interface ModelInsertion {
 }
 
 export interface PlacementHost<Group> {
+  revision(): number;
   mateCounts(
     report: MateReport,
     held: ModelConnectors,
@@ -353,7 +354,7 @@ export class PlacementQuery<Group> {
     return (
       this.shown !== null &&
       !this.shownShapesWait &&
-      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.search)
+      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.host)
     );
   }
 
@@ -368,7 +369,7 @@ export class PlacementQuery<Group> {
   propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
     const window = this.window;
     searchWindow(input, window);
-    if (this.shown && !this.shownShapesWait && this.cell.holds(subject, window, this.search)) {
+    if (this.shown && !this.shownShapesWait && this.cell.holds(subject, window, this.host)) {
       return;
     }
     this.drop();
@@ -381,8 +382,8 @@ export class PlacementQuery<Group> {
     this.pick.copy(window);
     this.subject = subject;
     this.phase = "aiming";
-    this.cell.keep(subject, window, this.search);
-    this.revision = this.search.revision();
+    this.cell.keep(subject, window, this.host);
+    this.revision = this.host.revision();
     this.sliceSinceFrame = true;
     this.provisionalDue = true;
     this.provisionalAtMs = startedMs + SLICE_MS;
@@ -411,8 +412,8 @@ export class PlacementQuery<Group> {
     if (!seeking || subject === null || !this.idle()) return;
     this.subject = subject;
     this.phase = "aiming";
-    this.cell.keep(subject, this.pick, this.search);
-    this.revision = this.search.revision();
+    this.cell.keep(subject, this.pick, this.host);
+    this.revision = this.host.revision();
     this.resume(now, "commit");
   }
 
@@ -528,7 +529,7 @@ export class PlacementQuery<Group> {
       }
     }
     if (this.phase === "held-due") {
-      if (this.search.revision() !== this.revision) {
+      if (this.host.revision() !== this.revision) {
         if (this.shown !== null && this.shown.settled) this.forgotten = false;
         this.drop();
         this.cell.forget();

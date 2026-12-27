@@ -579,3 +579,62 @@ it("snaps a held MILS straight without its pins flush beside a placed copy throu
     bridges: [{ pinned: true, holes: PIN_HOLES, waiting: false }],
   });
 }, 240_000);
+
+const LONG_HOLED_EDGES = "my-long-holed-edges.ldr";
+const EDGE_BRICKS_Z = Array.from({ length: 8 }, (_, k) => k * 80 - 280);
+const EDGE_ROWS_Y = [-24, -48, -72];
+const HOLES_A_BRICK = 3;
+
+it("settles where a held module lands beside a placed copy, and the pins its click adds, though each of the 72 Technic holes where they meet asks the layout worker about its pin", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const item = await importedOn(
+    wires,
+    opened.editor,
+    LONG_HOLED_EDGES,
+    new TextEncoder().encode(
+      [
+        "0 My module with three rows of Technic holes along two edges",
+        `0 Name: ${LONG_HOLED_EDGES}`,
+        "0 Author: Brick Railroad tests",
+        "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+        ...[-310, 310].flatMap((x) =>
+          EDGE_ROWS_Y.flatMap((y) =>
+            EDGE_BRICKS_Z.map((z) => `1 0 ${x} ${y} ${z} 0 0 1 0 1 0 -1 0 0 3701.dat`),
+          ),
+        ),
+        "",
+      ].join("\n"),
+    ),
+  );
+  const { placed, placement } = await heldInAssistBeside(
+    wires,
+    opened,
+    item,
+    item,
+    MODULE_LDU + 2 * STUD_LDU,
+    0,
+  );
+
+  expect({
+    placed,
+    settled: placement?.settled,
+    pose: placement?.pose,
+    bridges: placement?.bridges.map((bridge) => ({
+      pinned: bridge.pin !== null,
+      holes: bridge.holes,
+      waiting: bridge.waiting,
+    })),
+  }).toEqual({
+    placed: 1,
+    settled: true,
+    pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
+    bridges: [
+      {
+        pinned: true,
+        holes: EDGE_ROWS_Y.length * EDGE_BRICKS_Z.length * HOLES_A_BRICK,
+        waiting: false,
+      },
+    ],
+  });
+}, 240_000);
