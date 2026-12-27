@@ -77,6 +77,7 @@ struct Args {
     track_catalog: Option<PathBuf>,
     part_roles: PathBuf,
     joining_parts: PathBuf,
+    library_files: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -113,6 +114,7 @@ fn parse_args() -> Result<Args, String> {
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
         part_roles: take("--part-roles")?.into(),
         joining_parts: take("--joining-parts")?.into(),
+        library_files: values.get("--library-files").map(PathBuf::from),
     })
 }
 
@@ -1812,6 +1814,20 @@ fn run(args: &Args) -> Result<(), String> {
         fs::write(args.out.join(file), text).map_err(|e| format!("{file}: {e}"))?;
     }
 
+    if let Some(path) = &args.library_files {
+        let listing = read_json(path)?;
+        let texts = listing["texts"]
+            .as_object()
+            .ok_or_else(|| format!("{} has no library file texts", path.display()))?;
+        for (file, text) in texts {
+            let text = text
+                .as_str()
+                .ok_or_else(|| format!("{}: {file} is not text", path.display()))?;
+            credits
+                .entry(file.clone())
+                .or_insert_with(|| credit(file, &parse_ldraw(text).header));
+        }
+    }
     let ldconfig_header = parse_ldraw(&ldconfig).header;
     credits.insert(
         LDCONFIG.to_string(),

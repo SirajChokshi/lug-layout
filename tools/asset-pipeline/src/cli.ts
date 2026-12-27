@@ -26,7 +26,7 @@ import { libraryFilesFile, readLibraryPaths } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
@@ -203,6 +203,7 @@ import {
   attachRollingDiagnostics,
   attachFlexibleDonors,
   attachSectionVocabulary,
+  LIBRARY_FILES_FILE,
   MANIFEST_FILE,
   publishBundle,
   type PublishedBundle,
@@ -1503,6 +1504,8 @@ async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
 ): Promise<PublishedBundle> {
+  const libraryFilesPath = join(out, LIBRARY_FILES_FILE);
+  await writeFile(libraryFilesPath, JSON.stringify(shared.libraryFiles));
   runCargo([
     "run",
     "--release",
@@ -1548,6 +1551,8 @@ async function buildLod(
     partRolesPath,
     "--joining-parts",
     join(repoRoot, BUNDLE_DATA_FILES.libraryPins),
+    "--library-files",
+    libraryFilesPath,
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),
@@ -1738,11 +1743,20 @@ async function bundleCommand(): Promise<void> {
   );
   const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
   const libraryPaths = await readLibraryPaths(libraryArchive, lock.source);
+  const trackGatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
+  const trackGate = decodedOrThrow(
+    decode(TrackGateReport, JSON.parse(await readFile(trackGatePath, "utf8"))),
+    trackGatePath,
+  );
   const libraryFiles = libraryFilesFile(
     lock.source,
     libraryPaths,
     await geometryClosure(
-      studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+      [
+        ...studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+        basename((await inferredConnectors()).axleProbe),
+        ...trackGate.pool.railway.map((entry) => `${ldrawPartOf(railwayWheelset(entry).part)}.dat`),
+      ],
       new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
     ),
   );
