@@ -6221,13 +6221,14 @@ export class Editor implements IEditor, IEditedWorld {
           moved: settled[SETTLE_MOVED] !== 0,
         };
       }),
-    built: (variant, held) => {
+    built: (variant, held, sourceRot) => {
       const active = this.active?.id;
       if (active === undefined || !this.sameModel(active, held)) return;
       const queued = this.queuedClick?.item === active ? this.queuedClick : null;
       if (queued === null && !this.hovering) return;
       const turn = queued?.rot ?? this.ghostRot;
-      if (this.turnOnCopy(isRot90(turn) ? turn : 0, active, variant) !== 0) return;
+      const wanted = ((isRot90(turn) ? turn : 0) + this.turnBuiltInto(active)) & 3;
+      if (wanted !== sourceRot) return;
       const heldRot = isRot90(this.ghostRot) ? this.ghostRot : 0;
       this.holdTurned(variant, this.turnOnCopy(heldRot, active, variant));
       if (queued === null) this.rehover();
@@ -12758,7 +12759,7 @@ export class Editor implements IEditor, IEditedWorld {
     switch (lookup.kind) {
       case "variant": {
         if (lookup.item !== placeable.id) {
-          this.holdTurned(lookup.item, 0);
+          this.holdTurned(lookup.item, (sourceRot - this.turnBuiltInto(lookup.item)) & 3);
           return true;
         }
         const folded = this.turnedFrames.familyOf(placeable.id)?.compensation ?? [0, 0, 0];

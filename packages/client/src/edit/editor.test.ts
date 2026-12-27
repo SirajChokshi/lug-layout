@@ -33070,6 +33070,13 @@ async function pinImportsSettled(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
 }
 
+async function tippedCopiesSettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await vi.waitFor(() => expect([...editor["tipItems"].values()]).not.toContain(null), {
+    timeout: 30_000,
+  });
+}
+
 async function backgroundLoadsSettled(editor: IEditor): Promise<void> {
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   await editor["realElements"].load();
@@ -33605,6 +33612,81 @@ it("places every click made with a baseplate while it loads, and holds another b
     },
   });
 }, 90_000);
+
+const MY_BRICK_WITH_A_TURNED_HOLE = [
+  "1 0 0 -8 0 1 0 0 0 1 0 0 0 1 3031.dat",
+  "1 4 0 -32 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3700.dat",
+  "",
+].join("\n");
+const TURNED_HOLE_MOUTH = 8;
+const OFF_MY_BRICK = 200;
+
+async function holdingMyPinInATurnedHole() {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const brick = await importUserFile(
+    editor,
+    "my-brick-with-a-turned-hole.ldr",
+    encoder.encode(MY_BRICK_WITH_A_TURNED_HOLE),
+  );
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await settledPlacer(editor, backend)(brick, 0, 0);
+  await chosen(editor, pin);
+  const seated = () =>
+    vi.waitFor(
+      () => {
+        editor.pointerMove(0, 0);
+        expect(editor.snapshot().hover?.placement?.accepted).toBe(true);
+      },
+      { timeout: 30_000 },
+    );
+  backend.aim(TURNED_HOLE_MOUTH, TURNED_HOLE_MOUTH);
+  await seated();
+  const pinPoses = () =>
+    turnedPosesOf(editor)
+      .filter((pose) => !pose.startsWith(brick))
+      .map((pose) => pose.replace(/^\S+ /u, ""));
+  return { editor, backend, pinPoses, seated };
+}
+
+it("puts my own pin in a hole turned 45 degrees when I press R and click before the pin's copy for that turn is ready", async () => {
+  const { editor, pinPoses } = await holdingMyPinInATurnedHole();
+  editor.rotate(0);
+  editor.click(0, 0, 0);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  editor.pointerLeave();
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
+    timeout: 30_000,
+  });
+  await tippedCopiesSettled(editor);
+
+  expect({ waited, pins: pinPoses(), refusedClicks: editor.refusedClicks }).toEqual({
+    waited: true,
+    pins: ["-8,7 y1 r0"],
+    refusedClicks: 0,
+  });
+}, 120_000);
+
+it("turns my own pin once for each R pressed while it sits in a hole turned 45 degrees", async () => {
+  const { editor, backend, seated } = await holdingMyPinInATurnedHole();
+  const turns: Array<number | undefined> = [];
+  for (let press = 0; press < 4; press++) {
+    editor.rotate(0);
+    await seated();
+    backend.aim(OFF_MY_BRICK, OFF_MY_BRICK);
+    await seated();
+    turns.push(editor.snapshot().hover?.placement?.pose.rot);
+    backend.aim(TURNED_HOLE_MOUTH, TURNED_HOLE_MOUTH);
+    await seated();
+  }
+
+  expect(turns).toEqual([1, 2, 3, 0]);
+}, 120_000);
 
 it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
