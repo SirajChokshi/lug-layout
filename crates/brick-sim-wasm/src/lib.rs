@@ -35,7 +35,7 @@ struct Cursor<'a> {
     at_float: usize,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
     fn int(&mut self) -> i32 {
         let value = self.ints[self.at_int];
         self.at_int += 1;
@@ -64,9 +64,15 @@ impl Cursor<'_> {
         out
     }
 
+    fn chunk_slice<const N: usize>(&mut self, count: usize) -> &'a [[f64; N]] {
+        let length = count * N;
+        let out = &self.floats[self.at_float..self.at_float + length];
+        self.at_float += length;
+        out.as_chunks::<N>().0
+    }
+
     fn chunks<const N: usize>(&mut self, count: usize) -> Vec<[f64; N]> {
-        let flat = self.floats(count * N);
-        flat.as_chunks::<N>().0.to_vec()
+        self.chunk_slice::<N>(count).to_vec()
     }
 }
 
@@ -152,11 +158,11 @@ impl Host {
         let vehicle_rigid = c.ints(parts);
         let primitive_boxes: Vec<Bounds> = c.chunks::<BOX_FLOATS>(primitives);
         let primitive_triangles =
-            c.chunks::<TRIANGLE_FLOATS>(primitive_start[primitives].max(0) as usize);
+            c.chunk_slice::<TRIANGLE_FLOATS>(primitive_start[primitives].max(0) as usize);
         let boxes: Vec<Bounds> = c.chunks::<BOX_FLOATS>(solids);
-        let triangles = c.chunks::<TRIANGLE_FLOATS>(triangle_start[solids].max(0) as usize);
-        let stud_frames: Vec<Matrix> =
-            c.chunks::<MATRIX_FLOATS>(stud_start[solids].max(0) as usize);
+        let triangles = c.chunk_slice::<TRIANGLE_FLOATS>(triangle_start[solids].max(0) as usize);
+        let stud_frames: &[Matrix] =
+            c.chunk_slice::<MATRIX_FLOATS>(stud_start[solids].max(0) as usize);
         let model_matrices: Vec<Matrix> = c.chunks::<MATRIX_FLOATS>(models);
         let model_boxes: Vec<Bounds> = c.chunks::<BOX_FLOATS>(models);
         let vehicle_local: Vec<Matrix> = c.chunks::<MATRIX_FLOATS>(parts);
