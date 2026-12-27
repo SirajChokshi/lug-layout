@@ -12448,9 +12448,17 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const following = this.afterQueuedClick.splice(0);
+    const cursor = this.saveActionInput();
     try {
+      this.ray.set(kept.ray);
+      this.hitX = kept.hitX;
+      this.hitZ = kept.hitZ;
+      this.hoverX = nearestStud(kept.hitX);
+      this.hoverZ = nearestStud(kept.hitZ);
+      this.hovering = true;
       this.holdItem(item);
     } finally {
+      this.writeActionCursor(cursor);
       this.afterQueuedClick.unshift(...following);
       const current = this.state.pendingItem ?? this.active?.id;
       if (current === undefined || !this.continuesTippedModel(kept.item, current)) {
