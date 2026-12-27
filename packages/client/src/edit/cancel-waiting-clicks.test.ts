@@ -308,3 +308,45 @@ it("undoes the previous edit after a waiting selection click", async () => {
   await s.settled();
   expect(poses(s.editor)).toEqual([[-640, 0, 0]]);
 }, 120_000);
+
+it("pastes at the nearest spot that fits also when the pointer moves on before the layout worker answers", async () => {
+  const landed: unknown[] = [];
+  for (const waits of [true, false]) {
+    const s = await start();
+    const plain = await importUsersBricks(s.editor, "my-plain-brick.ldr", brick);
+    const short = await importUsersBricks(s.editor, "my-short-brick.ldr", [
+      "1 1 20 0 0 1 0 0 0 1 0 0 0 1 3010.dat",
+    ]);
+    for (const [item, x, z] of [
+      [short, 0, 120],
+      [plain, -20, 60],
+      [short, 0, -20],
+    ] as const) {
+      await chosen(s.editor, item);
+      await s.settled();
+      if (item === short) s.editor.rotate(0);
+      s.click(x, z);
+      await s.settled();
+    }
+    s.editor.chooseItem(null);
+    s.editor.selectAll();
+    s.editor.copySelection();
+    s.aim(1500, 1500);
+    s.editor.pasteClipboard();
+    await s.settled();
+    s.hold();
+    s.click(0, 140);
+    if (waits) {
+      s.release();
+      await s.settled();
+    }
+    s.aim(220, 0);
+    s.release();
+    await s.settled();
+    landed.push(poses(s.editor));
+  }
+
+  const [waited, quick] = landed;
+  expect(waited).toHaveLength(6);
+  expect(quick).toEqual(waited);
+}, 120_000);
