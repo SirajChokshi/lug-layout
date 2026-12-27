@@ -5051,6 +5051,14 @@ function stampNumber(_key: string, value: unknown): unknown {
   return typeof value === "bigint" ? `${value}n` : value;
 }
 
+function stampText(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return JSON.stringify(value, stampNumber);
+  }
+}
+
 function stampRecord(key: string, value: unknown): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return stampNumber(key, value);
@@ -7059,6 +7067,13 @@ export class Editor implements IEditor, IEditedWorld {
       const layoutInstall = this.layoutModule.install();
       const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
       firstIndexLoad.catch(() => undefined);
+      const earlyStartFiles = firstIndexLoad
+        .then((index) => {
+          const files = this.catalog.readStartFiles(index);
+          files.catch(() => undefined);
+          return { index, files };
+        })
+        .catch(() => null);
       const backend = await this.startDrawing(canvas, options);
       if (backend === null) return;
       const shadows = this.viewPreferences.load().shadows ?? backend.shadows;
@@ -7078,7 +7093,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
-      const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));
+      const startFiles = await this.reachLibrary(async (attempt) => {
+        const early = attempt === 0 ? await earlyStartFiles : null;
+        return early !== null && early.index === index
+          ? early.files
+          : this.catalog.readStartFiles(index);
+      });
       const catalog = await this.catalog.start(index, startFiles);
       this.catalogItems = catalog.items;
       this.bundleColors = index.colors;
@@ -29148,9 +29168,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationList,
       this.stationRouteList,
     ];
-    const trackText = JSON.stringify(track, stampNumber);
+    const trackText = stampText(track);
     const restText = JSON.stringify(rest, stampRecord);
-    const legacy = [track, ...rest].map((value) => JSON.stringify(value, stampNumber) ?? "null");
+    const legacy = [track, ...rest].map((value) => stampText(value) ?? "null");
     const digests = await Promise.all(pending);
     digests.sort();
     return {

@@ -59,6 +59,7 @@ import {
   defaultColor,
   useLibraryPlacement,
 } from "./library-part-results.tsx";
+import { PartColor, SectionColor } from "./color-choice.tsx";
 import { useSteadySpeech } from "./late-cue.ts";
 import { PartColor, SectionColor } from "./color-choice.tsx";
 import { NumberedCaption } from "./numbered-caption.tsx";
@@ -859,7 +860,11 @@ function ResultRow({
             </span>
           ))}
           {entry.size !== "" && entry.category !== "track" && <span>{entry.size}</span>}
-          <span>{hitItemsText(row)}</span>
+          <span>
+            {chosen?.color
+              ? `${colorDisplayName(chosen.color.name)} · ${hitItemsText(row)}`
+              : hitItemsText(row)}
+          </span>
           <BudgetBadge itemId={chosen?.id} />
         </span>
       </button>

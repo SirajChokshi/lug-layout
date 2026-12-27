@@ -10,6 +10,7 @@ import {
   type LibrarySearchView,
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { PartColor, SectionColor } from "./color-choice.tsx";
 import { BudgetBadge } from "./library-budget.tsx";
 import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { pickDragProps } from "./palette-drag.ts";
@@ -125,7 +126,7 @@ export function LibraryPartRow({
         }
         disabled={readOnly || busy || chosen === undefined}
         aria-busy={pendingHere}
-        aria-pressed={isHeld(chosen)}
+        aria-pressed={heldColor !== undefined}
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
         {...(readOnly ? {} : prepare(chosen))}

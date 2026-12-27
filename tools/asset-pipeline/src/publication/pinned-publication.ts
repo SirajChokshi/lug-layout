@@ -50,6 +50,10 @@ export interface Publication<TPin> {
   readonly leafNoun: string;
   readonly rebuildCommand: string;
   readonly transfers?: PublicationTransfers<TPin>;
+  readonly verification?: {
+    readonly concurrency: number;
+    readonly read: (baseUrl: string) => ObjectReader;
+  };
   pinnedIndex(pin: TPin): PinnedIndex;
   list(file: string, bytes: Uint8Array, pin: TPin): IndexListing;
   contentType(file: string): string;
@@ -266,33 +270,45 @@ export async function verifyServedPublication<TPin>(
   const problems: string[] = [];
   const leaves: string[] = [];
   const seen = new Set<string>([publication.indexFile]);
-  const descend = async (listing: IndexListing): Promise<void> => {
+  let pending: ListedIndex[] = [];
+  const collect = (listing: IndexListing, next: ListedIndex[]): void => {
     leaves.push(...listing.leaves);
-    for (const { file, leaves: expected } of listing.indexes) {
-      if (seen.has(file)) {
-        problems.push(`${file} is listed by more than one index`);
-        continue;
+    for (const entry of listing.indexes) {
+      if (seen.has(entry.file)) {
+        problems.push(`${entry.file} is listed by more than one index`);
+      } else {
+        seen.add(entry.file);
+        next.push(entry);
       }
-      seen.add(file);
-      const served = await read(objectKey(publication, file));
-      if (served === undefined) {
-        problems.push(`${objectKey(publication, file)} is not served`);
-        continue;
-      }
-      if (!isContentAddressed(file, served)) {
-        problems.push(`${objectKey(publication, file)} differs from its content address`);
-        continue;
-      }
-      const inner = publication.list(file, served, pin);
-      if (expected !== undefined && inner.leaves.length !== expected) {
-        problems.push(
-          `${file} lists ${inner.leaves.length} ${publication.leafNoun}, the pin ${expected}`,
-        );
-      }
-      await descend(inner);
     }
   };
-  await descend(publication.list(publication.indexFile, bytes, pin));
+  collect(publication.list(publication.indexFile, bytes, pin), pending);
+  while (pending.length > 0) {
+    const next: ListedIndex[] = [];
+    await runAll(
+      pending,
+      async ({ file, leaves: expected }) => {
+        const served = await read(objectKey(publication, file));
+        if (served === undefined) {
+          problems.push(`${objectKey(publication, file)} is not served`);
+          return;
+        }
+        if (!isContentAddressed(file, served)) {
+          problems.push(`${objectKey(publication, file)} differs from its content address`);
+          return;
+        }
+        const inner = publication.list(file, served, pin);
+        if (expected !== undefined && inner.leaves.length !== expected) {
+          problems.push(
+            `${file} lists ${inner.leaves.length} ${publication.leafNoun}, the pin ${expected}`,
+          );
+        }
+        collect(inner, next);
+      },
+      publication.verification?.concurrency ?? 1,
+    );
+    pending = next;
+  }
   if (scope === "all") {
     await runAll(
       leaves,
@@ -302,7 +318,7 @@ export async function verifyServedPublication<TPin>(
         else if (!isContentAddressed(file, leaf))
           problems.push(`${objectKey(publication, file)} differs from its content address`);
       },
-      publication.transfers?.concurrency,
+      publication.verification?.concurrency ?? publication.transfers?.concurrency,
     );
   }
   return problems.toSorted();
@@ -591,7 +607,9 @@ async function verifyServedCommand<TPin>(
   if (wait) await waitUntilServed(publicObjectUrl(baseUrl, key));
   const problems = await verifyServedPublication(
     commands.publication,
-    (commands.publication.transfers?.read ?? httpReader)(baseUrl),
+    (commands.publication.verification?.read ?? commands.publication.transfers?.read ?? httpReader)(
+      baseUrl,
+    ),
     pin,
     scope,
   );

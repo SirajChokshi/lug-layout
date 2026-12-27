@@ -89,6 +89,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
+import { StarterWorlds } from "./starter-worlds.ts";
 import {
   declareStarterImports,
   declareStarterOutsideParts,
@@ -1080,6 +1081,8 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
 
   const opened = await container.get(WORLD_SESSION).importWorldFiles(files, "Loop and brick");
   const { placements, readOnly, unloaded } = editor.snapshot();
+  container.rebind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
+  const restarted = container.get(STARTER_WORLDS);
 
   expect({
     opened,
@@ -1087,12 +1090,14 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
     readOnly,
     notLoaded: unloaded.length,
     offered: starters.view().open,
+    offeredOnRestart: restarted.view().open,
   }).toEqual({
     opened: "done",
     placements: 0,
     readOnly: false,
     notLoaded: 1,
     offered: false,
+    offeredOnRestart: false,
   });
 }, 120_000);
 

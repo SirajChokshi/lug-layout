@@ -1444,7 +1444,10 @@ export class EditorPage {
     let partInColor: string | null;
     if ((await well.count()) === 0) {
       partInColor = await main.getAttribute("title");
-      if (partInColor === null)
+      if (
+        partInColor === null ||
+        (await main.getAttribute("data-library-item")) !== `${number}@${color}`
+      )
         throw new Error(`the library offers no ${number} in colour ${color}`);
       await main.click();
     } else {

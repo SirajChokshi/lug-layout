@@ -1166,17 +1166,9 @@ fn contact_graph(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<Vec<
     let reach: Vec<Option<Bounds>> = (0..instances.len())
         .map(|i| crate::kept_joints::faces_box(&instances[i], face(i)))
         .collect();
-    let mut neighbours = vec![Vec::new(); instances.len()];
-    for i in 0..instances.len() {
-        for j in (i + 1)..instances.len() {
-            let met = matches!((reach[i], reach[j]), (Some(a), Some(b)) if crate::kept_joints::overlaps(&a, &b));
-            if met && parts_join(&instances[i], face(i), &instances[j], face(j)) {
-                neighbours[i].push(j);
-                neighbours[j].push(i);
-            }
-        }
-    }
-    neighbours
+    brick_solid::pose::overlapping_graph(&reach, |i, j| {
+        parts_join(&instances[i], face(i), &instances[j], face(j))
+    })
 }
 
 fn coupler_assemblies(couplers: &[usize], boxes: &PartBoxes) -> Vec<Option<usize>> {
@@ -1602,12 +1594,11 @@ pub fn parts_join(
         return false;
     };
     let pose = identified_pose(inverse_a.then(&b.matrix));
-    a_faces.iter().any(|x| {
-        let own = SeenFace::own(x);
-        b_faces.iter().any(|y| {
-            SeenFace::seen(&pose, y).is_some_and(|other| match (x.gender, y.gender) {
-                (Gender::Male, Gender::Female) => mates(x, own, y, other),
-                (Gender::Female, Gender::Male) => mates(y, other, x, own),
+    b_faces.iter().any(|y| {
+        SeenFace::seen(&pose, y).is_some_and(|other| {
+            a_faces.iter().any(|x| match (x.gender, y.gender) {
+                (Gender::Male, Gender::Female) => mates(x, SeenFace::own(x), y, other),
+                (Gender::Female, Gender::Male) => mates(y, other, x, SeenFace::own(x)),
                 _ => false,
             })
         })

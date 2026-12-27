@@ -508,9 +508,13 @@ function newestSteps<T>(
 }
 
 function poseKey(pose: unknown): string {
-  return JSON.stringify(pose, (_key, value: unknown) =>
-    typeof value === "bigint" ? `${value}n` : value,
-  );
+  try {
+    return JSON.stringify(pose);
+  } catch {
+    return JSON.stringify(pose, (_key, value: unknown) =>
+      typeof value === "bigint" ? `${value}n` : value,
+    );
+  }
 }
 
 function keyed<H>(handles: ReadonlyArray<H>, keyOf: (handle: H) => string): Map<H, string> {

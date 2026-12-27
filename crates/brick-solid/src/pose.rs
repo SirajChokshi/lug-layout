@@ -216,3 +216,34 @@ pub fn guide_frame(front: Vec3, rear: Vec3) -> PlanFrame {
         sin: forward[2] / plan_length,
     }
 }
+
+pub fn overlapping_graph(
+    bounds: &[Option<Bounds>],
+    mut connected: impl FnMut(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut order: Vec<(usize, &Bounds)> = bounds
+        .iter()
+        .enumerate()
+        .filter_map(|(i, bound)| bound.as_ref().map(|bound| (i, bound)))
+        .collect();
+    order.sort_unstable_by(|(a, x), (b, y)| x[0][0].total_cmp(&y[0][0]).then(a.cmp(b)));
+    let mut neighbours = vec![Vec::new(); bounds.len()];
+    for (at, &(a, own)) in order.iter().enumerate() {
+        for &(b, other) in order[at + 1..]
+            .iter()
+            .take_while(|(_, other)| other[0][0] <= own[1][0])
+        {
+            let (i, j) = (a.min(b), a.max(b));
+            let overlap =
+                (0..3).all(|axis| own[0][axis] <= other[1][axis] && other[0][axis] <= own[1][axis]);
+            if overlap && connected(i, j) {
+                neighbours[i].push(j);
+                neighbours[j].push(i);
+            }
+        }
+    }
+    for adjacent in &mut neighbours {
+        adjacent.sort_unstable();
+    }
+    neighbours
+}
