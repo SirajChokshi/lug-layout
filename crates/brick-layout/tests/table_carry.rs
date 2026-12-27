@@ -48,6 +48,16 @@ fn a_building_along_the_outer_edge_goes_with_a_table_as_one_in_the_middle_does()
     }
 }
 
+#[test]
+fn a_building_along_a_seam_stays_behind_a_third_table_its_end_stands_on() {
+    let tables = [[0, 0, 128, 128], [128, 0, 256, 128], [0, 128, 256, 256]].map(ldu);
+    let along_the_seam = standing(&[[124, 80, 132, 134]]);
+    assert_eq!(
+        tables_holding(&tables, 40.0, &[along_the_seam], true),
+        [3, 0, 1, 2]
+    );
+}
+
 fn cut(random: &mut Random, rect: Rect, out: &mut Vec<Rect>) {
     let along = random.below(2);
     let [from, to] = [rect[along], rect[along + 2]];
@@ -138,22 +148,25 @@ fn a_dragged_table_takes_what_stands_on_no_other_table() {
             let touched: Vec<usize> = (0..tables.len())
                 .filter(|index| covered.contains(index) || !on(tables[*index]).is_empty())
                 .collect();
-            let settled = |index: usize| {
-                let farthest = |beside: usize| {
-                    let past = on(tables[index])
+            let takes_it_all = |index: usize| {
+                let farthest = |other: usize| {
+                    let past = on(tables[other])
                         .into_iter()
-                        .map(|cell| steps_past(tables[beside], tables[index], cell));
+                        .map(|cell| steps_past(tables[index], tables[other], cell));
                     past.max().flatten()
                 };
-                covered.contains(&index)
-                    || touched.iter().all(|&beside| {
-                        beside == index || farthest(beside).is_none_or(|steps| steps * UNIT > slack)
-                    })
+                touched.iter().all(|&other| {
+                    other == index
+                        || !covered.contains(&other)
+                            && farthest(other).is_some_and(|steps| steps * UNIT <= slack)
+                })
             };
-            let mut held: Vec<u32> = touched.iter().map(|&index| index as u32).collect();
-            if carrying && touched.iter().any(|&index| settled(index)) {
-                held.retain(|&index| settled(index as usize));
-            }
+            let takers = touched.iter().filter(|&&index| takes_it_all(index));
+            let takers: Vec<usize> = takers.copied().collect();
+            let held = match takers[..] {
+                [only] if carrying => vec![only],
+                _ => touched.clone(),
+            };
             for (what, met) in [
                 ("stands on nothing", held.is_empty()),
                 ("one table", held.len() == 1 && touched.len() == 1),
@@ -162,15 +175,12 @@ fn a_dragged_table_takes_what_stands_on_no_other_table() {
                     held.len() < touched.len() && covered.is_empty(),
                 ),
                 ("crosses", held.len() > 1),
-                (
-                    "barely on each",
-                    touched.len() > 1 && !touched.iter().any(|&index| settled(index)),
-                ),
+                ("barely on each", takers.len() > 1),
                 ("box alone", footing.is_empty() && !held.is_empty()),
             ] {
                 *seen.entry(what).or_default() += usize::from(met && carrying);
             }
-            wanted.push(held);
+            wanted.push(held.iter().map(|&index| index as u32).collect::<Vec<_>>());
             subjects.push(TableSubject {
                 anchor: anchor.map(|v| f64::from(v * UNIT)),
                 footing: footing

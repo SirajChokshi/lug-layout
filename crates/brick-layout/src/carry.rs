@@ -330,22 +330,24 @@ pub fn tables_holding(
                 touched.push((index, on));
             }
         }
-        let mut held: Vec<u32> = touched
+        let alone: Vec<usize> = touched
             .iter()
-            .filter(|(index, on)| {
-                !carrying
-                    || subject.covered_tables.contains(index)
-                    || !touched.iter().any(|&(beside, _)| {
-                        barely_past(tables[beside], tables[*index], on, overhang_ldu)
-                    })
+            .map(|&(index, _)| index)
+            .filter(|&index| {
+                touched.iter().all(|(other, on)| {
+                    index == *other
+                        || carrying
+                            && !subject.covered_tables.contains(other)
+                            && barely_past(tables[index], tables[*other], on, overhang_ldu)
+                })
             })
-            .map(|&(index, _)| index as u32)
             .collect();
-        if held.is_empty() {
-            held.extend(touched.iter().map(|&(index, _)| index as u32));
+        if let [index] = alone[..] {
+            out.extend([1, index as u32]);
+        } else {
+            out.push(touched.len() as u32);
+            out.extend(touched.iter().map(|&(index, _)| index as u32));
         }
-        out.push(held.len() as u32);
-        out.extend(held);
     }
     out
 }
