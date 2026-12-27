@@ -96,7 +96,7 @@ export const LAYOUT_ASK = {
   boxSeat: 42,
   builtStudsUp: 43,
   trackSnapOver: 44,
-  joinedComponents: 45,
+  joinedComponents: 46,
 } as const;
 
 export type WorkerEditCheck = EditCheckOp | "riders";
