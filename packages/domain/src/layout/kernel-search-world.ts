@@ -1619,6 +1619,7 @@ export class KernelSearchWorld {
   };
 
   private readonly withdrawEntries: Array<[number, Placed]> = [];
+  private withdrawCount = 0;
   private withdrawOwners = new Uint32Array(16);
   private readonly noOwners = new Uint32Array(0);
   private readonly withdrawKeys = {
@@ -1626,6 +1627,15 @@ export class KernelSearchWorld {
   };
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
+    this.withdraw(placements);
+    try {
+      return during();
+    } finally {
+      this.putBack();
+    }
+  }
+
+  withdraw(placements: ReadonlySet<number>): void {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
     const entries = this.withdrawEntries;
     let count = 0;
@@ -1647,6 +1657,7 @@ export class KernelSearchWorld {
       }
       count++;
     }
+    this.withdrawCount = count;
     this.holes.withhold(placements);
     this.withheld = placements;
     this.kernel.volumesWithhold(this.bodies, owners, owned);
@@ -1660,33 +1671,43 @@ export class KernelSearchWorld {
         const entry = entries[k];
         if (entry) this.kernel.networkRemoveOwner(entry[0]);
       }
-      try {
-        return during();
-      } finally {
-        this.kernel.solverWithdrawn(this.solverHandle);
-        for (let k = 0; k < count; k++) {
-          const entry = entries[k];
-          if (entry && this.trackOf(entry[1].model).members.length > 0) {
-            this.kernel.networkRemoveOwner(entry[0]);
-            this.trackEnds.insert(entry[1].model, entry[1].pose, entry[0]);
-          }
+    } catch (error) {
+      this.release();
+      throw error;
+    }
+  }
+
+  putBack(): void {
+    const entries = this.withdrawEntries;
+    try {
+      this.kernel.solverWithdrawn(this.solverHandle);
+      for (let k = 0; k < this.withdrawCount; k++) {
+        const entry = entries[k];
+        if (entry && this.trackOf(entry[1].model).members.length > 0) {
+          this.kernel.networkRemoveOwner(entry[0]);
+          this.trackEnds.insert(entry[1].model, entry[1].pose, entry[0]);
         }
       }
     } finally {
-      for (let k = 0; k < count; k++) {
-        const entry = entries[k];
-        if (entry?.[1].body)
-          this.kernel.restInsert(
-            this.rests,
-            entry[0],
-            this.restKey(entry[1].body.staged),
-            entry[1].pose,
-          );
-      }
-      this.withheld = NO_PLACEMENTS;
-      this.kernel.volumesWithhold(this.bodies, this.noOwners, 0);
-      this.holes.release();
+      this.release();
     }
+  }
+
+  private release(): void {
+    const entries = this.withdrawEntries;
+    for (let k = 0; k < this.withdrawCount; k++) {
+      const entry = entries[k];
+      if (entry?.[1].body)
+        this.kernel.restInsert(
+          this.rests,
+          entry[0],
+          this.restKey(entry[1].body.staged),
+          entry[1].pose,
+        );
+    }
+    this.withheld = NO_PLACEMENTS;
+    this.kernel.volumesWithhold(this.bodies, this.noOwners, 0);
+    this.holes.release();
   }
 
   private placedAt(placement: number): Placed {

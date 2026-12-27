@@ -1381,12 +1381,68 @@ export class LayoutSession {
   private batchArgs = new Float64Array(BATCH_ARGS_WORDS);
 
   private batch(words: Float64Array, count: number): void {
+    this.batching = true;
+    try {
+      this.batchOf(words, count);
+    } finally {
+      this.batching = false;
+      this.putOutBack();
+    }
+  }
+
+  private batching = false;
+  private readonly outModels = new Set<number>();
+  private readonly outLaid = new Set<number>();
+  private outPieces = 0;
+
+  private takeOut(models: ReadonlySet<number>, laid: ReadonlySet<number>): void {
+    if (this.outModels.size > 0) {
+      if (sameIds(this.outModels, models) && sameIds(this.outLaid, laid)) return;
+      this.putOutBack();
+    }
+    copySet(models, this.outModels);
+    copySet(laid, this.outLaid);
+    this.outPieces = this.withdrawLaid(this.outLaid);
+    try {
+      this.search.withdraw(this.outModels);
+    } catch (error) {
+      this.outModels.clear();
+      this.restoreLaid(this.outPieces);
+      throw error;
+    }
+  }
+
+  private answerWithout(models: ReadonlySet<number>, laid: ReadonlySet<number>): void {
+    this.takeOut(models, laid);
+    try {
+      this.answerAsk();
+    } catch (error) {
+      this.putOutBack();
+      throw error;
+    }
+  }
+
+  private putOutBack(): void {
+    if (this.outModels.size === 0) return;
+    try {
+      this.search.putBack();
+    } finally {
+      this.outModels.clear();
+      this.restoreLaid(this.outPieces);
+    }
+  }
+
+  private batchOf(words: Float64Array, count: number): void {
     let at = 0;
     while (at < count) {
       this.pulse();
       const asks = words[at] === LAYOUT_BATCH.ask;
       const op = words[at + 1] ?? 0;
-      if (this.followOwed && !(asks && op === LAYOUT_ASK.hover)) this.runFollowUp();
+      if (asks ? op === LAYOUT_ASK.hover : op !== LAYOUT_EDIT.trackEngine) this.putOutBack();
+      if (this.followOwed && !(asks && op === LAYOUT_ASK.hover)) {
+        this.putOutBack();
+        this.runFollowUp();
+      }
       const generation = asks ? (words[at + 2] ?? 0) : 0;
       const head = asks ? BATCH_ASK_HEAD : BATCH_EDIT_HEAD;
       const argCount = words[at + head - 1] ?? 0;
@@ -1440,10 +1496,14 @@ export class LayoutSession {
     this.askOp = op;
     this.words.reset();
     let error: unknown = null;
-    const removed = this.withdrawLaid(laid);
+    const withdraws = withdrawn.size > 0 && op !== LAYOUT_ASK.aim;
+    const stays = withdraws && this.batching && this.collected === null;
+    if (!stays && (op !== LAYOUT_ASK.trackEngine || laid.size > 0)) this.putOutBack();
+    const removed = stays ? 0 : this.withdrawLaid(laid);
     try {
-      if (withdrawn.size === 0 || op === LAYOUT_ASK.aim) this.answerAsk();
-      else this.search.withdrawn(withdrawn, this.answerAsk);
+      if (stays) this.answerWithout(withdrawn, laid);
+      else if (withdraws) this.search.withdrawn(withdrawn, this.answerAsk);
+      else this.answerAsk();
     } catch (thrown) {
       error = thrown;
     } finally {
