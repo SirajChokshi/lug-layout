@@ -55,6 +55,7 @@ import { LookObserver, type LookInputs } from "./look-observer.ts";
 import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
+import { glassOpacity } from "./glass-opacity.ts";
 import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
@@ -437,6 +438,9 @@ function shareShader(material: LookMaterial, alike: MeshStandardNodeMaterial): v
   material.opacityNode = alike.opacityNode;
   material.mrtNode = alike.mrtNode;
   material.lookOutputs = alike.mrtNode;
+  if (material instanceof LookPhysicalMaterial && alike instanceof LookPhysicalMaterial) {
+    material.clearcoatNode = alike.clearcoatNode;
+  }
 }
 
 export interface MaterialTint {
@@ -659,7 +663,11 @@ export class PlasticMaterials {
     alike: MeshStandardNodeMaterial | undefined,
   ): MeshStandardNodeMaterial {
     if (!this.hatch && !this.emissiveOver) material.watchedInputs = this.inputs;
-    if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
+    const glassAlpha = material.opacity / this.opacityScale;
+    const opacity =
+      glassAlpha < 1 ? glassOpacity(glassAlpha).mul(this.opacityScale) : materialOpacity;
+    if (this.hatch) material.opacityNode = opacity.mul(hatchKept(this.hatch));
+    else if (glassAlpha < 1) material.opacityNode = opacity;
     if (alike) shareShader(material, alike);
     this.applyTint(material);
     this.applyPass(material);
