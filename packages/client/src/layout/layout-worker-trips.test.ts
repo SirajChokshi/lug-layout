@@ -7,6 +7,7 @@ import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-suppo
 const MOST_TRIPS_PER_MOVE = 15;
 const MOST_TRIPS_PER_CROSSING = 7;
 const BASEPLATE = "ldraw:3811@2";
+const WIDE_BASEPLATE = "ldraw:4186@2";
 const BASEPLATE_LDU = 640;
 const STUD_LDU = 20;
 const COLUMNS = 5;
@@ -242,6 +243,52 @@ it("moves models, track and the train on it together, and an undo pressed before
     trainsAfter: 1,
     undone: before,
     undoneAtOnce: before,
+  });
+}, 240_000);
+
+it("nudges and turns a baseplate that carries nine pieces of track in as many round trips to the layout worker as with three", async () => {
+  const seen: Array<{ laid: number; trips: number[]; carried: boolean[] }> = [];
+  for (const rows of [[0], [-320, 0, 320]]) {
+    const wires: Wire[] = [];
+    const opened = await editorOn(wires);
+    const { editor, backend } = opened;
+    await put(opened, wires, WIDE_BASEPLATE, [[0, 0]]);
+    const plates = Array.from(editor["placed"].models(), ({ handle }) => handle);
+    editor.chooseItem(trackToolId("ldraw:74746"));
+    for (const z of rows) {
+      backend.aim(-480, z);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      for (let x = -320; x <= 480; x += 160) {
+        backend.aim(x, z);
+        editor.dragMove(0, 0);
+      }
+      editor.dragEnd(0, 0, 0);
+      await settle(wires);
+    }
+    editor.chooseItem(null);
+    editor["frameWork"](performance.now());
+    await settle(wires);
+    const track = () => editor.dump().laidTrack.map(({ position }) => position.join(" "));
+    const laid = track().length;
+    const trips: number[] = [];
+    const carried: boolean[] = [];
+    for (const act of [() => editor.moveSelectionBy(0, STUD_LDU, 0), () => editor.rotate(0)]) {
+      editor.selectPlacements(plates);
+      await settle(wires);
+      const models = JSON.stringify(editor.dump().placements);
+      const before = track();
+      const moved = () => JSON.stringify(editor.dump().placements) !== models;
+      trips.push(await tripsUntil(wires, moved, act));
+      carried.push(track().every((position, k) => position !== before[k]));
+    }
+    seen.push({ laid, trips, carried });
+  }
+  const [three, nine] = seen;
+
+  expect({ three, nine }).toEqual({
+    three: { laid: 3, trips: nine?.trips, carried: [true, true] },
+    nine: { laid: 9, trips: three?.trips, carried: [true, true] },
   });
 }, 240_000);
 

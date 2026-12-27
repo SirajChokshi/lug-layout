@@ -23,6 +23,7 @@ export interface CarriedLayout {
   readonly laidOwner: (placement: number) => number | null;
   readonly modelsTouching: (box: WorldBox) => ReadonlyArray<PlacedModel>;
   readonly isLocked: (layer: number) => boolean;
+  readonly together: (count: number, each: (index: number) => void) => void;
 }
 
 interface LoosePieces {
@@ -93,11 +94,14 @@ export class CarriedAlongFinder {
   ): LoosePieces {
     const over: number[] = [];
     track.placementsWithin((box) => models.some((model) => boxesTouch(model.box, box)), over);
+    const unchosen = over.filter((placement) => !chosen.has(placement));
+    this.layout.together(unchosen.length, (index) => {
+      this.layout.bridges.seatedOn(unchosen[index] ?? -1);
+    });
     const words: number[] = [];
     const placementOf = new Map<number, number>();
     const locked: number[] = [];
-    for (const placement of over) {
-      if (chosen.has(placement)) continue;
+    for (const placement of unchosen) {
       const node = this.nodeOf(placement);
       const seated = this.layout.bridges.seatedOn(placement);
       if (seated.size > 0) {

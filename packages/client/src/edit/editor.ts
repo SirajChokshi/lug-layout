@@ -6004,6 +6004,23 @@ export class Editor implements IEditor, IEditedWorld {
       renumbered += highest + 1;
     }
   };
+  private readonly askSelectionMates = (question: number): void => {
+    const model = this.selectionModelList[question];
+    if (!model) return;
+    const { model: connectors } = this.connectedOf(model.placeable);
+    this.search.evaluate(connectors, poseOf(model), this.selectionMates);
+  };
+  private readonly evaluateSelectionTogether = (): void => {
+    const { owed } = this.layoutLink;
+    try {
+      this.evaluateSelectionMates();
+    } catch (error) {
+      if (this.askedAnew(error, owed)) {
+        this.askTogether(this.selectionModelList.length, this.askSelectionMates);
+      }
+      throw error;
+    }
+  };
   private cursorAimX = 0;
   private cursorAimZ = 0;
   private cursorAimYPlates = 0;
@@ -6754,6 +6771,7 @@ export class Editor implements IEditor, IEditedWorld {
         return touching;
       },
       isLocked: this.layerLocks.isLocked,
+      together: (count, each) => this.eachTogether(count, each),
     });
     this.facts = new PlanFacts(
       this.placed,
@@ -25328,7 +25346,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.selectionJoinsKey = key;
     this.selectionModelList = models;
     this.selectionMateList = [];
-    this.search.withdrawn(this.selectionWithdrawn, this.evaluateSelectionMates);
+    this.search.withdrawn(this.selectionWithdrawn, this.evaluateSelectionTogether);
     const mates = this.selectionMateList;
     const carried = this.trackWorld.carriedJoins(models, this.selectionLaid);
     const named = new Set<string>();
