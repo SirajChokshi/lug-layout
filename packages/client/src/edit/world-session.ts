@@ -113,6 +113,7 @@ import {
   type StoredImport,
   type StoredNames,
   type WorldLease,
+  type WorldChange,
 } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
@@ -613,6 +614,7 @@ interface UndoHistoryOpening {
   recovering?: Promise<void> | null;
   delay?: number;
   recoveryHistory?: PendingUndoHistory | null;
+  owner?: string;
 }
 
 export interface IEditedWorld extends IPlanSheetSource {
@@ -1775,7 +1777,7 @@ export class WorldSession implements IWorldSession {
       : "some edits are still waiting to be applied";
   }
 
-  private async savePendingEditsNow(): Promise<void> {
+  private async savePendingEditsNow(waitForInitialUndoRead = true): Promise<void> {
     await this.saveNow();
     while (
       !this.discarding &&
@@ -1789,6 +1791,7 @@ export class WorldSession implements IWorldSession {
     if (opening.unread && !this.discarding && this.canSave()) {
       await this.recoverUndoHistory(opening);
     } else if (opening.deferred && !this.discarding) {
+      if (!waitForInitialUndoRead && opening.pending && !opening.read) return;
       if (
         opening.pending &&
         !opening.read &&
@@ -2337,7 +2340,7 @@ export class WorldSession implements IWorldSession {
     let kept: unknown;
     let failed = false;
     try {
-      kept = await this.repository.undoHistory(id);
+      kept = await this.readUndoHistory(id, opening);
       opening.read = true;
     } catch {
       failed = true;
@@ -2388,6 +2391,12 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private readUndoHistory(id: string, opening: UndoHistoryOpening): Promise<unknown> {
+    return opening.owner === undefined
+      ? this.repository.undoHistory(id)
+      : this.repository.undoHistory(id, opening.owner);
+  }
+
   private undoHistoryActive(opening: WorldSession["undoHistoryOpening"]): boolean {
     return (
       !this.disposed &&
@@ -2427,7 +2436,7 @@ export class WorldSession implements IWorldSession {
       try {
         let kept: unknown;
         try {
-          kept = await this.repository.undoHistory(id);
+          kept = await this.readUndoHistory(id, opening);
         } catch {
           this.retryUndoHistory(opening);
           return;
@@ -2492,11 +2501,6 @@ export class WorldSession implements IWorldSession {
       }
       return undefined;
     });
-  }
-
-  private saveRecoveredUndoHistory(): void {
-    const opening = this.undoHistoryOpening;
-    void this.inFileQueue(() => this.writeRecoveredUndoHistory(opening)).catch(() => undefined);
   }
 
   private async writeRecoveredUndoHistory(
@@ -2634,13 +2638,26 @@ export class WorldSession implements IWorldSession {
       unstored = await this.storeUsedFiles();
       let restored = false;
       const { id } = current;
-      const worldChange = {
+      const unreadUndo =
+        undoOpening.unread ||
+        (undoOpening.pending && !undoOpening.read) ||
+        Boolean(undoOpening.recovering);
+      const markUndoStale =
+        this.contentSaving &&
+        undoOpening.id === id &&
+        undoOpening.revision !== this.editedWorld().undoHistoryRevision() &&
+        unreadUndo;
+      if (markUndoStale) undoOpening.owner ??= crypto.randomUUID();
+      const worldChange: WorldChange = {
         header,
         put: change.put,
         drop: change.drop,
         putNotes: noteChange.put,
         dropNotes: noteChange.drop,
         stations: this.keptStations(contents),
+        ...(markUndoStale && undoOpening.owner !== undefined
+          ? { undoHistoryOwner: undoOpening.owner }
+          : {}),
       };
       const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange)).catch(
         async (error: unknown) => {
@@ -2661,6 +2678,7 @@ export class WorldSession implements IWorldSession {
         this.current?.id === current.id &&
         !this.openBrokeOff();
       if (restored && sameUndoOpening) this.undoHistoryKept = null;
+      if (markUndoStale && sameUndoOpening) this.undoHistoryKept = null;
       const carried = carriedUndo === null ? null : await carriedUndo;
       if (carried !== null) {
         if (carried.changed || restored) {
@@ -2908,7 +2926,7 @@ export class WorldSession implements IWorldSession {
       }
       const reported = this.savedReports;
       await this.keepStoredCopy();
-      await this.savePendingEditsNow();
+      await this.savePendingEditsNow(false);
       if (this.saveFailed || this.copyLost || this.planEditsWaiting()) return false;
       await this.storeUnstoredSheetSets();
       if (this.unstoredSheetSets !== null) return false;
