@@ -30856,6 +30856,10 @@ export class Editor implements IEditor, IEditedWorld {
     return members;
   }
 
+  notLoadedCount(): number {
+    return this.unresolved.length + this.unresolvedTrack.length + this.unresolvedConsists.length;
+  }
+
   async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));

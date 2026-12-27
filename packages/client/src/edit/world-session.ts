@@ -149,7 +149,7 @@ import {
   TRADEMARK_DISCLAIMER,
   WORLD_PICTURES,
 } from "../tokens.ts";
-import type { IWorldPictures } from "./world-pictures.ts";
+import type { IWorldPictures, PictureSource } from "./world-pictures.ts";
 import {
   PART_SUBJECT,
   ReasonError,
@@ -660,6 +660,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   ): ReadonlyArray<string>;
   partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
   pictureMembers(): ReadonlyArray<GhostMember>;
+  notLoadedCount(): number;
   compareWith(
     compared: {
       readonly version: number;
@@ -3902,7 +3903,7 @@ export class WorldSession implements IWorldSession {
     if (this.openingModels !== opened) return;
     this.openingModels = null;
     this.pictureHeld = false;
-    this.keepOpenPicture(this.current?.id ?? null, false);
+    this.keepOpenPicture(this.current?.id ?? null, true);
     this.update({ opening: null });
     this.reportSkippedModels(manifest.name, opened.refusals, failed);
     void this.warnOfUnreadConnectors(this.keptModels);
@@ -4533,13 +4534,16 @@ export class WorldSession implements IWorldSession {
 
   private keepOpenPicture(id: string | null, unlessKept: boolean, now = false): void {
     if (id === null || this.pictureHeld) return;
-    const members = (): ReadonlyArray<GhostMember> | null =>
-      this.current?.id === id &&
-      this.openingModels === null &&
-      !this.pictureHeld &&
-      !this.unsavedContent()
-        ? this.editedWorld().pictureMembers()
-        : null;
+    const source: PictureSource = {
+      members: () =>
+        this.current?.id === id &&
+        this.openingModels === null &&
+        !this.pictureHeld &&
+        !this.unsavedContent()
+          ? this.editedWorld().pictureMembers()
+          : null,
+      notLoaded: () => this.editedWorld().notLoadedCount(),
+    };
     const capture = (): void => {
       if (this.current?.id !== id || this.openingModels !== null || this.pictureHeld) return;
       const entry = this.state.worlds.find((world) => world.id === id);
@@ -4555,8 +4559,8 @@ export class WorldSession implements IWorldSession {
         return;
       }
       if (this.unsavedContent()) return;
-      if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, members, now);
-      else this.pictures.keep(id, entry.savedAt, members);
+      if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, source, now);
+      else this.pictures.keep(id, entry.savedAt, source);
     };
     if (this.openingModels === null) capture();
     else void this.modelsIn.then(capture);

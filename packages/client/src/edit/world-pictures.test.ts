@@ -337,22 +337,11 @@ it("refuses a new world name that another tab has already given to another world
   expect(names).toContain("Garden");
 }, 120_000);
 
-it("draws a world's picture only once its late imports have arrived, so the picture holds every model", async () => {
-  const origin = new IDBFactory();
-  const first = await tab(origin);
-  expect(await first.editor.newWorld("Garden")).toBe(true);
-  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
-  await place(first, "ldraw:3811@2", 0, 0);
-  await place(first, cottage, 400, 0);
-  const garden = await saved(first, "Garden");
-  const whole = await first.editor.worldPicture(garden.id);
-  const wholeCount = first.renderer.counts.get(whole ?? "");
-  expect(wholeCount).toBeGreaterThan(0);
-  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
-  await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
-
-  const second = await tab(origin);
-  const repository = second.container.get(WORLD_REPOSITORY);
+async function openedBeforeItsModels(
+  on: Tab,
+  world: string,
+): Promise<{ readonly arrive: () => Promise<void> }> {
+  const repository = on.container.get(WORLD_REPOSITORY);
   const importedFile = repository.importedFile.bind(repository);
   const late = Promise.withResolvers<void>();
   const reading = Promise.withResolvers<void>();
@@ -370,27 +359,105 @@ it("draws a world's picture only once its late imports have arrived, so the pict
     }
     return schedule(callback, ms, ...args);
   });
-  const opening = second.editor.openWorld(garden.id);
+  const opening = on.editor.openWorld(world);
   const [endGrace] = await Promise.all([grace.promise, reading.promise]);
   timers.mockRestore();
   endGrace();
-  const session = second.container.get(WORLD_SESSION);
+  const session = on.container.get(WORLD_SESSION);
   await expectWhenNotified(session, () =>
     expect(session.view().opening).toEqual({ models: 1, imported: 0 }),
   );
+  return {
+    arrive: async () => {
+      late.resolve();
+      expect(await opening).toBe(true);
+      await expectWhenNotified(session, () => expect(session.view().opening).toBeNull());
+      gate.mockRestore();
+    },
+  };
+}
+
+it("draws a world's picture only once its late imports have arrived, so the picture holds every model", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, "ldraw:3811@2", 0, 0);
+  await place(first, cottage, 400, 0);
+  const garden = await saved(first, "Garden");
+  const whole = await first.editor.worldPicture(garden.id);
+  const wholeCount = first.renderer.counts.get(whole ?? "");
+  expect(wholeCount).toBeGreaterThan(0);
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+  await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
+
+  const second = await tab(origin);
+  const late = await openedBeforeItsModels(second, garden.id);
   expect(await second.editor.worldPicture(garden.id)).toBeNull();
-  late.resolve();
-  expect(await opening).toBe(true);
-  await vi.waitFor(() => expect(second.editor.dump().placements.refId.length).toBe(2), {
-    timeout: 30_000,
-  });
-  gate.mockRestore();
+  await late.arrive();
+  expect(second.editor.dump().placements.refId.length).toBe(2);
   await vi.waitFor(
     async () => {
       const url = await second.editor.worldPicture(garden.id);
       expect(second.renderer.counts.get(url ?? "")).toBe(wholeCount);
     },
     { timeout: 30_000 },
+  );
+}, 120_000);
+
+it("keeps the picture of a world that is opened again, also when its models arrive late", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  await place(first, await imported(first.editor, "my-cottage.ldr", COTTAGE), 400, 0);
+  const garden = await saved(first, "Garden");
+  const kept = await first.editor.worldPicture(garden.id);
+  expect(kept).not.toBeNull();
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+
+  const second = await tab(origin);
+  const late = await openedBeforeItsModels(second, garden.id);
+  const snapshots = vi.spyOn(Editor.prototype, "pictureMembers");
+  await late.arrive();
+  expect(await second.editor.worldPicture(garden.id)).toBe(kept);
+  expect(snapshots).not.toHaveBeenCalled();
+  expect(await second.editor.newWorld("Another")).toBe(true);
+  expect(await second.editor.worldPicture(garden.id)).toBe(kept);
+  expect(second.renderer.counts.size).toBe(0);
+}, 120_000);
+
+it("draws a world's picture again once a model that couldn't be read when it was drawn is back", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  await place(first, await imported(first.editor, "my-cottage.ldr", COTTAGE), 400, 0);
+  const garden = await saved(first, "Garden");
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+
+  const second = await tab(origin);
+  const unreadable = vi
+    .spyOn(second.container.get(WORLD_REPOSITORY), "importedFile")
+    .mockRejectedValue(new Error("the disk is busy"));
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  expect(second.editor.snapshot().unloaded).toHaveLength(1);
+  await place(second, "ldraw:3811@2", 0, 0);
+  await saved(second, "Garden");
+  const without = await second.editor.worldPicture(garden.id);
+  const withoutCount = second.renderer.counts.get(without ?? "") ?? 0;
+  expect(withoutCount).toBeGreaterThan(0);
+  expect(await second.editor.newWorld("Another")).toBe(true);
+  unreadable.mockRestore();
+
+  const third = await tab(origin);
+  const late = await openedBeforeItsModels(third, garden.id);
+  await late.arrive();
+  expect(third.editor.snapshot().unloaded).toEqual([]);
+  await vi.waitFor(
+    async () => {
+      const url = await third.editor.worldPicture(garden.id);
+      expect(third.renderer.counts.get(url ?? "") ?? 0).toBeGreaterThan(withoutCount);
+    },
+    { timeout: 10_000 },
   );
 }, 120_000);
 

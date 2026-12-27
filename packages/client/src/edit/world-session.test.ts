@@ -420,6 +420,10 @@ class BaseplateWorld implements IEditedWorld {
     return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
 
+  notLoadedCount(): number {
+    return 0;
+  }
+
   pictureMembers(): ReadonlyArray<GhostMember> {
     return [];
   }
