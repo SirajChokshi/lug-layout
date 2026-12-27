@@ -1,0 +1,51 @@
+name: Verify shared WebAssembly cache
+on:
+  push:
+    branches: [ci-trial/shared-wasm-cache-check-117b]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      - name: Record runner memory
+        run: free -m; nproc
+      - uses: ./.github/actions/engine-wasm
+      - name: Record built modules
+        run: sha256sum packages/engine-wasm/dist/*.wasm | tee /tmp/built.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built-module-hashes
+          path: /tmp/built.sha256
+  restore:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      - uses: actions/download-artifact@v4
+        with:
+          name: built-module-hashes
+          path: /tmp/expected
+      - name: Clear local engine modules
+        run: |
+          rm -rf packages/engine-wasm/dist .cache/engine-wasm
+      - uses: ./.github/actions/engine-wasm
+      - name: Verify restored modules
+        run: |
+          set -euo pipefail
+          sha256sum --check /tmp/expected/built.sha256
+          test -d target && { echo "The restoring job built Rust code"; exit 1; } || true
+          test ! -d target

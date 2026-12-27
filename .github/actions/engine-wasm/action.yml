@@ -17,7 +17,7 @@ runs:
         KEY: ${{ steps.key.outputs.key }}
         HIT: ${{ steps.restore.outputs.cache-hit }}
       run: node .github/actions/engine-wasm/cache.ts restore "$KEY" "$HIT"
-    - if: ${{ github.ref == 'refs/heads/main' && steps.engine.outputs.save == 'true' }}
+    - if: ${{ github.ref == 'refs/heads/ci-trial/shared-wasm-cache-check-117b' && steps.engine.outputs.save == 'true' }}
       uses: actions/cache/save@v4
       with:
         path: .cache/engine-wasm
