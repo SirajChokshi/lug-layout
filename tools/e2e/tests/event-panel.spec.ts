@@ -44,6 +44,13 @@ async function openEventPanel(page: Page): Promise<void> {
   await expect(panel).toHaveAttribute("open", "");
 }
 
+async function openEventForm(page: Page): Promise<void> {
+  const form = eventPanel(page).locator(".event-form");
+  if ((await form.count()) === 0)
+    await eventPanel(page).locator('[data-action="edit-event"]').click();
+  await expect(form).toBeVisible();
+}
+
 async function shownSize(page: Page): Promise<Record<keyof typeof SIZE, string>> {
   const row = (unit: keyof typeof SIZE) =>
     eventPanel(page).locator(`[data-unit="${unit}"] td`).innerText();
@@ -92,6 +99,7 @@ test("the event panel measures a user's overhanging module beside a baseplate fr
   await openEventPanel(page);
   expect(await shownSize(page)).toEqual(SIZE);
   const panel = eventPanel(page);
+  await openEventForm(page);
   for (const [field, value] of Object.entries(DETAILS)) {
     await panel.locator(`[data-field="${field}"]`).fill(value);
   }
@@ -108,6 +116,8 @@ test("the event panel measures a user's overhanging module beside a baseplate fr
   await reopened.chooseMode("plan");
   await openEventPanel(page);
   await expect(eventPanel(page).locator(".event-glance")).toHaveText(DETAILS.title);
+  await expect(eventPanel(page).locator('[data-detail="club"] dd')).toHaveText(DETAILS.club);
+  await openEventForm(page);
   expect({ details: await shownDetails(page), size: await shownSize(page) }).toEqual({
     details: DETAILS,
     size: SIZE,

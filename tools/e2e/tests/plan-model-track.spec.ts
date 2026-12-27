@@ -105,7 +105,7 @@ async function twoTables(page: Page): Promise<EditorPage> {
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator(".plan-checks").scrollIntoViewIfNeeded();
+  await page.locator("details.layout-checks").scrollIntoViewIfNeeded();
   await page
     .locator(".plan-panel")
     .screenshot({ path: test.info().outputPath(`${name}-rows.png`) });
