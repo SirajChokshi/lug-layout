@@ -223,7 +223,19 @@ jobs:
       - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
       - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
+        id: omr-library-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/omr-library
+          key: omr-library-v1-${{ hashFiles('tools/asset-pipeline/omr-library.json') }}
+          restore-keys: omr-library-v1-
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
         run: pnpm --filter @brr/asset-pipeline omr-shapes --check
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') && env.SAVE_CACHES == 'true' && steps.omr-library-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/omr-library
+          key: ${{ steps.omr-library-cache.outputs.cache-primary-key }}
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
