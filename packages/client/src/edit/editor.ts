@@ -4493,6 +4493,20 @@ function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>)
 }
 
 @injectable()
+class MovingTrainHandles extends Set<ConsistHandle> {
+  trains: ReadonlyArray<RidingTrain> | null = null;
+
+  override has(handle: ConsistHandle): boolean {
+    const trains = this.trains;
+    if (trains !== null) {
+      for (let t = 0; t < trains.length; t++) {
+        if (trains[t]?.handle === handle) return true;
+      }
+    }
+    return false;
+  }
+}
+
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
   private boxedCause: Reason | null = null;
@@ -5279,6 +5293,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly clash = clashOut();
   private readonly copiedTrainClash = clashOut();
   private readonly checkedTrains = new Set<ConsistHandle>();
+  private readonly movingTrainHandles = new MovingTrainHandles();
   private readonly modelClash = clashOut();
   private partClash: PartClash | null = null;
   private solidsAwaited = false;
@@ -21166,14 +21181,8 @@ export class Editor implements IEditor, IEditedWorld {
       return this.seatRefusal(refId, seat, `${train.label} would run into raised track there.`);
     }
     {
-      const except = this.checkedTrains;
-      except.clear();
-      if (!newTrain) {
-        for (let t = 0; t < edit.trains.length; t++) {
-          const moving = edit.trains[t];
-          if (moving) except.add(moving.handle);
-        }
-      }
+      const except = this.movingTrainHandles;
+      except.trains = newTrain ? null : edit.trains;
       const blocker = this.railYard.remainderClash(
         seat,
         this.partClashes(),
@@ -21182,7 +21191,7 @@ export class Editor implements IEditor, IEditedWorld {
         newTrain,
         newTrain ? NO_MODELS : edit.exempt,
       );
-      except.clear();
+      except.trains = null;
       if (blocker !== null) {
         const { kind, part } = this.copiedTrainClash;
         switch (kind) {
