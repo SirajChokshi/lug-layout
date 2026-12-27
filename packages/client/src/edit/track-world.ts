@@ -234,6 +234,7 @@ export interface ITrackWorld extends PlanTrackSource {
   requestPieceMeshes(): void;
   requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
+  applyData(change: TrackChange): () => RebuildReport;
   usePaint(paint: BuilderPaint): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
@@ -332,6 +333,7 @@ interface MeasuredSupport {
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
+export const nothingToDraw = (): RebuildReport => NOTHING_REBUILT;
 const CROSSING_FRAME_RISE_LDU = 24;
 
 function crossingFrame(
@@ -685,11 +687,15 @@ export class TrackWorld implements ITrackWorld {
   }
 
   apply(change: TrackChange): RebuildReport {
+    return this.applyData(change)();
+  }
+
+  applyData(change: TrackChange): () => RebuildReport {
     const track = this.track;
-    if (!track || change.lift.length + change.lay.length === 0) return NOTHING_REBUILT;
+    if (!track || change.lift.length + change.lay.length === 0) return nothingToDraw;
     const chunks = track.applyTrack(change);
     this.syncLaidTrack();
-    return this.redraw(track, chunks);
+    return () => this.redraw(track, chunks);
   }
 
   usePaint(paint: BuilderPaint): RebuildReport {
@@ -721,7 +727,8 @@ export class TrackWorld implements ITrackWorld {
     for (const [, end] of this.heldRanges.values()) held = Math.max(held, end);
     const hiddenHeld = new Uint8Array(held);
     for (const [model, [first, end]] of this.heldRanges) {
-      if (this.visibility.isHidden(model.handle.layer)) hiddenHeld.fill(1, first, end);
+      const { handle } = model;
+      if (!handle.live || this.visibility.isHidden(handle.layer)) hiddenHeld.fill(1, first, end);
     }
     track.showLabelLayers(this.visibility, hiddenHeld);
   }

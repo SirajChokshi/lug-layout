@@ -289,7 +289,7 @@ export class LayoutCoverage implements CoverageRemote {
     key[1] = by;
     key[2] = values[at] ?? Number.NaN;
     key[3] = values[at + (stride === 6 ? 2 : 1)] ?? Number.NaN;
-    key[4] = values[at + 3] ?? Number.NaN;
+    key[4] = values[at + (stride === 6 ? 3 : 2)] ?? Number.NaN;
     key[5] = values[at + (stride === 6 ? 5 : 3)] ?? Number.NaN;
   }
 

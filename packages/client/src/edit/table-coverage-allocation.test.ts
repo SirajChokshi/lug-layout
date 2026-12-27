@@ -7,7 +7,6 @@ import {
   type AimedBackend,
 } from "./aimed-editor.test-support.ts";
 import { Editor } from "./editor.ts";
-import type { PlacedModel } from "./placed-chunks.ts";
 
 type Ground = readonly [number, number];
 
@@ -15,8 +14,6 @@ const SPUR_STRAIGHTS = 3;
 const STRAIGHT_LENGTH_LDU = 320;
 const SPUR_AT: Ground = [0, 0];
 const HUT_AT: Ground = [0, 400];
-const CELLS_ALONG_THE_SPUR = Int32Array.of(-20, 0, -10, 0, 0, 0, 10, 0, 20, 0);
-const CELL_COUNT = CELLS_ALONG_THE_SPUR.length / 2;
 const WINDOW_CALLS = 1_000;
 const WARM_WINDOWS = 60;
 const WINDOWS = 30;
@@ -67,30 +64,39 @@ async function spurAndHut() {
   return { editor, models, spur, hut };
 }
 
-function coveredCells(editor: Editor, model: PlacedModel): boolean[] {
-  const coverage = editor["tableCoveredUnder"](model);
-  return Array.from({ length: CELL_COUNT }, (_, cell) =>
-    coverage(CELLS_ALONG_THE_SPUR[2 * cell] ?? 0, CELLS_ALONG_THE_SPUR[2 * cell + 1] ?? 0),
-  );
-}
-
-it("answers which table cells a user's own spur of 9V straights and a user's hut beside it would cover, without allocating, with inlining off, call after call", async () => {
+it("answers whether a user's own spur of 9V straights and a user's hut stand on the table, without allocating, with inlining off, call after call", async () => {
   const { editor, models, spur, hut } = await spurAndHut();
-  const verdicts = { hut: coveredCells(editor, hut), spur: coveredCells(editor, spur) };
+  const ids = [hut, spur].map((model) => editor["searchIds"].get(model.id) ?? -1);
+  const standing = { stands: false, coveredSeen: false };
+  const verdict = (index: number): boolean[] => {
+    const model = index === 0 ? hut : spur;
+    editor["search"].standsOnTable(
+      ids[index] ?? -1,
+      0,
+      editor["tableCoveredUnder"](model),
+      standing,
+    );
+    return [standing.stands, standing.coveredSeen];
+  };
+  const verdicts = { hut: verdict(0), spur: verdict(1) };
+  editor["search"].standsOnTable(ids[1] ?? -1, 0, editor["tableCoveredUnder"](hut), standing);
+  const underAnotherModel = { ...standing };
   const turns = [hut, spur];
   let next = 0;
   let covered = 0;
 
   const windows = allocationWindows(
     () => {
-      const model = turns[next] ?? hut;
+      const index = next;
       next = 1 - next;
-      const coverage = editor["tableCoveredUnder"](model);
-      for (let cell = 0; cell < CELL_COUNT; cell++) {
-        const cellX = CELLS_ALONG_THE_SPUR[2 * cell] ?? 0;
-        const cellZ = CELLS_ALONG_THE_SPUR[2 * cell + 1] ?? 0;
-        if (coverage(cellX, cellZ)) covered++;
-      }
+      const model = turns[index] ?? hut;
+      editor["search"].standsOnTable(
+        ids[index] ?? -1,
+        0,
+        editor["tableCoveredUnder"](model),
+        standing,
+      );
+      if (standing.stands || standing.coveredSeen) covered++;
     },
     { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
   );
@@ -99,15 +105,17 @@ it("answers which table cells a user's own spur of 9V straights and a user's hut
     placed: models.length,
     carriedBySpur: editor["trackWorld"].carriedRange(spur),
     verdicts,
+    underAnotherModel,
     covered: covered > 0,
     windows,
   }).toEqual({
     placed: 2,
     carriedBySpur: [0, SPUR_STRAIGHTS],
     verdicts: {
-      hut: Array.from({ length: CELL_COUNT }, () => true),
-      spur: Array.from({ length: CELL_COUNT }, () => false),
+      hut: [true, false],
+      spur: [true, false],
     },
+    underAnotherModel: { stands: false, coveredSeen: true },
     covered: true,
     windows: Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0, collections: 0 })),
   });

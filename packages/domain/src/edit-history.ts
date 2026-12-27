@@ -956,8 +956,8 @@ export class EditHistory {
         const groups = kept.groups && {
           action: kept.groups.action,
           groups: kept.groups.groups,
-          before: tableOf(GroupTable.of(kept.groups.before, "groups")),
-          after: tableOf(GroupTable.of(kept.groups.after, "groups")),
+          before: keptGroups(kept.groups.before),
+          after: keptGroups(kept.groups.after),
           placements: kept.groups.placements.map((retag) => ({
             ...retag,
             member: refAt(retag.member),
@@ -1257,6 +1257,10 @@ export class EditHistory {
 function tableOf<T>(decoded: { readonly ok: true; readonly value: T } | { readonly ok: false }): T {
   if (!decoded.ok) throw new Error("a kept table can't be read");
   return decoded.value;
+}
+
+function keptGroups(groups: GroupTable["groups"]): GroupTable {
+  return groups.length === 0 ? GroupTable.empty : tableOf(GroupTable.of(groups, "groups"));
 }
 
 function refName(refId: number, names: HistoryNames): string {
