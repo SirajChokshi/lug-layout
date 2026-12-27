@@ -336,6 +336,16 @@ const CASES: ReadonlyArray<Case> = [
     quick: [clickAt(0), ESCAPE, { kind: "select next" }, NUDGE],
     layout: ["part 0 at 20,0 up 0 turned 0"],
   },
+  {
+    name: "a line of track I draw and the next piece I click in its preview",
+    parts: TRACK,
+    held: [pick(3)],
+    quick: [{ kind: "drag", x: 0, z: 640, toX: 200, toZ: 640, turned: false }, clickAt(640, 640)],
+    layout: [
+      "ldraw:74746 at 0,0,0,0,32,0,0,0 up 0 heading 0",
+      "ldraw:74746 at 16,0,0,0,32,0,0,0 up 0 heading 0",
+    ],
+  },
 ];
 
 it.each(CASES.map((each) => [each.name, each] as const))(
