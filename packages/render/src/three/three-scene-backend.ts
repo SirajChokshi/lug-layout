@@ -6022,8 +6022,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private showVehiclesFor(flat: boolean): void {
     if (flat === this.vehiclesInPlan) return;
     this.vehiclesInPlan = flat;
-    this.vehicleMaterials.drawInTransparentPass(flat);
-    this.vehicleShellMaterials.drawInTransparentPass(flat);
     for (const record of this.vehicles.values()) this.orderVehicle(record);
   }
 

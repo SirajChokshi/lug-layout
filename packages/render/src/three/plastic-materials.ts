@@ -483,7 +483,6 @@ export class PlasticMaterials {
   private shownLinear: LinearTint = linearTintOf(UNTINTED);
   private environment: SceneEnvironment | null = null;
   private readonly environmentScaled = new Map<MeshStandardNodeMaterial, number>();
-  private inTransparentPass = false;
   private readonly inputs: LookInputs;
 
   constructor(
@@ -534,21 +533,6 @@ export class PlasticMaterials {
   private applyEnvironment(material: MeshStandardNodeMaterial, factor: number): void {
     material.envMap = this.environment?.texture ?? null;
     material.envMapIntensity = (this.environment?.intensity ?? 1) * factor;
-    material.needsUpdate = true;
-  }
-
-  drawInTransparentPass(shown: boolean): void {
-    if (shown === this.inTransparentPass) return;
-    this.inTransparentPass = shown;
-    for (const cache of [this.instanced, this.fixed, this.basis, this.merged]) {
-      for (const material of cache.values()) this.applyPass(material);
-    }
-  }
-
-  private applyPass(material: MeshStandardNodeMaterial): void {
-    const transparent = this.inTransparentPass || material.opacity < 1;
-    if (material.transparent === transparent) return;
-    material.transparent = transparent;
     material.needsUpdate = true;
   }
 
@@ -672,7 +656,6 @@ export class PlasticMaterials {
     else if (glassAlpha < 1) material.opacityNode = opacity;
     if (alike) shareShader(material, alike);
     this.applyTint(material);
-    this.applyPass(material);
     this.tinted.push(material);
     cache.set(key, material);
     return material;
