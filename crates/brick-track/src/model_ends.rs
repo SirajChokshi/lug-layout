@@ -5,7 +5,7 @@ use brick_math::identify::{IDENTIFY_ACCEPTED_LDU, IDENTIFY_LDU, JOIN_REPRESENTAT
 use brick_math::trig::{atan2, cos, planar_length, sin};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16::{
-    add, attach_pose16, compose_pose16, direction, find_representation, js_round,
+    add, attach_pose16, compose_pose16, direction, find_representation, inverse_pose16, js_round,
     normalize_heading, step_radians, subtract, to_studs, PlaneStuds, Pose16, Zeta16, COEFFICIENTS,
     HALF_TURN, ORDER, ZERO,
 };
@@ -273,16 +273,31 @@ impl Scene<'_> {
         near(at.x, printed.x) && near(at.z, printed.z)
     }
 
+    fn seat(&self, i: usize) -> Option<Pose16> {
+        let candidate = &self.candidates[i];
+        let origin = [candidate.placement.x, candidate.placement.z];
+        let ends = candidate.ends.iter().map(|&[x, z, ..]| [x, z]);
+        let mut points = std::iter::once(&Pose16::IDENTITY)
+            .chain(self.connectors(i))
+            .zip(std::iter::once(origin).chain(ends));
+        points.find_map(|(point, [x, z])| {
+            let (stud_x, stud_z) = (js_round(x), js_round(z));
+            let heading = candidate.heading + point.heading;
+            let stud = Pose16::new(lattice(stud_x, stud_z), heading);
+            let seated = is_lattice(&stud) && within(x - stud_x, z - stud_z);
+            seated.then(|| compose_pose16(&stud, &inverse_pose16(point)))
+        })
+    }
+
     fn anchor(&self, i: usize) -> Option<(Pose16, bool)> {
+        if let Some(seat) = self.seat(i) {
+            return Some((seat, true));
+        }
         let candidate = &self.candidates[i];
         let (x, z) = (
             js_round(candidate.placement.x),
             js_round(candidate.placement.z),
         );
-        let seat = Pose16::new(lattice(x, z), candidate.heading);
-        if is_lattice(&seat) && within(candidate.placement.x - x, candidate.placement.z - z) {
-            return Some((seat, true));
-        }
         let field = find_representation(
             candidate.placement.x - x,
             candidate.placement.z - z,
@@ -971,6 +986,15 @@ mod tests {
         assert_eq!(ends.uncertified, vec![]);
         let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
         assert_eq!(found, poses);
+    }
+
+    #[test]
+    fn a_curve_is_seated_by_whichever_end_is_on_the_studs() {
+        for (curves, decimals) in [(1, 3), (2, 3), (3, 4), (3, 5)] {
+            let (ends, poses) = laid_from(0, &vec![LEFT_LAID_BACKWARDS; curves], decimals);
+            let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
+            assert_eq!(found, poses);
+        }
     }
 
     #[test]
