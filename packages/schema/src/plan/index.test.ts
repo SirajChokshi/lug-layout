@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
+  WORLD_FILE_REASON,
   canonicalJson,
   importRef,
   readWorldArchive,
@@ -202,6 +203,7 @@ describe("plan archive files", () => {
         {
           path: `${MANIFEST_FILE}.format`,
           message: `is "brr.plan", not "brr.world": this isn't a Brick Railroad world file this app reads`,
+          code: WORLD_FILE_REASON.plan,
         },
       ],
     });
