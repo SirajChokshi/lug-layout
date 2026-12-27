@@ -1,11 +1,12 @@
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
+import { LayoutTrackEngine } from "../layout/layout-link.ts";
 import {
   layoutKernelOf,
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -18,6 +19,7 @@ const disposals: Array<() => void> = [];
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function editorAnsweredByMessage(frames: FrameRequestCallback[] = []) {
@@ -92,6 +94,86 @@ it(
       undone: 0,
       redone: 1,
     });
+  },
+  TIMEOUT_MS,
+);
+
+it.each<{
+  readonly act: string;
+  readonly mode: string;
+  readonly selected: number;
+  readonly taken: (editor: IEditor, laid: ReturnType<IEditor["selectedPlacements"]>) => void;
+}>([
+  {
+    act: "a laid piece is picked from a list",
+    mode: "select",
+    selected: 1,
+    taken: (editor, laid) => editor.selectPlacements(laid.slice(0, 1)),
+  },
+  {
+    act: "the tape measure is picked",
+    mode: "measure",
+    selected: 0,
+    taken: (editor) => editor.setMeasuring(true),
+  },
+  {
+    act: "the table tool is picked",
+    mode: "table",
+    selected: 0,
+    taken: (editor) => editor.setTableTool(true),
+  },
+  {
+    act: "a note tool is picked",
+    mode: "zone",
+    selected: 0,
+    taken: (editor) => editor.setNoteTool("zone"),
+  },
+  {
+    act: "the plan is opened",
+    mode: "select",
+    selected: 0,
+    taken: (editor) => editor.putDownTrack(),
+  },
+])(
+  "puts the track down when $act while the engine is asked about table seams again",
+  async ({ mode, selected, taken }) => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend, container } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const seams = vi.spyOn(LayoutTrackEngine.prototype, "trackSeamsSet");
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable({ minX: -1280, minZ: -1280, maxX: 320, maxZ: 1280 });
+    await settled();
+    plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
+    await settled();
+    await chosen(editor, STRAIGHTS);
+    backend.aim(-960, 0);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(-320, 0);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    await settled();
+    editor.chooseItem(null);
+    editor.selectAll();
+    const laid = editor.selectedPlacements();
+    await chosen(editor, STRAIGHTS);
+    editor.pointerMove(0, 0);
+    await settled();
+    const offered = editor.snapshot().track?.extend !== null;
+    const engine = seams.mock.contexts.at(-1);
+    const [known] = seams.mock.calls.at(-1) ?? [];
+    if (engine instanceof LayoutTrackEngine && known) engine.trackSeamsSet(known);
+    taken(editor, laid);
+    await settled();
+
+    expect({
+      offered,
+      mode: editor.snapshot().mode,
+      selected: editor.selectedPlacements().length,
+    }).toEqual({ offered: true, mode, selected });
   },
   TIMEOUT_MS,
 );
