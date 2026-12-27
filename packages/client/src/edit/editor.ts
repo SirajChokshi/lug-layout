@@ -262,6 +262,7 @@ import {
   type EdgeMarker,
   type ChunkTier,
   type GhostGlyphs,
+  type GhostSideMarks,
   type GhostSprite,
   type GhostVerdict,
   type GuideSegment,
@@ -6448,6 +6449,8 @@ export class Editor implements IEditor, IEditedWorld {
   private versionStale = false;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
+  private sidesOwed: { readonly placeable: Placeable; readonly ghost: ChunkInstances } | null =
+    null;
   private readonly heldSeam: HeldSeam;
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
   private readonly carriedAim: ConnectorAim = {
@@ -12772,7 +12775,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.trainAim = null;
     this.ghostOnRails = false;
     if (placeable) this.showHeldGhost(placeable);
-    else this.backend.setGhost(null);
+    else this.setGhost(null);
     if (placeable) this.select([]);
     this.keptRoadSnap = null;
     if (placeable) this.takeHeldTurn(placeable.id);
@@ -12812,7 +12815,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.active = null;
     this.takeHeldTurn(id);
     this.placeRot = this.ghostRot;
-    this.backend.setGhost(null);
+    this.setGhost(null);
     this.placeGhost();
     this.select([]);
     this.update({
@@ -14157,7 +14160,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.replayPublishedClick();
     this.showOwedHover();
     this.showLateAim();
-    if (!this.layoutLink.waiting && (this.deferredWork.size > 0 || this.queuedEdits.length > 0)) {
+    if (
+      !this.layoutLink.waiting &&
+      (this.deferredWork.size > 0 || this.queuedEdits.length > 0 || this.sidesOwed !== null)
+    ) {
       this.layoutAnswered();
     } else {
       this.unlessLayoutWaits(this.settleTrackGraph);
@@ -14928,6 +14934,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutLink.waiting ||
       this.queuedEdits.length > 0 ||
       this.deferredWork.size > 0 ||
+      this.sidesOwed !== null ||
       this.plans.editsWaiting() ||
       this.queuedClick?.waitsOnLayout === true;
     if (waiting === this.waitingNow) return;
@@ -15132,6 +15139,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly layoutAnswered = (): void => {
     if (this.query.searching) this.unlessLayoutWaits(this.assistBetweenAnswers);
+    if (this.sidesOwed) this.unlessLayoutWaits(this.markOwedSides);
     if (this.layoutLink.waiting) return;
     if (this.connectionsOwed) {
       this.connectionsOwed = false;
@@ -16835,7 +16843,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.railWaiting = aim.kind === "waiting" ? aim.reason : null;
     if (aim.seat) {
       const ghost = this.railYard.ghost(aim.seat);
-      this.backend.setGhost(ghost.instances);
+      this.setGhost(ghost.instances);
       this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
       this.ghostOnRails = true;
       return true;
@@ -16858,7 +16866,7 @@ export class Editor implements IEditor, IEditedWorld {
           : null;
     if (!seat) return;
     const ghost = this.railYard.ghost(seat);
-    this.backend.setGhost(ghost.instances);
+    this.setGhost(ghost.instances);
     this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
   }
 
@@ -16869,21 +16877,41 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showHeldGhost(placeable: Placeable): void {
-    this.settleOr("held ghost", () => this.showHeldGhostNow(placeable));
+    if (this.sidesOwed?.placeable === placeable) {
+      this.unlessLayoutWaits(this.markOwedSides);
+      return;
+    }
+    const ghost = { ...placeable.parts, studs: placeable.studs };
+    if (this.unlessLayoutWaits(() => this.showMarkedGhost(placeable, ghost))) return;
+    this.setGhost(ghost, this.placed.planSprite(placeable), null, null);
+    this.sidesOwed = { placeable, ghost };
+    this.noteLayoutWaiting();
   }
 
-  private showHeldGhostNow(placeable: Placeable): void {
-    this.backend.setGhost(
-      { ...placeable.parts, studs: placeable.studs },
-      this.placed.planSprite(placeable),
-      null,
-      withStreetMarks(
-        this.roadIndex.streetSides(placeable.road),
-        this.connectorTables.loaded(placeable)
-          ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
-          : null,
-      ),
+  private readonly markOwedSides = (): void => {
+    const owed = this.sidesOwed;
+    if (owed) this.showMarkedGhost(owed.placeable, owed.ghost);
+  };
+
+  private showMarkedGhost(placeable: Placeable, ghost: ChunkInstances): void {
+    const marks = withStreetMarks(
+      this.roadIndex.streetSides(placeable.road),
+      this.sideMarksOf(placeable),
     );
+    this.setGhost(ghost, this.placed.planSprite(placeable), null, marks);
+  }
+
+  private sideMarksOf(placeable: Placeable): GhostSideMarks | null {
+    if (!this.connectorTables.loaded(placeable)) return null;
+    const { model } = this.connectedOf(placeable);
+    const shapes = [...new Set(model.shape)];
+    this.eachTogether(shapes.length, (k) => this.mating.widest(shapes[k] ?? 0, GENDER_MALE));
+    return this.heldSides.of(placeable, model);
+  }
+
+  private setGhost(...shown: Parameters<ISceneBackend["setGhost"]>): void {
+    this.sidesOwed = null;
+    this.backend.setGhost(...shown);
   }
 
   private restingViewsOf(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView> {
@@ -23050,7 +23078,7 @@ export class Editor implements IEditor, IEditedWorld {
   private previewFill(fill: FillTool): void {
     const placeable = this.active;
     if (!placeable) return;
-    this.backend.setGhost(null);
+    this.setGhost(null);
     this.fillReplaces = true;
     const { cause } = this.settleFill(fill, placeable);
     this.showGuides();
@@ -27023,10 +27051,10 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = railSeatOf(aim);
     if (seat) {
       const ghost = this.railYard.ghost(seat);
-      this.backend.setGhost(ghost.instances);
+      this.setGhost(ghost.instances);
       this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
     } else {
-      this.backend.setGhost(null);
+      this.setGhost(null);
     }
     this.update({
       gesture: {
@@ -27352,7 +27380,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.pinnedHeld = null;
     this.partlyPinnedHeld = null;
     this.releaseHeldJoins();
-    if (held) this.backend.setGhost(null);
+    if (held) this.setGhost(null);
     this.update({ gesture: null });
     this.showSelection();
     if (this.deferredSwaps.length > 0) queueMicrotask(() => this.flushDeferredSwaps());
@@ -27364,7 +27392,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.keptHeldAim.models = null;
     this.gesture = held;
     const ghost = this.heldGhost(held);
-    this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
+    this.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
     this.dropHeldChecking();
     this.heldChecking = this.layoutLink.deferred && this.hovering;
     const view = this.heldGroupView(held, null, NO_OFFSET, 0);

@@ -8813,20 +8813,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const band = this.bands.laying(yPlates, yPlates);
     if (band.pending) return 0;
     const { studlessTops } = band.field.support;
+    const engine = this.engine();
+    const askEach = (count: number, ask: (index: number) => void) => engine.askEach(count, ask);
     let resting = 0;
     let hanging = 0;
-    for (const { piece, placement: local } of arrangement.pieces) {
-      const { catalogIndex, piece: def } = this.pieceByIndex(piece);
+    askEach(arrangement.pieces.length, (p) => {
+      const laid = arrangement.pieces[p];
+      if (!laid) return;
+      const { catalogIndex, piece: def } = this.pieceByIndex(laid.piece);
       const bare = support.antiStudsOverBareGround(
         catalogIndex,
         def.partFrame,
-        composePose16(placement, local),
+        composePose16(placement, laid.placement),
         band.seats,
         studlessTops,
+        askEach,
       );
       if (bare > 0) hanging++;
       if (bare < support.undersideOrigins(catalogIndex).length / 2) resting++;
-    }
+    });
     return resting > 0 ? hanging : 0;
   }
 

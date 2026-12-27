@@ -3616,7 +3616,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.replacedOutlines.place(this.renderOriginX, this.renderOriginZ);
       this.changed = true;
     }
-    if (model === this.ghostModel) return;
+    if (model === this.ghostModel) {
+      if (model && !glyphs && sides) this.markGhost(sides);
+      return;
+    }
     this.fitPose = null;
     this.ghostModel = model;
     this.liveChanged = true;
@@ -3628,6 +3631,20 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.showGhost(
       model ? this.ghostPageOf(model, glyphs ?? null, this.ghostMarksFor(model)) : null,
     );
+  }
+
+  private markGhost(sides: GhostSideMarks): void {
+    const holder = this.ghostHolder;
+    this.holdStreets(sides.streets ?? null);
+    const streets = this.ghostStreets;
+    if (streets && this.ghost === holder) {
+      streets.visible = this.ghostBodyShown;
+      holder.add(streets);
+      this.orderGhostChildren(holder);
+      streets.updateMatrixWorld(true);
+    }
+    this.plan.markHeld(sides);
+    this.liveChanged = true;
   }
 
   private ghostMarksFor(model: ChunkInstances): Uint8Array {

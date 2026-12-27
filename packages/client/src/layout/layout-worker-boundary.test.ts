@@ -231,6 +231,7 @@ it("finishes checking a set that has its own track, so a move and an undo after 
   editor.pointerMove(0, 0);
   await settle(wires);
   editor.click(0, 0, 0);
+  while (editor.snapshot().queuedPlacement !== null) await settle(wires);
   const checked = async (): Promise<number> => {
     let frames = 0;
     while (editor.layoutWaiting() && frames < CHECKED_WITHIN_FRAMES) {

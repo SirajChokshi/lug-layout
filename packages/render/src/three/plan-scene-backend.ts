@@ -804,6 +804,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.restartHeld();
   }
 
+  markHeld(sides: GhostSideMarks): void {
+    this.heldSides = sides;
+    this.heldStale = true;
+    this.source.heldChanged();
+  }
+
   holdGlyphs(model: ChunkInstances, glyphs: GhostGlyphs): void {
     this.heldSprite = null;
     this.heldModel = model;
