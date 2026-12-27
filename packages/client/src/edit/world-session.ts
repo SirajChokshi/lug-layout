@@ -1562,7 +1562,7 @@ export class WorldSession implements IWorldSession {
   private cameraDirty = false;
   private undoHistoryKept: { readonly revision: number } | null = null;
   private undoHistorySaving: { readonly revision: number } | null = null;
-  private undoHistoryAwaited: object | null = null;
+  private undoHistoryAwaited: { readonly revision: number } | null = null;
   private consistsDirty = false;
   private notesDirty = false;
   private documentDirty = false;
@@ -2213,15 +2213,15 @@ export class WorldSession implements IWorldSession {
     return edited.undoHistory();
   }
 
-  private awaitUndoHistory(): object {
-    const awaited = {};
+  private awaitUndoHistory(): { readonly revision: number } {
+    const awaited = { revision: this.editedWorld().undoHistoryRevision() };
     this.undoHistoryAwaited = awaited;
-    this.undoHistoryKept = { revision: this.editedWorld().undoHistoryRevision() };
+    this.undoHistoryKept = awaited;
     return awaited;
   }
 
-  private async restoreUndoHistory(id: string): Promise<void> {
-    const awaited = this.awaitUndoHistory();
+  private async restoreUndoHistory(id: string, awaited = this.awaitUndoHistory()): Promise<void> {
+    if (this.undoHistoryAwaited !== awaited) return;
     const kept = await this.repository.undoHistory(id).catch(() => undefined);
     const restored = await this.editedWorld().restoreUndoHistory(kept);
     if (this.undoHistoryAwaited !== awaited) return;
@@ -2324,7 +2324,10 @@ export class WorldSession implements IWorldSession {
     this.notesDirty = false;
     this.documentDirty = false;
     this.plansDirty = false;
-    if (this.contentSaving && this.undoHistoryAwaited === null) this.undoHistoryKept = null;
+    const awaitedRevision = this.undoHistoryAwaited?.revision;
+    if (this.contentSaving && awaitedRevision !== this.editedWorld().undoHistoryRevision()) {
+      this.undoHistoryKept = null;
+    }
     const undoHistory = this.undoHistoryToKeep();
     this.setWorldView(current, { save: "saving" });
     let landed: "stored" | "restored" | null = null;
@@ -3731,9 +3734,9 @@ export class WorldSession implements IWorldSession {
         }
         const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
         if (lost > 0) this.warnWhileOpen(lostModelsText(manifest.name, lost));
-        this.awaitUndoHistory();
+        const awaited = this.awaitUndoHistory();
         void this.loadLibrary(manifest.name, library.files).then(() =>
-          this.current?.id === id ? this.restoreUndoHistory(id) : undefined,
+          this.restoreUndoHistory(id, awaited),
         );
         return library.numbered;
       }).catch((error: unknown) => {
