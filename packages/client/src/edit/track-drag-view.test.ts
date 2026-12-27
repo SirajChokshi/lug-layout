@@ -83,9 +83,7 @@ it.each([true, false])(
     expect(
       await editor.importModelFile({ name: YARD, bytes: new Uint8Array(await readFile(YARD_URL)) }),
     ).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), {
-      timeout: IMPORT_TIMEOUT_MS,
-    });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const item = editor.snapshot().modelImport?.item;
     if (!item) throw new Error(`${YARD} didn't import`);
     await chosen(editor, item);
