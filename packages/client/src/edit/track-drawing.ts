@@ -7536,9 +7536,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if ("choice" in run && this.onSeam(run.from, run.choice.moves)) return null;
     const at = this.bands.version * 1_000_003 + this.version;
     if (run === this.previewFor && at === this.previewAt) return this.previewSupportView;
+    this.previewSupportView = this.judgedPreview(support, this.previewRunChange(run));
     this.previewFor = run;
     this.previewAt = at;
-    this.previewSupportView = this.judgedPreview(support, this.previewRunChange(run));
     return this.previewSupportView;
   }
 

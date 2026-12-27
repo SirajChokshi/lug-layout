@@ -5307,7 +5307,7 @@ export class Editor implements IEditor, IEditedWorld {
   private railRefusal: string | null = null;
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
-  private tippedClickHover: { hovering: boolean; deferred: boolean } | null = null;
+  private waitingClickHover: { hovering: boolean; deferred: boolean } | null = null;
   private layoutWaits = false;
   private shownEdits = 0;
   private modelTrackOwed = false;
@@ -10859,25 +10859,25 @@ export class Editor implements IEditor, IEditedWorld {
         this.showHeldPiece();
         return;
       }
-      const view = this.tracks.cycleChoice(step);
-      if (view) this.update(view);
+      if (this.tracks.cycleChoice(step)) this.repaintTrackPreview();
     });
   }
 
   downToTable(eventTimeMs: number): void {
-    if (this.state.mode !== "track" || this.state.readOnly) return;
-    if (this.tracks.dragging()) {
+    let lowering = false;
+    this.settleEdit(() => {
+      if (this.state.mode !== "track" || this.state.readOnly) return;
+      if (!lowering && !this.tracks.dragging()) {
+        if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
+        if (this.tracks.selectDescent()) {
+          this.repaintTrackPreview();
+          this.layExtension(this.tracks.extend(null), eventTimeMs, this.state.activeItem);
+          return;
+        }
+      }
+      lowering = true;
       this.raiseTrack(-this.tracks.drawingPlates());
-      return;
-    }
-    if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
-    const descent = this.tracks.selectDescent();
-    if (descent) {
-      this.update(descent);
-      this.layExtension(this.tracks.extend(null), eventTimeMs, this.state.activeItem);
-      return;
-    }
-    this.raiseTrack(-this.tracks.drawingPlates());
+    });
   }
 
   selectTrackChoice(index: number): void {
@@ -11373,23 +11373,18 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       if (this.state.mode !== "track" || this.state.readOnly) return;
-      const view = this.tracks.nextPreviewEnd();
-      if (!view) return;
-      this.update(view);
-      this.repaintTrackPreview();
+      if (this.tracks.nextPreviewEnd()) this.repaintTrackPreview();
     });
   }
 
   mirrorPiece(eventTimeMs: number): void {
-    const item = this.tracks.mirror();
-    if (item !== null) {
-      this.update({ activeItem: item });
-      this.showHeldPiece();
-      return;
-    }
     const members = this.selection.members;
     this.settleEdit(() => {
-      if (this.selection.members === members) this.swapSelectedSwitchHand(eventTimeMs);
+      const item = this.tracks.mirror();
+      if (item !== null) {
+        this.update({ activeItem: item });
+        this.showHeldPiece();
+      } else if (this.selection.members === members) this.swapSelectedSwitchHand(eventTimeMs);
     });
   }
 
@@ -11819,15 +11814,15 @@ export class Editor implements IEditor, IEditedWorld {
         this.settleQueuedClick();
       } else {
         kept.item = current;
-        this.trackTippedClick();
+        this.trackWaitingClick();
         if (replay) this.carryClick(kept);
         else this.queueClick(kept);
       }
     }
   }
 
-  private trackTippedClick(): void {
-    this.tippedClickHover ??= { hovering: this.hovering, deferred: false };
+  private trackWaitingClick(): void {
+    this.waitingClickHover ??= { hovering: this.hovering, deferred: false };
   }
 
   private replayMovedTippedClick(held: string): void {
@@ -12601,7 +12596,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.checkingTimer = null;
     if (!this.query.unanswered || this.active === null) return;
     this.checkingShown = true;
-    this.update({ hover: this.hoverView() });
+    this.unlessLayoutWaits(() => this.update({ hover: this.hoverView() }));
   };
 
   private dropChecking(): void {
@@ -14866,11 +14861,11 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       this.keptAim = false;
     }
-    const tipped = this.tippedClickHover;
-    if (tipped?.deferred && this.queuedClick !== null) {
+    const waiting = this.waitingClickHover;
+    if (waiting?.deferred && this.queuedClick !== null) {
       this.pointerNdcX = ndcX;
       this.pointerNdcY = ndcY;
-      tipped.hovering = true;
+      waiting.hovering = true;
       return;
     }
     this.hovering = this.groundHit(ndcX, ndcY);
@@ -15085,9 +15080,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   pointerLeave(): void {
-    const tipped = this.tippedClickHover;
-    if (tipped?.deferred && this.queuedClick !== null) {
-      tipped.hovering = false;
+    const waiting = this.waitingClickHover;
+    if (waiting?.deferred && this.queuedClick !== null) {
+      waiting.hovering = false;
       return;
     }
     this.keptAim = false;
@@ -15168,15 +15163,15 @@ export class Editor implements IEditor, IEditedWorld {
       this.state.readOnly ||
       this.state.pendingItem !== null
     ) {
-      const abandoned = this.tippedClickHover;
-      this.tippedClickHover = null;
+      const abandoned = this.waitingClickHover;
+      this.waitingClickHover = null;
       if (abandoned?.deferred) {
         if (abandoned.hovering) this.pointerMove(this.pointerNdcX, this.pointerNdcY);
         else this.pointerLeave();
       }
       return;
     }
-    const tracked = this.tippedClickHover;
+    const tracked = this.waitingClickHover;
     const pointer = {
       hovering: tracked?.deferred ? tracked.hovering : this.hovering,
       ndcX: this.pointerNdcX,
@@ -15205,13 +15200,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.ghostRot = ghostRot;
     }
     const remaining = this.queuedClick;
-    const tipped = this.tippedClickHover;
-    if (tipped !== null && remaining !== null && (remaining.waitsOnLayout || tipped.deferred)) {
-      tipped.hovering = pointer.hovering;
-      tipped.deferred = true;
+    const waiting = this.waitingClickHover;
+    if (waiting !== null && remaining !== null && (remaining.waitsOnLayout || waiting.deferred)) {
+      waiting.hovering = pointer.hovering;
+      waiting.deferred = true;
       return;
     }
-    this.tippedClickHover = null;
+    this.waitingClickHover = null;
     if (pointer.hovering) this.pointerMove(pointer.ndcX, pointer.ndcY);
     else this.pointerLeave();
   }
@@ -15239,7 +15234,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.query.commit();
     if (!kept && this.roadFallback(this.pendingTurns)) this.query.commit();
     if (this.query.awaitsPublish) {
-      if (this.tippedFrom.has(this.frameVariants.sourceOf(active.id))) this.trackTippedClick();
+      this.trackWaitingClick();
       this.queueClick(this.clickedPick(active.id, eventTimeMs, true));
       this.layoutWaits = true;
       return;
@@ -15253,7 +15248,7 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       this.query.commitWithTurns();
       if (this.query.searching) {
-        this.trackTippedClick();
+        this.trackWaitingClick();
         this.queueClick({
           ...this.clickedPick(active.id, eventTimeMs, true),
           waitsOnTurns: true,
@@ -15355,7 +15350,7 @@ export class Editor implements IEditor, IEditedWorld {
     const current = pending ?? this.active?.id;
     if (current === undefined || current === previous.id) return false;
     if (!this.continuesTippedModel(previous.id, current)) return false;
-    this.trackTippedClick();
+    this.trackWaitingClick();
     if (pending !== null) this.queueClick(this.clickedPick(pending, eventTimeMs));
     else if (this.active) this.clickHeld(this.active, eventTimeMs);
     return true;
@@ -15845,7 +15840,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private clickActive(active: Placeable, eventTimeMs: number): void {
-    this.tippedClickHover = null;
+    this.waitingClickHover = null;
     const args = this.clickHeldArgs;
     args.active = active;
     args.eventTimeMs = eventTimeMs;
@@ -23183,7 +23178,7 @@ export class Editor implements IEditor, IEditedWorld {
     const ghost = this.heldGhost(held);
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
     this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET, 0), ...NO_SELECTION_NOTES });
-    if (this.hovering) this.aimHeld(held);
+    if (this.hovering) this.unlessLayoutWaits(() => void this.aimHeld(held));
   }
 
   private recheckHeldGroup(pending: Placeable, checked: Placeable, placedChanged: boolean): void {
