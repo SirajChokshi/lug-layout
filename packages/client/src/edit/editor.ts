@@ -26431,7 +26431,7 @@ export class Editor implements IEditor, IEditedWorld {
       result.status === "fulfilled" ? [result.value] : [],
     );
     for (const placeable of placeables) this.requestMeshes(placeable);
-    await Promise.allSettled(placeables.map((placeable) => this.connectorTables.load(placeable)));
+    await Promise.allSettled(placeables.map((placeable) => this.readyToPlace(placeable)));
   }
 
   private historyNames(): HistoryNames {
@@ -27604,10 +27604,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private keepModelTablesOfWorld(): void {
-    const ids = new Set(this.placed.models().map((model) => model.placeable.id));
-    if (this.active) ids.add(this.active.id);
-    this.modelTables.prebuilt.keepOnly(ids);
-    this.trackWorld.keepStagedTracksOf(ids);
+    const used = new Set(this.placed.models().map((model) => model.placeable.id));
+    if (this.active) used.add(this.active.id);
+    const spent = (id: string): boolean => !used.has(id) && this.connected.has(id);
+    this.modelTables.prebuilt.release(spent);
+    this.trackWorld.releaseStagedTracks(spent);
   }
 
   onWorldClosed(listener: () => void): void {
