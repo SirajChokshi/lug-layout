@@ -20,7 +20,7 @@ runs:
         node-version: 22
     - id: key
       shell: bash
-      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/oxlint-plugin/**', 'tools/asset-pipeline/**', 'crates/**', 'packages/schema/src/bundle-pointer/**') }}" >> "$GITHUB_OUTPUT"
+      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/oxlint-plugin/**', 'tools/asset-pipeline/**', 'crates/**', 'packages/schema/src/bundle-pointer/**', 'packages/schema/src/bluebrick/**', 'packages/schema/src/compiler-wire/**', 'packages/schema/src/outcome/**', 'packages/catalog/src/part-bundle.ts', 'packages/catalog/src/thumbnail/**', 'packages/domain/src/track/track-power.ts') }}" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v4
       with:
@@ -60,20 +60,7 @@ runs:
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       id: build
       shell: bash
-      run: |
-        connector_cache() {
-          if [ -d .cache/library-connectors-results ]; then
-            find .cache/library-connectors-results -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum
-          fi
-        }
-        before=$(connector_cache)
-        pnpm install --frozen-lockfile
-        pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
-        node .github/actions/lane-inputs/prune.mjs
-        after=$(connector_cache)
-        if [ -n "$after" ] && [ "$before" != "$after" ]; then
-          echo "connector-cache-updated=true" >> "$GITHUB_OUTPUT"
-        fi
+      run: pnpm install --frozen-lockfile && pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline && node .github/actions/lane-inputs/prune.mjs
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
