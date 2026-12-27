@@ -9857,6 +9857,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return combined;
   }
 
+  private forgetCrossingPieces(): void {
+    if (this.crossingPieceList === null) return;
+    this.previousCrossingOutlines = this.crossingOutlines;
+    this.crossingOutlines = new Map();
+    this.crossingPieceList = null;
+  }
+
   private recomputeEnds(): void {
     this.combined = this.combine();
     if (this.heldStale) {
@@ -9864,9 +9871,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.heldStale = false;
     }
     this.indexBands();
-    this.previousCrossingOutlines = this.crossingOutlines;
-    this.crossingOutlines = new Map();
-    this.crossingPieceList = null;
+    this.forgetCrossingPieces();
     const ends = Array.from({ length: this.combined.count }, (_, p) =>
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
