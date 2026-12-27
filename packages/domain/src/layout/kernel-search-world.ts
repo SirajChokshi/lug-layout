@@ -25,6 +25,7 @@ import {
   writeNetworkCoefficient,
   writeNetworkHeading,
   writeNetworkPose,
+  type FaceColumns,
   type KernelModelTable,
   type ModelJobResult,
   stagedBodyWords,
@@ -33,6 +34,7 @@ import {
   type KernelSeam,
   type TableCover,
   type KernelShapes,
+  type KernelVolumesShape,
   type LayoutKernel,
 } from "../layout-kernel.ts";
 import type { NetworkEndRef, NetworkMember } from "../track/track-network.ts";
@@ -47,9 +49,21 @@ import {
   type WalkScratch,
   type WalkSolver,
 } from "./kernel-placement-walk.ts";
-import type { StagedBody, StagedModel, WorkerEditCheck } from "./layout-protocol.ts";
+import type { StagedBody, StagedCells, StagedModel, WorkerEditCheck } from "./layout-protocol.ts";
 import { instanceRotations, withInstanceRotations } from "../instance-rotations.ts";
 import { TwinProfiles } from "../layout-twin-profiles.ts";
+import {
+  packColumns,
+  ATTRIBUTE,
+  packedAttribute,
+  scratchMatrices,
+  startedInstance,
+  subsetColumns,
+  UNPACKED,
+  unpackColumns,
+  withoutPacked,
+  type PackedColumns,
+} from "./packed-columns.ts";
 
 export const SETTLED_AT_ONCE = 0;
 
@@ -553,6 +567,47 @@ export function worldModel(staged: StagedModel, transient = false): WorldModel {
   return model;
 }
 
+const packedModels = new WeakMap<
+  object,
+  { readonly model: WorldModel; readonly columns: PackedColumns }
+>();
+
+function packedWorldModel(staged: StagedModel): WorldModel {
+  const packed = packColumns(staged);
+  if (!packed) return worldModel(staged);
+  const model = worldModel(withoutPacked(packed, staged));
+  packedModels.set(model, { model, columns: packed });
+  return model;
+}
+
+export function modelMatrices(model: WorldModel): Float64Array | undefined {
+  const coded = packedModels.get(model)?.columns.matrices;
+  return coded ? scratchMatrices(coded) : model.staged.matrices;
+}
+
+const subsetMatrices = new WeakMap<WorldModel, NonNullable<PackedColumns["matrices"]>>();
+
+function columnsOf(model: WorldModel): WorldModel {
+  const packed = packedModels.get(model);
+  if (packed) {
+    const columns = unpackColumns(packed.columns, model.staged);
+    const matrices = packed.columns.matrices;
+    return worldModel(
+      matrices ? { ...columns, matrices: scratchMatrices(matrices) } : columns,
+      model.transient,
+    );
+  }
+  const matrices = subsetMatrices.get(model);
+  return matrices
+    ? worldModel({ ...model.staged, matrices: scratchMatrices(matrices) }, model.transient)
+    : model;
+}
+
+function facesOf(faces: FaceColumns): FaceColumns {
+  const packed = packedModels.get(faces);
+  return packed ? unpackColumns(packed.columns, packed.model.staged) : faces;
+}
+
 function before(a: Placed, b: Placed): boolean {
   const p = a.pose;
   const q = b.pose;
@@ -717,6 +772,33 @@ function stagedModelOf(given: WorldModel | ModelConnectors): WorldModel {
 }
 
 const stagedBodies = new WeakMap<PlacementBody, WorldBody>();
+const NO_WORDS = new Uint32Array(0);
+const NO_CELLS = new Int32Array(0);
+const DROPPED_CELLS: StagedCells = {
+  count: 0,
+  cellX: NO_CELLS,
+  cellZ: NO_CELLS,
+  bottomLdu: NO_CELLS,
+  topLdu: NO_CELLS,
+  minCellX: 0,
+  minCellZ: 0,
+  maxCellX: 0,
+  maxCellZ: 0,
+};
+const DROPPED_SHAPE: KernelVolumesShape = {
+  cells: 0,
+  groups: 0,
+  entries: 0,
+  turn: 0,
+  sixteenthsUp: 0,
+};
+
+type OwnedBody = { -readonly [K in keyof StagedBody]: StagedBody[K] };
+
+function loadable(words: Uint32Array): Uint32Array {
+  if (words === NO_WORDS) throw new Error("this body's data was released after loading");
+  return words;
+}
 
 function stagedBodyOf(given: WorldBody | PlacementBody): WorldBody {
   if ("staged" in given) return given;
@@ -787,6 +869,7 @@ export class KernelSearchWorld {
   private readonly bodyKeys = new WeakMap<WorldBody, number>();
   private readonly volumeKeys = new WeakMap<StagedBody, number>();
   private readonly restKeys = new WeakMap<StagedBody, number>();
+  private readonly owned = new WeakMap<StagedBody, OwnedBody>();
   private nextKey = 1;
   private readonly placed = new Map<number, Placed>();
   private readonly fixed = new Map<number, Placed>();
@@ -888,7 +971,7 @@ export class KernelSearchWorld {
     const shared = sharedShapes.get(kernel) ?? new KernelShapesTable();
     sharedShapes.set(kernel, shared);
     this.shapes = shared;
-    this.holes = new KernelHoleWorld(kernel);
+    this.holes = new KernelHoleWorld(kernel, facesOf);
     this.holes.mirror(this.shapes);
     this.network = new KernelWorldNetwork(kernel);
     this.solverHandle = kernel.solverNew(SOLVER_FAMILIES);
@@ -942,11 +1025,13 @@ export class KernelSearchWorld {
   }
 
   model(staged: StagedModel): WorldModel {
-    return worldModel(staged);
+    return packedWorldModel(staged);
   }
 
-  body(staged: StagedBody, model: StagedModel): WorldBody {
-    return { model: worldModel(model), staged, volumes: staged, studs: { model: {} } };
+  body(given: StagedBody, model: StagedModel): WorldBody {
+    const staged: OwnedBody = { ...given, cells: DROPPED_CELLS };
+    this.owned.set(staged, staged);
+    return { model: packedWorldModel(model), staged, volumes: staged, studs: { model: {} } };
   }
 
   followShapes(source: KernelShapes & Partial<Pick<KernelShapesTable, "widest">>): void {
@@ -960,7 +1045,7 @@ export class KernelSearchWorld {
     const key = this.nextKey++;
     if (this.shapeSource) this.shapes.copyFrom(this.shapeSource);
     this.kernel.mirror(this.shapes);
-    this.kernel.solverLoad(this.solverHandle, key, model);
+    this.kernel.solverLoad(this.solverHandle, key, columnsOf(model));
     this.models.set(model, key);
     return key;
   }
@@ -969,8 +1054,13 @@ export class KernelSearchWorld {
     const known = this.volumeKeys.get(staged);
     if (known !== undefined) return known;
     const key = this.nextKey++;
-    this.kernel.volumesLoad(this.bodies, key, staged.volumes, staged.volumeShape);
+    this.kernel.volumesLoad(this.bodies, key, loadable(staged.volumes), staged.volumeShape);
     this.volumeKeys.set(staged, key);
+    const owned = this.owned.get(staged);
+    if (owned) {
+      owned.volumes = NO_WORDS;
+      owned.volumeShape = DROPPED_SHAPE;
+    }
     return key;
   }
 
@@ -985,11 +1075,13 @@ export class KernelSearchWorld {
       this.bodies,
       key,
       volumes,
-      body.staged.body,
+      loadable(body.staged.body),
       body.staged.body.length,
       body,
     );
     this.bodyKeys.set(body, key);
+    const owned = this.owned.get(body.staged);
+    if (owned) owned.body = NO_WORDS;
     return key;
   }
 
@@ -997,8 +1089,16 @@ export class KernelSearchWorld {
     const known = this.restKeys.get(staged);
     if (known !== undefined) return known;
     const key = this.nextKey++;
-    this.kernel.restLoad(this.rests, key, staged.rest, staged.restTops, staged.restBlocks);
+    this.kernel.restLoad(
+      this.rests,
+      key,
+      loadable(staged.rest),
+      staged.restTops,
+      staged.restBlocks,
+    );
     this.restKeys.set(staged, key);
+    const owned = this.owned.get(staged);
+    if (owned) owned.rest = NO_WORDS;
     return key;
   }
 
@@ -1229,20 +1329,27 @@ export class KernelSearchWorld {
     let at = run + RUN.words;
     const engaged = view[run + RUN.stride] === SOLVER_ENGAGED_ROW_WORDS;
     const stride = engaged ? SOLVER_ENGAGED_ROW_WORDS : SOLVER_STUD_ROW_WORDS;
+    const packed = packedModels.get(model)?.columns;
+    const coded = packed?.attributes ?? null;
+    const starts = packed?.instancesFromStarts ? model.instanceStart : null;
     for (let r = 0; r < rows; r++, at += stride) {
       const i = view[at + ROW.connector] ?? 0;
       const provenance = view[at + ROW.provenance] ?? 0;
       if (engaged) this.engage(view, at);
       out.push(
         i,
-        model.shape[i] ?? 0,
-        model.gender[i] ?? 0,
+        (coded ? packedAttribute(coded, i, ATTRIBUTE.shape) : model.shape[i]) ?? 0,
+        (coded ? packedAttribute(coded, i, ATTRIBUTE.gender) : model.gender[i]) ?? 0,
         view[at + ROW.partnerShape] ?? 0,
         view[at + ROW.partnerGender] ?? 0,
-        (model.source[i] ?? 0) | (provenance & SOLVER_SOURCE_MASK),
-        Math.max(model.status[i] ?? 0, provenance >>> SOLVER_STATUS_SHIFT),
+        ((coded ? packedAttribute(coded, i, ATTRIBUTE.source) : model.source[i]) ?? 0) |
+          (provenance & SOLVER_SOURCE_MASK),
+        Math.max(
+          (coded ? packedAttribute(coded, i, ATTRIBUTE.status) : model.status[i]) ?? 0,
+          provenance >>> SOLVER_STATUS_SHIFT,
+        ),
         view[at + ROW.partner] ?? 0,
-        model.instance[i] ?? NO_INSTANCE,
+        (starts ? startedInstance(starts, i) : model.instance[i]) ?? NO_INSTANCE,
         engaged ? (view[at + ROW.partnerInstance] ?? NO_INSTANCE) : NO_INSTANCE,
         engaged ? this.engaged : null,
       );
@@ -1793,42 +1900,16 @@ export class KernelSearchWorld {
     const kept: number[] = [];
     for (let k = 0; k < count; k++) kept.push(rows[k] ?? 0);
     if (kept.length === model.count) return model;
-    const staged = model.staged;
-    const n = kept.length;
-    const pick = <T extends Uint16Array | Uint8Array | Int8Array | Uint32Array>(
-      from: T,
-      make: (n: number) => T,
-    ): T => {
-      const next = make(n);
-      for (let k = 0; k < n; k++) next[k] = from[kept[k] ?? 0] ?? 0;
-      return next;
-    };
-    const origin = new Int32Array(n * 3);
-    for (let k = 0; k < n; k++) {
-      const i = kept[k] ?? 0;
-      origin.set(staged.origin.subarray(i * 3, i * 3 + 3), k * 3);
-    }
-    const instanceStart = new Int32Array(staged.instanceStart.length);
+    const packed = packedModels.get(model)?.columns ?? UNPACKED;
+    const columns = subsetColumns(packed, model.staged, kept);
+    const instanceStart = new Int32Array(columns.instanceStart.length);
     let cursor = 0;
     for (let s = 0; s < instanceStart.length; s++) {
-      while (cursor < n && (staged.instance[kept[cursor] ?? 0] ?? 0) < s) cursor++;
+      while (cursor < kept.length && (columns.instance[cursor] ?? 0) < s) cursor++;
       instanceStart[s] = cursor;
     }
-    const subset = worldModel(
-      {
-        ...staged,
-        count: n,
-        shape: pick(staged.shape, (m) => new Uint16Array(m)),
-        gender: pick(staged.gender, (m) => new Uint8Array(m)),
-        source: pick(staged.source, (m) => new Uint8Array(m)),
-        status: pick(staged.status, (m) => new Uint8Array(m)),
-        axis: pick(staged.axis, (m) => new Int8Array(m)),
-        instance: pick(staged.instance, (m) => new Uint32Array(m)),
-        origin,
-        instanceStart,
-      },
-      true,
-    );
+    const subset = worldModel({ ...columns, instanceStart }, true);
+    if (packed.matrices) subsetMatrices.set(subset, packed.matrices);
     return subset;
   }
 

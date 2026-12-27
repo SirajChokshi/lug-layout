@@ -1,4 +1,10 @@
-import { CandidatePoses, KernelMates, KernelSearchWorld, type WorldModel } from "@brr/domain";
+import {
+  CandidatePoses,
+  KernelMates,
+  KernelSearchWorld,
+  type WorldBody,
+  type WorldModel,
+} from "@brr/domain";
 import type { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
@@ -6,6 +12,7 @@ import {
   sessionOf,
   sessionPinTables,
 } from "../layout/layout-module.test-support.ts";
+import { LAYOUT_LINK } from "../tokens.ts";
 import { Editor } from "./editor.ts";
 import {
   BASEPLATE_LDU,
@@ -123,9 +130,21 @@ async function freshSearchOf(container: Container): Promise<KernelSearchWorld> {
     );
   }
   fresh.holes.open(sessionPinTables(session));
+  const rebuilt = new Map<WorldBody, WorldBody>();
+  for (const request of container.get(LAYOUT_LINK)["journal"]) {
+    if (request.kind !== "facts") continue;
+    for (const { body, staged, stagedModel } of request.facts.bodies) {
+      const held = session["body"](body);
+      const again = fresh.body(session["shapedBody"](staged), session["shapedModel"](stagedModel));
+      rebuilt.set(held, { ...again, model: held.model });
+    }
+  }
   const records = kept["records"];
   records.forEach((placed, id) => {
-    if (placed?.body) fresh.add(id, placed.body, placed.pose, placed.item);
+    if (!placed?.body) return;
+    const body = rebuilt.get(placed.body);
+    if (!body) throw new Error(`placement ${id}'s body isn't in the layout journal`);
+    fresh.add(id, body, placed.pose, placed.item);
   });
   return fresh;
 }

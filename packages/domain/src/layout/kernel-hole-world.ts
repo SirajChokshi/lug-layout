@@ -177,7 +177,10 @@ export class KernelHoleWorld implements IHoleWorld {
 
   private shapes: KernelShapes | null = null;
 
-  constructor(private readonly kernel: LayoutKernel) {}
+  constructor(
+    private readonly kernel: LayoutKernel,
+    private readonly columns: (model: FaceColumns) => FaceColumns,
+  ) {}
 
   mirror(shapes: KernelShapes): void {
     this.shapes = shapes;
@@ -429,7 +432,7 @@ export class KernelHoleWorld implements IHoleWorld {
 
   private boxOf(model: FaceColumns): LocalBox | null {
     if (this.boxes.has(model)) return this.boxes.get(model) ?? null;
-    const box = localBox(model);
+    const box = localBox(this.columns(model));
     this.boxes.set(model, box);
     return box;
   }
@@ -534,6 +537,6 @@ export class KernelHoleWorld implements IHoleWorld {
     const shapes = this.shapes;
     if (shapes === null) throw new Error("the hole world mirrors no snap shapes yet");
     const key = this.nextKey++;
-    return this.kernel.partLoad(key, model, shapes).kind === "loaded" ? key : null;
+    return this.kernel.partLoad(key, this.columns(model), shapes).kind === "loaded" ? key : null;
   }
 }

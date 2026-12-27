@@ -84,6 +84,7 @@ import {
   KernelShapesTable,
   SETTLED_AT_ONCE,
   type BodyFacts,
+  modelMatrices,
   placementChoice,
   type WorldBody,
   type WorldModel,
@@ -3282,7 +3283,7 @@ export class LayoutSession {
         kernel.mirror(this.search.shapes);
         kernel.holdSlanted(
           this.slantedOf(call.body),
-          expandSlanted(call.raw, this.body(call.body).model.staged.matrices),
+          expandSlanted(call.raw, modelMatrices(this.body(call.body).model)),
           call.slanted,
         );
         return;
