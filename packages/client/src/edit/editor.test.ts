@@ -35226,7 +35226,7 @@ it("putting my own module down while clicks on it wait for the hole world places
         x: 0,
         z: 0,
         rot: 0,
-        location: "64 studs right from the layout's starting point",
+        location: "at the layout's starting point",
       },
     },
     placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],

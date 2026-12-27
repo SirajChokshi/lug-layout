@@ -530,7 +530,10 @@ describe("palette search", () => {
       otherWords: groupRows("baseplate"),
       nothingTyped: groupRows(""),
     }).toEqual({
-      first: ["Green lane at stud 0, 0", "group:Green yard (3)"],
+      first: [
+        "Green lane (on Table 1, 0 studs from the left and 32 studs from the back)",
+        "group:Green yard (3)",
+      ],
       others: withoutGroups,
       typing: ["group:Anna's station module (1)"],
       excluded: [],

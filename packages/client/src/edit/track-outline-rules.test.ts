@@ -723,7 +723,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
 
   it("a move that leaves the model's own footing past the seam by no more than the plan's allowed overhang is offered, and lands its track clear of it", () => {
     expect([0, -8, 24].map(trackSeamRowsOfModuleMoved)).toEqual([
-      [carriedAcross('Move 8 studs toward "A" or 24 toward "B".')],
+      [carriedAcross('Move 8 studs toward "A" or 24 toward "B".', 75.5, 45)],
       [],
       [],
     ]);

@@ -399,7 +399,7 @@ function movedOnBothAxes(rect: LduRect, byLdu: number): LduRect {
   };
 }
 
-it("prints a table's and a track end's distances from the left and back walls, and the room's size, by the walls it draws: an L of two rooms away from the plan's corner prints them unchanged once a table dropped past its walls is put back", async () => {
+it("prints a table's distances from the left and back walls, a track end's place on its table and the room's size, by the walls it draws: an L of two rooms away from the plan's corner prints them unchanged once a table dropped past its walls is put back", async () => {
   const venue = hall(10_000, 8000);
   const { plans, planId } = venue;
   const rooms: ReadonlyArray<readonly [string, MmRect]> = [
@@ -429,7 +429,7 @@ it("prints a table's and a track end's distances from the left and back walls, a
       room: printedMatches(mainPlan, /Room [^·]+ · [\d.]+ × [\d.]+ cm/gu),
       trackEnd: printedMatches(
         mainPlan,
-        /[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu,
+        /on Table 1, [\d.]+ studs from the left and [\d.]+ studs from the back/gu,
       ),
       schedule: printedMatches(tablePlan, /[\d.]+, [\d.]+ cm/gu),
       titleAndLabel: printedMatches(
@@ -449,7 +449,7 @@ it("prints a table's and a track end's distances from the left and back walls, a
   const fromWalls = "from the left wall 50 studs · 40 cm, from the back wall 100 studs · 80 cm";
   const byTheDrawnWalls = {
     room: ["Room 875 × 750 studs · 700 × 600 cm"],
-    trackEnd: ["100 cm from the left wall, 120 cm from the back wall"],
+    trackEnd: ["on Table 1, 75 studs from the left and 50 studs from the back"],
     schedule: ["40, 80 cm"],
     titleAndLabel: [fromWalls, fromWalls],
   };
