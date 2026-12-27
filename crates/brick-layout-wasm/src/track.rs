@@ -115,6 +115,7 @@ pub struct Tracks {
     pub(crate) insertions: Option<Insertions>,
     pub(crate) outer_loops: OuterLoops,
     pub(crate) stroke_lines: lug_engine::track::stroke_lines::StrokeLines,
+    pub(crate) held_models: lug_engine::track::held_models::HeldModels,
 }
 
 pub(crate) fn taken<T>(

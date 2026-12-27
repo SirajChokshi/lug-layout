@@ -98,6 +98,20 @@ export const LAYOUT_ASK = {
   builtStudsUp: 43,
   trackSnapOver: 44,
   roadCrossing: 45,
+  groupCheck: 50,
+  groupAccepts: 51,
+  groupEvaluate: 52,
+} as const;
+
+export const HELD_MODELS = { scene: 0, model: 1, check: 2, clear: 3 } as const;
+
+export const HELD_MODEL_EVENT = {
+  blocked: 0,
+  joined: 1,
+  stud: 2,
+  studBlocked: 3,
+  pieceBlocked: 4,
+  end: -1,
 } as const;
 
 export type WorkerEditCheck = EditCheckOp | "riders";
@@ -158,6 +172,7 @@ export const TRACK_ENGINE = {
   dragBlockers: 33,
   joinTargets: 34,
   strokeLines: 35,
+  heldModels: 36,
 } as const;
 
 const VALUE = {

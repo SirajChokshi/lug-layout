@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 98;
+pub const PROTOCOL: u32 = 99;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -624,6 +624,45 @@ impl State {
         let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
         self.floats = answer;
         count
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_held_models(&mut self, op: u32, length: usize) -> i32 {
+        use lug_engine::track::held_models::HeldModelsError;
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let held = &mut self.tracks.held_models;
+        let mut answer = Vec::new();
+        let done = match op {
+            0 => held.set_scene(input, f64::from(brick_connect::SQUARE)),
+            1 => held.set_model(input),
+            2 => held.check(&self.tracks.clearances, input, &mut answer),
+            3 => {
+                held.clear();
+                Ok(())
+            }
+            _ => Err(HeldModelsError::Staging),
+        };
+        match done {
+            Ok(()) => {
+                let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+                if op == 2 {
+                    self.floats = answer;
+                }
+                count
+            }
+            Err(HeldModelsError::UnknownClearance) => crate::track::UNKNOWN_CLEARANCE,
+            Err(HeldModelsError::Clearance(_)) => crate::track::CELL_OUT_OF_RANGE,
+            Err(HeldModelsError::Staging | HeldModelsError::UnknownModel) => {
+                crate::track::BAD_TRACK_STAGING
+            }
+        }
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn track_held_models(&mut self, _op: u32, _length: usize) -> i32 {
+        NO_SUCH_PLUGIN
     }
 
     #[cfg(not(feature = "track"))]

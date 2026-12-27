@@ -78,7 +78,7 @@ export class LayoutRoadWorld implements ILayoutRoads {
     this.link.roads(call);
   }
 
-  private surfaceKey(surface: RoadSurface): number {
+  surfaceKey(surface: RoadSurface): number {
     const known = this.surfaces.get(surface);
     if (known !== undefined) return known;
     const key = this.nextKey++;
