@@ -9547,11 +9547,15 @@ export class Editor implements IEditor, IEditedWorld {
   private clearanceFrame(startMs: number): void {
     const revision = this.clearance.revision();
     const names = this.clearance.namesRevision();
-    if (revision !== this.verdictRevision || names !== this.verdictNames) {
+    if (revision !== this.verdictRevision) {
       this.verdictRevision = revision;
-      this.verdictNames = names;
       this.verdictEpoch++;
       this.clearanceModel = null;
+      this.clearanceDirty = true;
+    }
+    if (names !== this.verdictNames) {
+      this.verdictNames = names;
+      this.renameVerdicts();
       this.clearanceDirty = true;
     }
     if (this.clearanceModel !== null && !this.clearance.checkInProgress()) {
@@ -9842,6 +9846,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (record.verdict !== verdict) {
       record.verdict = verdict;
       record.block = trainBlockOf(verdict);
+    }
+  }
+
+  private renameVerdicts(): void {
+    for (const record of this.clearanceRecords) {
+      const verdict = record.verdict;
+      if (verdict === null || record.revision !== this.verdictEpoch) continue;
+      const renamed = this.clearance.renamed(verdict);
+      if (renamed === verdict) continue;
+      record.verdict = renamed;
+      record.block = trainBlockOf(renamed);
     }
   }
 

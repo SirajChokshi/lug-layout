@@ -55690,7 +55690,7 @@ async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Pr
   );
 }
 
-it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, leaves one standing well clear unlisted, and says it is checking, not ok or still in the way, while a moved gantry is checked again", async () => {
+it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, keeps it listed under the train's new name, leaves one standing well clear unlisted, and says it is checking, not ok or still in the way, while a moved gantry is checked again", async () => {
   const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
@@ -55714,6 +55714,17 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   await clearanceSettled(editor, frame);
   const clearance = editor.snapshot().trainClearance;
   const listed = listedNow();
+  const checkingWhileRenamed: boolean[] = [];
+  const stopWatching = editor.subscribe(() =>
+    checkingWhileRenamed.push(editor.snapshot().trainClearance.checking),
+  );
+  editor.renameTrain(0, "Night Mail", 0);
+  await clearanceSettled(editor, frame);
+  const renamed = listedNow();
+  editor.undo(0);
+  await clearanceSettled(editor, frame);
+  const unrenamed = listedNow();
+  stopWatching();
   selectAt(editor, backend, 8 * STUD, -9 * STUD);
   editor.moveSelectionBy(0, -20 * STUD, 0);
   const whileChecking = listedNow();
@@ -55733,6 +55744,16 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
       ),
     ],
   ]);
+  expect(renamed).toEqual([
+    [
+      "error",
+      expect.stringMatching(
+        /^my-gantry\.ldr .*is in the way of Night Mail: the train sweeps into it as it runs past on a straight\.$/u,
+      ),
+    ],
+  ]);
+  expect(unrenamed).toEqual(listed);
+  expect(checkingWhileRenamed).not.toContain(true);
   expect(whileChecking).toEqual([["warning", "Checking the trains against the models…"]]);
   expect(listedNow()).toEqual([]);
 }, 180_000);
