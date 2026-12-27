@@ -1,5 +1,3 @@
-import type { ModelTrackPiece } from "../connect/model-connectors.ts";
-import type { PartInstances } from "../connect/submodel-frames.ts";
 import type {
   BoundsGrowth,
   EditCheckOp,
@@ -27,7 +25,6 @@ import type {
 } from "../layout-kernel.ts";
 import type { RoadSurface } from "../road-joins.ts";
 import type { PartSolid, StudSolid } from "../solid-contact.ts";
-import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./kernel-search-world.ts";
 import type { LayoutCursor, LayoutWords } from "./layout-words.ts";
@@ -562,17 +559,12 @@ export interface BodyDefinition {
   readonly body: number;
   readonly model: number;
   readonly item: string;
-  readonly facts: BodyFacts;
   readonly staged: StagedBody;
   readonly stagedModel: StagedModel;
 }
 
 export interface ModelDefinition {
   readonly model: number;
-  readonly tables: ReadonlyArray<TableColumns | null>;
-  readonly instances: PartInstances;
-  readonly trackEnds: ReadonlyArray<TrackEnd>;
-  readonly trackPieces: ReadonlyArray<ModelTrackPiece>;
   readonly staged: StagedModel;
 }
 

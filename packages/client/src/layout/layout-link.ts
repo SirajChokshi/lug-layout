@@ -1778,7 +1778,6 @@ export class LayoutLink {
       body: id,
       model,
       item,
-      facts,
       staged,
       stagedModel: modelData,
     });
@@ -1794,11 +1793,8 @@ export class LayoutLink {
     this.registeredByModel.set(model, entry);
   }
 
-  registerModel(
-    model: ModelConnectors,
-    definition: Omit<ModelDefinition, "model" | "staged">,
-  ): void {
-    const staged = stagedModel(model, definition.instances.matrices);
+  registerModel(model: ModelConnectors, matrices: Float64Array): void {
+    const staged = stagedModel(model, matrices);
     const hash = stagedHash(staged);
     const known = this.registeredModels.get(hash);
     for (const entry of known ?? []) {
@@ -1809,11 +1805,7 @@ export class LayoutLink {
     }
     const id = this.nextId++;
     this.modelIds.set(model, id);
-    this.models.push({
-      ...definition,
-      model: id,
-      staged,
-    });
+    this.models.push({ model: id, staged });
     const entry: RegisteredDefinition = { model: id, body: -1, item: "", staged, stagedBody: null };
     if (known) known.push(entry);
     else this.registeredModels.set(hash, [entry]);
