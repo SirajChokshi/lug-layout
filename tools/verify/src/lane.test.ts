@@ -10,6 +10,7 @@ const READ_BY_THE_CLI = [
   "tools/verify/src",
   "tools/verify/package-seconds.json",
   "tools/e2e/test-seconds.json",
+  "packages/client/test-seconds.json",
 ];
 const REFUSAL = "the working tree has uncommitted or untracked files before the lane";
 const PARENT_COMMIT = "HEAD^1";
