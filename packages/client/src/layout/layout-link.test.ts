@@ -4,6 +4,7 @@ import {
   LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
+  type ConnectorCall,
   type KernelZetaPose,
   type LayoutAskOp,
   type LayoutReply,
@@ -48,6 +49,16 @@ const LONG_QUESTION_WORDS = 3000;
 const SPOTS_HOVERED = 200;
 const HOVER_SWEEPS = 20;
 const NO_DRIVE = { until: () => undefined };
+const placeEnds = (placement: number, ...words: number[]): ConnectorCall => ({
+  op: "place",
+  placement,
+  words: Int32Array.from(words),
+});
+const holdEnds = (word: number): ConnectorCall => ({
+  op: "hold",
+  lattice: 0,
+  words: Int32Array.of(word),
+});
 const passMessages = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
 const until = async (done: () => boolean): Promise<void> => {
   while (!done()) await passMessages();
@@ -615,6 +626,65 @@ it("asks a question again when the layout worker is replaced before it answers",
     known: [true, true],
     state: "loaded",
   });
+});
+
+it("tells a layout worker that replaces another each piece's newest track ends and the newest held piece once, also after another world was opened", async () => {
+  const failures: Array<(reason: string) => void> = [];
+  const told: ConnectorCall[][] = [];
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => {
+        const calls: ConnectorCall[] = [];
+        told.push(calls);
+        const [main, worker] = messageChannelPorts({ count: 0 });
+        const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+          worker,
+          LAYOUT_RPC_PROTOCOL,
+        );
+        host.listen((request) => {
+          if (request.kind === "connectors") calls.push(request.call);
+          if (request.kind !== "start") return;
+          host.post({
+            kind: "ready",
+            protocol: LAYOUT_PROTOCOL,
+            plugins: [],
+            kinds: {},
+            lattices: {},
+          });
+        });
+        return {
+          postMessage: (message, transfer) => main.postMessage(message, transfer),
+          addEventListener: (type, listener) => main.addEventListener(type, listener),
+          onFailure: (listener) => {
+            failures.push(listener);
+          },
+        };
+      },
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const calls = [
+    placeEnds(0, 1),
+    placeEnds(1, 2),
+    holdEnds(3),
+    placeEnds(0, 4),
+    placeEnds(1),
+    placeEnds(2, 5),
+    holdEnds(6),
+  ];
+  for (const call of calls) link.connectors(call);
+  link.resetJournal();
+  await until(() => told[0]?.length === calls.length);
+  failures[0]?.("the layout worker stopped answering");
+  await until(() => told[1]?.at(-1)?.op === "hold");
+
+  expect(told).toEqual([calls, [placeEnds(0, 4), placeEnds(2, 5), holdEnds(6)]]);
 });
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
