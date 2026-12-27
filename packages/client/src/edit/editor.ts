@@ -27444,9 +27444,7 @@ export class Editor implements IEditor, IEditedWorld {
             : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
       } catch (error) {
         if (isLayoutPending(error)) {
-          this.queuePreviewRefresh(() => {
-            if (this.queuedGroup === queued) this.replayQueuedGroup();
-          });
+          this.replayWhenAnswered(queued);
           return;
         }
         raiseLater(error);
@@ -27459,29 +27457,45 @@ export class Editor implements IEditor, IEditedWorld {
         this.pinDrop = this.replayDeferredGroup;
         return;
       }
+      const drop = this.pinDrop;
+      const shown = this.shownEdits;
       this.releaseDeferredGroup();
       this.setQueuedGroup(null);
       this.failLater(() => {
-        if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
-          this.withSelectionPinned(() =>
-            this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
-          );
-        } else {
-          this.commitGroup(
-            kind,
-            edit,
-            placement,
-            eventTimeMs,
-            refused,
-            pivot,
-            kitName,
-            leftOut,
-            pinFrame,
-          );
+        try {
+          if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
+            this.withSelectionPinned(() =>
+              this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
+            );
+          } else {
+            this.commitGroup(
+              kind,
+              edit,
+              placement,
+              eventTimeMs,
+              refused,
+              pivot,
+              kitName,
+              leftOut,
+              pinFrame,
+            );
+          }
+        } catch (error) {
+          if (!isLayoutPending(error) || this.shownEdits !== shown) throw error;
+          this.setQueuedGroup(queued);
+          this.pinDrop = drop;
+          this.replayWhenAnswered(queued);
         }
       });
+      if (this.queuedGroup === queued) return;
     }
     this.settleQueuedClick();
+  }
+
+  private replayWhenAnswered(queued: QueuedGroupCommit): void {
+    this.queuePreviewRefresh(() => {
+      if (this.queuedGroup === queued) this.replayQueuedGroup();
+    });
   }
 
   private keepsJoints(edit: GroupEdit, targets: GroupTargets, snapped: GroupTargets): boolean {
