@@ -114,10 +114,26 @@ async function runLane(lane: string | undefined): Promise<void> {
 }
 
 function check(needsJson: string): void {
-  const needs = JSON.parse(needsJson) as Readonly<Record<string, JobResult>>;
   refuseClaudeCredit(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD^2"));
   const change = mergeCommit();
   const { here: jobs, inGroup } = lanesOf(change);
+  const pullRequestLint = env["PULL_REQUEST_LINT"];
+  let needs: Readonly<Record<string, JobResult>>;
+  if (pullRequestLint === undefined) {
+    needs = JSON.parse(needsJson) as Readonly<Record<string, JobResult>>;
+  } else {
+    refuseUnless(
+      env["GITHUB_EVENT_NAME"] === "pull_request" &&
+        jobs.every((job) => job.lane === "lint" && job.early),
+      "a pull request's single job can run only the lint lane",
+    );
+    needs = {
+      plan: { result: "success" },
+      inputs: { result: "skipped" },
+      early: { result: pullRequestLint },
+      built: { result: "skipped" },
+    };
+  }
   const early = jobs.some((job) => job.early);
   const built = jobs.some((job) => !job.early);
   const wanted = Object.entries({

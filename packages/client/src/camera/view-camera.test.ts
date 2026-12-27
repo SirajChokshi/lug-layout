@@ -606,6 +606,115 @@ describe.each<ViewMode>(["orbit", "plan"])("framing in the %s view", (mode) => {
   });
 });
 
+describe.each<ViewMode>(["orbit", "plan"])(
+  "Fit all beside a floating overlay in the %s view",
+  (mode) => {
+    const layoutBox = { minX: -2_400, minY: 0, minZ: -1_600, maxX: 2_400, maxY: 320, maxZ: 1_600 };
+    const layoutBoxes = Float64Array.of(
+      layoutBox.minX,
+      layoutBox.minY,
+      layoutBox.minZ,
+      layoutBox.maxX,
+      layoutBox.maxY,
+      layoutBox.maxZ,
+    );
+
+    function screenBounds(camera: ViewCamera) {
+      const out = new Float64Array(2);
+      const points = [layoutBox.minX, layoutBox.maxX].flatMap((x) =>
+        [layoutBox.minY, layoutBox.maxY].flatMap((y) =>
+          [layoutBox.minZ, layoutBox.maxZ].map((z) => {
+            camera.ndcOf(x, y, z, out);
+            return {
+              x: ((1 + (out[0] ?? 0)) * WIDTH_PX) / 2,
+              y: ((1 - (out[1] ?? 0)) * HEIGHT_PX) / 2,
+            };
+          }),
+        ),
+      );
+      return {
+        left: Math.min(...points.map((p) => p.x)),
+        top: Math.min(...points.map((p) => p.y)),
+        right: Math.max(...points.map((p) => p.x)),
+        bottom: Math.max(...points.map((p) => p.y)),
+      };
+    }
+
+    it("keeps the layout clear of an overlay covering its corner", () => {
+      const camera = settledCamera(mode);
+      camera.setSafeArea(200, 60, 200, 40);
+      camera.fitAllAtOnce(layoutBoxes);
+      const before = screenBounds(camera);
+      const overlay = {
+        left: before.right - 120,
+        top: 68,
+        right: WIDTH_PX - 208,
+        bottom: before.top + 80,
+      };
+      camera.setFitAllOverlays(() => [overlay]);
+
+      camera.fitAll(layoutBoxes);
+      camera.step(SETTLED_MS + 1);
+      camera.step(SETTLED_MS + 50);
+      camera.setSafeArea(200, 60, 200, 40);
+      camera.step(SETTLED_MS * 2);
+      const after = screenBounds(camera);
+
+      const clear =
+        after.right <= overlay.left ||
+        after.left >= overlay.right ||
+        after.bottom <= overlay.top ||
+        after.top >= overlay.bottom;
+      expect(clear).toBe(true);
+      expect(after.left).toBeGreaterThanOrEqual(200);
+      expect(after.right).toBeLessThanOrEqual(WIDTH_PX - 200);
+      expect(after.top).toBeGreaterThanOrEqual(60);
+      expect(after.bottom).toBeLessThanOrEqual(HEIGHT_PX - 40);
+
+      const reference = settledCamera(mode);
+      reference.setSafeArea(200, 60, 200, 40);
+      reference.frame(layoutBox);
+      reference.step(SETTLED_MS + 1);
+      reference.step(SETTLED_MS * 2);
+      camera.frame(layoutBox);
+      camera.step(SETTLED_MS * 2 + 1);
+      camera.step(SETTLED_MS * 3);
+      expect(camera.savedView()).toEqual(reference.savedView());
+
+      camera.setFitAllOverlays(() => [{ left: 210, top: 62, right: 220, bottom: 64 }]);
+      camera.fitAllAtOnce(layoutBoxes);
+      const unchanged = screenBounds(camera);
+      expect(unchanged.left).toBeCloseTo(before.left, 6);
+      expect(unchanged.top).toBeCloseTo(before.top, 6);
+      expect(unchanged.right).toBeCloseTo(before.right, 6);
+      expect(unchanged.bottom).toBeCloseTo(before.bottom, 6);
+    });
+  },
+);
+
+it.each<ViewMode>(["orbit", "plan"])(
+  "Fit all keeps the table around a small layout clear of the side panels in the %s view",
+  (mode) => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(248, 60, 296, 40);
+    camera.setFitAllOverlays(() => []);
+    camera.fitAllAtOnce(Float64Array.of(0, 0, 0, 640, 24, 320));
+    const out = new Float64Array(2);
+
+    for (const x of [-160, 800]) {
+      for (const z of [-160, 480]) {
+        expect(camera.ndcOf(x, 0, z, out)).toBe(true);
+        const screenX = ((1 + (out[0] ?? Number.NaN)) * WIDTH_PX) / 2;
+        const screenY = ((1 - (out[1] ?? Number.NaN)) * HEIGHT_PX) / 2;
+        expect(screenX).toBeGreaterThanOrEqual(248);
+        expect(screenX).toBeLessThanOrEqual(WIDTH_PX - 296);
+        expect(screenY).toBeGreaterThanOrEqual(60);
+        expect(screenY).toBeLessThanOrEqual(HEIGHT_PX - 40);
+      }
+    }
+  },
+);
+
 it("refuses a target that isn't a finite ground point, leaving the view where it was", () => {
   const camera = settledCamera("orbit");
   camera.jumpTo(320, 160);

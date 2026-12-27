@@ -1,15 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reportTests, type Report } from "./report-tests.ts";
+import { shardSeconds } from "./test-seconds-cache.ts";
 import { testShardFrom, testsInShard, type TestSeconds } from "./test-shards.ts";
 
 const PLAYWRIGHT = "playwright";
 const LISTING_BUFFER_BYTES = 256 * 1024 * 1024;
-const TEST_SECONDS: TestSeconds = JSON.parse(
-  readFileSync(new URL("../test-seconds.json", import.meta.url), "utf8"),
-);
+const TEST_SECONDS: TestSeconds = shardSeconds(process.env["E2E_TEST_SECONDS"]);
 
 function playwrightStatus(args: ReadonlyArray<string>): number {
   const { status, error } = spawnSync(PLAYWRIGHT, ["test", ...args], { stdio: "inherit" });

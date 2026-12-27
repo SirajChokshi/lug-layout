@@ -178,6 +178,7 @@ test("an oval held beside a laid oval lands as its outer loop where a crossover 
   await expect.poll(() => editor.toolHint()).toContain("Outer oval");
   await expect.poll(() => editor.toolHint()).not.toContain("refused");
   await page.mouse.click(beside.sx, beside.sy);
+  await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(before.length);
   await editor.escape();
   const both = await editor.laidTrack();
   expect(both.length).toBeGreaterThan(before.length);
@@ -196,6 +197,11 @@ test("an oval held beside a laid oval lands as its outer loop where a crossover 
   await page.mouse.move(over.sx, over.sy);
   await expect.poll(() => editor.toolHint()).toContain("replaces 4 straights");
   await page.mouse.click(over.sx, over.sy);
+  await expect
+    .poll(async () =>
+      (await editor.laidTrack()).some((piece) => /^ldraw:7554[12]/u.test(piece.ref)),
+    )
+    .toBe(true);
   await editor.escape();
   expect(await editor.trackEnds()).toEqual([]);
   expect((await editor.laidTrack()).some((piece) => /^ldraw:7554[12]/u.test(piece.ref))).toBe(true);

@@ -12,6 +12,7 @@ import type {
   ScrollGesture,
 } from "../view/view-preferences.ts";
 import { BOX_FLOATS, boxFloats, unionBox, type FitBox } from "./projected-fit.ts";
+import type { ScreenRect } from "./safe-insets.ts";
 import {
   ViewCamera,
   storedPose,
@@ -54,6 +55,7 @@ export interface IEditorCamera {
   snapshot(): CameraSnapshot;
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
+  setFitAllOverlays(read: (() => ReadonlyArray<ScreenRect>) | null): void;
   frame(nowMs: number): void;
   glideSettled(): boolean;
   navigations(): number;
@@ -294,6 +296,10 @@ export class EditorCamera implements IEditorCamera {
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void {
     this.view.setSafeArea(leftPx, topPx, rightPx, bottomPx);
     this.keepOpening(true);
+  }
+
+  setFitAllOverlays(read: (() => ReadonlyArray<ScreenRect>) | null): void {
+    this.view.setFitAllOverlays(read);
   }
 
   frame(nowMs: number): void {
