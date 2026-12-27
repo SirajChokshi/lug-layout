@@ -264,6 +264,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.planFileMissingPieces]: ({ detail }) =>
     `the plan file records missing pieces: ${detail ?? "pieces that couldn't be placed"}`,
   [REASON.planFileOverlaps]: ({ detail }) => detail ?? "it overlaps what's in this world",
+  [REASON.planOverPlan]: ({ subjects }) => {
+    const plans = subjects.map((plan) => ({ ...plan, name: `"${plan.name ?? plan.id}"` }));
+    return `it lies over ${namesOf(plans)}, so what stands where they overlap is counted and checked in ${subjects.length === 1 ? "both" : "each of these"} plans`;
+  },
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
@@ -575,6 +579,8 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.openInNewWorld]: () => "open the file in a new world",
   [REMEDY.addToThisWorld]: () =>
     "use File > Add a world or plan file to this world to place it elsewhere",
+  [REMEDY.undoAndAddToThisWorld]: () =>
+    "undo, then use File > Add a world or plan file to this world to place its models and track elsewhere",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",

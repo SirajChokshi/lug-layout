@@ -420,7 +420,7 @@ import {
 } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
-import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
+import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService, type NewPlan } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile, SheetLayout } from "../sheets/sheet-document.ts";
 import { planCoverage } from "../plan/plan-coverage.ts";
@@ -15925,6 +15925,77 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   );
   expect({ ...undone, plans: undonePlans }).toEqual({ poses: [], track: [], plans: 0 });
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
+}, 240_000);
+
+it("names the plans an opened plan file lies over in a warning that stays, says nothing of a plan it only shares a wall with, and undoes the opening by the plan's name", async () => {
+  const member = await startImportingEditor();
+  const cottage = await importUserFile(
+    member.editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  await placer(member.editor, member.backend)(cottage, 0, 0);
+  member.editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(member.editor, member.backend, [-24 * STUD, 40 * STUD], [24 * STUD, 40 * STUD]);
+  member.editor.chooseItem(null);
+  const pieces = member.editor.dump().laidTrack.length;
+  const memberPlans = member.container.get(PLAN_SERVICE);
+  const { planId } = memberPlans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(memberPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await member.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${member.editor.snapshot().fileError}`);
+  const { room } = memberPlans.regionView(planId);
+  const nextDoor: NewPlan = {
+    name: "Annex",
+    roomWidthMm: 1024,
+    roomDepthMm: 1024,
+    originChunkX: room.maxX / CHUNK_LDU,
+    originChunkZ: room.minZ / CHUNK_LDU,
+  };
+  const hall: NewPlan = {
+    name: "Club hall",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: -8,
+    originChunkZ: -6,
+  };
+  const openedBeside = async (...plans: ReadonlyArray<NewPlan>) => {
+    const { editor, container } = await startImportingEditor();
+    const notices = container.get(NOTICES);
+    const outcomes = container.get(OUTCOMES);
+    const service = container.get(PLAN_SERVICE);
+    for (const plan of plans) service.createPlan(plan);
+    const opened = await editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
+    const said = outcomes.latestOn("canvas")?.text.headline;
+    const undo = editor.snapshot().history.undoTitle;
+    const warned = notices.notices().map(({ tone, text }) => ({ tone, text }));
+    editor.undo(0);
+    const undone = outcomes.latestOn("canvas")?.text.headline;
+    return { opened, said, undo, warned, undone };
+  };
+
+  const what = `"Plan 1" with 1 model and ${pieces} track pieces`;
+  const told = {
+    opened: true,
+    said: `Opened plan ${what}`,
+    undo: `open plan ${what}`,
+    undone: `Undid open plan ${what}`,
+  };
+  const over = (plans: string, counted: string) => ({
+    ...told,
+    warned: [
+      {
+        tone: "warn",
+        text: `Opened plan file "Plan 1": it lies over ${plans}, so what stands where they overlap is counted and checked in ${counted} · undo, then use File > Add a world or plan file to this world to place its models and track elsewhere`,
+      },
+    ],
+  });
+  expect(pieces).toBeGreaterThan(1);
+  expect(await openedBeside(nextDoor)).toEqual({ ...told, warned: [] });
+  expect(await openedBeside(hall, nextDoor)).toEqual(over('"Club hall"', "both plans"));
+  expect(await openedBeside(hall, { ...hall, name: "Second floor" })).toEqual(
+    over('"Club hall" and "Second floor"', "each of these plans"),
+  );
 }, 240_000);
 
 it("keeps Dark Grey 9V track Dark Grey in a plan file, opened in an empty world or added to a show's world as a member's file, so the parts list there buys it in Dark Grey", async () => {

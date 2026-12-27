@@ -245,6 +245,18 @@ function quoted(names: ReadonlyArray<string>): string {
   return names.map((name) => `"${name}"`).join(", ");
 }
 
+function openedPlan({
+  plan,
+  placements,
+  pieces,
+}: Extract<EditSummary, { readonly kind: "open-plan" }>): string {
+  const held = [
+    ...(placements === 0 ? [] : [counted(placements, "model", "models")]),
+    ...(pieces === 0 ? [] : [counted(pieces, "track piece", "track pieces")]),
+  ];
+  return [quoted([plan]), ...(held.length === 0 ? [] : ["with", held.join(" and ")])].join(" ");
+}
+
 export function editAction(summary: EditSummary): OutcomeAction {
   switch (summary.kind) {
     case "place":
@@ -296,9 +308,9 @@ export function editAction(summary: EditSummary): OutcomeAction {
         : { name: "Set the name and owner of", done: "Set the name and owner of" };
     case "open-plan":
       return {
-        name: "Open a plan with",
-        done: "Opened a plan with",
-        object: `${counted(summary.placements, "model", "models")} and ${counted(summary.pieces, "track piece", "track pieces")}`,
+        name: "Open plan",
+        done: "Opened plan",
+        object: openedPlan(summary),
       };
     case "layer": {
       const [name, done] = LAYER_ACTIONS[summary.action];

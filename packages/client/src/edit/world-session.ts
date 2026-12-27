@@ -542,7 +542,7 @@ export interface StoredPlan {
 }
 
 export type PlanOpening =
-  | { readonly kind: "opened" }
+  | { readonly kind: "opened"; readonly plan: Subject; readonly over: ReadonlyArray<Subject> }
   | { readonly kind: "present" }
   | { readonly kind: "overlaps" | "blocked"; readonly reason: string }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
@@ -5036,6 +5036,21 @@ export class WorldSession implements IWorldSession {
     };
   }
 
+  private reportPlanOver(plan: Subject, over: ReadonlyArray<Subject>): void {
+    this.reportDone(
+      FILE_ACTIONS["opening the plan"],
+      quotedName(plan.name ?? plan.id),
+      [{ kind: "extension", code: CHANGE.opened, subjects: [plan] }],
+      [
+        {
+          code: REASON.planOverPlan,
+          subjects: [...over],
+          remedies: [{ code: REMEDY.undoAndAddToThisWorld, subjects: [] }],
+        },
+      ],
+    );
+  }
+
   openPlan(file: ModelFileInput): Promise<boolean> {
     return this.fileAction(
       "opening the plan",
@@ -5058,6 +5073,7 @@ export class WorldSession implements IWorldSession {
             switch (opening.kind) {
               case "opened":
                 this.adoptPlanFile(manifest.event ?? null, manifest.sheets ?? []);
+                if (opening.over.length > 0) this.reportPlanOver(opening.plan, opening.over);
                 return [];
               case "refused":
                 return opening.issues.map((issue) =>

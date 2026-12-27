@@ -71,6 +71,7 @@ export const REASON = {
   planFileLeavesOut: "lug:plan-file-leaves-out",
   planFileMissingPieces: "lug:plan-file-missing-pieces",
   planFileOverlaps: "lug:plan-file-overlaps",
+  planOverPlan: "lug:plan-over-plan",
   kitLeavesOut: "lug:kit-leaves-out",
   kitNumbered: "lug:kit-numbered",
   storageUnavailable: "lug:storage-unavailable",
@@ -167,6 +168,7 @@ export const REMEDY = {
   exportAnotherPlan: "lug:export-another-plan",
   openInNewWorld: "lug:open-in-new-world",
   addToThisWorld: "lug:add-to-this-world",
+  undoAndAddToThisWorld: "lug:undo-and-add-to-this-world",
   unlockLayer: "lug:unlock-layer",
   showLayer: "lug:show-layer",
 } as const;
