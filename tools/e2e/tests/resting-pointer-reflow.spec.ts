@@ -1,13 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { copyFile } from "node:fs/promises";
+import { copyFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   EditorPage,
+  STUD,
   TRACK_ITEM,
   chooseShellMode,
   isCurve,
   nearestLattice,
   routeMiddle,
+  type LatticePoint,
 } from "./editor-page.ts";
 
 const MY_WAGONS = fileURLToPath(
@@ -21,59 +23,80 @@ const CALLOUT_GAP_PX = 18;
 const OLD_CALLOUT_WIDTH_PX = 220;
 const PAST_TEXT_PX = 8;
 const INSIDE_TEXT_PX = 6;
-const OVAL_ROWS = [-700, 0, 700];
-const SWITCH_OFFSETS = [-240, 240, -480, 480];
-const SCROLLING_SWITCHES = 8;
+const STRAIGHT_LDU = 16 * STUD;
+const SWITCH_LDU = 32 * STUD;
+const FAN_ROWS = [-1, 0, 1, 2].map((row) => row * 40 * STUD);
+const SWITCHES_PER_ROW = 2;
+const ROW_FROM = -(STRAIGHT_LDU + SWITCHES_PER_ROW * SWITCH_LDU) / 2;
+const UPRIGHT = "1 0 0 0 1 0 0 0 1";
 
-async function ovalsWithSwitches(page: Page, rows: ReadonlyArray<number>, trainFile: string) {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  await editor.zoom(rows.length === 1 ? 700 : 400);
-  await editor.choose(TRACK_ITEM);
-  for (const z of rows) {
-    await editor.dragTrack({ x: -800, z }, { x: 800, z });
-    const ends = await editor.trackEnds();
-    const east = ends.find((end) => end.heading === EAST);
-    const west = ends.find((end) => end.heading === WEST);
-    if (!east || !west) throw new Error("a straight run has two ends");
-    await editor.dragTrack(nearestLattice(east), nearestLattice(west));
-  }
-  await editor.escape();
-  const straights = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
-  const middle = straights[0];
-  if (!middle) throw new Error("the oval has no straight");
-  const spots =
-    rows.length === 1
-      ? [middle]
-      : straights.flatMap((spot) => [
-          spot,
-          ...SWITCH_OFFSETS.flatMap((d) => [
-            { x: spot.x + d, z: spot.z },
-            { x: spot.x, z: spot.z + d },
-          ]),
-        ]);
-  let switches = 0;
-  for (const spot of spots) {
-    if (switches >= SCROLLING_SWITCHES) break;
-    await editor.placeAt(RIGHT_SWITCH, spot);
-    await editor.escape();
-    switches = (await editor.laidTrack()).filter((piece) => piece.ref.includes("75541")).length;
-  }
+function switchFan(): string {
+  return [
+    "0 my-switch-fan.ldr, a builder's own 9V sidings, each a straight and two right switches",
+    "0 Name: my-switch-fan.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    ...FAN_ROWS.flatMap((z) => [
+      `1 72 ${ROW_FROM + STRAIGHT_LDU / 2} 0 ${z} ${UPRIGHT} 74746.dat`,
+      ...Array.from(
+        { length: SWITCHES_PER_ROW },
+        (_, i) =>
+          `1 72 ${ROW_FROM + STRAIGHT_LDU + (i + 0.5) * SWITCH_LDU} 0 ${z} ${UPRIGHT} 75541-f1.dat`,
+      ),
+    ]),
+    "",
+  ].join("\n");
+}
+
+async function runTrainOn(editor: EditorPage, page: Page, trainFile: string, at: LatticePoint) {
   const wagons = await editor.importModel(trainFile);
-  await editor.placeAt(wagons.item, middle);
+  await editor.placeAt(wagons.item, at);
   await editor.escape();
   await chooseShellMode(page, "play");
   await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
   await page.getByRole("button", { name: "Free", exact: true }).click();
 }
 
+async function openSwitchFan(page: Page): Promise<void> {
+  const file = test.info().outputPath("my-switch-fan.ldr");
+  await writeFile(file, switchFan());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(400);
+  const fan = await editor.importModel(file);
+  expect(fan.status, fan.text).toBe("placeable");
+  await editor.placeAt(fan.item, { x: 0, z: 0 });
+  await editor.escape();
+  const straight = (await editor.trackRoutes()).find((route) => !isCurve(route));
+  if (!straight) throw new Error("the fan has no straight");
+  await runTrainOn(editor, page, MY_WAGONS, routeMiddle(straight));
+}
+
+async function openOvalWithSwitch(page: Page, trainFile: string): Promise<void> {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error("a straight run has two ends");
+  await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+  await editor.escape();
+  const middle = (await editor.trackRoutes())
+    .filter((route) => !isCurve(route))
+    .map(routeMiddle)
+    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+  if (!middle) throw new Error("the oval has no straight");
+  await editor.placeAt(RIGHT_SWITCH, middle);
+  await editor.escape();
+  await runTrainOn(editor, page, trainFile, middle);
+}
+
 test("a resting pointer on console switch 1 pairs the switch that scrolling the switch list brings under it", async ({
   page,
 }) => {
-  await ovalsWithSwitches(page, OVAL_ROWS, MY_WAGONS);
+  await openSwitchFan(page);
   await page.setViewportSize({ width: 420, height: 900 });
   const list = page.locator(".play-console-switches");
   await expect
@@ -130,7 +153,7 @@ test("a resting pointer on console switch 1 pairs the switch that scrolling the 
 });
 
 async function refusedCallout(page: Page, trainFile: string) {
-  await ovalsWithSwitches(page, [0], trainFile);
+  await openOvalWithSwitch(page, trainFile);
   const lever = page.locator(".switch-lever");
   await expect(lever).toHaveAttribute("data-locked", "true");
   await lever.locator(".switch-lever-base").click();
