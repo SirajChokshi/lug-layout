@@ -3,11 +3,11 @@ import { afterAll, expect, it, vi } from "vitest";
 import { noExactJoinText } from "../commands/tool-hints.ts";
 import { startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
+import { expectWhenNotified } from "../notified.test-support.ts";
 
 const YARD = "my-twin-line-yard.ldr";
 const YARD_URL = new URL(`../../../import/test-data/${YARD}`, import.meta.url);
 const TRACK_ITEM = "track:ldraw:74746";
-const IMPORT_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = 120_000;
 const REACH_LDU = 1600;
 const STEP_LDU = 40;
@@ -26,9 +26,7 @@ it.each([true, false])(
     expect(
       await editor.importModelFile({ name: YARD, bytes: new Uint8Array(await readFile(YARD_URL)) }),
     ).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), {
-      timeout: IMPORT_TIMEOUT_MS,
-    });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const item = editor.snapshot().modelImport?.item;
     if (!item) throw new Error(`${YARD} didn't import`);
     await chosen(editor, item);

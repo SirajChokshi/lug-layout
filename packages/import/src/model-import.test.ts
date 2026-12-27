@@ -240,8 +240,11 @@ function bundleConnectors(manifest: Manifest): ConnectorRecords {
   );
 }
 
-async function compilerModule(): Promise<WebAssembly.Module> {
-  return new WebAssembly.Module(await engineModuleBytes("compiler"));
+let compiledCompiler: Promise<WebAssembly.Module> | undefined;
+
+function compilerModule(): Promise<WebAssembly.Module> {
+  compiledCompiler ??= engineModuleBytes("compiler").then((bytes) => new WebAssembly.Module(bytes));
+  return compiledCompiler;
 }
 
 async function bundleCompiler(): Promise<BrickCompiler> {
