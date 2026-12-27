@@ -349,21 +349,30 @@ struct Colours {
     definitions: HashMap<u32, String>,
 }
 
+fn distinct_sources(layout: &LayoutFile) -> Vec<&str> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    layout
+        .models
+        .iter()
+        .filter_map(|model| match &model.body {
+            ModelBody::Original { text } => Some(text.as_str()),
+            ModelBody::Drawn { source, .. } => source.as_deref(),
+        })
+        .filter(|source| seen.insert(source))
+        .collect()
+}
+
 fn used_colour_codes(layout: &LayoutFile) -> HashSet<u32> {
     let mut used: HashSet<u32> = HashSet::new();
+    for line in distinct_sources(layout).into_iter().flat_map(source_lines) {
+        if let Some(colour) = parse_colour_definition(line) {
+            used.insert(colour.code);
+        }
+        used.extend(line_colour(line));
+    }
     for model in &layout.models {
-        let source = match &model.body {
-            ModelBody::Original { text } => Some(text.as_str()),
-            ModelBody::Drawn { parts, source, .. } => {
-                used.extend(parts.iter().map(|part| part.color));
-                source.as_deref()
-            }
-        };
-        for line in source.map(source_lines).unwrap_or_default() {
-            if let Some(colour) = parse_colour_definition(line) {
-                used.insert(colour.code);
-            }
-            used.extend(line_colour(line));
+        if let ModelBody::Drawn { parts, .. } = &model.body {
+            used.extend(parts.iter().map(|part| part.color));
         }
     }
     for group in &layout.groups {
@@ -477,15 +486,9 @@ impl LibraryIds {
         for path in library {
             note(path);
         }
-        for model in &layout.models {
-            let source = match &model.body {
-                ModelBody::Original { text } => Some(text.as_str()),
-                ModelBody::Drawn { source, .. } => source.as_deref(),
-            };
-            for line in source.map(source_lines).unwrap_or_default() {
-                if let Some(reference) = line_reference(line) {
-                    note(&reference);
-                }
+        for line in distinct_sources(layout).into_iter().flat_map(source_lines) {
+            if let Some(reference) = line_reference(line) {
+                note(&reference);
             }
         }
         LibraryIds { known }
@@ -802,40 +805,52 @@ fn classify(model: &Model, sections: Vec<Section>) -> Embedded {
     }
 }
 
-fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section> {
-    let sections = split(source, fallback);
-    let by_name: HashMap<String, usize> = sections
-        .iter()
-        .enumerate()
-        .filter(|(_, section)| !section.unnamed)
-        .map(|(index, section)| (normalize_file_name(&section.name), index))
-        .collect();
-    let mut pending: Vec<usize> = roots
-        .iter()
-        .filter_map(|root| by_name.get(&normalize_file_name(root)).copied())
-        .collect();
-    let whole_model = sections
-        .first()
-        .is_some_and(|main| !is_part_section(&main.name));
-    let mut kept: BTreeSet<usize> = BTreeSet::new();
-    while let Some(index) = pending.pop() {
-        if !kept.insert(index) {
-            continue;
-        }
-        pending.extend(
-            sections[index]
-                .lines
-                .iter()
-                .filter_map(|line| by_name.get(&line_reference(line)?).copied())
-                .filter(|&placed| placed != 0 || !whole_model),
-        );
+struct SourceFile {
+    sections: Vec<Section>,
+    by_name: HashMap<String, usize>,
+}
+
+impl SourceFile {
+    fn read(text: &str) -> SourceFile {
+        let sections = split(text, "");
+        let by_name = sections
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| !section.unnamed)
+            .map(|(index, section)| (normalize_file_name(&section.name), index))
+            .collect();
+        SourceFile { sections, by_name }
     }
-    kept.into_iter()
-        .map(|index| Section {
-            part: true,
-            ..sections[index].clone()
-        })
-        .collect()
+
+    fn custom_closure(&self, roots: &[String]) -> Vec<Section> {
+        let whole_model = self
+            .sections
+            .first()
+            .is_some_and(|main| !is_part_section(&main.name));
+        let mut pending: Vec<usize> = roots
+            .iter()
+            .filter_map(|root| self.by_name.get(&normalize_file_name(root)).copied())
+            .collect();
+        let mut kept: BTreeSet<usize> = BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            if !kept.insert(index) {
+                continue;
+            }
+            pending.extend(
+                self.sections[index]
+                    .lines
+                    .iter()
+                    .filter_map(|line| self.by_name.get(&line_reference(line)?).copied())
+                    .filter(|&placed| placed != 0 || !whole_model),
+            );
+        }
+        kept.into_iter()
+            .map(|index| Section {
+                part: true,
+                ..self.sections[index].clone()
+            })
+            .collect()
+    }
 }
 
 fn line_colour(line: &str) -> Option<u32> {
@@ -908,7 +923,7 @@ fn embedded_drawn(
     model: &Model,
     notes: &[String],
     parts: &[DrawnPart],
-    source: Option<&str>,
+    source: Option<&SourceFile>,
     inline: &[String],
     colours: &Colours,
     ids: &LibraryIds,
@@ -922,7 +937,7 @@ fn embedded_drawn(
     for note in notes {
         lines.extend(comment_lines(note));
     }
-    let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
+    let carried = source.map_or_else(Vec::new, |source| source.custom_closure(inline));
     lines.extend(colours.definitions_for(parts.iter().map(|part| part.color)));
     let own: HashSet<&String> = inline.iter().collect();
     let mut parts = parts.to_vec();
@@ -1268,6 +1283,21 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             }
         }
     }
+    let mut sources: HashMap<&str, SourceFile> = HashMap::new();
+    for model in models.values() {
+        if let ModelBody::Drawn {
+            source: Some(source),
+            inline,
+            ..
+        } = &model.body
+        {
+            if !inline.is_empty() {
+                sources
+                    .entry(source)
+                    .or_insert_with(|| SourceFile::read(source));
+            }
+        }
+    }
     let embedded = models
         .values()
         .map(|model| match &model.body {
@@ -1281,7 +1311,7 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
                 model,
                 notes,
                 parts,
-                source.as_deref(),
+                source.as_deref().and_then(|source| sources.get(source)),
                 inline,
                 &colours,
                 &ids,
@@ -1717,6 +1747,25 @@ mod tests {
                 [drawn_by(&first), drawn_by(&second)].concat()
             );
         }
+    }
+
+    #[test]
+    fn pieces_cut_from_one_file_each_carry_only_the_parts_they_draw() {
+        let market = format!(
+            "0 FILE market.ldr\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 sign.dat\n1 1 80 0 0 1 0 0 0 1 0 0 0 1 door.dat\n\
+             0 FILE sign.dat\n{TILE}\n0 FILE door.dat\n{SEGMENT}\n0 FILE unused.dat\n{TILE}\n"
+        );
+        let pieces = ["sign.dat", "door.dat"].map(|kept| {
+            let mut piece = cut_from(&format!("{kept} stall.ldr"), &market);
+            if let ModelBody::Drawn { parts, inline, .. } = &mut piece.body {
+                parts.retain(|part| part.reference == kept);
+                inline.retain(|name| name == kept);
+            }
+            piece
+        });
+        let text = exported_with(pieces.into());
+        assert_eq!(drawn_by(&text), drawn_by(&market));
+        assert_eq!(text.matches("0 FILE").count(), 6, "{text}");
     }
 
     #[test]
