@@ -1870,6 +1870,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostPosed = false;
   private forcedTier: number | null = null;
   private readonly farModelNodes = new Map<number, FarModelNode>();
+  private readonly farModelChunks = new Map<number, number>();
   private farModelList: FarModelNode[] = [];
   private readonly farModelMatrix = new Float32Array(MATRIX4_FLOATS);
   private linearColors = new Float32Array(0);
@@ -2498,9 +2499,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.shadowStale = true;
   }
 
-  private staleTierShadows(left: number): void {
-    if (left === TIER_FAR) this.staleShadows();
+  private staleTierShadows(record: ChunkRecord): void {
+    if (record.tier === TIER_FAR && this.farModelChunks.has(record.key)) this.staleShadows();
     else this.restShadowsStale = true;
+  }
+
+  private countFarModelChunks(node: FarModelNode, change: number): void {
+    for (let i = 0; i < node.chunkKeys.length; i++) {
+      const key = node.chunkKeys[i] ?? 0;
+      const count = (this.farModelChunks.get(key) ?? 0) + change;
+      if (count > 0) this.farModelChunks.set(key, count);
+      else this.farModelChunks.delete(key);
+    }
   }
 
   private refreshShadows(): void {
@@ -2805,6 +2815,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const node of this.farModelList) disposeDescendants(node.group);
     this.farModelHolders.clear();
     this.farModelNodes.clear();
+    this.farModelChunks.clear();
     this.farModelPlacements.clear();
     this.farModelList = [];
     this.setGhost(null);
@@ -3089,7 +3100,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     group.updateMatrixWorld(true);
   }
 
-  private placeChunk(key: number, page: InstancePage): void {
+  private placeChunk(key: number, page: InstancePage, tierRebuild = false): void {
     this.changed = true;
     const record = this.chunks.get(key);
     if (!record) throw new Error(`chunk ${key} is not placed`);
@@ -3129,7 +3140,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.chunkRenderOrigin.add(record.group, page.originX, page.originZ);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
-    this.staleShadows();
+    if (tierRebuild) this.restShadowsStale = true;
+    else this.staleShadows();
     this.disposeRetiredRowsWhenHeadless();
   }
 
@@ -5021,6 +5033,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.farModelHolders.remove(existing.group);
       disposeDescendants(existing.group);
       this.farModelNodes.delete(id);
+      this.countFarModelChunks(existing, -1);
       this.farModelList = this.farModelList.filter((node) => node !== existing);
     }
     this.farModelPlacements.delete(id);
@@ -5054,6 +5067,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ...placement.chunkKeys,
     ]);
     this.farModelNodes.set(id, node);
+    this.countFarModelChunks(node, 1);
     this.farModelList.push(node);
     this.farModelHolders.add(group, id);
     this.dirtyOwners.add(id + 1);
@@ -5091,7 +5105,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (tier === record.tier && studs === record.studsShown) continue;
       this.changed = true;
       if (tier !== record.tier) {
-        this.staleTierShadows(record.tier);
+        this.staleTierShadows(record);
         this.chunkTiersChanged(record);
         this.retieredRecords.push(record);
         if (record.needsRebuild) {
@@ -5110,7 +5124,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < this.rebuildKeys.length; i++) {
       const key = this.rebuildKeys[i] ?? 0;
       const record = this.chunks.get(key);
-      if (record) this.placeChunk(key, record.page);
+      if (record) this.placeChunk(key, record.page, true);
     }
     this.rebuildKeys.length = 0;
     for (const record of this.retieredRecords) {
