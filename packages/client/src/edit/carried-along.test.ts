@@ -174,6 +174,7 @@ const PUMP = "my-fuel-pump.ldr";
 const BRIDGE = "my-bridge.ldr";
 const BRIDGE_LINES = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat"];
 const PLATE_CORNER: Ground = [-200, -200];
+const FIVE_STUDS_OVER: Ground = [-200, -200 + 5 * STUD];
 const CLEAR_OF_IT: Ground = [-200, 600];
 
 async function stackOnABaseplate() {
@@ -408,6 +409,52 @@ it(
     expect([one.riders, four.riders]).toEqual([1, 4]);
     expect(one.calls).toBeGreaterThan(0);
     expect(four.calls).toBe(one.calls);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "says a baseplate can be Ctrl-dragged out from under joined track when only that track stops a nudge, a typed move or a drag, says nothing of it when the baseplate itself doesn't fit, and moves it there alone when dragged that way",
+  async () => {
+    const { editor, place, select, drag, lay, standing, track, refusal, said } = await builder();
+    await place(BASEPLATE, [0, 0]);
+    await place(BASEPLATE, [PLATE_SPAN, 0]);
+    lay([-320, 0], [960, 0]);
+    const built = { standing: standing(), track: track() };
+    const now = () => ({ standing: standing(), track: track() });
+    select(PLATE_CORNER);
+
+    editor.moveSelectionBy(0, STUD, 0);
+    const nudged = { said: said(), refusal: refusal(), ...now() };
+    editor.moveSelectionTo(0, 1, 0);
+    const typed = { said: said(), ...now() };
+    drag(PLATE_CORNER, FIVE_STUDS_OVER);
+    const dragged = { said: said(), ...now() };
+    editor.moveSelectionBy(STUD, 0, 0);
+    const blockedItself = { said: said(), ...now() };
+    drag(PLATE_CORNER, FIVE_STUDS_OVER, true);
+    const alone = now();
+
+    const detail =
+      "Train Track 9V Straight #2: crosses the Train Track 9V Straight laid there · Ctrl- or Cmd-drag to leave what's on it";
+    const refused = { said: { tone: "refused", headline: "Can't move", detail }, ...built };
+    expect(built.track.length).toBeGreaterThan(2);
+    expect(nudged).toEqual({ ...refused, refusal: `Can't move it there. ${detail}` });
+    expect(typed).toEqual(refused);
+    expect(dragged).toEqual(refused);
+    expect(blockedItself).toEqual({
+      said: {
+        tone: "refused",
+        headline: "Can't move",
+        detail:
+          "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 32, 0",
+      },
+      ...built,
+    });
+    expect(alone).toEqual({
+      standing: ["ldraw:3811@2 0,100 y0", "ldraw:3811@2 640,0 y0"],
+      track: built.track,
+    });
   },
   TIMEOUT_MS,
 );

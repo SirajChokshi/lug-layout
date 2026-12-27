@@ -575,6 +575,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.openInNewWorld]: () => "open the file in a new world",
   [REMEDY.addToThisWorld]: () =>
     "use File > Add a world or plan file to this world to place it elsewhere",
+  [REMEDY.moveAlone]: () => "Ctrl- or Cmd-drag to leave what's on it",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",

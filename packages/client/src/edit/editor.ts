@@ -17841,6 +17841,37 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...cause, remedies: [{ code: CORE_REMEDY.clear, subjects: [] }] };
   }
 
+  private withAloneRemedy(
+    edit: GroupEdit,
+    targets: GroupTargets,
+    refusal: RefusedClick,
+  ): RefusedClick {
+    if (refusal.cause === null || !this.fitsAlone(edit, targets)) return refusal;
+    const { remedies = [] } = refusal.cause;
+    const cause = {
+      ...refusal.cause,
+      remedies: [...remedies, { code: REMEDY.moveAlone, subjects: [] }],
+    };
+    return { ...refusal, cause, reason: reasonText(cause) };
+  }
+
+  private fitsAlone(edit: GroupEdit, { modelPoses, piecePoses }: GroupTargets): boolean {
+    const { riders = NO_RIDERS } = edit;
+    if (riders.models.length + riders.pieces.length === 0) return false;
+    const alone = this.groupEdit(this.selection.acting, "move", true);
+    if (alone.models.length !== edit.models.length - riders.models.length) return false;
+    if (alone.pieces.length !== edit.pieces.length - riders.pieces.length) return false;
+    const { refusal, waits } = this.placeGroup(
+      alone,
+      {
+        modelPoses: modelPoses.slice(0, alone.models.length),
+        piecePoses: piecePoses.slice(0, alone.pieces.length),
+      },
+      false,
+    );
+    return refusal === null && !waits;
+  }
+
   private clearable({ kind, id }: Subject): boolean {
     if (kind === PLACEMENT_SUBJECT) {
       const model = this.blockerModels.get(id);
@@ -27073,12 +27104,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (placement.refusal) {
       this.showSelection();
       if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
-      else
-        this.refuse(
-          placement.refusal,
-          `${refused} ${placement.refusal.reason}`,
-          groupAction(kind, kitName),
-        );
+      else {
+        const refusal =
+          kind === "move"
+            ? this.withAloneRemedy(edit, placement, placement.refusal)
+            : placement.refusal;
+        this.refuse(refusal, `${refused} ${refusal.reason}`, groupAction(kind, kitName));
+      }
       return;
     }
     const child = this.selection.child;
