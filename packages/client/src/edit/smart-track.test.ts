@@ -3833,3 +3833,84 @@ it(
   },
   TIMEOUT_MS,
 );
+
+function turnedAbout(points: ReadonlyArray<StudPoint>, turn: number): StudPoint[] {
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  return points.map(([x, z]): StudPoint => [x * cos - z * sin, x * sin + z * cos]);
+}
+
+it(
+  "a turn too tight for the track is followed round by its tightest curve and back to the pointer, on open ground and from a line's end, and so is a stroke drawn back from that end",
+  () => {
+    const strokes = [20, 32, 44, 56].map((width): readonly [string, StudPoint[]] => {
+      const half = width / 2;
+      const round = Array.from({ length: 13 }, (_v, k): StudPoint => {
+        const turned = (k * Math.PI) / 12;
+        return [96 + half * Math.sin(turned), half - half * Math.cos(turned)];
+      });
+      return [`${width} wide`, polyline([[0, 0], ...round, [0, width]])];
+    });
+    for (const line of [0, 3]) {
+      const back = polyline([
+        [0, 0],
+        [-140, 30],
+      ]);
+      const drawn = line === 0 ? strokes : [...strokes, ["back", back] as const];
+      for (const [name, points] of drawn) {
+        for (const smart of [false, true]) {
+          const layout = drawing(smart);
+          if (line > 0) layLine(layout, [-16 * line, 0], 0, line);
+          const { view, laid } = stroke(layout, points);
+          expect(view?.missStuds, `${name}, line of ${line}, smart ${smart}`).toBeLessThan(10);
+          expect(laid.length, `${name}, line of ${line}, smart ${smart}`).toBeLessThan(26);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a ring drawn too small for the track closes as the smallest one that fits, whichever way it sets off",
+  () => {
+    for (const smart of [false, true]) {
+      for (const radius of [12, 20, 30]) {
+        for (let k = 0; k < 6; k++) {
+          const ring = Array.from({ length: 73 }, (_v, i): StudPoint => {
+            const turned = (i * Math.PI) / 36;
+            return [radius * Math.sin(turned), radius - radius * Math.cos(turned)];
+          });
+          const layout = drawing(smart);
+          const { laid } = stroke(layout, turnedAbout(ring, (k * Math.PI) / 3 + 0.1));
+          const loop = { openEnds: layout.openEnds().length, small: laid.length <= 20 };
+          expect(loop, `radius ${radius}, turned ${k}, smart ${smart}`).toEqual({
+            openEnds: 0,
+            small: true,
+          });
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a narrow loop that can't close is shown as the same run while the pointer rests",
+  () => {
+    const layout = drawing(false);
+    layout.beginDrag(0, 0, 0, 0);
+    for (let k = 1; k <= 72; k++) {
+      const turned = (k * Math.PI) / 36;
+      const [x, z] = [100 * Math.cos(turned) - 100, 10 * Math.sin(turned)];
+      layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
+    }
+    const [view, ghost] = [layout.dragView(), layout.ghost()];
+    layout.moveDrag(0, 0);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(view?.closure).not.toBe("exact");
+    expect(layout.dragView()).toBe(view);
+    expect(layout.ghost()).toBe(ghost);
+    layout.endDrag();
+  },
+  TIMEOUT_MS,
+);

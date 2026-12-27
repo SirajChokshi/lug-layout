@@ -780,7 +780,7 @@ export class TrackDrag {
     this.target = target;
     this.goal = goal?.pose ?? null;
     this.withheld = null;
-    const followed = this.router.follow(start, stroke, this.site, goal);
+    let followed = this.router.follow(start, stroke, this.site, goal);
     const back = goal && !followed.joined ? this.backFrom(start, stroke, goal) : null;
     const planned = back ? null : this.smartPlan(start, stroke, followed, goal);
     const drawn =
@@ -805,7 +805,10 @@ export class TrackDrag {
       this.withhold("pending", this.unjoined(followed), NO_OBSTACLE);
     } else {
       this.joinOrWithhold(start, stroke, followed, goal);
-      if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
+      if (goal.closesRun && this.closure !== "exact") {
+        followed = this.router.follow(start, stroke, this.site, null);
+        this.keepFollowed(followed);
+      }
     }
     this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
     this.reachable =
