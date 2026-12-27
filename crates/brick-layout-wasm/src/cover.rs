@@ -2,7 +2,7 @@ use crate::lattice::BAD_STAGING;
 use crate::state::State;
 use crate::STATE;
 use brick_geom::cover::{Cover, Held, Rect, UnitScale, UNDECIDED};
-use brick_layout::table_seam::{crosses_after_move, seams_crossed, Seam};
+use brick_layout::table_seam::{seams_crossed, Seam};
 
 const PLAN_UNITS: UnitScale = UnitScale {
     length_numerator: 4,
@@ -26,7 +26,6 @@ pub const COVER_EACH: u32 = 8;
 pub const COVER_BOXES: u32 = 9;
 pub const COVER_LOAD_SEAMS: u32 = 10;
 pub const COVER_SEAMS: u32 = 11;
-pub const COVER_SEAM_MOVES: u32 = 12;
 const BOX_FLOATS: usize = 6;
 
 pub const COVER_UNKNOWN_SET: i32 = -186;
@@ -120,7 +119,7 @@ impl State {
             covers.tables.keep(set, Cover::new(loaded));
             return 0;
         }
-        if matches!(op, COVER_LOAD_SEAMS | COVER_SEAMS | COVER_SEAM_MOVES) {
+        if matches!(op, COVER_LOAD_SEAMS | COVER_SEAMS) {
             return self.seams(op, set, count, by);
         }
         if op == COVER_EACH || op == COVER_BOXES {
@@ -241,32 +240,13 @@ impl State {
         let Some(seams) = seams.get(set) else {
             return COVER_UNKNOWN_SET;
         };
+        let Some(rects) = staged_rects(&self.floats, count) else {
+            return BAD_STAGING;
+        };
         pieces.clear();
-        if op == COVER_SEAMS {
-            let Some(rects) = staged_rects(&self.floats, count) else {
-                return BAD_STAGING;
-            };
-            pieces.extend(seams_crossed(seams, rects, slack).map(|seam| seam as f64));
-            write(&mut self.floats, pieces);
-            return pieces.len() as i32;
-        }
-        let Some((&[axis, step_count], staged)) = self.floats.split_first_chunk() else {
-            return BAD_STAGING;
-        };
-        let Some((steps, staged)) = staged.split_at_checked(step_count as usize) else {
-            return BAD_STAGING;
-        };
-        let Some(rects) = staged_rects(staged, count) else {
-            return BAD_STAGING;
-        };
-        pieces.extend(steps.chunks(8).map(|steps| {
-            f64::from_bits(steps.iter().enumerate().fold(0, |packed, (at, &step)| {
-                let crosses = crosses_after_move(seams, rects, slack, axis, step);
-                packed | u64::from(crosses) << (at * 8)
-            }))
-        }));
+        pieces.extend(seams_crossed(seams, rects, slack).map(|seam| seam as f64));
         write(&mut self.floats, pieces);
-        0
+        pieces.len() as i32
     }
 }
 

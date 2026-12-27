@@ -52,6 +52,7 @@ import { KeptUntilAnswered } from "./late-answers.ts";
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
+  bodyMoveFindings,
   carriedTrackCrossesSeam,
   curveOutlineCrossesSeam,
   outlineMeetsObstacle,
@@ -60,9 +61,12 @@ import {
   outlinesSeamFindings,
   outlineCrossesWalls,
   rectsOutOfReach,
+  type BodyOutline,
 } from "../kernel-track-plan.ts";
 import {
   PLAN_MEETS_TABLE,
+  PLAN_MOVE_FITS,
+  PLAN_MOVE_OFF_TABLES,
   PLAN_SEAM_CROSSED,
   PLAN_TRACK_CROSSES_SEAM,
   PLAN_TRACK_OFF_TABLES,
@@ -84,13 +88,7 @@ import {
   type SeamSides,
   type TableSeams,
 } from "./plan-table-edges.ts";
-import {
-  askedSeams,
-  crossedSeams,
-  crossesAnySeam,
-  movesClearOfSeams,
-  type AskedSeams,
-} from "./seam-crossings.ts";
+import { askedSeams, crossedSeams, crossesAnySeam, type AskedSeams } from "./seam-crossings.ts";
 import { RECT_STRIDE, growTo } from "./rect-cut.ts";
 import {
   NO_MEETINGS,
@@ -926,17 +924,18 @@ function anyOutlineOffTable(
   return false;
 }
 
-function outlinesCrossSeams(
+function seamsCrossed(
   coverage: CoverageContext,
   seams: Float64Array,
   outlines: ReadonlyArray<TrackOutline>,
-): boolean {
+): ReadonlySet<number> {
   const found = outlinesSeamFindings(outlines, coverage, seams);
-  const count = outlines.length * (seams.length / SEAM_FLOATS);
-  for (let k = 0; k < count; k++) {
-    if (((found[k] ?? 0) & PLAN_SEAM_CROSSED) !== 0) return true;
+  const count = seams.length / SEAM_FLOATS;
+  const crossed = new Set<number>();
+  for (let k = 0; k < outlines.length * count; k++) {
+    if (((found[k] ?? 0) & PLAN_SEAM_CROSSED) !== 0) crossed.add((k % count) * SEAM_FLOATS);
   }
-  return false;
+  return crossed;
 }
 
 function outlineCrossesAnySeam(
@@ -1236,83 +1235,16 @@ function cellsText(count: number): string {
   return `${count} edge ${count === 1 ? "cell" : "cells"}`;
 }
 
-let movedSeams = new Float64Array(0);
-
-interface MovingBody {
-  readonly outlines: ReadonlyArray<TrackOutline>;
-  readonly footing: Float64Array | null;
+interface MovingBody extends BodyOutline {
   readonly keepsConnections: KeepsConnections | null;
   readonly runs?: RunsGate | null;
   readonly verb: string;
   readonly curveRemedy?: string;
 }
 
-function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
-  return rectsFitIssueCount(coverage, footing, footing.length / RECT_FLOATS) > 0;
-}
-
 function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): boolean {
   if (body.keepsConnections === null) return true;
   return axis === ALONG_X ? body.keepsConnections(0, move) : body.keepsConnections(move, 0);
-}
-
-function clearedByMove(
-  coverage: CoverageContext,
-  edges: Float64Array,
-  axis: number,
-  body: ReadonlyArray<TrackOutline>,
-  move: number,
-): boolean {
-  if (movedSeams.length < edges.length) movedSeams = new Float64Array(edges.length);
-  let kept = 0;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (edges[seam + EDGE_AXIS] !== axis) continue;
-    movedSeams.set(edges.subarray(seam, seam + SEAM_FLOATS), kept);
-    movedSeams[kept + EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-    kept += SEAM_FLOATS;
-  }
-  return !outlinesCrossSeams(coverage, movedSeams.subarray(0, kept), body);
-}
-
-function coverageMovedBack(coverage: CoverageContext, axis: number, move: number): CoverageContext {
-  const alongX = axis === ALONG_X;
-  return coverageContext(
-    coverage.surfaces.map((table) =>
-      alongX
-        ? { ...table, minZ: table.minZ - move, maxZ: table.maxZ - move }
-        : { ...table, minX: table.minX - move, maxX: table.maxX - move },
-    ),
-    coverage.reachLdu,
-    coverageKernelOf(coverage),
-  );
-}
-
-interface TablesNow {
-  readonly outlines: ReadonlyArray<boolean>;
-  readonly footing: boolean;
-}
-
-function offTablesNow(coverage: CoverageContext, body: MovingBody): TablesNow {
-  return {
-    outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline)),
-    footing: body.footing !== null && footingOffTables(coverage, body.footing),
-  };
-}
-
-function staysOnTables(
-  coverage: CoverageContext,
-  axis: number,
-  body: MovingBody,
-  now: TablesNow,
-  move: number,
-): boolean {
-  if (body.runs?.allows(coverage, axis, move) === false) return false;
-  const moved = coverageMovedBack(coverage, axis, move);
-  const footing = body.footing;
-  if (footing !== null && !now.footing && footingOffTables(moved, footing)) return false;
-  return body.outlines.every(
-    (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline),
-  );
 }
 
 interface AxisMoves extends NearestMoves {
@@ -1386,29 +1318,29 @@ function nearestMoves(
   body: MovingBody,
   candidates: ReadonlyArray<number>,
   everyJoin: boolean,
-  clears: (move: number) => boolean,
 ): NearestMoves {
   let towardLow = Number.NEGATIVE_INFINITY;
   let towardHigh = Number.POSITIVE_INFINITY;
   let offTables = false;
   const breaks = new Set<number>();
-  let now: TablesNow | null = null;
   const ordered = [...new Set(candidates)].toSorted((a, b) => Math.abs(a) - Math.abs(b));
-  for (const move of ordered) {
+  const free = body.keepsConnections === null && !body.runs;
+  const found = bodyMoveFindings(body, ctx.coverage, ctx.seams, axis, ordered, free);
+  ordered.forEach((move, k) => {
     const open =
       move < 0
         ? towardLow === Number.NEGATIVE_INFINITY
         : move > 0 && towardHigh === Number.POSITIVE_INFINITY;
-    if (!open || breaks.has(Math.sign(move)) || !clears(move)) continue;
-    now ??= offTablesNow(ctx.coverage, body);
-    if (!staysOnTables(ctx.coverage, axis, body, now, move)) {
+    if (!open || breaks.has(Math.sign(move))) return;
+    const onTables = found[k] === PLAN_MOVE_FITS;
+    if (!onTables && found[k] !== PLAN_MOVE_OFF_TABLES) return;
+    if (!onTables || body.runs?.allows(ctx.coverage, axis, move) === false) {
       offTables = true;
     } else if (!keepsConnectionsMoved(body, axis, move)) {
       breaks.add(everyJoin ? 0 : Math.sign(move));
     } else if (move < 0) towardLow = move;
     else towardHigh = move;
-    if (Number.isFinite(towardLow) && Number.isFinite(towardHigh)) break;
-  }
+  });
   return { towardLow, towardHigh, offTables, disconnects: breaks.size > 0 };
 }
 
@@ -1429,7 +1361,6 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
   const apartStuds = linesApartStuds(under, pitchStuds);
   const candidates =
     apartStuds === 0 ? gridLines.flatMap((line) => across.map((at) => line - at)) : [];
-  const footingClears = movesClearOfSeams(ctx.seams, axis, candidates, body.footing);
   return {
     square,
     onGrid: across.length,
@@ -1437,14 +1368,7 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
     under: under.length,
     apartStuds,
     pitchStuds,
-    ...nearestMoves(
-      ctx,
-      axis,
-      body,
-      candidates,
-      true,
-      (move) => clearedByMove(ctx.coverage, edges, axis, outlines, move) && footingClears(move),
-    ),
+    ...nearestMoves(ctx, axis, body, candidates, true),
   };
 }
 
@@ -1470,8 +1394,7 @@ function footingClearances(
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
   const candidates = footingClearances(ctx.coverage, axis, body.footing ?? new Float64Array(0));
-  const clears = movesClearOfSeams(ctx.seams, axis, candidates, body.footing);
-  return nearestMoves(ctx, axis, body, candidates, false, clears);
+  return nearestMoves(ctx, axis, body, candidates, false);
 }
 
 type MovesByAxis = KeptUntilAnswered<number, AxisMoves>;
@@ -1615,13 +1538,13 @@ function outlineSeamIssue(
   outlines: ReadonlyArray<TrackOutline>,
   body: MovingBody,
 ): PlanIssue | null {
-  const { edges } = ctx.seams;
+  const crossed = seamsCrossed(ctx.coverage, ctx.seams.edges, outlines);
   return seamIssue(
     ctx,
     "trackSeam",
     key,
     subject,
-    (seam) => outlinesCrossSeams(ctx.coverage, edges.subarray(seam, seam + SEAM_FLOATS), outlines),
+    (seam) => crossed.has(seam),
     (seam, sides) => seamMoveClause(ctx, seam, body, sides, outlines),
   );
 }
