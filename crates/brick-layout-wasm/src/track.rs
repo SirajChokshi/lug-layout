@@ -44,7 +44,7 @@ const CLEARING_ASKED: u32 = 1;
 pub const UNKNOWN_CLEARANCE: i32 = -40;
 pub const UNKNOWN_KIT: i32 = -41;
 pub const UNKNOWN_CLOSURE: i32 = -42;
-pub const BAD_TRACK_STAGING: i32 = -43;
+pub use crate::state::BAD_TRACK_STAGING;
 pub const CELL_OUT_OF_RANGE: i32 = -44;
 pub const NOTHING_ASKED: i32 = -45;
 pub const FRAME_NOT_IN_KIT: i32 = -46;

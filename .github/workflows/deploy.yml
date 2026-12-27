@@ -30,6 +30,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Look for this input key's manifests at the public URL
         id: served
@@ -65,6 +66,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Check the bucket for the input key
         id: status
@@ -137,6 +139,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Look for the pinned index and its compression record at the public URL
         id: served
@@ -154,7 +157,7 @@ jobs:
     needs: library-bake-status
     if: ${{ needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true' || needs.library-bake-status.outputs.compressed != 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -165,6 +168,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Check the bucket for the pinned index
         id: status
@@ -258,6 +262,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Look for the pinned index at the public URL
         id: served
@@ -286,6 +291,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Check the bucket for the pinned index
         id: status
@@ -447,7 +453,9 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/web..." --filter "@brr/asset-pipeline..." --filter "@brr/e2e..."
+      - uses: ./.github/actions/web-checks-cache
       - name: Build the app, pinned to this commit's bundle
         working-directory: apps/web
         run: sh production-build.sh
@@ -573,6 +581,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Verify the current and previous bundles through the served pointer
         env:
@@ -606,6 +615,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Look for the pinned library's index at the public URL
         id: served
@@ -653,6 +663,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: ./.github/actions/pnpm-store
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
       - name: Check the bucket for the library index
         id: status

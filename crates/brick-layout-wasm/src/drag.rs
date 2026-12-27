@@ -424,6 +424,97 @@ impl State {
         }
     }
 
+    pub(crate) fn standing_on_table(
+        &mut self,
+        handle: u32,
+        held: Option<crate::volumes::Held>,
+        table_ldu: i32,
+        word_count: usize,
+    ) -> i32 {
+        let Some(held) = held else {
+            return crate::lattice::BAD_POSE;
+        };
+        let Some(&[standing, clearance, track_count, ref skipped @ ..]) =
+            self.words.get(..word_count)
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let (standing, clearance, track_count) =
+            (standing as i32, clearance as i32, track_count as i32);
+        let mut scratch = std::mem::take(&mut self.tracks.query);
+        scratch.skipped.clear();
+        scratch.skipped.extend(skipped.iter().map(|&id| id as i32));
+        let result = (|| -> Result<(bool, bool), i32> {
+            let mut from = 0;
+            let mut covered = false;
+            loop {
+                let next = self.volumes_standing_cell(
+                    handle,
+                    Some(crate::volumes::Held {
+                        key: held.key,
+                        pose: held.pose,
+                    }),
+                    standing,
+                    table_ldu,
+                    from,
+                );
+                if next == brick_layout::volume::NO_OVERLAP {
+                    return Ok((false, covered));
+                }
+                if next < 0 {
+                    return Err(next);
+                }
+                if clearance < 0 {
+                    return Ok((true, covered));
+                }
+                let x = f64::from(self.out[0] as i32) * f64::from(brick_math::units::STUD_LDU);
+                let z = f64::from(self.out[1] as i32) * f64::from(brick_math::units::STUD_LDU);
+                let max_x =
+                    (f64::from(self.out[0] as i32) + 1.0) * f64::from(brick_math::units::STUD_LDU);
+                let max_z =
+                    (f64::from(self.out[1] as i32) + 1.0) * f64::from(brick_math::units::STUD_LDU);
+                let bounds = [x, z, max_x, max_z];
+                scratch.points.clear();
+                scratch
+                    .points
+                    .extend_from_slice(&[x, z, max_x, z, max_x, max_z, x, max_z]);
+                scratch.normals.clear();
+                edge_normals(&scratch.points, &mut scratch.normals);
+                let placed = Placed {
+                    outline: Polygon {
+                        points: &scratch.points,
+                        normals: &scratch.normals,
+                    },
+                    bounds: &bounds,
+                    x: 0.0,
+                    z: 0.0,
+                };
+                let Some(field) = get(&self.tracks.clearances, clearance as u32) else {
+                    return Err(UNKNOWN_CLEARANCE);
+                };
+                let hit = field
+                    .blocker_except(placed, &[], &scratch.skipped)
+                    .map_err(|_| CELL_OUT_OF_RANGE)?;
+                if hit >= 0 && hit < track_count {
+                    covered = true;
+                } else {
+                    return Ok((true, covered));
+                }
+                from = next as usize + 1;
+            }
+        })();
+        self.tracks.query = scratch;
+        match result {
+            Ok((stands, covered)) => {
+                self.out.clear();
+                self.out
+                    .extend_from_slice(&[u32::from(stands), u32::from(covered)]);
+                0
+            }
+            Err(code) => code,
+        }
+    }
+
     fn covering_query(&mut self, begin: Begin) -> i32 {
         let Tracks {
             clearances, query, ..

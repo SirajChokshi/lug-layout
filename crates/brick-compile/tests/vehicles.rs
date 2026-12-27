@@ -571,6 +571,87 @@ fn my_wagons_whose_wheelsets_miss_their_holders_are_refused_naming_the_holder() 
 }
 
 #[test]
+fn saved_older_wagons_keep_their_supporting_wheelsets_and_couplers() {
+    let pipeline = Pipeline::new();
+    for text in [
+        MAIN_FLATBED_WAGON,
+        MAIN_LOG_TRAIN,
+        MAIN_CONTAINER_AND_TANK_WAGONS,
+    ] {
+        assert!(pipeline.vehicles(text).is_err());
+        let (vehicles, _) = pipeline
+            .saved_vehicles(text)
+            .expect("the saved wagon runs on its supporting wheelsets");
+        let parts: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("1 "))
+            .map(|line| line.split_whitespace().last().unwrap())
+            .collect();
+        let carried: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
+        for (i, part) in parts.iter().enumerate() {
+            if matches!(*part, "2878c01.dat" | "73092.dat") {
+                assert!(carried.contains(&i), "{part} {i} is carried");
+            }
+        }
+        for vehicle in &vehicles {
+            assert_eq!(couplings(vehicle), [true, true]);
+            assert_eq!(vehicle.front_coupler.as_ref().unwrap().face[0].abs(), 315.0);
+            assert_eq!(vehicle.rear_coupler.as_ref().unwrap().face[0].abs(), 315.0);
+        }
+
+        let spare = format!("{text}\n1 0 2000 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat\n");
+        let (with_spare, _) = pipeline
+            .saved_vehicles(&spare)
+            .expect("a spare wheelset doesn't stop the saved wagon");
+        assert_eq!(with_spare.len(), vehicles.len());
+
+        for (axis, offset) in [(3, 30), (4, 120)] {
+            let separated: String = text
+                .lines()
+                .map(|line| {
+                    if line.starts_with("1 ") && line.ends_with("2878c01.dat") {
+                        let mut fields: Vec<String> =
+                            line.split_whitespace().map(str::to_owned).collect();
+                        fields[axis] = (fields[axis].parse::<i32>().unwrap() + offset).to_string();
+                        fields.join(" ") + "\n"
+                    } else {
+                        format!("{line}\n")
+                    }
+                })
+                .collect();
+            assert!(pipeline.saved_vehicles(&separated).is_none());
+        }
+    }
+
+    let first: String = MAIN_CONTAINER_AND_TANK_WAGONS
+        .lines()
+        .filter(|line| line.starts_with("1 "))
+        .take(11)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let second: String = MAIN_CONTAINER_AND_TANK_WAGONS
+        .lines()
+        .filter(|line| line.starts_with("1 "))
+        .skip(59)
+        .take(11)
+        .map(|line| {
+            let mut fields: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            if fields.last().unwrap() == "2878c01.dat" {
+                fields[4] = "120".into();
+            }
+            fields.join(" ") + "\n"
+        })
+        .collect();
+    let mixed = format!("0 Two wagons\n{first}{second}");
+    let (vehicles, issue) = pipeline
+        .saved_vehicles(&mixed)
+        .expect("one separated wagon doesn't stop the other saved wagon");
+    assert_eq!(vehicles.len(), 1);
+    assert!(vehicles[0].body.contains(&0));
+    assert!(issue.is_some());
+}
+
+#[test]
 fn a_wagon_standing_on_its_track_leaves_the_track_on_the_ground() {
     let text = format!("{FIRST_WAGON}{TRACK_UNDER_IT}");
     let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");

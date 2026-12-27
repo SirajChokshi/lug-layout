@@ -34,12 +34,11 @@ use brick_solid::coaxial::{
     Piece, RadicalSum, RollingSurface, Spindle,
 };
 use brick_solid::pose::{
-    clip_slab, component, corners, enclosing, heading_bounds, identified_pose, inverse,
-    lies_within, overlap_along, plan_axes, plan_overlap_area, shared_box, stands_over,
-    triangle_bounds, volume, world_bounds,
+    clip_slab, component, corners, enclosing, guide_frame, heading_bounds, identified_pose,
+    inverse, lies_within, plan_axes, plan_overlap_area, shared_box, stands_over, triangle_bounds,
+    volume, world_bounds, PlanFrame,
 };
 
-pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
 const OBSOLETE_TITLE_MARK: &str = "(Obsolete)";
 const MAX_RAIL_DECIMAL_PLACES: u32 = 9;
@@ -466,30 +465,13 @@ pub use brick_solid::contact::PartSurface;
 pub struct KnownParts {
     pub bounds: HashMap<String, Bounds>,
     pub rolling: HashMap<String, Vec<RollingSurface>>,
+    pub legacy: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct RunningGear<'a> {
     pub rails: &'a [RailHeadBand],
     pub stud_primitives: &'a [String],
-}
-
-struct PlanFrame {
-    origin: [f64; 2],
-    cos: f64,
-    sin: f64,
-}
-
-impl PlanFrame {
-    fn local(&self, p: Vec3) -> Vec3 {
-        let dx = p[0] - self.origin[0];
-        let dz = p[2] - self.origin[1];
-        [
-            dx * self.cos + dz * self.sin,
-            p[1],
-            -dx * self.sin + dz * self.cos,
-        ]
-    }
 }
 
 fn larger(a: ExactRational, b: ExactRational) -> ExactRational {
@@ -929,6 +911,7 @@ struct Geometry<'a, L: Library> {
     library: &'a L,
     gear: RunningGear<'a>,
     surfaces: &'a [&'a PartSurface<'a>],
+    support_misaligned_wheelsets: bool,
     bounds: HashMap<String, Bounds>,
     rolling: HashMap<String, Rc<Vec<RollingSurface>>>,
     roundness: Option<Option<Roundness>>,
@@ -943,6 +926,7 @@ impl<'a, L: Library> Geometry<'a, L> {
             library,
             gear,
             surfaces: &[],
+            support_misaligned_wheelsets: known.legacy,
             bounds: known.bounds,
             rolling: known
                 .rolling
@@ -1123,15 +1107,7 @@ pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], Geo
     Geometry::new(library, gear, KnownParts::default()).bounds(part)
 }
 
-const PLAN_AXES: [usize; 2] = [0, 2];
 const UP: usize = 1;
-
-fn rests_on(part: &Bounds, under: &Bounds) -> bool {
-    part[0][UP] == under[1][UP]
-        && PLAN_AXES
-            .iter()
-            .all(|&axis| overlap_along(part, under, axis) > CONTACT_OVERLAP_LDU)
-}
 
 #[derive(Clone, Copy)]
 enum MissRank {
@@ -1155,38 +1131,6 @@ impl MissRank {
             (MissRank::Other { pivot }, MissRank::Other { pivot: other_pivot }) => {
                 (!pivot, distance) < (!other_pivot, other_distance)
             }
-        }
-    }
-}
-
-fn take_resting(vehicles: &mut [Vec<usize>], loose: &mut Vec<Vec<usize>>, bounds: &[Bounds]) {
-    loop {
-        let before = loose.len();
-        loose.retain(|group| {
-            let carrier = vehicles
-                .iter()
-                .enumerate()
-                .filter(|(_, members)| {
-                    group
-                        .iter()
-                        .any(|&part| members.iter().any(|&m| rests_on(&bounds[part], &bounds[m])))
-                })
-                .map(|(v, members)| {
-                    let area =
-                        plan_overlap_area(&enclosing(group, bounds), &enclosing(members, bounds));
-                    (v, area)
-                })
-                .reduce(|best, next| if next.1 > best.1 { next } else { best });
-            match carrier {
-                Some((v, _)) => {
-                    vehicles[v].extend(group);
-                    false
-                }
-                None => true,
-            }
-        });
-        if loose.len() == before {
-            return;
         }
     }
 }
@@ -2173,7 +2117,7 @@ fn running<L: Library>(
     let mut neighbours = joined.clone();
     uncouple(&mut neighbours, &couplers, &boxes);
     brick_solid::contact::link_assemblies(&mut neighbours, &assemblies);
-    let seated = brick_solid::contact::Seating {
+    let mut seated = brick_solid::contact::Seating {
         surfaces: parts,
         matrices: instances.iter().map(|placed| &placed.matrix).collect(),
         bounds: &bounds,
@@ -2189,8 +2133,22 @@ fn running<L: Library>(
         excluded: &couplers,
     }
     .link(&mut neighbours, &assemblies, |wheel, body| {
-        connectors_miss(instances, faces, wheel, body)
+        !geometry.support_misaligned_wheelsets && connectors_miss(instances, faces, wheel, body)
     });
+    if geometry.support_misaligned_wheelsets {
+        brick_solid::contact::attach_loose_parts(
+            parts,
+            &instances
+                .iter()
+                .map(|placed| &placed.matrix)
+                .collect::<Vec<_>>(),
+            &bounds,
+            &couplers,
+            &mut neighbours,
+            &mut seated,
+            |body| !lines[body].is_empty(),
+        );
+    }
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
@@ -2231,7 +2189,7 @@ fn running<L: Library>(
             .iter()
             .any(|&i| couplers.contains(&i) || !lines[i].is_empty())
     });
-    take_resting(&mut vehicles, &mut loose, &bounds);
+    brick_solid::contact::take_resting(&mut vehicles, &mut loose, &bounds);
     for members in &mut vehicles {
         brick_math::sort(members);
     }
@@ -2346,6 +2304,50 @@ pub fn measured_members<L: Library>(
             .collect();
     brick_math::sort(&mut measured);
     Ok(measured)
+}
+
+pub fn detect_saved_vehicles<L: Library>(
+    library: &L,
+    instances: &[ModelInstance],
+    faces: &[&[PartFace]],
+    surfaces: &[&PartSurface],
+    gear: RunningGear,
+    known: KnownParts,
+    strict: &Result<(Vec<Vehicle>, Option<String>), VehicleError>,
+) -> Option<(Vec<Vehicle>, Option<String>)> {
+    let refused = match strict {
+        Err(VehicleError::Misjoined { reason, .. }) => refuses_running_gear(reason),
+        Err(reason) => refuses_running_gear(reason),
+        Ok((_, issue)) => issue.is_some(),
+    };
+    if !refused {
+        return None;
+    }
+    let (fallback, issue) = detect_vehicles(
+        library,
+        instances,
+        faces,
+        surfaces,
+        gear,
+        KnownParts {
+            legacy: true,
+            ..known
+        },
+    )
+    .ok()?;
+    let mut vehicles = strict
+        .as_ref()
+        .map(|(vehicles, _)| vehicles.clone())
+        .unwrap_or_default();
+    let before = vehicles.len();
+    let mut carried: BTreeSet<usize> = vehicles.iter().flat_map(vehicle_parts).collect();
+    for vehicle in fallback {
+        if vehicle_parts(&vehicle).all(|part| !carried.contains(&part)) {
+            carried.extend(vehicle_parts(&vehicle));
+            vehicles.push(vehicle);
+        }
+    }
+    (vehicles.len() > before).then_some((vehicles, issue))
 }
 
 pub fn detect_vehicles<L: Library>(
@@ -3133,17 +3135,6 @@ struct Gear<'a> {
     rails: &'a [RailHeadBand],
 }
 
-fn guide_frame(front: Vec3, rear: Vec3) -> PlanFrame {
-    let forward = sub(front, rear);
-    let plan_length = planar_length(forward[0], forward[2]);
-    let centre = midpoint(front, rear);
-    PlanFrame {
-        origin: [centre[0], centre[2]],
-        cos: forward[0] / plan_length,
-        sin: forward[2] / plan_length,
-    }
-}
-
 fn followers(
     points: &[GuidePoint],
     pair: [usize; 2],
@@ -3623,7 +3614,7 @@ mod tests {
         ];
         let mut vehicles = vec![vec![0, 1]];
         let mut loose = vec![vec![2], vec![3], vec![4], vec![5], vec![6]];
-        take_resting(&mut vehicles, &mut loose, &bounds);
+        brick_solid::contact::take_resting(&mut vehicles, &mut loose, &bounds);
         vehicles[0].sort_unstable();
         assert_eq!(vehicles, vec![vec![0, 1, 2, 3]]);
         assert_eq!(loose, vec![vec![4], vec![5], vec![6]]);

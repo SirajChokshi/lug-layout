@@ -96,6 +96,10 @@ async function heldOffer(editor: EditorPage, item: string, target: LatticePoint,
   return { pose: [hover.placement?.pose.x, hover.placement?.pose.z], lifts, shown };
 }
 
+async function expectHud(editor: EditorPage, message: string): Promise<void> {
+  await expect.poll(async () => (await editor.toolHud()).replace(/\s+/gu, " ")).toContain(message);
+}
+
 test("a model on its own baseplate takes the table plate a laid 9V end tongue reaches into, its track joining the end, while a swap that would leave a laid piece unsupported is withheld and names it", async ({
   page,
 }) => {
@@ -120,7 +124,7 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   expect(module.status, module.text).toBe("placeable");
   const beside = await heldOffer(editor, module.item, at(1600));
   expect(beside).toMatchObject({ pose: [1600, ROW_Z], lifts: [[1600, ROW_Z]] });
-  expect(beside.shown).toContain("Click replaces 1 plate");
+  await expectHud(editor, "Click replaces 1 plate");
   const point = await editor.screenOf(at(1600));
   await page.mouse.click(point.sx, point.sy);
   await expect
@@ -146,7 +150,8 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   expect(roadModule.status, roadModule.text).toBe("placeable");
   const overRoadway = await heldOffer(editor, roadModule.item, at(320), ROAD_ALONG_THE_TRACK);
   expect(overRoadway.lifts).toEqual([]);
-  expect(overRoadway.shown).toContain(
+  await expectHud(
+    editor,
     "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   );
 
@@ -154,6 +159,7 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   expect(wallModule.status, wallModule.text).toBe("placeable");
   const throughWall = await heldOffer(editor, wallModule.item, at(320));
   expect(throughWall.lifts).toEqual([]);
-  expect(throughWall.shown).toContain("Crosses the Train Track 9V Straight laid there");
+  await expectHud(editor, "Crosses the Train Track 9V Straight laid there");
   expect(throughWall.shown).not.toContain("Overlaps 3811");
+  expect(await editor.toolHud()).not.toContain("Overlaps 3811");
 });

@@ -28,4 +28,4 @@ pub use riding::{
 };
 pub use routes::{Follow, Motion, RouteKind, Router, TrackGraph, TrainRoute};
 pub use section::{Bogie, Guide, LocalBox, Rigid, Section, SectionError};
-pub use sweep::{Outcome, RailBand, RangeCheck, Sweep, Window, WorldBox};
+pub use sweep::{Effort, Outcome, RailBand, RangeCheck, Sweep, Swept, Window, WorldBox};
