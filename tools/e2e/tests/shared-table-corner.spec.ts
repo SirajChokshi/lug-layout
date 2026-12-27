@@ -90,8 +90,8 @@ test("dragging the corner four tables share moves every table edge through it to
   expect(resized).toEqual(block(first, (WIDE + STEP) * MM_PER_LDU, (DEEP - STEP) * MM_PER_LDU));
   const seamRow = {
     rule: "seam",
-    message: expect.stringContaining(
-      'my-supply-crate.ldr at stud 320, 192 stands across the seam between tables "Table 1" and "Table 2"',
+    message: expect.stringMatching(
+      /my-supply-crate\.ldr \(on Table \d, [\d.]+ studs? from the left and [\d.]+ studs? from the back\) stands across the seam between tables "Table 1" and "Table 2"/u,
     ),
   };
   await expect.poll(() => rowsOf(editor)).toEqual([seamRow]);

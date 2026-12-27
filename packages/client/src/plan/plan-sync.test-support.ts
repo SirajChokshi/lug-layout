@@ -24,6 +24,9 @@ import {
   reachBands,
   regionContext,
   LABEL_NUMBERED,
+  locatedLabel,
+  locationText,
+  type LocationArea,
   lowestFreeName,
   PLAN_NOUN,
   lowestFreeTableNumber,
@@ -326,6 +329,76 @@ function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFa
   };
 }
 
+function todaysLocated(
+  models: ReadonlyArray<TodaysModel>,
+  placements: ReadonlyArray<PlacedForPlan>,
+  regions: ReadonlyArray<PlanRegion>,
+): PlacedForPlan[] {
+  const boxes = models.map((model): WorldBox | null => {
+    try {
+      const { minX, minZ, maxX, maxZ } = model.todays.box;
+      let minY = Number.NaN;
+      let maxY = Number.NaN;
+      try {
+        minY = model.todays.box.minY;
+        maxY = model.todays.box.maxY;
+      } catch {
+        minY = Number.NaN;
+      }
+      return { minX, minY, minZ, maxX, maxY, maxZ };
+    } catch {
+      return null;
+    }
+  });
+  const ordered = models
+    .map((_, i) => i)
+    .toSorted((a, b) => (models[a]?.order ?? 0) - (models[b]?.order ?? 0));
+  const area = (i: number): LocationArea => {
+    const box = boxes[i];
+    return {
+      name: models[i]?.placeable.label ?? "",
+      minX: box?.minX ?? Number.NaN,
+      minZ: box?.minZ ?? Number.NaN,
+      maxX: box?.maxX ?? Number.NaN,
+      maxZ: box?.maxZ ?? Number.NaN,
+    };
+  };
+  return placements.map((placement, i) => {
+    const model = models[i];
+    if (model === undefined) return placement;
+    const box = boxes[i] ?? null;
+    const visible = box !== null && Number.isFinite(box.minX) && Number.isFinite(box.minZ);
+    const x = visible ? box.minX : model.handle.x;
+    const z = visible ? box.minZ : model.handle.z;
+    const bottom = box !== null && Number.isFinite(box.minY) ? box.minY : Number.NEGATIVE_INFINITY;
+    const where = locationText(x, z, regions, (px, pz) => {
+      let found = -1;
+      let foundBottom = Number.POSITIVE_INFINITY;
+      let foundArea = -1;
+      for (const j of ordered) {
+        const other = boxes[j];
+        if (j === i || other === null || other === undefined) continue;
+        if (
+          px >= other.minX &&
+          px <= other.maxX &&
+          pz >= other.minZ &&
+          pz <= other.maxZ &&
+          other.minY < bottom
+        ) {
+          const size = (other.maxX - other.minX) * (other.maxZ - other.minZ);
+          if (other.minY < foundBottom || (other.minY === foundBottom && size > foundArea)) {
+            found = j;
+            foundBottom = other.minY;
+            foundArea = size;
+          }
+        }
+      }
+      return found >= 0 ? area(found) : null;
+    });
+    return { ...placement, label: locatedLabel(model.placeable.label, where) };
+  });
+}
+
 function todaysEvaluate(
   plans: ReadonlyArray<PlanRegion>,
   placed: ReadonlyArray<PlacedForPlan>,
@@ -374,6 +447,8 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
 
 interface TodaysModel {
   readonly id: number;
+  readonly order: number;
+  readonly placeable: { readonly label: string };
   readonly todays: PlacedForPlan;
   readonly handle: { readonly x: number; readonly z: number };
   readonly shape: PlanShape | null;
@@ -718,7 +793,7 @@ class TodaysPlanService {
     const models = this.models;
     const partner =
       segment === MODEL_SEGMENT
-        ? models.find((model) => model.id === source)?.todays
+        ? placements[models.findIndex((model) => model.id === source)]
         : source >= 0
           ? placements[models.length + source]
           : undefined;
@@ -731,14 +806,35 @@ class TodaysPlanService {
 
   private commit(patch: Partial<PlanSnapshot>): void {
     const next = { ...this.state, ...patch };
+    const active = next.plans.find((plan) => plan.id === next.activePlanId);
+    const regions =
+      active === undefined || next.plans[0] === active
+        ? next.plans
+        : [active, ...next.plans.filter((plan) => plan !== active)];
+    const placements = todaysLocated(this.models, next.placements, regions);
+    const whole = todaysEvaluate(
+      next.plans,
+      placements,
+      this.domainExtras(placements),
+      this.trainGap,
+    );
+    const checks =
+      next.plans.length <= 1 && (next.plans.length === 0 || next.plans[0] === regions[0])
+        ? whole.checks
+        : next.plans
+            .map((plan, i) => {
+              const own = todaysLocated(this.models, next.placements, [plan]);
+              return (
+                todaysEvaluate([plan], own, this.domainExtras(own), this.trainGap).checks[0] ??
+                whole.checks[i]
+              );
+            })
+            .filter((check): check is PlanCheck => check !== undefined);
     this.state = {
       ...next,
-      ...todaysEvaluate(
-        next.plans,
-        next.placements,
-        this.domainExtras(next.placements),
-        this.trainGap,
-      ),
+      placements,
+      ...whole,
+      checks,
     };
     this.draw();
   }

@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use super::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
 use super::triangle_tree::TriangleTree;
 use super::{
-    broad_cell, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
+    broad_cell, Blocker, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
 use crate::stud_fit::StudShape;
@@ -437,6 +437,7 @@ pub(super) struct BelowCertifier<'m, 'a> {
     certificates: FxHashMap<Setting, Vec<Certificate>>,
     escapes: Vec<usize>,
     radials: Vec<Vec3>,
+    blockers: Vec<Option<Blocker>>,
 }
 
 impl<'m, 'a> BelowCertifier<'m, 'a> {
@@ -452,6 +453,7 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
             certificates: FxHashMap::default(),
             escapes: Vec::new(),
             radials: Vec::new(),
+            blockers: Vec::new(),
         }
     }
 
@@ -615,14 +617,18 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
 
     fn blocked(&mut self, stud: &BelowStud, index: usize) -> bool {
         let (origin, direction) = self.ray(&stud.frame, index);
-        let blocked = self
-            .model
-            .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-            .is_some();
-        if !blocked {
+        let segment = Segment::new(origin, direction, BELOW_REACH_LDU);
+        if self.blockers.len() <= index {
+            self.blockers.resize(index + 1, None);
+        }
+        let blocker = self.blockers[index]
+            .and_then(|previous| self.model.blocked_by(previous, &segment))
+            .or_else(|| self.model.search(&segment));
+        self.blockers[index] = blocker;
+        if blocker.is_none() {
             self.escaped(index);
         }
-        blocked
+        blocker.is_some()
     }
 
     fn escaped(&mut self, index: usize) {

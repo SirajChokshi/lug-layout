@@ -157,7 +157,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   const placement = {
     key: { chunkKey: 5, slot: 2 },
     ref: "ldraw:3811",
-    label: "3811 at stud 0, 0",
+    label: "3811 (outside Table 1, 100 studs past the left edge and 100 studs past the back edge)",
     box: unreadable,
   };
 
@@ -323,11 +323,23 @@ it("updates every plan's Real set list when a model without issues is added, mov
 
   const empty = { sets: [], issues: [] };
   const atStart = {
-    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 0, 0", realSet: match }],
+    sets: [
+      {
+        key: { chunkKey: 1, slot: 1 },
+        label: "my-module.ldr (on Table, 0 studs from the left and 0 studs from the back)",
+        realSet: match,
+      },
+    ],
     issues: [],
   };
   const afterMove = {
-    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 64, 0", realSet: match }],
+    sets: [
+      {
+        key: { chunkKey: 1, slot: 1 },
+        label: "my-module.ldr (on Table, 64 studs from the left and 0 studs from the back)",
+        realSet: match,
+      },
+    ],
     issues: [],
   };
   expect(observed).toEqual({
@@ -1075,9 +1087,11 @@ it("names a placement's never-produced pairs once the plan learns them, though i
   }));
 
   expect({ before, after: neverProduced() }).toEqual({
-    before: ["3001 at stud 0, 0 uses 2 part and colour pairs that were never produced."],
+    before: [
+      "3001 (on Table 1, 10 studs from the left and 5 studs from the back) uses 2 part and colour pairs that were never produced.",
+    ],
     after: [
-      "3001 at stud 0, 0 uses 2 part and colour pairs that were never produced: 3001 in Glow In Dark Opaque ×1; 3001 in Chrome Gold ×1.",
+      "3001 (on Table 1, 10 studs from the left and 5 studs from the back) uses 2 part and colour pairs that were never produced: 3001 in Glow In Dark Opaque ×1; 3001 in Chrome Gold ×1.",
     ],
   });
 });
@@ -1136,7 +1150,7 @@ it("reads a plan as buildable as planned when an official set's own file is draw
         [
           "realElements",
           "warning",
-          "1234-1 Parrot Island (1996) at stud 0, 0 is drawn with 1 part and colour pair that was never produced: 2546 in Blue ×1. Set 1234-1 is sold with its own parts, so build it from the set.",
+          "1234-1 Parrot Island (1996) (on Table 1, 0 studs from the left and 0 studs from the back) is drawn with 1 part and colour pair that was never produced: 2546 in Blue ×1. Set 1234-1 is sold with its own parts, so build it from the set.",
         ],
       ],
       counted: 1,
@@ -1147,7 +1161,7 @@ it("reads a plan as buildable as planned when an official set's own file is draw
         [
           "realElements",
           "error",
-          "my-parrot-island.ldr at stud 0, 0 uses 1 part and colour pair that was never produced: 2546 in Blue ×1.",
+          "my-parrot-island.ldr (on Table 1, 0 studs from the left and 0 studs from the back) uses 1 part and colour pair that was never produced: 2546 in Blue ×1.",
         ],
       ],
       counted: 1,

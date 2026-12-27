@@ -30,7 +30,7 @@ test("Ctrl K names a user's own imported file and its placed copy by the library
 
   expect({
     mine: await kindOf("terrain-module", "item", "terrain-module.ldr"),
-    placed: await kindOf("terrain-module", "placed", "terrain-module.ldr at stud"),
+    placed: await kindOf("terrain-module", "placed", "terrain-module.ldr ("),
     set: await kindOf("Green Grocer", "item", "10185-1 Green Grocer"),
   }).toEqual({ mine: "Your models", placed: "Your models", set: "Set" });
 });

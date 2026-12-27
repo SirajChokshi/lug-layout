@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, type LatticePoint, type PlanRow } from "./editor-page.ts";
 
-const STUD = 20;
 const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
 const PASSING_SIDING = new URL(
   "../../../docs/verified-facts/scenes/oval-passing-siding-9v.ldr",
@@ -118,7 +117,7 @@ test("my MILS straight modules chained flush on two tables stand on them by thei
       "1",
       1,
       [
-        `my-mils-straight.ldr at stud ${(1120 + STUD) / STUD}, 24, apart from the track it carries, overhangs the tables: where it stands on studs, it reaches 8 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 2048 mm² of its footing off the table tops.`,
+        `my-mils-straight.ldr (on Table 2, 0.6 studs from the left and 0 studs from the back), apart from the track it carries, overhangs the tables: where it stands on studs, it reaches 8 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 2048 mm² of its footing off the table tops.`,
       ],
     ],
   });
@@ -165,11 +164,11 @@ test("my MILS corner module across the corner of an L of two butted tables stand
   await editor.undo();
   const undone = await seamRows();
 
-  const straightAcross = `seam: my-mils-straight.ldr at stud 168, 40 stands across the seam between tables "Table 2" and "Table 3"; a seam must fall between placements. Move it 16 studs toward "Table 2" or 16 toward "Table 3". ${ONE_TOP}`;
+  const straightAcross = `seam: my-mils-straight.ldr (on Table 2, 79.6 studs from the left and 16 studs from the back) stands across the seam between tables "Table 2" and "Table 3"; a seam must fall between placements. Move it 16 studs toward "Table 2" or 16 toward "Table 3". ${ONE_TOP}`;
   expect({ butted, oneTop, seamErrors, undone }).toEqual({
     butted: [
-      `seam: my-mils-corner.ldr at stud 72, 40 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 32 studs toward "Table 1" or 32 toward "Table 2". ${ONE_TOP}`,
-      `trackSeam: Track carried by my-mils-corner.ldr at stud 72, 40 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 32 studs toward "Table 2". ${ONE_TOP}`,
+      `seam: my-mils-corner.ldr (on Table 1, 30.3 studs from the left and 0 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 32 studs toward "Table 1" or 32 toward "Table 2". ${ONE_TOP}`,
+      `trackSeam: Track carried by my-mils-corner.ldr (on Table 1, 30.3 studs from the left and 0 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 32 studs toward "Table 2". ${ONE_TOP}`,
       straightAcross,
     ],
     oneTop: [straightAcross],
@@ -252,8 +251,14 @@ test("the two dead-end sidings of my own yard, marked as dead ends by design, ar
     moved: [tally(moved, "trackOpenEnd"), await counts.getAttribute("data-dead-ends")],
   }).toEqual({
     laid: [
-      ["warning", "Dead-end siding at stud 0, -24 on my-yard.ldr at stud 0, 0"],
-      ["warning", "Dead-end siding at stud 16, -24 on my-yard.ldr at stud 0, 0"],
+      [
+        "warning",
+        "Dead-end siding of my-yard.ldr on Table 1, 160 studs from the left and 56 studs from the back",
+      ],
+      [
+        "warning",
+        "Dead-end siding of my-yard.ldr on Table 1, 176 studs from the left and 56 studs from the back",
+      ],
     ],
     oneMarked: ["0 errors, 1 warnings", "1"],
     bothMarked: ["0 errors, 0 warnings", "2"],

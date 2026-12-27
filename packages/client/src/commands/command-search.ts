@@ -1,4 +1,4 @@
-import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
+import { locatedLabel, type PlacementKey } from "@brr/domain";
 import { rankedRows, type CatalogRow } from "../catalog/catalog-results.ts";
 import {
   catalogItemOf,
@@ -284,7 +284,7 @@ function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
     item,
     catalogKind: catalogKind(item),
     key: copy.key,
-    label: placementLabel(LABEL_AT, copy.name ?? item.label, copy.x, copy.z),
+    label: locatedLabel(copy.name ?? item.label, copy.location),
   };
 }
 

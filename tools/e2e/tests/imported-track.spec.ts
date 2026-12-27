@@ -681,14 +681,16 @@ test("a plan lists an imported 9V run's open ends, clears them when the loop clo
   const redone = await editor.planRows();
 
   const onTheRun = expect.stringMatching(
-    /^Open end at stud -?[\d.]+, -?[\d.]+ on nine-volt-run\.ldr at stud -?\d+, -?\d+$/u,
+    /^Open end of nine-volt-run\.ldr (?:on|outside|in) .+, [\d.]+ studs? (?:from|past) .+$/u,
   );
   expect(placed.filter((row) => row.rule === "trackOpenEnd")).toEqual([
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
   ]);
   expect(ruled(open, "trackOpenEnd")).toEqual([
-    expect.stringMatching(/ on Train Track 9V Curved #\d+$/u),
+    expect.stringMatching(
+      /^Open end of Train Track 9V Curved #\d+ (?:on|outside|in) .+, [\d.]+ studs? (?:from|past) .+$/u,
+    ),
     onTheRun,
   ]);
   expect(ruled(closed, "trackOpenEnd")).toEqual([]);
@@ -759,7 +761,7 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
   expect(ruled(placed, "trackOpenEnd")).toHaveLength(KINKED_RUN_FREE_ENDS);
   expect(ruled(placed, "trackJoin")).toEqual([
     expect.stringMatching(
-      /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at stud -?[\d.]+, -?[\d.]+$/u,
+      /^Two ends of kinked-run-and-plastic-oval\.ldr meet 90° off (?:on|outside|in) .+, [\d.]+ studs? (?:from|past) .+$/u,
     ),
   ]);
   expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
@@ -767,7 +769,7 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       rule: "realElementsUnverifiable",
       severity: "warning",
       message: expect.stringMatching(
-        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ has 3 part and colour pairs that can't be checked against real elements: 53400 in Main Colour ×16 \(no single Rebrickable colour\); 53401 in Main Colour ×8 \(no single Rebrickable colour\); 74746 in Main Colour ×2 \(no single Rebrickable colour\)\.$/u,
+        /^kinked-run-and-plastic-oval\.ldr \((?:on|outside|in) .+\) has 3 part and colour pairs that can't be checked against real elements: 53400 in Main Colour ×16 \(no single Rebrickable colour\); 53401 in Main Colour ×8 \(no single Rebrickable colour\); 74746 in Main Colour ×2 \(no single Rebrickable colour\)\.$/u,
       ),
     },
   ]);

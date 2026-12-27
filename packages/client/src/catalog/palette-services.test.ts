@@ -818,7 +818,7 @@ describe("palette search over the editor's catalog", () => {
     expect(settledSets).toContain("road");
   }, 120_000);
 
-  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
+  it("lists the default system's pieces and blueprints at once, then only the picked system's pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
     const { container, editor } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
     search.setTab("track");
@@ -837,20 +837,9 @@ describe("palette search over the editor's catalog", () => {
     search.setQuery("");
     const afterPick = sectionOf(search, "track");
 
-    expect({ rows: unpicked.rows, chosen: unpicked.track?.chosen ?? null }).toEqual({
-      rows: [],
-      chosen: null,
-    });
-    expect(unpicked.track?.brushes.map(({ label }) => label)).toEqual([
-      "9V · Dark Bluish Grey",
-      "9V · Dark Grey",
-      "RC / Powered Up",
-      "12V",
-      "4.5V",
-      "Fx Bricks",
-    ]);
+    expect(unpicked.track?.chosen?.brush).toBe("rebrickable-theme:236");
+    expect(rowKeys(unpicked.rows)).toContain(`${TRACK_PIECE_PREFIX}ldraw:74746`);
     expect(rowKeys(plastic.rows)).toEqual([
-      trackToolId("ldraw:53401"),
       `${TRACK_PIECE_PREFIX}ldraw:53401`,
       `${TRACK_PIECE_PREFIX}ldraw:53400`,
       `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
@@ -860,7 +849,6 @@ describe("palette search over the editor's catalog", () => {
       chosen: fourAndAHalfVolt.track?.chosen?.name,
     }).toEqual({
       rows: [
-        trackToolId("ldraw:3228bc01"),
         `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
         `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
         `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
@@ -890,7 +878,6 @@ describe("palette search over the editor's catalog", () => {
     expect({ chosen: afterPick.track?.chosen?.name, rows: rowKeys(afterPick.rows) }).toEqual({
       chosen: "4.5V",
       rows: [
-        trackToolId("ldraw:3228bc01"),
         `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
         `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
         `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
@@ -898,7 +885,7 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("on a bundle published before track brushes, the Track tab asks for no system first and lists every system's track tool and every track piece", async () => {
+  it("on a bundle published before track brushes, the Track tab asks for no system first and lists every system's track pieces", async () => {
     const { container } = await startEditor((loading) => {
       loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBeforeTrackBrushes());
     });
@@ -908,13 +895,11 @@ describe("palette search over the editor's catalog", () => {
 
     expect(track).toBe(null);
     expect(rowKeys(rows)).toEqual(
-      expect.arrayContaining([
-        trackToolId("ldraw:74746"),
-        trackToolId("ldraw:53401"),
-        ...["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"].map(
+      expect.arrayContaining(
+        ["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"].map(
           (part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`,
         ),
-      ]),
+      ),
     );
   }, 120_000);
 
@@ -1076,14 +1061,16 @@ describe("palette search over the editor's catalog", () => {
     ]);
   }, 120_000);
 
-  it("finds the Draw track entry by the part number of a piece it lays, and not by an unrelated part", async () => {
+  it("finds the Draw track entry in Find by the part number of a piece it lays, and not by an unrelated part, while the library finds the piece itself", async () => {
     const { container } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
 
     search.setQuery(STRAIGHT_9V);
-    expect(hitKeys(search.snapshot())).toContain(TRACK_ITEM_ID);
-    search.setQuery(BASEPLATE_32);
+    expect(foundItems(find, STRAIGHT_9V)).toContain(TRACK_ITEM_ID);
+    expect(hitKeys(search.snapshot())).toContain(`${TRACK_PIECE_PREFIX}ldraw:${STRAIGHT_9V}`);
     expect(hitKeys(search.snapshot())).not.toContain(TRACK_ITEM_ID);
+    expect(foundItems(find, BASEPLATE_32)).not.toContain(TRACK_ITEM_ID);
   }, 120_000);
 });
 
@@ -2623,7 +2610,9 @@ describe("one search for the library and Find", () => {
     editor.labelSelection({ name: "Harbour freight" }, 0);
 
     expect(foundKeys(container.get(COMMAND_PALETTE_SEARCH), "harbour")).toEqual([
-      expect.stringMatching(/^placed:Harbour freight at stud /u),
+      expect.stringMatching(
+        /^placed:Harbour freight \(32.3 studs left and 3 studs back from the layout's starting point\)$/u,
+      ),
     ]);
   }, 120_000);
 });

@@ -25,7 +25,6 @@ import {
   placedTableCounts,
   placementKeyText,
   planCoverage,
-  studPointText,
   planVerdict,
   planVerdictReason,
   planVerdictText,
@@ -1677,7 +1676,7 @@ function MarkedEndRow({
   return (
     <li data-marked-end={mark.kind} data-stale={mark.stale}>
       <span>
-        {what} at {studPointText(mark.x, mark.z)}
+        {what} {plans.location(mark.x, mark.z, plan.id)}
         {mark.stale ? ": no open track end is there now, so the mark doesn't apply" : ""}
       </span>
       <span className="plan-end-actions">
