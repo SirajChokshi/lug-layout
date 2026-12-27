@@ -91,6 +91,7 @@ export {
   type AuthoredTurn,
   type LayoutPart,
 } from "./layout-parts.ts";
+export { correctedPinnedOmr, withoutByteOrderMark, type CorrectedOmrFile } from "./omr-errata.ts";
 export {
   blueBrickLayout,
   blueBrickParts,

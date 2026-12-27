@@ -18,6 +18,7 @@ import {
   type CompilerFlexibleDonors,
   type CompilerVehicles,
   type ElementExistenceFile,
+  type PinnedOmrErrataFile,
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
   type LibraryFilesRef,
@@ -316,6 +317,7 @@ export interface ImportContext {
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;
   readonly libraryFiles: LibraryFilesRef | null;
+  readonly omrErrata: PinnedOmrErrataFile | null;
 }
 
 export interface CompiledPartGlb {

@@ -6,6 +6,9 @@ import { EditorPage, TRACK_ITEM, curveFarthestFrom, nearestLattice } from "./edi
 
 const LOCOMOTIVE = "omr:10133-1";
 const OFFICIAL_CABOOSE = new URL("../../../.cache/omr/10014-1.mpd", import.meta.url);
+const PINNED_LOCOMOTIVE_FILE = fileURLToPath(
+  new URL("../../../.cache/omr/10133-1.mpd", import.meta.url),
+);
 const MY_WAGONS = fileURLToPath(
   new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
 );
@@ -27,6 +30,26 @@ async function writeMyBlueCaboose(path: string): Promise<void> {
     .join("\n");
   await writeFile(path, custom);
 }
+
+test("a builder's import of a pinned official locomotive file brings its bogies onto its base and stands on the rails", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  await editor.escape();
+
+  const imported = await editor.importModel(PINNED_LOCOMOTIVE_FILE);
+  expect(imported.status, imported.text).toBe("placeable");
+  await expect(
+    page.locator('.model-import[data-file="10133-1.mpd"] [data-kind="omrErrata"]'),
+  ).toContainText("Modified from OMR");
+  await editor.clickAt(LOCOMOTIVE_AT);
+  await editor.escape();
+  await expect.poll(() => editor.trainsOnRails()).toBe(1);
+});
 
 test("trains set by hand on a hand-drawn oval, imported ones included, couple when held on a standing train, run from where they stand, are picked to drive from their tags on the table, and are still on the rails after a reload", async ({
   page,
