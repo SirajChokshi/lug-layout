@@ -4043,6 +4043,30 @@ it("draws translucent colours a user's own file defines in their own value, alph
   ]);
 }, 120_000);
 
+const STUDS_ON_3001 = 8;
+
+it("draws a user's own part that is only a stud beside the brick of its model", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const model = await importUserFile(
+    editor,
+    "my-loose-stud.mpd",
+    usersBricks("my-loose-stud.mpd", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 14 50 24 10 1 0 0 0 1 0 0 0 1 my-stud.dat",
+      "0 FILE my-stud.dat",
+      "0 My stud",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat",
+    ]),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const chunks = [...backend.chunks.values()];
+
+  expect(
+    chunks.flatMap((chunk) => Array.from(chunk.partIndex, (part) => backend.partIds[part])),
+  ).toEqual(["ldraw:3001", expect.stringMatching(/^custom:.*\/my-stud\.dat$/u)]);
+  expect(chunks.reduce((studs, chunk) => studs + chunk.studs.count, 0)).toBe(STUDS_ON_3001 + 1);
+}, 120_000);
+
 const LDCONFIG_CHROME_SILVER = 383;
 
 function drawnOwnColors(drawing: HeadlessBackend) {

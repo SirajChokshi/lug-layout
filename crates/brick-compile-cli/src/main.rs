@@ -155,7 +155,7 @@ fn authored_identification_json(columns: &AuthoredColumns) -> Value {
 }
 
 fn part_summary(part: &CompiledPart) -> Value {
-    let [min, max] = part.mesh.bounds().unwrap_or([[0.0; 3]; 2]);
+    let [min, max] = part.bounds().unwrap_or([[0.0; 3]; 2]);
     json!({
         "triangles": part.mesh.triangle_count(),
         "vertices": part.mesh.vertex_count(),
