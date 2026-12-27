@@ -1676,7 +1676,6 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   layoutWaiting(): boolean;
   subscribeLayoutWaiting(listener: () => void): () => void;
   onQueuedEdits?(listener: () => void): () => void;
-  queuedEditsWaiting?(): boolean;
   onWorldClosed(listener: () => void): void;
   snapshot(): EditorSnapshot;
   stations(): ReadonlyArray<StationRecordV1>;
