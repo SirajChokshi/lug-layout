@@ -796,28 +796,28 @@ fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section
         .filter(|(_, section)| !section.unnamed)
         .map(|(index, section)| (normalize_file_name(&section.name), index))
         .collect();
-    let mut kept: Vec<usize> = Vec::new();
-    let mut seen: HashSet<usize> = HashSet::new();
-    let mut pending: Vec<String> = roots.iter().map(|root| normalize_file_name(root)).collect();
-    while let Some(reference) = pending.pop() {
-        let Some(&index) = by_name.get(&reference) else {
-            continue;
-        };
-        let whole_model = index == 0
-            && sections
-                .first()
-                .is_some_and(|first| !is_part_section(&first.name));
-        if whole_model || !seen.insert(index) {
+    let mut pending: Vec<usize> = roots
+        .iter()
+        .filter_map(|root| by_name.get(&normalize_file_name(root)).copied())
+        .collect();
+    let whole_model = sections
+        .first()
+        .is_some_and(|main| !is_part_section(&main.name));
+    let mut kept: BTreeSet<usize> = BTreeSet::new();
+    while let Some(index) = pending.pop() {
+        if !kept.insert(index) {
             continue;
         }
-        kept.push(index);
-        if let Some(section) = sections.get(index) {
-            pending.extend(section.lines.iter().filter_map(|line| line_reference(line)));
-        }
+        pending.extend(
+            sections[index]
+                .lines
+                .iter()
+                .filter_map(|line| by_name.get(&line_reference(line)?).copied())
+                .filter(|&placed| placed != 0 || !whole_model),
+        );
     }
-    kept.sort_unstable();
     kept.into_iter()
-        .filter_map(|index| sections.get(index).cloned())
+        .map(|index| sections[index].clone())
         .collect()
 }
 
@@ -1622,6 +1622,21 @@ mod tests {
         );
         let text = exported_with(vec![cut_from("van.ldr", &van)]);
         assert_eq!(text.matches(" own\\door.ldr").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn a_hose_that_is_a_file_of_its_own_is_kept_by_a_cut_piece() {
+        for file in ["hose.ldr", "hose.dat"] {
+            let hose = format!(
+                "0 FILE {file}\n{HOSE}\n0 !LDCAD PATH_SKIN [donPart=seg.dat]
+0 !LDCAD PATH_CAP [group=end] [posOri=0 60 0 1 0 0 0 1 0 0 0 1] [part=3005.dat]
+1 16 0 60 0 1 0 0 0 1 0 0 0 1 3005.dat
+0 FILE seg.dat\n{SEGMENT}"
+            );
+            assert_eq!(drawn_by(&hose).len(), 2, "{hose}");
+            assert_reopens(vec![(cut_from("piece.ldr", &hose), &hose)]);
+            assert_reopens(vec![(original("piece.ldr", &hose), &hose)]);
+        }
     }
 
     #[test]
