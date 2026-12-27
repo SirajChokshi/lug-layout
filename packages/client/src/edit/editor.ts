@@ -13241,7 +13241,7 @@ export class Editor implements IEditor, IEditedWorld {
       savedItem !== null &&
       currentItem !== null &&
       (input.pendingItem !== null || savedItem !== currentItem) &&
-      (savedItem === currentItem || this.continuesTippedModel(savedItem, currentItem))
+      this.tippedModelSource(savedItem) === this.tippedModelSource(currentItem)
     ) {
       input.active = this.active;
       input.activeRefId = this.activeRefId;
