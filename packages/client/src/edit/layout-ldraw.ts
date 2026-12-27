@@ -383,12 +383,10 @@ export function standingModelOf(text: string): string | null {
   if (seated < 0) return null;
   if (
     seated > 0 &&
-    !(
-      lines[0]?.startsWith("0 FILE brr-frame-") &&
-      lines
-        .slice(1, seated)
-        .some((line) => line.startsWith("1 ") && line.endsWith(" brr-seated.ldr"))
-    )
+    !lines
+      .slice(0, seated)
+      .filter((line) => line.startsWith("0 FILE "))
+      .every((line) => line.startsWith("0 FILE brr-frame-"))
   ) {
     return null;
   }

@@ -7995,11 +7995,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.keepOffered(kept);
       const framedFrom = this.frameVariants.sourceOf(kept);
       const turnedFrom = this.turnedFrames.familyOf(kept)?.source;
+      const turnedSource =
+        turnedFrom === undefined ? undefined : this.frameVariants.sourceOf(turnedFrom);
       const source =
         framedFrom !== kept
           ? framedFrom
-          : turnedFrom !== undefined && this.standingItems.has(turnedFrom)
-            ? turnedFrom
+          : turnedSource !== undefined && this.standingItems.has(turnedSource)
+            ? turnedSource
             : (this.tippedFrom.get(kept)?.source ?? this.standingItems.get(kept));
       if (source === undefined || source === kept) return;
       kept = source;
@@ -11841,7 +11843,9 @@ export class Editor implements IEditor, IEditedWorld {
         const loaded = await this.catalog.load(source);
         await this.connectorTables.load(loaded);
         this.standingItems.set(held.id, standing);
-        if (!this.seatedItems.has(standing)) this.seatedItems.set(standing, held.id);
+        if (!this.seatedItems.has(standing) && file.text.startsWith("0 FILE brr-seated.ldr")) {
+          this.seatedItems.set(standing, held.id);
+        }
         this.update({});
       })
       .catch(() => {
