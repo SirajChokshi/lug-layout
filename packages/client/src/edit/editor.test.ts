@@ -40859,6 +40859,63 @@ it("fills joined tables with a user's model on a fixed grid and out to the allow
   expect({ separate, joined, overhanging }).toEqual({ separate: 0, joined: 1, overhanging: 2 });
 }, 120_000);
 
+it.each(["plates", "extended plates", "grid", "extended grid"] as const)(
+  "refuses a table fill of 1,025 tiles and places a fill of 1,024 tiles: %s",
+  async (mode) => {
+    const userModel = "brick-2x4";
+    const grid = mode === "grid" || mode === "extended grid";
+    const { editor, catalog, container } = grid
+      ? await startEditor([], new BundleDirectoryFetcher(), [userModel])
+      : await startImportingEditor();
+    const plans = container.get(PLAN_SERVICE);
+    let item = `omr:${userModel}`;
+    if (grid) await loadCatalogItem(catalog, item);
+    else
+      item = await importUserFile(
+        editor,
+        "my-small-plate.ldr",
+        usersBricks("my-small-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]),
+      );
+    await chosen(editor, item);
+    const refId = catalog.itemRefId(item) ?? -1;
+    const placeable = catalog.placeables()[refId];
+    if (!placeable) throw new Error(`${item} isn't loaded`);
+    const wide = placeable.cells.width * STUD_LDU;
+    const deep = placeable.cells.depth * STUD_LDU;
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 32 * wide, maxZ: 32 * deep });
+    if (mode === "extended plates" || mode === "extended grid")
+      plans.updatePlan(planId, { maxOverhangMm: 1 });
+    const extraX = 40 * wide;
+    plans.drawTable({ minX: extraX, minZ: 0, maxX: extraX + wide, maxZ: deep });
+    await chosen(editor, item);
+    const before = editor.snapshot().history.undoDepth;
+
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull(), {
+      timeout: 60_000,
+    });
+    expect(editor.snapshot().placements).toBe(0);
+    expect(editor.snapshot().history.undoDepth).toBe(before);
+    expect(editor.snapshot().lastFill).toMatchObject({
+      placed: 0,
+      reason: expect.stringMatching(/1,024/),
+    });
+
+    editor.undo(0);
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill?.placed).toBe(1024), {
+      timeout: 120_000,
+    });
+    const poses = placedPoses(editor, refId);
+    expect(poses).toHaveLength(1024);
+    expect(new Set(poses.map(([x, z]) => `${x},${z}`)).size).toBe(1024);
+    expect(editor.snapshot().history.undoDepth).toBe(before);
+    editor.undo(0);
+    expect(editor.snapshot().placements).toBe(0);
+  },
+  240_000,
+);
+
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
   const userModel = "brick-2x4";
   const { editor, catalog, container } = await startEditor([], new BundleDirectoryFetcher(), [

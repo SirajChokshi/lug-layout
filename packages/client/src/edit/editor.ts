@@ -1503,6 +1503,7 @@ export interface EditorSnapshot
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
+  readonly convertedTrains: { readonly text: string } | null;
   readonly movedParts: Reason | null;
   readonly unloadedParts: Reason | null;
   readonly unloaded: ReadonlyArray<UnloadedView>;
@@ -4991,6 +4992,7 @@ export class Editor implements IEditor, IEditedWorld {
     importCompaction: { status: "waiting" },
     catalogError: null,
     frameRefusal: null,
+    convertedTrains: null,
     movedParts: null,
     unloadedParts: null,
     unloaded: [],
@@ -5060,6 +5062,8 @@ export class Editor implements IEditor, IEditedWorld {
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
   private olderNumbers = false;
+  private convertedPlacements: ReadonlyArray<{ readonly x: number; readonly z: number }> = [];
+  private convertedTrainTexts: ReadonlyArray<string> = [];
   private readonly pickedLayers = {
     isHidden: (layer: number): boolean => {
       const taken = this.state.selectionFilter.layer;
@@ -17967,11 +17971,20 @@ export class Editor implements IEditor, IEditedWorld {
           blocked,
           plates: sizes,
           excluded,
-          limit: MAX_FILL_TILES,
+          limit: MAX_FILL_TILES + 1,
           ...(topsInput ? { tops: topsInput } : {}),
         },
         cover,
       );
+      if (cover.tiles.length / TILING_TILE_WORDS > MAX_FILL_TILES) {
+        const reason = `This table fill needs more than ${MAX_FILL_TILES.toLocaleString("en")} tiles, the most for one fill. Use larger plates or fill a smaller area.`;
+        this.update({
+          fillDraft: null,
+          lastFill: { item: held.id, placed: 0, refused: 0, alreadyThere: 0, reason },
+        });
+        reportRefused(this.outcomes, FILL, explained(reason));
+        return;
+      }
       requests = [];
       heldCount = 0;
       other = 0;
@@ -25144,6 +25157,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { movedParts, unloadedParts } = this.state;
     return {
       moved: movedParts,
+      converted: this.convertedPlacements,
       unloaded:
         unloadedParts === null
           ? null
@@ -25342,6 +25356,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     this.syncModelTrack();
     this.railsChanged();
+    this.convertedPlacements = [];
+    this.convertedTrainTexts = [];
     this.restoreConsists(restored.value.consists);
     this.refreshTrains();
     this.facts.flush(this.factUpdates);
@@ -25480,7 +25496,23 @@ export class Editor implements IEditor, IEditedWorld {
         if (!placeable) continue;
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
+        const label =
+          consist.name !== undefined && consist.name !== placeable.label
+            ? `${consist.name} (${placeable.label})`
+            : placeable.label;
+        const reason = this.catalog.vehicleIssue(placeable) ?? "its running gear can't carry it";
+        const text = `${label} was saved as a train and is now a standing model because it can't run on the rails: ${reason}`;
+        this.convertedPlacements = [...this.convertedPlacements, { x: handle.x, z: handle.z }];
+        if (!this.convertedTrainTexts.includes(text))
+          this.convertedTrainTexts = [...this.convertedTrainTexts, text];
       }
+    }
+    const convertedText =
+      this.convertedTrainTexts.length === 0 ? null : this.convertedTrainTexts.join(". ");
+    if (restored.size > 0 || convertedText !== (this.state.convertedTrains?.text ?? null)) {
+      this.update({
+        convertedTrains: convertedText === null ? null : { text: convertedText },
+      });
     }
     return restored;
   }
@@ -25523,13 +25555,19 @@ export class Editor implements IEditor, IEditedWorld {
           const memberRef = members[member];
           const at = saved?.[member];
           if (!memberRef || !at) continue;
+          const rot = quarterTurn(-at.modelYaw);
+          const turn = isRot90(rot) ? rot : 0;
+          const placeable = placeableOf(memberRef.refId);
+          const [shiftX, , shiftZ] = placeable ? fileShift(placeable) : [0, 0, 0];
+          const cos = rot90Cos(turn);
+          const sin = rot90Sin(turn);
           refused.push({
             refId: memberRef.refId,
             colorId: memberRef.colorId,
-            x: Math.round(at.x),
-            z: Math.round(at.z),
+            x: Math.round(at.x - (cos * shiftX + sin * shiftZ)) + 0,
+            z: Math.round(at.z - (-sin * shiftX + cos * shiftZ)) + 0,
             yPlates: at.yPlates,
-            rot: quarterTurn(at.modelYaw),
+            rot,
           });
         }
       }
