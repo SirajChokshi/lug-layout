@@ -20,6 +20,7 @@ import type {
   WriteLayoutRequest,
   ModelTableRequest,
   ModelTableResponse,
+  PlacedImport,
   PlacementListener,
   PostedCompiler,
   PrefetchRecordsRequest,
@@ -87,6 +88,7 @@ export interface IImportWorkerPool {
   warmCompiler(): void;
   compilerIdentity(): Promise<string | null>;
   prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
+  prefetchImports?(requests: ReadonlyArray<ImportRun>): void;
   cancelImports(): void;
 }
 
@@ -140,6 +142,38 @@ interface Listening {
   readonly onBundleParts: BundlePartsListener | undefined;
 }
 
+interface ParallelJob {
+  request: ImportRun;
+  reserved: boolean;
+  result: Promise<ImportResult | null> | null;
+  readonly placed: PlacedImport[];
+  readonly parts: Array<ReadonlyArray<string>>;
+}
+
+interface ParallelWorker {
+  readonly worker: RequestWorker;
+  job: ParallelJob | null;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) || a.constructor !== b.constructor) {
+      return false;
+    }
+    const left = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const right = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    return left.length === right.length && left.every((value, index) => value === right[index]);
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left).filter((key) => left[key] !== undefined);
+  const other = Object.keys(right).filter((key) => right[key] !== undefined);
+  return keys.length === other.length && keys.every((key) => sameValue(left[key], right[key]));
+}
+
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
 const NO_COMPILER = "Can't import models: this build of the app has no model compiler.";
 const NO_LAYOUT_MODULE =
@@ -159,6 +193,10 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private generation = 0;
   private compiler: Promise<PostedCompiler> | null = null;
   private tableWorker: Promise<TableWorker> | null = null;
+  private parallelJobs: ParallelJob[] = [];
+  private parallelWorkers: ParallelWorker[] = [];
+  private parallelTimer: ReturnType<typeof setTimeout> | null = null;
+  private parallelGeneration = 0;
 
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
@@ -193,6 +231,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   cancelImports(): void {
     this.generation += 1;
+    this.clearParallel();
     const primary = this.primary;
     if (primary === null || this.listening === null) return;
     this.retire(primary, new ImportCancelled());
@@ -213,7 +252,140 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return Promise.race([worker.endpoint.request(request, transfer), worker.lost]);
   }
 
+  prefetchImports(requests: ReadonlyArray<ImportRun>): void {
+    if (this.helperCount === 0 || requests.length < 3) return;
+    this.clearParallel();
+    const generation = this.parallelGeneration;
+    this.parallelJobs = requests.map((request, index) => ({
+      request,
+      reserved: index === 0,
+      result: null,
+      placed: [],
+      parts: [],
+    }));
+    this.deferParallelRelease();
+    void this.postedCompiler()
+      .then((compiler) => {
+        if (generation !== this.parallelGeneration || this.parallelJobs.length === 0) return;
+        const count = Math.min(this.helperCount, requests.length - 1);
+        for (let i = 0; i < count; i++) {
+          const slot: ParallelWorker = {
+            worker: this.start((reason) => {
+              slot.worker.worker.terminate();
+              slot.worker.lose(reason);
+              this.parallelWorkers = this.parallelWorkers.filter((other) => other !== slot);
+            }),
+            job: null,
+          };
+          slot.worker.endpoint.listen((message) => {
+            const job = slot.job;
+            if (job === null) return;
+            if (message.kind === "placed") job.placed.push(message.placed);
+            if (message.kind === "bundleParts") job.parts.push(message.partIds);
+          });
+          slot.worker.endpoint.post({ kind: "useCompiler", ...compiler }, []);
+          slot.worker.compilerKey = compiler.key;
+          this.parallelWorkers.push(slot);
+        }
+        this.pumpParallel();
+      })
+      .catch(() => {
+        if (generation === this.parallelGeneration) this.clearParallel();
+      });
+  }
+
+  private pumpParallel(): void {
+    const window = this.parallelJobs.slice(0, Math.max(1, this.parallelWorkers.length) * 2);
+    for (const slot of this.parallelWorkers) {
+      if (slot.job !== null) continue;
+      const job = window.find((candidate) => !candidate.reserved && candidate.result === null);
+      if (job === undefined) return;
+      slot.job = job;
+      const ticket = this.nextTicket++;
+      job.result = this.ask(slot.worker, { ...job.request, kind: "import", ticket }, [])
+        .then((response) => (response.kind === "imported" ? response.model : null))
+        .catch(() => null)
+        .then((result) => {
+          slot.job = null;
+          if (this.parallelWorkers.includes(slot)) {
+            slot.worker.endpoint.post({ kind: "flushBakes" }, []);
+            this.pumpParallel();
+          }
+          return result;
+        });
+    }
+  }
+
+  private deferParallelRelease(delay = IDLE_HELPERS_RELEASED_AFTER_MS): void {
+    if (this.parallelTimer !== null) clearTimeout(this.parallelTimer);
+    this.parallelTimer = setTimeout(() => {
+      this.parallelTimer = null;
+      this.clearParallel();
+    }, delay);
+  }
+
+  private clearParallel(): void {
+    this.parallelGeneration += 1;
+    if (this.parallelTimer !== null) clearTimeout(this.parallelTimer);
+    this.parallelTimer = null;
+    this.parallelJobs = [];
+    const workers = this.parallelWorkers;
+    this.parallelWorkers = [];
+    for (const slot of workers) {
+      slot.worker.worker.terminate();
+      slot.worker.lose(new ImportCancelled());
+    }
+  }
+
   private async runAlone(
+    request: ImportRun,
+    transfer: Transferable[],
+    listeners: Omit<Listening, "ticket">,
+  ): Promise<ImportResult> {
+    if (this.parallelJobs.length > 0 && request.input.kind === "ldraw") {
+      const input = request.input;
+      const job = this.parallelJobs.find(
+        (candidate) =>
+          candidate.request.input.kind === "ldraw" &&
+          candidate.request.input.job.fileName === input.job.fileName &&
+          candidate.request.input.job.text === input.job.text,
+      );
+      if (job !== undefined) {
+        this.parallelJobs = this.parallelJobs.filter((candidate) => candidate !== job);
+        for (const waiting of this.parallelJobs) {
+          const next = waiting.request.input;
+          if (waiting.result === null && next.kind === "ldraw" && next.job.lod === input.job.lod) {
+            waiting.request = {
+              ...waiting.request,
+              input: { ...next, job: { ...next.job, track: input.job.track } },
+            };
+          }
+        }
+        this.deferParallelRelease();
+        this.pumpParallel();
+        const generation = this.generation;
+        if (job.result !== null && sameValue(job.request, request)) {
+          const result = await job.result;
+          if (generation !== this.generation) throw new ImportCancelled();
+          if (result !== null) {
+            for (const parts of job.parts) listeners.onBundleParts?.(parts);
+            for (const placed of job.placed) listeners.onPlaced?.(placed);
+            this.releaseFinishedParallel();
+            return result;
+          }
+        }
+        this.releaseFinishedParallel();
+      }
+    }
+    return this.runPrimary(request, transfer, listeners);
+  }
+
+  private releaseFinishedParallel(): void {
+    if (this.parallelJobs.length !== 0) return;
+    this.deferParallelRelease(1_000);
+  }
+
+  private async runPrimary(
     request: ImportRun,
     transfer: Transferable[],
     listeners: Omit<Listening, "ticket">,

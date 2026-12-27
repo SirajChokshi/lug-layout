@@ -258,9 +258,26 @@ export class WorkerModelImporter implements IModelImporter {
   ): Promise<void> {
     const readable = files.filter(({ name }) => !STUDIO_FILE.test(name));
     if (files.length > 0 && readable.length === 0) return;
+    const cancels = this.cancels;
     const context = await this.loader.importContext(lod);
     const { fileName: _, ...job } = await this.job("", lod);
     const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
+    if (readable.length >= 3 && cancels === this.cancels) {
+      this.workers.prefetchImports?.(
+        readable.map((file) => ({
+          ...this.sources(context),
+          input: {
+            kind: "ldraw",
+            job: {
+              ...job,
+              fileName: file.name,
+              text: ldrawFileText(file.bytes),
+              track: this.piers.track(context.track),
+            },
+          },
+        })),
+      );
+    }
     await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
   }
 

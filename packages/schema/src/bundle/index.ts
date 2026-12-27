@@ -73,7 +73,9 @@ export function encodeZeta16(value: Zeta16): string[] {
 }
 
 export function decodeZeta16(coefficients: ReadonlyArray<string>): Zeta16 {
-  return zeta16(coefficients.map((coefficient) => BigInt(coefficient)));
+  return zeta16(
+    coefficients.map((coefficient) => (coefficient === "0" ? 0n : BigInt(coefficient))),
+  );
 }
 
 export const Sha256Hex = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u));
