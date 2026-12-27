@@ -36381,6 +36381,72 @@ it.each([
   240_000,
 );
 
+it("a drag fill of my own road plates keeps supported track, names the plate supporting stranded track, and uses the general message when several plates support it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const ground = await importUserFile(
+    editor,
+    "my-ground.ldr",
+    userRoadFile("my-ground.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat"]),
+  );
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat"]),
+  );
+  for (const x of [160, 480, 800, 1120]) {
+    for (const z of [160, 480]) await place(ground, x, z);
+  }
+
+  const fill = async (x: number, z: number) => {
+    const depth = editor.snapshot().history.undoDepth;
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [x, z], [x + 320, z]);
+    const before = posesOf(editor);
+    await chosen(editor, road);
+    dragFill(editor, backend, [320, 320], [960, 320]);
+    const last = editor.snapshot().lastFill;
+    const after = posesOf(editor);
+    const result = {
+      placed: last?.placed,
+      refused: last?.refused,
+      reason: last?.reason,
+      keptGround: before
+        .filter((pose) => pose.startsWith(`${ground} `) && after.includes(pose))
+        .map((pose) => pose.slice(ground.length + 1)),
+      unsupported: editor.snapshot().track?.unsupported,
+    };
+    while (editor.snapshot().history.undoDepth > depth) editor.undo(0);
+    return result;
+  };
+
+  const supported = await fill(480, 160);
+  const stranded = await fill(480, 240);
+  selectAt(editor, backend, 800, 160);
+  editor.deleteSelection(0);
+  const shared = await fill(640, 240);
+
+  expect({ supported, stranded, shared }).toEqual({
+    supported: { placed: 2, refused: 0, reason: null, keptGround: [], unsupported: 0 },
+    stranded: {
+      placed: 1,
+      refused: 1,
+      reason:
+        "my-road: can't replace my-ground at stud 40, 8 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+      keptGround: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
+      unsupported: 0,
+    },
+    shared: {
+      placed: 1,
+      refused: 1,
+      reason:
+        "my-road: can't replace the plates under it: they hold up the Train Track 9V Straight laid there. To place this, move that track off them first",
+      keptGround: ["1120,160 y0", "1120,480 y0", "800,480 y0"],
+      unsupported: 0,
+    },
+  });
+}, 240_000);
+
 it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier tile sits (+10240, −12160) away", async () => {
   const { editor, backend } = await startImportingEditor();
   const place = placer(editor, backend);

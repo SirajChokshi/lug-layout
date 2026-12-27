@@ -11767,7 +11767,7 @@ export class Editor implements IEditor, IEditedWorld {
         const others = [...lifted].filter((model) => model !== candidate && !earlier?.has(model));
         const alone = support(
           lost,
-          [...staying, ...others],
+          [...staying, ...others, ...alsoHeld],
           [...vacated.filter((model) => !lifted.has(model) || earlier?.has(model)), candidate],
           false,
         );
