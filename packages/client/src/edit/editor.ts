@@ -2498,6 +2498,25 @@ function laidCarrierAmong(
   );
 }
 
+function retainSeatJoints(
+  previous: ReadonlyArray<SeatPiece>,
+  current: ReadonlyArray<SeatPiece>,
+): ReadonlyArray<SeatPiece> {
+  const before = new Map(previous.map((piece) => [piece.key, piece]));
+  const now = new Map(current.map((piece, index) => [piece.key, index]));
+  return current.map((piece) => {
+    const old = before.get(piece.key);
+    if (old === undefined) return piece;
+    const joints: number[] = [];
+    for (const joint of old.joints) {
+      const other = previous[joint];
+      const index = other === undefined ? undefined : now.get(other.key);
+      if (index !== undefined) joints.push(index);
+    }
+    return { ...piece, joints, carriers: old.carriers };
+  });
+}
+
 function seatSignatures(pieces: ReadonlyArray<SeatPiece>): Map<string, WorldBox> {
   return new Map(
     pieces.map((piece) => [
@@ -8798,10 +8817,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private syncTrackBridges(): void {
-    const pieces = this.trackWorld.drawing()?.seatPieces() ?? NO_SEAT_PIECES;
-    if (pieces === this.syncedSeatPieces) return;
+    const drawing = this.trackWorld.drawing();
+    const source = drawing?.seatPieces() ?? NO_SEAT_PIECES;
+    if (source === this.syncedSeatPieces) return;
+    const previous = this.syncedSeatPieces;
+    const pieces =
+      drawing?.graphSettling && previous !== null
+        ? retainSeatJoints(this.trackBridges.current(), source)
+        : source;
     const wanted = seatSignatures(pieces);
-    this.syncedSeatPieces = pieces;
+    this.syncedSeatPieces = source;
     let changed = false;
     for (const [signature, box] of this.bridgedPieces) {
       if (wanted.has(signature)) continue;
