@@ -13,6 +13,7 @@ export const BAKE_CACHE_DATABASE_NAME = "brr-bakes";
 export const DEFAULT_ASSET_CACHE_BUDGET_BYTES = 256 * 1024 * 1024;
 const QUOTA_SHARE = 0.1;
 const MODEL_RESULTS_PREFIX = "model-results/";
+const MODEL_RESULTS_GENERATION = "model-results-generation";
 const MODEL_RESULTS_BUDGET_BYTES = 64 * 1024 * 1024;
 const TOUCH_FLUSH_MS = 2000;
 const BYTES_STORE = "bytes";
@@ -114,6 +115,7 @@ export class IndexedDbAssetCache implements IAssetCache {
   private waiting: StoringBatch | null = null;
   private storing: Promise<void> = Promise.resolve();
   private modelResultsStopped = false;
+  private modelResultsGeneration: string | null | undefined;
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
@@ -207,6 +209,9 @@ export class IndexedDbAssetCache implements IAssetCache {
     transaction.objectStore(BYTES_STORE).clear();
     transaction.objectStore(ENTRY_STORE).clear();
     transaction.objectStore(LEDGER_STORE).delete(LEDGER_KEY);
+    if (this.databaseName === BAKE_CACHE_DATABASE_NAME) {
+      transaction.objectStore(LEDGER_STORE).put(crypto.randomUUID(), MODEL_RESULTS_GENERATION);
+    }
     await transactionDone(transaction);
   }
 
@@ -237,6 +242,15 @@ export class IndexedDbAssetCache implements IAssetCache {
       db.close();
       this.connection = Promise.resolve(null);
     });
+    if (
+      this.databaseName === BAKE_CACHE_DATABASE_NAME &&
+      this.modelResultsGeneration === undefined
+    ) {
+      const generation: unknown = await requestResult(
+        db.transaction(LEDGER_STORE).objectStore(LEDGER_STORE).get(MODEL_RESULTS_GENERATION),
+      );
+      this.modelResultsGeneration = typeof generation === "string" ? generation : null;
+    }
     return db;
   }
 
@@ -248,15 +262,28 @@ export class IndexedDbAssetCache implements IAssetCache {
     const bytes = transaction.objectStore(BYTES_STORE);
     const entries = transaction.objectStore(ENTRY_STORE);
     const ledgers = transaction.objectStore(LEDGER_STORE);
+    let allowed = assets;
+    if (
+      this.databaseName === BAKE_CACHE_DATABASE_NAME &&
+      [...assets.keys()].some((key) => key.startsWith(MODEL_RESULTS_PREFIX))
+    ) {
+      const generation: unknown = await requestResult(ledgers.get(MODEL_RESULTS_GENERATION));
+      if ((typeof generation === "string" ? generation : null) !== this.modelResultsGeneration) {
+        this.modelResultsStopped = true;
+      }
+      if (this.modelResultsStopped) {
+        allowed = new Map([...assets].filter(([key]) => !this.stopped(key)));
+      }
+    }
     const [ledger, ...replaced] = await Promise.all([
       requestResult(ledgers.get(LEDGER_KEY)).then(ledgerOf),
-      ...[...assets.keys()].map((key) =>
+      ...[...allowed.keys()].map((key) =>
         requestResult(entries.get(key)).then((entry) => assetEntry(entry)?.bytes ?? 0),
       ),
     ]);
     let clock = await this.stampTouched(entries, ledger.clock);
     let total = replaced.reduce((sum, size) => sum - size, ledger.total);
-    for (const [key, stored] of assets) {
+    for (const [key, stored] of allowed) {
       clock += 1;
       total += stored.byteLength;
       bytes.put(stored, key);
