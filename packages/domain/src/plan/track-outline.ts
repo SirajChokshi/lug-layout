@@ -285,16 +285,16 @@ export class TrackOutline {
 
   squareEnds(seamAxis: number): SquareEnds {
     const alongX = seamAxis === ALONG_X;
-    const across = alongX ? AT_Z : AT_X;
     const ends = this.placedEnds();
-    const onStudGrid = (alongX ? this.offset.zLdu : this.offset.xLdu) === 0;
+    const offset = alongX ? this.offset.zLdu : this.offset.xLdu;
     let count = 0;
     const coordinates: number[] = [];
     for (let e = 0; e < ends.heading.length; e++) {
       if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
       count++;
-      const at = 2 * e + across;
-      if (onStudGrid && ends.exact[at] === 1) coordinates.push(ends.coordinates[at] ?? Number.NaN);
+      const at = 2 * e + (alongX ? AT_Z : AT_X);
+      if (offset % STUD_LDU !== 0 || ends.exact[at] !== 1) continue;
+      coordinates.push((ends.coordinates[at] ?? Number.NaN) + offset);
     }
     return { count, across: coordinates };
   }

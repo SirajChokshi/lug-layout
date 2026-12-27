@@ -3,10 +3,10 @@ use lug_engine::track::ramp_rest::{
     layout_seats, RampBand, RampBands, RampDrag, RampEnd, RampPiece, RampPose,
 };
 use lug_engine::track::stroke::{
-    Asked, Entry, Follow, FollowStart, Goal, RampSite, SeamScene, StrokeError, StrokePath,
-    StrokeSite, StudlessScan,
+    Asked, Entry, Follow, FollowStart, Goal, RampSite, StrokeError, StrokePath, StrokeSite,
+    StudlessScan,
 };
-use lug_engine::track::{KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
+use lug_engine::track::{KitFrames, Placed, SeamKit, SeamLine, SeamScene, HEADINGS};
 
 use crate::state::State;
 use crate::track::{
@@ -147,10 +147,16 @@ fn seam_scene<'a>(
     seam_of_kit: &[Option<u32>],
     seams: &'a [SeamLine],
     kit: u32,
+    siding: Option<[f64; 2]>,
 ) -> Option<SeamScene<'a>> {
     let seam_kit = (*seam_of_kit.get(kit as usize)?)?;
     let kit = seam_kits.get(seam_kit as usize)?.as_ref()?;
-    (!seams.is_empty()).then_some(SeamScene { kit, seams })
+    let offset_ldu = siding?;
+    (!seams.is_empty()).then_some(SeamScene {
+        kit,
+        seams,
+        offset_ldu,
+    })
 }
 
 fn with_site<R>(
@@ -169,7 +175,7 @@ fn with_site<R>(
         ramps,
         ..
     } = tracks;
-    let scene = seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag);
+    let scene = seam_scene(seam_kits, seam_of_kit, seams, kit_handle, *siding_drag);
     let kit: &KitFrames = get(kits, kit_handle).ok_or(UNKNOWN_KIT)?;
     taken(clearances, clearance_handle, tops_handle).ok_or(UNKNOWN_CLEARANCE)?;
     let mut clearance = clearances[clearance_handle as usize]
@@ -258,8 +264,8 @@ impl State {
             let mut at = COEFFICIENTS;
             let goal = coefficients(&floats[at..])?;
             at += COEFFICIENTS;
-            let from_arc = *floats.get(at)?;
-            at += 1;
+            let &[from_arc, x_ldu, z_ldu] = floats.get(at..)?.first_chunk()?;
+            at += 3;
             let mut entries = Vec::with_capacity(frames);
             for _ in 0..frames {
                 let block = floats.get(at..at + ENTRY_FLOATS)?;
@@ -270,7 +276,7 @@ impl State {
                 at += ENTRY_FLOATS;
             }
             let stroke = StrokePath::of(floats.get(at..at + points * POINT_FLOATS)?)?;
-            Some(FollowStart {
+            let from = FollowStart {
                 stroke,
                 start,
                 heading: begin.start_heading as usize,
@@ -283,9 +289,10 @@ impl State {
                 start_owner: begin.start_owner,
                 clears: flags & FLAG_CLEARS != 0,
                 from_arc,
-            })
+            };
+            Some((from, [x_ldu, z_ldu]))
         })();
-        let Some(from) = parsed else {
+        let Some((from, offset_ldu)) = parsed else {
             return BAD_TRACK_STAGING;
         };
         if begin.start_heading as usize >= HEADINGS || begin.final_heading as usize >= HEADINGS {
@@ -295,7 +302,8 @@ impl State {
         self.tracks.siding_drag = self
             .network
             .index
-            .drag_off_diverging_leg(&start, from.stroke.origin());
+            .drag_off_diverging_leg(&start, from.stroke.origin())
+            .then_some(offset_ldu);
         let handles = [begin.kit, begin.clearance, begin.studless_tops];
         match with_site(&mut self.tracks, handles, |site| Follow::new(site, from)) {
             Err(code) => code,
@@ -767,7 +775,7 @@ impl State {
             kit,
             clearance: &mut clearance,
             studless_tops: &mut studless_tops,
-            seams: seam_scene(seam_kits, seam_of_kit, seams, *kit_handle).filter(|_| *siding_drag),
+            seams: seam_scene(seam_kits, seam_of_kit, seams, *kit_handle, *siding_drag),
             ramps: ramp_site,
         };
         let out = &mut self.out;
@@ -874,7 +882,7 @@ impl State {
             kit,
             clearance,
             studless_tops,
-            seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag),
+            seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle, *siding_drag),
             ramps: None,
         };
         let answered = match site.clearance.attach_tail(drag.mark(), saved) {
@@ -977,8 +985,7 @@ mod tests {
     }
 
     fn follow_floats() -> Vec<f64> {
-        let mut floats = vec![0.0; COEFFICIENTS * 2];
-        floats.push(0.0);
+        let mut floats = vec![0.0; COEFFICIENTS * 2 + 3];
         floats.extend([0.0; COEFFICIENTS]);
         floats.push(8.0);
         for k in 0..=64 {

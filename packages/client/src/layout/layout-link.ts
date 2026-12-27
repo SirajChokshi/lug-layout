@@ -3305,7 +3305,8 @@ export class LayoutTrackEngine {
   trackSeamRuns(
     kit: number,
     start: Arg<"trackSeamRuns", 1>,
-    goal: Arg<"trackSeamRuns", 2>,
+    offset: Arg<"trackSeamRuns", 2>,
+    goal: Arg<"trackSeamRuns", 3>,
     run: ArrayLike<number>,
     length: number,
   ): number {
@@ -3315,6 +3316,8 @@ export class LayoutTrackEngine {
     const words = this.begin(TRACK_ENGINE.seamRuns);
     words.push(kit);
     writeSeamPose(words, start);
+    words.push(offset.xLdu);
+    words.push(offset.zLdu);
     if (goal === null) words.push(0);
     else {
       words.push(1);

@@ -838,6 +838,7 @@ export {
   type KernelCheckQuery,
   type KernelTableSeam,
   type KernelSeamFrame,
+  type KernelSeamOffset,
   type KernelConnectorModel,
   type KernelEncodedConnectors,
   UNSEATABLE_CONNECTOR_FLOATS,

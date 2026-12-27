@@ -1,5 +1,5 @@
 import type { Pose16 } from "@brr/math";
-import type { ClearsModel, KernelClosureBegin } from "../layout-kernel.ts";
+import type { ClearsModel, KernelClosureBegin, KernelSeamOffset } from "../layout-kernel.ts";
 import type { ResumableClearClosure, ResumableJob } from "./closure.ts";
 import type { KitOutlines, MoveFrame } from "./kit-outlines.ts";
 import type { ObstacleSkips, TrackClearance } from "./track-clearance.ts";
@@ -7,6 +7,7 @@ import { closuresWithinTurns, type TrackRun } from "./track-solver.ts";
 
 export interface SupportSite {
   readonly studlessTops: TrackClearance;
+  readonly offset?: KernelSeamOffset | undefined;
   supported(frame: MoveFrame, pose: Pose16): boolean;
   clears?: ClearsModel<MoveFrame, ObstacleSkips> | null;
 }
@@ -47,12 +48,11 @@ export function shortClearClosure(
   maxPieces: number,
   clear: ResumableClearClosure,
 ): TrackRun | null {
-  const { kit } = site.outlines;
   const result = settled(
-    clear.begin(kit, start, goal, site, {
+    clear.begin(site.outlines.kit, start, goal, site, {
       run: null,
       fewestPieces: Number.POSITIVE_INFINITY,
-      withinTurns: closuresWithinTurns(kit, start, goal, maxPieces),
+      withinTurns: closuresWithinTurns(site.outlines.kit, start, goal, maxPieces),
     }),
   );
   return result.kind === "exact" ? result.run : null;

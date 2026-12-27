@@ -288,6 +288,7 @@ class TrackEngineHost {
   private readonly jobs = new Map<number, DragJob>();
   private readonly seamStart = { position: new Float64Array(8), heading: 0 };
   private readonly seamGoal = { position: new Float64Array(8), heading: 0 };
+  private readonly seamOffset = { xLdu: 0, zLdu: 0 };
 
   private readSeamPose(
     cursor: LayoutCursor,
@@ -666,12 +667,15 @@ class TrackEngineHost {
         const kit = this.kit(cursor.next());
         const start = this.seamStart;
         this.readSeamPose(cursor, start);
+        const offset = this.seamOffset;
+        offset.xLdu = cursor.next();
+        offset.zLdu = cursor.next();
         const goal = cursor.next() === 1 ? this.seamGoal : null;
         if (goal !== null) this.readSeamPose(cursor, goal);
         const length = cursor.peek(1);
         if (this.scratchSkips.length < length) this.scratchSkips = new Int32Array(length * 2);
         readIntsInto(cursor, this.scratchSkips);
-        words.push(kernel.trackSeamRuns(kit, start, goal, this.scratchSkips, length));
+        words.push(kernel.trackSeamRuns(kit, start, offset, goal, this.scratchSkips, length));
         return;
       }
       case TRACK_ENGINE.insertions: {

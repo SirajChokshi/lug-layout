@@ -7221,15 +7221,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     start: Pose16,
     moves: ReadonlyArray<TrackMove>,
     goal: Pose16 | null = null,
+    frame?: TrackFrame,
   ): number {
-    return this.seamRuns.clearPrefix(this.active.outlines, this.seamOutlineOf, start, moves, goal);
+    const { outlines } = this.active;
+    return this.seamRuns.clearPrefix(outlines, this.seamOutlineOf, start, moves, goal, frame);
   }
 
   private readonly seamOutlineOf = (move: TrackMove): KernelPlanOutline => this.seamOutline(move);
 
   private seamClearRun(run: DragRun): DragRun {
     if (run.refusal !== null || !this.seamRuns.active) return run;
-    const clear = this.seamPrefix(run.start, run.moves);
+    const clear = this.seamPrefix(run.start, run.moves, null, run.route.frame);
     if (clear >= run.moves.length) return run;
     const joining = run.route.closure === "exact" && run.route.withheld === null;
     const kept = replacementsBefore(run.replaces, clear);
@@ -7503,7 +7505,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const marks = new Uint8Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
     const origin = zeta16ToStuds(start.position);
-    const frame = this.drag?.route().frame ?? WORLD_TRACK_FRAME;
+    const frame = this.shownFrame();
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
     const room = this.tableFitAlong(route, placed, frame);
@@ -7559,8 +7561,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         fitGhost.fit.placement,
         part.piece.partFrame,
         part.yLdu + yPlates * PLATE_LDU,
-        originX,
-        originZ,
+        originX - frame.xLdu,
+        originZ - frame.zLdu,
         rampShear({ part, placement: fitGhost.fit.placement, yPlates, rise: 0 }),
       );
     }
@@ -7590,6 +7592,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const laid of lifted) {
       const placed = this.placedAt(laid);
       const { part, placement, yPlates } = placed;
+      const { xLdu, zLdu } = this.layout.frame(laid);
       out.partIndex[slot] = part.partIndex;
       out.colorIndex[slot] = this.liftedColor;
       out.marks[slot] = GHOST_PART_LIFTED;
@@ -7601,8 +7604,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         placement,
         partFrame,
         yLdu,
-        originX,
-        originZ,
+        originX - xLdu,
+        originZ - zLdu,
         rampShear(placed),
       );
       slot++;
@@ -7703,7 +7706,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const { heights } = this.extensionHeights(run);
       return this.runChange(run.start, run.choice.moves, heights).change;
     }
-    return this.runChange(run.start, run.moves, run.heights).change;
+    const { start, moves, heights } = run;
+    return this.runChange(start, moves, heights, NO_REPLACEMENTS, this.shownFrame()).change;
+  }
+
+  private shownFrame(): TrackFrame {
+    return this.drag?.route().frame ?? WORLD_TRACK_FRAME;
   }
 
   private judgedPreview(support: TrackSupport, change: TrackChange): TrackPreviewSupport | null {
@@ -7719,7 +7727,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           pose: at.pose,
           yPlates: 0,
           rise: 0,
-          frame: WORLD_TRACK_FRAME,
+          frame: at.frame ?? WORLD_TRACK_FRAME,
         };
         const verdict = this.judgeLevel(
           entry,

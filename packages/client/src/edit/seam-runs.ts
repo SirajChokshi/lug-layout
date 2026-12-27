@@ -8,6 +8,7 @@ import {
   type KernelTableSeam,
   type KernelPlanOutline,
   type KernelSeamFrame,
+  type KernelSeamOffset,
   type KitOutlines,
   type PlanRegionContext,
   type TrackMove,
@@ -86,6 +87,7 @@ export class SeamClearRuns {
     start: Pose16,
     moves: ReadonlyArray<TrackMove>,
     goal: Pose16 | null = null,
+    offset: KernelSeamOffset = ON_STUD_GRID,
   ): number {
     if (this.seams.length === 0 || moves.length === 0) return moves.length;
     this.sync();
@@ -143,6 +145,7 @@ export class SeamClearRuns {
     return engine.trackSeamRuns(
       kit,
       this.lastPose,
+      offset,
       goal === null ? null : this.goalPose,
       run,
       moves.length,
@@ -160,6 +163,8 @@ export class SeamClearRuns {
     this.sent = this.seams;
   }
 }
+
+const ON_STUD_GRID: KernelSeamOffset = { xLdu: 0, zLdu: 0 };
 
 const NO_BASIS = new Float64Array(8);
 

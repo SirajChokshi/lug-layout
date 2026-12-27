@@ -11961,6 +11961,46 @@ async function runFromMyNudgedSiding() {
   return { ...started, siding, place };
 }
 
+async function myYardWithASwitch(nudgeLdu: number) {
+  const started = await storingEditor(new IDBFactory());
+  const { editor, backend } = started;
+  const name = "my-yard-with-a-switch.ldr";
+  const yard = moduleFile(name, [
+    "1 2 0 0 420 1 0 0 0 1 0 0 0 1 3811.dat",
+    `1 72 -160 0 ${nudgeLdu} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 72 320 0 ${nudgeLdu} 1 0 0 0 1 0 0 0 1 75541-f1.dat`,
+  ]);
+  const place = settledPlacer(editor, backend);
+  await place(await importUserFile(editor, name, yard), 0, 0);
+  const branch = editor.dump().trackEnds.find(({ heading }) => heading % 4 !== 0);
+  if (!branch) throw new Error("my switch's branch isn't open");
+  return { ...started, place, branch };
+}
+
+type SwitchYard = Awaited<ReturnType<typeof myYardWithASwitch>>;
+
+function drawnOnFromMySwitch({ editor, backend, catalog, branch }: SwitchYard) {
+  const turn = (branch.heading * 2 * Math.PI) / ZETA16_ORDER;
+  const alongTheBranch = [-60, 300, 700, 1200].map(
+    (ldu) => [branch.xLdu + ldu * Math.cos(turn), branch.zLdu + ldu * Math.sin(turn)] as const,
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  const { title, detail } = heldTrackStroke(editor, backend, catalog, alongTheBranch);
+  editor.chooseItem(null);
+  const { laidTrack, trackEnds } = editor.dump();
+  return {
+    title,
+    detail,
+    laid: laidTrack.length,
+    offGrid: laidTrack.filter((piece) => piece.runFrame !== undefined).length,
+    ends: trackEnds
+      .map(({ xLdu, zLdu, heading }) =>
+        [xLdu - branch.xLdu, zLdu - branch.zLdu].map(Math.round).concat(heading).join(","),
+      )
+      .toSorted(),
+  };
+}
+
 async function mySidingCrossed(): Promise<SidingEditor> {
   const mine = await myOffGridSiding();
   await crossedAtOrigin(mine);
@@ -12317,6 +12357,39 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(undoneTrack).toEqual(drawn);
     expect({ poses: turnedPoses(editor), ends: trackEndsOf(editor) }).toEqual(turned);
     expect(trackByMySiding(editor, backend)).toEqual(drawn);
+  }, 240_000);
+
+  it.each([
+    ["leaves room for no more than one piece", 800, 1],
+    ["can be crossed at a joint further on", 1120, 4],
+  ])(
+    "goes on from my switch's branch towards a table seam that %s as it does on the stud grid",
+    async (_, seamX, laid) => {
+      const onTheGrid = await myYardWithASwitch(0);
+      const offTheGrid = await myYardWithASwitch(5);
+      const drawnTowardsTheSeam = (yard: SwitchYard) => {
+        const plans = yard.container.get(PLAN_SERVICE);
+        plans.drawTable({ minX: -3200, minZ: -3200, maxX: seamX, maxZ: 3200 });
+        plans.drawTable({ minX: seamX, minZ: -3200, maxX: 6400, maxZ: 3200 });
+        return drawnOnFromMySwitch(yard);
+      };
+      const drawn = drawnTowardsTheSeam(onTheGrid);
+
+      expect(drawn).toMatchObject({ laid, offGrid: 0 });
+      expect(drawnTowardsTheSeam(offTheGrid)).toEqual({ ...drawn, offGrid: laid });
+    },
+    240_000,
+  );
+
+  it("isn't called unsupported for a road plate that lies clear of it", async () => {
+    const yard = await myYardWithASwitch(5);
+    await yard.place("ldraw:44336p04@72", 2080, 640);
+
+    expect(drawnOnFromMySwitch(yard)).toMatchObject({
+      detail: "takes 62 × 32 studs",
+      laid: 4,
+      offGrid: 4,
+    });
   }, 240_000);
 
   it("joins both copies of a siding it's drawn between", async () => {

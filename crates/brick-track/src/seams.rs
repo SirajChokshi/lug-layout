@@ -5,7 +5,6 @@ use rustc_hash::FxHashMap;
 
 use crate::plan_track::{
     laid_piece_findings, Axis, Edge, LaidPiece, Outline, PlanRegion, Rect, CROSSES_SEAM,
-    ON_STUD_GRID,
 };
 
 const BOUNDS_MARGIN_LDU: f64 = 1.0;
@@ -17,7 +16,7 @@ pub struct SeamLine {
     pub to: f64,
 }
 
-fn bounds_of(outline: &Outline, pose: &Pose16) -> Rect {
+fn bounds_of(outline: &Outline, pose: &Pose16, offset_ldu: [f64; 2]) -> Rect {
     let origin = brick_math::zeta16::to_studs(&pose.position);
     let stud = f64::from(brick_math::units::STUD_LDU);
     let unit = outline.units_per_ldu as f64;
@@ -26,7 +25,10 @@ fn bounds_of(outline: &Outline, pose: &Pose16) -> Rect {
         .iter()
         .map(|[x, z]| (x.abs() + z.abs()) as f64 / unit)
         .fold(0.0, f64::max);
-    let (x, z) = (origin.x * stud, origin.z * stud);
+    let (x, z) = (
+        origin.x * stud + offset_ldu[0],
+        origin.z * stud + offset_ldu[1],
+    );
     Rect {
         min_x: x - reach - BOUNDS_MARGIN_LDU,
         min_z: z - reach - BOUNDS_MARGIN_LDU,
@@ -69,6 +71,51 @@ pub struct SeamFrame {
 
 type VerdictKey = (usize, [i64; 8], i64);
 
+pub struct SeamScene<'a> {
+    pub kit: &'a SeamKit,
+    pub seams: &'a [SeamLine],
+    pub offset_ldu: [f64; 2],
+}
+
+impl SeamScene<'_> {
+    fn key(&self) -> u64 {
+        self.seams
+            .iter()
+            .flat_map(|seam| {
+                [
+                    u64::from(seam.along_x),
+                    seam.line.to_bits(),
+                    seam.from.to_bits(),
+                    seam.to.to_bits(),
+                ]
+            })
+            .chain(self.offset_ldu.map(f64::to_bits))
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, value| {
+                (hash ^ value).wrapping_mul(0x0100_0000_01b3)
+            })
+    }
+
+    pub fn clear(&self, frame: usize, travel: &Pose16) -> bool {
+        let SeamKit {
+            frames,
+            verdicts,
+            judged,
+        } = self.kit;
+        let scene = self.key();
+        if judged.get() != scene {
+            verdicts.borrow_mut().clear();
+            judged.set(scene);
+        }
+        let key = (frame, travel.position, travel.heading);
+        if let Some(&known) = verdicts.borrow().get(&key) {
+            return known;
+        }
+        let verdict = frame_clear(&frames[frame], travel, self.seams, self.offset_ldu);
+        verdicts.borrow_mut().insert(key, verdict);
+        verdict
+    }
+}
+
 pub struct SeamKit {
     pub frames: Vec<SeamFrame>,
     verdicts: RefCell<FxHashMap<VerdictKey, bool>>,
@@ -83,20 +130,6 @@ impl SeamKit {
             judged: Cell::new(0),
         }
     }
-
-    pub fn clear(&self, frame: usize, travel: &Pose16, seams: &[SeamLine], scene: u64) -> bool {
-        if self.judged.get() != scene {
-            self.verdicts.borrow_mut().clear();
-            self.judged.set(scene);
-        }
-        let key = (frame, travel.position, travel.heading);
-        if let Some(&known) = self.verdicts.borrow().get(&key) {
-            return known;
-        }
-        let verdict = frame_clear(&self.frames[frame], travel, seams);
-        self.verdicts.borrow_mut().insert(key, verdict);
-        verdict
-    }
 }
 
 pub fn placement_of(frame: &SeamFrame, travel: &Pose16) -> Pose16 {
@@ -107,7 +140,12 @@ pub fn exit_of(frame: &SeamFrame, travel: &Pose16) -> Pose16 {
     connector_pose(&placement_of(frame, travel), &frame.exit)
 }
 
-pub fn frame_clear(frame: &SeamFrame, travel: &Pose16, seams: &[SeamLine]) -> bool {
+pub fn frame_clear(
+    frame: &SeamFrame,
+    travel: &Pose16,
+    seams: &[SeamLine],
+    offset_ldu: [f64; 2],
+) -> bool {
     if seams.is_empty() {
         return true;
     }
@@ -115,30 +153,17 @@ pub fn frame_clear(frame: &SeamFrame, travel: &Pose16, seams: &[SeamLine]) -> bo
     let piece = LaidPiece {
         outline: 0,
         pose,
-        offset_ldu: ON_STUD_GRID,
-        bounds: bounds_of(&frame.outline, &pose),
+        offset_ldu,
+        bounds: bounds_of(&frame.outline, &pose, offset_ldu),
     };
     laid_piece_findings(&region_of(seams), &frame.outline, &piece) & CROSSES_SEAM == 0
 }
 
-pub fn scene_key(seams: &[SeamLine]) -> u64 {
-    seams.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, seam| {
-        [
-            u64::from(seam.along_x),
-            seam.line.to_bits(),
-            seam.from.to_bits(),
-            seam.to.to_bits(),
-        ]
-        .iter()
-        .fold(hash, |h, &v| (h ^ v).wrapping_mul(0x0100_0000_01b3))
-    })
-}
-
-pub fn run_clear(kit: &SeamKit, start: Pose16, run: &[u8], seams: &[SeamLine]) -> usize {
+pub fn run_clear(scene: &SeamScene<'_>, start: Pose16, run: &[u8]) -> usize {
     let mut travel = start;
     for (i, &frame) in run.iter().enumerate() {
-        let piece = &kit.frames[usize::from(frame)];
-        if !kit.clear(usize::from(frame), &travel, seams, scene_key(seams)) {
+        let piece = &scene.kit.frames[usize::from(frame)];
+        if !scene.clear(usize::from(frame), &travel) {
             return i;
         }
         travel = exit_of(piece, &travel);
@@ -149,7 +174,7 @@ pub fn run_clear(kit: &SeamKit, start: Pose16, run: &[u8], seams: &[SeamLine]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan_track::OutlineEdge;
+    use crate::plan_track::{OutlineEdge, ON_STUD_GRID};
     use brick_math::zeta16::ZERO;
 
     const UNITS: i64 = 1_000_000;
@@ -210,11 +235,27 @@ mod tests {
         }
     }
 
+    fn clear_from(
+        kit: &SeamKit,
+        start: Pose16,
+        run: &[u8],
+        seams: &[SeamLine],
+        offset_ldu: [f64; 2],
+    ) -> usize {
+        let scene = SeamScene {
+            kit,
+            seams,
+            offset_ldu,
+        };
+        run_clear(&scene, start, run)
+    }
+
     #[test]
     fn a_run_whose_joint_falls_on_the_seam_is_kept() {
         let kit = kit();
+        let seams = [seam(320.0)];
         assert_eq!(
-            run_clear(&kit, pose(0, 0, 0), &[0, 0, 0], &[seam(320.0)]),
+            clear_from(&kit, pose(0, 0, 0), &[0, 0, 0], &seams, ON_STUD_GRID),
             3
         );
     }
@@ -222,8 +263,9 @@ mod tests {
     #[test]
     fn a_run_stops_short_of_a_seam_no_piece_lands_on() {
         let kit = kit();
+        let seams = [seam(500.0)];
         assert_eq!(
-            run_clear(&kit, pose(0, 0, 0), &[0, 0, 0], &[seam(500.0)]),
+            clear_from(&kit, pose(0, 0, 0), &[0, 0, 0], &seams, ON_STUD_GRID),
             1
         );
     }
@@ -232,7 +274,26 @@ mod tests {
     fn a_curve_that_would_cross_is_refused_where_a_straight_is_clear() {
         let kit = kit();
         let seams = [seam(320.0)];
-        assert_eq!(run_clear(&kit, pose(0, 0, 0), &[1], &seams), 0);
-        assert_eq!(run_clear(&kit, pose(0, 0, 0), &[0], &seams), 1);
+        let clear = |run: &[u8]| clear_from(&kit, pose(0, 0, 0), run, &seams, ON_STUD_GRID);
+        assert_eq!(clear(&[1]), 0);
+        assert_eq!(clear(&[0]), 1);
+    }
+
+    #[test]
+    fn a_run_off_the_stud_grid_stops_where_it_really_meets_the_seam() {
+        let kit = kit();
+        let seams = [seam(800.0)];
+        let clear = |start: i64, offset: f64| {
+            let start = pose(start, 0, 0);
+            clear_from(&kit, start, &[0, 0, 0], &seams, [offset, 3.7])
+        };
+        assert_eq!(clear(22, 0.0), 1);
+        assert_eq!(clear(22, 100.25), 0);
+        assert_eq!(clear(22, -100.25), 1);
+        assert_eq!(clear(25, 0.0), 0);
+        assert_eq!(clear(25, -100.25), 1);
+        assert_eq!(clear(22, 0.0), 1);
+        assert_eq!(clear(23, 20.0), 3);
+        assert_eq!(clear(23, 0.0), 1);
     }
 }

@@ -106,14 +106,17 @@ describe("the same square in a run a quarter of an LDU off the stud grid", () =>
     expect(meets(nudged, nudgedRect(r))).toBe(expected);
   });
 
-  it("has no joint to line up with a seam by whole studs", () => {
+  it("has a joint to line up with a seam by whole studs only while it's whole studs off", () => {
     const end = pose16(ORIGIN, 0);
     const acrossX = (xLdu: number) =>
       new TrackOutline(SQUARE, end, [end], { xLdu, zLdu: 0.25 }).squareEnds(ALONG_Z);
 
-    expect([acrossX(0), acrossX(0.25)]).toEqual([
+    expect([0, 0.25, 30, 20, -320].map(acrossX)).toEqual([
       { count: 1, across: [0] },
       { count: 1, across: [] },
+      { count: 1, across: [] },
+      { count: 1, across: [20] },
+      { count: 1, across: [-320] },
     ]);
   });
 });
