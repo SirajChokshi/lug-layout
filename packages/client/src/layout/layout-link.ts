@@ -326,7 +326,6 @@ const FLIGHTS = 1024;
 const SMALL_INT_MASK = 0x3fffffff;
 const NO_LANE = 0;
 const NO_FLIGHT = -1;
-const NO_LAP = -2;
 const NO_SLOTS: ReadonlyArray<AnswerSlot> = [];
 const ARENA_WORDS = 1 << 19;
 const AIM_ARENA_WORDS = 1 << 12;
@@ -354,54 +353,47 @@ const FRACTION_SCALE = 65_536;
 
 class AnswerArena {
   words: Float64Array;
-  lap = 0;
+  private spare: Float64Array | null = null;
   private top = 0;
-  private batchWords = 0;
-  private previousWords = 0;
 
-  constructor(size: number) {
+  constructor(
+    private readonly size: number,
+    private readonly kept: () => ReadonlyArray<AnswerSlot>,
+  ) {
     this.words = new Float64Array(size);
   }
 
   restart(): void {
-    this.lap++;
     this.top = 0;
-    this.batchWords = 0;
-    this.previousWords = 0;
   }
 
   write(source: ArrayLike<number>, count: number): number {
-    this.reserve(count);
+    if (this.top + count > this.words.length) this.makeRoom(count);
     const at = this.top;
     const { words } = this;
     for (let k = 0; k < count; k++) words[at + k] = source[k] ?? 0;
     this.top = at + count;
-    this.batchWords += count;
     return at;
   }
 
-  holds(lap: number, at: number): boolean {
-    return lap === this.lap || (lap + 1 === this.lap && this.top <= at);
+  move(from: Float64Array, at: number, count: number): number {
+    const to = this.top;
+    this.words.set(from.subarray(at, at + count), to);
+    this.top = to + count;
+    return to;
   }
 
-  beginBatch(): void {
-    this.previousWords = this.batchWords;
-    this.batchWords = 0;
-  }
-
-  private reserve(count: number): void {
-    const { length } = this.words;
-    if (this.top + count <= length) return;
-    if (this.previousWords + this.batchWords + count <= length / 2) {
-      this.lap++;
-      this.top = 0;
-      return;
-    }
-    let grown = length * 2;
-    while (grown < this.top + count) grown *= 2;
-    const words = new Float64Array(grown);
-    words.set(this.words);
-    this.words = words;
+  private makeRoom(count: number): void {
+    const kept = this.kept();
+    let needed = count;
+    for (const slot of kept) needed += slot.keyCount + slot.answerCount;
+    let { size } = this;
+    while (size < needed * 2) size *= 2;
+    const from = this.words;
+    this.words = this.spare?.length === size ? this.spare : new Float64Array(size);
+    this.spare = from.length === this.size ? from : null;
+    this.top = 0;
+    for (const slot of kept) slot.moveFrom(from);
   }
 }
 
@@ -411,23 +403,16 @@ class AnswerSlot {
   generationB = NO_LANE;
   hash = 0;
   keyAt = 0;
-  keyLap = NO_LAP;
   keyCount = 0;
   answerAt = 0;
-  answerLap = NO_LAP;
   answerCount = 0;
+  kept = false;
   answered = false;
   error: unknown = null;
   used = 0;
   following: AnswerSlot | null = null;
 
   constructor(private readonly arena: AnswerArena) {}
-
-  get intact(): boolean {
-    const { arena } = this;
-    if (!arena.holds(this.keyLap, this.keyAt)) return false;
-    return !this.answered || arena.holds(this.answerLap, this.answerAt);
-  }
 
   holds(
     op: number,
@@ -439,7 +424,7 @@ class AnswerSlot {
   ): boolean {
     if (this.op !== op || this.hash !== hash) return false;
     if (this.generation !== generation || this.generationB !== generationB) return false;
-    if (this.keyCount !== count || !this.intact) return false;
+    if (this.keyCount !== count || !this.kept) return false;
     const { words } = this.arena;
     const at = this.keyAt;
     for (let k = 0; k < count; k++) {
@@ -462,9 +447,10 @@ class AnswerSlot {
     this.generation = generation;
     this.generationB = generationB;
     this.hash = hash;
+    this.kept = false;
     this.keyAt = this.arena.write(key, count);
-    this.keyLap = this.arena.lap;
     this.keyCount = count;
+    this.kept = true;
     this.answered = false;
     this.error = null;
     this.answerCount = 0;
@@ -472,10 +458,15 @@ class AnswerSlot {
 
   answerWith(answer: Float64Array, count: number, error: unknown): void {
     this.error = error;
+    this.answerCount = 0;
     this.answerAt = this.arena.write(answer, count);
-    this.answerLap = this.arena.lap;
     this.answerCount = count;
     this.answered = true;
+  }
+
+  moveFrom(words: Float64Array): void {
+    this.keyAt = this.arena.move(words, this.keyAt, this.keyCount);
+    this.answerAt = this.arena.move(words, this.answerAt, this.answerCount);
   }
 
   read(cursor: LayoutCursor): LayoutCursor {
@@ -541,8 +532,10 @@ export class LayoutLink {
   lattices: Readonly<Record<string, number | null>> = {};
   private worldA = 0;
   private worldB = 0;
-  private readonly arena = new AnswerArena(ARENA_WORDS);
-  private readonly aimArena = new AnswerArena(AIM_ARENA_WORDS);
+  private readonly arena = new AnswerArena(ARENA_WORDS, () => this.keptAnswers());
+  private readonly aimArena = new AnswerArena(AIM_ARENA_WORDS, () =>
+    this.aimSlot.kept ? [this.aimSlot] : NO_SLOTS,
+  );
   private readonly aimSlot = new AnswerSlot(this.aimArena);
   private readonly slots: AnswerSlot[] = Array.from(
     { length: CACHE_SETS * CACHE_WAYS },
@@ -2668,16 +2661,26 @@ export class LayoutLink {
   };
 
   private evictable(slot: AnswerSlot): boolean {
-    if (slot.used === 0 || !slot.intact) return true;
+    if (!slot.kept) return true;
     if (slot.generation !== this.generationOf(slot.op)) return true;
     if (slot.generationB !== this.generationBOf(slot.op)) return true;
     return slot.answered && slot.used <= this.previousBatchStart;
   }
 
+  private keptAnswers(): AnswerSlot[] {
+    const kept: AnswerSlot[] = [];
+    const keep = (slot: AnswerSlot): void => {
+      if (this.evictable(slot)) slot.kept = false;
+      else kept.push(slot);
+    };
+    for (const slot of this.slots) keep(slot);
+    for (const extra of this.overflow.values()) for (const slot of extra) keep(slot);
+    return kept;
+  }
+
   private beginBatch(): void {
     this.previousBatchStart = this.batchStart;
     this.batchStart = this.uses;
-    this.arena.beginBatch();
     if (this.overflow.size > 0) this.overflow.forEach(this.pruneOverflow);
     if (this.editorTickets.size > EDITOR_TICKETS) this.pruneEditorQueries();
   }
@@ -3819,15 +3822,24 @@ export class LayoutTrackEngine {
 
   private fetchBlockers(): void {
     const out = this.begin(TRACK_ENGINE.dragBlockers);
+    const known = this.blockerAnswered;
     const count = this.blockerStarts.length;
-    out.push(count);
-    out.copy(this.blockerInput.words, 0, this.blockerInput.count);
+    const from = this.blockerStarts[known] ?? 0;
+    out.push(count - known);
+    out.copy(this.blockerInput.words, from, this.blockerInput.count - from);
     const answer = this.finish();
     const answered = answer.next();
-    if (answered !== count)
-      throw new RangeError(`the layout worker answered ${answered} of ${count} track queries`);
-    if (this.blockerAnswers.length < count) this.blockerAnswers = new Int32Array(count * 2);
-    answer.copyInto(this.blockerAnswers, count);
+    if (answered !== count - known) {
+      throw new RangeError(
+        `the layout worker answered ${answered} of ${count - known} track queries`,
+      );
+    }
+    if (this.blockerAnswers.length < count) {
+      const answers = new Int32Array(count * 2);
+      answers.set(this.blockerAnswers);
+      this.blockerAnswers = answers;
+    }
+    for (let k = known; k < count; k++) this.blockerAnswers[k] = answer.next();
     this.blockerAnswered = count;
   }
 

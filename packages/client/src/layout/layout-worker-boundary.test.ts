@@ -18,6 +18,8 @@ import {
 
 const SILENCE_MS = 16_000;
 const CHECKING = "Checking where it lands";
+const SET_WITH_TRACK = "omr:7936-1";
+const CHECKED_WITHIN_FRAMES = 20;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -208,6 +210,45 @@ it("leaves a busy worker alone while nothing is owed, and restarts one that stay
     terminated: first.terminated,
     status: editor.snapshot().status === "error",
   }).toEqual({ idleWorkers: 1, silentWorkers: 2, terminated: 1, status: false });
+}, 120_000);
+
+it("finishes checking a set that has its own track, so a move and an undo after placing it go through", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  for (const wire of wires) wire.quiet = true;
+  const picked = { done: false };
+  void chosen(editor, SET_WITH_TRACK).then(() => {
+    picked.done = true;
+  });
+  while (!picked.done) await settle(wires);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  const checked = async (): Promise<number> => {
+    let frames = 0;
+    while (editor.layoutWaiting() && frames < CHECKED_WITHIN_FRAMES) {
+      await settle(wires);
+      frames++;
+    }
+    return frames;
+  };
+  const placed = (await checked()) < CHECKED_WITHIN_FRAMES;
+  editor.chooseItem(null);
+  editor.selectAll();
+  editor.moveSelectionBy(STUD_LDU, 0, 1000);
+  const moved = (await checked()) < CHECKED_WITHIN_FRAMES;
+  const away = Array.from(editor.dump().placements.x);
+  editor.undo(2000);
+  const undone = (await checked()) < CHECKED_WITHIN_FRAMES;
+
+  expect({ placed, moved, undone, away, back: Array.from(editor.dump().placements.x) }).toEqual({
+    placed: true,
+    moved: true,
+    undone: true,
+    away: [STUD_LDU],
+    back: [0],
+  });
 }, 120_000);
 
 it("shows Checking where it lands after the held model moves to another cell, until the worker answers", async () => {
