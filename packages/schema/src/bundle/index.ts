@@ -813,6 +813,12 @@ export const ModelErratum = v.object({
 });
 export type ModelErratum = v.InferOutput<typeof ModelErratum>;
 
+export const PinnedOmrErrataFile = v.strictObject({
+  files: v.record(Sha256Hex, v.pipe(v.array(ModelErratum), v.minLength(1))),
+  models: v.record(Sha256Hex, v.string()),
+});
+export type PinnedOmrErrataFile = v.InferOutput<typeof PinnedOmrErrataFile>;
+
 const IntegerVec3 = v.tuple([Integer, Integer, Integer]);
 const CountVec3 = v.tuple([Count, Count, Count]);
 
@@ -1771,6 +1777,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  omrErrata: v.optional(HashedFileRef),
   realSetInputs: v.optional(FileRef),
   realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
@@ -2883,6 +2890,8 @@ export const CompilerBaked = v.strictObject({
   }),
   vehicles: v.exactOptional(v.array(CompilerVehicle)),
   vehicleIssue: v.exactOptional(v.string()),
+  savedVehicles: v.exactOptional(v.array(CompilerVehicle)),
+  savedVehicleIssue: v.exactOptional(v.string()),
   glyph: v.exactOptional(ByteRange),
   glyphIssue: v.exactOptional(v.string()),
   keptAuthored: v.exactOptional(KeptAuthored),
@@ -2893,7 +2902,10 @@ export type CompilerBaked = v.InferOutput<typeof CompilerBaked>;
 
 export const CompilerBakeNeeds = v.variant("status", [
   v.strictObject({ status: v.literal("complete") }),
-  CompilerNeed,
+  v.strictObject({
+    ...CompilerNeed.entries,
+    optional: v.exactOptional(v.array(v.string())),
+  }),
 ]);
 export type CompilerBakeNeeds = v.InferOutput<typeof CompilerBakeNeeds>;
 

@@ -2,6 +2,7 @@
 
 mod band;
 pub mod coaxial;
+pub mod contact;
 pub mod cover;
 pub mod lattice;
 pub mod mesh;
