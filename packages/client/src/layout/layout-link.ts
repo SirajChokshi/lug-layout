@@ -725,6 +725,8 @@ export class LayoutLink {
   private epoch = 0;
   private readonly epochWords = Float64Array.of(0, EPOCH_TAG);
   private readonly batchWords = new LayoutWords();
+  private batchEnd = 0;
+  private owedEdit: LayoutEditOp | null = null;
   private readonly batchRequest = { kind: "batch" as const, words: new Float64Array(0), count: 0 };
   private readonly closureRequest: { readonly kind: "closure"; call: ClosureCall } = {
     kind: "closure",
@@ -962,7 +964,8 @@ export class LayoutLink {
     this.recovering = false;
     this.current = { state: "failed", reason };
     this.queued.length = 0;
-    this.batchWords.reset();
+    this.batchEnd = 0;
+    this.owedEdit = null;
     this.coverage.forget();
     for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
     this.runFrameWaits.clear();
@@ -1296,7 +1299,7 @@ export class LayoutLink {
   flush(): void {
     const endpoint = this.endpoint;
     if (!endpoint || this.recovering || this.current.state !== "loaded") return;
-    if (this.batchWords.count === 0 && this.queued.length === 0) return;
+    if (this.batchEnd === 0 && this.queued.length === 0 && this.owedEdit === null) return;
     this.sending++;
     try {
       this.sendBatch(endpoint);
@@ -1316,13 +1319,13 @@ export class LayoutLink {
         );
       }
     }
-    const batch = this.batchWords;
+    const batch = this.wholeMessages();
     if (batch.count > 0) {
       const request = this.batchRequest;
       request.words = this.asynchronous ? this.spareCopyOf(batch) : batch.words;
       request.count = batch.count;
       this.deliver(endpoint, request, this.batchTransferOf(request.words));
-      batch.reset();
+      this.batchEnd = 0;
     }
     this.watchAlive();
   }
@@ -1347,13 +1350,30 @@ export class LayoutLink {
     return words;
   }
 
-  private sealBatch(): void {
+  private wholeMessages(): LayoutWords {
     const batch = this.batchWords;
+    if (this.owedEdit !== null && this.endpoint !== null) {
+      this.flushFacts(this.endpoint);
+      batch.count = this.batchEnd;
+      const words = this.editWordsBuffer;
+      batch.push(LAYOUT_BATCH.edit);
+      batch.push(this.owedEdit);
+      batch.push(words.count);
+      batch.copy(words.words, 0, words.count);
+      this.batchEnd = batch.count;
+      this.owedEdit = null;
+    }
+    batch.count = this.batchEnd;
+    return batch;
+  }
+
+  private sealBatch(): void {
+    const batch = this.wholeMessages();
     const { count } = batch;
     if (count === 0) return;
     const words = this.asynchronous ? this.spareCopyOf(batch) : batch.words.slice(0, count);
     this.queued.push({ kind: "batch", words, count });
-    batch.reset();
+    this.batchEnd = 0;
   }
 
   private readonly batchTransfer: Transferable[] = [];
@@ -1587,10 +1607,16 @@ export class LayoutLink {
     const solids = this.solidFacts.splice(0);
     const primitives = this.primitivesPending;
     this.primitivesPending = null;
-    this.post(endpoint, {
-      kind: "facts",
-      facts: { firstShape: first, shapes: definitions, models, bodies, primitives, solids },
-    });
+    const edit = this.owedEdit;
+    this.owedEdit = null;
+    try {
+      this.post(endpoint, {
+        kind: "facts",
+        facts: { firstShape: first, shapes: definitions, models, bodies, primitives, solids },
+      });
+    } finally {
+      this.owedEdit = edit;
+    }
   }
 
   private post(
@@ -2491,7 +2517,8 @@ export class LayoutLink {
       } else {
         this.flushFacts(endpoint);
         if (this.owedReplies === 0 && !this.passing) this.beginBatch();
-        const batch = this.batchWords;
+        slot.kept = false;
+        const batch = this.wholeMessages();
         batch.push(LAYOUT_BATCH.ask);
         batch.push(LAYOUT_ASK.hover);
         batch.push(this.flight(generation, generationB));
@@ -2517,7 +2544,6 @@ export class LayoutLink {
         this.flatOwnerIds = NO_OWNERS;
         this.roadLiftTemplate = null;
         batch.words[countAt] = batch.count - countAt - 1;
-        this.hoverPending = slot;
         this.rememberHover(
           batch.words[countAt - 1] ?? 0,
           batch.words,
@@ -2525,6 +2551,9 @@ export class LayoutLink {
           batch.count - countAt - 1,
         );
         this.turnFollowUp = (plan.flags & HOVER_PLAN.turn) !== 0;
+        this.hoverPending = slot;
+        this.batchEnd = batch.count;
+        slot.kept = true;
         this.owedReplies++;
         this.flush();
       }
@@ -2652,17 +2681,20 @@ export class LayoutLink {
   }
 
   editWords(): LayoutWords {
+    if (this.owedEdit !== null) this.wholeMessages();
     return this.editWordsBuffer.reset();
   }
 
   edit(op: LayoutEditOp): void {
-    this.flushFacts(this.loaded());
-    const words = this.editWordsBuffer;
-    const batch = this.batchWords;
-    batch.push(LAYOUT_BATCH.edit);
-    batch.push(op);
-    batch.push(words.count);
-    batch.copy(words.words, 0, words.count);
+    this.owedEdit = op;
+    try {
+      this.loaded();
+      this.wholeMessages();
+    } catch (error) {
+      if (this.asynchronous && this.current.state === "loaded") return;
+      this.owedEdit = null;
+      throw error;
+    }
   }
 
   request(): LayoutWords {
@@ -2696,12 +2728,15 @@ export class LayoutLink {
         this.flushFacts(endpoint);
         if (this.owedReplies === 0 && !this.passing) this.beginBatch();
         slot = this.claim(op, generation, generationB, hash, words.words, words.count);
-        const batch = this.batchWords;
+        slot.kept = false;
+        const batch = this.wholeMessages();
         batch.push(LAYOUT_BATCH.ask);
         batch.push(op);
         batch.push(this.flight(generation, generationB));
         batch.push(words.count);
         batch.copy(words.words, 0, words.count);
+        this.batchEnd = batch.count;
+        slot.kept = true;
         this.owedReplies++;
         if (!this.holding) this.flush();
       }
