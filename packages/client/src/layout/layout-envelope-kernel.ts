@@ -1,4 +1,5 @@
 import type {
+  EnvelopeParts,
   EnvelopeReply,
   KernelClearance,
   KernelGuideway,
@@ -27,16 +28,14 @@ export interface EnvelopeKernel {
   envelopeDrop(handle: number): void;
   envelopeCheckStart(
     handle: number,
-    boxes: Float64Array,
-    count: number,
+    parts: EnvelopeParts,
     budget: number,
     units: number,
   ): KernelClearance | null;
   envelopeCheckResume(handle: number, units: number): KernelClearance | null;
   envelopeChecksStart(
     handle: number,
-    boxes: Float64Array,
-    counts: Int32Array,
+    parts: EnvelopeParts,
     budget: number,
     units: number,
   ): ReadonlyArray<KernelClearance> | null;
@@ -161,14 +160,13 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
 
   envelopeCheckStart(
     handle: number,
-    boxes: Float64Array,
-    count: number,
+    parts: EnvelopeParts,
     budget: number,
     units: number,
   ): KernelClearance | null {
     const job = this.nextHandle++;
     this.checks.set(handle, { job, stepLdu: 0, answer: null });
-    this.link.envelopes({ op: "check", handle, job, boxes: boxes.slice(), count, budget, units });
+    this.link.envelopes({ op: "check", handle, job, parts, budget, units });
     return this.envelopeCheckResume(handle, units);
   }
 
@@ -181,14 +179,13 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
 
   envelopeChecksStart(
     handle: number,
-    boxes: Float64Array,
-    counts: Int32Array,
+    parts: EnvelopeParts,
     budget: number,
     units: number,
   ): ReadonlyArray<KernelClearance> | null {
     const job = this.nextHandle++;
     this.checks.set(handle, { job, stepLdu: 0, answer: null });
-    this.link.envelopes({ op: "check", handle, job, boxes, count: 0, counts, budget, units });
+    this.link.envelopes({ op: "check", handle, job, parts, each: true, budget, units });
     return this.envelopeChecksResume(handle);
   }
 

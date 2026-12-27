@@ -385,8 +385,14 @@ it("owes no replies once the replacement layout worker answers the questions ask
     op: "check",
     handle: 1,
     job: 2,
-    boxes: new Float64Array(0),
-    count: 0,
+    parts: {
+      boxes: new Float64Array(0),
+      instances: new Int32Array(0),
+      counts: new Int32Array(0),
+      bodies: new Int32Array(0),
+      poses: new Int32Array(0),
+      studReachLdu: 0,
+    },
     budget: 1,
     units: 1,
   });

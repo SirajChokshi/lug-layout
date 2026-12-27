@@ -13,6 +13,7 @@ import type {
   KernelClosureBegin,
   KernelClearance,
   KernelClosureStatus,
+  EnvelopeParts,
   KernelGuideway,
   KernelKit,
   KernelLadder,
@@ -674,6 +675,8 @@ export type RoadCall =
     }
   | { readonly op: "dropView"; readonly view: number };
 
+export const NO_ENVELOPE_BODY = -1;
+
 export type EnvelopeCall =
   | { readonly op: "guideway"; readonly handle: number; readonly guideway: KernelGuideway }
   | {
@@ -686,9 +689,8 @@ export type EnvelopeCall =
       readonly op: "check";
       readonly handle: number;
       readonly job: number;
-      readonly boxes: Float64Array;
-      readonly count: number;
-      readonly counts?: Int32Array;
+      readonly parts: EnvelopeParts;
+      readonly each?: true;
       readonly budget: number;
       readonly units: number;
     }
