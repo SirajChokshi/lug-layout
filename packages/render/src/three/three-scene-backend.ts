@@ -1476,9 +1476,12 @@ class ChunkRecord {
   }
 
   private showMerged(): void {
+    this.group.drawnWhereverItIs = false;
     for (const merged of this.merged) {
-      if (mergeCovers(merged.tier, this.tier)) merged.show(this.tier === TIER_FAR);
-      else merged.hide();
+      if (mergeCovers(merged.tier, this.tier)) {
+        merged.show(this.tier === TIER_FAR);
+        this.group.drawnWhereverItIs ||= merged.neverDrawn;
+      } else merged.hide();
     }
   }
 

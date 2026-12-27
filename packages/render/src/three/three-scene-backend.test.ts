@@ -38,9 +38,10 @@ import {
   type Node,
   type WebGPURenderer,
   type BufferAttribute,
-  type Material,
+  Material,
   type Sphere,
 } from "three/webgpu";
+import { WebGLRenderer } from "three";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   ChunkInstances,
@@ -88,7 +89,7 @@ import {
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
-import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import type { VehicleGroup } from "./drawn-parts.ts";
 import type { StillShadowNode } from "./still-shadow-node.ts";
 import type { LookPipeline } from "./look-pipeline.ts";
@@ -4493,6 +4494,53 @@ function printedPart(id: string, size: number): PartAsset {
   };
 }
 
+function headlessWebGLRenderer(): WebGLRenderer {
+  const canvas = Object.assign(new EventTarget(), {
+    width: 1,
+    height: 1,
+    clientWidth: 1,
+    clientHeight: 1,
+    style: { display: "" },
+    getContext: () => context,
+  });
+  const values = new Map<PropertyKey, unknown>([
+    ["canvas", canvas],
+    ["drawingBufferWidth", 1],
+    ["drawingBufferHeight", 1],
+    ["VERSION", 7938],
+    ["SHADING_LANGUAGE_VERSION", 35724],
+    ["getExtension", () => null],
+    ["getSupportedExtensions", () => []],
+    [
+      "getParameter",
+      (parameter: number) =>
+        parameter === 7938 ? "WebGL 2.0" : parameter === 35724 ? "WebGL GLSL ES 3.00" : 16,
+    ],
+    [
+      "getContextAttributes",
+      () => ({ alpha: false, antialias: false, depth: true, stencil: false }),
+    ],
+    ["getShaderPrecisionFormat", () => ({ precision: 23, rangeMin: 127, rangeMax: 127 })],
+    ["isContextLost", () => false],
+  ]);
+  const context: unknown = new Proxy(
+    {},
+    {
+      get: (_target, key) => {
+        if (values.has(key)) return values.get(key);
+        if (typeof key === "string" && /^[A-Z0-9_]+$/.test(key)) return 1;
+        return () => ({});
+      },
+    },
+  );
+  vi.stubGlobal("document", { createElementNS: () => canvas });
+  try {
+    return new WebGLRenderer();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
 function restingBackend(
   parts: ReadonlyArray<PartAsset> = [part("a", 20), printedPart("b", 30)],
 ): ThreeSceneBackend {
@@ -4938,6 +4986,45 @@ describe("a chunk whose rows have rested", () => {
     expect(disposedWhileAway).toBe(0);
     expect(disposed.mock.calls).toEqual([[0], [1]]);
     expect(mergedMeshes(backend)).toEqual([]);
+  });
+
+  it("has its merged mesh drawn once wherever it lies, so none of its numbers stay in memory, and then only in view", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, { ...handedAndSeeThroughChunk(), originX: OUT_OF_SIGHT_LDU });
+    const rowIds = chunkMeshes(backend).map(({ id }) => id);
+    rest(backend);
+    const [merged] = mergedMeshes(backend);
+    if (!merged) throw new Error("the chunk wasn't merged");
+    const scene: Scene = backend["scene"];
+    const renderer = headlessWebGLRenderer();
+    const drawFrom = (camera: Camera, overrideMaterial: Material | null) => {
+      const pipeline = new ChunkCullingPipeline(backend["drawnParts"]);
+      const drawn = projected(pipeline, backend, camera);
+      scene.overrideMaterial = overrideMaterial;
+      if (drawn.includes(merged.id)) {
+        const { geometry, material } = merged;
+        if (Array.isArray(material)) throw new Error("the merged mesh draws with one material");
+        const group = merged.parent;
+        if (!(group instanceof ChunkGroup)) throw new Error("the merged mesh isn't in a chunk");
+        merged.onAfterRender(renderer, scene, camera, geometry, material, group);
+      }
+      scene.overrideMaterial = null;
+      return {
+        merged: drawn.includes(merged.id),
+        rows: drawn.filter((id) => rowIds.includes(id)).length,
+        bytes: geometryBytes(merged.geometry),
+      };
+    };
+    const held = geometryBytes(merged.geometry);
+
+    expect(held).toBeGreaterThan(0);
+    expect(drawFrom(lowView(), new Material())).toEqual({ merged: true, rows: 0, bytes: held });
+    expect(drawFrom(lowView(), null)).toEqual({ merged: true, rows: 0, bytes: 0 });
+    expect(drawFrom(lowView(), null)).toEqual({ merged: false, rows: 0, bytes: 0 });
+    expect(drawFrom(overheadAt(OUT_OF_SIGHT_LDU, 0), null)).toMatchObject({
+      merged: true,
+      bytes: 0,
+    });
   });
 
   it("isn't merged before the far studs have loaded, which rebuild every chunk", () => {

@@ -16,6 +16,7 @@ import {
 } from "@brr/client";
 import type { LegendNoteV2 } from "@brr/schema/world";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { KeptPoints } from "./kept-points.ts";
 
 const FONT_UNITS = 100;
 const MIN_TEXT_PX = 3;
@@ -34,15 +35,19 @@ function placeTexts(
   count: number,
   points: Float64Array,
   matrix: DOMMatrix,
+  kept: KeptPoints,
 ): void {
   notes.projectTexts(points);
   notes.projectLegends(points, notes.texts().length * TEXT_PROJECTION_FLOATS);
   const width = layer.clientWidth;
   const height = layer.clientHeight;
+  kept.resize(width, height);
   for (let i = 0; i < count; i++) {
     const node = layer.children[i];
-    if (!(node instanceof SVGGElement) || node.transform.baseVal.numberOfItems === 0) continue;
     const at = i * TEXT_PROJECTION_FLOATS;
+    if (!(node instanceof SVGGElement)) continue;
+    if (!kept.moved(i, node, points, at, at + TEXT_PROJECTION_FLOATS)) continue;
+    if (node.transform.baseVal.numberOfItems === 0) continue;
     const x = screenX(points, at, width);
     const y = screenY(points, at, height);
     const upX = screenX(points, at + TEXT_UP_OFFSET, width) - x;
@@ -120,9 +125,10 @@ export function NoteTexts({ notes }: { readonly notes: INoteEditSession }) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * TEXT_PROJECTION_FLOATS);
     const matrix = layer.createSVGMatrix();
+    const kept = new KeptPoints(points.length);
     let frame = 0;
     const tick = (): void => {
-      placeTexts(notes, layer, count, points, matrix);
+      placeTexts(notes, layer, count, points, matrix, kept);
       frame = requestAnimationFrame(tick);
     };
     tick();

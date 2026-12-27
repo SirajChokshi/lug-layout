@@ -48,6 +48,7 @@ import {
 import type { PlacedRealElements, RealElementsRuleId } from "./real-element-issues.ts";
 import { realElementsIssueCount, realElementsIssues } from "./real-element-issues.ts";
 import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.ts";
+import { KeptUntilAnswered } from "./late-answers.ts";
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
@@ -1473,23 +1474,22 @@ function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): N
   return nearestMoves(ctx, axis, body, candidates, false, clears);
 }
 
-const knownMoves = new WeakMap<
-  Float64Array,
-  WeakMap<ReadonlyArray<TrackOutline>, Map<number, AxisMoves>>
->();
+type MovesByAxis = KeptUntilAnswered<number, AxisMoves>;
+type MovesByBody = WeakMap<ReadonlyArray<TrackOutline>, MovesByAxis>;
+
+const knownMoves = new WeakMap<Float64Array, MovesByBody>();
 
 function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
-  if (body.keepsConnections !== null || body.runs) return axisMoves(ctx, axis, body);
+  const movesNow = (): AxisMoves => axisMoves(ctx, axis, body);
+  if (body.keepsConnections !== null || body.runs) return movesNow();
   const edges = ctx.seams.edges;
-  const bySeams = knownMoves.get(edges) ?? new WeakMap();
-  knownMoves.set(edges, bySeams);
-  const byAxis = bySeams.get(body.outlines) ?? new Map<number, AxisMoves>();
-  bySeams.set(body.outlines, byAxis);
-  const known = byAxis.get(axis);
-  if (known) return known;
-  const moves = axisMoves(ctx, axis, body);
-  byAxis.set(axis, moves);
-  return moves;
+  const { outlines } = body;
+  const byBody: MovesByBody = knownMoves.get(edges) ?? new WeakMap();
+  knownMoves.set(edges, byBody);
+  const byAxis: MovesByAxis = byBody.get(outlines) ?? new KeptUntilAnswered();
+  byBody.set(outlines, byAxis);
+  const { remote } = coverageKernelOf(ctx.coverage);
+  return byAxis.get(remote, axis, movesNow);
 }
 
 const studsText = (studs: number): string => `${studs} ${studs === 1 ? "stud" : "studs"}`;

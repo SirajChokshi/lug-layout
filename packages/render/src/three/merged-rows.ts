@@ -9,6 +9,7 @@ import {
   type Material,
   type Scene,
 } from "three/webgpu";
+import { ChunkGroup } from "./chunk-culling.ts";
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import {
@@ -350,12 +351,19 @@ export class MergedRows {
   }
 
   private dropArraysAfterDrawing(): void {
-    const geometry = this.mesh.geometry;
-    this.mesh.onAfterRender = (_renderer, scene: Scene): void => {
+    const { mesh } = this;
+    mesh.frustumCulled = false;
+    mesh.onAfterRender = (_renderer, scene: Scene): void => {
       if (scene.overrideMaterial !== null) return;
-      dropUploadedArrays(geometry);
-      this.mesh.onAfterRender = Mesh.prototype.onAfterRender;
+      dropUploadedArrays(mesh.geometry);
+      mesh.frustumCulled = true;
+      mesh.onAfterRender = Mesh.prototype.onAfterRender;
+      if (mesh.parent instanceof ChunkGroup) mesh.parent.drawnWhereverItIs = false;
     };
+  }
+
+  get neverDrawn(): boolean {
+    return this.mesh.visible && !this.mesh.frustumCulled;
   }
 
   fits(merged: MergedVertices, material: Material): boolean {

@@ -1031,13 +1031,13 @@ const oracleGrower: BoundsGrower = (room, wanted, step) =>
     step,
   );
 export const coverageOn = { kernel: coverageKernel };
-const layoutLink = await layoutLinkForTests();
+export const layoutLink = await layoutLinkForTests();
 
 export class Pair {
   readonly next: () => number;
   readonly sutBackend = new RecordingBackend();
   readonly todayBackend = new RecordingBackend();
-  readonly sut = new PlanService(this.sutBackend, layoutLink);
+  readonly sut: PlanService;
   readonly today = new TodaysPlanService(this.todayBackend);
   readonly delta = new PlanDelta();
   readonly track = new TestTrack();
@@ -1052,8 +1052,10 @@ export class Pair {
   constructor(
     readonly seed: number,
     next: () => number,
+    layout: ConstructorParameters<typeof PlanService>[1] = layoutLink,
   ) {
     this.next = next;
+    this.sut = new PlanService(this.sutBackend, layout);
   }
 
   int(n: number): number {

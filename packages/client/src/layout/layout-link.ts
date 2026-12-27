@@ -1316,6 +1316,8 @@ export class LayoutLink {
         if (replayOwes(request)) this.owedReplies++;
         endpoint.post(this.restaged.get(request)?.() ?? request);
       }
+      for (const request of this.placedConnectors.values()) endpoint.post(request);
+      if (this.heldConnectors !== null) endpoint.post(this.heldConnectors);
       for (const request of this.owedEnvelopes.values()) {
         this.owedReplies++;
         endpoint.post(request);
@@ -1737,6 +1739,17 @@ export class LayoutLink {
     }
   }
 
+  private readonly placedConnectors = new Map<number, LayoutRequest>();
+  private heldConnectors: LayoutRequest | null = null;
+
+  private keepConnectors(request: Extract<LayoutRequest, { readonly kind: "connectors" }>): void {
+    const { call } = request;
+    if (call.op === "clear") this.placedConnectors.clear();
+    else if (call.op === "hold") this.heldConnectors = request;
+    else if (call.words.length === 0) this.placedConnectors.delete(call.placement);
+    else this.placedConnectors.set(call.placement, request);
+  }
+
   private readonly restaged = new WeakMap<LayoutRequest, () => LayoutRequest>();
   private readonly restageable = new WeakMap<object, () => LayoutRequest>();
 
@@ -1800,8 +1813,10 @@ export class LayoutLink {
         this.keepRoad(request);
         return;
       case "laid":
-      case "connectors":
         this.journal.push(structuredClone(request));
+        return;
+      case "connectors":
+        this.keepConnectors(request);
         return;
       case "closure":
         if (
