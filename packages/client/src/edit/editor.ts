@@ -14278,7 +14278,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.update({ hover: this.hoverView() });
           return;
         }
-        if (this.queuedEdits.length > 0) {
+        if (this.queuedEdits.length > 0 || this.queuedClick?.waitsOn === "layout") {
           this.deferredHover = true;
           return;
         }

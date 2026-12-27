@@ -360,6 +360,18 @@ const CASES: ReadonlyArray<Case> = [
     ],
   },
   {
+    name: "a road plate I click after turning the one before it in a drag, just before I move on beside it",
+    parts: ROADS,
+    held: [pick(0)],
+    quick: [
+      clickAt(0),
+      { kind: "drag", x: -320, z: 320, toX: -120, toZ: 320, turned: true },
+      clickAt(320, -640),
+      { kind: "point", x: 200, z: -640 },
+    ],
+    layout: ["part 0 at 0,-640 up 0 turned 1", "part 0 at 0,0 up 0 turned 1"],
+  },
+  {
     name: "a track switch turned round to join the one laid just before it",
     parts: TRACK,
     held: [pick(2)],
@@ -1249,7 +1261,7 @@ const WALKS: ReadonlyArray<Walk> = [
     xs: [-640, -320, 0, 320, 640],
     zs: [0, 0, 640, -640, 320],
     acts: ["click", "click", "click", "drag", "drag", "turn"],
-    seeds: [1, 2, 3, 4, 5, 6, 7, 8],
+    seeds: [1, 2, 3, 4, 5, 6, 7, 8, 35],
   },
   {
     of: "track",
