@@ -2,6 +2,7 @@ import type { BillOfMaterials } from "./bom-service.ts";
 import { broughtTableCount } from "./brought-tables.ts";
 import { colourLabel, partLabel, UNCOUNTED_WHY_TEXT } from "./part-labels.ts";
 import { SHOPPING_SECTION_LABEL } from "./shopping-list.ts";
+import { PRINT_THIS_PAGE } from "../startup-shell.ts";
 
 export interface MemberSheet {
   readonly member: string;
@@ -139,7 +140,7 @@ export function memberSheetsHtml(sheets: ReadonlyArray<MemberSheet>, layout: str
   return [
     `<!doctype html>`,
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head>`,
-    `<body><div class="toolbar"><button type="button" onclick="window.print()">Print</button></div>`,
+    `<body><div class="toolbar"><button type="button" onclick="${PRINT_THIS_PAGE}">Print</button></div>`,
     ...sheets.map((sheet) => sheetHtml(sheet, layout)),
     `</body></html>`,
     ``,

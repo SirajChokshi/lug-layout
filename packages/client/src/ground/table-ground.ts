@@ -38,7 +38,7 @@ export interface ITableGround {
 }
 
 const STAGE_BORDER_STUDS = 8;
-const STAGE_BORDER_LDU = STAGE_BORDER_STUDS * STUD_LDU;
+export const STAGE_BORDER_LDU = STAGE_BORDER_STUDS * STUD_LDU;
 export const TWO_CHUNKS_SQUARE: GroundRect = {
   minX: -CHUNK_LDU,
   minZ: -CHUNK_LDU,

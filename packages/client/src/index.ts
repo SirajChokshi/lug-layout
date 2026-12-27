@@ -627,6 +627,7 @@ export { noFitText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
+  noExactJoinText,
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
@@ -659,7 +660,7 @@ export {
   type KeyPlatform,
 } from "./commands/key-chord.ts";
 export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
-export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
+export { SCALE_BAR_MAX_PX, type IScaleBar, type ScaleBarView } from "./camera/scale-bar.ts";
 export type {
   IPlanTrackHeights,
   PlanLevelRow,
@@ -734,6 +735,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,

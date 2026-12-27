@@ -320,7 +320,7 @@ function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
 
-export type SaveState = "saved" | "saving" | "failed" | "off";
+export type SaveState = "saved" | "saving" | "failed" | "off" | "deleted";
 
 export interface WorldFileView {
   readonly id: string | null;
@@ -594,7 +594,7 @@ export interface IWorldFiles {
   discardUnsavedEdits(): Promise<boolean>;
   saveVersion(name: string): Promise<boolean>;
   compareWithVersion(version: number | null): Promise<boolean>;
-  removeVersion(version: number): Promise<boolean>;
+  removeVersion(world: string, version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
   ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
@@ -1991,21 +1991,20 @@ export class WorldSession implements IWorldSession {
         dropNotes: noteChange.drop,
         stations: this.keptStations(contents),
       };
-      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange))
-        .catch(async (error: unknown) => {
+      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange)).catch(
+        async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
           this.copyLost = true;
           return this.restoreClearedWorld(current, id);
-        })
-        .finally(() => {
-          this.contentSaving = false;
-        });
+        },
+      );
       this.dirty.accept(change);
       this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       if (restored) this.undoHistoryKept = null;
       await this.keepUndoHistory(id, undoHistory ?? this.undoHistoryToKeep());
+      this.contentSaving = false;
       void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
@@ -2040,6 +2039,7 @@ export class WorldSession implements IWorldSession {
       landed = restored ? "restored" : "stored";
       this.keepPicture(summary, layoutKept && before ? before.savedAt : null);
     } catch (error) {
+      this.contentSaving = false;
       if (error instanceof WorldSavedElsewhere) {
         this.dirty.restore(change);
         this.cameraDirty ||= cameraWasDirty;
@@ -2455,19 +2455,25 @@ export class WorldSession implements IWorldSession {
 
   private setWorldView(current: OpenWorld, patch: Partial<WorldFileView>): void {
     const previous = this.state.world?.id === current.id ? this.state.world : null;
+    const world = {
+      id: current.id,
+      name: current.name,
+      placements: previous?.placements ?? 0,
+      track: previous?.track ?? 0,
+      shards: previous?.shards ?? 0,
+      save: previous?.save ?? "saved",
+      pinnedBundleVersion: current.pinnedBundleVersion,
+      openMs: current.openMs,
+      newerStations: current.newerStations !== null,
+      ...patch,
+    };
     this.update({
-      world: {
-        id: current.id,
-        name: current.name,
-        placements: previous?.placements ?? 0,
-        track: previous?.track ?? 0,
-        shards: previous?.shards ?? 0,
-        save: previous?.save ?? "saved",
-        pinnedBundleVersion: current.pinnedBundleVersion,
-        openMs: current.openMs,
-        newerStations: current.newerStations !== null,
-        ...patch,
-      },
+      world:
+        current.id !== null &&
+        this.deletedWorlds.has(current.id) &&
+        !this.state.worlds.some((listed) => listed.id === current.id)
+          ? { ...world, save: "deleted" }
+          : world,
     });
   }
 
@@ -2581,7 +2587,7 @@ export class WorldSession implements IWorldSession {
       return;
     }
     if (notice === "edit-wanted") {
-      if (!lease.exclusive || !lease.canHandOver) return;
+      if (tab === this.tab || !lease.exclusive || !lease.canHandOver) return;
       if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
       else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
       return;
@@ -2770,6 +2776,7 @@ export class WorldSession implements IWorldSession {
 
   private unlistWorld(id: string): void {
     this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
+    if (this.current?.id === id) this.setWorldView(this.current, {});
   }
 
   private async leaveDeleted(id: string, name: string): Promise<void> {
@@ -3906,7 +3913,7 @@ export class WorldSession implements IWorldSession {
     });
   }
 
-  removeVersion(version: number): Promise<boolean> {
+  removeVersion(world: string, version: number): Promise<boolean> {
     return this.fileAction(
       "deleting the version",
       async () => {
@@ -3914,6 +3921,7 @@ export class WorldSession implements IWorldSession {
         if (id === null || this.state.storageError !== null) {
           throw new Error("storage is unavailable");
         }
+        if (id !== world) throw new Error("another world opened meanwhile, so it was kept");
         if (worldReadOnly(this.state)) throw new Error("this world is read-only here");
         await this.repository.removeVersion(id, version);
         if (this.comparedVersion === version) {
