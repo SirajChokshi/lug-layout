@@ -782,7 +782,6 @@ fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section
     let by_name: HashMap<String, usize> = sections
         .iter()
         .enumerate()
-        .rev()
         .map(|(index, section)| (normalize_file_name(&section.name), index))
         .collect();
     let mut kept: Vec<usize> = Vec::new();
@@ -1216,13 +1215,15 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
                 }
             })
             .collect::<Vec<_>>();
-        let renames: HashMap<String, String> = model
-            .sections
-            .iter()
-            .zip(&claimed)
-            .filter(|(section, claimed)| section.name != **claimed)
-            .map(|(section, claimed)| (normalize_file_name(&section.name), claimed.clone()))
-            .collect();
+        let mut renames: HashMap<String, String> = HashMap::new();
+        for (section, claimed) in model.sections.iter().zip(&claimed) {
+            let name = normalize_file_name(&section.name);
+            if section.name == *claimed {
+                renames.remove(&name);
+            } else {
+                renames.insert(name, claimed.clone());
+            }
+        }
         mains.insert(
             model.key.as_str(),
             claimed.first().cloned().unwrap_or_default(),
@@ -1412,6 +1413,24 @@ mod tests {
             (original("barn.ldr", &barn), &barn),
             (cut_from("door.ldr", &shed), &shed),
         ]);
+    }
+
+    #[test]
+    fn the_last_of_two_parts_with_one_name_is_drawn_as_the_reader_draws_it() {
+        for (placed, first, last) in [
+            ("door.dat", "door.dat", "Door.dat"),
+            ("2 - door.dat", "2 - door.dat", "2 - door.dat"),
+        ] {
+            let shed = format!(
+                "0 FILE shed.ldr\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 {placed}\n\
+                 0 FILE {first}\n{TILE}\n0 FILE {last}\n{TILE}\n{TILE}\n"
+            );
+            assert_reopens(vec![
+                (original("shed.ldr", &shed), &shed),
+                (cut_from("door.ldr", &shed), &shed),
+            ]);
+            assert_reopens(vec![(original("shed.ldr", &shed), &shed)]);
+        }
     }
 
     #[test]
