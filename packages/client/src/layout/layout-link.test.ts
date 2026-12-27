@@ -19,7 +19,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { LAID_TRACK, LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
+import { LAID_TRACK, LAYOUT_LINK, LAYOUT_MODULE, LAYOUT_ROADS } from "../tokens.ts";
 import { isLayoutPending, LAYOUT_PENDING } from "./layout-link.ts";
 import {
   layoutEngine,
@@ -36,6 +36,8 @@ const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const RESTART_TRIES = 100;
 const CHAINED_QUESTIONS = 700;
+const MORE_ROAD_VIEWS_THAN_KEPT = 12;
+const NO_TRACK_PIECES = { frames: [], maxStepLdu: 1, minLengthLdu: 1, basisX: [], basisZ: [] };
 const NO_DRIVE = { until: () => undefined };
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
@@ -306,6 +308,61 @@ it.each(["the layout engine stopped", "the layout worker stopped answering"])(
     await expect(link.idle()).rejects.toThrow(reason);
   },
 );
+
+it("lets go of track shapes and road views the page no longer uses after the layout engine has stopped for good", async () => {
+  const failures: Array<(reason: string) => void> = [];
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => {
+        const [main, other] = loopbackPorts();
+        const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+          other,
+          LAYOUT_RPC_PROTOCOL,
+        );
+        host.listen((request) => {
+          if (request.kind !== "start") return;
+          host.post({
+            kind: "ready",
+            protocol: LAYOUT_PROTOCOL,
+            plugins: [],
+            kinds: {},
+            lattices: {},
+          });
+        });
+        return {
+          postMessage: (message, transfer) => main.postMessage(message, transfer),
+          addEventListener: (type, listener) => main.addEventListener(type, listener),
+          onFailure: (listener) => {
+            failures.push(listener);
+          },
+        };
+      },
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const track = link.trackEngine();
+  const roads = container.get(LAYOUT_ROADS);
+  const clearance = track.clearanceNew();
+  const kit = track.trackKitNew(NO_TRACK_PIECES);
+  const views = Array.from({ length: MORE_ROAD_VIEWS_THAN_KEPT }, (_, id) =>
+    roads.view([id], 1, 0),
+  );
+  failures[0]?.("the layout engine stopped");
+
+  expect(link.status.state).toBe("failed");
+  expect(() => {
+    track.clearanceDrop(clearance);
+    track.trackKitDrop(kit);
+    for (const view of views) roads.dropView(view);
+  }).not.toThrow();
+  expect(track.clearanceCount(clearance)).toBe(0);
+});
 
 it("lets the page run while a stopped layout worker is replaced, so work waiting on it finishes", async () => {
   const failures: Array<(reason: string) => void> = [];
