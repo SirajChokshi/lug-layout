@@ -29551,6 +29551,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private trackSolidsArrived(): void {
     if (!this.trackWorld.solidsAwaited()) return;
+    this.forgetWaitingAim();
     const drawing = this.trackWorld.drawing();
     const drag = drawing?.currentDrag() ?? null;
     const ended = this.gestureEnds;
@@ -29604,8 +29605,15 @@ export class Editor implements IEditor, IEditedWorld {
   private solidsArrived(): void {
     if (!this.solidsAwaited) return;
     this.solidsAwaited = false;
+    this.forgetWaitingAim();
     this.rehover();
     this.replayShapesWaits();
+  }
+
+  private forgetWaitingAim(): void {
+    const gesture = this.gesture;
+    const held = gesture?.kind === "move" || gesture?.kind === "paste" ? gesture : null;
+    if (held?.placement?.waits) this.keptHeldAim.models = null;
   }
 
   private replayShapesWaits(): void {
