@@ -375,7 +375,7 @@ The index is two levels, so a reader fetches only what its parts need:
 
 ### Drift and parity
 
-`library-bake --check` recomputes everything and fails when the result differs from the pin.
+`library-bake --check` bakes every part whose compiler, inputs or dependencies changed, reuses the previous bake's parts only after verifying their recorded inputs and the SHA-256 of every reused file, assembles the whole library and fails when the result differs from the pin. The per-part record is kept in `.cache/library-bake-parts`; CI restores it together with main's previous library bake and saves a new record only from main after the check passes.
 
 `pnpm --filter @brr/e2e library-bake-parity` then compiles every part, through `@brr/import`'s `BrickCompiler` on the shipped `brick_compile_wasm.wasm`, using the `compile` op with `records: true` and `glyphs` with the index's colours. It compares every record, every standard GLB, every glyph or glyph issue and every failure byte for byte with the native output, decodes every glyph with `decodePlanGlyph`, and fails on any difference. On CI's 4-core runners it takes about 11 minutes for the library's 24,985 parts.
 
