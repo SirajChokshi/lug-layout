@@ -1,4 +1,4 @@
-import type { IUnderlayService, UnderlayView } from "@brr/client";
+import type { IUnderlayService, UnderlayPatch, UnderlayView } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -52,6 +52,31 @@ it("scales the floor plan chosen last, even when an earlier, slower file finishe
 
   await act(async () => slow.resolve(new ArrayBuffer(0)));
   expect(pictureToScale()).toBe("blob:quick.png");
+});
+
+it("scales a floor plan by the width of the whole picture when no point is clicked, so it needs no mouse", async () => {
+  const edits: UnderlayPatch[] = [];
+  show({
+    ...NO_UNDERLAY,
+    edit: async (patch) => {
+      edits.push(patch);
+      return [];
+    },
+  });
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff).buffer;
+  await act(async () => choose("hall.jpg", Promise.resolve(jpeg)));
+  const picture = screen.getByAltText("The floor plan");
+  Object.defineProperties(picture, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
+  await act(async () => fireEvent.load(picture));
+  const field = screen.getByRole("spinbutton");
+  const label = field.closest("label")?.textContent;
+  fireEvent.change(field, { target: { value: "10" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+
+  expect({ label, edits }).toEqual({
+    label: "Width of the whole picture",
+    edits: [{ from: [0, 0], to: [400, 0], distanceMm: 10000 }],
+  });
 });
 
 it("names a floor plan whose file can't be read, and takes it once it can", async () => {

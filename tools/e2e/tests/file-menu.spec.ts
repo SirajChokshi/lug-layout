@@ -90,6 +90,26 @@ test("the File menu opens from the keyboard and moves by arrows, Home, End and a
   await expect(file).toHaveAttribute("aria-expanded", "false");
 });
 
+test("Escape closes the note that the browser may clear the world and keeps what was selected", async ({
+  page,
+}) => {
+  await page.addInitScript(storageNotPersisted);
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(BASEPLATE, { x: 320, z: 320 });
+  await editor.escape();
+  await editor.press("Control+a");
+  await expect(editor.root).toHaveAttribute("data-selection-count", "1");
+  const flag = page.getByRole("button", { name: /may clear .+, download a copy$/u });
+  await flag.press("Enter");
+  const note = page.getByRole("dialog", { name: "Browser may clear it" });
+  await expect(note).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(note).toBeHidden();
+  await expect(flag).toBeFocused();
+  await expect(editor.root).toHaveAttribute("data-selection-count", "1");
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
 
