@@ -88,3 +88,31 @@ it("counts one undrawn piece in the singular and several in the plural", () => {
     "Not drawn: 5 instances of 2 parts",
   ]);
 });
+
+it("names a user's own track by its file, not by the id it's kept under", () => {
+  const partId = "custom:0123456789ab/my-curve.dat";
+  const track: ImportReport["track"] = [
+    {
+      partId,
+      name: "my-curve.dat",
+      outcome: "derived",
+      kind: "curve",
+      system: "my-curve.dat",
+      placed: [],
+      unreadable: null,
+      refusal: null,
+      gate: [],
+    },
+  ];
+  const { container } = render(
+    createElement(ImportReportDetails, {
+      report: { ...SIGNAL_CABIN, track },
+      studio: null,
+      refused: false,
+    }),
+  );
+  const row = container.querySelector(`[data-part="${partId}"]`);
+
+  expect(row?.querySelector("code")?.textContent).toBe("my-curve.dat");
+  expect(row?.textContent).not.toContain(partId);
+});

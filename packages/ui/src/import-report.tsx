@@ -307,7 +307,7 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
             data-part={part.partId}
             data-outcome={part.outcome}
           >
-            <code>{part.partId}</code>: {trackPartText(part)}
+            <code>{part.name}</code>: {trackPartText(part)}
           </li>
         ))}
       </ul>
