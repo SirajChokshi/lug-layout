@@ -44894,11 +44894,11 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
     rows: [
       [
         "error",
-        "3811 in Yellow at stud 64, 0 couldn't be loaded, so it isn't drawn, checked or counted.",
+        "3811 in Yellow (on Table 1, 80 studs from the left and 16 studs from the back) couldn't be loaded, so it isn't drawn, checked or counted.",
       ],
       [
         "error",
-        "3811m in Green at stud 32, 0 couldn't be loaded, so it isn't drawn, checked or counted.",
+        "3811m in Green (on Table 1, 48 studs from the left and 16 studs from the back) couldn't be loaded, so it isn't drawn, checked or counted.",
       ],
     ],
     notLoaded: 2,
@@ -44981,8 +44981,8 @@ it("opens a world whose kept placement resolves once the catalog gains its colou
     placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 640,0 y0`, `${red} 640,0 y0`],
     note: null,
     overlaps: [
-      "3811 Baseplate 32 x 32, Green at stud 32, 0 overlaps 3811 Baseplate 32 x 32, Red at stud 32, 0.",
-      "3811 Baseplate 32 x 32, Red at stud 32, 0 overlaps 3811 Baseplate 32 x 32, Green at stud 32, 0.",
+      "3811 Baseplate 32 x 32, Green (on Table 1, 48 studs from the left and 16 studs from the back) overlaps 3811 Baseplate 32 x 32, Red (on Table 1, 48 studs from the left and 16 studs from the back).",
+      "3811 Baseplate 32 x 32, Red (on Table 1, 48 studs from the left and 16 studs from the back) overlaps 3811 Baseplate 32 x 32, Green (on Table 1, 48 studs from the left and 16 studs from the back).",
     ],
   });
 }, 180_000);
