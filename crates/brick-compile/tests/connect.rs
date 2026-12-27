@@ -2411,6 +2411,59 @@ fn a_plate_whose_studs_and_tubes_are_drawn_as_polygons_gets_the_faces_their_prim
     }
 }
 
+fn block_joined_by_two_cylinders(cylinder: impl Fn(f64) -> String) -> String {
+    let block =
+        "0 Custom Joined Block\n0 BFC CERTIFY CCW\n1 16 0 4 0 20 0 0 0 4 0 0 0 10 box.dat\n";
+    HOLE_X
+        .iter()
+        .fold(block.to_string(), |part, &x| part + &cylinder(x))
+}
+
+fn closed_cylinder(x: f64, radius: f64, top: f64, bottom: f64) -> String {
+    let rim = rim(x, 0.0, radius, 32);
+    faceted_wall(&rim, top, bottom, true)
+        + &faceted_disc(x, 0.0, &rim, top, true)
+        + &faceted_disc(x, 0.0, &rim, bottom, false)
+}
+
+#[test]
+fn stud_cylinders_sunk_into_the_body_are_studs_where_they_stand_a_stud_high_out_of_it() {
+    let above = HOLE_X.map(|x| round_face(Gender::Male, [x, 0.0, 0.0], 1, 6.0, 4.0));
+    let below = HOLE_X.map(|x| round_face(Gender::Male, [x, -8.0, 0.0], -1, 6.0, 4.0));
+    let mut on_both_sides = [above.clone(), below].concat();
+    on_both_sides.sort();
+    for bottom in [0.0, 1.0, 2.5] {
+        assert_eq!(
+            inferred_faces(block_joined_by_two_cylinders(|x| closed_cylinder(
+                x, 6.0, -4.0, bottom
+            ))),
+            above,
+            "down to {bottom}"
+        );
+    }
+    let round_wall = |x: f64| format!("1 16 {x} -4 0 6 0 0 0 6 0 0 0 6 4-4cylc.dat\n");
+    assert_eq!(
+        inferred_faces(block_joined_by_two_cylinders(round_wall)),
+        above
+    );
+    assert_eq!(
+        inferred_faces(block_joined_by_two_cylinders(|x| closed_cylinder(
+            x, 6.0, -4.0, 12.0
+        ))),
+        on_both_sides
+    );
+    for (radius, top) in [(6.0, -3.0), (6.0, -5.0), (5.0, -4.0)] {
+        assert_eq!(
+            inferred_faces(block_joined_by_two_cylinders(|x| closed_cylinder(
+                x, radius, top, 2.0
+            ))),
+            [],
+            "radius {radius} standing out {}",
+            -top
+        );
+    }
+}
+
 fn eared_annulus(inner: &[[f64; 2]], outer: &[[f64; 2]], y: f64) -> String {
     inner
         .windows(3)
