@@ -24070,6 +24070,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectionToLayer(layer: number, eventTimeMs: number): void {
+    this.settleEdit(() => this.moveSelectionToLayerNow(layer, eventTimeMs));
+  }
+
+  private moveSelectionToLayerNow(layer: number, eventTimeMs: number): void {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
     if (this.refusedForChild("move")) return;
     const target = this.layers.table().layer(layer);
