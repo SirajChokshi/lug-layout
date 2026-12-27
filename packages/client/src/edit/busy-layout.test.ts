@@ -387,6 +387,34 @@ it.each([
   TIMEOUT_MS,
 );
 
+it("keeps the piece picked from a list after Select everything, both pressed right after undo lays the track again, and deletes only that piece", async () => {
+  const frames: FrameRequestCallback[] = [];
+  const started = await editorAnsweredByMessage(frames);
+  const { editor, backend } = started;
+  const settled = () => answeredBetweenFrames(editor, frames);
+  await layStraights(started);
+  editor.chooseItem(null);
+  await placeAt(editor, backend, WAGON, -320, 0);
+  await settled();
+  editor.chooseItem(null);
+  deletesEverything(editor);
+  await settled();
+  editor.undo(0);
+  editor.selectAll();
+  const piece = editor.selectedPlacements().slice(0, 1);
+  const before = editor.snapshot().track?.pieces ?? 0;
+  editor.selectPlacements(piece);
+  editor.deleteSelection(0);
+  await settled();
+  const { trains, track } = editor.snapshot();
+
+  expect({ picked: piece.length, trains: trains.length, pieces: track?.pieces }).toEqual({
+    picked: 1,
+    trains: 1,
+    pieces: before - 1,
+  });
+}, 120_000);
+
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },
   { held: "crossover", item: "track-blueprint:crossover:ldraw:74746@8" },

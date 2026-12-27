@@ -18062,8 +18062,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectAll(): void {
+    let selected: ReadonlyArray<SelectionMember> | null = null;
     this.settleEdit(() => {
       if (this.state.mode !== "select" || this.gesture) return;
+      if (selected !== null && this.selection.members !== selected) return;
       const shown: SelectionMember[] = [];
       const locked: SelectionMember[] = [];
       const layers = this.layers.table();
@@ -18083,6 +18085,7 @@ export class Editor implements IEditor, IEditedWorld {
       for (const placement of placements) take({ kind: "track", placement });
       this.select(shown);
       this.reportLeftOut(locked, shown);
+      selected = this.selection.members;
       this.waitForTrainPlaces();
     });
   }
