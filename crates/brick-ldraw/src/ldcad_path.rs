@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::malformed::unplaceable;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{acos, atan2, cos, sin};
 
@@ -112,6 +113,10 @@ impl<'a> DonorIndex<'a> {
     }
 }
 
+fn resolvable(value: f64) -> Option<f64> {
+    unplaceable(&[value]).is_none().then_some(value)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Attributes(Vec<(String, String)>);
 
@@ -146,13 +151,15 @@ impl Attributes {
             .unwrap_or(default)
     }
 
+    fn distance(&self, key: &str, default: f64) -> Option<f64> {
+        resolvable(self.number(key, default))
+    }
+
     fn numbers(&self, key: &str) -> Option<Vec<f64>> {
-        let values: Option<Vec<f64>> = self
-            .get(key)?
+        self.get(key)?
             .split_whitespace()
-            .map(|token| token.parse::<f64>().ok().filter(|v| v.is_finite()))
-            .collect();
-        values
+            .map(|token| token.parse::<f64>().ok().and_then(resolvable))
+            .collect()
     }
 
     fn frame(&self, key: &str, translation: bool) -> Option<Affine> {
@@ -342,16 +349,40 @@ pub struct PathRebuild {
     pub provenance: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PathRefusal {
+    Unreadable,
+    NoSection,
+    UnknownSection { part: String },
+    NoLength,
     TooManyPieces,
     TooManyPiecesInFile,
     TooManyCaps,
 }
 
+impl PathRefusal {
+    pub fn told_beside_saved_shapes(&self) -> bool {
+        match self {
+            PathRefusal::Unreadable
+            | PathRefusal::NoSection
+            | PathRefusal::UnknownSection { .. }
+            | PathRefusal::NoLength => false,
+            PathRefusal::TooManyPieces
+            | PathRefusal::TooManyPiecesInFile
+            | PathRefusal::TooManyCaps => true,
+        }
+    }
+}
+
 impl std::fmt::Display for PathRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            PathRefusal::Unreadable => write!(f, "its path lines can't be read"),
+            PathRefusal::NoSection => write!(f, "it names no section to draw along its path"),
+            PathRefusal::UnknownSection { part } => {
+                write!(f, "no shape is known for its section {part}")
+            }
+            PathRefusal::NoLength => write!(f, "its path or its sections have no length"),
             PathRefusal::TooManyPieces => {
                 write!(f, "its path takes more than {MAX_PATH_PIECES} pieces")
             }
@@ -384,20 +415,14 @@ pub fn generated_master(body: &str) -> bool {
     })
 }
 
-fn length_of(value: Option<&str>) -> f64 {
-    let Some(value) = value else {
-        return 0.0;
-    };
+fn length_of(value: Option<&str>) -> Option<f64> {
+    let value = value.unwrap_or("0");
     let (number, scale) = match value.strip_suffix(MILLIMETRE) {
         Some(number) => (number, LDU_PER_MILLIMETRE),
         None => (value, 1.0),
     };
-    number
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map_or(0.0, |v| v * scale)
+    let length = number.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    resolvable(length.map_or(0.0, |length| length.max(0.0) * scale))
 }
 
 fn color_of(value: Option<&str>) -> u32 {
@@ -406,8 +431,30 @@ fn color_of(value: Option<&str>) -> u32 {
         .unwrap_or(crate::flatten::INHERIT_COLOR)
 }
 
+fn declares_path(body: &str) -> bool {
+    body.lines().filter_map(meta_words).any(|(word, tail)| {
+        word.eq_ignore_ascii_case(CONTENT) && Attributes::parse(tail).get("type") == Some(TYPE_PATH)
+    })
+}
+
 impl LdcadPath {
-    pub fn read(body: &str, mut line_index: impl FnMut(usize) -> usize) -> Option<LdcadPath> {
+    pub fn read(
+        body: &str,
+        line_index: impl FnMut(usize) -> usize,
+    ) -> Option<Result<LdcadPath, PathRefusal>> {
+        declares_path(body).then(|| {
+            let path = LdcadPath::parsed(body, line_index).ok_or(PathRefusal::Unreadable)?;
+            if path.skins.is_empty() {
+                return Err(PathRefusal::NoSection);
+            }
+            if path.points.len() < 2 {
+                return Err(PathRefusal::NoLength);
+            }
+            Ok(path)
+        })
+    }
+
+    fn parsed(body: &str, mut line_index: impl FnMut(usize) -> usize) -> Option<LdcadPath> {
         let mut looped = None;
         let mut points = Vec::new();
         let mut skins = Vec::new();
@@ -425,8 +472,9 @@ impl LdcadPath {
                 }
                 PATH_POINT => {
                     let pose = Pose::of(&attributes.frame("posOri", true)?)?;
+                    let radius = attributes.distance("cirR", 0.0)?;
                     let circle = (attributes.get("type") == Some(CIRCLE)).then(|| Circle {
-                        radius: attributes.number("cirR", 0.0).abs(),
+                        radius: radius.abs(),
                         turn: if attributes
                             .get("cirDir")
                             .is_some_and(|dir| dir.ends_with(CLOCKWISE_NAME))
@@ -438,10 +486,10 @@ impl LdcadPath {
                     });
                     points.push(PathPoint {
                         pose,
-                        before: attributes.number("prevCPDist", DEFAULT_CONTROL),
-                        after: attributes.number("nextCPDist", DEFAULT_CONTROL),
-                        roll_before: attributes.number("prevYRoll", 0.0).to_radians(),
-                        roll_after: attributes.number("nextYRoll", 0.0).to_radians(),
+                        before: attributes.distance("prevCPDist", DEFAULT_CONTROL)?,
+                        after: attributes.distance("nextCPDist", DEFAULT_CONTROL)?,
+                        roll_before: attributes.distance("prevYRoll", 0.0)?.to_radians(),
+                        roll_after: attributes.distance("nextYRoll", 0.0)?.to_radians(),
                         circle: circle.filter(|c| c.radius > SAME_POINT),
                     });
                 }
@@ -458,7 +506,7 @@ impl LdcadPath {
                             .frame("donOri", false)
                             .unwrap_or(Affine::IDENTITY),
                         y_size: 1.0,
-                        centre_offset: attributes.number("donCenYOfs", 0.0),
+                        centre_offset: attributes.distance("donCenYOfs", 0.0)?,
                         pitch: 1.0,
                         count: attributes.number("segsCnt", 0.0).max(0.0) as usize,
                         stretch: attributes.get("donFinScale") != Some(NO_SCALE),
@@ -473,7 +521,7 @@ impl LdcadPath {
                         color: color_of(attributes.get("color")),
                         pose: attributes.frame("posOri", true)?,
                         end: attributes.get("group") == Some(END_GROUP),
-                        extra: length_of(attributes.get("extraLen")),
+                        extra: length_of(attributes.get("extraLen"))?,
                     });
                 }
                 GENERATED => generated_at = Some(line_index(index)),
@@ -481,9 +529,6 @@ impl LdcadPath {
             }
         }
         let looped = looped?;
-        if points.len() < 2 || skins.is_empty() {
-            return None;
-        }
         for (skin, (y_size, seg_size)) in skins.iter_mut().zip(skin_sizes) {
             let sizes = Attributes(vec![
                 (
@@ -1049,9 +1094,7 @@ impl LdcadPath {
         if self.points.len().max(self.skins.len()) > MAX_PATH_PIECES {
             return Err(PathRefusal::TooManyPieces);
         }
-        let Some(mut line) = centreline(self) else {
-            return Ok(None);
-        };
+        let mut line = centreline(self).ok_or(PathRefusal::NoLength)?;
         if !self.looped {
             let before = self
                 .caps
@@ -1212,9 +1255,11 @@ impl LdcadPath {
                 let s0 = s;
                 let s1 = s + span * nominal[m] / weights.max(SAME_POINT);
                 s = s1;
-                let Some(found) = resolved[m].as_ref() else {
-                    return Ok(None);
-                };
+                let found = resolved[m]
+                    .as_ref()
+                    .ok_or_else(|| PathRefusal::UnknownSection {
+                        part: skin.part.clone(),
+                    })?;
                 if standing[m] {
                     continue;
                 }
@@ -1232,7 +1277,10 @@ impl LdcadPath {
             }
         }
         self.lift_caps(content, donors, embedded, &mut rebuild);
-        Ok((!rebuild.pieces.is_empty() || !rebuild.caps.is_empty()).then_some(rebuild))
+        if rebuild.pieces.is_empty() && rebuild.caps.is_empty() {
+            return Err(PathRefusal::NoLength);
+        }
+        Ok(Some(rebuild))
     }
 
     fn lift_caps(
@@ -1360,7 +1408,7 @@ fn segment_matrix(line: &Centreline, s0: f64, s1: f64, skin: &ResolvedSkin) -> A
 }
 
 pub fn path_offsets(body: &str, points: &[Vec3]) -> Option<Vec<f64>> {
-    let path = LdcadPath::read(body, |raw| raw)?;
+    let path = LdcadPath::read(body, |raw| raw)?.ok()?;
     let line = centreline(&path)?;
     Some(
         points

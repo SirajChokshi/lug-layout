@@ -12,6 +12,7 @@ use crate::ldcad_path::{
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
+use crate::malformed::unplaceable;
 use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
@@ -555,7 +556,7 @@ struct Section {
     lsynth: LsynthMeta,
     frames_by_origin: bool,
     named_as_part: bool,
-    ldcad_path: Option<LdcadPath>,
+    ldcad_path: Option<Result<LdcadPath, PathRefusal>>,
     generated_master: bool,
     path: Option<PathRebuild>,
     category_lines: Vec<String>,
@@ -1020,7 +1021,7 @@ fn section_extent(
         }
     }
     let extent = Extent {
-        bounds: (low.is_finite() && high > low).then_some((low, high)),
+        bounds: (unplaceable(&[low, high]).is_none() && high > low).then_some((low, high)),
         height,
     };
     if depth + height <= MAX_SUBMODEL_DEPTH {
@@ -1128,8 +1129,13 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
     let mut pieces_left = MAX_FILE_PATH_PIECES;
     let mut rebuilds = Vec::new();
     for (at, section) in sections.iter().enumerate() {
-        let Some(path) = &section.ldcad_path else {
-            continue;
+        let path = match &section.ldcad_path {
+            Some(Ok(path)) => path,
+            Some(Err(refusal)) => {
+                rebuilds.push((at, Err(refusal.clone())));
+                continue;
+            }
+            None => continue,
         };
         let from = path.generated_at.unwrap_or(0);
         let loose = section.lines[from..]
@@ -1175,12 +1181,13 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
         let rebuild = match rebuilt {
             Ok(rebuild) => rebuild,
             Err(refusal) => {
-                let kept = if section.draws_anything() {
-                    "drawn as saved in the file"
-                } else {
-                    "left out"
+                section.path_notice = match section.draws_anything() {
+                    false => Some(format!("left out: {refusal}")),
+                    true if refusal.told_beside_saved_shapes() => {
+                        Some(format!("drawn as saved in the file: {refusal}"))
+                    }
+                    true => None,
                 };
-                section.path_notice = Some(format!("{kept}: {refusal}"));
                 continue;
             }
         };
@@ -1891,12 +1898,12 @@ impl Walk<'_> {
 }
 
 fn path_paint(at: usize, section: &Section, path: &PathRebuild) -> Option<Paint> {
-    let skin = section.ldcad_path.as_ref().and_then(|ldcad| {
-        ldcad
-            .skin_colors()
-            .into_iter()
-            .find(|&code| code != INHERIT_COLOR)
-    });
+    let skin = section
+        .ldcad_path
+        .iter()
+        .flatten()
+        .flat_map(LdcadPath::skin_colors)
+        .find(|&code| code != INHERIT_COLOR);
     if let Some(code) = skin {
         let defined_at = section
             .colours

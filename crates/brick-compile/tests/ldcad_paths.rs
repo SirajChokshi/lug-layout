@@ -489,3 +489,65 @@ fn a_file_of_long_paths_keeps_the_ones_that_fit_its_limit() {
     assert_eq!(left_out, [(last.as_str(), over.as_str())]);
     assert_eq!(model.instances.len(), paths.len() - 1);
 }
+
+#[test]
+fn a_path_that_can_not_be_followed_is_told_where_it_would_leave_nothing_to_draw() {
+    let hose = beside_a_brick(&path_model(STRAIGHT, ""));
+    let unreadable = "left out: its path lines can't be read";
+    let no_length = "left out: its path or its sections have no length";
+    let huge_cap =
+        "0 !LDCAD PATH_CAP [part=3005.dat] [extraLen=1e300] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]\n";
+    let huge_circle = STRAIGHT.replace("type=bezier] ", "type=circle] [cirR=1e300] ");
+    for (text, note) in [
+        (hose.replace("posOri=0 0 0", "posOri=0 zero 0"), unreadable),
+        (hose.replace("posOri=0 0 0", "posOri=1e300 0 0"), unreadable),
+        (
+            hose.replace("nextCPDist=10", "nextCPDist=1e300"),
+            unreadable,
+        ),
+        (hose.replace(STRAIGHT, &huge_circle), unreadable),
+        (hose.clone() + huge_cap, unreadable),
+        (hose.replace(STRAIGHT, ""), no_length),
+        (
+            hose.replace("PATH_SKIN", "PATH_NOTE"),
+            "left out: it names no section to draw along its path",
+        ),
+        (
+            hose.replace(SKIN, "[donPart=my-rope.dat]"),
+            "left out: no shape is known for its section my-rope.dat",
+        ),
+        (
+            hose.replace("posOri=100 0 0", "posOri=0 0 0")
+                .replace("=10", "=0"),
+            no_length,
+        ),
+        (
+            hose.replace(SKIN, &format!("{SKIN} [segSize=1e-300]")),
+            no_length,
+        ),
+    ] {
+        let model = bake(&text, &donors());
+        assert_eq!(told(&model), [("My path", note)], "{text}");
+        assert_eq!(model.instances.len(), 1, "{text}");
+
+        let model = bake(&format!("{text}1 4 0 0 0 {AS_IS} 3005.dat\n"), &donors());
+        assert_eq!(
+            model.instances.last().map(|i| i.part.as_str()),
+            Some("3005.dat")
+        );
+        assert!(
+            told(&model)
+                .iter()
+                .all(|(_, note)| !note.starts_with("left out")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_path_whose_turn_is_not_a_number_is_still_drawn_without_it() {
+    let straight = path_sources(&path_model(STRAIGHT, ""), &donors());
+    let turned = STRAIGHT.replace("[nextCPDist", "[nextYRoll=-nan] [nextCPDist");
+    assert_ne!(turned, STRAIGHT);
+    assert_eq!(path_sources(&path_model(&turned, ""), &donors()), straight);
+}
