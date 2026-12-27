@@ -46797,7 +46797,7 @@ it("gives each blueprint in the library a plan sketch of every one of its pieces
 
 const SHORT_LAID_RUN_STRAIGHTS = 3;
 
-it("says a passing siding held over a short run laid off a user's own track file is too long for that straight, naming both lengths and ',' while a shorter siding exists, and how short the straight is once none does", async () => {
+it("says a passing siding held over a short run laid off a user's own track file is too long for that straight, naming both lengths and ',' while a shorter siding exists, and how short the straight is once none does, the same when it's clicked there", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const file = await importUserFile(
@@ -46812,15 +46812,22 @@ it("says a passing siding held over a short run laid off a user's own track file
   const onRun: PlanPoint = [runStart - ONE_STRAIGHT_LDU * 1.5, 0];
   const runStuds = (SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU) / STUD_LDU;
   editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
-  const held = heldDetail(editor, backend, onRun);
+  const reasons = () => {
+    const shown = heldDetail(editor, backend, onRun);
+    editor.click(0, 0, 0);
+    return { shown, clicked: saidLast(container.get(OUTCOMES))?.detail };
+  };
+  const held = reasons();
   for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
     runEditorAction(editor, camera, "previous-track-choice", 0);
   }
-  const shortest = heldDetail(editor, backend, onRun);
+  const shortest = reasons();
 
+  const tooLong = `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`;
+  const tooShort = `this straight is ${runStuds} studs, too short for a passing siding that spans 96`;
   expect({ held, shortest }).toEqual({
-    held: `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`,
-    shortest: `this straight is ${runStuds} studs, too short for a passing siding that spans 96`,
+    held: { shown: tooLong, clicked: tooLong },
+    shortest: { shown: tooShort, clicked: tooShort },
   });
 }, 120_000);
 

@@ -531,7 +531,7 @@ import { ROAD_REASON } from "./road-reasons.ts";
 import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import { isLoosePart, type PartCount } from "../outcomes/count-nouns.ts";
-import { tallyText } from "../commands/tool-hints.ts";
+import { heldShortfallText, tallyText } from "../commands/tool-hints.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
 import {
   colourSubject,
@@ -11947,10 +11947,18 @@ export class Editor implements IEditor, IEditedWorld {
     switch (placement.kind) {
       case "none":
         return;
-      case "refused":
-        this.refuseTrack(placement.refusal, LAY_TRACK);
+      case "refused": {
+        const { refusal } = placement;
+        const held = this.state.track?.held;
+        const shortfall = held ? heldShortfallText(held) : null;
+        if (shortfall === null) this.refuseTrack(refusal, LAY_TRACK);
+        else {
+          const at = { x: refusal.x, z: refusal.z, rot: 0 };
+          this.refuse(this.refusedFor(refusal.item, at, explained(shortfall)), null, LAY_TRACK);
+        }
         this.update(this.tracks.view());
         return;
+      }
       case "lay":
         this.commitLay(placement.lay, eventTimeMs, this.state.activeItem);
         this.tracks.settleLay(placement.lay);
