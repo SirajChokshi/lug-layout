@@ -93,7 +93,7 @@ export interface IEditorCamera {
   resumeView(view: CapturedView): void;
   keepInView(x: number, y: number, z: number, share: number): void;
   placeView(view: SavedViewV1): void;
-  placeViewInSafeArea(view: SavedViewV1): void;
+  placeChasedTrain(view: SavedViewV1, corners: Float64Array, length: number): void;
 }
 
 const DOM_DELTA_PIXEL = 0;
@@ -659,8 +659,8 @@ export class EditorCamera implements IEditorCamera {
     this.view.place(view);
   }
 
-  placeViewInSafeArea(view: SavedViewV1): void {
+  placeChasedTrain(view: SavedViewV1, corners: Float64Array, length: number): void {
     if (this.state.mode !== "orbit") return;
-    this.view.placeInSafeArea(view);
+    this.view.placeChasedTrain(view, corners, length);
   }
 }
