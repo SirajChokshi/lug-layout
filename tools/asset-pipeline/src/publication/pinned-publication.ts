@@ -541,7 +541,20 @@ async function servedCommand<TPin>(commands: PublicationCommands<TPin>): Promise
   }
   const pin = await commands.readPin();
   const url = publicObjectUrl(baseUrl, publicationIndexKey(commands.publication, pin));
-  const served = await isServed(url);
+  let served: boolean;
+  try {
+    served = await isPublicationPublished(
+      commands.publication,
+      {
+        get: httpReader(baseUrl),
+        has: (key) => isServed(publicObjectUrl(baseUrl, key)),
+      },
+      pin,
+    );
+  } catch (error) {
+    process.stderr.write(`${url}: ${String(error)}\n`);
+    served = false;
+  }
   process.stdout.write(`${url}: ${served ? "served" : "not served"}\n`);
   await writeStepOutput("served", String(served));
   if (commands.compressGlbs !== undefined) {
