@@ -879,6 +879,7 @@ button.world-flag {
   padding: 0 var(--space-4);
   border-color: transparent;
   background: transparent;
+  white-space: nowrap;
 }
 
 .segmented > button[aria-checked="true"],
