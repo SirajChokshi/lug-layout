@@ -14,6 +14,7 @@ use crate::measured_piece::{
     MeasuredReason,
 };
 use crate::moves::moved_target;
+use crate::posed_forms::note_forms;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::stud_surface::stud_surface;
@@ -38,9 +39,7 @@ use brick_math::zeta16::{
 };
 use brick_solid::coaxial::RollingSurface;
 
-fn rational(value: &ExactRational) -> Value {
-    json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
-}
+use crate::vehicle::rational_text as rational;
 
 fn point(value: &PlanPoint) -> Value {
     json!({ "x": rational(&value.x), "z": rational(&value.z) })
@@ -622,11 +621,13 @@ pub fn track_geometry<L: Library, V: Library>(
             }
             let classes = interlock_classes(&shapes);
             let systems = class_systems(&built_pieces, &classes);
-            let pieces: Vec<Value> = built_pieces
+            let mut pieces: Vec<Value> = built_pieces
                 .iter()
                 .zip(&classes.class_of)
                 .map(|(piece, class)| built_piece(piece, &systems[*class].0))
                 .collect();
+            let trees: Vec<&PlacementTree> = faces.iter().map(|own| &own.tree).collect();
+            note_forms(&mut pieces, &built_pieces, &trees);
             let official_bands: Vec<&[Interval]> = shapes
                 .iter()
                 .flatten()

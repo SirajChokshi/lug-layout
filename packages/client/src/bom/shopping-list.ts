@@ -1,5 +1,5 @@
 import type { PartShapeAsset } from "@brr/catalog";
-import { isCustomPartId, type BundleColor, type PartRole } from "@brr/schema/bundle";
+import { PieceKind, isCustomPartId, type BundleColor, type PartRole } from "@brr/schema/bundle";
 import { importedSha256 } from "@brr/schema/world";
 import {
   CATEGORY_LABEL,
@@ -8,10 +8,11 @@ import {
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import { partItemId, partTitle, type Placeable } from "../edit/placeable.ts";
+import { partItemId, type Placeable } from "../edit/placeable.ts";
+import { partTitle } from "../outcomes/builder-name.ts";
 import type { PieceElement } from "../edit/track-pieces.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
-import { partName } from "./part-labels.ts";
+import { partDisplayTitle, partName } from "./part-labels.ts";
 
 export type ShoppingSection = PaletteCategory | "models" | "rollingStock" | "parts";
 
@@ -64,17 +65,33 @@ export interface ShoppingGroup {
   readonly lines: ReadonlyArray<ShoppingLine>;
 }
 
+export const TRACK_KIND_LABEL: Readonly<Record<PieceKind, string>> = {
+  straight: "Straights",
+  curve: "Curves",
+  switch: "Switches",
+  crossing: "Crossings",
+};
+
+export interface TrackKindCount {
+  readonly kind: PieceKind;
+  readonly quantity: number;
+}
+
+export interface TrackNeeded {
+  readonly kinds: ReadonlyArray<TrackKindCount>;
+  readonly total: number;
+  readonly inModels: number;
+  readonly unknown: number;
+}
+
 export interface ShoppingList {
   readonly asSets: ReadonlyArray<ShoppingGroup>;
   readonly asParts: ReadonlyArray<ShoppingGroup>;
   readonly splitsSets: boolean;
+  readonly trackNeeded: TrackNeeded | null;
 }
 
 type SectionLine = readonly [ShoppingSection, ShoppingLine];
-
-const MOVED_TO_TITLE = "~Moved to ";
-const LDRAW_UNLISTED_MARK = "~";
-const LDRAW_NAMESPACE = "ldraw:";
 
 const LABEL_ORDER = new Intl.Collator("en", { numeric: true });
 
@@ -109,6 +126,10 @@ export class ShoppingListBuilder {
   private readonly asSets = new LineTally();
   private readonly asParts = new LineTally();
   private splitsSets = false;
+  private readonly trackKinds = new Map<PieceKind, number>();
+  private trackTotal = 0;
+  private trackInModels = 0;
+  private trackUnknown = 0;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
   private readonly officialSets: ReadonlySet<string>;
   private readonly colorName: (ldrawColor: number) => string;
@@ -122,7 +143,8 @@ export class ShoppingListBuilder {
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
     this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
-    this.colorName = colorNamer(bundleColors);
+    const ldconfigName = colorNamer(bundleColors);
+    this.colorName = (code) => colors.fileColorName(code) ?? ldconfigName(code);
   }
 
   addPlaced(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {
@@ -137,11 +159,37 @@ export class ShoppingListBuilder {
     this.addToBoth(this.partLine(partIndex, colorIndex, quantity, piece));
   }
 
+  addLaidTrackKind(kind: PieceKind, quantity: number): void {
+    this.trackKinds.set(kind, (this.trackKinds.get(kind) ?? 0) + quantity);
+    this.trackTotal += quantity;
+  }
+
+  addModelTrackKind(kind: PieceKind | "unknown", quantity: number): void {
+    if (kind === "unknown") {
+      this.trackUnknown += quantity;
+      return;
+    }
+    this.addLaidTrackKind(kind, quantity);
+    this.trackInModels += quantity;
+  }
+
   list(): ShoppingList {
+    const tracked = this.trackTotal > 0 || this.trackUnknown > 0;
     return {
       asSets: this.asSets.groups(),
       asParts: this.asParts.groups(),
       splitsSets: this.splitsSets,
+      trackNeeded: tracked
+        ? {
+            kinds: PieceKind.options.map((kind) => ({
+              kind,
+              quantity: this.trackKinds.get(kind) ?? 0,
+            })),
+            total: this.trackTotal,
+            inModels: this.trackInModels,
+            unknown: this.trackUnknown,
+          }
+        : null,
     };
   }
 
@@ -187,13 +235,12 @@ export class ShoppingListBuilder {
 
   private lineTitle(element: string, title: string): string {
     if (isCustomPartId(element)) return partName(element, title);
-    if (title.startsWith(MOVED_TO_TITLE)) {
-      const moved = title.slice(MOVED_TO_TITLE.length).trim();
-      const current = this.titleOf(`${LDRAW_NAMESPACE}${moved}`);
-      const named = current === null ? moved : `${moved} ${current}`;
-      return `${named} (was ${element.replace(LDRAW_NAMESPACE, "")})`;
-    }
-    return partTitle(element, title.startsWith(LDRAW_UNLISTED_MARK) ? title.slice(1) : title);
+    return partDisplayTitle(
+      element,
+      title,
+      (id) => this.titleOf(id),
+      (shown) => partTitle(element, shown),
+    );
   }
 
   private part(partIndex: number): PartShapeAsset {

@@ -9,6 +9,7 @@ const REFERENCE_FIELD = FIRST_NUMBER + SUBFILE_NUMBERS;
 const TRANSLATION_COLUMN = 3;
 const ROW_FLOATS = 4;
 const AXES = 3;
+const IDENTIFICATION_RESIDUAL = 0.0005;
 const MODEL_ORG = "model";
 const UNOFFICIAL_PREFIX = "unofficial_";
 const PART_EXTENSION = ".dat";
@@ -42,11 +43,27 @@ function normalized(reference: string): string {
   return reference.trim().split(/\s+/u).join(" ").replaceAll("\\", "/").toLowerCase();
 }
 
+function identifiedTurn(printed: ReadonlyArray<number>): ReadonlyArray<number> {
+  const turn = printed.map((value) => Math.round(value) + 0);
+  const near = turn.every(
+    (value, entry) => Math.abs(value - (printed[entry] ?? 0)) <= IDENTIFICATION_RESIDUAL,
+  );
+  const axes = Array.from({ length: AXES }, (_, axis) => axis);
+  const unitsIn = (entries: ReadonlyArray<number>) =>
+    entries.reduce((sum, entry) => sum + Math.abs(turn[entry] ?? 0), 0);
+  const permutes = axes.every(
+    (axis) =>
+      unitsIn(axes.map((k) => axis * AXES + k)) === 1 &&
+      unitsIn(axes.map((k) => k * AXES + axis)) === 1,
+  );
+  return near && permutes ? turn : printed;
+}
+
 function subfileOf(line: string): Subfile | null {
   const fields = line.trim().split(/\s+/u);
   if (fields[0] !== "1" || fields.length <= REFERENCE_FIELD) return null;
-  const [x = 0, y = 0, z = 0, a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0] =
-    fields.slice(FIRST_NUMBER, REFERENCE_FIELD).map(Number);
+  const [x = 0, y = 0, z = 0, ...printed] = fields.slice(FIRST_NUMBER, REFERENCE_FIELD).map(Number);
+  const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0] = identifiedTurn(printed);
   return {
     reference: normalized(fields.slice(REFERENCE_FIELD).join(" ")),
     matrix: [a, b, c, x, d, e, f, y, g, h, i, z],

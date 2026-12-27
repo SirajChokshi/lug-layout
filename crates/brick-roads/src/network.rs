@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -9,6 +10,7 @@ use crate::placed::RoadPlacement;
 use crate::surface::{
     across_x, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ, SIDE_LINE_OFFSET, STUD,
 };
+use crate::walkway::{Stretch, Walkways};
 
 const NO_PARTNER: i32 = -1;
 const OWN_ROAD: u8 = 1;
@@ -148,6 +150,32 @@ impl PlacedStamp {
 
     fn top(&self, cell: usize) -> i64 {
         self.stamp().top[cell] + self.y_sixteenths
+    }
+
+    fn carries_road(&self, x: i32, z: i32, top: i64) -> bool {
+        let stamp = self.stamp();
+        let column = i64::from(x) - i64::from(self.offset_x);
+        let row = i64::from(z) - i64::from(self.offset_z);
+        if column < 0 || column >= stamp.width || row < 0 || row >= stamp.depth {
+            return false;
+        }
+        let cell = (row * stamp.width + column) as usize;
+        stamp.road[cell] != 0 && self.top(cell) == top
+    }
+
+    fn stretch_at(&self, edge: usize, partner: i32, top: i64) -> (Stretch, i32) {
+        let stamp = self.stamp();
+        let cell = stamp.seam_cell[edge] as usize;
+        let side = stamp.seam_side[edge];
+        let (x, z) = (self.cell_x(cell), self.cell_z(cell));
+        let (line, along) = if across_x(side) { (x, z) } else { (z, x) };
+        let stretch = Stretch {
+            side,
+            line,
+            partner,
+            top,
+        };
+        (stretch, along)
     }
 
     fn lowest_road_top(&self) -> Option<i64> {
@@ -463,7 +491,9 @@ pub struct RoadNetwork {
     grid: CellGrid,
     cursor: Cursor,
     seams: SeamLine,
+    walkways: Walkways,
     poses: Vec<Option<PlacedStamp>>,
+    vacant: Vec<u32>,
     slots: Slots,
     live: Vec<u32>,
     id_counts: FxHashMap<i32, u32>,
@@ -504,13 +534,16 @@ impl RoadNetwork {
 
     pub fn add(&mut self, placement: &RoadPlacement) -> Result<(), PoseError> {
         self.forget();
-        let owner = self.poses.len();
         let pose = PlacedStamp::at(placement)?;
+        let owner = self.vacant.pop().map_or(self.poses.len(), |at| at as usize);
         self.slots.open(owner);
         if self.reported {
             self.flag_around(&pose);
         }
-        self.poses.push(Some(pose.clone()));
+        if owner == self.poses.len() {
+            self.poses.push(None);
+        }
+        self.poses[owner] = Some(pose.clone());
         self.live.push(owner as u32);
         self.count_id(pose.id, true);
         let stamp = pose.stamp();
@@ -559,6 +592,7 @@ impl RoadNetwork {
             self.grid.unclaim(x, z, owner as i32);
         }
         self.poses[owner] = None;
+        self.vacant.push(owner as u32);
         self.live.remove(rank);
         self.count_id(id, false);
         self.slots.close(owner);
@@ -568,6 +602,7 @@ impl RoadNetwork {
     pub fn clear(&mut self) {
         self.forget();
         self.poses.clear();
+        self.vacant.clear();
         self.slots.forget_segments();
         self.live.clear();
         self.id_counts.clear();
@@ -653,7 +688,7 @@ impl RoadNetwork {
 
     fn overlap_list(&self) -> Vec<(i32, i32)> {
         let mut pairs: Vec<(i32, i32)> = self.overlap_pairs.keys().copied().collect();
-        pairs.sort_unstable();
+        brick_math::sort(&mut pairs);
         pairs
     }
 
@@ -703,8 +738,35 @@ impl RoadNetwork {
     }
 
     fn counts_pair(&self, owner: usize, partner: usize) -> bool {
-        let (own, other) = (self.pose_id(owner), self.pose_id(partner));
-        own < other || (own == other && owner < partner)
+        let place = |slot: usize| {
+            self.poses[slot].as_ref().map(|pose| {
+                (
+                    pose.offset_x,
+                    pose.offset_z,
+                    pose.phase_x,
+                    pose.phase_z,
+                    pose.y_ldu,
+                    pose.rot,
+                )
+            })
+        };
+        place(owner)
+            .cmp(&place(partner))
+            .then_with(|| match (&self.poses[owner], &self.poses[partner]) {
+                (Some(own), Some(other)) if !Rc::ptr_eq(&own.surface, &other.surface) => {
+                    let (a, b) = (own.stamp(), other.stamp());
+                    (
+                        a.width, a.depth, &a.column, &a.row, &a.top, &a.stud, &a.road, &a.covered,
+                    )
+                        .cmp(&(
+                            b.width, b.depth, &b.column, &b.row, &b.top, &b.stud, &b.road,
+                            &b.covered,
+                        ))
+                }
+                _ => Ordering::Equal,
+            })
+            .then_with(|| (self.pose_id(owner), owner).cmp(&(self.pose_id(partner), partner)))
+            .is_lt()
     }
 
     fn count_overlap(&mut self, owner: usize, partner: usize, change: i32) {
@@ -818,35 +880,74 @@ impl RoadNetwork {
         into.reset();
         let mut pose = PlacedStamp::at(candidate)?;
         pose.overlapping = self.occupied_cells(&pose, true) > 0;
+        let mut walkways = std::mem::take(&mut self.walkways);
+        walkways.reset();
+        self.describe_level(&pose, &mut walkways, into);
+        self.describe_beside(&pose, surroundings, &mut walkways, into);
+        let phase = pose.phase();
+        walkways.tally(
+            |stretch, along| {
+                let (x, z) = stretch.cell(along);
+                let side = usize::from(stretch.side);
+                let beside_x = x.wrapping_add(SIDE_DX[side]);
+                let beside_z = z.wrapping_add(SIDE_DZ[side]);
+                pose.carries_road(x, z, stretch.top)
+                    || self.grid.carries_road(
+                        beside_x,
+                        beside_z,
+                        stretch.top,
+                        phase,
+                        stretch.partner,
+                    )
+            },
+            into,
+        );
+        self.walkways = walkways;
+        Ok(())
+    }
+
+    fn describe_level(
+        &mut self,
+        pose: &PlacedStamp,
+        walkways: &mut Walkways,
+        into: &mut RoadMeeting,
+    ) {
         let own_lowest = pose.lowest_road_top();
         for line in 0..pose.stamp().seam_line_end.len() {
-            self.collect_line(&pose, line, false);
+            self.collect_line(pose, line, false);
             self.seams.classify();
             for i in 0..self.seams.pairs() {
-                let partner = self.seams.partner[i] as usize;
-                let row = into.row_of(self.pose_id(partner));
+                let partner = self.seams.partner[i];
+                let row = into.row_of(self.pose_id(partner as usize));
                 let status = self.seams.status[i];
-                let top = pose.top(pose.stamp().seam_cell[self.seams.edge[i] as usize] as usize);
+                let edge = self.seams.edge[i] as usize;
+                let top = pose.top(pose.stamp().seam_cell[edge] as usize);
+                let (stretch, along) = pose.stretch_at(edge, partner, top);
+                let roads = carried(self.seams.own_road[i], self.seams.partner_road[i]);
+                if roads == BOTH_ROAD {
+                    walkways.continues(stretch, along);
+                }
                 if status == JOINED {
-                    if self.seams.own_road[i] == 0 {
-                        into.level[row] += 1;
-                    } else {
+                    if roads == BOTH_ROAD {
                         into.continues[row] += 1;
+                    } else {
+                        into.level[row] += 1;
                     }
-                } else if status == MISMATCHED {
+                    continue;
+                }
+                if status == MISMATCHED {
                     into.mismatched[row] += 1;
-                } else if (status == OPEN && Some(top) == own_lowest)
-                    || (self.seams.partner_road[i] != 0
-                        && Some(top) == self.lowest_road_top_of(partner))
-                {
-                    into.ends[row] += 1;
-                } else {
-                    into.level[row] += 1;
+                    continue;
+                }
+                let contact = walkways.contact(row, 0);
+                if roads != 0 {
+                    let stops = (status == OPEN && Some(top) == own_lowest)
+                        || (roads == PARTNER_ROAD
+                            && Some(top) == self.lowest_road_top_of(partner as usize));
+                    walkways.meets(stretch, along, contact, stops);
                 }
             }
         }
-        self.describe_beside(&pose, surroundings, into);
-        Ok(())
     }
 
     fn lowest_road_top_of(&self, owner: usize) -> Option<i64> {
@@ -859,6 +960,7 @@ impl RoadNetwork {
         &mut self,
         pose: &PlacedStamp,
         surroundings: Option<&dyn Surroundings>,
+        walkways: &mut Walkways,
         into: &mut RoadMeeting,
     ) {
         let stamp = pose.stamp();
@@ -878,28 +980,42 @@ impl RoadNetwork {
             if self.cursor.seek(&self.grid, x, z, top, phase) {
                 continue;
             }
-            let lowest_road = stamp.road[cell] != 0 && Some(top) == own_lowest;
+            let own_road = stamp.road[cell] != 0;
+            let walkway = own_road && Some(top) == own_lowest;
             let (own_x, own_z) = (pose.cell_x(cell), pose.cell_z(cell));
             if let Some(beside) = self.grid.highest_beside(x, z, own_x, own_z, phase) {
-                let rise = (beside.top - top) as f64;
-                let studded = beside.stud != i64::from(NO_STUD);
                 let row = into.row_of(self.pose_id(beside.owner as usize));
-                meet_step(into, row, rise, lowest_road && (rise > 0.0 || !studded));
+                let rise = beside.top - top;
+                let contact = walkways.contact(row, rise);
+                if own_road {
+                    let stops = walkway && blocks_road(rise, beside.stud);
+                    let (stretch, along) = pose.stretch_at(e, beside.owner, top);
+                    walkways.meets(stretch, along, contact, stops);
+                }
+                if beside.road != 0 {
+                    let stops = Some(beside.top) == self.lowest_road_top_of(beside.owner as usize)
+                        && blocks_road(-rise, stamp.stud[cell]);
+                    let (stretch, along) = pose.stretch_at(e, beside.owner, beside.top);
+                    walkways.meets(stretch, along, contact, stops);
+                }
                 continue;
             }
-            let Some((outside, beside_top)) =
-                surroundings.and_then(|surroundings| surroundings.beside_at(x, z, own_x, own_z))
-            else {
+            let Some(surroundings) = surroundings else {
+                continue;
+            };
+            let Some((outside, beside_top)) = surroundings.beside_at(x, z, own_x, own_z) else {
                 continue;
             };
             let row = into.row_of(outside);
             let rise = beside_top - top as f64;
-            if rise != 0.0 {
-                meet_step(into, row, rise, lowest_road && rise > 0.0);
-            } else if lowest_road {
+            let ends_road = walkway
+                && (rise > 0.0 || (rise == 0.0 && surroundings.tallest_top(outside) > beside_top));
+            if ends_road {
                 into.ends[row] += 1;
-            } else {
+            } else if rise == 0.0 {
                 into.level[row] += 1;
+            } else {
+                into.step(row, rise);
             }
         }
     }
@@ -1084,10 +1200,238 @@ impl RoadNetwork {
     }
 }
 
-fn meet_step(into: &mut RoadMeeting, row: usize, rise: f64, ends_road: bool) {
-    if ends_road {
-        into.ends[row] += 1;
-    } else {
-        into.step(row, rise);
+fn blocks_road(rise: i64, stud: i64) -> bool {
+    rise > 0 || stud == i64::from(NO_STUD)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::{SurfaceCells, NO_TOP};
+
+    const PLATE_STUDS: usize = 8;
+    const PLATE_LDU: i32 = PLATE_STUDS as i32 * STUD as i32;
+
+    fn road_plate() -> Rc<RoadSurface> {
+        let count = PLATE_STUDS * PLATE_STUDS;
+        let cells = SurfaceCells {
+            top: vec![0; count],
+            stud: vec![NO_STUD; count],
+            road: vec![1; count],
+            occupied: vec![1; count],
+        };
+        let corner = -PLATE_LDU / 2;
+        Rc::new(RoadSurface::new(1, corner, corner, PLATE_STUDS, PLATE_STUDS, cells).unwrap())
+    }
+
+    #[test]
+    fn a_road_added_after_others_were_removed_reuses_their_room_and_reports_as_if_they_never_were()
+    {
+        let surface = road_plate();
+        let at = |id: i32, column: i32| RoadPlacement {
+            id,
+            x: column * PLATE_LDU,
+            z: 0,
+            y_ldu: 0,
+            rot: 0,
+            surface: Rc::clone(&surface),
+        };
+        let mut edited = RoadNetwork::new();
+        edited.add(&at(1, 0)).unwrap();
+        for id in 2..500 {
+            edited.add(&at(id, id % 3)).unwrap();
+            edited.report(None);
+            assert!(edited.remove(id));
+        }
+        edited.add(&at(500, 1)).unwrap();
+        edited.add(&at(501, 1)).unwrap();
+        let mut fresh = RoadNetwork::new();
+        for placement in [at(1, 0), at(500, 1), at(501, 1)] {
+            fresh.add(&placement).unwrap();
+        }
+
+        assert_eq!(edited.poses.len(), 3);
+        let report = edited.report(None);
+        assert!(report.joined_cells > 0);
+        assert_eq!(report.overlaps, [(500, 501)]);
+        assert_eq!(report, fresh.report(None));
+    }
+
+    type Spot = (i32, i32, u8);
+    type Held = (Spot, [u32; 2]);
+
+    fn placed(surface: &Rc<RoadSurface>, id: i32, (column, row, rot): Spot) -> RoadPlacement {
+        RoadPlacement {
+            id,
+            x: column * PLATE_LDU,
+            z: row * PLATE_LDU,
+            y_ldu: 0,
+            rot,
+            surface: Rc::clone(surface),
+        }
+    }
+
+    fn held(network: &mut RoadNetwork, order: &[Spot]) -> Vec<Held> {
+        let report = network.report(None);
+        assert_eq!(report.placement_cells.len(), order.len());
+        let joined: u32 = report
+            .placement_cells
+            .iter()
+            .map(|cells| cells[PLACEMENT_JOINED])
+            .sum();
+        assert_eq!(joined, report.joined_cells);
+        let mut held: Vec<Held> = order.iter().copied().zip(report.placement_cells).collect();
+        held.sort_unstable();
+        held
+    }
+
+    fn laid(surface: &Rc<RoadSurface>, order: &[Spot], ids: &[i32]) -> Vec<Held> {
+        let mut network = RoadNetwork::new();
+        for (&spot, &id) in order.iter().zip(ids) {
+            network.add(&placed(surface, id, spot)).unwrap();
+        }
+        held(&mut network, order)
+    }
+
+    fn relaid(surface: &Rc<RoadSurface>, order: &[Spot], lifted: usize) -> Vec<Held> {
+        let mut network = RoadNetwork::new();
+        for (id, &spot) in order.iter().enumerate() {
+            network.add(&placed(surface, id as i32, spot)).unwrap();
+        }
+        network.report(None);
+        assert!(network.remove(lifted as i32));
+        network.report(None);
+        network
+            .add(&placed(surface, order.len() as i32, order[lifted]))
+            .unwrap();
+        let mut now = order.to_vec();
+        let back = now.remove(lifted);
+        now.push(back);
+        held(&mut network, &now)
+    }
+
+    fn orders(spots: &[Spot]) -> Vec<Vec<Spot>> {
+        if spots.len() <= 1 {
+            return vec![spots.to_vec()];
+        }
+        let mut all = Vec::new();
+        for first in 0..spots.len() {
+            let mut rest = spots.to_vec();
+            let head = rest.remove(first);
+            for mut tail in orders(&rest) {
+                tail.insert(0, head);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn which_plate_of_a_joined_pair_holds_its_cells_depends_only_on_where_the_plates_lie() {
+        let surface = road_plate();
+        let layouts: [&[Spot]; 5] = [
+            &[(0, 0, 0), (1, 0, 0)],
+            &[(0, 0, 0), (0, 1, 0)],
+            &[(-2, 1, 2), (-2, -1, 2), (-2, 0, 2)],
+            &[(0, 0, 1), (1, 0, 3), (1, 1, 0)],
+            &[(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+        ];
+        for spots in layouts {
+            let ascending: Vec<i32> = (0..spots.len() as i32).collect();
+            let descending: Vec<i32> = ascending.iter().rev().copied().collect();
+            let shared = vec![7; spots.len()];
+            let expected = laid(&surface, spots, &ascending);
+            let joined: u32 = expected
+                .iter()
+                .map(|(_, cells)| cells[PLACEMENT_JOINED])
+                .sum();
+            assert!(joined >= PLATE_STUDS as u32);
+            for order in orders(spots) {
+                for ids in [&ascending, &descending, &shared] {
+                    assert_eq!(
+                        laid(&surface, &order, ids),
+                        expected,
+                        "{order:?} as {ids:?}"
+                    );
+                }
+                for lifted in 0..order.len() {
+                    assert_eq!(relaid(&surface, &order, lifted), expected, "{order:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interlocking_custom_roads_with_the_same_corner_keep_their_counts_when_ids_change() {
+        let make = |id: u32, pattern: &[&str]| {
+            let rows = pattern.len();
+            let columns = pattern[0].len();
+            let present: Vec<bool> = pattern
+                .iter()
+                .flat_map(|row| row.chars().map(|cell| cell == 'x'))
+                .collect();
+            Rc::new(
+                RoadSurface::new(
+                    id,
+                    0,
+                    0,
+                    columns,
+                    rows,
+                    SurfaceCells {
+                        top: present
+                            .iter()
+                            .map(|&cell| if cell { 0 } else { NO_TOP })
+                            .collect(),
+                        stud: vec![NO_STUD; present.len()],
+                        road: present.iter().map(|&cell| u8::from(cell)).collect(),
+                        occupied: present.iter().map(|&cell| u8::from(cell)).collect(),
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let first = make(1, &["xx.", "x..", "..."]);
+        let second = make(2, &["..x", ".xx", "xxx"]);
+        for rot in 0..4 {
+            let mut results = Vec::new();
+            for (ids, reverse) in [
+                ([1, 2], false),
+                ([2, 1], false),
+                ([1, 2], true),
+                ([2, 1], true),
+            ] {
+                let placements = [
+                    RoadPlacement {
+                        id: ids[0],
+                        x: 0,
+                        z: 0,
+                        y_ldu: 0,
+                        rot,
+                        surface: Rc::clone(&first),
+                    },
+                    RoadPlacement {
+                        id: ids[1],
+                        x: 0,
+                        z: 0,
+                        y_ldu: 0,
+                        rot,
+                        surface: Rc::clone(&second),
+                    },
+                ];
+                let mut network = RoadNetwork::new();
+                let order = if reverse { [1, 0] } else { [0, 1] };
+                for index in order {
+                    network.add(&placements[index]).unwrap();
+                }
+                let report = network.report(None);
+                assert_eq!(report.joined_cells, 4);
+                let mut cells = [[0; 2]; 2];
+                for (rank, index) in order.into_iter().enumerate() {
+                    cells[index] = report.placement_cells[rank];
+                }
+                results.push(cells);
+            }
+            assert_eq!(results, vec![results[0]; 4]);
+        }
     }
 }

@@ -1,4 +1,5 @@
 import type { PlaySnapshot, ShellMode } from "@brr/client";
+import { InspectorSection } from "./inspector-section.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
 import type { DeferredPanelsStatus } from "./use-deferred-panels.ts";
 
@@ -48,17 +49,15 @@ export function DeferredPanelsFallback({
   return (
     <>
       {headings.map((heading) => (
-        <details
+        <InspectorSection
           key={heading}
+          title={heading}
           className="deferred-panel"
+          glance={GLANCE[status]}
+          open={false}
           data-deferred={status}
           aria-busy={status === "loading"}
-        >
-          <summary>
-            <h2>{heading}</h2>
-            <span className="deferred-glance">{GLANCE[status]}</span>
-          </summary>
-        </details>
+        />
       ))}
       {status !== "loading" && <DeferredFailure status={status} onRetry={onRetry} />}
     </>

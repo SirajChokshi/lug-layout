@@ -1,8 +1,7 @@
-import { outlineLiesOn } from "../kernel-track-plan.ts";
+import { rowsOnTables } from "../kernel-track-plan.ts";
 import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
 import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
-import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
-import { RECT_FLOATS } from "./plan-shape.ts";
+import { type LduRect, type PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import { RUN_ALONE } from "./run-scopes.ts";
 import {
@@ -19,6 +18,7 @@ import {
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
+  FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   copyFacts,
@@ -102,6 +102,7 @@ export interface PlanContents {
   readonly seams: number;
   readonly roadCells: number;
   readonly roadPartSkippedModels: number;
+  readonly holdUnknownModels: number;
   readonly trackOverRoad: number;
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
@@ -202,6 +203,7 @@ class RegionState {
   trackCarriers = 0;
   raisedTrack = 0;
   roadPartSkippedModels = 0;
+  holdUnknownModels = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -239,6 +241,7 @@ class RegionState {
     this.trackCarriers = 0;
     this.raisedTrack = 0;
     this.roadPartSkippedModels = 0;
+    this.holdUnknownModels = 0;
     this.seams.fill(0);
   }
 
@@ -257,6 +260,7 @@ class RegionState {
     this.raisedTrack += sign * (rows.raisedPieces[row] ?? 0);
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_ROAD_PART_SKIPPED) !== 0)
       this.roadPartSkippedModels += sign;
+    if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_HOLD_UNKNOWN) !== 0) this.holdUnknownModels += sign;
   }
 
   contents(): Omit<
@@ -274,6 +278,7 @@ class RegionState {
       seams: this.ctx.seams.pairs.length,
       roadCells: this.roadJoined + this.roadMismatched,
       roadPartSkippedModels: this.roadPartSkippedModels,
+      holdUnknownModels: this.holdUnknownModels,
       unmeasured: this.unmeasured,
       reachMeasured: this.ctx.reach !== null,
     };
@@ -372,6 +377,10 @@ class RegionState {
     return true;
   }
 
+  forgetRowIssues(): void {
+    this.rowIssues = new Map();
+  }
+
   private issuesOfRow(
     rows: PlanRows,
     rowWrites: Uint32Array,
@@ -443,6 +452,15 @@ function sameBlock(a: TrainBlock | null, b: TrainBlock | null): boolean {
   return a.train === b.train && a.piece === b.piece && a.proved === b.proved;
 }
 
+function boxRect(box: Float64Array, offset: number): LduRect {
+  return {
+    minX: box[offset + BOX_MIN_X] ?? Number.NaN,
+    minZ: box[offset + BOX_MIN_Z] ?? Number.NaN,
+    maxX: box[offset + BOX_MAX_X] ?? Number.NaN,
+    maxZ: box[offset + BOX_MAX_Z] ?? Number.NaN,
+  };
+}
+
 function placementOf(
   rows: PlanRows,
   row: number,
@@ -451,7 +469,6 @@ function placementOf(
   connections: ConnectionCheck | null,
   describe: ElementsDescriber | null,
 ): PlanPlacement {
-  const at = row * BOX_STRIDE;
   const key = rows.keyOf(row);
   const carried = rows.carried[row] ?? null;
   const ref = rows.refOf(row);
@@ -476,12 +493,7 @@ function placementOf(
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
     realElements: describe === null ? null : describe(ref),
-    box: {
-      minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
-      minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
-      maxX: rows.box[at + BOX_MAX_X] ?? Number.NaN,
-      maxZ: rows.box[at + BOX_MAX_Z] ?? Number.NaN,
-    },
+    box: boxRect(rows.box, row * BOX_STRIDE),
   };
 }
 
@@ -523,20 +535,6 @@ function isolatedLoop(ctx: PlanRegionContext, track: TrackIssueRows, issue: numb
 function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
   for (let m = 0; m < count; m++) if (a[m] !== b[m]) return false;
   return true;
-}
-
-const liesOnTable = new Float64Array(RECT_FLOATS);
-
-function trackLiesOn(
-  engine: PlanRegionContext["coverage"],
-  outline: TrackOutline,
-  surface: LduRect,
-): boolean {
-  liesOnTable[0] = surface.minX;
-  liesOnTable[1] = surface.minZ;
-  liesOnTable[2] = surface.maxX;
-  liesOnTable[3] = surface.maxZ;
-  return outlineLiesOn(engine, outline, liesOnTable);
 }
 
 export class PlanEvaluation {
@@ -594,6 +592,26 @@ export class PlanEvaluation {
     this.fit();
   }
 
+  coverageUnsettled(): boolean {
+    return this.kernel.remote?.unsettled === true;
+  }
+
+  recheckCoverage(): void {
+    for (const state of this.regions) {
+      this.withdrawRegion(state);
+      this.withdrawTrack(state);
+      state.ctx = regionContext(state.ctx.region, this.kernel);
+      this.evaluateRegion(state);
+      this.evaluateTrack(state);
+      this.rebuildLists(state);
+      state.forgetRowIssues();
+      state.issueVersion++;
+    }
+    this.flaggedMembershipChanged = true;
+    this.trackIssuesChanged = true;
+    this.version++;
+  }
+
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.connections = connections;
     for (const state of this.regions) state.issueVersion++;
@@ -618,34 +636,19 @@ export class PlanEvaluation {
     return this.state(region).ctx;
   }
 
-  tablesUnder(region: number, row: number): ReadonlyArray<string> {
-    const { rows } = this;
-    const laid = rows.outline[row] ?? null;
-    const tracks = laid === null ? (rows.carried[row]?.outlines ?? []) : [laid];
-    const footing = this.footingOf(row);
-    return this.context(region)
-      .tables.filter(
-        ({ surface }) =>
-          footing.some((rect) => rectsOverlap(rect, surface)) ||
-          tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
-      )
-      .map((table) => table.id);
-  }
-
-  private footingOf(row: number): ReadonlyArray<LduRect> {
-    const { rows } = this;
-    const footing = rows.shapeOf(row)?.footing ?? new Float64Array(0);
-    const x = rows.labelA[row] ?? Number.NaN;
-    const z = rows.labelB[row] ?? Number.NaN;
-    return Array.from({ length: footing.length / RECT_FLOATS }, (_, i): LduRect => {
-      const at = i * RECT_FLOATS;
-      return {
-        minX: x + (footing[at] ?? Number.NaN),
-        minZ: z + (footing[at + 1] ?? Number.NaN),
-        maxX: x + (footing[at + 2] ?? Number.NaN),
-        maxZ: z + (footing[at + 3] ?? Number.NaN),
-      };
-    });
+  tablesOfRows(
+    region: number,
+    asked: ReadonlyArray<number>,
+    carrying: boolean,
+  ): ReadonlyArray<ReadonlyArray<string>> {
+    const ctx = this.context(region);
+    return rowsOnTables(ctx.coverage, this.rows, asked, ctx.seams.slackLdu, carrying).map(
+      (tables) =>
+        tables.flatMap((index) => {
+          const table = ctx.tables[index];
+          return table ? [table.id] : [];
+        }),
+    );
   }
 
   unchecked(): boolean {
@@ -737,6 +740,13 @@ export class PlanEvaluation {
       if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
     }
     return count;
+  }
+
+  unloadedOn(region: number, tableId: string): boolean {
+    const table = this.context(region).tables.find(({ id }) => id === tableId);
+    return (
+      table !== undefined && this.unloaded.some(({ x, z }) => pointInRoom(table.surface, x, z))
+    );
   }
 
   leftOutCount(region: number): number {
@@ -1582,16 +1592,14 @@ export class PlanEvaluation {
     return changed;
   }
 
-  pendingRuns(): number {
+  pendingRuns(region: number): number {
+    const { inside, ctx } = this.state(region);
     let pending = 0;
     for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      if (inside[row] !== 1) continue;
       const runs = (this.rows.carried[row] ?? null)?.runs as CarriedRuns | null | undefined;
       if (!runs) continue;
-      for (const state of this.regions) {
-        if (state.inside[row] !== 1) continue;
-        if (runs.lookup === null || runs.lookup.verdict(runScene(state.ctx), []) === null)
-          pending++;
-      }
+      if (runs.lookup === null || runs.lookup.verdict(runScene(ctx), []) === null) pending++;
     }
     return pending;
   }

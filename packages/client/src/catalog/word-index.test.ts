@@ -46,6 +46,12 @@ describe("word index", () => {
     expect(index.rowsWithAny([starting("glass")])).toEqual([]);
   });
 
+  it("marks, for each row, which of the words asked for it holds", () => {
+    expect([...index.covered([starting("bri"), whole("round"), whole("2x4")])]).toEqual([
+      0b101, 0b101, 0b010, 0b011,
+    ]);
+  });
+
   it("lists a row once for a word that row was given twice, and finds rows added after a search", () => {
     const grown = indexed("train track", "train");
     grown.add(0, " track rail ");

@@ -13,6 +13,7 @@ import {
   type MRTNode,
   type Node,
   type NodeBuilder,
+  type NodeMaterialObserver,
   type Texture,
   type TextureNode,
   type UniformNode,
@@ -43,6 +44,7 @@ import {
   vec4,
 } from "three/tsl";
 import { unpackEdgeId } from "./edge-ids.ts";
+import { LookObserver, type LookInputs } from "./look-observer.ts";
 import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
@@ -160,6 +162,23 @@ function instanceColorIndex(): Node<"uint"> {
   return node;
 }
 
+function colorIndicesOf(object: Object3D): InstancedBufferAttribute | null {
+  return object instanceof ColorIndexedMesh ? object[INSTANCE_COLOR_INDEX] : null;
+}
+
+function inputsOf(lookups: StudLookups): LookInputs {
+  return {
+    textures: [
+      lookups.studBasisTexture,
+      lookups.linearColorTexture,
+      lookups.linearEdgeTexture,
+      lookups.linearGlowTexture,
+    ],
+    pitch: lookups.studPitchPxAtUnitDistance,
+    colorIndicesOf,
+  };
+}
+
 function studColorIndex(): Node<"uint"> {
   return attribute("studBasisAndColorIndex", "uint").shiftRight(uint(STUD_COLOR_INDEX_SHIFT));
 }
@@ -252,8 +271,17 @@ function setupForPass(material: LookMaterial, builder: NodeBuilder, setup: () =>
   }
 }
 
+function observerOf(inputs: LookInputs | null, builder: NodeBuilder): LookObserver | null {
+  return inputs === null ? null : new LookObserver(builder, inputs);
+}
+
 class LookStandardMaterial extends MeshStandardNodeMaterial {
   lookOutputs: MRTNode | null = null;
+  watchedInputs: LookInputs | null = null;
+
+  override setupObserver(builder: NodeBuilder): NodeMaterialObserver {
+    return observerOf(this.watchedInputs, builder) ?? super.setupObserver(builder);
+  }
 
   override setup(builder: NodeBuilder): void {
     setupForPass(this, builder, () => super.setup(builder));
@@ -262,6 +290,11 @@ class LookStandardMaterial extends MeshStandardNodeMaterial {
 
 class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
   lookOutputs: MRTNode | null = null;
+  watchedInputs: LookInputs | null = null;
+
+  override setupObserver(builder: NodeBuilder): NodeMaterialObserver {
+    return observerOf(this.watchedInputs, builder) ?? super.setupObserver(builder);
+  }
 
   override setup(builder: NodeBuilder): void {
     setupForPass(this, builder, () => super.setup(builder));
@@ -367,7 +400,7 @@ function withLookOutputs(
   lookups: StudLookups,
   colorIndex: Node<"uint">,
   emissiveOver: EmissiveOver | null,
-): MeshStandardNodeMaterial {
+): LookMaterial {
   material.lookOutputs = edgeOutputOf(lookups, colorIndex);
   material.mrtNode = material.lookOutputs;
   const own = look.glow
@@ -417,6 +450,7 @@ export class PlasticMaterials {
   private environment: SceneEnvironment | null = null;
   private readonly environmentScaled = new Map<MeshStandardNodeMaterial, number>();
   private inTransparentPass = false;
+  private readonly inputs: LookInputs;
 
   constructor(
     private readonly plastic: boolean,
@@ -424,7 +458,9 @@ export class PlasticMaterials {
     private readonly lookups: StudLookups,
     private readonly hatch: Node<"float"> | null = null,
     private readonly emissiveOver: EmissiveOver | null = null,
-  ) {}
+  ) {
+    this.inputs = inputsOf(lookups);
+  }
 
   get tint(): MaterialTint {
     return this.shownTint;
@@ -447,10 +483,7 @@ export class PlasticMaterials {
     }
   }
 
-  private scaledByFinish(
-    material: MeshStandardNodeMaterial,
-    look: MaterialLook,
-  ): MeshStandardNodeMaterial {
+  private scaledByFinish(material: LookMaterial, look: MaterialLook): LookMaterial {
     const factor = finishLookAt(look.finish).environmentIntensity;
     if (factor === 1) return material;
     this.environmentScaled.set(material, factor);
@@ -577,8 +610,9 @@ export class PlasticMaterials {
   private adopt(
     cache: Map<number, MeshStandardNodeMaterial>,
     key: number,
-    material: MeshStandardNodeMaterial,
+    material: LookMaterial,
   ): MeshStandardNodeMaterial {
+    if (!this.hatch && !this.emissiveOver) material.watchedInputs = this.inputs;
     if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
     this.applyTint(material);
     this.applyPass(material);

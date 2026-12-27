@@ -12,6 +12,7 @@
     "@brr/client": "workspace:*",
     "@brr/engine-wasm": "workspace:*",
     "@brr/import-worker": "workspace:*",
+    "@brr/layout-worker": "workspace:*",
     "@brr/schema": "workspace:*",
     "@brr/sim-worker": "workspace:*",
     "@brr/ui": "workspace:*",

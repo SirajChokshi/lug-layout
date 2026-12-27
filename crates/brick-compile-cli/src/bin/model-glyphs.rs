@@ -9,7 +9,7 @@ use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile_cli::{read_json, strings, DirectoryLibrary};
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
-use brick_ldraw::model::{bake_model_with, BakeOptions, ModelInstance};
+use brick_ldraw::model::{BakeOptions, ModelInstance, ModelSource};
 use serde_json::{json, Value};
 
 const GLYPH_EXTENSION: &str = ".glyph";
@@ -96,14 +96,9 @@ fn drawable(baker: &mut ModelBaker<'_, DirectoryLibrary>, instances: &[ModelInst
 
 fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Result<Value, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let model = bake_model_with(
-        &source,
-        BakeOptions {
-            flexible_donors: Some(brick_compile_cli::flexible_donors()),
-            ..BakeOptions::default()
-        },
-    )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
+    let model = ModelSource::read(&source, Some(brick_compile_cli::flexible_donors()))
+        .bake(BakeOptions::default())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     let library = DirectoryLibrary::new(&args.ldraw)?;
     let mut baker = ModelBaker::new(
         &library,

@@ -1,5 +1,5 @@
 use crate::technic_fit::{
-    first_other_axis, items_overlap, second_other_axis, PosedItem, TechnicSet, Waiver, BOX_INTS,
+    first_other_axis, items_fit, second_other_axis, Fit, PosedItem, TechnicSet, Waiver, BOX_INTS,
 };
 use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use crate::volume::{VolumePose, ZoneCover};
@@ -445,11 +445,16 @@ impl MateZones {
         if whole {
             return contained;
         }
-        !items_overlap(
+        let fit = items_fit(
             &PosedItem::new(held.technic, own_item, held.pose),
             &PosedItem::new(other.technic, their_item, other.pose),
             &self.waivers,
-        )
+        );
+        match fit {
+            Fit::Clear => true,
+            Fit::Overlaps => false,
+            Fit::NoBoreOnTheShaftsLine => contained,
+        }
     }
 
     fn beside_rising_peg(
@@ -481,6 +486,7 @@ impl MateZones {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::technic_fit::{Feature, TechnicKind};
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
     const NONE: TechnicSet = TechnicSet {
@@ -618,5 +624,67 @@ mod tests {
         assert!(zones.excused(7, 1, 0, &beside, held, below));
         assert!(!zones.excused(7, 1, 0, &on_peg, held, below));
         assert!(!zones.excused(7, 0, 1, &beside, held, below));
+    }
+
+    fn beam_with_one_recorded_bore_at(at_v: i32) -> TechnicSet {
+        TechnicSet {
+            item_of_instance: vec![0],
+            kind: vec![TechnicKind::Hole],
+            boxes: vec![brick()],
+            feature_start: vec![0, 1],
+            features: vec![Feature {
+                axis: 1,
+                at_u: 10,
+                at_v,
+                from: 0,
+                bins: 24,
+                radius_start: 0,
+            }],
+            radii: vec![4 * LDU; 24],
+        }
+    }
+
+    fn axle_down_the_mate() -> TechnicSet {
+        TechnicSet {
+            kind: vec![TechnicKind::Shaft],
+            features: vec![Feature {
+                axis: 1,
+                at_u: 10,
+                at_v: 10,
+                from: -24,
+                bins: 48,
+                radius_start: 0,
+            }],
+            radii: vec![6 * LDU; 48],
+            ..beam_with_one_recorded_bore_at(10)
+        }
+    }
+
+    #[test]
+    fn a_mated_shaft_off_every_recorded_bore_is_judged_by_its_mate_zone_and_one_in_a_bore_by_the_bore(
+    ) {
+        let boxes = [brick()];
+        let axle = axle_down_the_mate();
+        let held = PosedParts {
+            boxes: &boxes,
+            technic: &axle,
+            pose: at(0, 0, 0),
+        };
+        let inside = [0, -4 * LDU, 0, 20 * LDU, 0, 20 * LDU];
+        let above = [0, -4 * LDU, 0, 20 * LDU, 2 * LDU, 20 * LDU];
+        let excused = |bore_at: i32, region: &[i32; BOX_INTS]| {
+            let beam = beam_with_one_recorded_bore_at(bore_at);
+            let below = PosedParts {
+                boxes: &boxes,
+                technic: &beam,
+                pose: at(0, 0, -3),
+            };
+            let mut zones = MateZones::default();
+            zones.collect(&[stud_row(7, 0, 10, false)], 1, held, |_| Some(below));
+            zones.excused(7, 0, 0, region, held, below)
+        };
+        assert!(excused(15, &inside));
+        assert!(!excused(15, &above));
+        assert!(!excused(10, &inside));
     }
 }

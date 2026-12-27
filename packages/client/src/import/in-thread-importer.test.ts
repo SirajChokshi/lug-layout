@@ -1,5 +1,11 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
-import { LibraryConnectorStore, NO_BYTE_CACHE, type PartConnectorSource } from "@brr/import";
+import { ConnectorTable, ModelConnectors } from "@brr/domain";
+import {
+  LibraryConnectorStore,
+  NO_BYTE_CACHE,
+  type ImportResult,
+  type PartConnectorSource,
+} from "@brr/import";
 import { Container } from "inversify";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -8,12 +14,16 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { SNAP_SHAPES } from "../tokens.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import {
   declareOutsideParts,
   InThreadModelImporter,
   servedConnectors,
+  wholeLibraryImporter,
 } from "./in-thread-importer.test-support.ts";
+import { ldrawText } from "../catalog/recorded-corrections.ts";
 import { extractLibraryArchive } from "./ldraw-library-archive.test-support.ts";
 
 const STALE_RECORD = "computed from another LDraw library";
@@ -284,3 +294,180 @@ it("leaves no staging directory behind when the pinned library archive can't be 
 
   expect(left).toEqual([]);
 });
+
+const pinnedOmrRoot = new URL("../../../../.cache/omr/", import.meta.url);
+const PINNED_TRAINS_WITH_ERRATA = [
+  "10001-1",
+  "10002-1",
+  "10016-1",
+  "10133-1",
+  "10183-1_Flatcar-with-container",
+  "10183-1_Modern-urban-electric-locomotive",
+  "10183-1_Tram",
+  "4543-1",
+  "4547-1",
+  "4558-1",
+  "7730-1",
+];
+const LIBRARY_PART_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?\.dat)\s*$/iu;
+const IMPORT_TIMEOUT_MS = 120_000;
+
+async function pinnedOmr(name: string): Promise<string> {
+  return ldrawText(await readFile(new URL(`${name}.mpd`, pinnedOmrRoot)));
+}
+
+async function libraryImporterFor(file: string, text: string): Promise<InThreadModelImporter> {
+  const bundled = new Set((await loader.importContext("standard")).partIds);
+  const lines = text.split(/\r?\n/u);
+  const inline = new Set(
+    lines.flatMap((line) =>
+      line.startsWith("0 FILE ") ? [line.slice("0 FILE ".length).trim().toLowerCase()] : [],
+    ),
+  );
+  let inInlinePart = false;
+  const parts = lines.flatMap((line) => {
+    if (line.startsWith("0 FILE ")) inInlinePart = line.trim().toLowerCase().endsWith(".dat");
+    const part = LIBRARY_PART_LINE.exec(line)?.groups?.["file"]?.toLowerCase();
+    if (part === undefined || inInlinePart || inline.has(part)) return [];
+    const id = `ldraw:${part.slice(0, -".dat".length).replaceAll("\\", "/")}`;
+    return bundled.has(id) ? [] : [id];
+  });
+  return wholeLibraryImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+    [...new Set(parts)].map((part) => ({ file, part })),
+  );
+}
+
+it.each(PINNED_TRAINS_WITH_ERRATA)(
+  "reads the pinned %s file with its recorded errata, so its trains run on the rails",
+  async (name) => {
+    const file = `${name}.mpd`;
+    const text = await pinnedOmr(name);
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    expect(result.report.omrErrata?.length ?? 0).toBeGreaterThan(0);
+    expect(result.bake?.vehicleIssue).toBeNull();
+    expect(result.bake?.vehicles.length ?? 0).toBeGreaterThan(0);
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+const MALE = 0;
+const tableKernel = await layoutKernelForTests();
+const VERTICAL_AXES = new Set([2, 3]);
+
+function internalMates(result: ImportResult): ModelConnectors {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const shapes = container.get(SNAP_SHAPES);
+  const tables = result.connectors.map((record, index) =>
+    record === null
+      ? null
+      : ConnectorTable.fromColumns(record, shapes, result.partIds[index] ?? ""),
+  );
+  return ModelConnectors.fromParts(
+    tables,
+    {
+      count: result.instanceCount,
+      partIndex: result.partIndex,
+      matrices: result.partTransforms,
+      submodels: result.submodels,
+    },
+    { kernel: tableKernel, shapes },
+  );
+}
+
+function couplingsMatedInBeams(result: ImportResult): ReadonlyArray<boolean> {
+  const partOf = (instance: number) => result.partIds[result.partIndex[instance] ?? 0];
+  const coupling = result.connectors[result.partIds.indexOf("ldraw:2920")];
+  const beam = result.connectors[result.partIds.indexOf("ldraw:4022")];
+  if (!coupling || !beam) throw new Error("the train has no coupling or buffer beam connectors");
+  const pins = new Set(
+    Array.from({ length: coupling.count }, (_, f) => f).filter(
+      (f) => coupling.gender[f] === MALE && VERTICAL_AXES.has(coupling.axis[f] ?? -1),
+    ),
+  );
+  const holes = new Set(
+    Array.from({ length: beam.count }, (_, f) => f).filter(
+      (f) => beam.slide[f] === 1 && VERTICAL_AXES.has(beam.axis[f] ?? -1),
+    ),
+  );
+  const { mates } = internalMates(result);
+  const mated = new Set<number>();
+  for (let k = 0; k < mates.count; k++) {
+    const male = mates.maleInstance[k] ?? -1;
+    const female = mates.femaleInstance[k] ?? -1;
+    if (
+      partOf(male) === "ldraw:2920" &&
+      partOf(female) === "ldraw:4022" &&
+      pins.has(mates.maleConnector[k] ?? -1) &&
+      holes.has(mates.femaleConnector[k] ?? -1)
+    ) {
+      mated.add(male);
+    }
+  }
+  return Array.from({ length: result.instanceCount }, (_, i) => i)
+    .filter((i) => partOf(i) === "ldraw:2920")
+    .map((i) => mated.has(i));
+}
+
+it.each(["10001-1", "4558-1"])(
+  "mates every coupling pin of the pinned %s file with its buffer beam's hole",
+  async (name) => {
+    const file = `${name}.mpd`;
+    const text = await pinnedOmr(name);
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    const seated = couplingsMatedInBeams(result);
+    expect(seated).toHaveLength(5);
+    expect(seated).toEqual(seated.map(() => true));
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+function beamAndCoupling(couplingX: number): string {
+  return [
+    "0 A buffer beam and its coupling",
+    "1 0 0 0 0 1 0 0 0 1 0 0 0 1 4022.dat",
+    `1 0 ${couplingX} 16 -30 1 0 0 0 1 0 0 0 1 2920.dat`,
+    "",
+  ].join("\n");
+}
+
+it.each([
+  ["seated", 0, true],
+  ["1 LDU off", 1, false],
+])(
+  "reads a coupling %s against a buffer beam built from official parts as mated: %s",
+  async (_name, couplingX, mated) => {
+    const file = "my-beam-and-coupling.ldr";
+    const text = beamAndCoupling(couplingX);
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    expect(result.report.omrErrata).toBeUndefined();
+    expect(couplingsMatedInBeams(result)).toEqual([mated]);
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+it(
+  "leaves a builder's own edit of a pinned OMR file as its own file placed it",
+  async () => {
+    const file = "my-club-car.mpd";
+    const edited = `0 My copy of the club car\r\n${await pinnedOmr("10002-1")}`;
+    const result = await (await libraryImporterFor(file, edited)).importText(file, edited);
+    expect(result.report.omrErrata).toBeUndefined();
+    expect(result.bake?.vehicleIssue).not.toBeNull();
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+it.each([
+  ["10002-1", (text: string) => `\uFEFF${text}`],
+  ["4558-1", (text: string) => text.slice(1)],
+])(
+  "leaves a copy of %s that only adds or drops a byte-order mark as its own file",
+  async (name, edit) => {
+    const file = `my-${name}.mpd`;
+    const text = edit(await pinnedOmr(name));
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    expect(result.report.omrErrata).toBeUndefined();
+  },
+  IMPORT_TIMEOUT_MS,
+);

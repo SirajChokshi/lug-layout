@@ -2,13 +2,13 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { measureSteady } from "@brr/config/allocation";
 import {
   ConnectorTable,
-  ModelConnectors,
-  SnapMating,
+  type KernelHoleWorld,
+  type ModelConnectors,
   type LatticePose,
   type LayoutKernel,
   type SnapWindow,
 } from "@brr/domain";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, type Rot90 } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -19,13 +19,13 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import {
-  TestLayoutKernelLoader,
-  layoutKernelForTests,
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionKernel,
+  sessionOf,
 } from "../layout/layout-module.test-support.ts";
-import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
+import { HOLE_PINS, PLACEMENT_SEARCH, SNAP_SHAPES } from "../tokens.ts";
 import type { IHolePins } from "./hole-pins.ts";
-
-const tableKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -64,7 +64,8 @@ const ACROSS_THE_WALK: SnapWindow = {
 const ROUNDS_TO_COLLECT = 100;
 
 interface BesideAPlacedCopy {
-  readonly holes: IHolePins;
+  readonly holes: KernelHoleWorld;
+  readonly pins: IHolePins;
   readonly model: ModelConnectors;
   readonly kernel: LayoutKernel;
   readonly builtAgain: () => ModelConnectors;
@@ -88,18 +89,21 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleFiles());
-  container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+  await installTestLayoutKernel(container);
   const loader = container.get(PART_BUNDLE_LOADER);
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
     PIN_HOLE_MODULE,
     PIN_HOLE_MODULE_TEXT,
   );
+  const session = sessionOf(container);
   const shapes = container.get(SNAP_SHAPES);
+  const search = container.get(PLACEMENT_SEARCH);
   const builtAgain = (): ModelConnectors =>
-    ModelConnectors.fromParts(
+    search.model(
       imported.partIds.map((part, index) => {
         const connectors = imported.connectors[index];
         return connectors ? ConnectorTable.fromColumns(connectors, shapes, part) : null;
@@ -109,15 +113,15 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
         partIndex: imported.partIndex,
         matrices: imported.partTransforms,
       },
-      { kernel: tableKernel, shapes: new SnapMating(shapes).shapes },
+      [],
     );
   const model = builtAgain();
-  const holes = container.get(HOLE_PINS);
-  expect(await holes.start()).toBe(true);
+  const pins = container.get(HOLE_PINS);
+  expect(await pins.start()).toBe(true);
+  const holes = session.holes;
   holes.insert(PLACED_COPY, model, AT_ORIGIN);
-  const kernel = await container.get(LAYOUT_KERNEL_LOADER).load();
-  if (kernel === null) throw new Error("the layout module didn't load");
-  return { holes, model, kernel, builtAgain };
+  const kernel = sessionKernel(session);
+  return { holes, pins, model, kernel, builtAgain };
 }
 
 function hoveredThenDropped({ holes, builtAgain }: BesideAPlacedCopy): {
@@ -131,8 +135,8 @@ function hoveredThenDropped({ holes, builtAgain }: BesideAPlacedCopy): {
   return { part: pins.part, collected: () => model.deref() === undefined };
 }
 
-function pinsOffered({ holes, model }: BesideAPlacedCopy): number {
-  return holes.pairs(model, BESIDE_ITS_COPY).reduce((sum, pair) => sum + pair.choices.length, 0);
+function pinsOffered({ pins, model }: BesideAPlacedCopy): number {
+  return pins.pairs(model, BESIDE_ITS_COPY).reduce((sum, pair) => sum + pair.choices.length, 0);
 }
 
 function nextTask(): Promise<void> {
@@ -200,3 +204,56 @@ it("unloads the holes of my own module once a later build replaces it, and still
   }).toEqual({ collected: true, holes: "unknown", pins: offered });
   expect(offered).toBeGreaterThan(0);
 }, 120_000);
+
+function reachAcross({ holes, model }: BesideAPlacedCopy, window: SnapWindow) {
+  const near = holes.heldPinsAcross(model, window, null)?.near;
+  return near && { min: [...near.min], max: [...near.max] };
+}
+
+function reachPoseByPose({ holes, model }: BesideAPlacedCopy, window: SnapWindow) {
+  const reach = window.cells * STUD_LDU;
+  const reaches = Array.from({ length: window.turns }, (_, turn) =>
+    [-reach, reach].flatMap((dx) =>
+      [-reach, reach].flatMap((dz) =>
+        [-window.plates, window.plates].map((dy) => {
+          const rot = ((window.rot + turn) % 4) as Rot90;
+          const pose = {
+            x: window.x + dx,
+            z: window.z + dz,
+            yPlates: window.yPlates + dy,
+            rot,
+          };
+          const near = holes.heldPins(model, pose, null)?.near;
+          if (!near) throw new Error(`no pins held at ${JSON.stringify(pose)}`);
+          return { min: [...near.min], max: [...near.max] };
+        }),
+      ),
+    ),
+  ).flat();
+  return {
+    min: [0, 1, 2].map((axis) => Math.min(...reaches.map(({ min }) => min[axis] ?? Infinity))),
+    max: [0, 1, 2].map((axis) => Math.max(...reaches.map(({ max }) => max[axis] ?? -Infinity))),
+  };
+}
+
+it("reaches, for a walk's whole window, exactly as far as its farthest poses do one at a time, for my own module alone and carrying a second copy off to one side", () => {
+  const { holes, model } = besideItsCopy;
+  const windows: ReadonlyArray<SnapWindow> = [
+    ACROSS_THE_WALK,
+    { ...ACROSS_THE_WALK, x: -140, z: 60, yPlates: 3, rot: 1, turns: 1 },
+    { ...ACROSS_THE_WALK, x: 20, z: -380, rot: 3, cells: 0, plates: 0, turns: 2 },
+  ];
+  const across = () => windows.map((window) => reachAcross(besideItsCopy, window));
+  const poseByPose = () => windows.map((window) => reachPoseByPose(besideItsCopy, window));
+
+  const alone = { across: across(), poseByPose: poseByPose() };
+  const anchor = { model, pose: { x: 40, z: 0, yPlates: 0, rot: 1 } as const };
+  const beside = { model, pose: { x: 40, z: CHUNK_LDU, yPlates: 6, rot: 2 } as const };
+  holes.carry(anchor, [anchor, beside]);
+  const carrying = { across: across(), poseByPose: poseByPose() };
+  holes.uncarry();
+
+  expect(alone.across).toEqual(alone.poseByPose);
+  expect(carrying.across).toEqual(carrying.poseByPose);
+  expect(carrying.across).not.toEqual(alone.across);
+});

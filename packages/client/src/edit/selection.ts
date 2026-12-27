@@ -1,3 +1,4 @@
+import { isLoosePart } from "../outcomes/count-nouns.ts";
 import type { AssemblyNodeKind, ConsistHandle, TrackChange, TrackPieceAt } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
@@ -26,6 +27,7 @@ export interface TrackSelectionView {
   readonly heading: number;
   readonly box: WorldBox;
   readonly lever: Lever | null;
+  readonly otherHand: string | null;
   readonly size: ItemSize;
 }
 
@@ -107,6 +109,7 @@ function selectionSize(
 
 export interface SelectionTally {
   readonly models: number;
+  readonly looseParts?: number;
   readonly pieces: number;
   readonly trains: number;
 }
@@ -119,12 +122,28 @@ export interface SelectionGrouping {
 
 type LabelTarget = "model" | "models" | "group";
 
+export interface GroupMemberOwners {
+  readonly owner: number | null;
+  readonly inherits: boolean;
+  readonly nestedGroup: string | null;
+  readonly models: ReadonlyArray<{ readonly name: string; readonly count: number }>;
+  readonly track: number;
+}
+
+export interface GroupOwnership {
+  readonly owner: number | null;
+  readonly mixed: boolean;
+  readonly members: ReadonlyArray<GroupMemberOwners>;
+}
+
 export interface SelectionLabels {
   readonly target: LabelTarget;
   readonly name: string | null;
   readonly unnamed: string;
   readonly owner: number | null;
   readonly mixedOwners: boolean;
+  readonly fromGroup?: true;
+  readonly groupMembers?: GroupOwnership;
 }
 
 export interface SelectionLabelPatch {
@@ -281,8 +300,12 @@ function placementThrough(placement: number, change: TrackChange): number | null
 export function tallyOf(members: ReadonlyArray<SelectionMember>): SelectionTally {
   const count = (kind: SelectionMember["kind"]): number =>
     members.filter((member) => member.kind === kind).length;
+  const looseParts = members.filter(
+    (member) => member.kind === "model" && isLoosePart(member.model.placeable),
+  ).length;
   return {
     models: count("model") + count("child"),
+    ...(looseParts > 0 && { looseParts }),
     pieces: count("track"),
     trains: count("train") + count("vehicle"),
   };

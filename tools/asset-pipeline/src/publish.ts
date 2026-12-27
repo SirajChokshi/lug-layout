@@ -21,7 +21,10 @@ import {
   LibraryPartsFile,
   type MeshPackRef,
   ModelFile,
+  type ModelErratum,
+  type OmrErrata,
   OmrSetsFile,
+  PinnedOmrErrataFile,
   RealSetInputsFile,
   PartShape,
   PartTableFile,
@@ -48,6 +51,7 @@ export const MANIFEST_FILE = "manifest.json";
 const CROSSWALK_FILE = "crosswalk.json";
 const LIBRARY_PARTS_FILE = "library-parts.json";
 const OMR_SETS_FILE = "omr-sets.json";
+const OMR_ERRATA_FILE = "omr-errata.json";
 const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const FLEXIBLE_DONORS_BUNDLE_FILE = "flexible-donors.json";
@@ -229,6 +233,23 @@ export function attachOmrSets(directory: string, omrSets: unknown): Promise<void
 
 export function attachRealSetInputs(directory: string, realSetInputs: unknown): Promise<void> {
   return attachSearchFile(directory, "realSetInputs", REAL_SET_INPUTS_FILE, realSetInputs);
+}
+
+export async function attachOmrErrata(directory: string, errata: OmrErrata): Promise<void> {
+  const files: Record<string, ModelErratum[]> = {};
+  const models: Record<string, string> = {};
+  for (const { sha256: pinned, model, line, from, to, evidence } of errata.errata) {
+    (files[pinned] ??= []).push({ line, from, to, summary: evidence.summary });
+    models[pinned] = model;
+  }
+  const pinnedFiles: v.InferOutput<typeof PinnedOmrErrataFile> = { files, models };
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const bytes = JSON.stringify(pinnedFiles);
+  await writeFile(join(directory, OMR_ERRATA_FILE), bytes);
+  const ref: HashedFileRef = { file: OMR_ERRATA_FILE, sha256: sha256(bytes) };
+  await writeFile(manifestPath, `${JSON.stringify({ ...compiled, omrErrata: ref }, null, 2)}\n`);
 }
 
 export async function attachElementExistence(
@@ -563,6 +584,9 @@ export async function publishBundle(
   if (manifest.elementExistence !== undefined) {
     await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
   }
+  if (manifest.omrErrata !== undefined) {
+    await publishHashedJson(directory, PinnedOmrErrataFile, manifest.omrErrata, publish);
+  }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
   const catalogContents = await Promise.all(
     manifest.catalogParts
@@ -646,6 +670,6 @@ export async function publishBundle(
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);
-  await writeFile(manifestPath, `${JSON.stringify(publishedManifest, null, 2)}\n`);
+  await writeFile(manifestPath, JSON.stringify(publishedManifest));
   return { bundleVersion, files: published.size };
 }

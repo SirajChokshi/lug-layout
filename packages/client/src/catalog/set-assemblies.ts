@@ -13,6 +13,8 @@ import {
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { Vocabulary } from "./spelling.ts";
+import { tallied, termsHeld, type WordLookup } from "./word-index.ts";
 
 export interface SetAssemblies {
   readonly sha256: string;
@@ -41,6 +43,7 @@ export interface AssemblySet {
 
 const LDRAW_EXTENSION = /\.(?:ldr|dat|mpd)$/iu;
 const LONGER_NUMBER = 1;
+const SPACE = " ";
 const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const SET_WORD: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 
@@ -75,6 +78,7 @@ export class AssemblyIndex {
   private readonly titleStems: ReadonlyArray<string>;
   private readonly setText: ReadonlyArray<string>;
   private readonly setStems: ReadonlyArray<string>;
+  private spelling: Vocabulary | null = null;
 
   constructor(private readonly assemblies: ReadonlyArray<SetAssemblyView>) {
     this.titleText = assemblies.map(({ title }) => spaced(searchWords(title)));
@@ -85,6 +89,23 @@ export class AssemblyIndex {
     this.setStems = assemblies.map(({ setLabel }) =>
       spaced(withStems(withSizeForms(searchWords(setLabel)))),
     );
+  }
+
+  get size(): number {
+    return this.assemblies.length;
+  }
+
+  coverage(words: ReadonlyArray<WordLookup>): ReadonlyMap<number, number> {
+    return tallied(
+      this.titleStems.map((title, index) =>
+        termsHeld([title.split(SPACE), (this.setStems[index] ?? "").split(SPACE)], words),
+      ),
+    );
+  }
+
+  vocabulary(): Vocabulary {
+    this.spelling ??= Vocabulary.counting(this.titleStems.map((title) => title.split(SPACE)));
+    return this.spelling;
   }
 
   search(query: LibraryQuery): ReadonlyArray<SetAssemblyHit> {

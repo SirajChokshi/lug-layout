@@ -3,7 +3,13 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
-import { ASSET_CACHE, ASSET_CACHE_BUDGET, INDEXED_DB, STORAGE_ESTIMATE } from "./tokens.ts";
+import {
+  ASSET_CACHE,
+  ASSET_CACHE_BUDGET,
+  BAKE_CACHE,
+  INDEXED_DB,
+  STORAGE_ESTIMATE,
+} from "./tokens.ts";
 
 const ASSET_BYTES = 10;
 
@@ -142,6 +148,36 @@ describe("IndexedDB asset cache", () => {
     const second = session(factory, 3 * ASSET_BYTES);
     await second.put("d", asset(4));
     expect(await stored(second, ["a", "b", "c", "d"])).toEqual(["a", "c", "d"]);
+  });
+
+  it("stops storing model results for the rest of the session after clearing frees space", async () => {
+    const factory = new IDBFactory();
+    const container = new Container();
+    container.load(storageModule);
+    container.rebind(INDEXED_DB).toConstantValue(factory);
+    const cache = container.get(BAKE_CACHE);
+    await cache.put("model-results/2/engine/first", asset(1));
+
+    const writing = cache.put("model-results/2/engine/second", asset(2));
+    await cache.clear();
+    await writing;
+    await cache.put("model-results/2/engine/third", asset(3));
+    expect(
+      await stored(cache, [
+        "model-results/2/engine/first",
+        "model-results/2/engine/second",
+        "model-results/2/engine/third",
+      ]),
+    ).toEqual([]);
+
+    const next = new Container();
+    next.load(storageModule);
+    next.rebind(INDEXED_DB).toConstantValue(factory);
+    const reopened = next.get(BAKE_CACHE);
+    await reopened.put("model-results/2/engine/next", asset(4));
+    expect(await stored(reopened, ["model-results/2/engine/next"])).toEqual([
+      "model-results/2/engine/next",
+    ]);
   });
 
   it("stores nothing larger than the whole budget and evicts nothing for it", async () => {

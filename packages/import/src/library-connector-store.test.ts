@@ -297,3 +297,29 @@ it("takes a part's bundle record whenever the bundle lists or refuses it, and th
   });
   expect(await layered.read("ldraw:library")).toEqual(loaded(libraryTable));
 });
+
+it("reads a packed part without either package index, and falls back to them when the pack isn't served", async () => {
+  const [tier1, rest] = served().records.get(WITH_BOTH) ?? [];
+  const pack = new TextEncoder().encode(
+    JSON.stringify({ parts: { [WITH_BOTH]: { connectivity: tier1, connectors: rest } } }),
+  );
+  const file = contentAddressedFile("packs/town.json", sha256(pack));
+  const { files, pin, records } = served((index) => ({
+    ...index,
+    packs: [{ file, parts: [WITH_BOTH] }],
+  }));
+  files.set(file, pack);
+  const requests: string[] = [];
+  const read = (failing: (name: string) => boolean) =>
+    new LibraryConnectorStore(BASE_URL, pin, serving(files, requests, failing), memoryCache())
+      .source(OPTIONS)
+      .read(WITH_BOTH);
+  const expected = loaded(partConnectors(records.get(WITH_BOTH) ?? []));
+
+  expect(await read(() => false)).toEqual(expected);
+  expect(requests).toEqual([
+    `${BASE_URL}${contentAddressedFile(pin.file, pin.sha256)}`,
+    `${BASE_URL}${file}`,
+  ]);
+  expect(await read((name) => name === file)).toEqual(expected);
+});

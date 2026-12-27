@@ -90,7 +90,7 @@ import {
   type PlanModelSource,
   type PlanTrackSource,
 } from "./plan-producer.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, layoutLinkForTests } from "../layout/layout-module.test-support.ts";
 import {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
@@ -101,7 +101,9 @@ import {
   type PlanPatch,
   type SupportVerdicts,
   type TableInput,
+  type TablePatch,
   type VenueInput,
+  type VenuePatch,
 } from "./plan-service.ts";
 
 interface PlanSnapshot {
@@ -498,9 +500,17 @@ class TodaysPlanService {
     return id;
   }
 
-  updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
+  updateTable(planId: string, tableId: string, patch: TablePatch): void {
     this.replacePlan(planId, (plan) => {
-      const tables = plan.footprint.tables.map((t) => (t.id === tableId ? { ...t, ...patch } : t));
+      const tables = plan.footprint.tables.map((t) =>
+        t.id === tableId
+          ? {
+              ...t,
+              ...patch,
+              rect: patch.rect === undefined ? t.rect : { ...t.rect, ...patch.rect },
+            }
+          : t,
+      );
       const resized = tables.find((t) => t.id === tableId);
       const next = numberedByName({ ...plan, footprint: { ...plan.footprint, tables } });
       return resized && patch.rect !== undefined
@@ -586,14 +596,20 @@ class TodaysPlanService {
     planId: string,
     _list: "obstacles",
     obstacleId: string,
-    patch: Partial<VenueInput<"obstacles">>,
+    patch: VenuePatch<"obstacles">,
   ): void {
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
         ...plan.footprint,
         obstacles: plan.footprint.obstacles.map((o) =>
-          o.id === obstacleId ? { ...o, ...patch } : o,
+          o.id === obstacleId
+            ? {
+                ...o,
+                ...patch,
+                rect: patch.rect === undefined ? o.rect : { ...o.rect, ...patch.rect },
+              }
+            : o,
         ),
       },
     }));
@@ -1015,12 +1031,13 @@ const oracleGrower: BoundsGrower = (room, wanted, step) =>
     step,
   );
 export const coverageOn = { kernel: coverageKernel };
+const layoutLink = await layoutLinkForTests();
 
 export class Pair {
   readonly next: () => number;
   readonly sutBackend = new RecordingBackend();
   readonly todayBackend = new RecordingBackend();
-  readonly sut = new PlanService(this.sutBackend, { kernel: coverageKernel });
+  readonly sut = new PlanService(this.sutBackend, layoutLink);
   readonly today = new TodaysPlanService(this.todayBackend);
   readonly delta = new PlanDelta();
   readonly track = new TestTrack();

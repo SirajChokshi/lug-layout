@@ -9,7 +9,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutNow, layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, THUMBNAIL_RENDERER, WORLD_SESSION } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
@@ -77,9 +77,10 @@ async function tab(origin: IDBFactory): Promise<Tab> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
+  installTestLayoutNow(container);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(backend);

@@ -1,3 +1,4 @@
+import { InspectorSection } from "./inspector-section.tsx";
 import {
   EVENT_COMMENT_MAX_LENGTH,
   EVENT_FIELDS,
@@ -13,7 +14,8 @@ import {
   type SizeUnit,
 } from "@brr/client";
 import type { EventRecordV2 } from "@brr/schema/world";
-import { useId, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useFocusFirstField } from "./use-focus-first-field.ts";
 
 type FieldInput = "text" | "date" | "comment";
 
@@ -58,8 +60,8 @@ function sameDraft(a: EventDraft, b: EventDraft): boolean {
   return EVENT_FIELDS.every((field) => a[field] === b[field]);
 }
 
-function glance(event: EventRecordV2 | null): string {
-  return event?.title ?? event?.event ?? "Not set";
+function glance(event: EventRecordV2 | null): string | null {
+  return event?.title ?? event?.event ?? null;
 }
 
 function EventInput({
@@ -112,15 +114,33 @@ function EventInput({
   );
 }
 
+function EventDetails({ event }: { readonly event: EventRecordV2 }) {
+  const draft = eventDraft(event);
+  return (
+    <dl className="event-details">
+      {EVENT_FIELDS.filter((field) => draft[field] !== "").map((field) => (
+        <div key={field} data-detail={field}>
+          <dt>{FIELD_SPECS[field].label}</dt>
+          <dd>{draft[field]}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function EventForm({
   events,
   world,
   editable,
+  onClose,
 }: {
   readonly events: IEventDetails;
   readonly world: number;
   readonly editable: boolean;
+  readonly onClose: () => void;
 }) {
+  const form = useRef<HTMLFormElement>(null);
+  useFocusFirstField(form, true);
   const stored = useStoredEvent(events);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [refused, setRefused] = useState(false);
@@ -142,6 +162,7 @@ function EventForm({
       case "recorded":
       case "unchanged":
         setEditing(null);
+        onClose();
         return;
       case "refused":
         setRefused(true);
@@ -156,7 +177,17 @@ function EventForm({
   };
 
   return (
-    <form className="event-form" aria-label="Event details" onSubmit={onApply}>
+    <form
+      ref={form}
+      className="event-form"
+      aria-label="Event details"
+      onSubmit={onApply}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
       {EVENT_FIELDS.map((field) => (
         <EventInput
           key={field}
@@ -173,8 +204,8 @@ function EventForm({
         </p>
       )}
       <div className="event-actions">
-        <button type="button" disabled={!changed} onClick={() => setEditing(null)}>
-          Reset
+        <button type="button" onClick={onClose}>
+          Cancel
         </button>
         <button
           type="submit"
@@ -242,24 +273,46 @@ export function EventPanel({
 }) {
   const stored = useStoredEvent(events);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const closeForm = (): void => {
+    setEditing(false);
+    requestAnimationFrame(() => opener.current?.focus());
+  };
   return (
-    <details
+    <InspectorSection
+      title="Event"
       className="event-panel"
-      aria-label="Event"
+      glance={<span className="event-glance">{glance(stored)}</span>}
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onOpenChange={setOpen}
     >
-      <summary>
-        <h2>Event</h2>
-        <span className="event-glance">{glance(stored)}</span>
-      </summary>
-      <EventForm events={events} world={world} editable={editable} />
+      {editing ? (
+        <EventForm events={events} world={world} editable={editable} onClose={closeForm} />
+      ) : (
+        open && (
+          <>
+            {stored && <EventDetails event={stored} />}
+            {editable && (
+              <button
+                ref={opener}
+                type="button"
+                className="event-edit"
+                data-action="edit-event"
+                onClick={() => setEditing(true)}
+              >
+                {stored ? "Edit event details…" : "Add event details…"}
+              </button>
+            )}
+          </>
+        )
+      )}
       {open && (
         <>
           <h3>Size</h3>
           <LayoutSizeTable meter={size} />
         </>
       )}
-    </details>
+    </InspectorSection>
   );
 }

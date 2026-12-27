@@ -261,6 +261,18 @@ function flushLinks(tables: ReadonlyArray<GrownTable>): ReadonlyArray<TableLink>
   return [...butted, ...level, ...stepped];
 }
 
+function smallestInGroup(
+  group: ReadonlyArray<number>,
+  edges: ReadonlyArray<number>,
+): ReadonlyArray<number> {
+  const smallest = new Map<number, number>();
+  group.forEach((of, i) => {
+    const edge = edges[i] ?? Infinity;
+    smallest.set(of, Math.min(edge, smallest.get(of) ?? edge));
+  });
+  return group.map((of) => smallest.get(of) ?? 0);
+}
+
 function slidesKeepingFlush(tables: ReadonlyArray<GrownTable>): ReadonlyArray<number> {
   const group = tables.map((_table, i) => i);
   const slide = tables.map(() => 0);
@@ -274,13 +286,15 @@ function slidesKeepingFlush(tables: ReadonlyArray<GrownTable>): ReadonlyArray<nu
       slide[i] = (slide[i] ?? 0) + by;
     });
   }
-  const held = new Map<number, number>();
-  tables.forEach(({ along }, i) => {
-    const of = group[i] ?? i;
-    const kept = tables[held.get(of) ?? i];
-    if (!held.has(of) || (kept && along.from < kept.along.from)) held.set(of, i);
-  });
-  return slide.map((by, i) => by - (slide[held.get(group[i] ?? i) ?? i] ?? 0));
+  const edgeWas = smallestInGroup(
+    group,
+    tables.map(({ along }) => along.from),
+  );
+  const edgeNow = smallestInGroup(
+    group,
+    tables.map(({ along }, i) => along.from + (slide[i] ?? 0)),
+  );
+  return slide.map((by, i) => by + (edgeWas[i] ?? 0) - (edgeNow[i] ?? 0));
 }
 
 function keptFlush(

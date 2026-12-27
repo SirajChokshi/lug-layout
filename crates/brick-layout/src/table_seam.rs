@@ -30,6 +30,46 @@ pub fn rects_cross_seam(seam: &[f64], slack: f64, rects: &[f64]) -> bool {
     below && above
 }
 
+fn nan_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
+fn nan_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
+pub fn bounds_meet_seam(seams: &[f64], bounds: [f64; 4]) -> bool {
+    let [min_x, min_z, max_x, max_z] = bounds;
+    seams.as_chunks::<SEAM_FLOATS>().0.iter().any(|seam| {
+        let along_x = seam[0] == 0.0;
+        let line = seam[1];
+        let from = nan_max(seam[2], if along_x { min_x } else { min_z });
+        let to = nan_min(seam[3], if along_x { max_x } else { max_z });
+        let across_min = if along_x { min_z } else { min_x };
+        let across_max = if along_x { max_z } else { max_x };
+        from < to && across_min < line && line < across_max
+    })
+}
+
+pub fn staged_bounds_meet_seam(floats: &[f64], seam_count: usize) -> Option<bool> {
+    let &[min_x, min_z, max_x, max_z, ..] = floats else {
+        return None;
+    };
+    let end = 4usize.checked_add(seam_count.checked_mul(SEAM_FLOATS)?)?;
+    Some(bounds_meet_seam(
+        floats.get(4..end)?,
+        [min_x, min_z, max_x, max_z],
+    ))
+}
+
 pub fn staged_rects_cross_seam(floats: &[f64], rect_count: usize) -> Option<bool> {
     let seam = floats.get(..EDGE_FLOATS)?;
     let slack = *floats.get(SEAM_FLOATS)?;
@@ -82,6 +122,16 @@ mod tests {
             NO_SLACK,
             &[5.0, -20.0, 25.0, 20.0]
         ));
+    }
+
+    #[test]
+    fn bounds_meet_a_seam_only_when_they_straddle_its_span() {
+        let seams = [0.0, 0.0, -100.0, 100.0, 0.0];
+        assert!(bounds_meet_seam(&seams, [-20.0, -10.0, 20.0, 10.0]));
+        assert!(!bounds_meet_seam(&seams, [-20.0, 0.0, 20.0, 10.0]));
+        assert!(!bounds_meet_seam(&seams, [100.0, -10.0, 120.0, 10.0]));
+        let along_z = [1.0, 0.0, -100.0, 100.0, 0.0];
+        assert!(bounds_meet_seam(&along_z, [-10.0, -20.0, 10.0, 20.0]));
     }
 
     #[test]

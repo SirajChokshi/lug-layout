@@ -12,7 +12,7 @@ use brick_extract::{
 };
 use brick_layout::RecordFace;
 use brick_ldraw::ldraw::parse;
-use brick_ldraw::model::{bake_model_with, BakeOptions};
+use brick_ldraw::model::{BakeOptions, ModelSource};
 use brick_ldraw::Library;
 use serde_json::{json, Value};
 
@@ -86,14 +86,9 @@ fn bundle_parts(bundle: &Path) -> Result<BTreeSet<String>, String> {
 
 fn model_parts(model: &Path) -> Result<BTreeSet<String>, String> {
     let source = fs::read_to_string(model).map_err(|e| format!("{}: {e}", model.display()))?;
-    let baked = bake_model_with(
-        &source,
-        BakeOptions {
-            flexible_donors: Some(brick_compile_cli::flexible_donors()),
-            ..BakeOptions::default()
-        },
-    )
-    .map_err(|e| format!("{}: {e:?}", model.display()))?;
+    let baked = ModelSource::read(&source, Some(brick_compile_cli::flexible_donors()))
+        .bake(BakeOptions::default())
+        .map_err(|e| format!("{}: {e:?}", model.display()))?;
     Ok(baked
         .instances
         .iter()

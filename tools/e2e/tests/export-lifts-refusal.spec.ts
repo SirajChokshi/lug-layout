@@ -72,7 +72,7 @@ test("keeps refusing to leave a world whose model file the browser can't store w
   await editor.zoom(400);
   await editor.placeAt(item.id, { x: 0, z: 0 });
   await editor.escape();
-  await expect(page.locator(".editor")).toHaveAttribute("data-save", "saved");
+  await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   const said = page.locator(".world-menu .world-outcome");
   const shown = page.locator(".world-title-name");
 
