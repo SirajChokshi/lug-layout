@@ -40926,6 +40926,38 @@ it("fills tables that aren't a whole number of the held baseplate edge to edge, 
   expect(editor.snapshot().placements).toBe(0);
 }, 120_000);
 
+const SMALLER_BASEPLATE = "ldraw:3857@2";
+
+it("fills the next world's table edge to edge with the smaller plates it loaded while a baseplate was held in the last world", async () => {
+  const { editor, catalog, container } = await startImportingEditor();
+  const table = { minX: -1280, minZ: -480, maxX: 0, maxZ: 480 };
+  await chosen(editor, BASEPLATE);
+  const connectors = container.get(CONNECTOR_TABLES);
+  await vi.waitFor(
+    () => {
+      const smaller = catalog.placeables().find((placeable) => placeable?.id === SMALLER_BASEPLATE);
+      expect(smaller && connectors.loaded(smaller)).toBeTruthy();
+    },
+    { timeout: 60_000 },
+  );
+  editor.chooseItem(null);
+  expect(await editor.newWorld("Second")).toBe(true);
+  container.get(PLAN_SERVICE).drawTable(table);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(tableCover(editor, catalog, [table])).toEqual({
+    bare: 0,
+    doubled: 0,
+    outside: 0,
+    heights: [0],
+    colors: [2],
+    refs: [BASEPLATE, SMALLER_BASEPLATE].toSorted(),
+  });
+}, 120_000);
+
 it("fills what smaller plates and an earlier offset plate leave on a table, and covers them the same for a user's own baseplate", async () => {
   const { editor, backend, catalog, container } = await startEditor(
     [],
