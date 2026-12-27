@@ -20431,6 +20431,43 @@ it("keeps a stroke whose Escape comes before the layout worker's answer, and let
   expect(atOnce).toEqual({ mode: "track", laid: 4, continuing: false, undo: "lay-track" });
 }, 120_000);
 
+it("shows the way round a wall while the pointer holds still at the end of a stroke, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    const bricks = Array.from(
+      { length: 21 },
+      (_, k) => `1 4 0 -24 ${(2 * k - 20) * STUD} 1 0 0 0 1 0 0 0 1 3001.dat`,
+    );
+    const wall = await importUserFile(editor, "my-wall.ldr", userRoadFile("my-wall.ldr", bricks));
+    await placeAt(wall, 48 * STUD, 40 * STUD);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+    await workerAnswers(started);
+    editor.dropTrackEnd();
+    dragTrack(editor, backend, [144 * STUD, 80 * STUD], [96 * STUD, 80 * STUD]);
+    await workerAnswers(started);
+    editor.dropTrackEnd();
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    await workerAnswers(started);
+    for (let step = 1; step <= 20; step++) {
+      backend.aim(((96 * step) / 20) * STUD, 4 * step * STUD);
+      editor.dragMove(0, 0);
+      await started.frame();
+    }
+    await workerAnswers(started);
+    for (let turn = 0; turn < 200; turn++) await started.frame();
+    await workerAnswers(started);
+    const drag = editor.snapshot().track?.drag;
+    return { closure: drag?.closure, pieces: drag?.pieces, blocked: drag?.blocked?.code ?? null };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ closure: "exact", pieces: 25, blocked: null });
+}, 180_000);
+
 async function planOfStackedModels(started: AnsweringEditor): Promise<string> {
   const { editor, backend, container, catalog } = started;
   const plans = container.get(PLAN_SERVICE);

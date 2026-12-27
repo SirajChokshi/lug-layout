@@ -508,6 +508,7 @@ export class TrackDrag {
   private readout = new Float64Array(READOUT_SLOTS);
   private viewRoute: DragRoute | null = null;
   private searchingJoin = false;
+  private owesRoute = false;
   private hitX: number;
   private hitZ: number;
   private revised = 0;
@@ -590,6 +591,10 @@ export class TrackDrag {
     return this.searchingJoin;
   }
 
+  get routeOwed(): boolean {
+    return this.owesRoute;
+  }
+
   get currentField(): DragField {
     return this.field;
   }
@@ -670,6 +675,12 @@ export class TrackDrag {
   }
 
   reroute(): void {
+    this.owesRoute = true;
+    this.findRoute();
+    this.owesRoute = false;
+  }
+
+  private findRoute(): void {
     const { hitX, hitZ } = this;
     this.revised++;
     this.searchingJoin = false;

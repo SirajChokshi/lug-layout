@@ -7479,11 +7479,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const drag = this.drag;
     if (!drag) return false;
     const { closures } = this.active;
-    if (!drag.searching) {
-      closures.prepare(drag.currentField, deadlineMs);
-      return false;
+    if (!drag.routeOwed) {
+      if (!drag.searching) {
+        closures.prepare(drag.currentField, deadlineMs);
+        return false;
+      }
+      if (!closures.continueUntil(deadlineMs)) return false;
     }
-    if (!closures.continueUntil(deadlineMs)) return false;
     drag.reroute();
     return true;
   }
