@@ -1,4 +1,5 @@
 use brick_connect::{Mate, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
+use rustc_hash::FxHashMap;
 
 use crate::slanted_exact::{
     composed_origin, lattice_axis, opposed, printed, printed_vector, seat as exact_seat, to_vector,
@@ -492,6 +493,8 @@ pub fn model_connector(
 }
 
 fn inside_mated(a: &SlantedConnector, b: &SlantedConnector, shapes: &[SnapShape]) -> bool {
+    #[cfg(test)]
+    INSIDE_TRIES.with(|count| count.set(count.get() + 1));
     if a.instance == b.instance || a.gender == b.gender {
         return false;
     }
@@ -514,44 +517,102 @@ fn inside_mated(a: &SlantedConnector, b: &SlantedConnector, shapes: &[SnapShape]
     })
 }
 
-const INSIDE_CELL_LDU: f64 = 32.0;
+const MATE_CELL_LDU: f64 = 16.0;
+const MATE_SLACK_LDU: f64 = 1e-3;
+const ENGAGED_ROUNDING_LDU: f64 = 1.0;
+const NO_FEMALE: u32 = u32::MAX;
 
 fn cell_of(origin: Vector, cell: f64) -> [i64; AXES] {
     origin.map(|v| (v / cell).floor() as i64)
 }
 
-pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<SlantedConnector> {
-    let mut closed = vec![false; all.len()];
-    let cell = all
-        .iter()
-        .filter_map(|c| shapes.get(c.shape as usize))
-        .map(|shape| shape.length() * 2.0)
-        .fold(INSIDE_CELL_LDU, f64::max);
-    let mut cells: std::collections::HashMap<[i64; AXES], Vec<usize>> =
-        std::collections::HashMap::new();
-    for (i, connector) in all.iter().enumerate() {
-        cells
-            .entry(cell_of(connector.origin, cell))
-            .or_default()
-            .push(i);
+#[cfg(test)]
+thread_local! {
+    static INSIDE_TRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct Females {
+    first: FxHashMap<[i64; AXES], u32>,
+    next: Vec<u32>,
+}
+
+impl Females {
+    fn of(all: &[SlantedConnector]) -> Self {
+        let mut first = FxHashMap::default();
+        let mut next = vec![NO_FEMALE; all.len()];
+        for (at, connector) in all.iter().enumerate() {
+            if connector.gender == MALE {
+                continue;
+            }
+            let head = first
+                .entry(cell_of(connector.origin, MATE_CELL_LDU))
+                .or_insert(NO_FEMALE);
+            next[at] = std::mem::replace(head, at as u32);
+        }
+        Self { first, next }
     }
-    for (i, connector) in all.iter().enumerate() {
-        let [cx, cy, cz] = cell_of(connector.origin, cell);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let Some(near) = cells.get(&[cx + dx, cy + dy, cz + dz]) else {
-                        continue;
-                    };
-                    for &j in near {
-                        if j > i && inside_mated(connector, &all[j], shapes) {
-                            closed[i] = true;
-                            closed[j] = true;
-                        }
+
+    fn on_line(&self, male: &SlantedConnector, reach: f64, mut each: impl FnMut(usize)) {
+        let length = dot(male.axis, male.axis).sqrt();
+        if length.is_nan() || length <= 0.0 {
+            return;
+        }
+        let unit = male.axis.map(|v| v / length);
+        let lead = (0..AXES).fold(0, |best, k| {
+            if unit[k].abs() > unit[best].abs() {
+                k
+            } else {
+                best
+            }
+        });
+        let cells = |k: usize, from: f64, to: f64| {
+            let ends = [from, to].map(|by| male.origin[k] + unit[k] * by);
+            let low = ends[0].min(ends[1]) - MATE_SLACK_LDU;
+            let high = ends[0].max(ends[1]) + MATE_SLACK_LDU;
+            (low / MATE_CELL_LDU).floor() as i64..=(high / MATE_CELL_LDU).floor() as i64
+        };
+        let [second, third] = [(lead + 1) % AXES, (lead + 2) % AXES];
+        for slab in cells(lead, -reach, reach) {
+            let edges = [slab, slab + 1]
+                .map(|edge| (edge as f64 * MATE_CELL_LDU - male.origin[lead]) / unit[lead]);
+            let from = (edges[0].min(edges[1]) - MATE_SLACK_LDU).max(-reach);
+            let to = (edges[0].max(edges[1]) + MATE_SLACK_LDU).min(reach);
+            for across in cells(second, from, to) {
+                for beside in cells(third, from, to) {
+                    let mut cell = [slab; AXES];
+                    cell[second] = across;
+                    cell[third] = beside;
+                    let mut at = self.first.get(&cell).copied().unwrap_or(NO_FEMALE);
+                    while at != NO_FEMALE {
+                        each(at as usize);
+                        at = self.next[at as usize];
                     }
                 }
             }
         }
+    }
+}
+
+pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<SlantedConnector> {
+    let mut closed = vec![false; all.len()];
+    let reach = all
+        .iter()
+        .filter_map(|c| shapes.get(c.shape as usize))
+        .map(SnapShape::length)
+        .fold(0.0, f64::max)
+        .min(JOINT_REACH_LDU)
+        + ENGAGED_ROUNDING_LDU;
+    let females = Females::of(&all);
+    for (i, male) in all.iter().enumerate() {
+        if male.gender != MALE {
+            continue;
+        }
+        females.on_line(male, reach, |j| {
+            if inside_mated(&all[i.min(j)], &all[i.max(j)], shapes) {
+                closed[i] = true;
+                closed[j] = true;
+            }
+        });
     }
     all.into_iter()
         .zip(closed)
@@ -1436,5 +1497,163 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn open_by_every_pair(all: &[SlantedConnector], shapes: &[SnapShape]) -> Vec<SlantedConnector> {
+        let joined = |i: usize| {
+            (0..all.len()).any(|j| j != i && inside_mated(&all[i.min(j)], &all[i.max(j)], shapes))
+        };
+        (0..all.len())
+            .filter(|&i| round_only(&shapes[all[i].shape as usize]) && !joined(i))
+            .map(|i| all[i])
+            .collect()
+    }
+
+    #[test]
+    fn inside_joints_match_trying_every_pair() {
+        let shapes = shapes();
+        let mut draws = Draws(0x51ab_77e0_c3d2_1f09);
+        let mut closed = 0;
+        for case in 0..60 {
+            let mut all: Vec<SlantedConnector> = Vec::new();
+            for _ in 0..60 {
+                let axis = draws.pick(&CUSTOM_AXES);
+                let mut coordinate = || draws.below(240) as f64 * 0.5 - 60.0;
+                let origin = [coordinate(), coordinate(), coordinate()];
+                let gender = draws.pick(&[MALE, FEMALE]);
+                let connector = SlantedConnector {
+                    origin,
+                    axis,
+                    shape: u32::from(gender == MALE),
+                    gender,
+                    instance: all.len() as u32,
+                    owner: -1,
+                    slanted: axis.iter().filter(|v| **v != 0.0).count() != 1,
+                };
+                all.push(connector);
+                if draws.below(2) == 0 {
+                    let by = draws.below(33) as f64 * 0.25 - 4.0;
+                    all.push(SlantedConnector {
+                        origin: along(origin, axis, by * f64::from(draws.pick(&[0u8, 1]))),
+                        axis: axis.map(|v| -v),
+                        shape: connector.shape ^ 1,
+                        gender: gender ^ 1,
+                        instance: all.len() as u32 - draws.pick(&[0, 1]),
+                        ..connector
+                    });
+                }
+            }
+            let open = open_connectors(all.clone(), &shapes);
+            assert_eq!(open, open_by_every_pair(&all, &shapes), "case {case}");
+            closed += all.len() - open.len();
+        }
+        assert!(closed > 300, "{closed}");
+    }
+
+    fn sliding(length: f64) -> SnapShape {
+        let section = FaceSection {
+            code: ROUND,
+            size: 6.0,
+            length,
+        };
+        SnapShape::new(0, true, None, &[section]).expect("a sliding shape")
+    }
+
+    #[test]
+    fn inside_joints_on_the_edge_of_the_line_match_trying_every_pair() {
+        let shapes = [sliding(8.0), sliding(40.0), sliding(40.0)];
+        let edges = [-32.0, 0.0, 16.0, 47.999_999_5, 16.000_000_5];
+        let slides = [
+            -32.04, -32.0, -16.0, -0.03, 0.0, 0.03, 15.999, 16.0, 31.97, 32.0, 32.04, 33.5,
+        ];
+        let strays = [0.0, 9.9e-7, 1.0e-6, 1.01e-6, 5.0e-4, 2.0e-3];
+        let (mut joined, mut apart) = ([0; 6], [0; 6]);
+        for (turn, axis) in CUSTOM_AXES.into_iter().enumerate() {
+            let side = CUSTOM_AXES
+                .into_iter()
+                .map(|other| cross(axis, other))
+                .find(|v| dot(*v, *v) > 0.1)
+                .expect("a direction across");
+            let widest = side.iter().fold(0.0f64, |w, v| w.max(v.abs()));
+            for (place, &edge) in edges.iter().enumerate() {
+                for (step, &by) in slides.iter().enumerate() {
+                    for (k, &stray) in strays.iter().enumerate() {
+                        let case = turn + place + step + k;
+                        let origin = [edge, -edges[(place + 1) % edges.len()], edge * 3.0];
+                        let first = SlantedConnector {
+                            origin,
+                            axis,
+                            shape: 1,
+                            gender: MALE,
+                            instance: 0,
+                            owner: -1,
+                            slanted: turn >= 3,
+                        };
+                        let second = SlantedConnector {
+                            origin: along(along(origin, axis, by), side, stray / widest),
+                            axis: axis.map(|v| -v),
+                            shape: u32::from(case % 2 == 0) * 2,
+                            gender: FEMALE,
+                            instance: 1,
+                            ..first
+                        };
+                        let pair = if case % 3 == 0 {
+                            [second, first]
+                        } else {
+                            [first, second]
+                        };
+                        let open = open_connectors(pair.to_vec(), &shapes);
+                        assert_eq!(
+                            open,
+                            open_by_every_pair(&pair, &shapes),
+                            "axis {axis:?} at {origin:?} by {by} stray {stray}"
+                        );
+                        if open.is_empty() {
+                            joined[k] += 1;
+                        } else {
+                            apart[k] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(joined[0] > 100 && joined[1] > 50, "{joined:?}");
+        assert!(
+            apart[4] > 400 && joined[4] == 0 && joined[5] == 0,
+            "{joined:?} {apart:?}"
+        );
+    }
+
+    #[test]
+    fn a_dense_model_tries_only_the_connectors_on_one_line() {
+        let mut all = Vec::new();
+        for x in 0..24 {
+            for z in 0..24 {
+                for layer in 0..6 {
+                    let stud = SlantedConnector {
+                        origin: [x, layer, z].map(|k| f64::from(k) * 20.0),
+                        axis: [0.0, 1.0, 0.0],
+                        shape: 1,
+                        gender: MALE,
+                        instance: layer as u32,
+                        owner: -1,
+                        slanted: false,
+                    };
+                    all.push(stud);
+                    all.push(SlantedConnector {
+                        axis: [0.0, -1.0, 0.0],
+                        shape: 0,
+                        gender: FEMALE,
+                        instance: layer as u32 + 1,
+                        ..stud
+                    });
+                }
+            }
+        }
+        let connectors = all.len();
+        INSIDE_TRIES.with(|count| count.set(0));
+        assert!(open_connectors(all, &shapes()).is_empty());
+        let tries = INSIDE_TRIES.with(std::cell::Cell::get);
+        assert!(tries <= connectors * 2, "{tries} of {connectors}");
     }
 }
