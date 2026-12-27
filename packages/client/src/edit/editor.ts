@@ -5211,6 +5211,7 @@ export class Editor implements IEditor, IEditedWorld {
   private fillAlignNeighbours = new Int32Array(64);
   private readonly fillAligned = new Int32Array(3);
   private fillBaseYPlates = 0;
+  private fillStartYPlates = 0;
   private readonly fillCellMin: [number, number, number] = [0, 0, 0];
   private readonly fillCellMax: [number, number, number] = [0, 0, 0];
   private readonly fillCellBox = { min: this.fillCellMin, max: this.fillCellMax };
@@ -16254,7 +16255,8 @@ export class Editor implements IEditor, IEditedWorld {
     const gridLdu = this.state.fillGridStuds * STUD_LDU;
     const anchor = this.fillAnchor(placeable);
     fill.begin(placeable.cells, this.ghostRot, gridLdu, anchor, this.hitX, this.hitZ);
-    this.fillBaseYPlates = anchor.copyYPlates ?? this.query.placement?.pose.yPlates ?? 0;
+    this.fillStartYPlates = anchor.copyYPlates ?? this.query.placement?.pose.yPlates ?? 0;
+    this.fillBaseYPlates = this.fillStartYPlates;
     this.alignFill(fill);
     return true;
   }
@@ -16264,7 +16266,7 @@ export class Editor implements IEditor, IEditedWorld {
     const kernel = this.layoutKernel.kernel;
     if (kernel === null) throw new Error("the layout engine isn't loaded");
     const head = this.fillAlignHead;
-    head[8] = this.fillBaseYPlates;
+    head[8] = this.fillStartYPlates;
     const area = this.copyBox;
     area.minX = (head[4] ?? 0) - (head[2] ?? 0);
     area.maxX = (head[6] ?? 0) + (head[2] ?? 0);
@@ -16307,8 +16309,8 @@ export class Editor implements IEditor, IEditedWorld {
     const neighbour = this.fillAligned[2] ?? -1;
     const level =
       neighbour >= 0
-        ? Math.min(this.fillBaseYPlates, beside[neighbour * 6 + 4] ?? this.fillBaseYPlates)
-        : this.fillBaseYPlates;
+        ? Math.min(this.fillStartYPlates, beside[neighbour * 6 + 4] ?? this.fillStartYPlates)
+        : this.fillStartYPlates;
     const changed = level !== this.fillBaseYPlates;
     this.fillBaseYPlates = level;
     const moved = fill.align(this.fillAligned[0] ?? 0, this.fillAligned[1] ?? 0);
