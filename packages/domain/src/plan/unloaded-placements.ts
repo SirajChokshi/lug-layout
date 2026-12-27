@@ -40,7 +40,7 @@ export function leftOutIssuesInRoom(
     const point = points[i];
     if (point !== undefined && pointInRoom(room, point.x, point.z)) {
       const where = locationText(point.x, point.z, [region], (x, z) => rows.moduleAt(x, z));
-      out.push(leftOutIssue(`${point.label} (${where})`));
+      out.push(leftOutIssue(point.label, where));
     }
   }
 }
@@ -68,12 +68,12 @@ function unloadedIssue(label: string): PlanIssue {
   };
 }
 
-function leftOutIssue(label: string): PlanIssue {
+function leftOutIssue(label: string, where: string): PlanIssue {
   return {
     rule: "leftOut",
     severity: "error",
     placements: [],
-    message: `${label}. It was left out of its layout, so it isn't drawn, checked or counted.`,
+    message: `${label}. The piece ${where} was left out of its layout, so it isn't drawn, checked or counted.`,
     overhangMm: 0,
     overhangShownMm: 0,
     nearestTableMm: 0,

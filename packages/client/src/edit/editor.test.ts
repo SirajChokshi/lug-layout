@@ -3781,7 +3781,7 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
       [
         "realElements",
         "error",
-        "my-glowing-wall.ldr at stud 20, 20 uses 1 part and colour pair that was never produced: 3001 in Glow In Dark Opaque ×2.",
+        "my-glowing-wall.ldr (on Bench, 18 studs from the left and 19 studs from the back) uses 1 part and colour pair that was never produced: 3001 in Glow In Dark Opaque ×2.",
       ],
     ],
     blocking: 1,
@@ -3847,18 +3847,19 @@ it("warns without blocking when the pinned sets' inventories show a never-produc
       [
         "warning",
         false,
-        "2150-1 Train Station (1996) at stud 200, 100 uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
+        "2150-1 Train Station (1996) (on Board, 167 studs from the left and 87 studs from the back) uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
       ],
       [
         "warning",
         false,
-        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
+        "4554-1 Metro Station (1991) (on Board, 167 studs from the left and 287 studs from the back) uses 1 part and colour pair that was never produced: 3897 in White ×2 (sets 2150-1 and 4554-1 list upn0270 in White ×2, which LDraw has no part for).",
       ],
     ],
     realSet:
-      "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 24 pieces aren't in set 4554-1",
+      "2150-1 Train Station (1996) (on Board, 167 studs from the left and 87 studs from the back): 34 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) (on Board, 167 studs from the left and 287 studs from the back): 24 pieces aren't in set 4554-1",
     rereadUnchanged: true,
-    afterUndo: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
+    afterUndo:
+      "2150-1 Train Station (1996) (on Board, 167 studs from the left and 87 studs from the back): 34 pieces aren't in set 2150-1",
   });
 }, 120_000);
 
@@ -11027,7 +11028,7 @@ describe("adding a member's file to this world", () => {
     });
     expect({ baseplateInto, afterBaseplateClick }).toEqual({
       baseplateInto:
-        "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 0, 64",
+        "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green (64 studs forward from the layout's starting point)",
       afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
     });
   }, 120_000);
@@ -11384,15 +11385,47 @@ describe("replacing an updated module", () => {
       name: MODULE_FILE,
       replaced: 4,
       kept: [
-        { label: MODULE_FILE, x: 400, z: 0, reason: floating },
-        { label: MODULE_FILE, x: 800, z: 0, reason: expect.stringContaining("overlap") },
-        { label: MODULE_FILE, x: 1680, z: 640, reason: floating },
-        { label: MODULE_FILE, x: 2520, z: 640, reason: floating },
+        {
+          label: MODULE_FILE,
+          x: 400,
+          z: 0,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
+        {
+          label: MODULE_FILE,
+          x: 800,
+          z: 0,
+          reason: expect.stringContaining("overlap"),
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
+        {
+          label: MODULE_FILE,
+          x: 1680,
+          z: 640,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
+        {
+          label: MODULE_FILE,
+          x: 2520,
+          z: 640,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
       ],
     });
     expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: the copy at stud 20, 0: `,
+      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: the copy 20 studs right from the layout's starting point: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
@@ -11517,8 +11550,24 @@ describe("replacing an updated module", () => {
       name: MODULE_FILE,
       replaced: 1,
       kept: [
-        { label: MODULE_FILE, x: 1820, z: 640, reason: floating },
-        { label: MODULE_FILE, x: 1760, z: 640, reason: floating },
+        {
+          label: MODULE_FILE,
+          x: 1820,
+          z: 640,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
+        {
+          label: MODULE_FILE,
+          x: 1760,
+          z: 640,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
       ],
     });
     expect(posesOf(editor)).toEqual(
@@ -11577,8 +11626,24 @@ describe("replacing an updated module", () => {
       name: MODULE_FILE,
       replaced: 1,
       kept: [
-        { label: MODULE_FILE, x: 1820, z: 640, reason: floating },
-        { label: MODULE_FILE, x: 1760, z: 640, reason: floating },
+        {
+          label: MODULE_FILE,
+          x: 1820,
+          z: 640,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
+        {
+          label: MODULE_FILE,
+          x: 1760,
+          z: 640,
+          reason: floating,
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
       ],
     });
   }, 240_000);
@@ -11695,7 +11760,15 @@ describe("replacing an updated module", () => {
           z: 0,
           reason: expect.stringContaining("nothing here to rest on"),
         },
-        { label: MODULE_FILE, x: 0, z: 0, reason: expect.stringContaining("wouldn't hold") },
+        {
+          label: MODULE_FILE,
+          x: 0,
+          z: 0,
+          reason: expect.stringContaining("wouldn't hold"),
+          location: expect.stringMatching(
+            /(?:studs? .*(?:from|past)|at the layout's starting point)/u,
+          ),
+        },
       ],
     });
     expect(posesOf(editor)).toEqual(before);
@@ -11799,7 +11872,7 @@ describe("replacing a module after the first attempt", () => {
     expect(first).toEqual({
       offered: 1,
       text: expect.stringContaining(
-        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example. Left 1 as it was: the copy at stud 0, 0: the new version would overlap the ${MODULE_FILE} beside it, 6 studs to the right. The update stays offered for it.`,
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example. Left 1 as it was: the copy at the layout's starting point: the new version would overlap the ${MODULE_FILE} beside it, 6 studs to the right. The update stays offered for it.`,
       ),
       toast: "Update 1 placed copy",
     });
@@ -13057,9 +13130,13 @@ function unbuiltYardPiece(name: string, reason: string) {
 }
 
 function unbuiltYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
+  const where: Readonly<Record<string, string>> = {
+    "lamp.ldr": "on Table 1, 37 studs from the left and 42 studs from the back",
+    "sign.ldr": "on Table 1, 35 studs from the left and 17 studs from the back",
+  };
   return [
     "error",
-    `${name} from my-unbuilt-yard.mpd: ${reason}. It was left out of its layout, so it isn't drawn, checked or counted.`,
+    `${name} from my-unbuilt-yard.mpd: ${reason}. The piece ${where[name] ?? ""} was left out of its layout, so it isn't drawn, checked or counted.`,
   ];
 }
 
@@ -17077,7 +17154,7 @@ it("warns without blocking for the never-produced pairs a pinned set's own file 
       ...inEitherFile,
     ],
     realSets:
-      "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1; 2150-1 Train Station (1996) at stud 200, 300: 36 pieces aren't in set 2150-1",
+      "2150-1 Train Station (1996) (on Board, 167 studs from the left and 87 studs from the back): 36 pieces aren't in set 2150-1; 2150-1 Train Station (1996) (on Board, 167 studs from the left and 287 studs from the back): 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
 
@@ -18908,7 +18985,7 @@ async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
     coverageMatching: matching.coverage,
     mismatchedWider: editor.snapshot().roads.mismatchedCells,
     coverageWider: wider?.coverage.kind,
-    namedWider: wider?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
+    namedWider: wider?.issues.map((issue) => issue.message.split(" (on ")[0]).toSorted(),
     notMade: notMade.length,
     roadChecksNotMade: notMade
       .filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
@@ -25904,7 +25981,13 @@ it("keeps a click queued while the held item's tables load through another impor
   await settledChoice(editor);
 
   expect({ afterLanding, placed: posesOf(editor) }).toEqual({
-    afterLanding: { item: SET, x: 2_560, z: 0, rot: 0 },
+    afterLanding: {
+      item: SET,
+      x: 2_560,
+      z: 0,
+      rot: 0,
+      location: "128 studs right from the layout's starting point",
+    },
     placed: expect.arrayContaining([`${SET} 2560,0 y0`]),
   });
   expect(editor.snapshot().placements).toBe(2);
@@ -26240,7 +26323,8 @@ it("outlines the one plate a held 3811 would overlap among many placed plates by
   expect(editor.dump().placements.refId).toHaveLength(SPREAD_PLATES * SPREAD_PLATES);
   expect(blocked).toEqual(
     Array.from({ length: 6 }, () => ({
-      detail: "Magnetic · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 0, 0",
+      detail:
+        "Magnetic · 0° · Overlaps 3811 Baseplate 32 × 32, Green (at the layout's starting point)",
       outlined: 1,
     })),
   );
@@ -26657,7 +26741,8 @@ const TABLE_QUARTERS = [
   [320, 320],
 ] as const;
 
-const PLATE_HIT = "Overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16";
+const PLATE_HIT =
+  "Overlaps 3811 Baseplate 32 × 32, Green (16 studs left and 16 studs back from the layout's starting point)";
 const FOUR_PLATES_REFILLED = [
   "ldraw:3497@2 -400,-80 y0",
   "ldraw:3497@2 -80,400 y0",
@@ -27327,7 +27412,7 @@ it("my own capped brick held over the end of my own track-container module's tra
 }, 120_000);
 
 const MODULE_STRANDS_THE_BRICK =
-  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
+  "my-module: overlaps 3811 Baseplate 32 × 32, Green (16 studs left and 16 studs back from the layout's starting point) · can't replace the plates under it: brick-2x4 would be left without support";
 
 it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
@@ -29339,7 +29424,7 @@ it("runs clicks made on my own module while one waits for the hole world in orde
     queuedPlacement,
     afterOneUndo: posesOf(editor),
   }).toEqual({
-    shownQueued: { item: module, x: 0, z: 0, rot: 0 },
+    shownQueued: { item: module, x: 0, z: 0, rot: 0, location: "at the layout's starting point" },
     placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
     refusedClicks: 1,
     refusal: "Overlaps another pin-hole-module",
@@ -29361,7 +29446,16 @@ it("putting my own module down while a click on it waits for the hole world canc
   await holeWorldLoaded();
 
   expect({ meanwhile, placed: posesOf(editor), held: editor.snapshot().activeItem }).toEqual({
-    meanwhile: { held: module, queued: { item: module, x: 1280, z: 0, rot: 0 } },
+    meanwhile: {
+      held: module,
+      queued: {
+        item: module,
+        x: 1280,
+        z: 0,
+        rot: 0,
+        location: "64 studs right from the layout's starting point",
+      },
+    },
     placed: [`${module} 1280,0 y0`],
     held: null,
   });
@@ -29767,7 +29861,7 @@ it("a group of my own modules held over plates on a locked layer is refused nami
     selected: 2,
     held: {
       refusal:
-        'my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -96, 0 · 3811 Baseplate 32 × 32, Green is on locked layer "Locked", so it can\'t be replaced',
+        "my-module: overlaps 3811 Baseplate 32 × 32, Green (96 studs left from the layout's starting point) · 3811 Baseplate 32 × 32, Green is on locked layer \"Locked\", so it can't be replaced",
       lifts: 0,
     },
     after: before,
@@ -30216,7 +30310,7 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
 }, 120_000);
 
 function cornerAcrossTheSeam(moves: string): string {
-  return `Track carried by my-mils-corner.ldr at stud 80, 16 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves} If these tables are one fixed top, mark them as one top under Tables.`;
+  return `Track carried by my-mils-corner.ldr (on Table 1, 78.3 studs from the left and 16 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves} If these tables are one fixed top, mark them as one top under Tables.`;
 }
 
 it("snaps a held generated MILS partner, from 3 and from 4 studs along its pinned module's seam and from 1 and 2 studs pressed into the module at 3 along, to the nearest seam mate on the table, 1 stud along with 2 pins seated, never to the pose 3 plates up where 1 pin seats though it's nearer in space", async () => {
@@ -31140,7 +31234,7 @@ it("moves what stands on a dragged table alone with it as one undo step, leaves 
       status: "refused",
       headline: "Move the table and what stands on it",
       detail:
-        '3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud -48, 16; untick "Dragging a table moves what stands on it" to move the table alone',
+        '3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green (outside Table 1, 16 studs past the left edge and 16 studs from the back); untick "Dragging a table moves what stands on it" to move the table alone',
     },
   });
   expect(alone).toEqual({ ...redone, table: -1280, undoDepth: redone.undoDepth + 1 });
@@ -32133,7 +32227,8 @@ it("names the pillar that keeps a user's own track module at a table's outer edg
   plans.updatePlan(planId, { maxReachMm: 700 });
   const pastTheLimit = await reach();
 
-  const at = "my-track-module-fixed.ldr at stud 112, 66 is out of reach";
+  const at =
+    "my-track-module-fixed.ldr (on Club table, 95.6 studs from the left and 0 studs from the back) is out of reach";
   expect({ flushAtTheEdge, behindThePillar, pastTheLimit }).toEqual({
     flushAtTheEdge: [],
     behindThePillar: [`${at}: Pillar B is in the way.`],
@@ -34079,7 +34174,8 @@ describe("selection groups", () => {
 
     expect(editOutcome(editor)).toEqual({
       poses: laid,
-      refusal: "Can't turn the group. custom-cottage: overlaps custom-cottage at stud 0, 16",
+      refusal:
+        "Can't turn the group. custom-cottage: overlaps custom-cottage (16 studs forward from the layout's starting point)",
       undoDepth: 3,
     });
   }, 120_000);
@@ -35838,7 +35934,13 @@ it("places nothing while an item's connector tables load, and places a click mad
         placements: 0,
         refusedClicks: 0,
         reason: null,
-        queuedPlacement: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
+        queuedPlacement: {
+          item: BASEPLATE,
+          x: 640,
+          z: 640,
+          rot: 0,
+          location: "32 studs right and 32 studs forward from the layout's starting point",
+        },
       },
       whileHeld: { pendingItem: BASEPLATE, placements: 0 },
       placed: [expect.stringMatching(/ 640,640 y0$/u)],
@@ -35886,8 +35988,20 @@ it("keeps a click made while an item loads through the pointer leaving that stud
   await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull());
 
   expect({ queued, afterMove, placed: posesOf(editor) }).toEqual({
-    queued: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
-    afterMove: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
+    queued: {
+      item: BASEPLATE,
+      x: 640,
+      z: 640,
+      rot: 0,
+      location: "32 studs right and 32 studs forward from the layout's starting point",
+    },
+    afterMove: {
+      item: BASEPLATE,
+      x: 640,
+      z: 640,
+      rot: 0,
+      location: "32 studs right and 32 studs forward from the layout's starting point",
+    },
     placed: [`${BASEPLATE} 640,640 y0`],
   });
 }, 120_000);
@@ -35923,7 +36037,13 @@ it("opens another world with nothing held when a placement click waits with a fo
   }).toEqual({
     whileWaiting: {
       pendingItem: BASEPLATE,
-      queuedPlacement: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
+      queuedPlacement: {
+        item: BASEPLATE,
+        x: 640,
+        z: 640,
+        rot: 0,
+        location: "32 studs right and 32 studs forward from the layout's starting point",
+      },
     },
     opened: { mode: "select", activeItem: null, pendingItem: null },
     settled: { mode: "select", activeItem: null, pendingItem: null, queuedPlacement: null },
@@ -36719,14 +36839,15 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     placed: 1,
     refused: 1,
     alreadyThere: 1,
-    reason: "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 82, 16",
+    reason:
+      "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green (82 studs right and 16 studs forward from the layout's starting point)",
     undo: "fill (1 placement)",
   });
   expect(said).toEqual({
     status: "partly-applied",
     headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
     detail: expect.stringMatching(
-      /^3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
+      /^3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green \([^)]*\); the same part is already there$/u,
     ),
   });
   expect(undone).toEqual({
@@ -43330,7 +43451,9 @@ it("keeps a plan's overlap and support after every edit exactly as reopening the
   expect(loaded.filter((issue) => !MAPPING_WARNINGS.has(issue.split(":")[0] ?? ""))).toEqual([
     expect.stringMatching(/^overlap: /u),
     expect.stringMatching(/^overlap: /u),
-    expect.stringMatching(/^unsupported: brick-2x4 at stud 28, 26 /u),
+    expect.stringMatching(
+      /^unsupported: brick-2x4 \(on Table 1, 26 studs from the left and 25 studs from the back\) /u,
+    ),
   ]);
   for (const { incremental, reopened } of Object.values(steps)) {
     expect(incremental).toEqual(reopened);
@@ -43965,7 +44088,7 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
         /\d+ · my-yard-with-dead-end-sidings\.ldr has \d+ part and colour pairs that can't be checked against real elements/gu,
       ) ?? [],
   }).toEqual({
-    inTheApp: 5,
+    inTheApp: 2,
     onTheSheet: [],
     fromTheTable: issues.flatMap((issue) =>
       issue.end === undefined
@@ -44135,12 +44258,16 @@ it.each([
     z: 0,
     yPlates: 0,
     rows: [
-      ["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`],
+      [
+        "unsupported",
+        "error",
+        `${MY_SHED} (on Table 1, 30 studs from the left and 31 studs from the back) ${NOT_HELD}`,
+      ],
       [
         "overlap",
         "error",
         expect.stringMatching(
-          /^my-shed\.ldr at stud 0, 0 overlaps Train Track 9V Straight #\d\.$/u,
+          /^my-shed\.ldr \(on Table 1, 30 studs from the left and 31 studs from the back\) overlaps Train Track 9V Straight #\d\.$/u,
         ),
       ],
     ],
@@ -44149,7 +44276,13 @@ it.each([
     where: "raised clear above the track with nothing holding it",
     z: 0,
     yPlates: SHED_RAISED_CLEAR_PLATES,
-    rows: [["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`]],
+    rows: [
+      [
+        "unsupported",
+        "error",
+        `${MY_SHED} (on Table 1, 30 studs from the left and 31 studs from the back) ${NOT_HELD}`,
+      ],
+    ],
   },
 ])(
   "checks a reopened world file in which a user's own shed stands $where against laid track, beside a user's signal seated on a sleeper stud of the user's own 9V siding, which mates with it and isn't listed",
@@ -44281,7 +44414,7 @@ it("judges a user's siding joined to laid track by its parts' real solids the sa
       [
         "error",
         expect.stringMatching(
-          /^my-gantry-siding\.ldr at stud 32, 0 overlaps Train Track 9V Straight #\d\.$/u,
+          /^my-gantry-siding\.ldr \(on Table 1, 69\.5 studs from the left and 42 studs from the back\) overlaps Train Track 9V Straight #\d\.$/u,
         ),
       ],
     ],
@@ -44568,7 +44701,12 @@ describe("worlds the round-2 critic hand-edited", () => {
       laid: 31,
       trains: [[LOCOMOTIVE, true]],
       note: "1 track piece couldn't be loaded: 2859c01x. It's kept in the world file but not drawn or counted.",
-      listed: [["track 0", "track piece 2859c01x at stud 79, 36"]],
+      listed: [
+        [
+          "track 0",
+          "track piece 2859c01x (79 studs right and 36 studs forward from the layout's starting point)",
+        ],
+      ],
       marked: ["Not loaded: track piece 2859c01x"],
       kept: unknownTrackIn(opened.source.shards),
       indices: Array.from({ length: 32 }, (_, i) => i),
@@ -44713,10 +44851,16 @@ describe("worlds the round-2 critic hand-edited", () => {
       counted: { before: 4, after: 3 },
       before: {
         listed: [
-          ["placement 0", "99999 in Red at stud -30, 5"],
-          ["placement 1", "99999-1 in Red at stud -32, 32"],
-          ["placement 2", "3811 in colour 9999 at stud 0, 0"],
-          ["placement 3", "3811zz in Green at stud 0, 32"],
+          [
+            "placement 0",
+            "99999 in Red (30 studs left and 5 studs forward from the layout's starting point)",
+          ],
+          [
+            "placement 1",
+            "99999-1 in Red (32 studs left and 32 studs forward from the layout's starting point)",
+          ],
+          ["placement 2", "3811 in colour 9999 (at the layout's starting point)"],
+          ["placement 3", "3811zz in Green (32 studs forward from the layout's starting point)"],
         ],
         marked: [
           "Not loaded: 99999 in Red",
@@ -45477,7 +45621,12 @@ it("lists two switches of one part on one line of a printed plan's key and names
     run: texts.find((text) => text.startsWith("Track run")),
     issuesOnSwitches: texts
       .filter((text) => text.startsWith("· Error") && text.includes("Switch"))
-      .map((text) => text.slice(text.indexOf(" on ") + 4)),
+      .map((text) =>
+        text.slice(
+          text.indexOf("Open end of ") + "Open end of ".length,
+          text.indexOf(" on Table 1,"),
+        ),
+      ),
   }).toEqual({
     levers: ["branching", "straight"],
     run: "Track run, 6 pieces: 4 × Train Track 9V Straight, 2 × Train Track 9V Switch Right · error: open end",
@@ -47297,7 +47446,7 @@ it("names the train whose track reaches a custom gantry, not a train of the same
   ).toEqual([
     [
       "error",
-      `my-gantry.ldr at stud 28, 23 is in the way of the ${CABOOSE_NAME} of ${CABOOSE_NAME} + 1: the train sweeps into it as it runs past on a straight.`,
+      `my-gantry.ldr (on Table 1, 75 studs from the left and 70 studs from the back) is in the way of the ${CABOOSE_NAME} of ${CABOOSE_NAME} + 1: the train sweeps into it as it runs past on a straight.`,
     ],
   ]);
 }, 180_000);
@@ -51976,7 +52125,8 @@ describe("the model a refusal names, for a given world however it was reached", 
         x: 200 + DROP_BETWEEN_BRICKS_X - GRAB_AT_EAST_EDGE_X,
         z: 1600,
         rot: 0,
-        reason: "brick-2x4: overlaps brick-2x4 at stud 10, 80",
+        reason:
+          "brick-2x4: overlaps brick-2x4 (10 studs right and 80 studs forward from the layout's starting point)",
       },
     };
     expect(shown).toEqual([expected, expected]);
@@ -52330,8 +52480,8 @@ it("holds a user's Technic brick hanging on a user's pinned brick at a user's mo
   }
 
   const pairUnheld = [
-    "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
-    "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+    "my-pinned-brick.ldr (on Table 1, 63 studs from the left and 47 studs from the back) isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr (on Table 1, 64 studs from the left and 47 studs from the back) isn't held: what holds it doesn't reach the table.",
   ];
   expect(unheld).toEqual({
     onModule: [],
@@ -52414,9 +52564,9 @@ it("says a user's plate set on a floating pinned pair while its studs are checke
   await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 0);
 
   const unheldStack = [
-    "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
-    "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
-    "my-plate.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+    "my-pinned-brick.ldr (on Table 1, 63 studs from the left and 47 studs from the back) isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr (on Table 1, 64 studs from the left and 47 studs from the back) isn't held: what holds it doesn't reach the table.",
+    "my-plate.ldr (on Table 1, 64 studs from the left and 47 studs from the back) isn't held: what holds it doesn't reach the table.",
   ];
   expect({ checking, whileChecking, studsLanded: await unheld() }).toEqual({
     checking: 1,
@@ -53297,7 +53447,11 @@ it("offers and holds a user's platform seated one plate up on a laid 9V straight
     },
     lifted: {
       placed: [`${platform} 80,80 y2`],
-      unsupported: [expect.stringMatching(/^my-platform\.ldr at stud 4, 4 isn't held/u)],
+      unsupported: [
+        expect.stringMatching(
+          /^my-platform\.ldr \(on Table 1, 34 studs from the left and 35 studs from the back\) isn't held/u,
+        ),
+      ],
     },
   });
 }, 240_000);
@@ -58596,11 +58750,11 @@ it("judges a user's own run-frame track by its outlines: a turned R40 run across
     held: ["would overhang the tables and stand across a table seam"],
     curvedPieces: 16,
     curved: [
-      'trackSeam: Track carried by my-turned-r40-run.ldr at stud 16, -9 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+      'trackSeam: Track carried by my-turned-r40-run.ldr (on Table 1, 113.5 studs from the left and 58.5 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
     ],
     spurred: [
-      "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr at stud 3, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
-      'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr at stud 3, 0 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+      "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+      'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
     ],
   });
 }, 240_000);
