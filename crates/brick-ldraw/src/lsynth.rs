@@ -39,7 +39,8 @@ impl SynthBlock<'_> {
     }
 
     fn synthesized(&self, at: usize) -> bool {
-        self.regions.iter().any(|&(from, to)| from <= at && at < to)
+        let next = self.regions.partition_point(|&(_, to)| to <= at);
+        self.regions.get(next).is_some_and(|&(from, _)| from <= at)
     }
 
     fn color(&self, inherited: u32, segment: u32) -> u32 {
@@ -101,6 +102,7 @@ pub(crate) struct LsynthWalk {
     provenance: Vec<Vec<String>>,
     uses: Vec<Vec<(String, usize)>>,
     instance_element: Vec<i32>,
+    use_places: HashMap<usize, HashMap<String, usize>>,
 }
 
 impl LsynthWalk {
@@ -116,12 +118,17 @@ impl LsynthWalk {
     fn assign(&mut self, element: usize, reference: &str) {
         self.instance_element
             .push(i32::try_from(element).unwrap_or(NO_ELEMENT));
-        let Some(uses) = self.uses.get_mut(element) else {
+        if !self.labels[element].is_empty() {
             return;
-        };
-        match uses.iter_mut().find(|(name, _)| name == reference) {
-            Some((_, count)) => *count += 1,
-            None => uses.push((reference.to_string(), 1)),
+        }
+        let uses = &mut self.uses[element];
+        let places = self.use_places.entry(element).or_default();
+        match places.get(reference) {
+            Some(&place) => uses[place].1 += 1,
+            None => {
+                places.insert(reference.to_string(), uses.len());
+                uses.push((reference.to_string(), 1));
+            }
         }
     }
 
@@ -212,7 +219,12 @@ impl<'a> SectionSynth<'a> {
             inherited,
             color,
         } = *instance;
-        let block = self.blocks.iter().position(|block| block.holds(at));
+        let next = self.blocks.partition_point(|block| block.end <= at);
+        let block = self
+            .blocks
+            .get(next)
+            .is_some_and(|block| block.holds(at))
+            .then_some(next);
         match block {
             Some(index) if lsynth_part || self.blocks[index].synthesized(at) => {
                 let element = match self.block_elements.get(&index) {

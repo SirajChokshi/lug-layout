@@ -190,3 +190,29 @@ fn a_title_of_thousands_of_letters_is_not_kept_whole_for_each_time_its_hose_is_p
         .collect();
     assert_eq!(notes, [LONGEST_LABEL + 1; 2]);
 }
+
+#[test]
+fn a_hose_of_two_hundred_thousand_differently_named_segments_is_grouped_without_comparing_them_all()
+{
+    let segments = 200_000;
+    let mut lines = vec![
+        "0 FILE main.ldr".to_string(),
+        "0 SYNTH BEGIN".to_string(),
+        "0 SYNTH SYNTHESIZED BEGIN".to_string(),
+    ];
+    lines.extend((0..segments).map(|at| placed(BLACK, &format!("segment-{at:06}.dat"))));
+    lines.push("0 SYNTH SYNTHESIZED END".to_string());
+    lines.push("0 SYNTH END".to_string());
+    for _ in 0..segments {
+        lines.push("0 SYNTH BEGIN BAND 0".to_string());
+        lines.push(placed(BLACK, "string.dat"));
+        lines.push("0 SYNTH END".to_string());
+    }
+    lines.extend(lsynth_part("string.dat", "LSynth string"));
+    let found = groups(&lines);
+    assert_eq!(found.labels.len(), segments + 1);
+    let expected: Vec<i32> = std::iter::repeat_n(0, segments)
+        .chain(1..=segments as i32)
+        .collect();
+    assert_eq!(found.instance_element, expected);
+}
