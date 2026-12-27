@@ -52,6 +52,9 @@ export function boxSeatOf<M>(
 export const LAYOUT_PROTOCOL = 97;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
+export const COVER_LOAD_SEAMS = 10;
+export const COVER_SEAMS = 11;
+export const COVER_SEAM_MOVES = 12;
 const BOUNDS_GROW_FLOATS = 8;
 
 export interface BoundsGrowth {
@@ -1020,7 +1023,6 @@ export const PLAN_ASK_PLACE = 4;
 export const PLAN_ASK_TABLES = 5;
 export const PLAN_ASK_MARKS = 6;
 export const PLAN_ASK_CURVE_SEAM = 8;
-export const PLAN_ASK_RECTS_SEAM = 9;
 export const PLAN_ASK_BOUNDS_SEAM = 10;
 export const PLAN_PLACE_ON_TABLE = 1;
 export const PLAN_PLACE_OVER_OBSTACLE = 2;
@@ -2265,7 +2267,6 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   overlap: 2,
 };
 const UNSEATABLE_OP = 3;
-const TABLE_SEAM_OP = 8;
 const BOUNDS_MEET_SEAM_OP = 9;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
@@ -2931,11 +2932,7 @@ export class LayoutKernel {
     }
     this.plugins = this.listPlugins();
     installTrackDrag(this);
-    useSeamEngine(
-      (seam, seamAt, rects, count, slackLdu) =>
-        this.rectsCrossSeam(seam, seamAt, rects, count, slackLdu),
-      (seams, bounds, offset) => this.boundsMeetSeam(seams, bounds, offset),
-    );
+    useSeamEngine((seams, bounds, offset) => this.boundsMeetSeam(seams, bounds, offset));
   }
 
   static ofShapes(shapes: object): LayoutKernel {
@@ -3822,13 +3819,6 @@ export class LayoutKernel {
   }
 
   trackPlanStaged(words: Uint32Array, floats: Float64Array): Int32Array {
-    if (words[3] === PLAN_ASK_RECTS_SEAM) {
-      return Int32Array.of(
-        this.rectsCrossSeam(floats, 0, floats.subarray(6), words[4] ?? 0, floats[5] ?? Number.NaN)
-          ? 1
-          : 0,
-      );
-    }
     if (words[3] === PLAN_ASK_BOUNDS_SEAM) {
       return Int32Array.of(this.boundsMeetSeam(floats.subarray(6), floats, 0) ? 1 : 0);
     }
@@ -6416,7 +6406,8 @@ export class LayoutKernel {
 
   cover(op: number, set: number, count: number, by: number, regrow: boolean): number {
     const status = this.exports.brr_layout_cover(op, set, count, by);
-    if (regrow) this.coverBase = this.stageFloats(0);
+    if (regrow || op === COVER_SEAMS || op === COVER_SEAM_MOVES)
+      this.coverBase = this.stageFloats(0);
     else if (this.floatView.buffer !== this.exports.memory.buffer)
       this.coverBase = this.stageFloats(0);
     else this.viewMemory();
@@ -7005,24 +6996,6 @@ export class LayoutKernel {
         fixedYLdu ?? tablePlates,
       ),
     );
-  }
-
-  rectsCrossSeam(
-    seam: Float64Array,
-    seamAt: number,
-    rects: Float64Array,
-    count: number,
-    slackLdu: number,
-  ): boolean {
-    const floats = 6 + count * 4;
-    const at = (this.exports.brr_layout_floats(floats) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
-    const staged = this.memoryFloats();
-    for (let k = 0; k < 5; k++) staged[at + k] = seam[seamAt + k] ?? Number.NaN;
-    staged[at + 5] = slackLdu;
-    for (let k = 0; k < count * 4; k++) staged[at + 6 + k] = rects[k] ?? Number.NaN;
-    const status = this.exports.brr_layout_check(TABLE_SEAM_OP, count);
-    if (status < 0) throw this.failure(status);
-    return status === 1;
   }
 
   boundsMeetSeam(seams: Float64Array, bounds: Float64Array, offset: number): boolean {

@@ -1,5 +1,8 @@
 import {
   HOVER_FOLLOW,
+  UNSEATABLE_CONNECTOR_FLOATS,
+  UNSEATABLE_SECTION_FLOATS,
+  type KernelEncodedConnectors,
   HOVER_REPLY,
   EDIT_CHECK_CODES,
   LAYOUT_ASK,
@@ -21,7 +24,6 @@ import {
   TRACK_DRAG_RAMP_DRAG,
   bindShapeMates,
   useSeamEngine,
-  PLAN_ASK_RECTS_SEAM,
   PLAN_ASK_BOUNDS_SEAM,
   type WorkerEditCheck,
   PLAN_ASK_TABLES,
@@ -61,6 +63,7 @@ import {
   type LayoutReply,
   type LayoutRequest,
   type ModelConnectors,
+  type PackedSlanted,
   type ModelDefinition,
   type NetworkMember,
   type PartSolid,
@@ -225,7 +228,13 @@ function stagedHash(value: unknown, seed = 2166136261): number {
   if (ArrayBuffer.isView(value)) {
     const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     hash = Math.imul(hash ^ bytes.length, 16777619);
-    for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ (bytes[i] ?? 0), 16777619);
+    let i = 0;
+    if (value.byteOffset % 4 === 0) {
+      const words = new Uint32Array(value.buffer, value.byteOffset, value.byteLength >>> 2);
+      for (let w = 0; w < words.length; w++) hash = Math.imul(hash ^ (words[w] ?? 0), 16777619);
+      i = words.length * 4;
+    }
+    for (; i < bytes.length; i++) hash = Math.imul(hash ^ (bytes[i] ?? 0), 16777619);
     return hash >>> 0;
   }
   if (value !== null && typeof value === "object") {
@@ -248,7 +257,15 @@ function sameStaged(a: unknown, b: unknown): boolean {
     if (a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
     const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
     const y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    let i = 0;
+    if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+      const count = a.byteLength >>> 2;
+      const xw = new Uint32Array(a.buffer, a.byteOffset, count);
+      const yw = new Uint32Array(b.buffer, b.byteOffset, count);
+      for (let w = 0; w < count; w++) if (xw[w] !== yw[w]) return false;
+      i = count * 4;
+    }
+    for (; i < x.length; i++) if (x[i] !== y[i]) return false;
     return true;
   }
   const keys = Object.keys(a);
@@ -326,6 +343,7 @@ export class LayoutPending extends Error {
 export const LAYOUT_PENDING = new LayoutPending();
 
 const EDITOR_TICKETS = 256;
+const SLANTED_MATRIX_FLOATS = 12;
 const ANY_WORLD = "any|";
 
 function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
@@ -341,6 +359,89 @@ function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
     connectors: { count: model.connectors.count, floats: model.connectors.floats.slice() },
     sites: { count: model.sites.count, floats: model.sites.floats.slice() },
   };
+}
+
+const UNSEATABLE_SHAPE_AT = 7;
+const UNSEATABLE_SECTIONS_AT = 10;
+
+interface WarmShape {
+  readonly bits: Uint32Array;
+  readonly from: number;
+  readonly length: number;
+}
+
+type WarmShapes = Map<number, WarmShape[]>;
+
+function sameWarmShape(a: WarmShape, bits: Uint32Array, from: number, length: number): boolean {
+  if (a.length !== length) return false;
+  for (let k = 0; k < length; k++) if (a.bits[a.from + k] !== bits[from + k]) return false;
+  return true;
+}
+
+function warmConnectors(
+  encoded: KernelEncodedConnectors,
+  seen: WarmShapes,
+): KernelEncodedConnectors {
+  const floats = encoded.floats;
+  const bits = new Uint32Array(floats.buffer, floats.byteOffset, floats.length * 2);
+  const starts: number[] = [];
+  const lengths: number[] = [];
+  let length = 0;
+  let at = 0;
+  let previousFrom = -1;
+  let previousLength = -1;
+  for (let k = 0; k < encoded.count; k++) {
+    const sections = floats[at + UNSEATABLE_SECTIONS_AT];
+    if (sections === undefined || !Number.isSafeInteger(sections) || sections < 0)
+      return { count: encoded.count, floats: floats.slice() };
+    const size = UNSEATABLE_CONNECTOR_FLOATS + sections * UNSEATABLE_SECTION_FLOATS;
+    if (at + size > floats.length) return { count: encoded.count, floats: floats.slice() };
+    const from = (at + UNSEATABLE_SHAPE_AT) * 2;
+    const words = (size - UNSEATABLE_SHAPE_AT) * 2;
+    let repeated = previousLength === words;
+    if (repeated) {
+      for (let w = 0; w < words; w++) {
+        if (bits[previousFrom + w] !== bits[from + w]) {
+          repeated = false;
+          break;
+        }
+      }
+    }
+    if (!repeated) {
+      let hash = 2166136261;
+      for (let w = from; w < from + words; w++) hash = Math.imul(hash ^ (bits[w] ?? 0), 16777619);
+      const bucket = seen.get(hash);
+      let known = false;
+      if (bucket !== undefined) {
+        for (const shape of bucket) {
+          if (sameWarmShape(shape, bits, from, words)) {
+            known = true;
+            break;
+          }
+        }
+      }
+      if (!known) {
+        const shape = { bits, from, length: words };
+        if (bucket === undefined) seen.set(hash, [shape]);
+        else bucket.push(shape);
+        starts.push(at);
+        lengths.push(size);
+        length += size;
+      }
+      previousFrom = from;
+      previousLength = words;
+    }
+    at += size;
+  }
+  const out = new Float64Array(length);
+  let to = 0;
+  for (let k = 0; k < starts.length; k++) {
+    const from = starts[k] ?? 0;
+    const size = lengths[k] ?? 0;
+    out.set(floats.subarray(from, from + size), to);
+    to += size;
+  }
+  return { count: starts.length, floats: out };
 }
 
 const connectorArrays = new WeakMap<Float64Array, number>();
@@ -369,11 +470,22 @@ function connectorKey(model: KernelConnectorModel): string {
   ].join(";");
 }
 
+const KEY_CHUNK = 8192;
+
+function binaryKey(value: Uint32Array | Float64Array): string {
+  const pairs = new Uint16Array(value.buffer, value.byteOffset, value.byteLength / 2);
+  let text = `${value.byteLength}:`;
+  for (let i = 0; i < pairs.length; i += KEY_CHUNK) {
+    text += Reflect.apply(String.fromCharCode, null, pairs.subarray(i, i + KEY_CHUNK));
+  }
+  return text;
+}
+
 function stagedKey(staged: StagedModelTable): string {
   const jobs = (staged.jobs ?? [])
     .map(
       (job) =>
-        `${job.op},${job.a},${job.b},${job.c},${job.words.join(",")},${job.floats.join(",")}`,
+        `${job.op},${job.a},${job.b},${job.c},${binaryKey(job.words)},${binaryKey(job.floats)}`,
     )
     .join("|");
   return [
@@ -381,8 +493,8 @@ function stagedKey(staged: StagedModelTable): string {
     staged.faces,
     staged.instances,
     staged.submodels,
-    staged.words.join(","),
-    staged.floats.join(","),
+    binaryKey(staged.words),
+    binaryKey(staged.floats),
     jobs,
   ].join(";");
 }
@@ -1779,7 +1891,6 @@ export class LayoutLink {
       body: id,
       model,
       item,
-      facts,
       staged,
       stagedModel: modelData,
     });
@@ -1795,11 +1906,8 @@ export class LayoutLink {
     this.registeredByModel.set(model, entry);
   }
 
-  registerModel(
-    model: ModelConnectors,
-    definition: Omit<ModelDefinition, "model" | "staged">,
-  ): void {
-    const staged = stagedModel(model, definition.instances.matrices);
+  registerModel(model: ModelConnectors, matrices: Float64Array): void {
+    const staged = stagedModel(model, matrices);
     const hash = stagedHash(staged);
     const known = this.registeredModels.get(hash);
     for (const entry of known ?? []) {
@@ -1810,11 +1918,7 @@ export class LayoutLink {
     }
     const id = this.nextId++;
     this.modelIds.set(model, id);
-    this.models.push({
-      ...definition,
-      model: id,
-      staged,
-    });
+    this.models.push({ model: id, staged });
     const entry: RegisteredDefinition = { model: id, body: -1, item: "", staged, stagedBody: null };
     if (known) known.push(entry);
     else this.registeredModels.set(hash, [entry]);
@@ -2108,8 +2212,26 @@ export class LayoutLink {
     return answer.op === "recheckNeighbours" ? answer.neighbours : new Int32Array(0);
   }
 
-  slantedHold(body: PlacementBody, raw: Float64Array, slanted: boolean): void {
-    this.editorEdit({ op: "slantedHold", body: this.bodyId(body), raw: raw.slice(), slanted });
+  slantedHold(body: PlacementBody, raw: PackedSlanted, slanted: boolean): void {
+    const id = this.bodyId(body);
+    const model = this.modelIds.get(body.model);
+    const entry = model === undefined ? undefined : this.registeredByModel.get(model);
+    const registered = entry?.body === id ? entry.staged.matrices : undefined;
+    const length = raw.instances * SLANTED_MATRIX_FLOATS;
+    const shared =
+      raw.matrices !== null &&
+      registered !== undefined &&
+      registered.length >= length &&
+      sameStaged(raw.matrices.subarray(0, length), registered.subarray(0, length));
+    const packed: PackedSlanted = {
+      instances: raw.instances,
+      connectors: raw.connectors,
+      matrices: shared ? null : (raw.matrices?.slice() ?? null),
+      templates: raw.templates.slice(),
+      starts: raw.starts.slice(),
+      parts: raw.parts.slice(),
+    };
+    this.editorEdit({ op: "slantedHold", body: id, raw: packed, slanted });
   }
 
   slantedRelease(body: PlacementBody): void {
@@ -2214,7 +2336,22 @@ export class LayoutLink {
   }
 
   unseatableWarm(held: KernelConnectorModel): void {
-    this.editorEdit({ op: "unseatableWarm", held: connectorModelCopy(held) });
+    const seen: WarmShapes = new Map();
+    this.editorEdit({
+      op: "unseatableWarm",
+      held: {
+        owner: held.owner,
+        pose: {
+          x: held.pose.x,
+          z: held.pose.z,
+          yPlates: held.pose.yPlates,
+          rot: held.pose.rot,
+        },
+        shift: [held.shift[0], held.shift[1], held.shift[2]],
+        connectors: warmConnectors(held.connectors, seen),
+        sites: warmConnectors(held.sites, seen),
+      },
+    });
   }
 
   unseatableOwner(
@@ -2350,22 +2487,6 @@ export class LayoutLink {
 
   private seamFloats = new Float64Array(64);
 
-  private readonly remoteRectsCrossSeam = (
-    seam: Float64Array,
-    seamAt: number,
-    rects: Float64Array,
-    count: number,
-    slackLdu: number,
-  ): boolean => {
-    const length = 6 + count * 4;
-    if (this.seamFloats.length < length) this.seamFloats = new Float64Array(length * 2);
-    const floats = this.seamFloats;
-    for (let k = 0; k < 5; k++) floats[k] = seam[seamAt + k] ?? Number.NaN;
-    floats[5] = slackLdu;
-    for (let k = 0; k < count * 4; k++) floats[6 + k] = rects[k] ?? Number.NaN;
-    return this.askSeam(PLAN_ASK_RECTS_SEAM, count, length);
-  };
-
   private readonly remoteBoundsMeetSeam = (
     seams: Float64Array,
     bounds: Float64Array,
@@ -2394,7 +2515,7 @@ export class LayoutLink {
   private readonly seamWords = new Uint32Array(5);
 
   private useWorkerSeams(): void {
-    useSeamEngine(this.remoteRectsCrossSeam, this.remoteBoundsMeetSeam);
+    useSeamEngine(this.remoteBoundsMeetSeam);
   }
 
   private readonly runFrameWaits = new Map<
@@ -2922,7 +3043,7 @@ export class LayoutLink {
   private readonly roadSurfaces = new Map<string, BuiltRoadSurface>();
 
   roadsParts(parts: RoadParts): BuiltRoadSurface {
-    const key = `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${parts.floats.join(",")}|${parts.words.join(",")}`;
+    const key = `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${binaryKey(parts.floats)}|${binaryKey(parts.words)}`;
     const known = this.roadSurfaces.get(key);
     if (known) return known;
     const words = this.request();
