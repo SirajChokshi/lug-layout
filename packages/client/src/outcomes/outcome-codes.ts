@@ -131,6 +131,7 @@ export const REASON = {
   planFile: WORLD_FILE_REASON.plan,
   zipFile: "lug:zip-file",
   mapFile: "lug:map-file",
+  besideMap: "lug:beside-map",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
