@@ -37,8 +37,8 @@ function placeTexts(
 ): void {
   notes.projectTexts(points);
   notes.projectLegends(points, notes.texts().length * TEXT_PROJECTION_FLOATS);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
   for (let i = 0; i < count; i++) {
     const node = layer.children[i];
     if (!(node instanceof SVGGElement) || node.transform.baseVal.numberOfItems === 0) continue;

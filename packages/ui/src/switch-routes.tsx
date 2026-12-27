@@ -56,8 +56,8 @@ function placeLegs(
   nodes: Array<LegNodes | null>,
 ): void {
   routes.project(points);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
   const groups = layer.children;
   for (let l = 0; l < view.legs.length; l++) {
     const leg = view.legs[l];

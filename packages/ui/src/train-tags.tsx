@@ -44,8 +44,8 @@ function placeTags(
   placed: Array<PlacedLabel | null>,
 ): void {
   play.projectTrains(points);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
   const nodes = tagNodes(layer, count);
   for (let i = 0; i < count; i++) {
     let tag = placed[i] ?? null;
@@ -139,8 +139,8 @@ function placeRouteLines(
   points: Float64Array,
 ): void {
   play.projectRouteLines(points);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
   const nodes = layer.children;
   for (let l = 0; l < routes.lines.length; l++) {
     const line = routes.lines[l];

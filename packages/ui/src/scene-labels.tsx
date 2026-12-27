@@ -83,8 +83,8 @@ function placeLabels(
   notes: INoteEditSession,
 ): void {
   editor.projectLabels(points);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
   const nodes = layer.children;
   const room = (notes.texts().length + notes.legends().length) * NOTE_COVER_FLOATS;
   if (scratch.cover.length < room) {
