@@ -39,6 +39,33 @@ function userTrackModule(name: string, base: string): string {
   ].join("\n");
 }
 
+function droppedIssues(
+  { placeable, carriedTrack }: Awaited<ReturnType<typeof heldFile>>,
+  region: PlanRegionContext | undefined,
+  x: number,
+  rot: number,
+): ReadonlyArray<PlanIssue> {
+  const issues: PlanIssue[] = [];
+  const pose = { x, z: 0, yPlates: 0, rot };
+  const { shape, carried } = planFootprint(
+    placeable,
+    pose,
+    carriedTrack,
+    new PlanShapes(planTestKernel),
+  );
+  const placement = {
+    key: { chunkKey: 0, slot: 0 },
+    ref: placeable.id,
+    label: placeable.id,
+    box: posedBox(placeable.box, x, 0, 0, rot),
+    shape,
+    carried,
+    anchor: { x, z: 0 },
+  };
+  if (region) placementIssues(region, placement, issues);
+  return issues;
+}
+
 const HALF_MODULE_STUDS = 8;
 const STUDS_PAST_THE_SEAM = [-1, 0, 1, 2, 3, 8, 15, 16, 17];
 
@@ -52,33 +79,14 @@ it.each([
   "warns of the seam while a user's track module $stands is held at every spot where dropping it lists a seam error, and nowhere else, with no allowed overhang and with 2 studs of it, whichever way the module is turned",
   async ({ base }) => {
     const name = "my-track-module.ldr";
-    const { check, placeable, carriedTrack, plans } = await heldFile(
-      name,
-      userTrackModule(name, base),
-    );
+    const file = await heldFile(name, userTrackModule(name, base));
+    const { check, placeable, plans } = file;
     const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 0, maxZ: 640 });
     plans.drawTable({ minX: 0, minZ: -640, maxX: 1280, maxZ: 640 });
-    const seamRows = (region: PlanRegionContext | undefined, x: number, rot: number) => {
-      const issues: PlanIssue[] = [];
-      const pose = { x, z: 0, yPlates: 0, rot };
-      const { shape, carried } = planFootprint(
-        placeable,
-        pose,
-        carriedTrack,
-        new PlanShapes(planTestKernel),
+    const seamRows = (region: PlanRegionContext | undefined, x: number, rot: number) =>
+      droppedIssues(file, region, x, rot).some(
+        ({ rule }) => rule === "seam" || rule === "trackSeam",
       );
-      const placement = {
-        key: { chunkKey: 0, slot: 0 },
-        ref: placeable.id,
-        label: name,
-        box: posedBox(placeable.box, x, 0, 0, rot),
-        shape,
-        carried,
-        anchor: { x, z: 0 },
-      };
-      if (region) placementIssues(region, placement, issues);
-      return issues.some((issue) => issue.rule === "seam" || issue.rule === "trackSeam");
-    };
 
     const spots = [0, 16].flatMap((maxOverhangMm) => {
       plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048, maxOverhangMm });
@@ -99,6 +107,50 @@ it.each([
     expect(spots.filter(({ held, dropped }) => held !== dropped)).toEqual([]);
     expect(spots.filter(({ dropped }) => dropped).map(({ spot }) => spot)).toContain(
       "16 mm, turn 0, 1 studs past",
+    );
+  },
+  120_000,
+);
+
+const OFF_TABLE_HINTS: ReadonlySet<string> = new Set(["overhang", "trackOverhang", "offTables"]);
+const OFF_TABLE_RULES: ReadonlySet<string> = new Set(["fit", "trackOffTable"]);
+
+it.each([
+  { stands: "is nothing but track", base: "0 // no base" },
+  { stands: "ends 4 studs short of its track", base: "1 2 -40 0 0 1 0 0 0 1 0 0 0 1 3035.dat" },
+])(
+  "warns while a user's track module that $stands is held at every spot past the table's edge where dropping it lists it or its track there, and nowhere else, with no allowed overhang and with 2 studs of it",
+  async ({ base }) => {
+    const name = "my-track-module.ldr";
+    const file = await heldFile(name, userTrackModule(name, base));
+    const { check, placeable, plans } = file;
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 0, maxZ: 640 });
+
+    const spots = [0, 16].flatMap((maxOverhangMm) => {
+      plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048, maxOverhangMm });
+      const regions = plans.tableRegions();
+      return [0, 2].flatMap((rot) =>
+        STUDS_PAST_THE_SEAM.map((past) => {
+          const x = (past - HALF_MODULE_STUDS) * STUD_LDU;
+          const hints = check.hintsFor(placeable, x, 0, 0, rot, regions);
+          const rows = droppedIssues(file, regions[0], x, rot).filter(({ rule }) =>
+            OFF_TABLE_RULES.has(rule),
+          );
+          return {
+            spot: `${maxOverhangMm} mm, turn ${rot}, ${past} studs past`,
+            held: hints.some((hint) => OFF_TABLE_HINTS.has(hint.kind)),
+            dropped: rows.length > 0,
+            heldOff: hints.some((hint) => hint.kind === "offTables"),
+            droppedOff: rows.some((row) => row.entirelyOffTables),
+          };
+        }),
+      );
+    });
+
+    expect(spots.filter((spot) => spot.held !== spot.dropped)).toEqual([]);
+    expect(spots.filter((spot) => spot.heldOff !== spot.droppedOff)).toEqual([]);
+    expect(spots.filter(({ dropped }) => dropped).map(({ spot }) => spot)).toContain(
+      "0 mm, turn 0, 1 studs past",
     );
   },
   120_000,

@@ -59,6 +59,7 @@ function clearFacts(facts: HeldPlanFacts): void {
   facts.obstacle = false;
   facts.offTables = false;
   facts.overhangShownMm = 0;
+  facts.trackOverhang = false;
   facts.seam = false;
   facts.reach = false;
 }
@@ -84,10 +85,9 @@ class HintTally {
     for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
 
-  add(issue: PlanIssue, withTrack: boolean): void {
+  add(issue: PlanIssue): void {
     switch (issue.rule) {
       case "trackOffTable":
-        if (!withTrack) break;
         if (issue.entirelyOffTables) this.offTables = true;
         else this.trackOverhang = true;
         break;
@@ -115,6 +115,7 @@ class HintTally {
     if (facts.obstacle) this.flags.set("obstacle", true);
     if (facts.offTables) this.offTables = true;
     this.tallyOverhang(facts);
+    if (facts.trackOverhang) this.trackOverhang = true;
     if (facts.seam) this.flags.set("seam", true);
     if (facts.reach) this.flags.set("reach", true);
     if (facts.planEdge) this.flags.set("planEdge", true);
@@ -196,6 +197,7 @@ export class HeldPlanCheck {
     obstacle: false,
     offTables: false,
     overhangShownMm: 0,
+    trackOverhang: false,
     seam: false,
     reach: false,
   };
@@ -315,7 +317,7 @@ export class HeldPlanCheck {
     const { issues, tally } = this;
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
-      if (issue !== undefined) tally.add(issue, this.bodyRuns === true);
+      if (issue !== undefined) tally.add(issue);
     }
   }
 
