@@ -8825,9 +8825,13 @@ describe("a reopened world whose own models are still importing", () => {
     });
     imports.resolve();
     await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 60_000 });
-    await editor.saveWorld();
+    const saving = editor.saveWorld();
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"), {
+      timeout: 60_000,
+    });
     const saved = editor.snapshot().world?.save;
     reading.resolve();
+    await saving;
 
     const reloaded = (await storingEditor(factory)).editor;
     await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(1), {

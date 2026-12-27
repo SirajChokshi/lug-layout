@@ -1777,7 +1777,7 @@ export class WorldSession implements IWorldSession {
       : "some edits are still waiting to be applied";
   }
 
-  private async savePendingEditsNow(waitForInitialUndoRead = true): Promise<void> {
+  private async savePendingEditsNow(): Promise<void> {
     await this.saveNow();
     while (
       !this.discarding &&
@@ -1791,7 +1791,6 @@ export class WorldSession implements IWorldSession {
     if (opening.unread && !this.discarding && this.canSave()) {
       await this.recoverUndoHistory(opening);
     } else if (opening.deferred && !this.discarding) {
-      if (!waitForInitialUndoRead && opening.pending && !opening.read) return;
       if (
         opening.pending &&
         !opening.read &&
@@ -2926,7 +2925,7 @@ export class WorldSession implements IWorldSession {
       }
       const reported = this.savedReports;
       await this.keepStoredCopy();
-      await this.savePendingEditsNow(false);
+      await this.savePendingEditsNow();
       if (this.saveFailed || this.copyLost || this.planEditsWaiting()) return false;
       await this.storeUnstoredSheetSets();
       if (this.unstoredSheetSets !== null) return false;
