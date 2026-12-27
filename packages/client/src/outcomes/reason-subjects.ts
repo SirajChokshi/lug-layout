@@ -37,6 +37,14 @@ export function layerSubject(id: number, name: string): Subject {
   return { kind: SUBJECT.layer, id: String(id), name };
 }
 
+export function hiddenLayerSubject(id: number, name: string): Subject {
+  return { kind: SUBJECT.hiddenLayer, id: String(id), name };
+}
+
+export function namesHiddenLayer({ subjects }: Reason): boolean {
+  return subjects.some((subject) => subject.kind === SUBJECT.hiddenLayer);
+}
+
 export function partSubject(id: string, name: string): Subject {
   return { kind: PART_SUBJECT, id, name };
 }

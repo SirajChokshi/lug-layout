@@ -91,8 +91,31 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
-function overlapText([model, piece]: ReadonlyArray<Subject>, context: ReasonContext): string {
-  const other = otherName(model, context);
+function isHiddenLayer(subject: Subject): boolean {
+  return subject.kind === SUBJECT.hiddenLayer;
+}
+
+function isNotHiddenLayer(subject: Subject): boolean {
+  return subject.kind !== SUBJECT.hiddenLayer;
+}
+
+export function onHiddenLayer(layer: Subject | undefined): string {
+  return layer === undefined ? "" : ` on hidden layer "${layer.name ?? SOMETHING}"`;
+}
+
+function whereHidden(subjects: ReadonlyArray<Subject>): string {
+  return onHiddenLayer(subjects.find(isHiddenLayer));
+}
+
+function hiddenNamed(subjects: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const placed = subjects.filter(isNotHiddenLayer);
+  const names = placed.length === 1 ? otherName(placed[0], context) : builderNamesOf(placed);
+  return `${names}${whereHidden(subjects)}`;
+}
+
+function overlapText(subjects: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const [model, piece] = subjects.filter(isNotHiddenLayer);
+  const other = `${otherName(model, context)}${whereHidden(subjects)}`;
   if (piece?.name === undefined) return `overlaps ${other}`;
   const name = builderName(piece.name);
   return piece.kind === SUBJECT.held
@@ -392,21 +415,24 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
     return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
   },
+  [REASON.standsOnHidden]: ({ subjects }, context) =>
+    `it stands on ${hiddenNamed(subjects, context)}`,
+  [REASON.joinsHidden]: ({ subjects }, context) => `it joins ${hiddenNamed(subjects, context)}`,
   [REASON.belowTable]: "would go below the table",
   [REASON.cannotSeatExactly]: ({ subjects }, context) =>
     `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
-    `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
+    `would tip off ${nameOf(subjects[0], "what it touches")}${whereHidden(subjects)}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
   [CORE_REASON.noSupport]: ({ detail }) => detail ?? "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
-    `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
+    `waiting for part shapes to check it against ${nameOf(subjects[0])}${whereHidden(subjects)}…`,
   [CORE_REASON.shapeMissing]: ({ subjects }) =>
-    `can't check it against ${nameOf(subjects[0])}: the shape of ${nameOf(subjects[1], "a part")} didn't load`,
+    `can't check it against ${nameOf(subjects[0])}${whereHidden(subjects)}: the shape of ${nameOf(subjects[1], "a part")} didn't load`,
   [CORE_REASON.connectorsPending]:
     "its connectors are still being read, so it can't be checked here yet",
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
-    `crosses the ${nameOf(subjects[0], "track")} laid there`,
+    `crosses the ${nameOf(subjects[0], "track")} laid there${whereHidden(subjects)}`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
   [TRACK_REASON.outerLoopWontClose]:
     "no outer loop can close around the loop beside it with this system's own track",
@@ -419,9 +445,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.noSecondLine]:
     "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>
-    `runs into ${otherName(subjects[0], context)}`,
+    `runs into ${otherName(subjects[0], context)}${whereHidden(subjects)}`,
   [TRACK_REASON.onStudlessTop]: ({ subjects }) =>
-    `would sit on ${nameOf(subjects[0])} where it has no studs`,
+    `would sit on ${nameOf(subjects[0])}${whereHidden(subjects)} where it has no studs`,
   [TRACK_REASON.trainOnPiece]: ({ subjects }) =>
     subjects[1] === undefined
       ? `${nameOf(subjects[0])} stands on this track`
