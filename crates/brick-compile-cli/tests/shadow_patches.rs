@@ -1,8 +1,12 @@
+use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use brick_compile_cli::LazyLibrary;
+use brick_connect::{mating_faces, Gender};
+use brick_extract::{ShadowPatches, ShadowSnaps};
 use serde_json::{json, Value};
 
 const MALE_UNDERSIDE: &str =
@@ -330,6 +334,78 @@ fn a_drawn_receptor_patch_reads_back_as_its_own_receptors_when_its_part_places_a
         .map(str::to_string)
         .collect();
     assert_eq!(snaps, [MIRRORED_ROCK_RECEPTOR]);
+}
+
+const PICTURE: &str = "4 4 -4 0 -4 4 0 -4 4 0 4 -4 0 4\n";
+const CUP: &str = "1 16 0 0 0 6 0 0 0 4 0 0 0 6 4-4cyli.dat\n";
+const CUP_SEAT: &str = "0 !LDCAD SNAP_CYL [id=cup] [gender=F] [caps=one] [secs=R 6 4]";
+
+fn same_seats_entry(part: &str) -> Value {
+    json!({ "added": "2026-12-27", "feature": "sameSeats", "from": "hollow", "part": part, "status": "unverified" })
+}
+
+fn holes_underneath(scenario: &Scenario, part: &str) -> Vec<[f64; 3]> {
+    let [ldraw, shadow, patches] =
+        ["ldraw", "shadow", "patches"].map(|folder| LazyLibrary::new(scenario.root.join(folder)));
+    let verified = HashSet::new();
+    let mut reader = ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
+        files: &patches,
+        verified: &verified,
+        copies: &[],
+    });
+    let read = reader.snaps(&format!("parts/{part}.dat"));
+    read.connectors
+        .iter()
+        .flat_map(|connector| mating_faces(connector).expect("readable holes"))
+        .filter(|face| face.gender == Gender::Female && face.axis == [0.0, -1.0, 0.0])
+        .map(|face| face.origin)
+        .collect()
+}
+
+#[test]
+fn a_part_takes_the_holes_of_the_file_it_is_drawn_like() {
+    let scenario = Scenario::new("same-seats");
+    let drawn = format!("{HOLLOW}1 16 0 0 0 1 0 0 0 1 0 0 0 1 cup.dat\n");
+    let curated = format!("0 !LDCAD SNAP_CLEAR [id=cup]\n{FEMALE_UNDERSIDE}");
+    scenario
+        .part("cup", CUP, CUP_SEAT)
+        .part("hollow", &drawn, &curated)
+        .part("renamed", &format!("{drawn}{PICTURE}"), "")
+        .manifest(json!([]), json!([]));
+    assert_eq!(holes_underneath(&scenario, "renamed"), [[0.0, 0.0, 0.0]]);
+
+    scenario.manifest(json!([same_seats_entry("renamed")]), json!([]));
+    succeeds(&scenario.run());
+    succeeds(&scenario.run_with(&["--check"]));
+    assert_eq!(
+        holes_underneath(&scenario, "renamed"),
+        [[-10.0, -24.0, 0.0], [10.0, -24.0, 0.0]]
+    );
+}
+
+#[test]
+fn a_part_that_fills_a_hole_or_already_has_them_all_takes_none_from_another_file() {
+    for (name, geometry, upstream, expected) in [
+        (
+            "filled",
+            format!("{HOLLOW}{PLUG}"),
+            "",
+            "doesn't draw parts/hollow.dat's seat at [10.0, -24.0, 0.0] the same",
+        ),
+        (
+            "holed",
+            HOLLOW.to_string(),
+            FEMALE_UNDERSIDE,
+            "already has every seat of parts/hollow.dat",
+        ),
+    ] {
+        let scenario = Scenario::new(name);
+        scenario
+            .part("hollow", HOLLOW, FEMALE_UNDERSIDE)
+            .part("other", &geometry, upstream)
+            .manifest(json!([same_seats_entry("other")]), json!([]));
+        assert!(failure(&scenario.run()).contains(expected), "{name}");
+    }
 }
 
 const SOCKET_OFF_CENTRE: &str =

@@ -163,11 +163,13 @@ export async function fetchClosure(
   roots: BundleClosureRoots,
   outDirectory: string,
   connectivityDirectory: string,
+  patches: LdrawFiles,
 ): Promise<PinnedClosure> {
   const closure = await bundleClosure(
     roots,
     networkFiles(palette.source),
     networkFiles(palette.connectivitySource),
+    patches,
   );
   return {
     closure: { source: palette.source, files: await storeAll(outDirectory, closure.files) },

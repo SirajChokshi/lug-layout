@@ -14,6 +14,7 @@ mod meta;
 mod primitive;
 mod profile;
 mod records;
+pub mod seats;
 mod shadow;
 mod solid;
 pub mod spheres;

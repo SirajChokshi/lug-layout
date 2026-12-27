@@ -1695,6 +1695,28 @@
       },
       "part": "2879",
       "status": "unverified"
+    },
+    {
+      "added": "2026-12-27",
+      "feature": "sameSeats",
+      "from": "parts/s/43722s01",
+      "measured": {
+        "seats": 4,
+        "title": "~Wing  2 x  3 Right without Chamfer without Studs and Top Face"
+      },
+      "part": "parts/s/43722as01",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-27",
+      "feature": "sameSeats",
+      "from": "parts/s/43722s01",
+      "measured": {
+        "seats": 4,
+        "title": "~Wing  2 x  3 Right with Chamfer without Studs and Top Face"
+      },
+      "part": "parts/s/43722bs01",
+      "status": "unverified"
     }
   ],
   "refusals": [
