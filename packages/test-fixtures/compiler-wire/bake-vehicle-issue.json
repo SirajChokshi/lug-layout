@@ -38,7 +38,7 @@
     "recordedParts": 0,
     "resumedParts": 0,
     "status": "baked",
-    "vehicleIssue": "on the tightest ldraw:74746 curve (radius 800 LDU) a wheelset in it 50.0 LDU from the middle of its guides would sit 16.7 LDU off the rails, but its flanges hold only 3.4 LDU"
+    "vehicleIssue": "a body in it stands on 1 wheelset or bogie pivot, but a body needs two apart along it to stay on the rails: 4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat, so the two don't join"
   },
   "request": {
     "library": {
@@ -72,8 +72,8 @@
         "parts/8/4-4ring2.dat"
       ],
       "files": [
-        {"bytes":[17165,333],"path":"p/8/1-4chrd.dat"},
-        {"bytes":[17498,598],"path":"p/8/4-4ndis.dat"}
+        {"bytes":[17711,333],"path":"p/8/1-4chrd.dat"},
+        {"bytes":[18044,598],"path":"p/8/4-4ndis.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -100,18 +100,18 @@
     },
     "segments": {
       "drawn": [317,6],
-      "faceCaps": [5809,389],
-      "faceDirections": [5031,389],
-      "faceGenders": [5420,389],
-      "faceGroups": [6587,1168],
+      "faceCaps": [5991,402],
+      "faceDirections": [5187,402],
+      "faceGenders": [5589,402],
+      "faceGroups": [6795,1207],
       "faceParts": [323,24],
-      "facePieces": [16387,778],
-      "faceSectionCodes": [9315,416],
-      "faceSectionLengths": [13059,3328],
-      "faceSectionSizes": [9731,3328],
-      "faceSectionStarts": [7755,1560],
-      "faceSixteenths": [363,4668],
-      "faceSlides": [6198,389],
+      "facePieces": [16907,804],
+      "faceSectionCodes": [9614,429],
+      "faceSectionLengths": [13475,3432],
+      "faceSectionSizes": [10043,3432],
+      "faceSectionStarts": [8002,1612],
+      "faceSixteenths": [363,4824],
+      "faceSlides": [6393,402],
       "faceStarts": [347,16],
       "source": [0,317]
     }

@@ -1357,10 +1357,12 @@ fn bake_drawn(
     ));
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
-        Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
-            Ok(detected) => (Some(vehicle_headers(body, &detected)?), None),
-            Err(error) => (None, Some(error.to_string())),
-        },
+        Some(vehicles) => {
+            match baker.reported_vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
+                Ok((detected, issue)) => (Some(vehicle_headers(body, &detected)?), issue),
+                Err(error) => (None, Some(error.to_string())),
+            }
+        }
     };
     phases.vehicles_ms = detecting.elapsed_ms();
     let reply = Reply::Baked {

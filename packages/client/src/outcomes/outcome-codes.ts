@@ -152,6 +152,7 @@ export const REASON = {
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
   realSetUnread: "lug:real-set-unread",
+  vehicleWontRun: "lug:vehicle-wont-run",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 

@@ -226,6 +226,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   const shown = open || needsAttention;
   const reports =
     needsAttention ||
+    snapshot.notRunning.length > 0 ||
     snapshot.unloaded.length > 0 ||
     (modelImport !== null && importCurrent) ||
     latest !== null ||
@@ -279,6 +280,14 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
         </p>
       )}
       <UnloadedList editor={editor} unloaded={snapshot.unloaded} readOnly={readOnly} />
+      {snapshot.notRunning.map((model) => (
+        <p key={model.item} className="world-warning" data-not-running={model.item}>
+          {model.label}
+          {model.placed > 1 ? ` ×${model.placed}` : ""}
+          {model.runs ? " runs on the rails, but " : " won't run on the rails: "}
+          {model.reason}
+        </p>
+      ))}
       {storageWarnings.map((warning) => (
         <p key={warning} className="error" data-storage="unstored">
           {warning}
