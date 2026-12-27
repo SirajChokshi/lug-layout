@@ -323,11 +323,23 @@ it("updates every plan's Real set list when a model without issues is added, mov
 
   const empty = { sets: [], issues: [] };
   const atStart = {
-    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 0, 0", realSet: match }],
+    sets: [
+      {
+        key: { chunkKey: 1, slot: 1 },
+        label: "my-module.ldr (on Table, 0 studs from the left and 0 studs from the back)",
+        realSet: match,
+      },
+    ],
     issues: [],
   };
   const afterMove = {
-    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 64, 0", realSet: match }],
+    sets: [
+      {
+        key: { chunkKey: 1, slot: 1 },
+        label: "my-module.ldr (on Table, 64 studs from the left and 0 studs from the back)",
+        realSet: match,
+      },
+    ],
     issues: [],
   };
   expect(observed).toEqual({
