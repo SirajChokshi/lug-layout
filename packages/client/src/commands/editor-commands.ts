@@ -133,6 +133,7 @@ export type ShellCommandId =
   | "show-accessibility"
   | "open-palette"
   | "show-layers"
+  | "show-layout-objects"
   | "print-sheets"
   | FileCommandId
   | ShellModeCommandId;
@@ -1049,6 +1050,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
       "accessibility text size larger font contrast motion reduce animation vision display settings",
   },
   {
+    id: "show-layout-objects",
+    title: "Placed objects",
+    group: "View",
+    keys: [],
+    keywords:
+      "list objects browse layout table type screen reader keyboard accessibility select frame edit",
+  },
+  {
     id: "show-layers",
     title: "Layers",
     group: "View",
@@ -1164,6 +1173,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "show-accessibility":
     case "open-palette":
     case "show-layers":
+    case "show-layout-objects":
     case "import-model":
     case "import-layout":
     case "open-club-folder":
@@ -1180,6 +1190,7 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-accessibility",
   "open-palette",
   "show-layers",
+  "show-layout-objects",
   "import-model",
   "import-layout",
   "open-club-folder",

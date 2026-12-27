@@ -779,6 +779,14 @@ import {
 } from "./selection.ts";
 import type { KeyboardStep, LatticeCell } from "../input/keyboard-aim.ts";
 import {
+  LAYOUT_OBJECT_TYPES,
+  layoutLocation,
+  layoutTableLookup,
+  layoutTables,
+  type LayoutObject,
+  type LayoutObjectKind,
+} from "./layout-objects.ts";
+import {
   ANY_SELECTION,
   beyondCut,
   cutSideOf,
@@ -1125,6 +1133,17 @@ export interface NamedGroup {
   readonly name: string;
   readonly pieces: number;
   readonly key: PlacementKey;
+}
+
+interface LayoutObjectMember {
+  readonly id: string;
+  readonly kind: LayoutObjectKind;
+  readonly name: string;
+  readonly detail: string;
+  readonly x: number;
+  readonly z: number;
+  readonly box: WorldBox;
+  readonly member: SelectionMember;
 }
 
 export interface ItemUse {
@@ -1815,6 +1834,9 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
     items: ReadonlySet<string>,
     named?: (name: string) => boolean,
   ): ReadonlyArray<PlacedCopy>;
+  layoutObjects(): ReadonlyArray<LayoutObject>;
+  selectLayoutObject(id: string): string | null;
+  readonly layoutEditPending: boolean;
   layoutEditIntent(ndcX: number, ndcY: number): LayoutEditIntent;
   namedGroups(named: (name: string) => boolean): ReadonlyArray<NamedGroup>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
@@ -7283,7 +7305,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.levelOrigins;
   }
 
+  private levelRevision = 0;
+
   private levelChosen(): void {
+    this.levelRevision++;
     this.hoverStale = true;
     if (this.levelHold() !== null) {
       for (const model of this.placed.models()) this.requestMeshes(model.placeable);
@@ -7291,7 +7316,11 @@ export class Editor implements IEditor, IEditedWorld {
     const kept = this.selection.members.filter((member) => this.selectable(member));
     if (kept.length !== this.selection.members.length) this.select(kept);
     else this.showHoverPick();
+    const before = this.state;
     this.refreshPreview(this.refreshLabels);
+    if (this.state === before) {
+      for (const listener of this.listeners) listener();
+    }
   }
 
   private trainOnLevel(handle: ConsistHandle): boolean {
@@ -20144,6 +20173,210 @@ export class Editor implements IEditor, IEditedWorld {
       })),
       ...pieces,
     ];
+  }
+
+  get layoutEditPending(): boolean {
+    return (
+      this.queuedGroup !== null ||
+      this.queuedEdits.length > 0 ||
+      (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
+    );
+  }
+
+  private layoutObjectMembers(): ReadonlyArray<LayoutObjectMember> {
+    const entries: LayoutObjectMember[] = [];
+    for (const model of this.placed.models().toSorted((a, b) => a.order - b.order)) {
+      const { handle, placeable } = model;
+      entries.push({
+        id: `model:${model.order}`,
+        kind: placeable.kind,
+        name: handle.name ?? placeable.label.replaceAll("_", " "),
+        detail: handle.name === null ? "" : placeable.label.replaceAll("_", " "),
+        x: handle.x,
+        z: handle.z,
+        box: model.box,
+        member: { kind: "model", model },
+      });
+    }
+    const track = this.trackWorld.drawing();
+    if (track !== null) {
+      for (let placement = 0; placement < track.pieceCount; placement++) {
+        const piece = track.laidPieceView(placement);
+        entries.push({
+          id: `track:${placement}`,
+          kind: "track",
+          name: piece.label.replaceAll("_", " "),
+          detail: "",
+          x: piece.xLdu,
+          z: piece.zLdu,
+          box: piece.box,
+          member: { kind: "track", placement },
+        });
+      }
+    }
+    for (const train of this.consists.consists()) {
+      const view = this.trainView(train);
+      if (view === null) continue;
+      entries.push({
+        id: `train:${view.slot}`,
+        kind: "train",
+        name: view.label,
+        detail: `${view.vehicles} ${view.vehicles === 1 ? "vehicle" : "vehicles"}`,
+        x: (view.box.minX + view.box.maxX) / 2,
+        z: (view.box.minZ + view.box.maxZ) / 2,
+        box: view.box,
+        member: { kind: "train", train },
+      });
+    }
+    return entries;
+  }
+
+  private layoutCache: {
+    readonly key: ReadonlyArray<unknown>;
+    readonly entries: ReadonlyArray<LayoutObjectMember>;
+    readonly objects: ReadonlyArray<LayoutObject>;
+    readonly selection: number;
+  } | null = null;
+
+  layoutObjects(): ReadonlyArray<LayoutObject> {
+    const state = this.state;
+    const track = this.trackWorld.drawing();
+    const key: ReadonlyArray<unknown> = [
+      this.placed.version,
+      track,
+      track?.version,
+      track?.pieceCount,
+      this.plans.version(),
+      this.layers.table(),
+      this.groupTable,
+      this.levelRevision,
+      state.placements,
+      state.history,
+      state.trains,
+      state.world,
+      state.status,
+      state.opening,
+      state.catalog,
+      state.roads,
+    ];
+    const cached = this.layoutCache;
+    if (
+      cached !== null &&
+      cached.key.length === key.length &&
+      cached.key.every((value, index) => value === key[index])
+    ) {
+      if (cached.selection === this.selectionRevision) return cached.objects;
+      const selected = this.selectedLayoutObjects(cached.entries);
+      let changed = false;
+      const objects = cached.objects.map((object) => {
+        const now = selected.has(object.id);
+        if (now === object.selected) return object;
+        changed = true;
+        return { ...object, selected: now };
+      });
+      const next = changed ? objects : cached.objects;
+      this.layoutCache = { ...cached, objects: next, selection: this.selectionRevision };
+      return next;
+    }
+    const tables = layoutTables(this.plans);
+    const tableOf = layoutTableLookup(tables);
+    const layers = this.layers.table();
+    const entries = this.layoutObjectMembers();
+    const blocked = new Map<number, string>();
+    const unavailable = new Map<SelectionMember, string>();
+    for (const { member } of entries) {
+      if (this.selectable(member)) continue;
+      const layerId = this.memberLayer(member);
+      const layer = layerId === null ? undefined : layers.layer(layerId);
+      const reason =
+        layer !== undefined && layers.isHidden(layer.id)
+          ? `Hidden on layer "${layer.name}"`
+          : layer !== undefined && layers.isLocked(layer.id)
+            ? `Locked on layer "${layer.name}"`
+            : "Not available in the current view";
+      unavailable.set(member, reason);
+      const group = this.grouping.outermostOf(member);
+      if (group !== null && !blocked.has(group)) {
+        blocked.set(
+          group,
+          `Group "${this.groupTable.group(group)?.name ?? ""}" has parts that can't be selected`,
+        );
+      }
+    }
+    const selected = this.selectedLayoutObjects(entries);
+    const objects = entries.map(({ id, kind, name, detail, x, z, box, member }) => {
+      const table = tableOf(box);
+      const group = this.grouping.outermostOf(member);
+      return {
+        id,
+        kind,
+        name,
+        detail: detail === "" ? LAYOUT_OBJECT_TYPES[kind] : detail,
+        location: layoutLocation(x, z),
+        table: table?.id ?? null,
+        tableName: table?.name ?? (tables.length === 0 ? "" : "Not on a table"),
+        group: group === null ? null : (this.groupTable.group(group)?.name ?? null),
+        unavailable:
+          unavailable.get(member) ?? (group === null ? null : (blocked.get(group) ?? null)),
+        selected: selected.has(id),
+        box,
+      };
+    });
+    this.layoutCache = { key, entries, objects, selection: this.selectionRevision };
+    return objects;
+  }
+
+  private selectedLayoutObjects(entries: ReadonlyArray<LayoutObjectMember>): ReadonlySet<string> {
+    const selected = new Set<string>();
+    const selectedModels = new Set<PlacedModel>();
+    const selectedTrack = new Set<number>();
+    const selectedTrains = new Set<ConsistHandle>();
+    for (const member of this.selection.members) {
+      switch (member.kind) {
+        case "model":
+        case "child":
+          selectedModels.add(member.model);
+          break;
+        case "track":
+          selectedTrack.add(member.placement);
+          break;
+        case "train":
+        case "vehicle":
+          selectedTrains.add(member.train);
+          break;
+        default: {
+          const unhandled: never = member;
+          throw new Error(`unhandled selection ${String(unhandled)}`);
+        }
+      }
+    }
+    for (const { id, member } of entries) {
+      if (
+        (member.kind === "model" && selectedModels.has(member.model)) ||
+        (member.kind === "track" && selectedTrack.has(member.placement)) ||
+        (member.kind === "train" && selectedTrains.has(member.train))
+      ) {
+        selected.add(id);
+      }
+    }
+    return selected;
+  }
+
+  selectLayoutObject(id: string): string | null {
+    if (this.clickQueued()) return "Wait for the previous edit to finish, then try again.";
+    this.layoutObjects();
+    const entry = this.layoutCache?.entries.find((candidate) => candidate.id === id);
+    if (entry === undefined) return "This object is no longer in the layout.";
+    if (this.selectableWhole([entry.member]).length === 0) {
+      return (
+        this.layoutObjects().find((object) => object.id === id)?.unavailable ??
+        `${entry.name} can't be selected.`
+      );
+    }
+    this.forgetPick();
+    this.holdItem(null);
+    this.select([entry.member]);
+    return this.state.selection === null ? `${entry.name} can't be selected.` : null;
   }
 
   placedCopies(

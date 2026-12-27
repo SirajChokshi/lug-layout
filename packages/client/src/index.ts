@@ -1,3 +1,11 @@
+export {
+  groupLayoutObjects,
+  layoutTables,
+  objectCount,
+  type LayoutGrouping,
+  type LayoutObject,
+  type LayoutObjectGroup,
+} from "./edit/layout-objects.ts";
 export type {
   BackendInfo,
   BufferMemory,

@@ -36,7 +36,7 @@ function offered(id: RunnableCommandId, snapshot: EditorSnapshot): boolean {
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["undo", "redo"],
   ["copy", "paste", "duplicate", "delete"],
-  ["select-all", "group", "ungroup"],
+  ["show-layout-objects", "select-all", "group", "ungroup"],
   ["clear-rulers"],
 ];
 

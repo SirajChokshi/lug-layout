@@ -25,6 +25,14 @@ export function useShownOutcome(
   return shown.findLast((reported) => reported.surface === surface) ?? null;
 }
 
+const announcedElsewhere = new WeakSet<ReportedOutcome>();
+
+export function announceOutcomesElsewhere(outcomes: IOutcomes, after: number): void {
+  for (const reported of outcomes.recent()) {
+    if (reported.serial > after) announcedElsewhere.add(reported);
+  }
+}
+
 export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
   const latest = useShownOutcome(outcomes, "canvas");
   const [expired, setExpired] = useState(0);
@@ -42,7 +50,7 @@ export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
       <p
         className="tool-outcome"
         role="status"
-        aria-live="polite"
+        aria-live={shown !== null && announcedElsewhere.has(shown) ? "off" : "polite"}
         aria-atomic="true"
         data-tone={shown?.text.tone}
         data-status={shown?.outcome.status}

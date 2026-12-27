@@ -40,6 +40,8 @@ test("skip links lead the Tab order, hidden until focused, and reach the side pa
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to the layout" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Browse placed objects" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(toPanel).toBeFocused();
   expect((await toPanel.boundingBox())?.width ?? 0).toBeGreaterThan(1);
@@ -48,7 +50,7 @@ test("skip links lead the Tab order, hidden until focused, and reach the side pa
   await page.keyboard.press("Tab");
 
   await expect(firstSection).toBeFocused();
-  expect(hiddenWidths).toEqual([1, 1, 1]);
+  expect(hiddenWidths).toEqual([1, 1, 1, 1]);
 });
 
 test("the menubar and the toolstrip share the banner, the tool HUD's hotbar sits in the Tool region, and the plan's scale sits in the layout", async ({
@@ -98,6 +100,7 @@ test("the layout, the library and the side panel are landmarks a skip link focus
   await expect(page.getByRole("complementary", { name: "Side panel" })).toHaveCount(1);
   await fromTheTop(page);
 
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");

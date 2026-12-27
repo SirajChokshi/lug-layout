@@ -83,6 +83,7 @@ import { KitLibrary } from "./kit-library.tsx";
 import { ClubLibrary } from "./club-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
+import { LayoutObjectsPanel } from "./layout-objects-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { DisplaySection } from "./display-section.tsx";
@@ -114,7 +115,7 @@ import { HotbarDock, ToolStatus, ToolTip } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
-import { useEditorLayout } from "./use-compact-layout.ts";
+import { isNarrowLayout, useEditorLayout } from "./use-compact-layout.ts";
 import { useReducedMotion } from "./use-reduced-motion.ts";
 import { AccessibilityDialog } from "./accessibility-dialog.tsx";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
@@ -642,6 +643,8 @@ function EditorShell({
   const revealCanvas = useCallback(() => setDrawer((open) => (open === "side" ? null : open)), []);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
+  const [objectsOpen, setObjectsOpen] = useState(false);
+  const [objectsRevealed, setObjectsRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
       if (confirmations.pending() !== null) return;
@@ -650,6 +653,16 @@ function EditorShell({
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
         if (block !== null) reportBlockedCommand(outcomes, id, block);
         else runFileCommand(id);
+        return;
+      }
+      if (id === "show-layout-objects") {
+        setOverlay(null);
+        showcase.setOn(false);
+        if (mode === "play") chooseMode("build");
+        panels.setOpen("side", true);
+        if (isNarrowLayout()) setDrawer("side");
+        setObjectsOpen(true);
+        setObjectsRevealed((count) => count + 1);
         return;
       }
       if (id === "show-layers") {
@@ -775,6 +788,7 @@ function EditorShell({
       <SkipLinks
         libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}
         sidePanelShown={!showcaseOn && (!narrow || shownDrawer === "side")}
+        onShowObjects={() => runShellCommand("show-layout-objects")}
       />
       <EditorCanvas
         editor={editor}
@@ -934,6 +948,17 @@ function EditorShell({
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
+          />
+          <LayoutObjectsPanel
+            key={snapshot.world?.id ?? ""}
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            layers={layers}
+            outcomes={outcomes}
+            open={objectsOpen}
+            onOpenChange={setObjectsOpen}
+            revealed={objectsRevealed}
           />
           <BuildersPanel
             roster={roster}
