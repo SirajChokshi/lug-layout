@@ -202,7 +202,7 @@ const INTERRUPTIONS = {
   },
 };
 
-it("drops a group whose put-down waits for the layout worker when the builder presses Escape or undo or starts a drag or the world turns read-only before the answer", async () => {
+it("puts a waiting group down before Escape or undo, and drops it when the builder starts a drag or the world turns read-only before the answer", async () => {
   const seen: unknown[] = [];
   const expected: unknown[] = [];
   for (const action of PUT_DOWN) {
@@ -225,6 +225,15 @@ it("drops a group whose put-down waits for the layout worker when the builder pr
       const waited = asked() && editor.snapshot().history.undoDepth === undoDepth;
       interrupt(waiting);
       await settle(wires);
+      const placed = action === "move" ? ["0 0"] : [...before, "0 0"];
+      let redone: string[] | null = null;
+      if (name === "undo") {
+        editor.redo(0);
+        await settle(wires);
+        redone = standing();
+        editor.undo(0);
+        await settle(wires);
+      }
       seen.push({
         action,
         name,
@@ -232,8 +241,17 @@ it("drops a group whose put-down waits for the layout worker when the builder pr
         standing: standing(),
         steps: editor.snapshot().history.undoDepth - undoDepth,
         gesture: editor.snapshot().gesture,
+        redone,
       });
-      expected.push({ action, name, waited: true, standing: before, steps: 0, gesture: null });
+      expected.push({
+        action,
+        name,
+        waited: true,
+        standing: name === "escape" ? placed : before,
+        steps: name === "escape" ? 1 : 0,
+        gesture: null,
+        redone: name === "undo" ? placed : null,
+      });
     }
   }
 
