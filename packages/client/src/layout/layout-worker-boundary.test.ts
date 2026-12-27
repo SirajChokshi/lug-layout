@@ -730,3 +730,56 @@ it("lays a whole run of track in the layout worker after one round of questions,
     ),
   ).toEqual([]);
 }, 120_000);
+
+const BASEPLATE = "ldraw:3811@2";
+const SMALL_BASEPLATE = "ldraw:3867@2";
+const SMALL_BASEPLATES_UNDER = [
+  [-160, -160],
+  [160, -160],
+  [-160, 160],
+  [160, 160],
+] as const;
+const AWAY_X = 1920;
+
+it("asks the layout worker as much, and takes placements away as often, for a baseplate held over the four small ones it would replace as over one", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  const worker = wires[0];
+  if (!worker?.session) throw new Error("no layout worker started");
+  const withdrawn = vi.spyOn(worker.session.search, "withdrawn");
+  const checked = vi.spyOn(worker.session.search, "accepts");
+  const pointAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+  };
+  const place = async (item: string, x: number, z: number) => {
+    await pumped(wires, chosen(editor, item));
+    await pointAt(x, z);
+    editor.click(0, 0, 0);
+    await settle(wires);
+  };
+  const heldOverThem = async () => {
+    await pumped(wires, chosen(editor, BASEPLATE));
+    await pointAt(AWAY_X / 2, 0);
+    withdrawn.mockClear();
+    checked.mockClear();
+    const sent = worker.sent.length;
+    await pointAt(0, 0);
+    return {
+      replaces: editor.snapshot().hover?.placement?.lifts.length,
+      sent: worker.sent.length - sent,
+      checked: checked.mock.calls.length,
+      withdrawn: withdrawn.mock.calls.length,
+    };
+  };
+  await place(BASEPLATE, AWAY_X, 0);
+  const [first, ...others] = SMALL_BASEPLATES_UNDER;
+  await place(SMALL_BASEPLATE, ...first);
+  const overOne = await heldOverThem();
+  for (const [x, z] of others) await place(SMALL_BASEPLATE, x, z);
+  const overFour = await heldOverThem();
+
+  expect(overOne.replaces).toBe(1);
+  expect(overFour).toEqual({ ...overOne, replaces: 4 });
+}, 120_000);

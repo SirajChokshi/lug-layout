@@ -75,6 +75,7 @@ import type { RoadCellVolumes } from "../layout-kernel.ts";
 import { RefillTiles } from "../kernel-roads.ts";
 import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
 import type { CarriedModel, KernelHoleWorld } from "./kernel-hole-world.ts";
+import { KernelLifts } from "./kernel-lifts.ts";
 import {
   KernelSearchWorld,
   KernelShapesTable,
@@ -134,7 +135,6 @@ const HOVER_TURN = 2;
 const HOVER_HOLES = 4;
 const EVERY_TURN = 4;
 const NEXT_TURN = 1;
-const LIFT_GUARD = 64;
 const HOVER_RESTING = 8;
 const BATCH_ARGS_WORDS = 64;
 const BATCH_EDIT_HEAD = 3;
@@ -144,6 +144,7 @@ const HOVER_CACHE_LIMIT = 256;
 const HOVER_CACHED: ReadonlySet<number> = new Set([
   LAYOUT_ASK.check,
   LAYOUT_ASK.accepts,
+  LAYOUT_ASK.standsLifting,
   LAYOUT_ASK.evaluate,
   LAYOUT_ASK.restingOn,
   LAYOUT_ASK.stranded,
@@ -809,6 +810,7 @@ class TrackEngineHost {
 
 export class LayoutSession {
   readonly search: KernelSearchWorld;
+  private readonly lifts: KernelLifts;
   readonly holes: KernelHoleWorld;
   private readonly bodies = new Map<number, WorldBody>();
   private readonly items = new Map<number, string>();
@@ -954,6 +956,7 @@ export class LayoutSession {
     private readonly now: () => number,
   ) {
     this.search = new KernelSearchWorld(kernel, now);
+    this.lifts = new KernelLifts(this.search, this.ownerTops);
     kernel.follow(this.search.shapes);
     this.holes = this.search.holes;
     this.plugins = kernel.plugins;
@@ -1442,7 +1445,8 @@ export class LayoutSession {
     let error: unknown = null;
     const removed = this.withdrawLaid(laid);
     try {
-      if (withdrawn.size === 0 || op === LAYOUT_ASK.aim) this.answerAsk();
+      if (op === LAYOUT_ASK.standsLifting) this.standsLifting();
+      else if (withdrawn.size === 0 || op === LAYOUT_ASK.aim) this.answerAsk();
       else this.search.withdrawn(withdrawn, this.answerAsk);
     } catch (thrown) {
       error = thrown;
@@ -1537,6 +1541,8 @@ export class LayoutSession {
         return;
       case LAYOUT_ASK.hover:
         throw new Error("a hover is answered by the hover transaction");
+      case LAYOUT_ASK.standsLifting:
+        throw new Error("a lift takes away its own placements");
       case LAYOUT_ASK.check: {
         const body = this.body(cursor.next());
         const at = cursor.pose(this.at);
@@ -2512,6 +2518,16 @@ export class LayoutSession {
     }
   }
 
+  private standsLifting(): void {
+    const { cursor, words, lifts } = this;
+    const body = this.body(cursor.next());
+    const pose = cursor.pose(this.at);
+    const table = cursor.next();
+    words.push(lifts.stands(body, pose, table, cursor.next(), this.withdrawn) ? 1 : 0);
+    words.list(lifts.lifted);
+    words.overlap(lifts.overlap);
+  }
+
   private liftChain(
     generation: number,
     args: Float64Array,
@@ -2524,34 +2540,19 @@ export class LayoutSession {
     table: number,
     baseTop: number,
   ): boolean {
-    const withdrawnCount = args[0] ?? 0;
-    const laidAt = 1 + withdrawnCount;
-    const laidCount = args[laidAt] ?? 0;
-    const lifted = this.chainLifted;
-    lifted.length = 0;
-    const top = y * PLATE_LDU + baseTop;
-    for (let guard = 0; guard < LIFT_GUARD; guard++) {
-      const words = this.hoverArgs.reset();
-      words.push(withdrawnCount + lifted.length);
-      words.copy(args, 1, withdrawnCount);
-      for (const owner of lifted) words.push(owner);
-      words.copy(args, laidAt, 1 + laidCount);
-      words.push(body);
-      words.push(x);
-      words.push(z);
-      words.push(y);
-      words.push(rot);
-      words.push(table);
-      this.ask(LAYOUT_ASK.accepts, generation, words.words, words.count);
-      const answer = this.cursor.over(this.lastCollected());
-      if (answer.next() === 1) break;
-      answer.overlap(this.overlap);
-      const blocker = this.overlap.owner;
-      const blockerTop = this.ownerTops.get(blocker);
-      if (blockerTop === undefined || blockerTop > top || lifted.includes(blocker)) return false;
-      lifted.push(blocker);
-    }
-    if (lifted.length === 0) return false;
+    const words = this.prefixed(args, prefix);
+    words.push(body);
+    words.push(x);
+    words.push(z);
+    words.push(y);
+    words.push(rot);
+    words.push(table);
+    words.push(y * PLATE_LDU + baseTop);
+    this.ask(LAYOUT_ASK.standsLifting, generation, words.words, words.count);
+    const answer = this.cursor.over(this.lastCollected());
+    const stands = answer.next() === 1;
+    const lifted = answer.list(this.chainLifted);
+    if (!stands || lifted.length === 0) return false;
     if (this.liftedOwners.length === 0) {
       for (let k = 0; k < lifted.length; k++) this.liftedOwners.push(lifted[k] ?? 0);
     }

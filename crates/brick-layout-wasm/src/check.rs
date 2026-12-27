@@ -1,12 +1,13 @@
 use brick_connect::{FaceSection, Gender, SnapShape};
 use brick_layout::check::{
-    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins, PluginMate,
+    Blockers, CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins, PluginMate,
 };
 use brick_layout::unseatable::{ShapedConnector, UnseatableCheck};
 use brick_layout::volume::VolumePose;
 use brick_layout::{Layout, PlacementId, Region};
 
 use crate::state::{lattice_pose, part_key, State};
+use crate::volumes::push_hit;
 
 pub const UNKNOWN_CHECK_SOLVER: i32 = -150;
 pub const UNKNOWN_CHECK_BODIES: i32 = -151;
@@ -28,6 +29,7 @@ const UNSEATABLE_FLOATS: usize = 11;
 const NO_OWNER: u32 = u32::MAX;
 const TABLE_SEAM: u32 = 8;
 const BOUNDS_MEET_SEAM: u32 = 9;
+const BLOCKERS: u32 = 10;
 const QUERY_WORDS: usize = 27;
 const MATE_WORDS: usize = 3;
 const HAS_PINS: u32 = 1;
@@ -53,7 +55,6 @@ pub(crate) fn footing_code(footing: Footing) -> u32 {
 }
 
 fn answer(out: &mut Vec<u32>, checked: &Checked) -> i32 {
-    let hit = checked.hit;
     out.clear();
     out.extend([
         checked.votes,
@@ -62,21 +63,18 @@ fn answer(out: &mut Vec<u32>, checked: &Checked) -> i32 {
         footing_code(checked.footing),
         checked.footed_by as u32,
     ]);
-    out.extend(
-        [
-            hit.owner,
-            hit.instance,
-            hit.bottom_sixteenths,
-            hit.top_sixteenths,
-            hit.cell_x,
-            hit.cell_z,
-            hit.candidate_instance,
-            hit.candidate_bottom_sixteenths,
-            hit.candidate_top_sixteenths,
-        ]
-        .map(|value| value as u32),
-    );
+    push_hit(out, &checked.hit);
     CHECK_ANSWER_WORDS
+}
+
+fn answer_blockers(out: &mut Vec<u32>, blockers: Blockers<'_>) -> i32 {
+    out.clear();
+    out.push(u32::from(blockers.stands_without));
+    out.push(blockers.found.len() as u32);
+    for hit in blockers.found {
+        push_hit(out, hit);
+    }
+    out.len() as i32
 }
 
 pub(crate) fn moving_of(word: u32) -> Option<i32> {
@@ -271,9 +269,10 @@ impl State {
                 None => BAD_CHECK_STAGING,
             };
         }
-        let Some(op) = op_of(op) else {
+        let check = op_of(op);
+        if check.is_none() && op != BLOCKERS {
             return BAD_CHECK_OP;
-        };
+        }
         let State {
             words,
             solvers,
@@ -353,10 +352,15 @@ impl State {
             probes,
             shapes: shapes.all(),
         };
-        match checker.check(&mut worlds, &query, op) {
-            Ok(checked) => answer(out, &checked),
-            Err(error) => refusal(out, error),
-        }
+        let answered = match check {
+            Some(op) => checker
+                .check(&mut worlds, &query, op)
+                .map(|checked| answer(out, &checked)),
+            None => checker
+                .blockers(&mut worlds, &query)
+                .map(|blockers| answer_blockers(out, blockers)),
+        };
+        answered.unwrap_or_else(|error| refusal(out, error))
     }
 }
 

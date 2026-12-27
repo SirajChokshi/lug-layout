@@ -37,7 +37,12 @@ import {
 import type { NetworkEndRef, NetworkMember } from "../track/track-network.ts";
 import { KernelEditChecks } from "./kernel-edit-checks.ts";
 import { KernelHoleWorld } from "./kernel-hole-world.ts";
-import { KernelPlacementCheck, PlacementCheckAnswer, copyHit } from "./kernel-placement-check.ts";
+import {
+  FoundBlockers,
+  KernelPlacementCheck,
+  PlacementCheckAnswer,
+  copyHit,
+} from "./kernel-placement-check.ts";
 import {
   KernelPlacementWalk,
   type WalkPoses,
@@ -793,6 +798,7 @@ export class KernelSearchWorld {
   private readonly report = new KernelMates();
   private readonly plugged = new KernelMates();
   private readonly answer = new PlacementCheckAnswer();
+  private readonly found = new FoundBlockers();
   private readonly walk: KernelPlacementWalk;
   private readonly checker: KernelPlacementCheck;
   private readonly engaged = new Float64Array(ENGAGEMENT_FLOATS);
@@ -1487,6 +1493,16 @@ export class KernelSearchWorld {
     if (answer.blocked) copyHit(answer.hit, overlap);
     else overlap.owner = NO_PLACEMENT;
     return answer.accepted;
+  }
+
+  blockers(
+    given: WorldBody | PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+  ): FoundBlockers {
+    const body = stagedBodyOf(given);
+    const found = this.checker.blockers(body as never, pose, tableYPlates, this.found);
+    return body.model.trackEndCount === 0 ? found : found.throughFirstTrack(this.records);
   }
 
   revision(): number {

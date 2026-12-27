@@ -1,3 +1,5 @@
+use rustc_hash::FxHashSet;
+
 use crate::technic_fit::{
     first_other_axis, items_fit, second_other_axis, Fit, PosedItem, TechnicSet, Waiver, BOX_INTS,
 };
@@ -119,7 +121,7 @@ fn within(inner: &[f64; BOX_INTS], outer: &[f64; BOX_INTS]) -> bool {
     (0..AXES).all(|k| inner[k] >= outer[k] && inner[AXES + k] <= outer[AXES + k])
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Peg {
     from: f64,
     to: f64,
@@ -129,7 +131,7 @@ struct Peg {
     z1: f64,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Rising {
     No,
     HeldMale(Peg),
@@ -242,6 +244,7 @@ pub struct MateZones {
     waivers: Vec<Waiver>,
     solid_verdicts: Vec<(i32, i32, i32, bool)>,
     solid_scene: Option<crate::slanted_solids::SolidScene>,
+    hang_on_order: bool,
 }
 
 fn padded(region: &mut [f64; BOX_INTS]) {
@@ -261,6 +264,7 @@ impl MateZones {
     ) -> usize {
         self.zones.clear();
         self.solid_verdicts.clear();
+        self.hang_on_order = false;
         self.zone_of_joint.clear();
         self.zone_of_joint.resize(joints, NO_ZONE);
         let mut region = [0.0; BOX_INTS];
@@ -379,12 +383,26 @@ impl MateZones {
 
     fn widen_zone(&mut self, z: usize, row: &MateRow, region: [f64; BOX_INTS]) {
         let zone = &mut self.zones[z];
+        let waived = row.engaged.as_ref().and_then(waiver_of).is_some();
+        self.hang_on_order |= zone.rising != rising_of(row) || zone.waiver.is_some() != waived;
         widen(&mut zone.region, &region);
         zone.cover_cells();
         if let (Some(waiver), Some(engaged)) = (zone.waiver.as_mut(), row.engaged.as_ref()) {
             waiver.from = waiver.from.min(whole_ldu_below(engaged.from));
             waiver.to = waiver.to.max(whole_ldu_above(engaged.to));
         }
+    }
+
+    pub fn hang_on_order(&self) -> bool {
+        self.hang_on_order
+    }
+
+    pub fn next_standing(&self, from: usize, gone: &FxHashSet<i32>) -> Option<usize> {
+        let left = self.zones.get(from..)?;
+        let ahead = left
+            .iter()
+            .position(|zone| zone.slanted || !gone.contains(&zone.partner))?;
+        Some(from + ahead)
     }
 
     pub fn covers(&self, owner: i32, cell_x: i32, cell_z: i32) -> bool {

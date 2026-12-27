@@ -102,6 +102,14 @@ export interface IPlacementSearch {
     tableYPlates: number,
     overlap: OverlapHit,
   ): boolean;
+  standsLifting(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    liftableTopLdu: number,
+    lifted: number[],
+    overlap: OverlapHit,
+  ): boolean;
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number, holders?: Set<number>): number;
@@ -583,6 +591,26 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     const accepted = answer.next() === 1;
     answer.overlap(overlap);
     return accepted;
+  }
+
+  standsLifting(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    liftableTopLdu: number,
+    lifted: number[],
+    overlap: OverlapHit,
+  ): boolean {
+    const words = this.link.request();
+    words.push(this.bodyId(body));
+    words.pose(pose);
+    words.push(tableYPlates);
+    words.push(liftableTopLdu);
+    const answer = this.link.ask(LAYOUT_ASK.standsLifting);
+    const stands = answer.next() === 1;
+    answer.list(lifted);
+    answer.overlap(overlap);
+    return stands;
   }
 
   revision(): number {

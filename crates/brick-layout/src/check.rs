@@ -136,6 +136,12 @@ pub struct Checked {
     pub hit: OverlapHit,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Blockers<'a> {
+    pub found: &'a [OverlapHit],
+    pub stands_without: bool,
+}
+
 #[derive(Clone, Copy)]
 enum Exempt {
     Never,
@@ -310,6 +316,7 @@ pub struct Checker {
     joints: Joints,
     owners: Vec<PlacementId>,
     slanted: Vec<(PluginMate, crate::mate_zones::SlantedJoint)>,
+    blockers: Vec<OverlapHit>,
 }
 
 impl Default for Checker {
@@ -324,11 +331,37 @@ impl Default for Checker {
             joints: Joints::default(),
             owners: Vec::new(),
             slanted: Vec::new(),
+            blockers: Vec::new(),
         }
     }
 }
 
 impl Checker {
+    pub fn blockers(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        query: &CheckQuery<'_>,
+    ) -> Result<Blockers<'_>, CheckError> {
+        let held = HeldBody {
+            body: query.body,
+            pose: volume_pose(query.pose),
+        };
+        worlds
+            .bodies
+            .slanted_joints_into(held, query.moving, worlds.shapes, &mut self.slanted);
+        self.zones(worlds, query, held)?;
+        if worlds.bodies.zones_hang_on_order() {
+            return Ok(Blockers::default());
+        }
+        worlds
+            .bodies
+            .blockers(held, query.moving, &mut self.blockers)?;
+        Ok(Blockers {
+            found: &self.blockers,
+            stands_without: query.pose.y_plates == query.table_y_plates,
+        })
+    }
+
     pub fn check(
         &mut self,
         worlds: &mut CheckWorlds<'_>,
