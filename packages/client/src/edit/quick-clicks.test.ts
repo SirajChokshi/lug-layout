@@ -437,6 +437,61 @@ it.each(WAITING_ROWS)(
   TEST_TIMEOUT_MS,
 );
 
+it.each([
+  ["before it's placed", false, (builder: Builder) => builder.failWaitingClick()],
+  ["while it's placed", false, (builder: Builder) => builder.failNext("clickHeld")],
+  ["once the brick has loaded", true, (builder: Builder) => builder.failWaitingClick()],
+] as const)(
+  "places the bricks I clicked after one whose click fails %s, and none of them later",
+  async (_when, loading, fail) => {
+    const builder = await builderWith(PLAIN);
+    if (loading) builder.hold({ loading });
+    builder.act(pick(0));
+    if (!loading) await builder.settled();
+    builder.hold();
+    for (const x of [0, 320, 640, 960]) builder.act(clickAt(x));
+    const raised = fail(builder);
+    await builder.give();
+    const placed = builder.layout();
+    builder.hold();
+    builder.act(clickAt(1280));
+    await builder.give();
+
+    const others = [
+      "part 0 at 320,0 up 0 turned 0",
+      "part 0 at 640,0 up 0 turned 0",
+      "part 0 at 960,0 up 0 turned 0",
+    ];
+    expect(raised).toHaveLength(1);
+    expect(placed).toEqual(others);
+    expect(builder.layout()).toEqual(["part 0 at 1280,0 up 0 turned 0", ...others]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it.each(["groupRefusal", "commitGroup"] as const)(
+  "places the brick I clicked after a move that waited for part shapes and then fails in %s",
+  async (broken) => {
+    const builder = await builderWith(PLAIN);
+    for (const step of [pick(0), clickAt(0), ESCAPE, clickAt(0)]) {
+      builder.act(step);
+      await builder.settled();
+    }
+    const shapesArrive = await builder.nudgeBeforeShapesArrive();
+    for (const step of [pick(0), clickAt(640)]) builder.act(step);
+    const raised = builder.failNext(broken);
+    shapesArrive();
+    await builder.settled();
+
+    expect(raised).toHaveLength(1);
+    expect(builder.layout()).toEqual([
+      "part 0 at 0,0 up 0 turned 0",
+      "part 0 at 640,0 up 0 turned 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
 it(
   "shows the part in hand under my pointer after two clicks made while it loads",
   async () => {
