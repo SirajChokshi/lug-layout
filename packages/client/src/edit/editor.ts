@@ -11609,11 +11609,13 @@ export class Editor implements IEditor, IEditedWorld {
     return this.keyboardPicks();
   }
 
-  private chooseItemFrom(id: string, fromKeyboard: boolean): void {
+  private chooseItemFrom(id: string, fromKeyboard: boolean, claim: number): void {
     this.forgetPick();
     this.heldFromKeyboard = fromKeyboard;
     try {
-      this.settleEdit(() => this.chooseItemKept(id, fromKeyboard));
+      this.settleAfterClick(() => {
+        if (this.handOwner <= claim) this.chooseItemKept(id, fromKeyboard);
+      });
     } finally {
       this.heldFromKeyboard = null;
     }
@@ -11683,7 +11685,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.handingOver = claim;
     try {
       if (id === null) this.chooseItem(null);
-      else this.chooseItemFrom(id, fromKeyboard);
+      else this.chooseItemFrom(id, fromKeyboard, claim);
     } finally {
       this.handingOver = null;
     }

@@ -191,7 +191,7 @@ export class Builder {
         loaded.resolve();
         await picked;
         editor["wholeFileOf"] = load;
-        await this.settled();
+        await (this.holding ? this.pump() : this.settled());
       },
     };
   }

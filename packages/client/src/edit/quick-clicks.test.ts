@@ -553,39 +553,46 @@ it.each(WAITING_ROWS)(
   TEST_TIMEOUT_MS,
 );
 
-it.each([
-  { after: "a brick and Escape", quick: [clickAt(0, 640), ESCAPE], meanwhile: [], hand: 1 },
-  { after: "a row of bricks", quick: [dragAcross(320, 480)], meanwhile: [], hand: 1 },
-  {
-    after: "a brick, before another brick",
-    quick: [clickAt(0, 640)],
-    meanwhile: [pick(0)],
-    hand: 0,
-  },
-] satisfies ReadonlyArray<{
-  readonly after: string;
-  readonly quick: ReadonlyArray<Step>;
-  readonly meanwhile: ReadonlyArray<Step>;
-  readonly hand: number;
-}>)(
-  "leaves the last part I picked in hand when one out of my kit picked after $after loads late",
-  async ({ quick, meanwhile, hand }) => {
-    const builder = await builderWith(KIT_AXLES);
-    builder.act(pick(0));
-    await builder.settled();
-    builder.hold();
-    for (const step of quick) builder.act(step);
-    const piece = builder.pickWhileItLoads();
-    for (const step of meanwhile) builder.act(step);
-    await builder.give();
-    await piece.arrives();
-    builder.act(clickAt(0, 1280));
-    await builder.settled();
+describe.each([
+  ["late", false],
+  ["while the click still waits", true],
+] as const)("a part out of my kit that loads %s", (_when, early) => {
+  it.each([
+    { after: "a brick and Escape", quick: [clickAt(0, 640), ESCAPE], meanwhile: [], hand: 1 },
+    { after: "a row of bricks", quick: [dragAcross(320, 480)], meanwhile: [], hand: 1 },
+    {
+      after: "a brick, before another brick",
+      quick: [clickAt(0, 640)],
+      meanwhile: [pick(0)],
+      hand: 0,
+    },
+  ] satisfies ReadonlyArray<{
+    readonly after: string;
+    readonly quick: ReadonlyArray<Step>;
+    readonly meanwhile: ReadonlyArray<Step>;
+    readonly hand: number;
+  }>)(
+    "leaves the last part I picked in hand when it was picked after $after",
+    async ({ quick, meanwhile, hand }) => {
+      const builder = await builderWith(KIT_AXLES);
+      builder.act(pick(0));
+      await builder.settled();
+      builder.hold();
+      for (const step of quick) builder.act(step);
+      const piece = builder.pickWhileItLoads();
+      for (const step of meanwhile) builder.act(step);
+      if (early) await piece.arrives();
+      await builder.give();
+      if (!early) await piece.arrives();
+      await builder.settled();
+      builder.act(clickAt(0, 1280));
+      await builder.settled();
 
-    expect(builder.layout()).toContain(`part ${hand} at 0,1280 up 0 turned 0`);
-  },
-  TEST_TIMEOUT_MS,
-);
+      expect(builder.layout()).toContain(`part ${hand} at 0,1280 up 0 turned 0`);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
 
 it(
   "places the axle I clicked after a row that waited for its copy and then fails",
