@@ -217,7 +217,9 @@ export type BakeNeedsRequest = Pick<
   readonly faces?: BakeFaces;
 };
 
-export type BakeNeeds = { readonly status: "complete" } | Need;
+export type BakeNeeds =
+  | { readonly status: "complete" }
+  | (Need & { readonly optional?: ReadonlyArray<string> });
 
 interface Response {
   readonly header: unknown;
