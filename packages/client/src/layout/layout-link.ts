@@ -1731,6 +1731,7 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (this.editsQueued && !this.recovering) this.flush();
     this.remember(request);
     if (this.recovering) this.holdBatch();
     else if (this.holding && this.editsQueued) this.flush();
@@ -3049,7 +3050,7 @@ interface ClientDrag {
   answers: number;
   sentAnswers: number;
   parked: boolean;
-  revision: number;
+  readonly scene: number;
   readonly call: RampCall;
 }
 
@@ -3136,7 +3137,6 @@ function sameOutline(a: Float64Array, b: Float64Array): boolean {
 
 export class LayoutTrackEngine {
   private nextId = 1;
-  private revision = 0;
   private epoch = -1;
   private readonly kits = new Map<number, Arg<"trackKitNew", 0>>();
   private readonly clearances = new Map<number, Float64Array[]>();
@@ -3230,10 +3230,7 @@ export class LayoutTrackEngine {
   private sent(): void {
     const op = this.sentOp;
     this.sendEdit();
-    if (op === TRACK_ENGINE.dragDrop || op === TRACK_ENGINE.dragAnswer) {
-      this.dragChanged();
-      return;
-    }
+    if (op === TRACK_ENGINE.dragDrop || op === TRACK_ENGINE.dragAnswer) return;
     this.forgetClearanceVersions();
     this.newScene();
   }
@@ -3244,9 +3241,6 @@ export class LayoutTrackEngine {
 
   private scene = 0;
   private lastScene = 0;
-  private lastRevision = 0;
-  private dragVersion = 0;
-  private readonly sceneRevisions = new Map<number, { drag: number; revision: number }>();
   private readonly clearanceTrail: ClearanceTransition[] = [];
   private readonly clearanceTransitions = new Map<number, ClearanceTransition[]>();
   private clearanceTransitionCount = 0;
@@ -3255,32 +3249,10 @@ export class LayoutTrackEngine {
     this.clearanceTrail.length = 0;
     this.clearanceTransitions.clear();
     this.clearanceTransitionCount = 0;
-    this.sceneRevisions.clear();
   }
 
   private newScene(): void {
-    this.setScene(++this.lastScene);
-  }
-
-  private setScene(scene: number): void {
-    this.scene = scene;
-    const known = this.sceneRevisions.get(scene);
-    if (known !== undefined && known.drag === this.dragVersion) {
-      this.revision = known.revision;
-      return;
-    }
-    this.revision = ++this.lastRevision;
-    if (known !== undefined) {
-      known.drag = this.dragVersion;
-      known.revision = this.revision;
-    } else {
-      this.sceneRevisions.set(scene, { drag: this.dragVersion, revision: this.revision });
-    }
-  }
-
-  private dragChanged(): void {
-    this.dragVersion++;
-    this.setScene(this.scene);
+    this.scene = ++this.lastScene;
   }
 
   private sentClearanceAppend(id: number, outline: Float64Array): void {
@@ -3303,7 +3275,7 @@ export class LayoutTrackEngine {
           sameOutline(transition.outline, outline)
         ) {
           this.clearanceTrail.push(transition);
-          this.setScene(transition.after);
+          this.scene = transition.after;
           return;
         }
       }
@@ -3334,7 +3306,7 @@ export class LayoutTrackEngine {
       const transition = trail[first];
       if (transition) {
         trail.length = first;
-        this.setScene(transition.before);
+        this.scene = transition.before;
         return;
       }
     }
@@ -3349,14 +3321,14 @@ export class LayoutTrackEngine {
 
   currentRevision(): number {
     this.sync();
-    return this.revision;
+    return this.scene;
   }
 
   private begin(op: number): LayoutWords {
     this.sync();
     const words = this.link.request();
     words.push(op);
-    words.push(this.revision);
+    words.push(this.scene);
     return words;
   }
 
@@ -3878,7 +3850,7 @@ export class LayoutTrackEngine {
         answers: 0,
         sentAnswers: 0,
         parked: false,
-        revision: this.scene,
+        scene: this.scene,
         call: copyRamp(call),
       };
       this.jobs.set(id, job);
@@ -3886,10 +3858,7 @@ export class LayoutTrackEngine {
       edit.push(TRACK_ENGINE.dragBegin);
       edit.push(id);
       this.writeRamp(edit, call);
-      this.link.edit(LAYOUT_EDIT.trackEngine);
-      this.link.flush();
-      this.link.flush();
-      this.dragChanged();
+      this.sendEdit();
       return id;
     }
     if (op === TRACK_DRAG_RAMP_KIT || op === TRACK_DRAG_RAMP_BAND || op === TRACK_DRAG_RAMP_DRAG) {
@@ -3947,7 +3916,7 @@ export class LayoutTrackEngine {
     for (let k = 0; k < parked.length; k++) {
       const id = parked[k] ?? 0;
       const job = this.jobs.get(id);
-      if (!job || !job.parked || job.revision !== this.scene || !sameRamp(job.call, call)) continue;
+      if (!job || !job.parked || job.scene !== this.scene || !sameRamp(job.call, call)) continue;
       job.parked = false;
       job.step = 0;
       job.answers = 0;
@@ -3991,7 +3960,7 @@ export class LayoutTrackEngine {
     this.blockerCount = 0;
     this.blockerHeads.fill(NO_BLOCKER_LISTED);
     this.blockerAnswered = 0;
-    const revision = this.revision;
+    const scene = this.scene;
     const generation = this.link.generation;
     const generationB = this.link.generationB;
     try {
@@ -4007,7 +3976,7 @@ export class LayoutTrackEngine {
           pending = true;
         }
         if (
-          revision !== this.revision ||
+          scene !== this.scene ||
           generation !== this.link.generation ||
           generationB !== this.link.generationB
         ) {
