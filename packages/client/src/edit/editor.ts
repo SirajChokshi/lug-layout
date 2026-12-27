@@ -377,11 +377,7 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
-<<<<<<< HEAD
-import type { IPlanSheetSource, PlanSheetShapes, SetupTrain } from "../plan/plan-sheet-service.ts";
-=======
-import type { ISheetDownloadSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
->>>>>>> 28e54cdba3430ebe6957f1897fb32c74b25209f7
+import type { ISheetDownloadSource, PlanSheetShapes, SetupTrain } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
@@ -1763,7 +1759,6 @@ export interface EditorOptions {
   readonly tier: ChunkTier | null;
 }
 
-<<<<<<< HEAD
 interface TouchPlacementAim {
   readonly ray: Float64Array;
   readonly sideRays: Float64Array;
@@ -1778,10 +1773,7 @@ interface TouchPlacementAim {
 
 export type TouchPlacementResult = "placed" | "refused" | "waiting";
 
-export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
-=======
 export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
->>>>>>> 28e54cdba3430ebe6957f1897fb32c74b25209f7
   readonly comparison: VersionComparison | null;
   exportLdraw(): Promise<ExportedWorld>;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
