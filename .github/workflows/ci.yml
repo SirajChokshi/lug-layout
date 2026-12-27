@@ -745,8 +745,19 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: track-results
+        name: Restore verified track geometry results from main
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/track-geometry-parity
+          key: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-${{ steps.wasm-parity.outputs.key }}
+          restore-keys: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
+        env:
+          TRACK_GEOMETRY_PARITY_CACHE: ../../.cache/track-geometry-parity/results.json.gz
+          TRACK_GEOMETRY_PARITY_REUSE: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && 'true' || 'false' }}
         run: pnpm --filter @brr/e2e track-geometry-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
@@ -762,6 +773,12 @@ jobs:
         with:
           path: .cache/wasm-parity-pass
           key: ${{ steps.wasm-parity.outputs.key }}
+      - if: ${{ github.ref == 'refs/heads/main' && steps.inputs.outputs.changed == 'true' && steps.track-results.outputs.cache-hit != 'true' }}
+        name: Save main's verified track geometry results
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/track-geometry-parity
+          key: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-${{ steps.wasm-parity.outputs.key }}
 
   production:
     name: Production serves main's app and the bundle it pins (not a merge gate)
