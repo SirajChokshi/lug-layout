@@ -1,72 +1,32 @@
-import { createServer, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { LibraryBakePin } from "@brr/schema/bundle";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { libraryBakePointer, libraryBakePublication } from "./library-bake/publish.ts";
 import { httpReader } from "./library/ldraw-library.ts";
-import { compressPublishedGlbs, publicationIndexKey } from "./publication/pinned-publication.ts";
+import {
+  compressPublishedLibrary,
+  publicationIndexKey,
+  runPublicationCommand,
+} from "./publication/pinned-publication.ts";
+import { withPublicBucket } from "./publication/public-bucket.test-support.ts";
 import { contentAddressedName } from "./publish.ts";
 import { putIfAbsent, servedEncoding } from "./put-if-absent.ts";
-import { R2ObjectStore, sha256Hex } from "./r2.ts";
+import { sha256Hex } from "./r2.ts";
 
-const BUCKET = "bucket";
 const JSON_TYPE = "application/json";
 const SHAPE_TYPE = "model/gltf-binary";
 const PACK_TYPE = "application/octet-stream";
-
-interface Stored {
-  readonly body: Buffer;
-  readonly headers: IncomingHttpHeaders;
-}
-
-async function withPublicBucket(
-  serving: "decoded" | "undecoded",
-  run: (store: R2ObjectStore, publicUrl: string, objects: Map<string, Stored>) => Promise<void>,
-): Promise<void> {
-  const objects = new Map<string, Stored>();
-  const server = createServer((request, response) => {
-    const key = (request.url ?? "").replace(`/${BUCKET}/`, "");
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      if (request.method === "PUT") {
-        objects.set(key, { body: Buffer.concat(chunks), headers: request.headers });
-        response.end();
-        return;
-      }
-      const stored = objects.get(key);
-      if (stored === undefined) {
-        response.writeHead(404).end();
-        return;
-      }
-      const encoding = serving === "decoded" ? stored.headers["content-encoding"] : undefined;
-      response.writeHead(200, encoding === undefined ? {} : { "Content-Encoding": encoding });
-      response.end(request.method === "HEAD" ? undefined : stored.body);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  try {
-    const store = new R2ObjectStore({
-      endpoint,
-      bucket: BUCKET,
-      credentials: { accessKeyId: "id", secretAccessKey: "secret" },
-    });
-    await run(store, `${endpoint}/${BUCKET}/`, objects);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-}
 
 function numbers(): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(Array.from({ length: 2000 }, (_, i) => i)));
 }
 
-it("stores JSON compressed once the public address serves a compressed probe decoded, serves it back as its own bytes, and compresses a copy stored plain before", async () => {
-  await withPublicBucket("decoded", async (store, publicUrl, objects) => {
+it("stores JSON compressed once the public address serves a compressed probe decoded, and serves it back as its own bytes", async () => {
+  await withPublicBucket("decoded", async ({ store, publicUrl, objects }) => {
     const body = numbers();
-    await store.put("a.json", body, { "Content-Type": JSON_TYPE });
 
     const encoding = await servedEncoding(store, publicUrl);
     const uploads = [
@@ -82,7 +42,7 @@ it("stores JSON compressed once the public address serves a compressed probe dec
 });
 
 it("stores files as they are, and leaves a copy stored plain alone, when the public address serves a compressed probe undecoded or isn't known", async () => {
-  await withPublicBucket("undecoded", async (store, publicUrl, objects) => {
+  await withPublicBucket("undecoded", async ({ store, publicUrl, objects }) => {
     const body = numbers();
     await store.put("a.json", body, { "Content-Type": JSON_TYPE });
 
@@ -122,7 +82,7 @@ function shapeFile(): Uint8Array {
 }
 
 it("stores a part's shape compressed, serves it back as its own bytes, compresses a copy stored plain before, and leaves a mesh pack as it is", async () => {
-  await withPublicBucket("decoded", async (store, publicUrl, objects) => {
+  await withPublicBucket("decoded", async ({ store, publicUrl, objects }) => {
     const shape = shapeFile();
     const pack = gzipSync(shape);
     await store.put("3001.glb", shape, { "Content-Type": SHAPE_TYPE });
@@ -150,9 +110,9 @@ it.each([
   { serving: "undecoded" as const, encoding: undefined, markers: 0 },
   { serving: "decoded" as const, encoding: "gzip", markers: 1 },
 ])(
-  "compresses the shapes of a library already published when its public address serves files $serving",
+  "compresses the shapes and JSON of a library already published when its public address serves files $serving",
   async ({ serving, encoding, markers }) => {
-    await withPublicBucket(serving, async (store, publicUrl, objects) => {
+    await withPublicBucket(serving, async ({ store, publicUrl, objects }) => {
       const shape = shapeFile();
       const add = async (file: string, body: Uint8Array, type: string): Promise<string> => {
         const name = contentAddressedName(file, sha256Hex(body));
@@ -172,26 +132,27 @@ it.each([
         }),
         JSON_TYPE,
       );
-      const index = json({ buckets: [bucket] });
+      const index = json({ buckets: [bucket], padding: "x".repeat(3000) });
       const pin: LibraryBakePin = {
         index: { file: "library-bake.json", sha256: sha256Hex(index) },
         parts: 2,
         records: 2,
         failed: 0,
       };
-      await store.put(publicationIndexKey(libraryBakePublication, pin), index, {
-        "Content-Type": JSON_TYPE,
-      });
+      const indexKey = publicationIndexKey(libraryBakePublication, pin);
+      await store.put(indexKey, index, { "Content-Type": JSON_TYPE });
       const untouched = [bin, small, bucket].map((file) => objects.get(`library-bake/${file}`));
       const migrate = () =>
-        compressPublishedGlbs(libraryBakePublication, libraryBakePointer, store, pin, publicUrl);
+        compressPublishedLibrary(libraryBakePublication, libraryBakePointer, store, pin, publicUrl);
 
       await migrate();
 
       expect(objects.get(`library-bake/${glb}`)?.headers["content-encoding"]).toBe(encoding);
       expect(await httpReader(publicUrl)(`library-bake/${glb}`)).toEqual(shape);
+      expect(objects.get(indexKey)?.headers["content-encoding"]).toBe(encoding);
+      expect(await httpReader(publicUrl)(indexKey)).toEqual(index);
       expect(
-        [...objects.keys()].filter((key) => key.startsWith("probe/library-bake-glb-gzip.")),
+        [...objects.keys()].filter((key) => key.startsWith("probe/library-bake-compressed.")),
       ).toHaveLength(markers);
       expect([bin, small, bucket].map((file) => objects.get(`library-bake/${file}`))).toEqual(
         untouched,
@@ -202,3 +163,44 @@ it.each([
     });
   },
 );
+
+it("compresses a library's JSON an earlier release stored plain when the next upload finds it already there", async () => {
+  await withPublicBucket("decoded", async ({ store, publicUrl, objects }) => {
+    const root = await mkdtemp(join(tmpdir(), "library-upload-"));
+    try {
+      const bucket = json({ parts: {}, padding: "x".repeat(3000) });
+      const bucketFile = contentAddressedName("bucket.json", sha256Hex(bucket));
+      const index = json({ buckets: [bucketFile] });
+      await writeFile(join(root, bucketFile), bucket);
+      await writeFile(join(root, "library-bake.json"), index);
+      await writeFile(join(root, "store.json"), JSON.stringify({ bucket_name: "bucket" }));
+      await store.put(`library-bake/${bucketFile}`, bucket, { "Content-Type": JSON_TYPE });
+      vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+      vi.stubEnv("CLOUDFLARE_API_TOKEN_ID", "id");
+      vi.stubEnv("PART_BUNDLE_R2_ENDPOINT", new URL(publicUrl).origin);
+      vi.stubEnv("PART_BUNDLE_BASE_URL", publicUrl);
+      const commands = {
+        publication: libraryBakePublication,
+        compressStored: libraryBakePointer,
+        storeConfigPath: join(root, "store.json"),
+        root,
+        readPin: async (): Promise<LibraryBakePin> => ({
+          index: { file: "library-bake.json", sha256: sha256Hex(index) },
+          parts: 0,
+          records: 0,
+          failed: 0,
+        }),
+        describeVerified: () => "",
+      };
+
+      await runPublicationCommand(commands, ["upload"]);
+      await runPublicationCommand(commands, ["compress"]);
+
+      expect(objects.get(`library-bake/${bucketFile}`)?.headers["content-encoding"]).toBe("gzip");
+      expect(await httpReader(publicUrl)(`library-bake/${bucketFile}`)).toEqual(bucket);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

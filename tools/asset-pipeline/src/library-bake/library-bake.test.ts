@@ -521,7 +521,7 @@ it.each([
       expect(requested).toEqual([
         `GET ${indexPath}`,
         ...(missing === "index" || missing === "no packs" ? [] : [`HEAD /library-bake/${pack}`]),
-        `HEAD /probe/library-bake-glb-gzip.${committed.index.sha256.slice(0, 16)}.json`,
+        `HEAD /probe/library-bake-compressed.${committed.index.sha256.slice(0, 16)}.json`,
       ]);
       expect(stdout).toBe(
         `http://127.0.0.1:${port}${indexPath}: ${served ? "served" : "not served"}\n`,
