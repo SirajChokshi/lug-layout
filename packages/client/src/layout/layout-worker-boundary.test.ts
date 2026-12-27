@@ -1,4 +1,4 @@
-import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
+import { ENVELOPE_BOX_FLOATS, LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER } from "@brr/math";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
@@ -231,6 +231,7 @@ it("finishes checking a set that has its own track, so a move and an undo after 
   editor.pointerMove(0, 0);
   await settle(wires);
   editor.click(0, 0, 0);
+  while (editor.snapshot().queuedPlacement !== null) await settle(wires);
   const checked = async (): Promise<number> => {
     let frames = 0;
     while (editor.layoutWaiting() && frames < CHECKED_WITHIN_FRAMES) {
@@ -449,6 +450,39 @@ it("cancels a clearance check still owed when another check arrives on the same 
   expect(verdicts[0]).toBe("cancelled");
   expect(verdicts.length).toBe(2);
   expect(verdicts[1]).not.toBe("cancelled");
+}, 120_000);
+
+it("answers clearance checks sent together as it answers each one alone", async () => {
+  const { session, current, check } = await envelopeEditor();
+  const call = check.call;
+  if (call.op !== "check") throw new Error("the envelope fixture has no check");
+  const replies = current.received;
+  replies.length = 0;
+  current.pauseBackground = true;
+  const settleAll = () => {
+    for (let k = 0; k < 1000 && session.busy; k++) session.drive(performance.now() + 4);
+  };
+  const floats = call.count * ENVELOPE_BOX_FLOATS;
+  const near = call.boxes.slice(0, floats);
+  const far = near.map((value, i) => (i % 3 === 0 ? value + 100_000 : value));
+  session.handle({ kind: "envelopes", call: { ...call, job: 8001, boxes: near } });
+  settleAll();
+  session.handle({ kind: "envelopes", call: { ...call, job: 8002, boxes: far } });
+  settleAll();
+  const boxes = new Float64Array(2 * floats);
+  boxes.set(near);
+  boxes.set(far, floats);
+  const counts = Int32Array.of(call.count, call.count);
+  session.handle({ kind: "envelopes", call: { ...call, job: 8003, boxes, count: 0, counts } });
+  settleAll();
+  current.holdMain = false;
+  const answers = replies.flatMap((reply) => (reply.kind === "clearance" ? [reply] : []));
+  const alone = answers.filter((reply) => reply.job !== 8003).map((reply) => reply.verdict);
+  const together = answers.flatMap((reply) => (reply.job === 8003 ? (reply.verdicts ?? []) : []));
+  expect({ together, finished: answers.at(-1)?.more ?? false }).toEqual({
+    together: alone,
+    finished: false,
+  });
 }, 120_000);
 
 it("moves hover traffic across the worker boundary as transferred buffers", async () => {

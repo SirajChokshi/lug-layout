@@ -2344,6 +2344,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   } | null = null;
   private railGraphKeys: ReadonlyMap<string, ReadonlyArray<number>> | null = null;
   private railGraphKeysFrom: TrackGraph | null = null;
+  private readonly placementEndKeys = new WeakMap<TrackPlacement, string[]>();
   private readonly runRails = new WeakMap<
     RunRails,
     { readonly graph: TrackGraph; readonly found: ReadonlyArray<RailMismatch> }
@@ -2629,6 +2630,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private loopsViewAt = -1;
   private loopsViewSeams = -1;
   private loopsView: TrackLoopsView | null = null;
+  private readonly loopRails = new WeakMap<LoopClosure, RunRails>();
   private modelMeets: ModelMeets | null = null;
   private readonly blockSkips = new ObstacleSkips();
   private readonly nearby = new NearbySkips(new ObstacleSkips());
@@ -3879,8 +3881,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (graph.endFrame[end] !== WORLD_TRACK_FRAME.id) continue;
       const owner = graph.endPlacement[end] ?? 0;
       const connector = graph.endConnector[end] ?? 0;
-      const pose = this.combined.connectorPose(owner, connector);
-      const key = endKeyOf(pose, graph.endYPlates[end] ?? GROUND_PLATES);
+      const entry = this.placements.at(owner);
+      let known = this.placementEndKeys.get(entry);
+      if (known === undefined) {
+        known = [];
+        this.placementEndKeys.set(entry, known);
+      }
+      const key = (known[connector] ??= endKeyOf(
+        this.combined.connectorPose(owner, connector),
+        graph.endYPlates[end] ?? GROUND_PLATES,
+      ));
       const list = keyed.get(key);
       if (list) list.push(end);
       else keyed.set(key, [end]);
@@ -5360,7 +5370,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const bands = new Map<number, LayingBand>();
     for (const [yPlates, reach] of reachAt) {
-      bands.set(yPlates, this.bands.reaching(yPlates, yPlates, Float64Array.from(reach)));
+      bands.set(yPlates, this.bands.supporting(yPlates, Float64Array.from(reach)));
     }
     return bands;
   }
@@ -8026,11 +8036,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       return this.loopsView;
     }
     const version = closer.version;
+    const closures = closer.closures().filter((closure) => !this.loopOnSeam(closure));
+    const views: LoopClosureView[] = [];
+    if (closures.length > 0) {
+      this.engine().askEach(closures.length, (index) => {
+        const closure = closures[index];
+        if (closure !== undefined) views[index] = this.loopView(closure);
+      });
+    }
     const view: TrackLoopsView = {
-      closures: closer
-        .closures()
-        .filter((closure) => !this.loopOnSeam(closure))
-        .map((closure) => this.loopView(closure)),
+      closures: views,
       checked: closer.checked,
       pairs: closer.pairCount,
       waiting: closer.waiting,
@@ -8043,12 +8058,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private loopMixedRails(closure: LoopClosure): string | null {
-    const { heights } = this.loopHeights(closure);
-    const found = this.joinedRailMismatches({
-      start: closure.start,
-      moves: closure.moves,
-      heights,
-    });
+    let run = this.loopRails.get(closure);
+    if (run === undefined) {
+      run = {
+        start: closure.start,
+        moves: closure.moves,
+        heights: this.loopHeights(closure).heights,
+      };
+      this.loopRails.set(closure, run);
+    }
+    const found = this.joinedRailMismatches(run);
     return found.length === 0 ? null : found.map(mixedRailText).join("; ");
   }
 
@@ -8813,20 +8832,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const band = this.bands.laying(yPlates, yPlates);
     if (band.pending) return 0;
     const { studlessTops } = band.field.support;
+    const engine = this.engine();
+    const askEach = (count: number, ask: (index: number) => void) => engine.askEach(count, ask);
     let resting = 0;
     let hanging = 0;
-    for (const { piece, placement: local } of arrangement.pieces) {
-      const { catalogIndex, piece: def } = this.pieceByIndex(piece);
+    askEach(arrangement.pieces.length, (p) => {
+      const laid = arrangement.pieces[p];
+      if (!laid) return;
+      const { catalogIndex, piece: def } = this.pieceByIndex(laid.piece);
       const bare = support.antiStudsOverBareGround(
         catalogIndex,
         def.partFrame,
-        composePose16(placement, local),
+        composePose16(placement, laid.placement),
         band.seats,
         studlessTops,
+        askEach,
       );
       if (bare > 0) hanging++;
       if (bare < support.undersideOrigins(catalogIndex).length / 2) resting++;
-    }
+    });
     return resting > 0 ? hanging : 0;
   }
 

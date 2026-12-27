@@ -487,20 +487,19 @@ export class TrackSupport {
     placement: Pose16,
     seats: StudSeats,
     studlessTops: TrackClearance,
+    askEach: (count: number, ask: (index: number) => void) => void,
   ): number {
     const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return 0;
     const part = framedPartPose(frame, placement, WORLD_TRACK_FRAME);
     let bare = 0;
-    for (let i = 0; i < origins.length; i += 2) {
-      const ox = origins[i] ?? 0;
-      const oz = origins[i + 1] ?? 0;
-      const x = part.x + part.cos * ox - part.sin * oz;
-      const z = part.z + part.sin * ox + part.cos * oz;
-      if (overBareGround(x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU, seats, studlessTops)) {
-        bare++;
-      }
-    }
+    askEach(origins.length / 2, (k) => {
+      const ox = origins[2 * k] ?? 0;
+      const oz = origins[2 * k + 1] ?? 0;
+      const x = (part.x + part.cos * ox - part.sin * oz) / SIXTEENTHS_PER_LDU;
+      const z = (part.z + part.sin * ox + part.cos * oz) / SIXTEENTHS_PER_LDU;
+      if (overBareGround(x, z, seats, studlessTops)) bare++;
+    });
     return bare;
   }
 }

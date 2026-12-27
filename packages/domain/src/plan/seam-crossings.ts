@@ -1,11 +1,8 @@
 import {
-  coverBytes,
   coverFloats,
-  coverSeamMoves,
   coverSeams,
   coverSet,
   stagedAt,
-  stagedByteAt,
   type CoverageKernel,
   type CoverSet,
 } from "../kernel-cover.ts";
@@ -40,23 +37,4 @@ export function crossedSeams(seams: AskedSeams, footing: Float64Array): Readonly
   const from = stagedAt(seams.lines);
   for (let i = 0; i < found; i++) crossed.add((floats[from + i] ?? Number.NaN) * SEAM_FLOATS);
   return crossed;
-}
-
-export function movesClearOfSeams(
-  seams: AskedSeams,
-  axis: number,
-  moves: ReadonlyArray<number>,
-  footing: Float64Array | null,
-): (move: number) => boolean {
-  const across = new Set<number>();
-  const count = (footing?.length ?? 0) / RECT_FLOATS;
-  if (footing !== null && count > 0 && moves.length > 0 && seams.edges.length > 0) {
-    coverSeamMoves(seams.lines, axis, moves, footing, count, seams.slackLdu);
-    const bytes = coverBytes(seams.lines);
-    const from = stagedByteAt(seams.lines);
-    moves.forEach((move, i) => {
-      if (bytes[from + i] === 1) across.add(move);
-    });
-  }
-  return (move) => !across.has(move);
 }

@@ -1092,6 +1092,39 @@ describe("the plan scene", () => {
     });
   });
 
+  it("adds side marks that arrive after the held model to the glyph already drawn in the 2D plan, where it stands, and keeps the 3D ghost's arrow hidden there", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, blueSprite());
+    const held = chunkWithStuds(0, []);
+    backend.setGhost(held, 0, null, null);
+    backend.placeGhost(0, 0, 0, 0);
+    showThePlan(backend);
+    showPlanLayers(backend);
+    const heldGlyph = backend.plan["held"];
+    const before = { shown: heldGlyph.group.visible, marked: heldGlyph["sideInk"].visible };
+    backend.setGhost(held, 0, null, {
+      count: 1,
+      x: Float64Array.of(20),
+      z: Float64Array.of(0),
+      outwardX: Int8Array.of(1),
+      outwardZ: Int8Array.of(0),
+      kind: Uint8Array.of(0),
+      streets: [{ x: 320, yLdu: 8, z: 0, outwardX: 1, outwardZ: 0, halfLength: 300 }],
+    });
+    showPlanLayers(backend);
+    const arrow: Mesh | null = backend["ghostStreets"];
+
+    expect({
+      before,
+      after: { shown: heldGlyph.group.visible, marked: heldGlyph["sideInk"].visible },
+      arrowShown: arrow?.visible,
+    }).toEqual({
+      before: { shown: true, marked: false },
+      after: { shown: true, marked: true },
+      arrowShown: false,
+    });
+  });
+
   it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());

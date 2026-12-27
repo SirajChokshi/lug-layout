@@ -656,7 +656,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     cover: TableCover | null,
     out: TableStanding,
   ): boolean {
-    const revision = cover === null ? 0 : this.link.trackEngine().currentRevision();
+    const revision = cover === null ? 0 : this.link.trackEngine().clearanceVersion(cover.clearance);
     const words = this.link.request();
     words.push(placement);
     words.push(tableYPlates);
