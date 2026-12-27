@@ -29251,36 +29251,50 @@ export class Editor implements IEditor, IEditedWorld {
             : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
       } catch (error) {
         if (!isLayoutPending(error)) throw error;
-        this.queuePreviewRefresh(() => {
-          if (this.queuedGroup === queued) this.replayQueuedGroup();
-        });
+        this.replayWhenAnswered(queued);
         return;
       }
       if (pins.waiting) {
         this.pinDrop = this.replayDeferredGroup;
         return;
       }
+      const drop = this.pinDrop;
+      const shown = this.shownEdits;
       this.releaseDeferredGroup();
       this.queuedGroup = null;
-      if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
-        this.withSelectionPinned(() =>
-          this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
-        );
-      } else {
-        this.commitGroup(
-          kind,
-          edit,
-          placement,
-          eventTimeMs,
-          refused,
-          pivot,
-          kitName,
-          leftOut,
-          pinFrame,
-        );
+      try {
+        if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
+          this.withSelectionPinned(() =>
+            this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
+          );
+        } else {
+          this.commitGroup(
+            kind,
+            edit,
+            placement,
+            eventTimeMs,
+            refused,
+            pivot,
+            kitName,
+            leftOut,
+            pinFrame,
+          );
+        }
+      } catch (error) {
+        if (!isLayoutPending(error) || this.shownEdits !== shown) throw error;
+        this.queuedGroup = queued;
+        this.pinDrop = drop;
+        this.replayWhenAnswered(queued);
+        return;
       }
     }
     this.settleQueuedClick();
+  }
+
+  private replayWhenAnswered(queued: QueuedGroupCommit): void {
+    this.queuePreviewRefresh(() => {
+      if (this.queuedGroup === queued) this.replayQueuedGroup();
+    });
   }
 
   private keepsJoints(edit: GroupEdit, targets: GroupTargets, snapped: GroupTargets): boolean {
@@ -31546,6 +31560,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private trackSolidsArrived(): void {
     if (!this.trackWorld.solidsAwaited()) return;
+    this.forgetWaitingAim();
     const drawing = this.trackWorld.drawing();
     const drag = drawing?.currentDrag() ?? null;
     const ended = this.gestureEnds;
@@ -31599,8 +31614,15 @@ export class Editor implements IEditor, IEditedWorld {
   private solidsArrived(): void {
     if (!this.solidsAwaited) return;
     this.solidsAwaited = false;
+    this.forgetWaitingAim();
     this.rehover();
     this.replayShapesWaits();
+  }
+
+  private forgetWaitingAim(): void {
+    const gesture = this.gesture;
+    const held = gesture?.kind === "move" || gesture?.kind === "paste" ? gesture : null;
+    if (held?.placement?.waits) this.keptHeldAim.models = null;
   }
 
   private replayShapesWaits(): void {

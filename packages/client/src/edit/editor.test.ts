@@ -45210,6 +45210,11 @@ it("constructs no typed array once warm while a user's file is held joined to la
   expect({ constructed, joined }).toEqual({ constructed: 0, joined: nearJoin.length });
 }, 120_000);
 
+function heldGroupRefusal(editor: IEditor): string | null {
+  const gesture = editor.snapshot().gesture;
+  return gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.refusal : null;
+}
+
 function sidingAtJoin(file: string): string {
   return `${file} 0 0 0 0`;
 }
@@ -45296,6 +45301,83 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       refusedClicks: 0,
     });
   }, 240_000);
+
+  it.each(["paste", "move"] as const)(
+    "joins a %s held still at the join, with nothing clicked or dropped, once the shape arrives, and says until then that it waits for that shape",
+    async (action) => {
+      const { editor, backend, frame, file, gate } = await sidingBesideWithheldRun(
+        ARCH_SIDING,
+        archSidingFile(),
+      );
+      await placer(editor, backend)(file, 0, FAR_Z);
+      selectAt(editor, backend, 0, FAR_Z);
+      if (action === "paste") {
+        editor.copySelection();
+        editor.pasteClipboard();
+      } else {
+        backend.aim(0, FAR_Z);
+        editor.selectDragStart(0, 0, false);
+      }
+      backend.aim(STUD, STUD);
+      editor.pointerMove(0, 0);
+      if (action === "move") editor.selectDragMove(0, 0);
+      const held = () => heldGroupRefusal(editor);
+      await framesUntil(frame, () => held() !== null);
+      const meanwhile = held();
+      gate.open();
+      await vi.waitFor(
+        async () => {
+          await frame();
+          expect(held()).not.toBe(meanwhile);
+        },
+        { timeout: SHAPE_ARRIVES_MS },
+      );
+
+      expect({ meanwhile, landed: held() }).toEqual({
+        meanwhile: SIDING_WAITING_FOR_STRAIGHT,
+        landed: null,
+      });
+    },
+    120_000,
+  );
+
+  it("joins a paste moved back to the join after the shape arrived while the pointer was off the scene, and places it there on a click", async () => {
+    const { editor, backend, frame, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    await placer(editor, backend)(file, 0, FAR_Z);
+    selectAt(editor, backend, 0, FAR_Z);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(STUD, STUD);
+    editor.pointerMove(0, 0);
+    const held = () => heldGroupRefusal(editor);
+    await framesUntil(frame, () => held() !== null);
+    const meanwhile = held();
+    const before = groupOutcome(editor).poses;
+    editor.pointerLeave();
+    gate.open();
+    await vi.waitFor(
+      () => {
+        const { detailedPartMeshes } = editor.snapshot().meshes;
+        expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+      },
+      { timeout: SHAPE_ARRIVES_MS },
+    );
+    await frame();
+    editor.pointerMove(0, 0);
+    await settledGesture(editor, frame);
+    const back = held();
+    editor.click(0, 0, 0);
+    await frame();
+
+    expect({ meanwhile, back, poses: groupOutcome(editor).poses }).toEqual({
+      meanwhile: SIDING_WAITING_FOR_STRAIGHT,
+      back: null,
+      poses: [...before, sidingAtJoin(file)].toSorted(),
+    });
+  }, 120_000);
 
   it("says which model a nudge of a user's own arch siding unjoined from once the nudge lands after waiting for the laid straight's shape", async () => {
     const { editor, backend, frame, file, gate } = await sidingBesideWithheldRun(
@@ -59228,6 +59310,49 @@ it("tints a train held by a user's own platform, and so draws its footprint, onc
       ghost: null,
     },
     landed: { waiting: null, ghost: "fits" },
+  });
+}, 180_000);
+
+it("says that a user's own tunnel dragged over a standing train cuts through it once the part shapes that check waited on land, with the pointer still", async () => {
+  const meshes = new Set((await partMeshPaths("standard")).values());
+  const gate = new PathGate(new UnpackedMeshFetcher(), meshes);
+  const { editor, backend, frame, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    gate,
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+  await heldAlongTrack(editor, backend, frame, low, 0, SECOND_RUN_Z);
+  editor.click(0, 0, 0);
+  selectAt(editor, backend, 0, SECOND_RUN_Z);
+  gate.close((path) => meshes.has(path));
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const held = () => heldGroupRefusal(editor);
+  await framesUntil(frame, () => held() !== null);
+  const whileWaiting = held();
+  gate.open();
+  await vi.waitFor(async () => {
+    await frame();
+    expect(held()).not.toBe(whileWaiting);
+  }, STREAM_WAIT);
+
+  expect({ trains: editor.snapshot().trains.length, whileWaiting, landed: held() }).toEqual({
+    trains: 1,
+    whileWaiting: `my-low-tunnel: waiting for part shapes to check it against ${LOCOMOTIVE_NAME}…`,
+    landed: `my-low-tunnel: cuts through ${LOCOMOTIVE_NAME} standing there`,
   });
 }, 180_000);
 
