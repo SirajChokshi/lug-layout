@@ -756,26 +756,73 @@ async function customTrainsAfterSetup() {
   return { ...started, press, outcomes };
 }
 
-it(
-  "deletes only the selected train when Delete follows an undo before the worker answers",
-  async () => {
+type TrainView = "hidden" | "visible";
+
+async function undoWithSelectedTrain(
+  started: Awaited<ReturnType<typeof customTrainsAfterSetup>>,
+  view: TrainView,
+): Promise<void> {
+  const { editor, press } = started;
+  if (view === "visible") {
+    press("z", true);
+  } else {
+    await undoMoveAndKeepFirstTrain(started);
+  }
+  const snapshot = editor.snapshot();
+  expect({
+    visible: snapshot.selection?.members.map((member) => member.kind) ?? null,
+    retained: snapshot.pendingTrains?.length ?? 0,
+  }).toEqual(
+    view === "visible" ? { visible: ["train"], retained: 0 } : { visible: null, retained: 1 },
+  );
+}
+
+async function undoMoveAndKeepFirstTrain(
+  started: Awaited<ReturnType<typeof customTrainsAfterSetup>>,
+): Promise<void> {
+  const { editor, backend, press } = started;
+  backend.aim(-800, 0);
+  editor.click(0, 0, 0);
+  await answered(editor);
+  expect(editor.selectTrackPath(0, 0, "run")).toBe(true);
+  backend.aim(-300, 0);
+  editor.toggleSelected(0, 0);
+  await answered(editor);
+  expect(
+    editor
+      .snapshot()
+      .selection?.members.map((member) => member.kind)
+      .toSorted(),
+  ).toEqual(["track", "track", "track", "track", "train"]);
+  editor.moveSelectionBy(0, 80, 0);
+  await answered(editor);
+  press("z", true);
+  for (const x of [-800, -480, -160, 160]) {
+    backend.aim(x, 0);
+    editor.toggleSelected(0, 0);
+  }
+}
+
+it.each<TrainView>(["hidden", "visible"])(
+  "deletes only the selected train when Delete follows an undo before the worker answers (%s train)",
+  async (view) => {
     const started = await customTrainsAfterSetup();
     const { editor, press, outcomes } = started;
     const selected = editor.snapshot().selection;
     expect(selected?.members.map((member) => member.kind)).toEqual(["train"]);
     const before = editor.dump();
-    press("z", true);
-    expect(editor.snapshot().selection).toBeNull();
+    await undoWithSelectedTrain(started, view);
     press("Delete");
     expect(editor.snapshot().trains).toHaveLength(2);
     await answered(editor);
     const after = editor.dump();
     expect(editor.snapshot().trains).toHaveLength(1);
     expect(after.placements.refId).toEqual(before.placements.refId);
-    expect([...new Set(after.laidTrack.map(({ position }) => Number(position[4])))]).toEqual([
-      0,
-      SECOND_LINE_LDU / STUD_LDU,
-    ]);
+    expect([...new Set(after.laidTrack.map(({ position }) => Number(position[4])))]).toEqual(
+      view === "hidden"
+        ? [0, SECOND_LINE_LDU / STUD_LDU, 4000 / STUD_LDU]
+        : [0, SECOND_LINE_LDU / STUD_LDU],
+    );
     expect(editor.snapshot().selection).toBeNull();
 
     editor.selectAll();
@@ -785,7 +832,7 @@ it(
       .selection?.members.filter((member) => member.kind === "train");
     expect(remaining).toHaveLength(1);
     expect(remaining?.[0]?.box.minZ).toBeGreaterThan(SECOND_LINE_LDU / 2);
-    await layStraights(started, 4000);
+    await layStraights(started, 5000);
     await chosen(editor, null);
     editor.selectPlacements([]);
     await answered(editor);
@@ -801,7 +848,7 @@ it(
   TIMEOUT_MS,
 );
 
-it.each([
+const TRAIN_COMMANDS = [
   { key: "r", ctrl: false, shift: false },
   { key: "r", ctrl: false, shift: true },
   { key: "d", ctrl: true, shift: false },
@@ -810,16 +857,28 @@ it.each([
   { key: "ArrowRight", ctrl: false, shift: false },
   { key: "g", ctrl: true, shift: false },
   { key: "g", ctrl: true, shift: true },
-])(
-  "applies $key (Ctrl $ctrl, Shift $shift) to a selected train whose view waits for the worker",
-  async ({ key, ctrl, shift }) => {
+];
+
+it.each(
+  (["hidden", "visible"] as const).flatMap((view) =>
+    TRAIN_COMMANDS.map((command) => ({ ...command, view })),
+  ),
+)(
+  "applies $key (Ctrl $ctrl, Shift $shift) to a selected $view train whose view waits for the worker",
+  async ({ key, ctrl, shift, view }) => {
     const run = async (wait: boolean) => {
       const started = await customTrainsAfterSetup();
       const { editor, container, press, outcomes } = started;
       const camera = container.get(EDITOR_CAMERA);
       const focused = vi.spyOn(camera, "focus");
-      press("z", true);
-      const pending = editor.snapshot().selection === null;
+      await undoWithSelectedTrain(started, view);
+      const pending =
+        view === "hidden"
+          ? editor.snapshot().selection === null && editor.snapshot().pendingTrains?.length === 1
+          : editor
+              .snapshot()
+              .selection?.members.map((member) => member.kind)
+              .join() === "train";
       if (wait) await answered(editor);
       press(key, ctrl, shift);
       await answered(editor);
@@ -853,12 +912,12 @@ it.each([
   TIMEOUT_MS,
 );
 
-it(
-  "deletes the train that was selected when Delete was pressed, even if the selection changes while waiting",
-  async () => {
-    const { editor, backend, press } = await customTrainsAfterSetup();
-    press("z", true);
-    expect(editor.snapshot().selection).toBeNull();
+it.each<TrainView>(["hidden", "visible"])(
+  "deletes the train that was selected when Delete was pressed, even if the selection changes while waiting (%s train)",
+  async (view) => {
+    const started = await customTrainsAfterSetup();
+    const { editor, backend, press } = started;
+    await undoWithSelectedTrain(started, view);
     press("Delete");
     backend.aim(-300, SECOND_LINE_LDU);
     editor.click(0, 0, 0);
