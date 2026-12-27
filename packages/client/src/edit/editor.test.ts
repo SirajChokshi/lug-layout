@@ -37100,7 +37100,7 @@ it("leaves a user's hut on a baseplate that stays across the seam when the table
       said: {
         status: "applied",
         headline: "Moved Table 1",
-        detail: "leaves 2 models because what they stand on stays",
+        detail: "leaves 2 models because what they stand on or are joined to stays",
       },
     },
     moved: {
@@ -37112,7 +37112,7 @@ it("leaves a user's hut on a baseplate that stays across the seam when the table
       said: {
         status: "applied",
         headline: "Moved 1 model and 1 table",
-        detail: "leaves 2 models because what they stand on stays",
+        detail: "leaves 2 models because what they stand on or are joined to stays",
       },
     },
   });
@@ -37149,7 +37149,43 @@ it("leaves a user's platform on the sleeper studs of a straight that stays acros
       status: "applied",
       headline: "Moved 1 table and 1 track piece",
       detail:
-        "leaves 1 model because what it stands on stays; opens 1 join with track that stays; my-platform.ldr no longer stands on a table",
+        "leaves 1 model because what it stands on or is joined to stays; opens 1 join with track that stays; my-platform.ldr no longer stands on a table",
+    },
+  });
+}, 120_000);
+
+it("leaves the pins in a user's own module that stays across the seam when the table under the pins is dragged, and says they stay with what they're joined to", async () => {
+  const { editor, backend, container, frame } = await startPinEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(640, 0);
+  editor.pointerMove(0, 0);
+  await pinHint(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.drawTable({ minX: 640, minZ: -640, maxX: 1920, maxZ: 640 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const { poses } = layoutState(editor);
+  tableDragger(editor, backend, plans, planId)(-160, 480);
+
+  expect(poses.filter((pose) => pose.startsWith(`${module} `))).toEqual([`${module} 640 0 0 0`]);
+  expect(poses).toHaveLength(1 + PIN_COLUMNS.length);
+  expect({ poses: layoutState(editor).poses, said: saidLast(container.get(OUTCOMES)) }).toEqual({
+    poses,
+    said: {
+      status: "applied",
+      headline: "Moved Table 1",
+      detail: `leaves ${PIN_COLUMNS.length} models because what they stand on or are joined to stays`,
     },
   });
 }, 120_000);
@@ -37236,7 +37272,8 @@ it.each([
         ? {
             status: "applied",
             headline: "Moved 1 part, 1 table and 1 track piece",
-            detail: "leaves 2 models and 1 track piece because what they stand on stays",
+            detail:
+              "leaves 2 models and 1 track piece because what they stand on or are joined to stays",
           }
         : {
             status: "applied",

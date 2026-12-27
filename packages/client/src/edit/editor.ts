@@ -4380,7 +4380,8 @@ function leavesHeldBack(left: ReadonlyArray<SelectionMember>): string {
   const parts: string[] = [];
   if (models > 0) parts.push(counted(models, "model", "models"));
   if (tracks > 0) parts.push(counted(tracks, "track piece", "track pieces"));
-  return `leaves ${parts.join(" and ")} because what ${left.length === 1 ? "it stands" : "they stand"} on stays`;
+  const stand = left.length === 1 ? "it stands on or is" : "they stand on or are";
+  return `leaves ${parts.join(" and ")} because what ${stand} joined to stays`;
 }
 
 const STANDING_UNKNOWN = "what stands on the table isn't known until every model can be read";
