@@ -4,6 +4,8 @@ use crate::malformed::unplaceable;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{acos, atan2, cos, sin};
 
+use crate::ldraw::Line;
+
 const META: &str = "!LDCAD";
 const CONTENT: &str = "CONTENT";
 const PATH_POINT: &str = "PATH_POINT";
@@ -1002,6 +1004,80 @@ fn resolve_skin<'a>(
     embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
 ) -> Option<ResolvedSkin<'a>> {
     resolve_donor(&skin.part, donors, embedded).map(|donor| ResolvedSkin { skin, donor })
+}
+
+pub fn placed_part(line: &str) -> Option<std::ops::Range<usize>> {
+    let (word, tail) = meta_words(line)?;
+    let attribute = match word.to_ascii_uppercase().as_str() {
+        PATH_SKIN => DONOR_PART,
+        PATH_CAP => CAP_PART,
+        _ => return None,
+    };
+    let mut from = line.len() - tail.len();
+    while let Some(open) = line[from..].find('[') {
+        let start = from + open + 1;
+        let end = start + line[start..].find(']')?;
+        match line[start..end].split_once('=') {
+            Some((name, value)) if name.trim() == attribute => return Some(end - value.len()..end),
+            _ => from = end + 1,
+        }
+    }
+    None
+}
+
+pub struct CapPlace {
+    pub keys: [String; 2],
+    pub color: u32,
+    pub matrix: Affine,
+}
+
+pub fn same_place(a: &Affine, b: &Affine) -> bool {
+    a.m.iter()
+        .zip(b.m)
+        .all(|(one, other)| (one - other).abs() <= CAP_MATCH)
+}
+
+pub fn cap_places(body: &str) -> Vec<Vec<CapPlace>> {
+    let Some(path) = LdcadPath::read(body, |raw| raw)
+        .and_then(Result::ok)
+        .filter(|path| !path.caps.is_empty())
+    else {
+        return Vec::new();
+    };
+    let file = crate::ldraw::parse(body);
+    let generated_at = path.generated_at.unwrap_or(0);
+    path.caps
+        .iter()
+        .map(|cap| {
+            let place = |reference: &str, color: u32, matrix: Affine| CapPlace {
+                keys: [donor_key(&cap.part), donor_key(reference)],
+                color,
+                matrix,
+            };
+            let (named, others): (Vec<CapPlace>, Vec<CapPlace>) = file
+                .lines
+                .iter()
+                .zip(&file.source_lines)
+                .filter(|(_, &at)| at >= generated_at)
+                .filter_map(|(line, _)| match line {
+                    Line::Subfile {
+                        color,
+                        matrix,
+                        reference,
+                        ..
+                    } if length(sub(origin(matrix), origin(&cap.pose))) <= CAP_MATCH => {
+                        Some(place(reference, *color, *matrix))
+                    }
+                    _ => None,
+                })
+                .partition(|place| place.keys[0] == place.keys[1]);
+            named
+                .into_iter()
+                .chain([place(&cap.part, cap.color, cap.pose)])
+                .chain(others)
+                .collect()
+        })
+        .collect()
 }
 
 pub struct PathReference<'a> {

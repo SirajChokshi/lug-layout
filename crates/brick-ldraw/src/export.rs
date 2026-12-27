@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use brick_math::affine::{Affine, Vec3};
@@ -6,8 +7,11 @@ use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16;
 
 use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
-use crate::ldraw::{normalize_reference, parse, parse_color, rereferenced_subfile_line, Line};
-use crate::model::declared_as_model;
+use crate::ldcad_path::{cap_places, donor_key, placed_part, same_place, CapPlace};
+use crate::ldraw::{
+    normalize_file_name, normalize_reference, parse, parse_color, rereferenced_subfile_line, Line,
+};
+use crate::model::{declared_as_model, part_names};
 
 const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
 const FIRST_HEX_COLOUR: u32 = 0x0100_0000;
@@ -19,6 +23,7 @@ const SUBDIRECTORIES: [&str; 3] = ["s", "48", "8"];
 pub const INHERITED_COLOR: u32 = 16;
 const LINE_END: &str = "\r\n";
 const LIBRARY_PART_DIRECTORY: &str = "parts/";
+const PRIMITIVE_DIRECTORY: &str = "p/";
 const PART_EXTENSION: &str = ".dat";
 const SET_SEPARATOR: &str = " - ";
 const LAYOUT_TAG: &str = "layout";
@@ -344,21 +349,30 @@ struct Colours {
     definitions: HashMap<u32, String>,
 }
 
+fn distinct_sources(layout: &LayoutFile) -> Vec<&str> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    layout
+        .models
+        .iter()
+        .filter_map(|model| match &model.body {
+            ModelBody::Original { text } => Some(text.as_str()),
+            ModelBody::Drawn { source, .. } => source.as_deref(),
+        })
+        .filter(|source| seen.insert(source))
+        .collect()
+}
+
 fn used_colour_codes(layout: &LayoutFile) -> HashSet<u32> {
     let mut used: HashSet<u32> = HashSet::new();
+    for line in distinct_sources(layout).into_iter().flat_map(source_lines) {
+        if let Some(colour) = parse_colour_definition(line) {
+            used.insert(colour.code);
+        }
+        used.extend(line_colour(line));
+    }
     for model in &layout.models {
-        let source = match &model.body {
-            ModelBody::Original { text } => Some(text.as_str()),
-            ModelBody::Drawn { parts, source, .. } => {
-                used.extend(parts.iter().map(|part| part.color));
-                source.as_deref()
-            }
-        };
-        for line in source.map(source_lines).unwrap_or_default() {
-            if let Some(colour) = parse_colour_definition(line) {
-                used.insert(colour.code);
-            }
-            used.extend(line_colour(line));
+        if let ModelBody::Drawn { parts, .. } = &model.body {
+            used.extend(parts.iter().map(|part| part.color));
         }
     }
     for group in &layout.groups {
@@ -374,6 +388,7 @@ impl Colours {
         let mut exported = HashMap::new();
         let mut definitions = HashMap::new();
         let mut names = HashSet::new();
+        let mut tried: HashMap<String, usize> = HashMap::new();
         for colour in &layout.colours {
             while used.contains(&next) {
                 next += 1;
@@ -382,10 +397,10 @@ impl Colours {
             next += 1;
             let mut named = colour.clone();
             let base = colour_name(&colour.name);
-            let mut n = 1;
+            let n = tried.entry(base.clone()).or_default();
             while !names.insert(colour_name(&named.name)) {
+                *n += 1;
                 named.name = format!("{base}_{n}");
-                n += 1;
             }
             definitions.insert(code, colour_definition(&named, code)?);
             exported.insert(colour.code, code);
@@ -439,16 +454,16 @@ fn part_line(color: u32, y_up: &Affine, reference: &str) -> Result<String, Strin
 
 pub fn library_reference(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
-    let inside = path.strip_prefix(LIBRARY_PART_DIRECTORY).unwrap_or(&path);
+    let inside = [LIBRARY_PART_DIRECTORY, PRIMITIVE_DIRECTORY]
+        .iter()
+        .find_map(|directory| path.strip_prefix(directory))
+        .unwrap_or(&path);
     inside.replace('/', "\\")
 }
 
 fn library_id(reference: &str) -> String {
-    let normal = normalize_reference(reference);
-    let inside = normal
-        .strip_prefix(LIBRARY_PART_DIRECTORY)
-        .or_else(|| normal.strip_prefix("p/"))
-        .unwrap_or(&normal);
+    let normal = normalize_file_name(reference);
+    let inside = normal.strip_prefix(PRIMITIVE_DIRECTORY).unwrap_or(&normal);
     inside
         .strip_suffix(PART_EXTENSION)
         .unwrap_or(inside)
@@ -472,15 +487,9 @@ impl LibraryIds {
         for path in library {
             note(path);
         }
-        for model in &layout.models {
-            let source = match &model.body {
-                ModelBody::Original { text } => Some(text.as_str()),
-                ModelBody::Drawn { source, .. } => source.as_deref(),
-            };
-            for line in source.map(source_lines).unwrap_or_default() {
-                if let Some(reference) = line_reference(line) {
-                    note(&reference);
-                }
+        for line in distinct_sources(layout).into_iter().flat_map(source_lines) {
+            if let Some(reference) = line_reference(line) {
+                note(&reference);
             }
         }
         LibraryIds { known }
@@ -564,6 +573,9 @@ fn is_end_meta(line: &str) -> bool {
 }
 
 fn line_reference(line: &str) -> Option<String> {
+    if let Some(part) = placed_part(line) {
+        return Some(normalize_reference(&line[part]));
+    }
     match parse(line).lines.as_slice() {
         [Line::Subfile { reference, .. }] => Some(reference.clone()),
         _ => None,
@@ -594,6 +606,7 @@ struct Section {
     name: String,
     lines: Vec<String>,
     unnamed: bool,
+    part: bool,
 }
 
 fn split(text: &str, fallback: &str) -> Vec<Section> {
@@ -604,6 +617,7 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
                 name,
                 lines: Vec::new(),
                 unnamed: false,
+                part: false,
             });
             continue;
         }
@@ -615,6 +629,7 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
                 name: fallback.to_owned(),
                 lines: Vec::new(),
                 unnamed: true,
+                part: false,
             });
         }
         if let Some(section) = sections.last_mut() {
@@ -661,8 +676,8 @@ fn is_set_prefixed(name: &str) -> bool {
     })
 }
 
-fn clash_free_name(name: &str, tag: &str, n: usize) -> String {
-    if !is_part_section(name) {
+fn clash_free_name(name: &str, tag: Option<&str>, n: usize) -> String {
+    if let Some(tag) = tag {
         return if n == 1 {
             format!("{tag}-{name}")
         } else {
@@ -683,35 +698,36 @@ fn clash_free_name(name: &str, tag: &str, n: usize) -> String {
 #[derive(Default)]
 struct Names {
     taken: HashSet<String>,
+    tried: HashMap<String, usize>,
 }
 
 impl Names {
     fn reserve(&mut self, name: &str) {
-        self.taken.insert(normalize_reference(&flat_name(name)));
+        self.taken.insert(normalize_file_name(&flat_name(name)));
     }
 
-    fn claim_isolated(&mut self, name: &str, tag: &str) -> String {
-        let base = flat_name(name);
-        let mut n = 1;
-        let mut claimed = clash_free_name(&base, tag, n);
-        while self.taken.contains(&normalize_reference(&claimed)) {
-            n += 1;
-            claimed = clash_free_name(&base, tag, n);
-        }
-        self.reserve(&claimed);
-        claimed
+    fn claim_isolated(&mut self, name: &str) -> String {
+        self.numbered(&flat_name(name), None)
     }
 
-    fn claim(&mut self, name: &str, tag: &str) -> String {
+    fn claim(&mut self, name: &str, tag: Option<&str>) -> String {
         let base = flat_name(name);
-        let mut claimed = base.clone();
-        let mut n = 1;
-        while self.taken.contains(&normalize_reference(&claimed)) {
-            claimed = clash_free_name(&base, tag, n);
-            n += 1;
+        if self.taken.insert(normalize_file_name(&base)) {
+            return base;
         }
-        self.reserve(&claimed);
-        claimed
+        self.numbered(&base, tag)
+    }
+
+    fn numbered(&mut self, base: &str, tag: Option<&str>) -> String {
+        let first = normalize_file_name(&clash_free_name(base, tag, 1));
+        let tried = self.tried.entry(first).or_default();
+        loop {
+            *tried += 1;
+            let claimed = clash_free_name(base, tag, *tried);
+            if self.taken.insert(normalize_file_name(&claimed)) {
+                return claimed;
+            }
+        }
     }
 }
 
@@ -737,13 +753,23 @@ fn model_tag(key: &str) -> String {
 
 fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
-    let mut sections = split(&declared_as_model(text, &name), &name);
+    let declared = declared_as_model(text, &name);
+    let mut sections = split(&declared, &name);
     if sections.is_empty() {
         return Err(format!("{name} has no LDraw lines"));
     }
-    let inferred = crate::model::inferred_models(text);
+    let inferred = match declared {
+        Cow::Borrowed(_) => BTreeSet::new(),
+        Cow::Owned(_) => crate::model::inferred_models(text),
+    };
+    let parts = part_names(&declared);
     for section in &mut sections {
-        if inferred.contains(&crate::ldraw::normalize_file_name(&section.name)) {
+        section.part = parts.contains(&if section.unnamed {
+            String::new()
+        } else {
+            normalize_file_name(&section.name)
+        });
+        if inferred.contains(&normalize_file_name(&section.name)) {
             let end = section
                 .lines
                 .iter()
@@ -765,7 +791,8 @@ fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
 fn classify(model: &Model, sections: Vec<Section>) -> Embedded {
     let own: HashSet<String> = sections
         .iter()
-        .map(|section| normalize_reference(&section.name))
+        .filter(|section| !section.unnamed)
+        .map(|section| normalize_file_name(&section.name))
         .collect();
     let outside = sections
         .iter()
@@ -780,37 +807,52 @@ fn classify(model: &Model, sections: Vec<Section>) -> Embedded {
     }
 }
 
-fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section> {
-    let sections = split(source, fallback);
-    let by_name: HashMap<String, usize> = sections
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, section)| (normalize_reference(&section.name), index))
-        .collect();
-    let mut kept: Vec<usize> = Vec::new();
-    let mut seen: HashSet<usize> = HashSet::new();
-    let mut pending: Vec<String> = roots.iter().map(|root| normalize_reference(root)).collect();
-    while let Some(reference) = pending.pop() {
-        let Some(&index) = by_name.get(&reference) else {
-            continue;
-        };
-        let whole_model = index == 0
-            && sections
-                .first()
-                .is_some_and(|first| !is_part_section(&first.name));
-        if whole_model || !seen.insert(index) {
-            continue;
-        }
-        kept.push(index);
-        if let Some(section) = sections.get(index) {
-            pending.extend(section.lines.iter().filter_map(|line| line_reference(line)));
-        }
+struct SourceFile {
+    sections: Vec<Section>,
+    by_name: HashMap<String, usize>,
+}
+
+impl SourceFile {
+    fn read(text: &str) -> SourceFile {
+        let sections = split(text, "");
+        let by_name = sections
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| !section.unnamed)
+            .map(|(index, section)| (normalize_file_name(&section.name), index))
+            .collect();
+        SourceFile { sections, by_name }
     }
-    kept.sort_unstable();
-    kept.into_iter()
-        .filter_map(|index| sections.get(index).cloned())
-        .collect()
+
+    fn custom_closure(&self, roots: &[String]) -> Vec<Section> {
+        let whole_model = self
+            .sections
+            .first()
+            .is_some_and(|main| !is_part_section(&main.name));
+        let mut pending: Vec<usize> = roots
+            .iter()
+            .filter_map(|root| self.by_name.get(&normalize_file_name(root)).copied())
+            .collect();
+        let mut kept: BTreeSet<usize> = BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            if !kept.insert(index) {
+                continue;
+            }
+            pending.extend(
+                self.sections[index]
+                    .lines
+                    .iter()
+                    .filter_map(|line| self.by_name.get(&line_reference(line)?).copied())
+                    .filter(|&placed| placed != 0 || !whole_model),
+            );
+        }
+        kept.into_iter()
+            .map(|index| Section {
+                part: true,
+                ..self.sections[index].clone()
+            })
+            .collect()
+    }
 }
 
 fn line_colour(line: &str) -> Option<u32> {
@@ -820,54 +862,135 @@ fn line_colour(line: &str) -> Option<u32> {
         .flatten()
 }
 
+fn without_redrawn_caps(mut parts: Vec<DrawnPart>, carried: &[Section]) -> Vec<DrawnPart> {
+    let capped: HashMap<String, Vec<Vec<CapPlace>>> = carried
+        .iter()
+        .map(|section| {
+            let places = cap_places(&section.lines.join(PIECE_LINE_END));
+            (normalize_file_name(&section.name), places)
+        })
+        .filter(|(_, places)| !places.is_empty())
+        .collect();
+    if capped.is_empty() {
+        return parts;
+    }
+    let poses: Vec<Affine> = parts
+        .iter()
+        .map(|part| part.matrix.ldraw_to_y_up())
+        .collect();
+    let mut keyed: HashMap<String, Vec<usize>> = HashMap::new();
+    for (at, part) in parts.iter().enumerate() {
+        keyed
+            .entry(donor_key(&part.reference))
+            .or_default()
+            .push(at);
+    }
+    let mut redrawn: HashSet<usize> = HashSet::new();
+    for path in 0..parts.len() {
+        let Some(caps) = capped.get(&normalize_file_name(&parts[path].reference)) else {
+            continue;
+        };
+        for places in caps {
+            let drawn = places.iter().find_map(|place| {
+                let pose = poses[path].then(&place.matrix);
+                place
+                    .keys
+                    .iter()
+                    .filter_map(|key| keyed.get(key))
+                    .flat_map(|at| {
+                        let (before, after) = at.split_at(at.partition_point(|&at| at < path));
+                        after.iter().chain(before)
+                    })
+                    .find(|&at| same_place(&pose, &poses[*at]) && !redrawn.contains(at))
+                    .map(|&at| (at, place.color))
+            });
+            let Some((at, color)) = drawn else {
+                continue;
+            };
+            redrawn.insert(at);
+            if color == INHERITED_COLOR {
+                parts[path].color = parts[at].color;
+            }
+        }
+    }
+    parts
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !redrawn.contains(at))
+        .map(|(_, part)| part)
+        .collect()
+}
+
 fn embedded_drawn(
     model: &Model,
     notes: &[String],
     parts: &[DrawnPart],
-    source: Option<&str>,
+    source: Option<&SourceFile>,
     inline: &[String],
     colours: &Colours,
     ids: &LibraryIds,
 ) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
     let mut lines: Vec<String> = vec![
-        format!("0 {name}"),
+        format!("0 {}", title_text(&name)),
         format!("0 Name: {name}"),
         FRAME_ORIGIN.to_owned(),
     ];
     for note in notes {
         lines.extend(comment_lines(note));
     }
-    let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
+    let carried = source.map_or_else(Vec::new, |source| source.custom_closure(inline));
     lines.extend(colours.definitions_for(parts.iter().map(|part| part.color)));
-    for part in parts {
+    let own: HashSet<&String> = inline.iter().collect();
+    let mut parts = parts.to_vec();
+    for part in &mut parts {
+        part.reference = if own.contains(&part.reference) {
+            part.reference.replace('/', "\\")
+        } else {
+            ids.reference(&part.reference)
+        };
+    }
+    for part in without_redrawn_caps(parts, &carried) {
         lines.push(part_line(
             colours.code(part.color)?,
             &part.matrix,
-            &ids.reference(&part.reference),
+            &part.reference,
         )?);
     }
     let mut sections = vec![Section {
         name,
         lines,
-        unnamed: false,
+        unnamed: true,
+        part: false,
     }];
     sections.extend(carried);
     Ok(classify(model, sections))
 }
 
-fn renamed_line(line: &str, own: &str, renames: &HashMap<String, String>) -> String {
+fn without_parts_folder(name: &str) -> &str {
+    name.split_at_checked(LIBRARY_PART_DIRECTORY.len())
+        .filter(|(folder, _)| normalize_reference(folder) == LIBRARY_PART_DIRECTORY)
+        .map_or(name, |(_, file)| file)
+}
+
+fn renamed_line(line: &str, own: &str, claimed: &str, renames: &HashMap<String, String>) -> String {
     if let Some(reference) = line_reference(line) {
         return renames
             .get(&reference)
-            .and_then(|renamed| rereferenced_subfile_line(line, renamed))
+            .and_then(|renamed| match placed_part(line) {
+                Some(part) => Some(format!(
+                    "{}{}{}",
+                    &line[..part.start],
+                    without_parts_folder(renamed),
+                    &line[part.end..]
+                )),
+                None => rereferenced_subfile_line(line, renamed),
+            })
             .unwrap_or_else(|| line.to_owned());
     }
     if let Some(named) = name_meta_value(line) {
-        if normalize_reference(&named) == own {
-            if let Some(renamed) = renames.get(own) {
-                return format!("0 Name: {renamed}");
-            }
+        if own != claimed && normalize_file_name(&named) == normalize_file_name(own) {
+            return format!("0 Name: {claimed}");
         }
     }
     line.to_owned()
@@ -1108,7 +1231,7 @@ pub fn lift_layout_frames(text: &str) -> Result<String, String> {
     let mut index = HashMap::new();
     for (at, section) in sections.iter().enumerate().skip(1) {
         if let Some(name) = &section.name {
-            index.entry(normalize_reference(name)).or_insert(at);
+            index.entry(normalize_file_name(name)).or_insert(at);
         }
     }
     let frames = PieceFrames {
@@ -1162,6 +1285,21 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             }
         }
     }
+    let mut sources: HashMap<&str, SourceFile> = HashMap::new();
+    for model in models.values() {
+        if let ModelBody::Drawn {
+            source: Some(source),
+            inline,
+            ..
+        } = &model.body
+        {
+            if !inline.is_empty() {
+                sources
+                    .entry(source)
+                    .or_insert_with(|| SourceFile::read(source));
+            }
+        }
+    }
     let embedded = models
         .values()
         .map(|model| match &model.body {
@@ -1175,7 +1313,7 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
                 model,
                 notes,
                 parts,
-                source.as_deref(),
+                source.as_deref().and_then(|source| sources.get(source)),
                 inline,
                 &colours,
                 &ids,
@@ -1197,11 +1335,11 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
         }
     }
 
-    let main = names.claim(&ensure_extension(&layout.name, "World"), LAYOUT_TAG);
+    let main = names.claim(&ensure_extension(&layout.name, "World"), Some(LAYOUT_TAG));
     let groups = layout
         .groups
         .iter()
-        .map(|group| names.claim(&ensure_extension(&group.name, "Layout"), LAYOUT_TAG))
+        .map(|group| names.claim(&ensure_extension(&group.name, "Layout"), Some(LAYOUT_TAG)))
         .collect::<Vec<_>>();
 
     let mut mains: HashMap<&str, String> = HashMap::new();
@@ -1213,31 +1351,35 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             .map(|section| {
                 let name = ensure_extension(&section.name, "model");
                 if is_part_section(&name) {
-                    names.claim_isolated(&name, &model.tag)
+                    names.claim_isolated(&name)
                 } else {
-                    names.claim(&name, &model.tag)
+                    names.claim(&name, (!section.part).then_some(model.tag.as_str()))
                 }
             })
             .collect::<Vec<_>>();
-        let renames: HashMap<String, String> = model
-            .sections
-            .iter()
-            .zip(&claimed)
-            .filter(|(section, claimed)| section.name != **claimed)
-            .map(|(section, claimed)| (normalize_reference(&section.name), claimed.clone()))
-            .collect();
+        let mut renames: HashMap<String, String> = HashMap::new();
+        for (section, claimed) in model.sections.iter().zip(&claimed) {
+            if section.unnamed {
+                continue;
+            }
+            let name = normalize_file_name(&section.name);
+            if section.name == *claimed {
+                renames.remove(&name);
+            } else {
+                renames.insert(name, claimed.clone());
+            }
+        }
         mains.insert(
             model.key.as_str(),
             claimed.first().cloned().unwrap_or_default(),
         );
         for (section, name) in model.sections.iter().zip(&claimed) {
-            let own = normalize_reference(&section.name);
             model_lines.push(format!("0 FILE {name}"));
             model_lines.extend(
                 section
                     .lines
                     .iter()
-                    .map(|line| renamed_line(line, &own, &renames)),
+                    .map(|line| renamed_line(line, &section.name, name, &renames)),
             );
         }
     }
@@ -1281,7 +1423,422 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::bake_model;
+    use crate::ldcad_path::FlexibleDonors;
+    use crate::model::{
+        bake_model, bake_model_with, mpd_sections, official_reference, path_sources, BakeOptions,
+    };
+
+    const AT_ORIGIN: LatticePose = LatticePose {
+        x: 0.0,
+        z: 0.0,
+        y_plates: 0.0,
+        turn: 0,
+        shift: [0.0; 3],
+    };
+    const BRICK: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat";
+    const PLATE: &str = "1 2 0 -8 0 1 0 0 0 1 0 0 0 1 3022.dat";
+    const TILE: &str = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10";
+    const SEGMENT: &str = "4 16 -4 0 0 4 0 0 4 20 0 -4 20 0";
+    const HOSE: &str = "0 !LDCAD CONTENT [type=path] [looped=false]
+0 !LDCAD PATH_POINT [type=normal] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]
+0 !LDCAD PATH_POINT [type=normal] [posOri=0 60 0 1 0 0 0 1 0 0 0 1]";
+
+    fn original(name: &str, text: &str) -> Model {
+        Model {
+            key: name.to_owned(),
+            name: name.to_owned(),
+            body: ModelBody::Original {
+                text: text.to_owned(),
+            },
+        }
+    }
+
+    fn cut_from(name: &str, source: &str) -> Model {
+        let mut inline: Vec<String> = Vec::new();
+        let parts = bake_model(source)
+            .unwrap()
+            .instances
+            .into_iter()
+            .map(|instance| {
+                inline.extend(instance.inline.clone());
+                DrawnPart {
+                    color: instance.color,
+                    reference: instance.inline.unwrap_or(instance.part),
+                    matrix: instance.matrix,
+                }
+            })
+            .collect();
+        Model {
+            key: name.to_owned(),
+            name: name.to_owned(),
+            body: ModelBody::Drawn {
+                notes: vec!["Taken from my file.".to_owned()],
+                parts,
+                source: Some(source.to_owned()),
+                inline,
+            },
+        }
+    }
+
+    fn laid_out(layer: &str, models: Vec<Model>, shift: Vec3) -> LayoutFile {
+        LayoutFile {
+            name: "yard.ldr".to_owned(),
+            title: "Yard".to_owned(),
+            notes: Vec::new(),
+            groups: vec![Group {
+                name: layer.to_owned(),
+                notes: Vec::new(),
+                placements: models
+                    .iter()
+                    .map(|model| Placement {
+                        color: INHERITED_COLOR,
+                        target: Target::Model(model.key.clone()),
+                        pose: Pose::Lattice(LatticePose { shift, ..AT_ORIGIN }),
+                    })
+                    .collect(),
+            }],
+            models,
+            colours: Vec::new(),
+        }
+    }
+
+    fn exported_with(models: Vec<Model>) -> String {
+        write_layout(&laid_out("Ground.ldr", models, [0.0; 3]), &[]).unwrap()
+    }
+
+    fn drawing_of(name: &str, files: &HashMap<String, String>) -> String {
+        let Some(body) = files.get(name) else {
+            return official_reference(name);
+        };
+        parse(body)
+            .lines
+            .into_iter()
+            .map(|line| match line {
+                Line::Subfile {
+                    color,
+                    matrix,
+                    reference,
+                    ..
+                } => format!("({color} {:?} {})", matrix.m, drawing_of(&reference, files)),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn drawn_by(text: &str) -> Vec<(String, u32, [f64; 12])> {
+        let mut files = mpd_sections(text);
+        files.extend(path_sources(text, &FlexibleDonors::default()));
+        bake_model(text)
+            .unwrap_or_else(|error| panic!("{error}\n{text}"))
+            .instances
+            .into_iter()
+            .map(|instance| {
+                let drawn = instance
+                    .inline
+                    .map_or(instance.part, |inline| drawing_of(&inline, &files));
+                (drawn, instance.color, instance.matrix.m)
+            })
+            .collect()
+    }
+
+    fn assert_reopens(models: Vec<(Model, &str)>) {
+        let expected: Vec<_> = models.iter().flat_map(|(_, text)| drawn_by(text)).collect();
+        let text = exported_with(models.into_iter().map(|(model, _)| model).collect());
+        assert_eq!(drawn_by(&text), expected, "{text}");
+    }
+
+    #[test]
+    fn a_part_kept_in_a_parts_folder_is_found_by_the_name_without_it() {
+        let shed = format!(
+            "0 FILE shed.ldr\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 door.dat\n\
+             1 1 0 0 0 1 0 0 0 1 0 0 0 1 parts\\wall.ldr\n\
+             0 FILE parts\\door.dat\n{TILE}\n0 FILE wall.ldr\n{BRICK}\n"
+        );
+        let barn = format!(
+            "0 FILE barn.ldr\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 wall.ldr\n\
+             0 FILE parts\\wall.ldr\n{PLATE}\n"
+        );
+        assert_reopens(vec![
+            (original("shed.ldr", &shed), &shed),
+            (original("barn.ldr", &barn), &barn),
+            (cut_from("door.ldr", &shed), &shed),
+        ]);
+    }
+
+    #[test]
+    fn the_last_of_two_parts_with_one_name_is_drawn_as_the_reader_draws_it() {
+        for (placed, first, last) in [
+            ("door.dat", "door.dat", "Door.dat"),
+            ("2 - door.dat", "2 - door.dat", "2 - door.dat"),
+        ] {
+            let shed = format!(
+                "0 FILE shed.ldr\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 {placed}\n\
+                 0 FILE {first}\n{TILE}\n0 FILE {last}\n{TILE}\n{TILE}\n"
+            );
+            assert_reopens(vec![
+                (original("shed.ldr", &shed), &shed),
+                (cut_from("door.ldr", &shed), &shed),
+            ]);
+            assert_reopens(vec![(original("shed.ldr", &shed), &shed)]);
+        }
+    }
+
+    #[test]
+    fn a_file_named_like_a_part_it_places_does_not_place_itself() {
+        let shed =
+            format!("0 My shed\n0 Name: shed.ldr\n{BRICK}\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 shed.ldr\n");
+        assert_reopens(vec![
+            (original("shed.ldr", &shed), &shed),
+            (cut_from("Shed.ldr", &shed), &shed),
+        ]);
+        let brick = format!("0 My brick\n{BRICK}\n");
+        assert_reopens(vec![(original("3001.dat", &brick), &brick)]);
+    }
+
+    #[test]
+    fn a_cut_piece_labelled_with_a_word_the_format_uses_keeps_its_bricks() {
+        let office = format!("0 FILE office.ldr\n{BRICK}\n{PLATE}\n");
+        for label in ["File cabinet (Office).ldr", "NoFile box (Office).ldr"] {
+            assert_reopens(vec![(cut_from(label, &office), &office)]);
+        }
+    }
+
+    #[test]
+    fn a_cut_piece_draws_the_end_cap_of_a_hose_once() {
+        let caps = "0 !LDCAD PATH_CAP [group=start] [color=16] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [part=3005.dat]
+0 !LDCAD PATH_CAP [group=end] [color=14] [posOri=0 60 0 1 0 0 0 1 0 0 0 1] [part=3005.dat]";
+        let generated = "0 !LDCAD GENERATED [generator=LDCad 1.6c]
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat";
+        let crane = format!(
+            "0 FILE crane.ldr\n{BRICK}\n1 1 40 0 0 0 0 1 0 1 0 -1 0 0 hose.ldr\n1 7 40 0 0 0 0 1 0 1 0 -1 0 0 3005.dat
+0 FILE hose.ldr\n{HOSE}\n0 !LDCAD PATH_SKIN [donCol=2] [donPart=seg.dat]\n{caps}\n{generated}\n{TILE}"
+        );
+        let own_brick_first = crane.replacen(BRICK, "1 7 40 0 0 0 0 1 0 1 0 -1 0 0 3005.dat", 1);
+        let other_part_at_the_cap = crane.replacen(generated, BRICK, 1);
+        for crane in [crane, own_brick_first, other_part_at_the_cap] {
+            assert_eq!(drawn_by(&crane).len(), 5);
+            assert_reopens(vec![(cut_from("crane.ldr", &crane), &crane)]);
+        }
+    }
+
+    #[test]
+    fn a_hose_keeps_the_parts_its_file_draws_it_with() {
+        for folder in ["", "Parts\\"] {
+            let boat = format!(
+                "0 FILE boat.ldr\n{BRICK}\n1 1 40 0 0 1 0 0 0 1 0 0 0 1 hose.ldr
+0 FILE hose.ldr\n{HOSE}\n0 !LDCAD PATH_SKIN [donPart=My seg.dat] [donCol=2] [donYSize=100%]
+0 !LDCAD PATH_CAP [group=end] [posOri=0 60 0 1 0 0 0 1 0 0 0 1] [part=end.dat]
+0 FILE {folder}My seg.dat\n{SEGMENT}\n0 FILE {folder}end.dat\n{TILE}"
+            );
+            let hose = drawn_by(&boat);
+            assert_eq!(hose.len(), 3);
+            assert!(hose[1].0.contains("Quad") && hose[2].0.contains("Quad"));
+            assert_reopens(vec![(original("boat.ldr", &boat), &boat)]);
+            assert_reopens(vec![(cut_from("boat.ldr", &boat), &boat)]);
+        }
+    }
+
+    #[test]
+    fn a_shape_from_the_primitive_folder_is_placed_by_its_own_name() {
+        let turret = Model {
+            key: "turret".to_owned(),
+            name: "turret.ldr".to_owned(),
+            body: ModelBody::Drawn {
+                notes: Vec::new(),
+                parts: ["ldraw:stud", "ldraw:48-4-4cyli", "p/box.dat"]
+                    .map(|reference| DrawnPart {
+                        color: 4,
+                        reference: reference.to_owned(),
+                        matrix: Affine::IDENTITY,
+                    })
+                    .to_vec(),
+                source: Some("1 4 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat".to_owned()),
+                inline: Vec::new(),
+            },
+        };
+        let library = ["p/stud.dat", "p/48/4-4cyli.dat"].map(str::to_owned);
+        let layout = laid_out("Ground.ldr", vec![turret], [0.0; 3]);
+        let placed: Vec<String> = bake_model(&write_layout(&layout, &library).unwrap())
+            .unwrap()
+            .instances
+            .into_iter()
+            .map(|instance| instance.part)
+            .collect();
+        assert_eq!(placed, ["stud.dat", "48/4-4cyli.dat", "box.dat"]);
+        let tank = format!(
+            "0 FILE tank.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 p\\ring.dat\n0 FILE p\\ring.dat\n{TILE}"
+        );
+        assert_reopens(vec![(cut_from("tank.ldr", &tank), &tank)]);
+        let van = format!(
+            "0 FILE van.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 own\\door.ldr\n0 FILE own\\door.ldr\n{TILE}"
+        );
+        let text = exported_with(vec![cut_from("van.ldr", &van)]);
+        assert_eq!(text.matches(" own\\door.ldr").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn a_hose_that_is_a_file_of_its_own_is_kept_by_a_cut_piece() {
+        for file in ["hose.ldr", "hose.dat"] {
+            let hose = format!(
+                "0 FILE {file}\n{HOSE}\n0 !LDCAD PATH_SKIN [donPart=seg.dat]
+0 !LDCAD PATH_CAP [group=end] [posOri=0 60 0 1 0 0 0 1 0 0 0 1] [part=3005.dat]
+1 16 0 60 0 1 0 0 0 1 0 0 0 1 3005.dat
+0 FILE seg.dat\n{SEGMENT}"
+            );
+            assert_eq!(drawn_by(&hose).len(), 2, "{hose}");
+            assert_reopens(vec![(cut_from("piece.ldr", &hose), &hose)]);
+            assert_reopens(vec![(original("piece.ldr", &hose), &hose)]);
+        }
+    }
+
+    #[test]
+    fn a_reopened_layout_leaves_every_piece_at_the_fraction_of_an_ldu_it_was_exported_at() {
+        let poses = |text: &str| -> Vec<[f64; 12]> {
+            let options = BakeOptions {
+                omr_authoring_identification: true,
+                ..BakeOptions::default()
+            };
+            let baked = bake_model_with(text, options).unwrap();
+            baked.instances.iter().map(|part| part.matrix.m).collect()
+        };
+        let seat = format!(
+            "0 FILE seat.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.27 0 1.2 1 0 0 0 1 0 0 0 1 legs.ldr\n0 FILE legs.ldr\n{BRICK}"
+        );
+        let tilted = "0 FILE ramp.ldr\n1 16 0 0 0 0.8 0 0.6 0 1 0 -0.6 0 0.8 car.ldr
+0 FILE car.ldr\n1 4 10.3 0 20.1 0.8 0 -0.6 0 1 0 0.6 0 0.8 3001.dat";
+        let shift = [0.27, -0.08, -0.3];
+        let models = vec![original("seat.ldr", &seat), cut_from("ramp.ldr", tilted)];
+        let layout = laid_out("Ground.ldr", models, shift);
+        let laid = lattice_matrix(&LatticePose { shift, ..AT_ORIGIN }).unwrap();
+        let expected: Vec<[f64; 12]> = [seat.as_str(), tilted]
+            .into_iter()
+            .flat_map(poses)
+            .map(|m| laid.then(&Affine { m }).m)
+            .collect();
+        assert_eq!(poses(&write_layout(&layout, &[]).unwrap()), expected);
+    }
+
+    #[test]
+    fn a_part_of_two_models_with_one_name_keeps_that_name_in_both() {
+        let hose = |shape: &str| {
+            format!("0 !LDRAW_ORG Model\n{HOSE}\n0 !LDCAD PATH_SKIN [donPart=seg.dat]\n0 !LDCAD GENERATED\n{shape}")
+        };
+        let car = |shape: &str| {
+            format!("0 FILE car.ldr\n{BRICK}\n1 4 0 0 40 1 0 0 0 1 0 0 0 1 bonnet.ldr\n0 FILE bonnet.ldr\n{shape}")
+        };
+        for (first, second, part) in [
+            (car(TILE), car(SEGMENT), "bonnet.ldr"),
+            (car(&hose(TILE)), car(&hose(SEGMENT)), "bonnet.ldr"),
+            (hose(TILE), hose(SEGMENT), "mine.ldr"),
+        ] {
+            let models = [("a", &first), ("b", &second)].map(|(key, text)| Model {
+                key: key.to_owned(),
+                ..original("mine.ldr", text)
+            });
+            let text = exported_with(models.into());
+            let customs: Vec<String> = bake_model(&text)
+                .unwrap()
+                .instances
+                .into_iter()
+                .filter(|instance| instance.inline.is_some())
+                .map(|instance| instance.part)
+                .collect();
+            assert_eq!(customs, [part, part]);
+            assert_eq!(
+                drawn_by(&text),
+                [drawn_by(&first), drawn_by(&second)].concat()
+            );
+        }
+    }
+
+    #[test]
+    fn pieces_cut_from_one_file_each_carry_only_the_parts_they_draw() {
+        let market = format!(
+            "0 FILE market.ldr\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 sign.dat\n1 1 80 0 0 1 0 0 0 1 0 0 0 1 door.dat\n\
+             0 FILE sign.dat\n{TILE}\n0 FILE door.dat\n{SEGMENT}\n0 FILE unused.dat\n{TILE}\n"
+        );
+        let pieces = ["sign.dat", "door.dat"].map(|kept| {
+            let mut piece = cut_from(&format!("{kept} stall.ldr"), &market);
+            if let ModelBody::Drawn { parts, inline, .. } = &mut piece.body {
+                parts.retain(|part| part.reference == kept);
+                inline.retain(|name| name == kept);
+            }
+            piece
+        });
+        let text = exported_with(pieces.into());
+        assert_eq!(drawn_by(&text), drawn_by(&market));
+        assert_eq!(text.matches("0 FILE").count(), 6, "{text}");
+    }
+
+    #[test]
+    fn parts_of_one_name_are_numbered_in_order_past_the_numbers_in_use() {
+        let house = |placed: &str, own: &str| {
+            let line = format!("1 1 0 0 0 1 0 0 0 1 0 0 0 1 {placed}");
+            format!("0 FILE house.ldr\n{BRICK}\n{line}\n0 FILE {own}\n{TILE}\n")
+        };
+        let models = [
+            ("a", house("door.dat", "door.dat")),
+            ("b", house("Door.dat", "Door.dat")),
+            ("c", house("3 - door.dat", "unused.ldr")),
+            ("d", house("7 - door.dat", "7 - door.dat")),
+            ("e", house("door.dat", "door.dat")),
+        ]
+        .map(|(key, text)| original(key, &text));
+        let text = exported_with(models.into());
+        let files: Vec<String> = text.lines().filter_map(file_meta_name).collect();
+        assert_eq!(
+            files[2..],
+            [
+                "house.ldr",
+                "1 - door.dat",
+                "b-house.ldr",
+                "2 - Door.dat",
+                "c-house.ldr",
+                "unused.ldr",
+                "d-house.ldr",
+                "4 - door.dat",
+                "e-house.ldr",
+                "5 - door.dat",
+            ]
+        );
+    }
+
+    #[test]
+    fn colours_of_one_name_are_numbered_in_order_past_the_names_in_use() {
+        let mut layout = laid_out("Ground.ldr", Vec::new(), [0.0; 3]);
+        for (code, name) in (100..).zip(["Mine", "Mine", "Mine_2", "Mine", "Mine"]) {
+            layout.colours.push(DefinedColour {
+                code,
+                name: name.to_owned(),
+                rgb: [1, 2, 3],
+                alpha: OPAQUE,
+                edge: [0; 3],
+                finish: None,
+                luminance: None,
+                material: None,
+            });
+            layout.groups[0].placements.push(Placement {
+                color: code,
+                target: Target::Part("parts/3001.dat".to_owned()),
+                pose: Pose::Lattice(AT_ORIGIN),
+            });
+        }
+        let text = write_layout(&layout, &[]).unwrap();
+        let names: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("0 !COLOUR ")?.split(' ').next())
+            .collect();
+        assert_eq!(names, ["Mine", "Mine_1", "Mine_2", "Mine_3", "Mine_4"]);
+    }
+
+    #[test]
+    fn a_layer_named_like_a_parts_folder_is_lifted_as_any_other() {
+        let shed = original("shed.ldr", &format!("0 FILE shed.ldr\n{BRICK}\n"));
+        let layout = laid_out("Parts/Spares.ldr", vec![shed], [0.0; 3]);
+        let lifted = lift_layout_frames(&write_layout(&layout, &[]).unwrap()).unwrap();
+        let main = lifted.split("0 FILE").nth(1).unwrap();
+        assert!(main.contains(" shed.ldr"), "{lifted}");
+    }
 
     fn exported(name: &str, text: &str) -> String {
         let layout = LayoutFile {

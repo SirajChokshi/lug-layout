@@ -148,3 +148,32 @@ it("ignores what a file holds before its first FILE line and after NOFILE", () =
     ["Shed.ldr", 1],
   ]);
 });
+
+it("keeps the parts a hose is drawn with in the file that holds the hose", () => {
+  const at = "1 0 0 0 1 0 0 0 1";
+  const layout = [
+    "0 FILE Yard.ldr",
+    redPart(0, "Pump.ldr"),
+    "0 FILE Pump.ldr",
+    redPart(0, "3001.dat"),
+    redPart(40, "Hose.ldr"),
+    "0 FILE Hose.ldr",
+    "0 !LDCAD CONTENT [type=path] [looped=false]",
+    `0 !LDCAD PATH_POINT [type=normal] [posOri=0 0 0 ${at}]`,
+    `0 !LDCAD PATH_POINT [type=normal] [posOri=0 60 0 ${at}]`,
+    "0 !LDCAD PATH_SKIN [donPart=My segment.dat]",
+    `0 !LDCAD PATH_CAP [group=end] [posOri=0 60 0 ${at}] [part=My end.dat]`,
+    "0 FILE My segment.dat",
+    "4 16 -4 0 0 4 0 0 4 20 0 -4 20 0",
+    "0 FILE My end.dat",
+    "4 16 -4 0 -4 4 0 -4 4 0 4 -4 0 4",
+  ].join("\n");
+
+  const [pump, ...others] = layoutParts(compiler, "yard.mpd", layout);
+  const text = pump?.text ?? "";
+
+  expect(others).toEqual([]);
+  expect(drawnInstances(compiler.readModel(text))).toHaveLength(3);
+  expect(compiler.readModel(text)).toEqual(compiler.readModel(layout));
+  expect([...mpdSections(text).keys()]).toEqual([...mpdSections(layout).keys()]);
+});

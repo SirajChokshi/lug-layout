@@ -54,6 +54,15 @@ function notesOf(
       `${counted(source.unloaded, "placement that didn't load isn't", "placements that didn't load aren't")} in this file.`,
     );
   }
+  const named = source.models.filter(({ handle }) => handle.name !== null).length;
+  if (named > 0) {
+    notes.push(
+      `${counted(named, "name given to a model isn't", "names given to models aren't")} in this file.`,
+    );
+  }
+  if (source.models.some(({ handle }) => handle.group !== null)) {
+    notes.push("Groups of models aren't in this file.");
+  }
   if (thirdParty > 0) {
     notes.push(
       `${counted(thirdParty, "third-party part is", "third-party parts are")} named here by file name only and ${thirdParty === 1 ? "isn't" : "aren't"} in the official LDraw library.`,

@@ -874,7 +874,7 @@ const LDCAD_META = /^\s*0\s+!LDCAD\s/iu;
 const PATH_PART_ATTRIBUTE = /\[(donPart|part)=([^\]]+)\]/gu;
 const PATH_PART_LINE = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 ";
 
-function withPathPartLines(text: string): string {
+export function withPathPartLines(text: string): string {
   if (!text.includes("!LDCAD")) return text;
   return text
     .split("\n")
