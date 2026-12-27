@@ -17967,11 +17967,20 @@ export class Editor implements IEditor, IEditedWorld {
           blocked,
           plates: sizes,
           excluded,
-          limit: MAX_FILL_TILES,
+          limit: MAX_FILL_TILES + 1,
           ...(topsInput ? { tops: topsInput } : {}),
         },
         cover,
       );
+      if (cover.tiles.length / TILING_TILE_WORDS > MAX_FILL_TILES) {
+        const reason = `This table fill needs more than ${MAX_FILL_TILES.toLocaleString("en")} tiles, the most for one fill. Use larger plates or fill a smaller area.`;
+        this.update({
+          fillDraft: null,
+          lastFill: { item: held.id, placed: 0, refused: 0, alreadyThere: 0, reason },
+        });
+        reportRefused(this.outcomes, FILL, explained(reason));
+        return;
+      }
       requests = [];
       heldCount = 0;
       other = 0;
