@@ -46739,6 +46739,51 @@ it("holds a world file whose builder only put down what they held while it opene
   expect(await seen(opening)).toEqual(HELD_AFTER_THE_CLICKS);
 }, 120_000);
 
+it("holds a world file whose builder only moved the model in their hand over the layout while it opened, so that it came to stand on its own underside or stood up in a hole", async () => {
+  const { editor, backend } = await storingEditor(new IDBFactory(), (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const imported = (name: string, text: string) =>
+    importUserFile(editor, name, new TextEncoder().encode(text));
+  await placer(editor, backend)(await imported("my-brick.ldr", MY_BRICK_ON_ITS_SIDE), 0, 0);
+  const { fileName, bytes } = await editor.exportWorld();
+  const seenHolding = async (model: string, x: number) => {
+    const moveOver = () => {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+    };
+    await chosen(editor, model);
+    moveOver();
+    await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(model));
+    await settledChoice(editor);
+    const seated = editor.snapshot().activeItem;
+    editor.pointerLeave();
+    await chosen(editor, model);
+    const opening = editor.addToWorld({ name: fileName, bytes });
+    const held = [editor.snapshot().activeItem];
+    moveOver();
+    held.push(editor.snapshot().activeItem);
+    const opened = await opening;
+    const { gesture, fileError } = editor.snapshot();
+    editor.chooseItem(null);
+    return {
+      swappedAsItMoved: held[0] === model && held[1] === seated,
+      opened,
+      carried: gesture?.kind ?? null,
+      fileError,
+    };
+  };
+
+  const taken = { swappedAsItMoved: true, opened: true, carried: "paste", fileError: null };
+  expect({
+    suitcase: await seenHolding(await imported("my-suitcase.ldr", MY_SUITCASE_LINE), OPEN_TABLE_X),
+    pin: await seenHolding(await imported("my-pin.ldr", MY_PIN), 0),
+  }).toEqual({ suitcase: taken, pin: taken });
+}, 180_000);
+
 it("holds a kit asked for while the baseplate a builder clicked down is still loading, once that plate can't be loaded", async () => {
   const gate = heldPartConnectivity("3811");
   const { editor, backend } = await startEditor([], gate, [], (bound) => {

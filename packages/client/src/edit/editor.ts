@@ -11758,7 +11758,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private handNow(): Hand {
     const { mode, activeItem } = this.state;
-    return { mode, activeItem, gesturing: this.gesture !== null };
+    return {
+      mode,
+      activeItem: activeItem === null ? null : this.tippedModelSource(activeItem),
+      gesturing: this.gesture !== null,
+    };
   }
 
   private countBuilderClaim(owner = ++this.handClaims): void {
