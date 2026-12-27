@@ -24430,9 +24430,7 @@ export class Editor implements IEditor, IEditedWorld {
   selectDragMove(ndcX: number, ndcY: number): void {
     if (this.cancelledQueuedDrag && this.editing === 0) return;
     if (this.queuedSelectDrag && this.editing === 0 && this.queuedEdits.length > 0) {
-      const saved = this.saveActionInput();
-      saved.drag = "move";
-      this.queueDrag(() => this.selectDragMove(ndcX, ndcY), saved);
+      this.queueSelectDragMove(ndcX, ndcY);
       return;
     }
     if (
@@ -24462,6 +24460,12 @@ export class Editor implements IEditor, IEditedWorld {
     args.ndcY = ndcY;
     this.deferredWork.set(SELECT_DRAG_MOVE, this.selectDragMoveNow);
     this.noteLayoutWaiting();
+  }
+
+  private queueSelectDragMove(ndcX: number, ndcY: number): void {
+    const saved = this.saveActionInput();
+    saved.drag = "move";
+    this.queueDrag(() => this.selectDragMove(ndcX, ndcY), saved);
   }
 
   private aimedHeldAt(gesture: HeldGroup, ndcX: number, ndcY: number): boolean {
