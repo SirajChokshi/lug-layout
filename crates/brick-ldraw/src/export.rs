@@ -1374,7 +1374,9 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
 mod tests {
     use super::*;
     use crate::ldcad_path::FlexibleDonors;
-    use crate::model::{bake_model, mpd_sections, official_reference, path_sources};
+    use crate::model::{
+        bake_model, bake_model_with, mpd_sections, official_reference, path_sources, BakeOptions,
+    };
 
     const AT_ORIGIN: LatticePose = LatticePose {
         x: 0.0,
@@ -1637,6 +1639,33 @@ mod tests {
             assert_reopens(vec![(cut_from("piece.ldr", &hose), &hose)]);
             assert_reopens(vec![(original("piece.ldr", &hose), &hose)]);
         }
+    }
+
+    #[test]
+    fn a_reopened_layout_leaves_every_piece_at_the_fraction_of_an_ldu_it_was_exported_at() {
+        let poses = |text: &str| -> Vec<[f64; 12]> {
+            let options = BakeOptions {
+                omr_authoring_identification: true,
+                ..BakeOptions::default()
+            };
+            let baked = bake_model_with(text, options).unwrap();
+            baked.instances.iter().map(|part| part.matrix.m).collect()
+        };
+        let seat = format!(
+            "0 FILE seat.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.27 0 1.2 1 0 0 0 1 0 0 0 1 legs.ldr\n0 FILE legs.ldr\n{BRICK}"
+        );
+        let tilted = "0 FILE ramp.ldr\n1 16 0 0 0 0.8 0 0.6 0 1 0 -0.6 0 0.8 car.ldr
+0 FILE car.ldr\n1 4 10.3 0 20.1 0.8 0 -0.6 0 1 0 0.6 0 0.8 3001.dat";
+        let shift = [0.27, -0.08, -0.3];
+        let models = vec![original("seat.ldr", &seat), cut_from("ramp.ldr", tilted)];
+        let layout = laid_out("Ground.ldr", models, shift);
+        let laid = lattice_matrix(&LatticePose { shift, ..AT_ORIGIN }).unwrap();
+        let expected: Vec<[f64; 12]> = [seat.as_str(), tilted]
+            .into_iter()
+            .flat_map(poses)
+            .map(|m| laid.then(&Affine { m }).m)
+            .collect();
+        assert_eq!(poses(&write_layout(&layout, &[]).unwrap()), expected);
     }
 
     #[test]

@@ -2076,7 +2076,7 @@ fn walk(
                 kind,
                 line,
                 keeps_pose,
-                section == main_section(model.sections) && current.frames_by_origin,
+                current.frames_by_origin,
             )?,
             None => *line_matrix,
         };
