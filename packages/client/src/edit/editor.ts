@@ -13763,7 +13763,7 @@ export class Editor implements IEditor, IEditedWorld {
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
-    const reselected = tried !== null && before.selection !== after.selection;
+    const triedBefore = tried !== null && before.selection !== after.selection;
     const placement =
       before.placementMode !== after.placementMode ||
       before.placementModeOverride !== after.placementModeOverride;
@@ -13771,7 +13771,7 @@ export class Editor implements IEditor, IEditedWorld {
       !tool &&
       !turn &&
       !selection &&
-      !reselected &&
+      !triedBefore &&
       !placement &&
       before.copied === after.copied &&
       before.keyboardCursor === after.keyboardCursor &&
@@ -13803,7 +13803,7 @@ export class Editor implements IEditor, IEditedWorld {
         later.snapTurnTaken = after.snapTurnTaken;
         later.keptRoadSnap = after.keptRoadSnap;
       }
-      if (reselected ? sameSelection(later.selection, tried) : selection) {
+      if (triedBefore ? sameSelection(later.selection, tried) : selection) {
         later.selection = after.selection;
         later.selectionPivot = after.selectionPivot;
       }

@@ -641,10 +641,10 @@ it.each([
 );
 
 it.each([
-  { then: "deletes", deletes: true },
-  { then: "shows", deletes: false },
+  { does: "deletes", deletes: true },
+  { does: "shows", deletes: false },
 ])(
-  "keeps the piece picked from a list after Select everything, both pressed right after undo lays the track again, and $then only that piece",
+  "keeps the piece picked from a list after Select everything, both pressed right after undo lays the track again, and $does only that piece",
   async ({ deletes }) => {
     const frames: FrameRequestCallback[] = [];
     const started = await editorAnsweredByMessage(frames);
