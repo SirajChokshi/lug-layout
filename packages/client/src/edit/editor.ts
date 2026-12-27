@@ -14166,9 +14166,29 @@ export class Editor implements IEditor, IEditedWorld {
     this.showSettledTrains();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
-    this.settleOr("crossings", this.showCrossingsNow);
+    if (this.deferredWork.get("layout checks") === this.finishDeferredLayoutChecks) {
+      this.settleOr("layout checks", this.finishDeferredLayoutChecks);
+    } else {
+      this.settleOr("layout checks", this.checkTrackGraphNow);
+      if (this.deferredWork.has("layout checks"))
+        this.deferredWork.set("layout checks", this.finishDeferredTrackGraphChecks);
+    }
     this.update(this.tracks.view());
   }
+
+  private readonly checkTrackGraphNow = (): void => {
+    this.syncLaidTrack();
+    this.syncTrackBridges();
+    this.trackWorld.measureSupport();
+    this.pushUnsupported();
+    this.refreshCrossings();
+    this.showMarkers();
+  };
+
+  private readonly finishDeferredTrackGraphChecks = (): void => {
+    this.checkTrackGraphNow();
+    this.settleOr("checked track view", this.publishCheckedTrack);
+  };
 
   private closureFrame(startMs: number): void {
     if (this.state.mode !== "track") return;

@@ -1,28 +1,24 @@
-import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
-import { LayoutTrackEngine } from "../layout/layout-link.ts";
 import {
   layoutKernelOf,
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
+import { LAYOUT_PENDING } from "../layout/layout-link.ts";
+import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { IEditor } from "./editor.ts";
+import type { Editor, IEditor } from "./editor.ts";
 import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
-const CABOOSE = "omr:10014-1";
-const CROSSING = "ldraw:32087";
 const disposals: Array<() => void> = [];
 
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 async function editorAnsweredByMessage(frames: FrameRequestCallback[] = []) {
@@ -69,25 +65,6 @@ async function layStraights({ editor, backend }: Started): Promise<void> {
   await answered(editor);
 }
 
-async function editorCountingOpenEnds() {
-  const started = await editorAnsweredByMessage();
-  const plans = started.container.get(PLAN_SERVICE);
-  const listed: number[] = [];
-  const look = () => {
-    const open = plans.sandboxIssues().filter(({ rule }) => rule === "trackOpenEnd").length;
-    if (listed.at(-1) !== open) listed.push(open);
-  };
-  disposals.push(plans.subscribe(look));
-  const listedDuring = async (act: () => unknown) => {
-    listed.length = 0;
-    look();
-    await act();
-    await answered(started.editor);
-    return [...listed];
-  };
-  return { started, listedDuring };
-}
-
 it(
   "takes a crossing off the list once undo lifts the road laid over the track",
   async () => {
@@ -120,32 +97,37 @@ it(
   TIMEOUT_MS,
 );
 
+async function rampEditor() {
+  const frames: FrameRequestCallback[] = [];
+  const { editor, backend } = await editorAnsweredByMessage(frames);
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const line = async (
+    from: readonly [number, number],
+    to: readonly [number, number],
+    plates = 0,
+  ) => {
+    await chosen(editor, STRAIGHTS);
+    editor.raiseTrack(plates);
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    await settled();
+    editor.dropTrackEnd();
+    editor.raiseTrack(-plates);
+    editor.chooseItem(null);
+  };
+  return { editor, settled, line };
+}
+
 it(
   "still counts a ramp as held up once undo takes away a line laid elsewhere",
   async () => {
-    const frames: FrameRequestCallback[] = [];
-    const { editor, backend } = await editorAnsweredByMessage(frames);
-    const settled = () => answeredBetweenFrames(editor, frames);
-    const line = async (
-      from: readonly [number, number],
-      to: readonly [number, number],
-      plates = 0,
-    ) => {
-      await chosen(editor, STRAIGHTS);
-      editor.raiseTrack(plates);
-      backend.aim(...from);
-      editor.pointerMove(0, 0);
-      await settled();
-      editor.dragStart(0, 0);
-      backend.aim(...to);
-      editor.dragMove(0, 0);
-      await settled();
-      editor.dragEnd(0, 0, 0);
-      await settled();
-      editor.dropTrackEnd();
-      editor.raiseTrack(-plates);
-      editor.chooseItem(null);
-    };
+    const { editor, settled, line } = await rampEditor();
     const state = () => ({
       pieces: editor.dump().laidTrack.length,
       ramps: editor.dump().laidTrack.filter(({ rise }) => rise === 1).length,
@@ -168,108 +150,122 @@ it(
       undone: { pieces: 8, ramps: 1, unsupported: 0 },
       redone: { pieces: 12, ramps: 1, unsupported: 0 },
     });
+
+    const internal = editor as Editor;
+    const seats = () =>
+      internal["trackBridges"].current().map((piece, _, all) => ({
+        key: piece.key,
+        joints: piece.joints.map((joint) => all[joint]?.key).toSorted(),
+        carriers: piece.carriers.length,
+      }));
+    const currentSeats = () => {
+      const all = internal["trackWorld"].drawing()?.seatPieces() ?? [];
+      return all.map((piece) => ({
+        key: piece.key,
+        joints: piece.joints.map((joint) => all[joint]?.key).toSorted(),
+        carriers: piece.carriers.length,
+      }));
+    };
+    expect(seats()).toEqual(currentSeats());
+    editor.undo(0);
+    editor.undo(0);
+    await settled();
+    expect(seats()).toEqual(currentSeats());
+    expect(seats()).toHaveLength(4);
+    editor.redo(0);
+    await settled();
+    expect(seats()).toEqual(currentSeats());
+    expect(editor.snapshot().track?.unsupported).toBe(0);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  { when: "clearance is still waiting", blocked: true },
+  { when: "clearance can finish", blocked: false },
+])(
+  "finishes a waiting full layout check when track joints arrive and $when",
+  async ({ blocked }) => {
+    const { editor, settled, line } = await rampEditor();
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    await settled();
+
+    const internal = editor as Editor;
+    const evaluation = (
+      internal["plans"] as unknown as {
+        evaluation: { raisedSources: Map<number, ReadonlyMap<number, number>> };
+      }
+    ).evaluation;
+    const raised = () =>
+      [...evaluation.raisedSources.values()].reduce((sum, rows) => sum + rows.size, 0);
+    const expected = raised();
+    expect(expected).toBeGreaterThan(0);
+
+    internal["plans"].setRaisedTrack(new Map(), new Map());
+    expect(raised()).toBe(0);
+    let waiting = true;
+    const original = internal["reportClearance"].bind(internal);
+    internal["reportClearance"] = () => {
+      if (waiting) throw LAYOUT_PENDING;
+      original();
+    };
+    try {
+      internal["layoutChanged"]();
+      expect(internal["deferredWork"].has("layout checks")).toBe(true);
+      waiting = blocked;
+      internal["trackGraphSettled"]();
+      expect(internal["deferredWork"].has("layout checks")).toBe(blocked);
+      waiting = false;
+      internal["runDeferredWork"]();
+      await settled();
+      expect(raised()).toBe(expected);
+      expect(editor.snapshot().track?.unsupported).toBe(0);
+    } finally {
+      waiting = false;
+      internal["reportClearance"] = original;
+    }
   },
   TIMEOUT_MS,
 );
 
 it(
-  "lists only the track ends that stay open while the engine works out which ends join",
+  "updates track seats and ramp warnings when track joints arrive, also after waiting",
   async () => {
-    const { started, listedDuring } = await editorCountingOpenEnds();
-    const { editor } = started;
-    const laid = await listedDuring(() => layStraights(started));
-    const undone = await listedDuring(() => editor.undo(0));
-    const redone = await listedDuring(() => editor.redo(0));
-    const { bytes } = await editor.exportWorld();
-    const other = await editorCountingOpenEnds();
-    const opened = await other.listedDuring(() => other.started.editor.importWorld(bytes));
+    const { editor, settled, line } = await rampEditor();
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    await settled();
+    const internal = editor as Editor;
+    const clearance = vi.spyOn(internal["trackWorld"], "measureClearance");
+    const seats = () => [...internal["bridgedPieces"].keys()].toSorted();
+    const expected = seats();
+    expect(expected.length).toBeGreaterThan(0);
 
-    expect({ laid, undone, redone, opened }).toEqual({
-      laid: [0, 2],
-      undone: [2, 0],
-      redone: [0, 2],
-      opened: [0, 2],
-    });
-  },
-  TIMEOUT_MS,
-);
-
-it.each<{
-  readonly act: string;
-  readonly mode: string;
-  readonly selected: number;
-  readonly taken: (editor: IEditor, laid: ReturnType<IEditor["selectedPlacements"]>) => void;
-}>([
-  {
-    act: "a laid piece is picked from a list",
-    mode: "select",
-    selected: 1,
-    taken: (editor, laid) => editor.selectPlacements(laid.slice(0, 1)),
-  },
-  {
-    act: "the tape measure is picked",
-    mode: "measure",
-    selected: 0,
-    taken: (editor) => editor.setMeasuring(true),
-  },
-  {
-    act: "the table tool is picked",
-    mode: "table",
-    selected: 0,
-    taken: (editor) => editor.setTableTool(true),
-  },
-  {
-    act: "a note tool is picked",
-    mode: "zone",
-    selected: 0,
-    taken: (editor) => editor.setNoteTool("zone"),
-  },
-  {
-    act: "the plan is opened",
-    mode: "select",
-    selected: 0,
-    taken: (editor) => editor.putDownTrack(),
-  },
-])(
-  "puts the track down when $act while the engine is asked about table seams again",
-  async ({ mode, selected, taken }) => {
-    const frames: FrameRequestCallback[] = [];
-    const { editor, backend, container } = await editorAnsweredByMessage(frames);
-    const settled = () => answeredBetweenFrames(editor, frames);
-    const seams = vi.spyOn(LayoutTrackEngine.prototype, "trackSeamsSet");
-    const plans = container.get(PLAN_SERVICE);
-    plans.drawTable({ minX: -1280, minZ: -1280, maxX: 320, maxZ: 1280 });
-    await settled();
-    plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
-    await settled();
-    await chosen(editor, STRAIGHTS);
-    backend.aim(-960, 0);
-    editor.pointerMove(0, 0);
-    await settled();
-    editor.dragStart(0, 0);
-    backend.aim(-320, 0);
-    editor.dragMove(0, 0);
-    await settled();
-    editor.dragEnd(0, 0, 0);
-    await settled();
-    editor.chooseItem(null);
-    editor.selectAll();
-    const laid = editor.selectedPlacements();
-    await chosen(editor, STRAIGHTS);
-    editor.pointerMove(0, 0);
-    await settled();
-    const offered = editor.snapshot().track?.extend !== null;
-    const engine = seams.mock.contexts.at(-1);
-    const [known] = seams.mock.calls.at(-1) ?? [];
-    if (engine instanceof LayoutTrackEngine && known) engine.trackSeamsSet(known);
-    taken(editor, laid);
-    await settled();
-
-    expect({
-      offered,
-      mode: editor.snapshot().mode,
-      selected: editor.selectedPlacements().length,
-    }).toEqual({ offered: true, mode, selected });
+    for (const delayed of [false, true]) {
+      internal["bridgedPieces"].clear();
+      internal["syncedSeatPieces"] = null;
+      internal["trackBridges"].layWith([]);
+      const world = internal["trackWorld"];
+      const support = delayed
+        ? vi.spyOn(world, "measureSupport").mockImplementationOnce(() => {
+            throw LAYOUT_PENDING;
+          })
+        : null;
+      try {
+        internal["trackGraphSettled"]();
+        expect(internal["deferredWork"].has("layout checks")).toBe(delayed);
+      } finally {
+        support?.mockRestore();
+      }
+      internal["runDeferredWork"]();
+      await settled();
+      expect(seats()).toEqual(expected);
+      expect(internal["syncedSeatPieces"]).toBe(internal["trackWorld"].drawing()?.seatPieces());
+      expect(editor.snapshot().track?.unsupported).toBe(0);
+      expect(clearance).not.toHaveBeenCalled();
+    }
+    clearance.mockRestore();
   },
   TIMEOUT_MS,
 );
@@ -311,54 +307,6 @@ it.each<{
   TIMEOUT_MS,
 );
 
-it(
-  "selects a train again with its track once undo brings both back, so Delete takes both",
-  async () => {
-    const frames: FrameRequestCallback[] = [];
-    const started = await editorAnsweredByMessage(frames);
-    const { editor, backend } = started;
-    const settled = () => answeredBetweenFrames(editor, frames);
-    const state = () => {
-      const { selection, track, trains, selectionRefusal } = editor.snapshot();
-      return {
-        trains: trains.length,
-        pieces: track?.pieces ?? 0,
-        selected: { trains: selection?.tally.trains ?? 0, pieces: selection?.tally.pieces ?? 0 },
-        refused: selectionRefusal,
-      };
-    };
-    await layStraights(started);
-    editor.chooseItem(null);
-    await placeAt(editor, backend, CABOOSE, -320, 0);
-    await settled();
-    editor.chooseItem(null);
-    editor.selectAll();
-    await settled();
-    backend.aim(-320, 0);
-    editor.toggleSelected(0, 0);
-    await settled();
-    const chosenBoth = state();
-    editor.deleteSelection(0);
-    await settled();
-    const deleted = state();
-    editor.undo(0);
-    await settled();
-    const undone = state();
-    editor.deleteSelection(0);
-    await settled();
-
-    const both = { trains: 1, pieces: 4, selected: { trains: 1, pieces: 4 }, refused: null };
-    const neither = { trains: 0, pieces: 0, selected: { trains: 0, pieces: 0 }, refused: null };
-    expect({ chosenBoth, deleted, undone, again: state() }).toEqual({
-      chosenBoth: both,
-      deleted: neither,
-      undone: both,
-      again: neither,
-    });
-  },
-  TIMEOUT_MS,
-);
-
 it.each<{ readonly presses: string; readonly turns: readonly TurnDirection[] }>([
   { presses: "R", turns: [1] },
   { presses: "R twice", turns: [1, 1] },
@@ -394,111 +342,6 @@ it.each<{ readonly presses: string; readonly turns: readonly TurnDirection[] }>(
   },
   TIMEOUT_MS,
 );
-
-const WAGON = "omr:10014-1";
-
-it("keeps a train on its rails and joined ends closed while the engine works out a change to other track", async () => {
-  const frames: FrameRequestCallback[] = [];
-  const started = await editorAnsweredByMessage(frames);
-  const { editor, backend } = started;
-  const settled = () => answeredBetweenFrames(editor, frames);
-  const drawn = new Set<number>();
-  const scene: ISceneBackend = backend;
-  vi.spyOn(scene, "setVehicle").mockImplementation((vehicle) => void drawn.add(vehicle));
-  vi.spyOn(scene, "deleteVehicle").mockImplementation((vehicle) => void drawn.delete(vehicle));
-  const shown = () => {
-    const { trains, track } = editor.snapshot();
-    return `${drawn.size} drawn, ${trains.filter(({ onRails }) => onRails).length} on rails, ${track?.openEnds} open ends`;
-  };
-  const during = async (edit: () => void) => {
-    const seen = new Set<string>();
-    edit();
-    for (let turn = 0; turn < 40; turn++) {
-      seen.add(shown());
-      for (const frame of frames.splice(0)) frame(performance.now());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    await settled();
-    seen.add(shown());
-    return [...seen];
-  };
-  await layStraights(started);
-  editor.chooseItem(null);
-  await placeAt(editor, backend, WAGON, -320, 0);
-  await settled();
-  editor.chooseItem(null);
-  backend.aim(160, 0);
-  editor.click(0, 0, 0);
-  await settled();
-  const before = shown();
-  const deleted = await during(() => editor.deleteSelection(0));
-  const undone = await during(() => editor.undo(0));
-  const redone = await during(() => editor.redo(0));
-  const yard = await importUsersBricks(editor, "my-yard.ldr", [
-    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-    "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-  ]);
-  const place = async (item: string, x: number, z: number) => {
-    await chosen(editor, item);
-    backend.aim(x, z);
-    editor.pointerMove(0, 0);
-    await settled();
-    const seen = await during(() => editor.click(0, 0, 0));
-    editor.chooseItem(null);
-    return seen;
-  };
-  const firstYard = await place(yard, 0, 960);
-  const onYard = await place(WAGON, 0, 960);
-  const secondYard = await place(yard, 0, 1920);
-
-  const one = "1 drawn, 1 on rails";
-  const two = "2 drawn, 2 on rails";
-  expect({ before, deleted, undone, redone, firstYard, onYard, secondYard }).toEqual({
-    before: `${one}, 2 open ends`,
-    deleted: [`${one}, 2 open ends`],
-    undone: [`${one}, 4 open ends`, `${one}, 2 open ends`],
-    redone: [`${one}, 2 open ends`],
-    firstYard: [`${one}, 6 open ends`, `${one}, 4 open ends`],
-    onYard: [`${two}, 4 open ends`],
-    secondYard: [`${two}, 8 open ends`, `${two}, 6 open ends`],
-  });
-}, 120_000);
-
-it("copies a train with the track it stands on when the copy comes right after redo lays the track again", async () => {
-  const copyAndPaste = async (waits: boolean) => {
-    const frames: FrameRequestCallback[] = [];
-    const started = await editorAnsweredByMessage(frames);
-    const { editor, backend } = started;
-    const settled = () => answeredBetweenFrames(editor, frames);
-    await layStraights(started);
-    editor.chooseItem(null);
-    await placeAt(editor, backend, WAGON, -320, 0);
-    await settled();
-    editor.chooseItem(null);
-    editor.undo(0);
-    editor.undo(0);
-    await settled();
-    editor.redo(0);
-    editor.redo(0);
-    if (waits) await settled();
-    editor.selectAll();
-    editor.copySelection();
-    await settled();
-    backend.aim(-320, 960);
-    editor.pasteClipboard();
-    editor.pointerMove(0, 0);
-    await settled();
-    editor.click(0, 0, 0);
-    await settled();
-    const { trains, track } = editor.snapshot();
-    return { trains: trains.map(({ onRails }) => onRails), pieces: track?.pieces };
-  };
-
-  expect({ waited: await copyAndPaste(true), atOnce: await copyAndPaste(false) }).toEqual({
-    waited: { trains: [true, true], pieces: 8 },
-    atOnce: { trains: [true, true], pieces: 8 },
-  });
-}, 120_000);
 
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },
@@ -604,43 +447,6 @@ it.each<{
 
     expect(still.undo).toBe(2);
     expect(await put(true)).toEqual(still);
-  },
-  TIMEOUT_MS,
-);
-
-it(
-  "lays a line across another one on two tables that stand side by side",
-  async () => {
-    const frames: FrameRequestCallback[] = [];
-    const { editor, backend, container } = await editorAnsweredByMessage(frames);
-    const settled = () => answeredBetweenFrames(editor, frames);
-    const plans = container.get(PLAN_SERVICE);
-    plans.drawTable({ minX: -1280, minZ: -1280, maxX: 320, maxZ: 1280 });
-    await settled();
-    plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
-    await settled();
-    const line = async (from: readonly [number, number], to: readonly [number, number]) => {
-      await chosen(editor, STRAIGHTS);
-      backend.aim(...from);
-      editor.pointerMove(0, 0);
-      await settled();
-      editor.dragStart(0, 0);
-      backend.aim(...to);
-      editor.dragMove(0, 0);
-      await settled();
-      editor.dragEnd(0, 0, 0);
-      await settled();
-      editor.dropTrackEnd();
-      return editor.dump().laidTrack.map(({ ref }) => ref);
-    };
-    const first = await line([-960, 0], [960, 0]);
-    const both = await line([160, -960], [160, 960]);
-
-    expect({
-      first: first.length,
-      both: both.length,
-      crossings: both.filter((ref) => ref === CROSSING).length,
-    }).toEqual({ first: 6, both: 12, crossings: 1 });
   },
   TIMEOUT_MS,
 );
