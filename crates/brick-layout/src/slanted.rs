@@ -114,25 +114,11 @@ pub(crate) fn round_only(shape: &SnapShape) -> bool {
 }
 
 thread_local! {
-    static ENGAGEMENTS: std::cell::RefCell<std::collections::HashMap<(u32, u32, usize), Option<f64>>> =
+    static ENGAGEMENTS: std::cell::RefCell<std::collections::HashMap<(u32, u32), Option<f64>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 fn engaged_offset(male: &SnapShape, female: &SnapShape) -> Option<f64> {
-    let key = (
-        male.length().to_bits() as u32,
-        female.length().to_bits() as u32,
-        (male as *const SnapShape as usize) ^ (female as *const SnapShape as usize).rotate_left(1),
-    );
-    if let Some(known) = ENGAGEMENTS.with_borrow(|cache| cache.get(&key).copied()) {
-        return known;
-    }
-    let found = engaged_offset_now(male, female);
-    ENGAGEMENTS.with_borrow_mut(|cache| cache.insert(key, found));
-    found
-}
-
-fn engaged_offset_now(male: &SnapShape, female: &SnapShape) -> Option<f64> {
     if !round_only(male) || !round_only(female) {
         return None;
     }
@@ -154,10 +140,15 @@ fn pair(held: &SlantedConnector, placed: &SlantedConnector, shapes: &[SnapShape]
         (FEMALE, MALE) => (placed, held),
         _ => return None,
     };
-    engaged_offset(
+    let (m, f) = (
         shapes.get(male.shape as usize)?,
         shapes.get(female.shape as usize)?,
-    )
+    );
+    ENGAGEMENTS.with_borrow_mut(|known| {
+        *known
+            .entry((male.shape, female.shape))
+            .or_insert_with(|| engaged_offset(m, f))
+    })
 }
 
 fn opposed_axes(held: Vector, placed: Vector) -> bool {
@@ -1037,6 +1028,47 @@ mod tests {
         assert!(mated(&world, &socket(), &shapes()), "{world:?}");
         let up = turned(&seat.frame.turn, [0.0, 1.0, 0.0]);
         assert!(up[1] > 0.9, "{up:?}");
+    }
+
+    fn tilted(gender: u8, shape: u32, owner: i32, along_line: f64) -> SlantedConnector {
+        let line = [0.6, 0.8, 0.0];
+        SlantedConnector {
+            origin: along([0.0; AXES], line, along_line),
+            axis: if gender == MALE {
+                line
+            } else {
+                line.map(|v| -v)
+            },
+            shape,
+            gender,
+            instance: shape,
+            owner,
+            slanted: true,
+        }
+    }
+
+    #[test]
+    fn a_tilted_peg_joins_the_hole_of_its_own_width_whichever_pairs_were_tried_before() {
+        let widths = 24;
+        let shapes: Vec<SnapShape> = (1..=widths)
+            .map(|half_width| shape(0, &[(f64::from(half_width), 4.0)]))
+            .collect();
+        let mut joined = Vec::new();
+        for peg in 0..widths {
+            for hole in 0..widths {
+                if mated(
+                    &tilted(MALE, peg, 1, 0.0),
+                    &tilted(FEMALE, hole, 2, 0.0),
+                    &shapes,
+                ) {
+                    joined.push((peg, hole));
+                }
+            }
+        }
+        assert_eq!(
+            joined,
+            (0..widths).map(|width| (width, width)).collect::<Vec<_>>()
+        );
     }
 
     #[test]
