@@ -18868,9 +18868,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const outcome = settleOutcome(changes, reasons, "no-change");
     const object = extra?.object;
+    const looseParts = edit.changes.filter(
+      ({ to }) => to !== null && this.subjectNames.isLoosePart(to.refId),
+    ).length;
     const action = plan
       ? plan.action
-      : { ...editAction(summary), ...(object !== undefined && { object }) };
+      : { ...editAction(summary, looseParts), ...(object !== undefined && { object }) };
     if (edit.step === "do") {
       this.stepTitles.set(serial, actionLabel(action, outcome));
       this.outcomes.report(action, outcome);
@@ -28005,12 +28008,12 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { models, pieces } };
   }
 
-  async addPlan({ plan, shards, missing }: StoredPlan): Promise<PlanOpening> {
+  async addPlan({ plan, shards, missing, event }: StoredPlan): Promise<PlanOpening> {
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return { kind: "refused", issues: stored.issues };
     let opening: PlanOpening = { kind: "blocked", reason: "" };
     const dropped = await this.whenLayoutAnswers(() => {
-      opening = this.openStoredPlan(plan, shards, stored.value, missing);
+      opening = this.openStoredPlan(plan, shards, stored.value, missing, event);
     });
     return dropped === null ? opening : { kind: "blocked", reason: dropped };
   }
@@ -28020,6 +28023,7 @@ export class Editor implements IEditor, IEditedWorld {
     shards: StoredPlan["shards"],
     { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
     missing: StoredPlan["missing"],
+    event: StoredPlan["event"],
   ): PlanOpening {
     const modelPoses = models.map((member) => member.pose);
     const targets = { modelPoses, piecePoses: pieces.map((piece) => piece.pose) };
@@ -28047,6 +28051,8 @@ export class Editor implements IEditor, IEditedWorld {
             })),
           }
         : null;
+    const adopted =
+      event && this.events.event() === null ? { event: { before: null, after: event } } : null;
     const planLayer = this.planLayerFor(change);
     const opened = this.history.commit(
       "open-plan",
@@ -28058,8 +28064,12 @@ export class Editor implements IEditor, IEditedWorld {
         ? { before: this.leftOut, after: [...this.leftOut, ...missing.leftOut] }
         : null,
       [],
-      unloaded
-        ? { ...(planLayer ?? { notes: null, layers: null, event: null }), unloaded }
+      unloaded || adopted
+        ? {
+            ...(planLayer ?? { notes: null, layers: null, event: null }),
+            ...adopted,
+            ...(unloaded && { unloaded }),
+          }
         : planLayer,
     );
     this.show(opened, performance.now());
