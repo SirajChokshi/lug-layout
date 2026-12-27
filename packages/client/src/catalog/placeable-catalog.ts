@@ -2402,26 +2402,46 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       const source = this.placeablesByRefId[this.itemRefId(item) ?? refId];
       const numbered = numberedImport(name, number, importAuthor(source?.credit?.sections ?? []));
       const label = numbered === null ? name : numberedText(numbered);
-      const placeable: { label: string; groupLabel: string } | null =
-        this.placeablesByRefId[refId] ?? null;
-      if (placeable !== null) {
-        placeable.label = label;
-        placeable.groupLabel = label;
-      }
-      const rolling: { label: string } | undefined = this.playModels.get(slot.id);
-      if (rolling !== undefined) rolling.label = label;
-      const { numbered: _replaced, ...kept } = slot.view;
-      const view: CatalogItemView = {
-        ...kept,
-        label,
-        groupLabel: label,
-        shortLabel: withoutYear(label),
-        ...(numbered === null ? {} : { numbered }),
-      };
+      const { numbered: _replaced, ...kept } = this.relabelled(slot, refId, label);
+      const view: CatalogItemView = { ...kept, ...(numbered === null ? {} : { numbered }) };
+      renumbered.set(slot.id, view);
+      return { ...slot, view };
+    });
+    this.slots = this.slots.map((slot, refId) => {
+      const piece = pieceOfRef(slot.id);
+      const file = piece === null ? null : importRef(piece.sha256);
+      if (piece === null || file === null || !renumbered.has(file)) return slot;
+      const whole = this.placeablesByRefId[this.itemRefId(file) ?? refId];
+      if (!whole) return slot;
+      const { label, name } = this.pieceLabels(whole, piece);
+      const view = this.listedPiece(this.relabelled(slot, refId, label), piece.sha256, piece, name);
       renumbered.set(slot.id, view);
       return { ...slot, view };
     });
     return renumbered;
+  }
+
+  private relabelled(slot: CatalogSlot, refId: number, label: string): CatalogItemView {
+    const placeable: { label: string; groupLabel: string } | null =
+      this.placeablesByRefId[refId] ?? null;
+    if (placeable !== null) {
+      placeable.label = label;
+      placeable.groupLabel = label;
+    }
+    const rolling: { label: string } | undefined = this.playModels.get(slot.id);
+    if (rolling !== undefined) rolling.label = label;
+    return { ...slot.view, label, groupLabel: label, shortLabel: withoutYear(label) };
+  }
+
+  private pieceLabels(
+    whole: Placeable,
+    { keep }: PieceSpec,
+  ): { readonly label: string; readonly name: string | null } {
+    const assembly = this.assembly(whole);
+    const kept = assembly.nodeWithToken(keep);
+    if (kept === NO_NODE) return { label: whole.label, name: null };
+    const label = `${assemblyLabel(assembly, kept, whole.label)} (${whole.label})`;
+    return { label, name: assembly.nameOf(kept) };
   }
 
   private importedShelf(
@@ -3007,11 +3027,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.installColors();
     const remapped = palette.remap(model, recoloredParts(set.parts, model));
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const kept = assembly.nodeWithToken(spec.keep);
-    const label =
-      kept === NO_NODE
-        ? whole.label
-        : `${assemblyLabel(assembly, kept, whole.label)} (${whole.label})`;
+    const { label, name } = this.pieceLabels(whole, spec);
     const credit = whole.credit ?? {
       name: source.name,
       source: `${IMPORTED_SOURCE} ${source.name}`,
@@ -3044,7 +3060,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importedTracks.set(placeable, result.track);
     this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
-    if (kept === NO_NODE) this.importGapsById.set(placeable.id, importGaps(result.report));
+    if (name === null) this.importGapsById.set(placeable.id, importGaps(result.report));
     this.lsynthById.set(placeable.id, result.lsynth);
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);
@@ -3057,12 +3073,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
     this.slots.push({
       ...pieceSlot,
-      view: this.listedPiece(
-        pieceSlot.view,
-        sha256,
-        spec,
-        kept === NO_NODE ? "" : assembly.nameOf(kept),
-      ),
+      view: this.listedPiece(pieceSlot.view, sha256, spec, name),
       worldColor: whole.worldColor,
     });
     return { kind: "piece", refId, placeable };
@@ -3072,9 +3083,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     view: CatalogItemView,
     sha256: string,
     spec: PieceSpec,
-    name: string,
+    name: string | null,
   ): CatalogItemView {
-    if (spec.seat !== "own" || spec.without.length > 0) return view;
+    if (name === null || spec.seat !== "own" || spec.without.length > 0) return view;
     const set = this.slots.find(
       ({ view: listed }) =>
         listed.assemblies?.sha256 === sha256 &&
