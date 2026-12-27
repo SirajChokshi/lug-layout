@@ -19,6 +19,9 @@ async function fromTheTop(page: Page): Promise<void> {
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: RELOAD_TIMEOUT_MS,
   });
+  await expect(page.locator(".editor")).toHaveAttribute("data-opening", "", {
+    timeout: RELOAD_TIMEOUT_MS,
+  });
   await expect(page.locator(".welcome")).toHaveCount(0);
 }
 
