@@ -38,6 +38,7 @@ export const CHANGE = {
   notesEdited: "lug:notes-edited",
   eventEdited: "lug:event-edited",
   stationsEdited: "lug:stations-edited",
+  rulersEdited: "lug:rulers-edited",
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",

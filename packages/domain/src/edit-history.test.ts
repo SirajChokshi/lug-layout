@@ -869,4 +869,34 @@ describe("kept history", () => {
     expect(reopened.undoDepth + reopened.redoDepth).toBe(KEPT_HISTORY_STEPS);
     expect(reopened.redoDepth).toBe(2);
   });
+
+  it("keeps the edits around a ruler but not the ruler, which isn't saved with the world, and still restores them once a ruler is laid in the reopened world", () => {
+    const world = new World();
+    const trains = new ConsistLayout();
+    const history = new EditHistory(world, trains);
+    const ruler = { ax: 0, az: 0, bx: 4 * STUD_LDU, bz: 0 };
+    const place = (step: number) => {
+      const pose = { x: step * STUD_LDU, z: 0, yPlates: 0, rot: 0, layer: 0, group: null };
+      const to = { refId: 0, colorId: 0, ...pose };
+      return history.commit("place", [{ placement: null, to }]).changes[0]?.added;
+    };
+    const first = place(0);
+    history.measure({ before: [], after: [ruler] });
+    const second = place(1);
+    history.measure({ before: [ruler], after: [] });
+    if (!first || !second) throw new Error("a placement edit added nothing");
+    const live = [first, second];
+    const kept = history.stored(names, bindingOf(live, trains, history));
+    if (!kept) throw new Error("the history isn't kept");
+    expect(kept.done.map(({ kind, serial }) => ({ kind, serial }))).toEqual([
+      { kind: "place", serial: 1 },
+      { kind: "place", serial: 3 },
+    ]);
+
+    const reopened = new EditHistory(world, trains);
+    reopened.measure({ before: [], after: [ruler] });
+    expect(reopened.restoreStored(kept, names, bindingOf(live, trains, reopened))).toBe(true);
+    expect(reopened.undoDepth).toBe(2);
+    expect(reopened.undo()?.changes[0]?.removed).toEqual(second);
+  });
 });

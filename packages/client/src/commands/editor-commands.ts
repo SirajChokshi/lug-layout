@@ -19,6 +19,7 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
+import { stepEditsWorld } from "../outcomes/history-steps.ts";
 
 type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -1743,11 +1744,13 @@ export function commandBlocker(
     case "focus":
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
-      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (snapshot.readOnly && stepEditsWorld(snapshot.history.undo))
+        return refused(readOnlyReason(snapshot));
       if (unfinished(snapshot)) return null;
       return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
     case "redo":
-      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (snapshot.readOnly && stepEditsWorld(snapshot.history.redo))
+        return refused(readOnlyReason(snapshot));
       if (unfinished(snapshot)) return null;
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
