@@ -10,6 +10,7 @@ const BASEPLATE_LDU = 640;
 const STUD_LDU = 20;
 const COLUMNS = 5;
 const OWED_ELSEWHERE = 512;
+const NDC_SPAN_LDU = 4000;
 const BLOCKED_TEXT =
   "Can't move: 3811 Baseplate 32 × 32, Green: overlaps 3867 Baseplate 16 × 16, Green";
 
@@ -265,5 +266,62 @@ it("leaves a model on a locked layer where it stands when everything is selected
   expect({ selected, stayed: standing(opened).filter((spot) => before.includes(spot)) }).toEqual({
     selected: 10,
     stayed: [`0 ${-2 * BASEPLATE_LDU}`],
+  });
+}, 240_000);
+
+it("asks the layout worker each question once and reads at most one unanswered question again per answer while a dragged selection is over a spot where one of its models is blocked", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend, container } = opened;
+  const count = 45;
+  const depth = (count / COLUMNS) * BASEPLATE_LDU;
+  await put(opened, wires, BASEPLATE, floor(count));
+  const chosen = Array.from(editor["placed"].models(), ({ handle }) => handle);
+  await put(opened, wires, "ldraw:3867@2", [[2 * BASEPLATE_LDU, depth - 160]]);
+  editor.selectPlacements(chosen);
+  const now = performance.now();
+  editor["frameWork"](now);
+  editor["frameWork"](now + 16);
+  await settle(wires);
+  const before = standing(opened);
+  const selected = editor.selectedPlacements().length;
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const started = editor.selectDragStart(0, 0, false);
+  await settle(wires);
+  const [current] = wires;
+  if (!current) throw new Error("no layout worker started");
+  current.received.length = 0;
+  const asked = vi.spyOn(container.get(LAYOUT_LINK), "ask");
+  const ndcY = -STUD_LDU / NDC_SPAN_LDU;
+  editor.pointerMove(0, ndcY);
+  editor.selectDragMove(0, ndcY);
+  for (let traffic = -1; traffic !== current.traffic;) {
+    traffic = current.traffic;
+    current.deliverToWorker();
+    while (current.deliverToMain(1)) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const answers = current.received.filter(({ kind }) => kind === "answer").length;
+  const waited = asked.mock.results.filter(({ type }) => type === "throw").length;
+  const { gesture } = editor.snapshot();
+  const held = gesture?.kind === "move" ? { dz: gesture.dz, refusal: gesture.refusal } : null;
+  editor.selectDragEnd(0, ndcY, 0);
+  await settle(wires);
+
+  expect({
+    selected,
+    started,
+    held,
+    asked: answers >= count && answers <= 3 * count,
+    readAgain: waited - answers <= answers ? "at most once per answer" : waited - answers,
+    after: standing(opened),
+  }).toEqual({
+    selected: count,
+    started: "move",
+    held: { dz: STUD_LDU, refusal: BLOCKED_TEXT.replace("Can't move: ", "") },
+    asked: true,
+    readAgain: "at most once per answer",
+    after: before,
   });
 }, 240_000);

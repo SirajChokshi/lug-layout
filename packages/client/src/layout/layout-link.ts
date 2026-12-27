@@ -2939,6 +2939,10 @@ export class LayoutLink {
     return this.owedReplies > 0;
   }
 
+  get owed(): number {
+    return this.owedReplies;
+  }
+
   idle(): Promise<void> {
     return new Promise((resolve, reject) => {
       const check = (error?: Error): void => {

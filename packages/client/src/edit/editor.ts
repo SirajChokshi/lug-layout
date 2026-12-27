@@ -26227,11 +26227,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackShapes.part = part;
   }
 
+  private askedAnew(error: unknown, owed: number): boolean {
+    return isLayoutPending(error) && this.layoutLink.owed > owed;
+  }
+
   private eachTogether(count: number, each: (index: number) => void): void {
+    const { owed } = this.layoutLink;
     try {
       for (let index = 0; index < count; index++) each(index);
     } catch (error) {
-      if (isLayoutPending(error)) this.askTogether(count, each);
+      if (this.askedAnew(error, owed)) this.askTogether(count, each);
       throw error;
     }
   }
@@ -26246,10 +26251,11 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private readonly countLeftTogether = (): void => {
+    const { owed } = this.layoutLink;
     try {
       this.countLeftOfWithdrawn();
     } catch (error) {
-      if (isLayoutPending(error)) {
+      if (this.askedAnew(error, owed)) {
         this.askTogether(2 * (this.leftHeld?.models.length ?? 0), this.askLeftJoint);
       }
       throw error;
@@ -27363,10 +27369,11 @@ export class Editor implements IEditor, IEditedWorld {
     poses: ReadonlyArray<PlacementPose>,
     held: ReadonlySet<number> = NO_COMPONENTS,
   ): RefusedClick | null {
+    const { owed } = this.layoutLink;
     try {
       return this.firstRefusal(check, poses, held);
     } catch (error) {
-      if (isLayoutPending(error)) this.askMembers(check, poses);
+      if (this.askedAnew(error, owed)) this.askMembers(check, poses);
       throw error;
     }
   }
@@ -27479,10 +27486,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private pieceRefusal(edit: GroupEdit, poses: ReadonlyArray<Pose16>): RefusedClick | null {
+    const { owed } = this.layoutLink;
     try {
       return this.firstPieceRefusal(edit, poses);
     } catch (error) {
-      if (isLayoutPending(error)) this.askPieces(edit, poses);
+      if (this.askedAnew(error, owed)) this.askPieces(edit, poses);
       throw error;
     }
   }
