@@ -25,6 +25,7 @@ import { isContentAddressed, type UploadResult } from "../remote-bundle.ts";
 
 export { decodeJsonFile, writeOrCheckPin, type PinCheck } from "../pin-file.ts";
 
+const JSON_TYPE = "application/json";
 const CONCURRENCY = 16;
 const WAIT_TIMEOUT_MS = 20 * 60_000;
 const WAIT_INTERVAL_MS = 15_000;
@@ -288,42 +289,56 @@ export interface PublicationCommands<TPin> {
   readonly root: string;
   readPin(): Promise<TPin>;
   describeVerified(pin: TPin, scope: ServedScope): string;
-  readonly compressGlbs?: PointerAdapter<PinnedIndex>;
+  readonly compressStored?: PointerAdapter<PinnedIndex>;
 }
 
 function compressionMarker<TPin>(publication: Publication<TPin>, pin: TPin): string {
-  return `probe/${publication.prefix}-glb-gzip.${publication.pinnedIndex(pin).sha256.slice(0, CONTENT_HASH_HEX_DIGITS)}.json`;
+  return `probe/${publication.prefix}-compressed.${publication.pinnedIndex(pin).sha256.slice(0, CONTENT_HASH_HEX_DIGITS)}.json`;
 }
 
 async function recordCompression(store: ObjectStore, marker: string): Promise<void> {
   await store.put(marker, new TextEncoder().encode("{}"), {
-    "Content-Type": "application/json",
+    "Content-Type": JSON_TYPE,
     "Cache-Control": "no-store",
   });
 }
 
-async function compressPublishedFiles(
+function compressibleFiles(references: ManifestReferences): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const key of [...references.indexes, ...references.files.map((file) => file.key)]) {
+    if (key.endsWith(".json")) files.set(key, JSON_TYPE);
+    else if (key.endsWith(".glb")) files.set(key, "model/gltf-binary");
+  }
+  return files;
+}
+
+async function compressPublishedFiles<TManifest>(
+  pointer: PointerAdapter<TManifest>,
   store: PrunableStore,
+  manifest: TManifest,
   marker: string,
   baseUrl: string | undefined,
-  discover: () => Promise<ReadonlyMap<string, string>>,
   manifests: ReadonlySet<string> = new Set(),
 ): Promise<number | undefined> {
   if (await store.has(marker)) return undefined;
   const encoding = await servedEncoding(store, baseUrl);
   process.stdout.write(storedEncodingNote(encoding));
   if (encoding === "plain") return undefined;
-  const files = await discover();
+  const files = compressibleFiles(await pointer.references(manifest, (key) => store.get(key)));
+  const listed = await Promise.all(pointer.prefixes.map((prefix) => store.list(prefix)));
+  const storedSizes = new Map(listed.flat().map(({ key, size }) => [key, size]));
   let compressed = 0;
   const failures: unknown[] = [];
   await runAll([...files], async ([key, contentType]) => {
     if (failures.length > 0) return;
     try {
-      if (await store.has(key, "gzip")) return;
+      if (contentType !== JSON_TYPE && (await store.has(key, "gzip"))) return;
       const bytes = await store.get(key);
-      if (bytes === undefined) throw new Error(`${key} is not stored`);
+      const storedSize = storedSizes.get(key);
+      if (bytes === undefined || storedSize === undefined) throw new Error(`${key} is not stored`);
       if (!manifests.has(key) && !isContentAddressed(key, bytes))
         throw new Error(`${key} is not named by its content hash`);
+      if (bytes.length !== storedSize) return;
       if (await storeCompressed(store, key, bytes, contentType)) compressed += 1;
     } catch (error) {
       failures.push(error);
@@ -334,7 +349,7 @@ async function compressPublishedFiles(
   return compressed;
 }
 
-export async function compressPublishedGlbs<TPin>(
+export async function compressPublishedLibrary<TPin>(
   publication: Publication<TPin>,
   pointer: PointerAdapter<PinnedIndex>,
   store: PrunableStore,
@@ -342,26 +357,18 @@ export async function compressPublishedGlbs<TPin>(
   baseUrl: string | undefined,
 ): Promise<void> {
   const compressed = await compressPublishedFiles(
+    pointer,
     store,
+    publication.pinnedIndex(pin),
     compressionMarker(publication, pin),
     baseUrl,
-    async () => {
-      const references = await pointer.references(publication.pinnedIndex(pin), (key) =>
-        store.get(key),
-      );
-      return new Map(
-        references.files
-          .filter(({ key }) => key.endsWith(".glb"))
-          .map(({ key }) => [key, publication.contentType(key)] as const),
-      );
-    },
   );
   if (compressed !== undefined)
-    process.stdout.write(`${publication.prefix}: ${compressed} stored GLBs compressed\n`);
+    process.stdout.write(`${publication.prefix}: ${compressed} stored files compressed\n`);
 }
 
 function partBundleCompressionMarker(manifestFile: string): string {
-  return `probe/part-bundle-gzip.${manifestFile}`;
+  return `probe/part-bundle-compressed.${manifestFile}`;
 }
 
 export async function compressPublishedPartBundle(
@@ -370,21 +377,13 @@ export async function compressPublishedPartBundle(
   manifestFile: string,
   baseUrl: string | undefined,
 ): Promise<void> {
-  const manifests = new Set(pointer.prefixes.map((prefix) => `${prefix}${manifestFile}`));
   const compressed = await compressPublishedFiles(
+    pointer,
     store,
+    manifestFile,
     partBundleCompressionMarker(manifestFile),
     baseUrl,
-    async () => {
-      const references = await pointer.references(manifestFile, (key) => store.get(key));
-      const files = new Map<string, string>();
-      for (const key of [...references.indexes, ...references.files.map((file) => file.key)]) {
-        if (key.endsWith(".json")) files.set(key, "application/json");
-        else if (key.endsWith(".glb")) files.set(key, "model/gltf-binary");
-      }
-      return files;
-    },
-    manifests,
+    new Set(pointer.prefixes.map((prefix) => `${prefix}${manifestFile}`)),
   );
   if (compressed !== undefined)
     process.stdout.write(`${manifestFile}: ${compressed} stored part bundle files compressed\n`);
@@ -495,8 +494,6 @@ async function uploadCommand<TPin>(commands: PublicationCommands<TPin>): Promise
     pin,
     encoding,
   );
-  if (commands.compressGlbs !== undefined && encoding === "gzip")
-    await recordCompression(store, compressionMarker(commands.publication, pin));
   const seconds = Math.round((performance.now() - started) / 1000);
   process.stdout.write(
     `${publicationIndexKey(commands.publication, pin)}: ${uploaded} uploaded, ${present} already present, in ${seconds} s\n`,
@@ -517,7 +514,7 @@ async function servedCommand<TPin>(commands: PublicationCommands<TPin>): Promise
   const served = await isServed(url);
   process.stdout.write(`${url}: ${served ? "served" : "not served"}\n`);
   await writeStepOutput("served", String(served));
-  if (commands.compressGlbs !== undefined) {
+  if (commands.compressStored !== undefined) {
     const compressed = await isServed(
       publicObjectUrl(baseUrl, compressionMarker(commands.publication, pin)),
     );
@@ -526,13 +523,13 @@ async function servedCommand<TPin>(commands: PublicationCommands<TPin>): Promise
 }
 
 async function compressCommand<TPin>(commands: PublicationCommands<TPin>): Promise<void> {
-  if (commands.compressGlbs === undefined)
-    throw new Error(`${commands.publication.prefix} does not compress stored GLBs`);
+  if (commands.compressStored === undefined)
+    throw new Error(`${commands.publication.prefix} does not compress stored files`);
   const store = await bucketStore(commands.storeConfigPath);
   if (store === undefined) throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
-  await compressPublishedGlbs(
+  await compressPublishedLibrary(
     commands.publication,
-    commands.compressGlbs,
+    commands.compressStored,
     store,
     await commands.readPin(),
     await publicBaseUrl(commands.storeConfigPath),
@@ -742,7 +739,7 @@ export function pinnedIndexPointer<TPin>(
   return {
     key,
     prefixes: [`${publication.prefix}/`],
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: { "Content-Type": JSON_TYPE, "Cache-Control": "no-store" },
     decode: (bytes) => decodeJsonFile(PointerFile, bytes, key),
     encode: (pointer) => new TextEncoder().encode(JSON.stringify(pointer)),
     sameManifest: (a, b) => a.file === b.file && a.sha256 === b.sha256,

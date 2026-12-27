@@ -151,7 +151,7 @@ async function readPin(): Promise<LibraryBakePin> {
 
 const commands = {
   publication: libraryBakePublication,
-  compressGlbs: libraryBakePointer,
+  compressStored: libraryBakePointer,
   storeConfigPath,
   root: outRoot,
   readPin,
