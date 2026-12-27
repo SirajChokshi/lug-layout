@@ -56,13 +56,16 @@ function roadsPanel(): (
     });
 }
 
-function listedEnds(): ReadonlyArray<string | null> {
+function listedEnds() {
   return within(screen.getByRole("list", { name: "Open ends", hidden: true }))
     .getAllByRole("listitem", { hidden: true })
-    .map((row) => row.querySelector("span")?.textContent ?? null);
+    .map((row) => ({
+      text: row.querySelector("span")?.textContent,
+      button: row.querySelector("button")?.getAttribute("aria-label"),
+    }));
 }
 
-it("lists only the road ends still on the table after two copies of a user's road deck stacked one above the other are deleted", () => {
+it("lists only the road ends still on the table after two copies of a user's road deck stacked one above the other are deleted, telling the two ends of one piece apart by where they are", () => {
   const panel = roadsPanel();
   const ground = openEnds("my road", 0);
   const { rerender } = render(
@@ -73,7 +76,16 @@ it("lists only the road ends still on the table after two copies of a user's roa
 
   expect({ stacked, left: listedEnds() }).toEqual({
     stacked: 6,
-    left: ["Open end: my road, 32 studs", "Open end: my road, 32 studs"],
+    left: [
+      {
+        text: "Open end: my road, 32 studs, at 0, -16",
+        button: "Show Open end: my road, 32 studs, at 0, -16",
+      },
+      {
+        text: "Open end: my road, 32 studs, at 0, 16",
+        button: "Show Open end: my road, 32 studs, at 0, 16",
+      },
+    ],
   });
 });
 
