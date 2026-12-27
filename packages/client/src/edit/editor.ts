@@ -201,7 +201,12 @@ import {
   type TilingTops,
   type KernelConnectorModel,
 } from "@brr/domain";
-import { FOOTPRINT_SEGMENT_FLOATS, FootprintColumns, VersionChanges } from "@brr/domain";
+import {
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
+  TRACK_FAMILY,
+  VersionChanges,
+} from "@brr/domain";
 import type { LayoutVolumes } from "./plan-shapes.ts";
 import {
   NO_RINGS,
@@ -650,6 +655,7 @@ import {
 
 import { ConnectorSites } from "./connector-sites.ts";
 import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
+import { EMPTY_COLUMN } from "@brr/catalog";
 import {
   PlacementQuery,
   type Connected,
@@ -2955,6 +2961,7 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
+const NO_CROSSING_PARTNERS: ReadonlySet<number> = new Set();
 const CURSOR_LIFT_STEP = 0;
 const NO_HELD_SUPPORTS: ReadonlyArray<HeldSupport> = [];
 const LIFT_TRACK_REACH_LDU = 4 * 640;
@@ -15907,6 +15914,8 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const connected = this.connectedOf(placeable);
     const keptTracks = shown.accepted ? shown.trackJoins : 0;
+    const keptPartners =
+      candidates.length > 0 ? this.crossingPartners(placeable, shown) : NO_CROSSING_PARTNERS;
     for (const candidate of candidates) {
       const pose: LatticePose = {
         x: candidate.x,
@@ -15932,6 +15941,7 @@ export class Editor implements IEditor, IEditedWorld {
         const refused = this.heldPoseRefusal(placeable, pose) !== null;
         this.heldShapesWait = shapesWait;
         if (refused) continue;
+        if (!this.keepsCrossingPartners(placeable, pose, keptPartners)) continue;
         this.hoverX = pose.x;
         this.hoverZ = pose.z;
         this.placeRot = pose.rot;
@@ -15961,11 +15971,68 @@ export class Editor implements IEditor, IEditedWorld {
     return null;
   }
 
+  private readonly flatSupportTops = new WeakMap<Placeable, number | null>();
+
+  private crossingPartners(placeable: Placeable, shown: PlacementHover): Set<number> {
+    const partners = new Set<number>();
+    if (!shown.accepted) return partners;
+    this.search.evaluate(this.connectedOf(placeable).model, shown.pose, this.snapMates);
+    const report = this.snapMates;
+    const checked = new Set<number>();
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? -1;
+      if (partner < 0 || report.family[k] === TRACK_FAMILY || checked.has(partner)) continue;
+      checked.add(partner);
+      const model = this.searchModels.get(partner);
+      if (model && model.carried === null) {
+        let top = this.flatSupportTops.get(model.placeable);
+        if (top === undefined) {
+          top = null;
+          for (const column of model.placeable.cells.columnTop) {
+            if (column === EMPTY_COLUMN) continue;
+            if (top === null) top = column;
+            else if (column !== top) {
+              top = null;
+              break;
+            }
+          }
+          this.flatSupportTops.set(model.placeable, top);
+        }
+        if (top !== null && model.handle.yPlates + top <= shown.pose.yPlates) continue;
+      }
+      partners.add(partner);
+    }
+    return partners;
+  }
+
+  private keepsCrossingPartners(
+    placeable: Placeable,
+    pose: LatticePose,
+    partners: ReadonlySet<number>,
+  ): boolean {
+    if (partners.size === 0) return true;
+    this.search.evaluate(this.connectedOf(placeable).model, pose, this.snapMates);
+    const remaining = new Set(partners);
+    for (let k = 0; k < this.snapMates.count; k++) {
+      if (this.snapMates.family[k] !== TRACK_FAMILY) {
+        remaining.delete(this.snapMates.partner[k] ?? -1);
+      }
+    }
+    return remaining.size === 0;
+  }
+
   private acceptedRoadSnap(placeable: Placeable, shown: PlacementHover, snaps: RoadSnaps): number {
     const joints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
+    const carried = this.trackWorld.modelTrack(placeable);
+    const partners =
+      snaps.count > 0 && carried && carried.openEnds.length > 0
+        ? this.crossingPartners(placeable, shown)
+        : NO_CROSSING_PARTNERS;
     for (let s = 0; s < snaps.count; s++) {
       if (shown.accepted && atSnap(shown.pose, snaps, s)) return s;
-      if (this.roadSnapAccepted(placeable, snaps, s, joints)) return s;
+      if (this.roadSnapAccepted(placeable, snaps, s, joints)) {
+        if (this.keepsCrossingPartners(placeable, this.tilePose, partners)) return s;
+      }
     }
     return NO_ROAD_SNAP;
   }

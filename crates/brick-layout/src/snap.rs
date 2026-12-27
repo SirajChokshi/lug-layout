@@ -350,40 +350,59 @@ impl ConnectorWorld {
         &self,
         mates: &Mates,
         held: &[Connector],
-        cursor: [i32; 2],
+        cursor: LatticePose,
         reach: i64,
     ) -> Vec<(LatticePose, u32)> {
         let mut poses: Vec<LatticePose> = Vec::new();
-        for rows in self.free_by_cell.values() {
-            for &row in rows {
-                let slot = row as usize;
-                let Some(placed) = self.connector[slot] else {
-                    continue;
-                };
-                let [x, z] = self.plan[slot];
-                let per_ldu = f64::from(SIXTEENTHS_PER_LDU);
-                if (x / per_ldu - f64::from(cursor[0])).abs() > reach as f64
-                    || (z / per_ldu - f64::from(cursor[1])).abs() > reach as f64
-                {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let per_ldu = f64::from(SIXTEENTHS_PER_LDU);
+        let cx = f64::from(cursor.x);
+        let cz = f64::from(cursor.z);
+        let low = cell([(cx - reach as f64) * per_ldu, (cz - reach as f64) * per_ldu]);
+        let high = cell([(cx + reach as f64) * per_ldu, (cz + reach as f64) * per_ldu]);
+        let width = high.0.saturating_sub(low.0).saturating_add(1);
+        let mut rows: Vec<&Vec<u32>> = Vec::new();
+        if width <= self.free_by_cell.len() as i64 {
+            for x in low.0..=high.0 {
+                rows.extend(
+                    self.free_by_cell
+                        .range((x, low.1)..=(x, high.1))
+                        .map(|(_, found)| found),
+                );
+            }
+        } else {
+            rows.extend(
+                self.free_by_cell
+                    .range((low.0, i64::MIN)..=(high.0, i64::MAX))
+                    .filter(|((_, z), _)| *z >= low.1 && *z <= high.1)
+                    .map(|(_, found)| found),
+            );
+        }
+        for row in rows.into_iter().flatten() {
+            let slot = *row as usize;
+            let Some(placed) = self.connector[slot] else {
+                continue;
+            };
+            let [x, z] = self.plan[slot];
+            if (x / per_ldu - cx).abs() > reach as f64 || (z / per_ldu - cz).abs() > reach as f64 {
+                continue;
+            }
+            for connector in held {
+                if placed.group != connector.group {
                     continue;
                 }
-                for connector in held {
-                    if placed.group != connector.group {
+                let turns = mates.turns(connector.kind, placed.kind);
+                for turn in 0..HEADINGS {
+                    if !turns.contains(turn) {
                         continue;
                     }
-                    let turns = mates.turns(connector.kind, placed.kind);
-                    for turn in 0..HEADINGS {
-                        if !turns.contains(turn) {
-                            continue;
-                        }
-                        if let Some(pose) = placed
-                            .frame
-                            .carrying(connector.frame, i64::from(turn))
-                            .lattice()
-                        {
-                            if !poses.contains(&pose) {
-                                poses.push(pose);
-                            }
+                    if let Some(pose) = placed
+                        .frame
+                        .carrying(connector.frame, i64::from(turn))
+                        .lattice()
+                    {
+                        if seen.insert(pose) {
+                            poses.push(pose);
                         }
                     }
                 }
@@ -391,6 +410,11 @@ impl ConnectorWorld {
         }
         poses
             .into_iter()
+            .filter(|pose| {
+                let dx = (i64::from(pose.x) - i64::from(cursor.x)).abs();
+                let dz = (i64::from(pose.z) - i64::from(cursor.z)).abs();
+                dx <= reach && dz <= reach
+            })
             .filter_map(|pose| {
                 let joins = self.joins(mates, &Pose::from(pose), held);
                 (joins > 0).then_some((pose, joins))

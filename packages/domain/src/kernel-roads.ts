@@ -59,7 +59,6 @@ export interface RoadMeetingRows {
 
 const FIRST_SNAPS = 16;
 const CROSSING_SNAP_WORDS = 6;
-const crossingUploads = new WeakMap<LayoutKernel, WeakSet<RoadSurface>>();
 
 export interface CrossingSnap {
   readonly x: number;
@@ -535,26 +534,35 @@ export class KernelRoadWorld implements RoadWorld {
     return into;
   }
 
+  private readonly crossingColumns = new WeakMap<
+    RoadSurface,
+    { readonly columns: RoadHeldColumns; sent: boolean }
+  >();
+
+  registerCrossing(surface: RoadSurface, columns: RoadHeldColumns): void {
+    this.crossingColumns.set(surface, { columns, sent: false });
+  }
+
   crossing(
     view: number,
     surface: RoadSurface,
-    columns: RoadHeldColumns,
+    columns: RoadHeldColumns | null,
     cursor: RoadKernelPose,
   ): ReadonlyArray<CrossingSnap> {
     const key = this.surfaceKey(surface);
-    let uploaded = crossingUploads.get(this.kernel);
-    if (uploaded === undefined) {
-      uploaded = new WeakSet();
-      crossingUploads.set(this.kernel, uploaded);
+    if (columns !== null && this.crossingColumns.get(surface)?.columns !== columns) {
+      this.registerCrossing(surface, columns);
     }
+    const registered = this.crossingColumns.get(surface);
+    if (registered === undefined) throw new RangeError("the held model's cells weren't sent");
     const count = this.kernel.roadsCrossing(
       this.handle,
       view,
       key,
       cursor,
-      uploaded.has(surface) ? null : columns,
+      registered.sent ? null : registered.columns,
     );
-    uploaded.add(surface);
+    registered.sent = true;
     const words = this.kernel.outSignedWords();
     const at = this.kernel.outAt();
     const snaps: CrossingSnap[] = [];

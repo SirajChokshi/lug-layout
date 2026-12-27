@@ -383,6 +383,10 @@ export class LayoutRoadWorld implements RoadWorld {
     cursor: RoadKernelPose,
   ): ReadonlyArray<CrossingSnap> {
     const key = this.surfaceKey(surface);
+    if (!this.crossingSurfaces.has(surface)) {
+      this.call({ op: "crossingColumns", surface: key, columns });
+      this.crossingSurfaces.add(surface);
+    }
     const words = this.link.request();
     words.push(view);
     words.push(key);
@@ -391,19 +395,6 @@ export class LayoutRoadWorld implements RoadWorld {
     words.push(cursor.yLdu);
     words.push(cursor.rot);
     words.push(this.link.connectorVersion);
-    const upload = !this.crossingSurfaces.has(surface);
-    words.push(upload ? 1 : 0);
-    if (upload) {
-      words.push(columns.minX);
-      words.push(columns.minZ);
-      words.push(columns.columns);
-      words.push(columns.rows);
-      words.push(columns.start.length);
-      for (let i = 0; i < columns.start.length; i++) words.push(columns.start[i] ?? 0);
-      words.push(columns.heights.length);
-      for (let i = 0; i < columns.heights.length; i++) words.push(columns.heights[i] ?? 0);
-      this.crossingSurfaces.add(surface);
-    }
     const answer = this.link.ask(LAYOUT_ASK.roadCrossing);
     const count = answer.next();
     const snaps: CrossingSnap[] = [];

@@ -114,7 +114,7 @@ fn status(result: Result<(), WorldError>) -> i32 {
 }
 
 fn held_columns(words: &[u32]) -> Option<HeldColumns> {
-    let (&[min_x, min_z, columns, rows], rest) = words.split_first_chunk::<4>()?;
+    let (&[min_x, min_z, columns, rows, up], rest) = words.split_first_chunk::<5>()?;
     let columns = columns as usize;
     let rows = rows as usize;
     let cells = columns.checked_mul(rows)?;
@@ -133,7 +133,12 @@ fn held_columns(words: &[u32]) -> Option<HeldColumns> {
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|&[bottom, top]| [bottom as i32, top as i32])
+        .map(|&[bottom, top]| {
+            [
+                (bottom as i32).saturating_add(up as i32),
+                (top as i32).saturating_add(up as i32),
+            ]
+        })
         .collect();
     Some(HeldColumns {
         min_x: min_x as i32,
@@ -274,7 +279,7 @@ impl State {
         let Some(layout) = self.layout.as_ref() else {
             return crate::state::REGISTRY_BROKEN;
         };
-        let held = layout.held_connectors();
+        let held = layout.held();
         self.out.clear();
         let mut across = [false; 2];
         for connector in held {
@@ -323,16 +328,16 @@ impl State {
         let Some(layout) = self.layout.as_ref() else {
             return crate::state::REGISTRY_BROKEN;
         };
-        if layout.held_connectors().is_empty() {
+        if layout.held().is_empty() {
             return 0;
         }
         let reach = i64::try_from(road.reach_ldu()).unwrap_or(i64::MAX);
-        let track = layout.lattice_joins([cursor.x, cursor.z], reach);
+        let track = || layout.lattice_joins(cursor, reach);
         let query = CrossingQuery {
             surface: &road,
             edges: &edges,
             cursor,
-            track,
+            track: &track,
         };
         let Some(world) = self
             .roads
