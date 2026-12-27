@@ -7,6 +7,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { lduFromMm } from "@brr/math";
+import type { RealSetMatch } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
@@ -26,7 +27,12 @@ import {
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
-import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
+import {
+  writeFullRebuild,
+  writeModelUpdates,
+  writeViewUpdate,
+  type PlanModelSource,
+} from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
 import { buildableAsPlanned } from "./plan-verdict.ts";
@@ -261,6 +267,75 @@ function onATable(
       .map((row) => row.id),
   };
 }
+
+it("updates every plan's Real set list when a model without issues is added, moved and deleted", () => {
+  const { plans } = planService();
+  const planIds = [4000, 4000].map((width, i) => {
+    const planId = plans.createPlan({
+      name: `Room ${i + 1}`,
+      roomWidthMm: 4000,
+      roomDepthMm: 3000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    plans.addTable(planId, {
+      name: "Table",
+      rect: { x: 0, z: 0, width, depth: 1000 },
+      heightMm: 750,
+    });
+    return planId;
+  });
+  const match: RealSetMatch = {
+    set: "custom",
+    inventory: null,
+    verdict: "exact",
+    matched: 1,
+    missing: [],
+    surplus: [],
+    unmapped: [],
+  };
+  plans.realSetsWith((ref) => (ref === "my-module.ldr" ? match : null));
+  const delta = new PlanDelta();
+  const initial = myModule(1, 0);
+  const moved = myModule(1, 2 * MODULE_LDU);
+  const observed: Record<string, unknown> = {};
+  const read = (stage: string) => {
+    observed[stage] = planIds.map((planId) => ({
+      sets: plans.realSets(planId),
+      issues: plans.issues(planId),
+    }));
+  };
+
+  read("before adding");
+  writeViewUpdate(delta, { added: [initial], removed: [] });
+  plans.apply(delta);
+  read("added");
+
+  delta.reset();
+  writeModelUpdates(delta, [moved], 1);
+  plans.apply(delta);
+  read("moved");
+
+  writeViewUpdate(delta, { added: [], removed: [moved] });
+  plans.apply(delta);
+  read("deleted");
+
+  const empty = { sets: [], issues: [] };
+  const atStart = {
+    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 0, 0", realSet: match }],
+    issues: [],
+  };
+  const afterMove = {
+    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 64, 0", realSet: match }],
+    issues: [],
+  };
+  expect(observed).toEqual({
+    "before adding": [empty, empty],
+    added: [atStart, atStart],
+    moved: [afterMove, afterMove],
+    deleted: [empty, empty],
+  });
+});
 
 const NO_TRACK: ReadonlySet<number> = new Set();
 

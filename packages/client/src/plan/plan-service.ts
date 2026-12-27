@@ -809,7 +809,7 @@ export class PlanService implements IPlanService {
     const lookup = this.realSetOf;
     if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
     const index = this.indexOf(planId);
-    const at = this.evaluation.issueVersion(index);
+    const at = this.evaluation.version;
     if (lookup !== this.realSetsReadFor || this.regions !== this.realSetsReadIn) {
       this.realSetsRead.clear();
       this.realSetsReadFor = lookup;
