@@ -201,6 +201,8 @@ class RegionState {
   trackCount = 0;
   issueVersion = 0;
   seamVersion = 0;
+  parallelCount = 0;
+  parallelCountAt = -1;
   roadJoined = 0;
   roadMismatched = 0;
   unmeasured = 0;
@@ -693,7 +695,7 @@ export class PlanEvaluation {
       state.bomIssueCount() +
       state.rowIssueCount +
       state.trackCount +
-      this.parallelIssues(region).length
+      this.parallelCount(region, state)
     );
   }
 
@@ -773,6 +775,15 @@ export class PlanEvaluation {
     const issues = parallel.length === 0 ? base : [...base, ...parallel];
     this.parallelLists.set(state, { base, version: this.parallelVersion, issues });
     return issues;
+  }
+
+  private parallelCount(region: number, state: RegionState): number {
+    if (this.parallelTracks.kind !== "checked" || this.parallelTracks.groups.length === 0) return 0;
+    if (state.parallelCountAt !== state.issueVersion) {
+      state.parallelCount = this.parallelIssues(region).length;
+      state.parallelCountAt = state.issueVersion;
+    }
+    return state.parallelCount;
   }
 
   private parallelIssues(region: number): PlanIssue[] {
