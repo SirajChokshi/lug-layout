@@ -248,7 +248,7 @@ fn run() -> Result<bool, String> {
     let mut extractor = ConnectorExtractor::new(
         snaps,
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table)?),
-        InferredFeatures::new(&library, vocabulary, probe_part)?,
+        InferredFeatures::new(&library, vocabulary, probe_part)?.with_axle_config(&inferred)?,
     );
     let mut faces_of: HashMap<String, Vec<MatingFace>> = HashMap::new();
     let mut report = Vec::new();

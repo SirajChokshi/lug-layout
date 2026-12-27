@@ -205,41 +205,89 @@ pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
 }
 
 fn cylinder_facing<L: Library + ?Sized>(library: &L, path: &str) -> Facing {
+    cylinder_facing_at(library, path, 0)
+}
+
+fn cylinder_facing_at<L: Library + ?Sized>(library: &L, path: &str, depth: usize) -> Facing {
     let Some(parsed) = library.parsed(path) else {
         return Facing::Unknown;
     };
+    if depth > MAX_DEPTH {
+        return Facing::Unknown;
+    }
     let mut certified = false;
     let mut winding = ldraw::Winding::Ccw;
+    let mut invert_next = false;
+    let mut found = None;
     for line in &parsed.lines {
-        match line {
+        let facing = match line {
             Line::Certify(w) => {
                 certified = true;
                 winding = *w;
+                continue;
             }
-            Line::NoCertify => certified = false,
-            Line::SetWinding(w) => winding = *w,
-            Line::Triangle { .. } | Line::Quad { .. } => {
-                if !certified {
-                    return Facing::Unknown;
-                }
-                return match winding {
-                    ldraw::Winding::Ccw => Facing::Outward,
-                    ldraw::Winding::Cw => Facing::Inward,
-                };
+            Line::NoCertify => {
+                certified = false;
+                continue;
             }
-            Line::Subfile { .. } => {
-                if !certified {
-                    return Facing::Unknown;
-                }
-                return match winding {
-                    ldraw::Winding::Ccw => Facing::Outward,
-                    ldraw::Winding::Cw => Facing::Inward,
-                };
+            Line::SetWinding(w) => {
+                winding = *w;
+                continue;
             }
-            _ => {}
+            Line::SetClipping {
+                winding: turned, ..
+            } => {
+                winding = turned.unwrap_or(winding);
+                continue;
+            }
+            Line::InvertNext => {
+                invert_next = true;
+                continue;
+            }
+            Line::Edge { .. } => continue,
+            Line::Triangle { points, .. } => face_direction(points, winding),
+            Line::Quad { points, .. } => face_direction(points, winding),
+            Line::Subfile { reference, .. } => {
+                let inverted = std::mem::take(&mut invert_next);
+                resolve_reference(library, Lod::Standard, reference)
+                    .map_or(Facing::Unknown, |child| {
+                        cylinder_facing_at(library, &child, depth + 1).inverted(inverted)
+                    })
+            }
+        };
+        if !certified || facing == Facing::Unknown || found.is_some_and(|f| f != facing) {
+            return Facing::Unknown;
+        }
+        found = Some(facing);
+    }
+    found.unwrap_or(Facing::Unknown)
+}
+
+fn face_direction(points: &[Vec3], winding: ldraw::Winding) -> Facing {
+    let (mut normal, mut centroid) = ([0.0; 3], [0.0; 3]);
+    for k in 1..points.len() - 1 {
+        let (u, v) = (sub(points[k], points[0]), sub(points[k + 1], points[0]));
+        normal[0] += u[1] * v[2] - u[2] * v[1];
+        normal[1] += u[2] * v[0] - u[0] * v[2];
+        normal[2] += u[0] * v[1] - u[1] * v[0];
+    }
+    for p in points {
+        for k in 0..3 {
+            centroid[k] += p[k];
         }
     }
-    Facing::Unknown
+    let radial = normal[0] * centroid[0] + normal[2] * centroid[2];
+    let radial = match winding {
+        ldraw::Winding::Ccw => radial,
+        ldraw::Winding::Cw => -radial,
+    };
+    if radial > 0.0 {
+        Facing::Outward
+    } else if radial < 0.0 {
+        Facing::Inward
+    } else {
+        Facing::Unknown
+    }
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {

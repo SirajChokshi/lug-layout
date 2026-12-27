@@ -594,6 +594,9 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       sectionVocabulary,
       flexibleDonors,
       cavityProbe: manifest.compiler.cavityProbe,
+      ...(manifest.compiler.axleProbe !== undefined
+        ? { axleProbe: manifest.compiler.axleProbe }
+        : {}),
       partIds: manifest.parts.map((part) => part.id),
       ldconfigCodes: manifest.colors.map((color) => color.code),
       compilerColors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),

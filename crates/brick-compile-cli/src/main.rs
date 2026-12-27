@@ -962,6 +962,7 @@ fn run(args: &Args) -> Result<(), String> {
         "unofficialAllowlist": unofficial_allowlist,
         "primitives": primitive_table,
         "cavityProbe": probe_part,
+        "axleProbe": inferred["axleProbe"],
     });
     let mut part_options = CompileOptions {
         lod: args.lod,
@@ -1041,7 +1042,8 @@ fn run(args: &Args) -> Result<(), String> {
             copies: &copies,
         }),
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&primitive_table)?),
-        InferredFeatures::new(&library, section_vocabulary.clone(), probe_part)?,
+        InferredFeatures::new(&library, section_vocabulary.clone(), probe_part)?
+            .with_axle_config(&inferred)?,
     );
     let mut extractions: HashMap<String, Extraction> = HashMap::new();
 

@@ -264,6 +264,7 @@
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
       "connectors": {
+        "axleProbe": "p/axleend.dat",
         "cavityProbe": "p/stud.dat",
         "infer": ["3001.dat"],
         "primitives": {
