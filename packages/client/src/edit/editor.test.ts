@@ -1921,12 +1921,20 @@ it("warns without failing a plan that a user's file holds two straights of the u
       .filter((issue) => issue.rule.startsWith("track"))
       .map((issue) => [issue.rule, issue.severity, issue.message]),
   ).toEqual([
-    ["trackOpenEnd", "error", "Open end at stud 4, 20 on my-printed-run.mpd at stud 20, 20"],
-    ["trackOpenEnd", "error", "Open end at stud 36, 20 on my-printed-run.mpd at stud 20, 20"],
+    [
+      "trackOpenEnd",
+      "error",
+      'Open end of my-printed-run.mpd in plan "Hall", 4 studs from the left and 20 studs from the back',
+    ],
+    [
+      "trackOpenEnd",
+      "error",
+      'Open end of my-printed-run.mpd in plan "Hall", 36 studs from the left and 20 studs from the back',
+    ],
     [
       "trackUnverified",
       "warning",
-      "my-printed-run.mpd at stud 20, 20 holds 2 × My printed straight, a custom part whose joins are only as exact as its file draws them",
+      'my-printed-run.mpd (in plan "Hall", 3.6 studs from the left and 16 studs from the back) holds 2 × My printed straight, a custom part whose joins are only as exact as its file draws them',
     ],
   ]);
 }, 120_000);
@@ -4638,7 +4646,7 @@ it("names a colour a user's own file defines by the name and code the file gives
   }).toEqual({
     importCheck: [filament, pearl, tint],
     planCheck: [
-      `my-pearl-wall.ldr at stud 20, 20 has 3 part and colour pairs that can't be checked against real elements: 3001 in ${pearl} ×1 (no single Rebrickable colour); 3001 in ${tint} ×1 (no single Rebrickable colour); 3001 in ${filament} ×1 (no single Rebrickable colour).`,
+      `my-pearl-wall.ldr (on Bench, 18 studs from the left and 19 studs from the back) has 3 part and colour pairs that can't be checked against real elements: 3001 in ${pearl} ×1 (no single Rebrickable colour); 3001 in ${tint} ×1 (no single Rebrickable colour); 3001 in ${filament} ×1 (no single Rebrickable colour).`,
     ],
     partsList: [filament, pearl, tint],
   });
@@ -53280,7 +53288,7 @@ describe("worlds the round-2 critic hand-edited", () => {
   }, 240_000);
 });
 
-it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and stud, its saved plan file is said to leave them out, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
+it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and location, its saved plan file is said to leave them out, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -53361,7 +53369,7 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
   ).toEqual(["ldraw:3811", "ldraw:3811m"]);
 }, 120_000);
 
-it("counts track a world couldn't load as a gap, as it does a model: a plan whose whole run is missing isn't buildable, lists each piece there as an error naming its part, colour and stud, and the parts lists that hold laid track list the missing pieces as not loaded", async () => {
+it("counts track a world couldn't load as a gap, as it does a model: a plan whose whole run is missing isn't buildable, lists each piece there as an error naming its part, colour and location, and the parts lists that hold laid track list the missing pieces as not loaded", async () => {
   const { editor, backend, container } = await storingEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
   await placer(editor, backend)(BASEPLATE, 320, 320);
@@ -53429,12 +53437,12 @@ it("counts track a world couldn't load as a gap, as it does a model: a plan whos
       [
         "unloaded",
         "error",
-        "Track piece my-missing-rail at stud 0, 16 couldn't be loaded, so it isn't drawn, checked or counted.",
+        "Track piece my-missing-rail (on Table 1, 0 studs from the left and 16 studs from the back) couldn't be loaded, so it isn't drawn, checked or counted.",
       ],
       [
         "unloaded",
         "error",
-        "Track piece 74746 in colour 9999 at stud 16, 16 couldn't be loaded, so it isn't drawn, checked or counted.",
+        "Track piece 74746 in colour 9999 (on Table 1, 16 studs from the left and 16 studs from the back) couldn't be loaded, so it isn't drawn, checked or counted.",
       ],
     ],
     parts: 1,
@@ -53455,9 +53463,9 @@ it("counts track a world couldn't load as a gap, as it does a model: a plan whos
     region: [["74746 in colour 9999", 1]],
     selection: [],
     worldList: [
-      "track piece my-missing-rail at stud 0, 16",
-      "track piece 74746 in colour 9999 at stud 16, 16",
-      "track piece 74746 in colour 9999 at stud 160, 16",
+      "track piece my-missing-rail (on Table 1, 0 studs from the left and 16 studs from the back)",
+      "track piece 74746 in colour 9999 (on Table 1, 16 studs from the left and 16 studs from the back)",
+      "track piece 74746 in colour 9999 (outside Table 1, 128 studs past the right edge and 16 studs from the back)",
     ],
   });
 
