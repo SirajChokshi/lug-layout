@@ -113,12 +113,8 @@ const USERS_SIDING = [
   ...[160, 480, 800, 1120].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 53401.dat`),
 ].join("\n");
 const USERS_MAIN_FILE = "my-long-main.ldr";
-const USERS_MAIN = [
-  "0 My long main",
-  `0 Name: ${USERS_MAIN_FILE}`,
-  "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
-  ...Array.from({ length: 12 }, (_v, i) => `1 72 ${160 + 320 * i} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
-].join("\n");
+const USERS_MAIN = usersMain(0, 0);
+const OFF_GRID_LDU = 7;
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -274,6 +270,19 @@ beforeAll(async () => {
   bundle = await loader.load("standard", (part) => part.role === "track");
   railHeads = { compiler: (await loader.loadIndex("standard")).compiler };
 });
+
+function usersMain(offGridLdu: number, lineStuds: number): string {
+  return [
+    "0 My long main",
+    `0 Name: ${USERS_MAIN_FILE}`,
+    "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
+    ...Array.from(
+      { length: 12 },
+      (_v, i) =>
+        `1 72 ${160 + 320 * i + offGridLdu} 0 ${-20 * lineStuds} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    ),
+  ].join("\n");
+}
 
 function pieceIndex(id: string): number {
   const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === id);
@@ -614,7 +623,7 @@ async function filePieces(name: string, text: string): Promise<ReadonlyArray<Fra
   );
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
-  return heldPieces(track, frame, 0);
+  return [...heldPieces(track, frame, 0), ...heldRuns(track, frame, 0, 1)];
 }
 
 async function placedAsModel(layout: TrackDrawing, name: string, text: string): Promise<void> {
@@ -1608,6 +1617,68 @@ it(
     expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: "spacing" });
     expect(wider.drawn.outcome.change).toEqual({ lift: [], lay: [] });
     expect(wider.faults).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke from laid track to a line in a user's own model beside it lays nothing and says the lines aren't a crossover's spacing apart, and at that spacing that no switch fits their model",
+  async () => {
+    const spacing = crossoverSpacingStuds();
+    const refusals = [];
+    for (const apart of [spacing - 8, spacing, spacing + 8, 2 * spacing]) {
+      const layout = drawing(true);
+      await placedAsModel(layout, USERS_MAIN_FILE, USERS_MAIN);
+      layLine(layout, [NEXT_STRAIGHT_STUDS / 2, apart], 0, LINE_STRAIGHTS);
+      const { view, outcome } = stroke(
+        layout,
+        polyline([
+          [20, apart - 0.4],
+          [60, apart / 2],
+          [100, 0.4],
+        ]),
+      );
+      refusals.push({ apart, shown: view?.noFit, refused: outcome.noFit, change: outcome.change });
+    }
+
+    expect(refusals).toEqual(
+      [
+        { apart: spacing - 8, noFit: "spacing" },
+        { apart: spacing, noFit: "no-exact" },
+        { apart: spacing + 8, noFit: "spacing" },
+        { apart: 2 * spacing, noFit: "spacing" },
+      ].map(({ apart, noFit }) => ({
+        apart,
+        shown: noFit,
+        refused: noFit,
+        change: { lift: [], lay: [] },
+      })),
+    );
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke from laid track to an off-grid line in a user's own model exactly a crossover's spacing away lays nothing and says no part fits there, not that the spacing is wrong",
+  async () => {
+    const spacing = crossoverSpacingStuds();
+    const layout = drawing(true);
+    await placedAsModel(layout, USERS_MAIN_FILE, usersMain(OFF_GRID_LDU, spacing));
+    layLine(layout, [NEXT_STRAIGHT_STUDS / 2, 2 * spacing], 0, LINE_STRAIGHTS);
+    const { view, outcome } = stroke(
+      layout,
+      polyline([
+        [20, 2 * spacing - 0.4],
+        [60, 1.5 * spacing],
+        [100, spacing + 0.4],
+      ]),
+    );
+
+    expect({ shown: view?.noFit, refused: outcome.noFit, change: outcome.change }).toEqual({
+      shown: "no-exact",
+      refused: "no-exact",
+      change: { lift: [], lay: [] },
+    });
   },
   TIMEOUT_MS,
 );
