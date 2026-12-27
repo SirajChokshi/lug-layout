@@ -981,6 +981,17 @@ mod tests {
     }
 
     #[test]
+    fn two_straights_that_part_from_their_run_at_a_chance_place_are_not_placed_there() {
+        let mut run = [STRAIGHT; 8];
+        run[1..4].fill(LEFT_LAID_BACKWARDS);
+        run[5] = LEFT;
+        let (ends, _) = laid_from(2, &run, 3);
+        assert_eq!(ends.pieces, vec![]);
+        assert_eq!(ends.uncertified, vec![]);
+        assert_eq!(ends.runs[0].pieces.len(), run.len());
+    }
+
+    #[test]
     fn a_turned_run_that_fits_two_places_stays_joined_in_its_own_frame() {
         let mut run = [STRAIGHT; 9];
         run[0] = LEFT;
