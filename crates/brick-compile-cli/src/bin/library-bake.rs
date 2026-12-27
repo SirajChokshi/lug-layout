@@ -143,6 +143,7 @@ fn run(args: &Args) -> Result<usize, String> {
         stud_primitives,
         unofficial_allowlist: strings(&palette, "unofficialAllowlist")?,
         technic: TechnicPrimitives::from_table(&primitive_table)?,
+        ..CompileOptions::default()
     };
     let studs = StudMeshes::compile(
         &library,

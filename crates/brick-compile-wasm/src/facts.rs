@@ -1,10 +1,9 @@
 #![forbid(unsafe_code)]
 
 use brick_compile::bake::{KeptParts, RecordShelf};
-use brick_compile::compile::RollingMode;
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_connect::{constants, FaceSection, Gender, MatingFace, Source, Status, Unreadable};
-use brick_extract::{PartRecords, TechnicPrimitives, TierRecord};
+use brick_extract::{PartRecords, TierRecord};
 use brick_ldraw::library::resolve_reference;
 use brick_ldraw::Lod;
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -196,8 +195,7 @@ pub fn measure(
         lod: Lod::Standard,
         stud_primitives: parsed.stud_primitives,
         unofficial_allowlist: parsed.unofficial_allowlist,
-        technic: TechnicPrimitives::default(),
-        rolling_mode: RollingMode::Skip,
+        ..CompileOptions::default()
     };
     let mut ledger = extension.ledger(&parsed.known)?;
     let kept =

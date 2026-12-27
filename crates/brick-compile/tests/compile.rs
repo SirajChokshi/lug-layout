@@ -1,7 +1,7 @@
 mod common;
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -70,6 +70,48 @@ fn unofficial_gate_rejects_unofficial_files_unless_allowlisted() {
         ..CompileOptions::default()
     };
     assert!(compile_part(&library, "part.dat", &allowlisted).is_ok());
+}
+
+const UNIT_BOX: &str = "0 Box
+0 BFC CERTIFY CCW
+4 16 -1 -1 -1 1 -1 -1 1 -1 1 -1 -1 1
+4 16 -1 1 1 1 1 1 1 1 -1 -1 1 -1
+4 16 -1 -1 1 1 -1 1 1 1 1 -1 1 1
+4 16 1 -1 -1 -1 -1 -1 -1 1 -1 1 1 -1
+4 16 1 -1 1 1 -1 -1 1 1 -1 1 1 1
+4 16 -1 -1 -1 -1 -1 1 -1 1 1 -1 1 -1
+";
+
+const TRANS_CLEAR: u32 = 47;
+
+fn far_triangles_of_a_box_inside_a_box_coloured(outer: u32) -> usize {
+    const FRAME: u32 = 15;
+    let part = format!(
+        "0 Part\n0 BFC CERTIFY CCW\n1 {FRAME} 0 0 0 5 0 0 0 5 0 0 0 5 box.dat\n1 {outer} 0 0 0 9 0 0 0 9 0 0 0 9 box.dat\n"
+    );
+    let library = memory(&[("parts/part.dat", &part), ("p/box.dat", UNIT_BOX)]);
+    let options = CompileOptions {
+        lod: Lod::Far,
+        see_through: HashSet::from([TRANS_CLEAR]),
+        ..CompileOptions::default()
+    };
+    compile_part(&library, "part.dat", &options)
+        .expect("compiles")
+        .mesh
+        .groups
+        .iter()
+        .filter(|group| group.color == FRAME)
+        .map(|group| group.indices.len() / 3)
+        .sum()
+}
+
+#[test]
+fn a_far_mesh_keeps_the_solid_faces_behind_its_own_glass_and_drops_those_behind_its_solid_ones() {
+    const RED: u32 = 4;
+    assert_eq!(
+        [TRANS_CLEAR, RED].map(far_triangles_of_a_box_inside_a_box_coloured),
+        [10, 0]
+    );
 }
 
 struct AskedLibrary {
