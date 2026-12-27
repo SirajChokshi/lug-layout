@@ -1,13 +1,14 @@
 import { ASSET_FETCHER, LINK_PROGRESS_SHARE, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { SCENE_BACKEND } from "@brr/render";
+import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND, type ChunkInstances } from "@brr/render";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
+import type { ItemThumbnail } from "../catalog/thumbnail-scene.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -15,7 +16,13 @@ import { EDITOR, MODEL_IMPORTER, THUMBNAIL_RENDERER, WORLD_SESSION } from "../to
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { ghostMember, type GhostMember } from "./group-ghost.ts";
 import { HeadlessBackend, NO_LOOK } from "./headless-editor.test-support.ts";
+import { MemoryKits } from "./memory-kits.test-support.ts";
+import { OriginLocks } from "./origin-locks.test-support.ts";
+import { TestPage } from "./test-page.test-support.ts";
+import { WorldPictures } from "./world-pictures.ts";
+import { PAGE_VISIBILITY } from "../tokens.ts";
 
 const CABOOSE = "omr:10014-1";
 const PICTURE = "data:image/png;base64,";
@@ -59,6 +66,7 @@ class CountingRenderer implements IThumbnailRenderer {
 }
 
 interface Tab {
+  readonly page: TestPage;
   readonly editor: IEditor;
   readonly backend: HeadlessBackend;
   readonly container: Container;
@@ -67,12 +75,14 @@ interface Tab {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function tab(origin: IDBFactory): Promise<Tab> {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
   const renderer = new CountingRenderer();
+  const page = new TestPage();
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -87,6 +97,7 @@ async function tab(origin: IDBFactory): Promise<Tab> {
   container.rebind(INDEXED_DB).toConstantValue(origin);
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+  container.rebind(PAGE_VISIBILITY).toConstantValue(page);
   container
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
@@ -97,7 +108,7 @@ async function tab(origin: IDBFactory): Promise<Tab> {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend, container, renderer };
+  return { page, editor, backend, container, renderer };
 }
 
 async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
@@ -423,9 +434,405 @@ it("draws the picture of the world reopened at startup", async () => {
   );
   const repository = second.container.get(WORLD_REPOSITORY);
   expect((await repository.list())[0]?.id).toBe(garden.id);
+  second.page.show("hidden");
   await vi.waitFor(
     async () =>
       expect(storedPicture(await repository.picture(garden.id))?.savedAt).toBe(garden.savedAt),
     { timeout: 30_000 },
   );
+}, 120_000);
+
+async function pictureOnceOpen(on: Tab, id: string): Promise<string | null> {
+  expect(await on.editor.openWorld(id)).toBe(true);
+  const session = on.container.get(WORLD_SESSION);
+  await expectWhenNotified(session, () => {
+    expect(session.view().opening).toBeNull();
+    expect(session.view().loadingLibrary).toBeNull();
+  });
+  return on.editor.worldPicture(id);
+}
+
+async function leaveFor(on: Tab, name: string): Promise<void> {
+  expect(await on.editor.newWorld(name)).toBe(true);
+  await saved(on, name);
+  on.container.get(WORLD_SESSION).dispose();
+}
+
+it("doesn't draw a world's picture again when the world opens unchanged, though its model files come in later", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await imported(first.editor, "my-wide-halt.ldr", HALT);
+  await place(first, cottage, 0, 0);
+  const garden = await saved(first, "Garden");
+  const drawn = await first.editor.worldPicture(garden.id);
+  expect(drawn).not.toBeNull();
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+  await saved(first, "Elsewhere");
+
+  for (let openings = 0; openings < 2; openings++) {
+    const later = await tab(origin);
+    expect(await pictureOnceOpen(later, garden.id)).toBe(drawn);
+    expect(later.renderer.counts.size).toBe(0);
+    later.container.get(WORLD_SESSION).dispose();
+  }
+}, 120_000);
+
+interface PartlyDrawn {
+  readonly id: string;
+  readonly partCount: number;
+}
+
+async function drawnWithoutItsCottage(origin: IDBFactory): Promise<PartlyDrawn> {
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, cottage, 400, 0);
+  const { id } = await saved(first, "Garden");
+  await leaveFor(first, "Elsewhere");
+
+  const without = await tab(origin);
+  const repository = without.container.get(WORLD_REPOSITORY);
+  vi.spyOn(repository, "importedFile").mockResolvedValue(undefined);
+  const whole = await pictureOnceOpen(without, id);
+  expect(without.renderer.counts.size).toBe(0);
+  await place(without, "ldraw:3811@2", 0, 0);
+  await saved(without, "Garden");
+  const partial = await without.editor.worldPicture(id);
+  expect(partial).not.toBe(whole);
+  const partCount = without.renderer.counts.get(partial ?? "") ?? 0;
+  expect(partCount).toBeGreaterThan(0);
+  await leaveFor(without, "Harbour");
+  return { id, partCount };
+}
+
+it("draws a world's picture once more when a model file that was missing is back", async () => {
+  const origin = new IDBFactory();
+  const garden = await drawnWithoutItsCottage(origin);
+
+  const again = await tab(origin);
+  const mended = await pictureOnceOpen(again, garden.id);
+  expect(again.renderer.counts.size).toBe(1);
+  expect(again.renderer.counts.get(mended ?? "")).toBeGreaterThan(garden.partCount);
+  await leaveFor(again, "Orchard");
+
+  const last = await tab(origin);
+  expect(await pictureOnceOpen(last, garden.id)).toBe(mended);
+  expect(last.renderer.counts.size).toBe(0);
+}, 120_000);
+
+it("draws a model that is back when a save that keeps the layout lands before the pictures were compared", async () => {
+  const origin = new IDBFactory();
+  const garden = await drawnWithoutItsCottage(origin);
+
+  const again = await tab(origin);
+  const repository = again.container.get(WORLD_REPOSITORY);
+  const picture = repository.picture.bind(repository);
+  const busy = Promise.withResolvers<void>();
+  const gate = vi.spyOn(repository, "picture").mockImplementation(async (id) => {
+    await busy.promise;
+    return picture(id);
+  });
+  expect(await again.editor.openWorld(garden.id)).toBe(true);
+  await vi.waitFor(() => expect(gate).toHaveBeenCalled());
+  again.container.get(WORLD_SESSION).notesEdited();
+  const resaved = await saved(again, "Garden");
+  busy.resolve();
+
+  const mended = await again.editor.worldPicture(garden.id);
+  expect(again.renderer.counts.get(mended ?? "") ?? 0).toBeGreaterThan(garden.partCount);
+  expect(storedPicture(await picture(garden.id))).toEqual({
+    savedAt: resaved.savedAt,
+    url: mended,
+  });
+}, 120_000);
+
+const EDITS = 8;
+const BETWEEN_EDITS_MS = 5_000;
+const HALF_A_MINUTE_MS = 30_000;
+const SOON_MS = 2_000;
+
+class MemoryPictures extends MemoryKits {
+  read(): never {
+    throw new Error("a world's picture never reads the world");
+  }
+}
+
+const drawnParts = ({ count, matrices }: ChunkInstances): ItemThumbnail => ({
+  scene: {
+    meshes: [],
+    count,
+    mesh: new Uint32Array(count),
+    color: new Uint32Array(count),
+    matrices,
+    box: { min: [0, 0, 0], max: [0, 0, 0] },
+  },
+  colors: [],
+});
+
+function parts(count: number): ReadonlyArray<GhostMember> {
+  const studs = {
+    count: 0,
+    primitiveIndex: new Uint8Array(0),
+    colorIndex: new Uint16Array(0),
+    matrices: new Float32Array(0),
+  };
+  const instances = {
+    originX: 0,
+    originZ: 0,
+    count,
+    partIndex: new Uint16Array(count),
+    colorIndex: new Uint16Array(count),
+    matrices: new Float32Array(count * INSTANCE_MATRIX_FLOATS),
+    studs,
+  };
+  return [ghostMember(instances, 0, 0, 0, 0)];
+}
+
+function picturesAlone() {
+  const page = new TestPage();
+  const renderer = new CountingRenderer();
+  const catalog = { instancesThumbnail: async (model: ChunkInstances) => drawnParts(model) };
+  const pictures = new WorldPictures(new MemoryPictures(), catalog, renderer, page);
+  const save = (count: number): void =>
+    pictures.keep("garden", { savedAt: count, missing: 0 }, () => parts(count));
+  return { page, pictures, save, drawn: () => [...renderer.counts.values()] };
+}
+
+describe("a world's picture while its builder works", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is drawn once for eight edits five seconds apart, half a minute after the last", async () => {
+    const { save, drawn } = picturesAlone();
+    for (let edit = 1; edit <= EDITS; edit++) {
+      save(edit);
+      await vi.advanceTimersByTimeAsync(BETWEEN_EDITS_MS);
+    }
+    await vi.advanceTimersByTimeAsync(HALF_A_MINUTE_MS - BETWEEN_EDITS_MS - 1);
+    const before = drawn();
+    await vi.advanceTimersByTimeAsync(1);
+    expect({ before, after: drawn() }).toEqual({ before: [], after: [EDITS] });
+    await vi.advanceTimersByTimeAsync(HALF_A_MINUTE_MS);
+    expect(drawn()).toEqual([EDITS]);
+  });
+
+  it("is drawn at once when the page is hidden, and soon after a save that lands while it is", async () => {
+    const { page, save, drawn } = picturesAlone();
+    save(1);
+    page.show("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    const onceHidden = drawn();
+    save(2);
+    await vi.advanceTimersByTimeAsync(SOON_MS);
+    const afterSave = drawn();
+    page.show("visible");
+    page.show("hidden");
+    await vi.advanceTimersByTimeAsync(HALF_A_MINUTE_MS);
+    expect({ onceHidden, afterSave, later: drawn() }).toEqual({
+      onceHidden: [1],
+      afterSave: [1, 2],
+      later: [1, 2],
+    });
+  });
+
+  it("is drawn soon after a save while the Worlds list shows it", async () => {
+    const { pictures, save, drawn } = picturesAlone();
+    const told: string[] = [];
+    const unwatch = pictures.subscribe((id) => told.push(id));
+    save(1);
+    await vi.advanceTimersByTimeAsync(SOON_MS);
+    const watched = drawn();
+    unwatch();
+    save(2);
+    await vi.advanceTimersByTimeAsync(SOON_MS);
+    expect({ told, watched, unwatched: drawn() }).toEqual({
+      told: ["garden"],
+      watched: [1],
+      unwatched: [1],
+    });
+  });
+});
+
+async function edited(on: Tab, name: string, edits: number): Promise<WorldIndexEntry> {
+  for (let edit = 0; edit < edits; edit++) {
+    await place(on, "ldraw:3811@2", edit * 640, 0);
+    await saved(on, name);
+  }
+  return saved(on, name);
+}
+
+async function keptPicture(on: Tab, world: WorldIndexEntry): Promise<string> {
+  const repository = on.container.get(WORLD_REPOSITORY);
+  return vi.waitFor(
+    async () => {
+      const kept = storedPicture(await repository.picture(world.id));
+      if (kept?.savedAt !== world.savedAt) throw new Error("the picture isn't of this save");
+      return kept.url;
+    },
+    { timeout: 30_000 },
+  );
+}
+
+it("draws a world's picture once, of its last save, when the world is left after eight edits or its page is hidden", async () => {
+  const on = await tab(new IDBFactory());
+  expect(await on.editor.newWorld("Garden")).toBe(true);
+  const garden = await edited(on, "Garden", EDITS);
+  expect(on.renderer.counts.size).toBe(0);
+  expect(await on.editor.newWorld("Yard")).toBe(true);
+  const gardenPicture = await keptPicture(on, garden);
+  expect([...on.renderer.counts.keys()]).toEqual([gardenPicture]);
+  const one = (on.renderer.counts.get(gardenPicture) ?? 0) / EDITS;
+
+  const yard = await edited(on, "Yard", 2);
+  expect(on.renderer.counts.size).toBe(1);
+  on.page.show("hidden");
+  const yardPicture = await keptPicture(on, yard);
+  expect([...on.renderer.counts.values()]).toEqual([EDITS * one, 2 * one]);
+  on.page.show("visible");
+  on.page.show("hidden");
+  expect(await on.editor.worldPicture(yard.id)).toBe(yardPicture);
+  expect(await on.editor.worldPicture(garden.id)).toBe(gardenPicture);
+  expect(on.renderer.counts.size).toBe(2);
+}, 120_000);
+
+it("never draws a world's picture in a tab that only follows the tab editing it", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const origin = new IDBFactory();
+  const editing = await tab(origin);
+  expect(await editing.editor.newWorld("Garden")).toBe(true);
+  const garden = await edited(editing, "Garden", 1);
+
+  const following = await tab(origin);
+  expect(await following.editor.openWorld(garden.id)).toBe(true);
+  expect(following.editor.snapshot().readOnly).toBe(true);
+  expect(await following.editor.worldPicture(garden.id)).toBeNull();
+  following.page.show("hidden");
+  expect(await following.editor.newWorld("Elsewhere")).toBe(true);
+  expect(await following.editor.worldPicture(garden.id)).toBeNull();
+  expect(following.renderer.counts.size).toBe(0);
+
+  editing.page.show("hidden");
+  const kept = await keptPicture(editing, garden);
+  expect(await following.editor.worldPicture(garden.id)).toBe(kept);
+  expect(editing.renderer.counts.size).toBe(1);
+}, 120_000);
+
+async function gardenKnownToBoth(origin: IDBFactory) {
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const garden = await edited(first, "Garden", 1);
+  const one = first.renderer.counts.get((await first.editor.worldPicture(garden.id)) ?? "") ?? 0;
+  expect(one).toBeGreaterThan(0);
+  const second = await tab(origin);
+  return { first, second, garden, one };
+}
+
+async function listed(on: Tab, world: WorldIndexEntry): Promise<void> {
+  await expectWhenNotified(on.editor, () =>
+    expect(on.editor.snapshot().worlds.find(({ id }) => id === world.id)?.savedAt).toBe(
+      world.savedAt,
+    ),
+  );
+}
+
+function partsShown(on: Tab, url: string | null): number {
+  return on.renderer.counts.get(url ?? "") ?? 0;
+}
+
+function openWorldsList(on: Tab, id: string) {
+  let picture: string | null = null;
+  const ask = (): void => {
+    void on.editor.worldPicture(id).then((url) => {
+      picture = url;
+    });
+  };
+  const close = on.editor.watchWorldPictures((drawn) => {
+    if (drawn === id) ask();
+  });
+  ask();
+  return { shown: () => picture, close };
+}
+
+it("draws a world's last edits in the tab that takes over editing before their picture was drawn, for the Worlds list opened then and again later", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  expect(second.editor.snapshot().readOnly).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+
+  expect(await second.container.get(WORLD_SESSION).takeEditing()).toBe(true);
+  expect(second.renderer.counts.size).toBe(0);
+  for (const opened of ["first", "again"]) {
+    const list = openWorldsList(second, garden.id);
+    await vi.waitFor(
+      () =>
+        expect({ opened, parts: partsShown(second, list.shown()) }).toEqual({
+          opened,
+          parts: 2 * one,
+        }),
+      { timeout: 30_000 },
+    );
+    list.close();
+  }
+  expect(second.renderer.counts.size).toBe(1);
+  expect(partsShown(second, await keptPicture(second, latest))).toBe(2 * one);
+}, 120_000);
+
+it("doesn't draw a world again in the tab that takes over editing when the other tab has drawn it meanwhile", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+  const drawing = Promise.withResolvers<void>();
+  const render = first.renderer.renderThumbnail.bind(first.renderer);
+  vi.spyOn(first.renderer, "renderThumbnail").mockImplementation(async (thumbnail) => {
+    await drawing.promise;
+    return render(thumbnail);
+  });
+  first.page.show("hidden");
+
+  expect(await second.container.get(WORLD_SESSION).takeEditing()).toBe(true);
+  await listed(second, latest);
+  drawing.resolve();
+  const drawn = await keptPicture(first, latest);
+  expect(first.renderer.counts.get(drawn)).toBe(2 * one);
+  second.page.show("hidden");
+  expect(await second.editor.worldPicture(garden.id)).toBe(drawn);
+  expect(second.renderer.counts.size).toBe(0);
+}, 120_000);
+
+it("draws a world's last edits when it is opened from a list that is older than its last save", async () => {
+  vi.stubGlobal("navigator", { locks: new OriginLocks() });
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.newWorld("Elsewhere")).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+  first.container.get(WORLD_SESSION).dispose();
+
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await listed(second, latest);
+  const drawn = await second.editor.worldPicture(garden.id);
+  expect(partsShown(second, drawn)).toBe(2 * one);
+}, 120_000);
+
+it("draws a world's last edits in a tab without Web Locks that comes back to another tab's save", async () => {
+  vi.stubGlobal("navigator", {});
+  const { first, second, garden, one } = await gardenKnownToBoth(new IDBFactory());
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await place(first, "ldraw:3811@2", 640, 0);
+  const latest = await saved(first, "Garden");
+
+  await second.container.get(WORLD_SESSION).keepStoredWorld();
+  const known = second.editor.snapshot().worlds.find(({ id }) => id === garden.id);
+  expect(known?.savedAt).toBe(latest.savedAt);
+  const drawn = await second.editor.worldPicture(garden.id);
+  expect(partsShown(second, drawn)).toBe(2 * one);
 }, 120_000);
