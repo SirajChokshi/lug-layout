@@ -396,12 +396,17 @@ export class InputController implements IInputController {
       });
       return "editor";
     }
-    const block = commandBlocker(
+    const blocked = commandBlocker(
       match.id,
       this.editor.snapshot(),
       this.play.snapshot(),
       this.viewing(),
     );
+    const deferHistory =
+      blocked?.status === "no-change" &&
+      (match.id === "undo" || match.id === "redo") &&
+      this.editor.queuedEditsWaiting?.() === true;
+    const block = deferHistory ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";

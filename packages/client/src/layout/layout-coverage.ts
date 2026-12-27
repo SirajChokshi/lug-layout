@@ -22,7 +22,7 @@ const KIND_TRACK = 1;
 const PENDING = 0;
 const READY = 1;
 const INITIAL_SLOTS = 1024;
-const ENTRY_LIMIT = 1 << 15;
+const FEWEST_KEPT_ENTRIES = 1 << 15;
 const NO_TRACK = new Int32Array(1);
 const OVERHANGS = 2;
 const EACH = 8;
@@ -39,7 +39,9 @@ export class LayoutCoverage implements CoverageRemote {
   private entryInputLength = new Int32Array(INITIAL_SLOTS);
   private entryOut = new Int32Array(INITIAL_SLOTS);
   private entryOutLength = new Int32Array(INITIAL_SLOTS);
+  private entryAskedAt = new Int32Array(INITIAL_SLOTS);
   private entries = 0;
+  private entryLimit = FEWEST_KEPT_ENTRIES;
   private inputs = new Float64Array(4096);
   private inputBits = new Uint32Array(this.inputs.buffer);
   private inputTop = 0;
@@ -66,6 +68,7 @@ export class LayoutCoverage implements CoverageRemote {
   private nextTicket = 1;
   private flushQueued = false;
   private waitingAnswers = 0;
+  private landings = 0;
   private settledRevision = 0;
   private readonly listeners: Array<() => void> = [];
   private epoch = 0;
@@ -109,10 +112,11 @@ export class LayoutCoverage implements CoverageRemote {
     this.flush();
   }
 
-  private clear(): void {
+  forget(): void {
     this.epoch++;
     this.slots.fill(-1);
     this.entries = 0;
+    this.entryLimit = FEWEST_KEPT_ENTRIES;
     this.inputTop = 0;
     this.outputTop = 0;
     this.batchCoverTop = 0;
@@ -124,10 +128,6 @@ export class LayoutCoverage implements CoverageRemote {
     this.owedSets.length = 0;
     this.flights.clear();
     this.waitingAnswers = 0;
-  }
-
-  forget(): void {
-    this.clear();
     this.clearBulk();
     this.settledRevision++;
     for (const listener of this.listeners) listener();
@@ -243,6 +243,7 @@ export class LayoutCoverage implements CoverageRemote {
       this.store(entry, 0, answer.tracks, from, to - from);
     }
     this.waitingAnswers -= flight.covers.length + flight.tracks.length;
+    this.landings++;
     if (!flight.immediate) {
       this.settledRevision++;
       for (const listener of this.listeners) listener();
@@ -409,7 +410,10 @@ export class LayoutCoverage implements CoverageRemote {
             break;
           }
         }
-        if (same) return entry;
+        if (same) {
+          this.entryAskedAt[entry] = this.landings;
+          return entry;
+        }
       }
       entry = this.nextEntry[entry] ?? -1;
     }
@@ -417,7 +421,7 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   private insert(size: number): number {
-    if (this.entries >= ENTRY_LIMIT && !this.unsettled) this.clear();
+    if (this.entries >= this.entryLimit && !this.unsettled) this.dropUnasked();
     if (this.entries === this.entryHash.length) this.growEntries();
     if ((this.entries + 1) * 2 > this.slots.length) this.growSlots();
     if (this.inputTop + size > this.inputs.length) {
@@ -433,12 +437,51 @@ export class LayoutCoverage implements CoverageRemote {
     this.entryInputLength[entry] = size;
     this.entryState[entry] = PENDING;
     this.entryHash[entry] = hash;
+    this.entryAskedAt[entry] = this.landings;
     this.inputTop += size;
-    const slot = hash & (this.slots.length - 1);
-    this.nextEntry[entry] = this.slots[slot] ?? -1;
-    this.slots[slot] = entry;
+    this.linkEntry(entry);
     this.waitingAnswers++;
     return entry;
+  }
+
+  private linkEntry(entry: number): void {
+    const slot = (this.entryHash[entry] ?? 0) & (this.slots.length - 1);
+    this.nextEntry[entry] = this.slots[slot] ?? -1;
+    this.slots[slot] = entry;
+  }
+
+  private dropUnasked(): void {
+    const outputs = new Float64Array(this.outputs.length);
+    const entries = this.entries;
+    const keptSince = this.landings - 1;
+    this.slots.fill(-1);
+    this.entries = 0;
+    this.inputTop = 0;
+    this.outputTop = 0;
+    for (let entry = 0; entry < entries; entry++) {
+      const askedAt = this.entryAskedAt[entry] ?? 0;
+      if (askedAt < keptSince) continue;
+      const kept = this.entries++;
+      const input = this.entryInput[entry] ?? 0;
+      const inputLength = this.entryInputLength[entry] ?? 0;
+      const out = this.entryOut[entry] ?? 0;
+      const outLength = this.entryOutLength[entry] ?? 0;
+      this.inputs.copyWithin(this.inputTop, input, input + inputLength);
+      outputs.set(this.outputs.subarray(out, out + outLength), this.outputTop);
+      this.entryInput[kept] = this.inputTop;
+      this.entryInputLength[kept] = inputLength;
+      this.entryOut[kept] = this.outputTop;
+      this.entryOutLength[kept] = outLength;
+      this.entryHash[kept] = this.entryHash[entry] ?? 0;
+      this.entryStatus[kept] = this.entryStatus[entry] ?? 0;
+      this.entryAskedAt[kept] = askedAt;
+      this.inputTop += inputLength;
+      this.outputTop += outLength;
+      this.linkEntry(kept);
+    }
+    this.outputs = outputs;
+    this.outputBytes = new Uint8Array(outputs.buffer);
+    this.entryLimit = Math.max(FEWEST_KEPT_ENTRIES, this.entries * 2);
   }
 
   private growEntries(): void {
@@ -455,20 +498,15 @@ export class LayoutCoverage implements CoverageRemote {
     this.entryInputLength = grow32(this.entryInputLength);
     this.entryOut = grow32(this.entryOut);
     this.entryOutLength = grow32(this.entryOutLength);
+    this.entryAskedAt = grow32(this.entryAskedAt);
     const state = new Uint8Array(size);
     state.set(this.entryState);
     this.entryState = state;
   }
 
   private growSlots(): void {
-    const slots = new Int32Array(this.slots.length * 2).fill(-1);
-    const mask = slots.length - 1;
-    for (let entry = 0; entry < this.entries; entry++) {
-      const slot = (this.entryHash[entry] ?? 0) & mask;
-      this.nextEntry[entry] = slots[slot] ?? -1;
-      slots[slot] = entry;
-    }
-    this.slots = slots;
+    this.slots = new Int32Array(this.slots.length * 2).fill(-1);
+    for (let entry = 0; entry < this.entries; entry++) this.linkEntry(entry);
   }
 
   private queueCover(

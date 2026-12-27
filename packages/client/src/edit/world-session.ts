@@ -433,6 +433,10 @@ export function readOnlyReason(
   return view.savedElsewhere ? REASON.savedElsewhere : REASON.readOnly;
 }
 
+function brokenOffText(name: string, error: unknown): string {
+  return `"${name}" couldn't be shown again after the world you opened stopped half way (${errorText(error)}). It's stored as you left it. Reload the page to open it.`;
+}
+
 function savedElsewhereText(name: string): string {
   return `Another tab saved a newer copy of "${name}", so this tab stopped saving and left that copy as it is. Export this tab's edits to keep them, or open the newer copy.`;
 }
@@ -584,6 +588,7 @@ const LEAVES_REFUSED_OUT: (sha256: string, refusal: string | null) => void = () 
 
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
+  contentsLoaded(): number;
   undoHistoryRevision(): number;
   undoHistory(): Promise<unknown>;
   restoreUndoHistory(kept: unknown): Promise<boolean>;
@@ -1579,6 +1584,7 @@ export class WorldSession implements IWorldSession {
   private lastSaveError: string | null = null;
   private errorBeingRetried: string | null = null;
   private copyLost = false;
+  private contentsOpen = 0;
   private copyLostText: string | null = null;
   private unstoredModels: ReadonlyArray<string> = [];
   private readonly exportedModels = new Map<string, Set<string>>();
@@ -1712,6 +1718,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private async saveBeforeExport(): Promise<void> {
+    if (this.current !== null && this.openBrokeOff()) {
+      throw new Error("the open world isn't shown whole; reload the page to open it again");
+    }
     await this.savePendingEditsNow();
     if (this.planEditsWaiting()) {
       throw new Error(`Can't export yet: ${this.pendingEditsDetail()}`);
@@ -2253,8 +2262,13 @@ export class WorldSession implements IWorldSession {
       this.current.id !== null &&
       this.state.storageError === null &&
       !this.state.readOnly &&
-      this.state.opening === null
+      this.state.opening === null &&
+      !this.openBrokeOff()
     );
+  }
+
+  private openBrokeOff(): boolean {
+    return this.contentsOpen !== this.editedWorld().contentsLoaded();
   }
 
   private async saveNow(): Promise<void> {
@@ -3196,7 +3210,19 @@ export class WorldSession implements IWorldSession {
         next.stopFollowing();
         next.lease.release();
       }
+      await this.showAgain();
       throw error;
+    }
+  }
+
+  private async showAgain(): Promise<void> {
+    const left = this.current;
+    if (left === null || left.id === null || !this.openBrokeOff()) return;
+    try {
+      await this.loadWorld(left.id, "opened");
+    } catch (error) {
+      this.update({ readOnly: true });
+      this.warnWhileOpen(brokenOffText(left.name, error));
     }
   }
 
@@ -3285,6 +3311,7 @@ export class WorldSession implements IWorldSession {
     const sameWorld = current.id !== null && this.current?.id === current.id;
     this.events.restore(event);
     this.current = current;
+    this.contentsOpen = this.editedWorld().contentsLoaded();
     this.undoHistoryKept = null;
     this.plans = plans;
     if (held !== null && current.id !== null) this.holdOpen(current.id, held);

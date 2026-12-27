@@ -3947,7 +3947,7 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   return item;
 }
 
-it("drops a model's worker-built tables when a world closes with the model neither placed nor held", async () => {
+it("drops a model's worker-built studs, boxes and track when a world closes with the model neither placed nor held, and keeps the cells it stands on", async () => {
   const { editor, container } = await startImportingEditor();
   const prebuilt = container.get(MODEL_TABLES).prebuilt;
   const sign = await importUserFile(
@@ -3970,8 +3970,8 @@ it("drops a model's worker-built tables when a world closes with the model neith
   expect(prebuilt.of({ id: bed })).toBeDefined();
 
   expect(await editor.newWorld("Second")).toBe(true);
-  expect(prebuilt.of({ id: sign })).toBeUndefined();
-  expect(prebuilt.of({ id: bed })).toBeUndefined();
+  expect(prebuilt.of({ id: sign })).toEqual({ volumes: expect.anything() });
+  expect(prebuilt.of({ id: bed })).toEqual({ volumes: expect.anything() });
 }, 120_000);
 
 const GLOW_IN_DARK_OPAQUE = 21;
@@ -20225,9 +20225,12 @@ async function answeredWithin(posted: { count: number }, done: () => boolean): P
   return done();
 }
 
-async function editorAnsweredByMessage() {
+async function editorAnsweredByMessage(atOnce = false) {
   const posted = { count: 0 };
-  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts(posted));
+  const worker = loopbackLayout(
+    layoutKernelOf,
+    atOnce ? undefined : () => messageChannelPorts(posted),
+  );
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -20272,6 +20275,140 @@ it("nudges a user's own street through a layout worker that answers over a messa
     moved: true,
     after: [`${street} 340,320 y0`],
   });
+}, 120_000);
+
+type AnsweringEditor = Omit<Awaited<ReturnType<typeof editorAnsweredByMessage>>, "posted">;
+
+const FRAMES_TO_ANSWER = 1_500;
+const QUIET_FRAMES = 5;
+
+async function workerAnswers({ editor, frame }: AnsweringEditor): Promise<boolean> {
+  let quiet = 0;
+  for (let turn = 0; turn < FRAMES_TO_ANSWER && quiet < QUIET_FRAMES; turn++) {
+    await frame();
+    const waits = editor.layoutWaiting() || editor.snapshot().pendingItem !== null;
+    quiet = waits ? 0 : quiet + 1;
+  }
+  return quiet === QUIET_FRAMES;
+}
+
+async function seenAnsweringAtOnceAndLater<T>(
+  use: (started: AnsweringEditor) => Promise<T>,
+): Promise<{ readonly atOnce: T; readonly later: T }> {
+  const atOnce = await editorAnsweredByMessage(true);
+  const seenAtOnce = await use(atOnce);
+  disposeStarted(atOnce.editor);
+  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage()) };
+}
+
+it("does what each track key says once, whether the layout worker answers at once or later: the next choice is one choice on, flip turns a held siding over, raising names the pieces that need piers, and down to table lays the way down, also when that is the choice shown", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container } = started;
+    const camera = container.get(EDITOR_CAMERA);
+    const seen: string[] = [];
+    const press = async (id: Parameters<typeof runEditorAction>[2]) => {
+      runEditorAction(editor, camera, id, 0);
+      await workerAnswers(started);
+      const { track } = editor.snapshot();
+      const shown = track?.held?.label ?? track?.extend?.choices[track.extend.index]?.kind;
+      const needPiers = track?.preview?.piers ?? 0;
+      seen.push(`${id}: ${track?.pieces} laid, ${shown} shown, ${needPiers} need piers`);
+    };
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    dragTrack(editor, backend, [0, 0], [16 * STUD, 0]);
+    await workerAnswers(started);
+    await press("next-track-choice");
+    await press("next-track-choice");
+    await press("previous-track-choice");
+    await press("previous-track-choice");
+    await press("raise-track");
+    await press("extend-straight");
+    await press("extend-straight");
+    await press("down-to-table");
+    await press("raise-track");
+    await press("extend-straight");
+    const choices = editor.snapshot().track?.extend?.choices ?? [];
+    editor.selectTrackChoice(choices.findIndex(({ kind }) => kind === "descent"));
+    await workerAnswers(started);
+    await press("down-to-table");
+    editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await workerAnswers(started);
+    await press("flip-switch");
+    return seen;
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual([
+    "next-track-choice: 1 laid, left shown, 0 need piers",
+    "next-track-choice: 1 laid, right shown, 0 need piers",
+    "previous-track-choice: 1 laid, left shown, 0 need piers",
+    "previous-track-choice: 1 laid, straight shown, 0 need piers",
+    "raise-track: 1 laid, straight shown, 1 need piers",
+    "extend-straight: 2 laid, straight shown, 1 need piers",
+    "extend-straight: 3 laid, straight shown, 1 need piers",
+    "down-to-table: 4 laid, straight shown, 0 need piers",
+    "raise-track: 4 laid, straight shown, 1 need piers",
+    "extend-straight: 5 laid, straight shown, 1 need piers",
+    "down-to-table: 6 laid, straight shown, 0 need piers",
+    "flip-switch: 6 laid, Passing siding · 128 studs long · 129 × 24 studs shown, 0 need piers",
+  ]);
+}, 120_000);
+
+it("turns a pasted table and its track once for each press of R, though the layout worker answers later, and places them turned on the next click", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    await placeAt(BASEPLATE, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    await workerAnswers(started);
+    editor.chooseItem(null);
+    editor.setPlacementMode("assist");
+    editor.selectAll();
+    editor.copySelection();
+    editor.pasteClipboard();
+    await workerAnswers(started);
+    editor.rotate(0);
+    const turned = await workerAnswers(started);
+    backend.aim(0, 150 * STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const placed = await workerAnswers(started);
+    const { poses, laidTrack } = layoutState(editor);
+    return { turned, placed, poses, headings: laidTrack.map(({ heading }) => heading) };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    turned: true,
+    placed: true,
+    poses: [`${BASEPLATE} 0 0 0 0`, `${BASEPLATE} 0 3000 0 1`],
+    headings: [0, 0, 12, 12],
+  });
+}, 120_000);
+
+it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.setPlacementMode("assist");
+    await chosen(editor, BASEPLATE);
+    await workerAnswers(started);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    backend.aim(100 * STUD, 0);
+    editor.pointerMove(0, 0);
+    const placed = await workerAnswers(started);
+    const { hover } = editor.snapshot();
+    editor.chooseItem(null);
+    await workerAnswers(started);
+    return { placed, poses: posesOf(editor), hover: hover?.x, held: editor.snapshot().activeItem };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ placed: true, poses: [`${BASEPLATE} 0,0 y0`], hover: 2000, held: null });
 }, 120_000);
 
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
@@ -40924,6 +41061,38 @@ it("fills tables that aren't a whole number of the held baseplate edge to edge, 
   expect(lastFill?.leftovers).toMatchObject({ bareStuds: 0 });
   expect(lastFill?.leftovers?.other).toBeGreaterThan(0);
   expect(editor.snapshot().placements).toBe(0);
+}, 120_000);
+
+const SMALLER_BASEPLATE = "ldraw:3857@2";
+
+it("fills the next world's table edge to edge with the smaller plates it loaded while a baseplate was held in the last world", async () => {
+  const { editor, catalog, container } = await startImportingEditor();
+  const table = { minX: -1280, minZ: -480, maxX: 0, maxZ: 480 };
+  await chosen(editor, BASEPLATE);
+  const connectors = container.get(CONNECTOR_TABLES);
+  await vi.waitFor(
+    () => {
+      const smaller = catalog.placeables().find((placeable) => placeable?.id === SMALLER_BASEPLATE);
+      expect(smaller && connectors.loaded(smaller)).toBeTruthy();
+    },
+    { timeout: 60_000 },
+  );
+  editor.chooseItem(null);
+  expect(await editor.newWorld("Second")).toBe(true);
+  container.get(PLAN_SERVICE).drawTable(table);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(tableCover(editor, catalog, [table])).toEqual({
+    bare: 0,
+    doubled: 0,
+    outside: 0,
+    heights: [0],
+    colors: [2],
+    refs: [BASEPLATE, SMALLER_BASEPLATE].toSorted(),
+  });
 }, 120_000);
 
 it("fills what smaller plates and an earlier offset plate leave on a table, and covers them the same for a user's own baseplate", async () => {

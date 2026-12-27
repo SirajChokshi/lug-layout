@@ -1,4 +1,5 @@
 import {
+  commandBlocker,
   commandEnabled,
   commandSpec,
   type CommandId,
@@ -9,6 +10,7 @@ import {
   type PlaySnapshot,
   type RunnableCommandId,
 } from "@brr/client";
+import { useSyncExternalStore } from "react";
 import { shortcutText } from "./keys.tsx";
 import { Menu } from "./menu.tsx";
 
@@ -57,6 +59,29 @@ export function commandLabel(id: CommandId, history: HistoryView): string {
   }
 }
 
+export function historyCommandEnabled(
+  id: CommandId,
+  snapshot: EditorSnapshot,
+  play: PlaySnapshot,
+  editor: Pick<IEditor, "queuedEditsWaiting">,
+): boolean {
+  if (commandEnabled(id, snapshot, play)) return true;
+  return (
+    (id === "undo" || id === "redo") &&
+    editor.queuedEditsWaiting?.() === true &&
+    commandBlocker(id, snapshot, play)?.status === "no-change"
+  );
+}
+
+export function useQueuedEdits(
+  editor: Pick<IEditor, "queuedEditsWaiting" | "onQueuedEdits">,
+): boolean {
+  return useSyncExternalStore(
+    (listener) => editor.onQueuedEdits?.(listener) ?? (() => undefined),
+    () => editor.queuedEditsWaiting?.() === true,
+  );
+}
+
 function CommandMenu({
   label,
   groups,
@@ -66,10 +91,11 @@ function CommandMenu({
 }: {
   readonly label: string;
   readonly groups: ReadonlyArray<ReadonlyArray<RunnableCommandId>>;
-  readonly editor: Pick<IEditor, "snapshot">;
+  readonly editor: Pick<IEditor, "snapshot" | "onQueuedEdits" | "queuedEditsWaiting">;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }) {
+  useQueuedEdits(editor);
   return (
     <Menu
       label={label}
@@ -83,7 +109,7 @@ function CommandMenu({
               label: commandLabel(id, snapshot.history),
               shortcut: shortcutText(id),
               separatorBefore: group > 0 && index === 0,
-              disabled: !commandEnabled(id, snapshot, play),
+              disabled: !historyCommandEnabled(id, snapshot, play, editor),
               onSelect: () => input.run(id, performance.now()),
             })),
         );
@@ -93,7 +119,7 @@ function CommandMenu({
 }
 
 interface MenuProps {
-  readonly editor: Pick<IEditor, "snapshot">;
+  readonly editor: Pick<IEditor, "snapshot" | "onQueuedEdits" | "queuedEditsWaiting">;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }

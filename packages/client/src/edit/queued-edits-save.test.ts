@@ -243,3 +243,80 @@ it(
   },
   TIMEOUT_MS,
 );
+
+async function heldBehindQueuedUndo() {
+  const world = await queuedUndo();
+  const stored = await world.repository.read(world.id);
+  if (!stored.ok) throw new Error("the world couldn't be read");
+  const { shards } = stored.value;
+  expect(shards.length).toBeGreaterThan(0);
+  const holding = observed(world.editor.holdKit("Yard", { shards, builders: [] }));
+  await turns();
+  expect(holding.done).toBe(false);
+  return { ...world, holding };
+}
+
+it(
+  "ends a kit's wait for the layout engine once the engine has stopped for good, whether it was already waiting or asks afterwards",
+  async () => {
+    const world = await heldBehindQueuedUndo();
+    const stored = await world.repository.read(world.id);
+    if (!stored.ok) throw new Error("the world couldn't be read");
+    world.fail();
+    const refused = [
+      {
+        path: "Yard",
+        message: "The layout engine stopped. Reload the page to keep building.",
+      },
+    ];
+    expect(await world.holding.result).toEqual(refused);
+    expect(
+      await world.editor.holdKit("Yard", { shards: stored.value.shards, builders: [] }),
+    ).toEqual(refused);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "ends a kit's wait for the layout engine when the world it was meant for is replaced",
+  async () => {
+    const world = await heldBehindQueuedUndo();
+    expect(await world.editor.discardUnsavedEdits()).toBe(true);
+    const issues = await world.holding.result;
+    expect(issues.map(({ message }) => message)).toEqual([
+      expect.stringContaining("another world was opened"),
+    ]);
+    expect(world.editor.snapshot().world?.track).toBe(world.track);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "drops a queued edit that fails, says so, and still applies the edits queued behind it",
+  async () => {
+    const world = await heldBehindQueuedUndo();
+    const raised: unknown[] = [];
+    const later = globalThis.queueMicrotask;
+    vi.stubGlobal("queueMicrotask", (run: () => void) =>
+      later(() => {
+        try {
+          run();
+        } catch (error) {
+          raised.push(error);
+        }
+      }),
+    );
+    const failure = new Error("the undo failed");
+    vi.spyOn(world.editor as unknown as { replay: () => void }, "replay").mockImplementation(() => {
+      throw failure;
+    });
+    world.release();
+    expect(await world.holding.result).toEqual([]);
+    await turns();
+    expect(raised).toEqual([failure]);
+    expect(world.editor.queuedEditsWaiting()).toBe(false);
+    expect(await world.session.saveWorld()).toBe(true);
+    expect(await world.storedTrack()).toBe(world.track);
+  },
+  TIMEOUT_MS,
+);
