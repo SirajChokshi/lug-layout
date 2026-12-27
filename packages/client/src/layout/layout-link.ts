@@ -1,5 +1,8 @@
 import {
   HOVER_FOLLOW,
+  UNSEATABLE_CONNECTOR_FLOATS,
+  UNSEATABLE_SECTION_FLOATS,
+  type KernelEncodedConnectors,
   HOVER_REPLY,
   EDIT_CHECK_CODES,
   LAYOUT_ASK,
@@ -340,6 +343,49 @@ function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
     connectors: { count: model.connectors.count, floats: model.connectors.floats.slice() },
     sites: { count: model.sites.count, floats: model.sites.floats.slice() },
   };
+}
+
+const UNSEATABLE_SHAPE_AT = 7;
+const UNSEATABLE_SECTIONS_AT = 10;
+
+function warmConnectors(
+  encoded: KernelEncodedConnectors,
+  seen: Set<string>,
+): KernelEncodedConnectors {
+  const floats = encoded.floats;
+  const bits = new Uint32Array(floats.buffer, floats.byteOffset, floats.length * 2);
+  const starts: number[] = [];
+  const lengths: number[] = [];
+  let length = 0;
+  let at = 0;
+  for (let k = 0; k < encoded.count; k++) {
+    const sections = floats[at + UNSEATABLE_SECTIONS_AT];
+    if (sections === undefined || !Number.isSafeInteger(sections) || sections < 0)
+      return { count: encoded.count, floats: floats.slice() };
+    const size = UNSEATABLE_CONNECTOR_FLOATS + sections * UNSEATABLE_SECTION_FLOATS;
+    if (at + size > floats.length) return { count: encoded.count, floats: floats.slice() };
+    let key = "";
+    for (let w = (at + UNSEATABLE_SHAPE_AT) * 2; w < (at + size) * 2; w++) {
+      const word = bits[w] ?? 0;
+      key += String.fromCharCode(word & 0xffff, word >>> 16);
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      starts.push(at);
+      lengths.push(size);
+      length += size;
+    }
+    at += size;
+  }
+  const out = new Float64Array(length);
+  let to = 0;
+  for (let k = 0; k < starts.length; k++) {
+    const from = starts[k] ?? 0;
+    const size = lengths[k] ?? 0;
+    out.set(floats.subarray(from, from + size), to);
+    to += size;
+  }
+  return { count: starts.length, floats: out };
 }
 
 const connectorArrays = new WeakMap<Float64Array, number>();
@@ -2205,7 +2251,22 @@ export class LayoutLink {
   }
 
   unseatableWarm(held: KernelConnectorModel): void {
-    this.editorEdit({ op: "unseatableWarm", held: connectorModelCopy(held) });
+    const seen = new Set<string>();
+    this.editorEdit({
+      op: "unseatableWarm",
+      held: {
+        owner: held.owner,
+        pose: {
+          x: held.pose.x,
+          z: held.pose.z,
+          yPlates: held.pose.yPlates,
+          rot: held.pose.rot,
+        },
+        shift: [held.shift[0], held.shift[1], held.shift[2]],
+        connectors: warmConnectors(held.connectors, seen),
+        sites: warmConnectors(held.sites, seen),
+      },
+    });
   }
 
   unseatableOwner(
