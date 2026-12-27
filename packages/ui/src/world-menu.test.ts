@@ -50,7 +50,7 @@ it("keeps a world's standing storage warning on the World card beside a newer re
   expect(screen.getByRole("group", { name: "World" }).hasAttribute("open")).toBe(true);
 });
 
-it("opens the World card while a world opens and folds it again over the open's outcome once the open is done, and keeps it open through a later open when the builder opened it", () => {
+it("keeps the World card folded while a world opens and after it opens, and keeps it open through a later open when the builder opened it", () => {
   const services = worldMenuServices();
   services.outcomes.report(
     { name: "Open the world", done: "Opened", object: "club-loop.brr.zip" },
@@ -78,7 +78,7 @@ it("opens the World card while a world opens and folds it again over the open's 
   const openedByBuilder = card.hasAttribute("open");
 
   expect({ whileOpening, afterOpening, openedByBuilder }).toEqual({
-    whileOpening: true,
+    whileOpening: false,
     afterOpening: false,
     openedByBuilder: true,
   });
@@ -122,6 +122,7 @@ it("keeps offering to try an unfinished import again after a newer file result t
 
   expect(screen.getByText(/^my-depot\.ldr didn't finish importing/u)).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+  expect(screen.getByRole("group", { name: "World" }).hasAttribute("open")).toBe(false);
 });
 
 it("keeps a file's result on the World card however much the builder edits after it", () => {
