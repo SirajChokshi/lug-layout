@@ -161,6 +161,7 @@ export function WelcomeCard({
           type="button"
           className="overlay-close welcome-empty"
           data-action="start-empty"
+          disabled={view.startingEmpty}
           onClick={() => void starters.startEmpty()}
         >
           Start with an empty table {view.tableEmpty && <kbd>{shortcutText("select-tool")}</kbd>}

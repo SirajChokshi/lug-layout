@@ -1114,6 +1114,33 @@ it("starts with an empty table over a world with an unsaved baseplate by making 
   });
 }, 120_000);
 
+it("makes one empty world when Start with an empty table is pressed twice before the first press has opened its world", async () => {
+  const { editor, backend, repository, starters } = await startEditor(starterFiles);
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  starters.show();
+
+  const presses = [starters.startEmpty(), starters.startEmpty()];
+  const whileMaking = starters.view().startingEmpty;
+  const made = await Promise.all(presses);
+
+  expect({
+    whileMaking,
+    made,
+    after: starters.view().startingEmpty,
+    world: editor.snapshot().world?.name,
+    stored: (await repository.list()).map(({ name }) => name).toSorted(),
+  }).toEqual({
+    whileMaking: true,
+    made: [true, false],
+    after: false,
+    world: "World 2",
+    stored: ["World 1", "World 2"],
+  });
+}, 120_000);
+
 it("reads the starter list again when asked for after its first read failed", async () => {
   const unreachable = new Set([STARTER_SHELF_FILE]);
   const { starters } = await startEditor(starterFiles, unreachable);

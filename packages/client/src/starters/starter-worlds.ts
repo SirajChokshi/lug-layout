@@ -42,6 +42,7 @@ export interface WelcomeView {
   readonly shelf: StarterShelfStatus;
   readonly starters: ReadonlyArray<StarterWorldView>;
   readonly opening: string | null;
+  readonly startingEmpty: boolean;
   readonly error: string | null;
   readonly blockedByUnsaved: UnsavedBlock | null;
   readonly tableEmpty: boolean;
@@ -65,6 +66,7 @@ const UNREAD: WelcomeView = {
   shelf: "unread",
   starters: [],
   opening: null,
+  startingEmpty: false,
   error: null,
   blockedByUnsaved: null,
   tableEmpty: true,
@@ -78,6 +80,7 @@ function sameView(a: WelcomeView, b: WelcomeView): boolean {
     a.shelf === b.shelf &&
     a.starters === b.starters &&
     a.opening === b.opening &&
+    a.startingEmpty === b.startingEmpty &&
     a.error === b.error &&
     a.blockedByUnsaved === b.blockedByUnsaved &&
     a.tableEmpty === b.tableEmpty
@@ -169,8 +172,16 @@ export class StarterWorlds implements IStarterWorlds {
       this.dismiss();
       return true;
     }
-    this.publish({ ...this.cancelDownload(), error: null, blockedByUnsaved: null });
-    const made = await this.session.newWorld("");
+    if (this.state.startingEmpty) return false;
+    this.publish({
+      ...this.cancelDownload(),
+      startingEmpty: true,
+      error: null,
+      blockedByUnsaved: null,
+    });
+    const made = await this.session
+      .newWorld("")
+      .finally(() => this.publish({ startingEmpty: false }));
     if (!made) {
       this.publish({ error: this.editor.snapshot().fileError ?? "a new world can't be made" });
     }

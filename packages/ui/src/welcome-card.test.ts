@@ -28,6 +28,7 @@ const emptyView: WelcomeView = {
     },
   ],
   opening: null,
+  startingEmpty: false,
   error: null,
   blockedByUnsaved: null,
   tableEmpty: true,
@@ -140,4 +141,12 @@ it("starts with an empty table over a world that isn't empty, and only closes th
   await userEvent.click(screen.getByRole("button", { name: "Close Esc" }));
   expect(starters.startEmpty).toHaveBeenCalledTimes(1);
   expect(starters.dismiss).toHaveBeenCalledTimes(1);
+});
+
+it("takes no second press of Start with an empty table while the first is making its world", async () => {
+  const starters = shownStarters({}, { ...emptyView, tableEmpty: false, startingEmpty: true });
+
+  await userEvent.click(screen.getByRole("button", { name: "Start with an empty table" }));
+
+  expect(starters.startEmpty).not.toHaveBeenCalled();
 });
