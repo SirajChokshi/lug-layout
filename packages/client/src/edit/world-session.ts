@@ -180,7 +180,7 @@ import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { turnedFrameVariantFile, type FrameTurn } from "./turned-frame-file.ts";
 import { PLAIN_NUMBER, firstNumberedName, unusedName } from "./numbered-name.ts";
-import { creditsForExport } from "./world-credits.ts";
+import { creditsForExport, unloadedModelCredit } from "./world-credits.ts";
 import type { GhostMember } from "./group-ghost.ts";
 import { omrErrataOf } from "../catalog/recorded-corrections.ts";
 
@@ -4716,19 +4716,26 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
-      const kept = [...this.keptModels].filter((sha256) => this.importedFiles.has(sha256));
       const loadedCredits = await this.loadCredits();
-      const imported = await this.importedModelCredits(edited.importedCredits(kept), loadedCredits);
-      const credits = this.credits.exportText(
-        creditsForExport(loadedCredits, edited.placedCredits(), imported),
-      );
       await this.sheetSetsLoaded();
       if (this.planEditsWaiting()) await this.saveBeforeExport();
       const { contents, shards, notes, manifest } = this.persisted(current);
+      const placed = edited.placedCredits();
+      const kept = [...this.keptModels].filter((sha256) => this.importedFiles.has(sha256));
+      const loaded = await this.importedModelCredits(edited.importedCredits(kept), loadedCredits);
       const { files: models, missing } = await this.filesToExport(
         shards,
         contents.consists,
         manifest.models ?? [],
+      );
+      const credited = new Set(loaded.map(({ sha256 }) => sha256));
+      const unloaded = await Promise.all(
+        models
+          .filter(({ sha256 }) => !credited.has(sha256))
+          .map((file) => unloadedModelCredit(file, loadedCredits)),
+      );
+      const credits = this.credits.exportText(
+        creditsForExport(loadedCredits, placed, bySha256([...loaded, ...unloaded])),
       );
       const underlay = current.underlay?.file;
       const imports =
@@ -4837,6 +4844,7 @@ export class WorldSession implements IWorldSession {
         sha256: model.sha256,
         authors: [...new Set(model.credit.sections.map((section) => section.author))],
         licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
+        loaded: true,
         errata: await omrErrataOf(this.loadedImport(model.sha256), credits.pinnedOmrErrata),
         parts:
           model.parts === null

@@ -9,6 +9,8 @@ import type {
 
 const COMPILED_LOD: BundleLod = "standard";
 const PARTS_STILL_CHECKED = "Parts not listed: its import was still being checked";
+const PARTS_NOT_LOADED = "Parts not listed: this app hadn't loaded it";
+const NOTHING_READ = "Authors, license and parts not listed: this app hadn't loaded it";
 
 export interface CreditedFile {
   readonly path: string;
@@ -70,6 +72,7 @@ export interface ImportedModelCredit {
   readonly sha256: string;
   readonly authors: ReadonlyArray<string>;
   readonly licenses: ReadonlyArray<string>;
+  readonly loaded: boolean;
   readonly parts: ImportPartCredits | null;
   readonly errata: ReadonlyArray<ModelErratum>;
 }
@@ -290,6 +293,15 @@ function partFileLines(heading: string, parts: ReadonlyArray<PartFileCredit>): s
   ];
 }
 
+function nothingRead({ loaded, authors, licenses }: ImportedModelCredit): boolean {
+  return !loaded && authors.length === 0 && licenses.length === 0;
+}
+
+function unlistedText(model: ImportedModelCredit): string {
+  if (model.loaded) return PARTS_STILL_CHECKED;
+  return nothingRead(model) ? NOTHING_READ : PARTS_NOT_LOADED;
+}
+
 function importedLines(
   models: ReadonlyArray<ImportedModelCredit>,
   builds: ReadonlyArray<BundleBuild>,
@@ -298,11 +310,15 @@ function importedLines(
   const libraryHeading = `LDraw library parts compiled for this file, outside the bundle${modified === null ? "" : `. ${modified}`}`;
   return models.flatMap((model) => [
     `  ${model.name} (sha256 ${model.sha256})`,
-    `    Authors: ${model.authors.join("; ") || "none given"}`,
-    `    License: ${model.licenses.join("; ") || licenseText(null)}`,
+    ...(nothingRead(model)
+      ? []
+      : [
+          `    Authors: ${model.authors.join("; ") || "none given"}`,
+          `    License: ${model.licenses.join("; ") || licenseText(null)}`,
+        ]),
     ...errataLines("    ", model.errata),
     ...(model.parts === null
-      ? [`    ${PARTS_STILL_CHECKED}`]
+      ? [`    ${unlistedText(model)}`]
       : [
           ...partFileLines(
             "Custom parts, compiled from this file and drawn only on the device that opens it",
