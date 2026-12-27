@@ -19,6 +19,7 @@ SETTLE_SECONDS = 5
 SETTLE_READS = 7
 RECHECK_SECONDS = 15
 READ_ATTEMPTS = 3
+READ_ERRORS = (subprocess.CalledProcessError, KeyError, ValueError)
 
 
 def api(path, method="GET", data=None):
@@ -166,16 +167,21 @@ def admit():
     return is_newest() and no_full_run()
 
 
-def decide(question):
-    for attempt in range(1, READ_ATTEMPTS + 1):
+def reading(question):
+    for _ in range(READ_ATTEMPTS - 1):
         try:
             return question()
-        except (subprocess.CalledProcessError, KeyError, ValueError) as error:
-            if attempt == READ_ATTEMPTS:
-                print(f"::warning::Could not read main or its other CI runs; running full CI: {error}")
-            else:
-                time.sleep(SETTLE_SECONDS)
-    return True
+        except READ_ERRORS:
+            time.sleep(SETTLE_SECONDS)
+    return question()
+
+
+def decide(question):
+    try:
+        return reading(question)
+    except READ_ERRORS as error:
+        print(f"::warning::Could not read main or its other CI runs; running full CI: {error}")
+        return True
 
 
 def follow(deferring=False):
@@ -187,7 +193,7 @@ def follow(deferring=False):
             print(f"Latest main commit {tip} already has CI run {run['id']}.")
             return
     for run in active_runs():
-        if run["id"] != own and state(run) in {"full", "undecided"} and still_active(run):
+        if run["id"] != own and decided_state(run) == "full" and still_active(run):
             print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
             return
     api("actions/workflows/ci.yml/dispatches", "POST", {"ref": "main", "inputs": {"follow_up": True}})
@@ -195,7 +201,8 @@ def follow(deferring=False):
 
 
 def hand_over():
-    follow(deferring=True)
+    time.sleep(RECHECK_SECONDS)
+    reading(lambda: follow(deferring=True))
 
 
 def deploy():

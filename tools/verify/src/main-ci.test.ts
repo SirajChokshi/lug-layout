@@ -329,6 +329,17 @@ describe("a main CI run that is about to cancel itself", () => {
     expect(world.dispatched).toBeUndefined();
   });
 
+  it("starts CI for its own commit though an older run has yet to find that main moved on", () => {
+    const behind = run(1, [[{ ...undecided("in_progress"), name: NEWEST }]]);
+    const world = schedule("hand-over", { tip: newer.head_sha, runs: [behind, newer] });
+    expect(world.dispatched).toEqual(started);
+  });
+
+  it("starts CI for its own commit after a failed read of the other runs", () => {
+    const world = schedule("hand-over", { tip: newer.head_sha, runs: [newer], failures: 1 });
+    expect(world.dispatched).toEqual(started);
+  });
+
   it("leaves a newer commit to its own run that hasn't decided yet", () => {
     const latest = run(3, [[{ ...undecided("in_progress"), name: NEWEST }]]);
     const world = schedule("hand-over", { tip: latest.head_sha, runs: [newer, latest] });
