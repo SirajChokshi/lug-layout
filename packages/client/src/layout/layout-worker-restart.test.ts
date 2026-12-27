@@ -1,8 +1,13 @@
-import { SECTION_ROUND } from "@brr/domain";
+import { GroupTable, SECTION_ROUND, worldPlacements } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
+import { DEFAULT_WORLD_DOCUMENT, worldShards } from "@brr/schema/world";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
+import { NO_PLANS } from "../plan/plan-document.ts";
 import { LAYOUT_LINK, LAYOUT_MODULE, SNAP_SHAPES } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
@@ -16,6 +21,12 @@ const RUN_FROM = -800;
 const RUN_STEP = 200;
 const RUN_STEPS = 8;
 const NEW_SHAPE_SIZE = 7.3;
+const BASEPLATE = "ldraw:3811@2";
+const STROKE_STEPS = 8;
+const STROKE_STUDS = 48;
+
+setFlagsFromString("--expose-gc");
+const collectGarbage: () => void = runInNewContext("gc");
 
 afterEach(() => {
   vi.useRealTimers();
@@ -54,6 +65,55 @@ async function importedDeck(wires: Wire[], editor: IEditor): Promise<string> {
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error("the deck didn't import");
   return item;
+}
+
+type Opened = Awaited<ReturnType<typeof editorOn>>;
+
+async function frames(wires: Wire[], { editor }: Opened, count: number): Promise<void> {
+  for (let frame = 0; frame < count; frame++) {
+    await settle(wires);
+    editor["frameWork"](performance.now());
+  }
+  await settle(wires);
+}
+
+async function placedAt(wires: Wire[], opened: Opened, item: string, x: number, z: number) {
+  const { editor, backend } = opened;
+  await pumped(wires, chosen(editor, item));
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  await frames(wires, opened, 1);
+  editor.click(0, 0, 0);
+  await frames(wires, opened, 2);
+  editor.chooseItem(null);
+}
+
+async function trackDrawn(
+  wires: Wire[],
+  opened: Opened,
+  from: readonly [number, number],
+  to: readonly [number, number],
+): Promise<number> {
+  const { editor, backend } = opened;
+  const before = editor.dump().laidTrack.length;
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  await frames(wires, opened, 2);
+  backend.aim(from[0] * STUD_LDU, from[1] * STUD_LDU);
+  editor.pointerMove(0, 0);
+  await frames(wires, opened, 1);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= STROKE_STEPS; step++) {
+    const along = (step / STROKE_STEPS) * STUD_LDU;
+    const back = STUD_LDU - along;
+    backend.aim(from[0] * back + to[0] * along, from[1] * back + to[1] * along);
+    editor.dragMove(0, 0);
+    await frames(wires, opened, 1);
+  }
+  editor.dragEnd(0, 0, 0);
+  await frames(wires, opened, 3);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  return editor.dump().laidTrack.length - before;
 }
 
 async function raisedRunOnDecks(wires: Wire[]) {
@@ -190,4 +250,101 @@ it("restarts a layout worker that stays silent when the only questions it owes w
     workers: 2,
     terminated: 1,
   });
+}, 120_000);
+
+it("draws track after the layout worker was replaced, though the track drawn before crossed other track", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor } = opened;
+  const crossed = [
+    await trackDrawn(wires, opened, [-STROKE_STUDS, 0], [STROKE_STUDS, 0]),
+    await trackDrawn(wires, opened, [0, -STROKE_STUDS], [0, STROKE_STUDS]),
+  ];
+  stopped(wires, 0);
+  await frames(wires, opened, 2);
+  const drawn = await trackDrawn(wires, opened, [-STROKE_STUDS, 100], [STROKE_STUDS, 100]);
+
+  expect({
+    crossed: crossed.every((pieces) => pieces > 0),
+    drawn,
+    workers: wires.length,
+    status: editor.snapshot().status,
+  }).toEqual({ crossed: true, drawn: 6, workers: 2, status: "ready" });
+}, 120_000);
+
+it("draws track after the layout worker was replaced, though the track drawn before was in a world since closed", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, container } = opened;
+  const track = container.get(LAYOUT_LINK).trackEngine();
+  await trackDrawn(wires, opened, [-STROKE_STUDS, 0], [STROKE_STUDS, 0]);
+  await pumped(wires, editor.newWorld("Second"));
+  await vi.waitFor(() => {
+    collectGarbage();
+    expect(track["kits"].size).toBe(0);
+  });
+  stopped(wires, 0);
+  await frames(wires, opened, 2);
+  const drawn = await trackDrawn(wires, opened, [-STROKE_STUDS, 60], [STROKE_STUDS, 60]);
+
+  expect({ drawn, workers: wires.length, status: editor.snapshot().status }).toEqual({
+    drawn: 6,
+    workers: 2,
+    status: "ready",
+  });
+}, 120_000);
+
+it("carries a building with the baseplate it stands on after the layout worker was replaced", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor } = opened;
+  const deck = await importedDeck(wires, editor);
+  await placedAt(wires, opened, BASEPLATE, 0, 0);
+  await placedAt(wires, opened, deck, 0, 0);
+  const before = Array.from(editor.dump().placements.x);
+  stopped(wires, 0);
+  await frames(wires, opened, 2);
+  await placedAt(wires, opened, BASEPLATE, 100 * STUD_LDU, 0);
+  editor.undo(0);
+  await frames(wires, opened, 1);
+  const [plate] = editor["placed"].models();
+  if (!plate) throw new Error("the baseplate wasn't placed");
+  editor["select"]([{ kind: "model", model: plate }]);
+  editor.moveSelectionBy(STUD_LDU, 0, 0);
+  await frames(wires, opened, 2);
+
+  expect({
+    placed: before.length,
+    moved: Array.from(editor.dump().placements.x, (x, k) => x - (before[k] ?? 0)),
+    workers: wires.length,
+  }).toEqual({ placed: 2, moved: [STUD_LDU, STUD_LDU], workers: 2 });
+}, 120_000);
+
+it("still compares the layout with an old version after the layout worker was replaced", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor } = opened;
+  await placedAt(wires, opened, BASEPLATE, 0, 0);
+  const contents = editor.contents();
+  const stored = {
+    shards: worldShards(worldPlacements(contents.world, contents.refs), contents.track),
+    consists: [],
+    models: [],
+    sheets: [],
+    notes: [],
+    stations: [],
+    stationRoutes: [],
+    stationNextId: 0,
+    newerStations: null,
+    document: DEFAULT_WORLD_DOCUMENT,
+    plans: NO_PLANS,
+    groups: GroupTable.empty,
+  };
+  await pumped(wires, editor.compareWith({ version: 1, name: "One baseplate", stored }));
+  stopped(wires, 0);
+  await frames(wires, opened, 2);
+  await placedAt(wires, opened, BASEPLATE, 100 * STUD_LDU, 0);
+  await frames(wires, opened, 2);
+
+  expect(editor.comparison).toMatchObject({ added: 1, removed: 0, moved: 0 });
 }, 120_000);

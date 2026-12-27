@@ -114,7 +114,6 @@ function journaled(request: LayoutRequest): boolean {
         case "slantedHold":
         case "slantedRelease":
         case "slantedParts":
-        case "unseatableWarm":
         case "holdFootprints":
         case "releaseFootprints":
           return true;
@@ -217,6 +216,7 @@ function retainedRoadRequests(journal: ReadonlyArray<LayoutRequest>): Set<Layout
 
 function replayOwes(request: LayoutRequest): boolean {
   if (request.kind === "pins") return true;
+  if (request.kind === "engine") return request.call.op === "heldBy";
   if (request.kind !== "envelopes") return false;
   const op = request.call.op;
   return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
@@ -1858,9 +1858,19 @@ export class LayoutLink {
           request.call.op === "supportSet" ||
           request.call.op === "supportRemove" ||
           request.call.op === "supportClear" ||
-          request.call.op === "supportReplace"
+          request.call.op === "supportReplace" ||
+          request.call.op === "heldBy"
         ) {
           this.journal.push(structuredClone(request));
+        } else if (
+          request.call.op === "holdFootprints" ||
+          request.call.op === "releaseFootprints"
+        ) {
+          const before = this.journal.findIndex(
+            (kept) => kept.kind === "engine" && kept.call.op === "holdFootprints",
+          );
+          if (before >= 0) this.journal.splice(before, 1);
+          if (request.call.op === "holdFootprints") this.journal.push(structuredClone(request));
         } else if (
           request.call.op === "slantedHold" ||
           request.call.op === "slantedParts" ||
@@ -2220,9 +2230,7 @@ export class LayoutLink {
       this.editsQueued &&
       this.batchWords.count > 0 &&
       request.kind === "engine" &&
-      (request.call.op === "slantedHold" ||
-        request.call.op === "slantedParts" ||
-        request.call.op === "slantedRelease")
+      journaled(request)
     ) {
       this.rememberBatch(this.batchWords.words, this.batchWords.count);
       this.editsQueued = false;
@@ -4085,6 +4093,7 @@ export class LayoutTrackEngine {
   trackKitDrop(id: number): void {
     if (!this.kits.delete(id)) return;
     this.seamKits.delete(id);
+    this.ramps = this.ramps.filter((ramp) => ramp.kit !== id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.kitDrop).push(id);
     this.sent();

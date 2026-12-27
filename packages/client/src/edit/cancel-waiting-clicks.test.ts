@@ -287,6 +287,49 @@ it.each([
   120_000,
 );
 
+it("lines an area of road plates up with the plate its first one snaps to, whether or not I wait for the snap", async () => {
+  const laid: unknown[] = [];
+  for (const waits of [true, false]) {
+    const s = await start();
+    Object.assign(s.backend, { projectToNdc: projectFlat });
+    const step = async (run: () => void): Promise<void> => {
+      run();
+      if (waits) await s.settled();
+    };
+    await chosen(s.editor, "ldraw:44336p04@72");
+    for (const [x, z] of [
+      [0, 0],
+      [640, 0],
+      [640, 640],
+    ] as const) {
+      s.aim(x, z);
+      await s.settled();
+      s.click(x, z);
+      await s.settled();
+    }
+    if (!waits) s.hold();
+    await step(() => s.aim(320, -640));
+    await step(() => s.editor.dragStart(0, 0));
+    await step(() => {
+      s.aim(320, 0);
+      s.editor.dragMove(0, 0);
+    });
+    s.editor.dragEnd(0, 0, 0);
+    s.release();
+    await s.settled();
+    laid.push(poses(s.editor));
+  }
+
+  const [waited, quick] = laid;
+  expect(waited).toEqual([
+    [0, -640, 0],
+    [0, 0, 0],
+    [640, 0, 0],
+    [640, 640, 0],
+  ]);
+  expect(quick).toEqual(waited);
+}, 120_000);
+
 it("opens a new world with nothing held after a delayed turn and click", async () => {
   const s = await prepared();
   s.hold();
