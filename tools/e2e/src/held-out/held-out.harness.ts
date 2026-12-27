@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STUD_LDU } from "@brr/math";
@@ -16,11 +17,12 @@ import {
   type BlockPools,
   type GeneratedKind,
 } from "./generator.ts";
-import { importsWithinLimit } from "./import-limit.ts";
+import { importsWithinLimit, type LimitedOutcome } from "./import-limit.ts";
 import { cachingFetch, type HeldOutInput } from "./import-path.ts";
 import { poolCandidates } from "./pool-candidates.ts";
 import { markdownReport, partCoverage, type CheckedInput, type InputSet } from "./report.ts";
 import { seedFrom } from "./run-seed.ts";
+import { inBatchOrder } from "./trains/batch-lanes.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const CORPUS = fileURLToPath(new URL("../../held-out/corpus.json", import.meta.url));
@@ -74,6 +76,12 @@ interface Detail {
   readonly importSeconds: number;
 }
 
+interface Input {
+  readonly set: InputSet;
+  readonly label: string;
+  readonly input: HeldOutInput;
+}
+
 function detailJson(details: ReadonlyArray<Detail>): string {
   return JSON.stringify(
     details.map(({ input, set, checks, importSeconds }) => ({
@@ -100,45 +108,32 @@ it(
     const ldrawCache = join(CACHE_ROOT, "ldraw");
     const fetchUrl = cachingFetch(ldrawCache);
     const importLimitSeconds = importLimitFromEnvironment();
-    const imports = importsWithinLimit(
-      {
-        bundle: BUNDLE_ROOT,
-        ldrawCache,
-        records: RECORDS_ROOT,
-        libraryConnectors: LIBRARY_CONNECTORS_ROOT,
-      },
-      importLimitSeconds,
+    const roots = {
+      bundle: BUNDLE_ROOT,
+      ldrawCache,
+      records: RECORDS_ROOT,
+      libraryConnectors: LIBRARY_CONNECTORS_ROOT,
+    };
+    const imports = Array.from({ length: Math.max(1, availableParallelism()) }, () =>
+      importsWithinLimit(roots, importLimitSeconds),
     );
     const memo: ConnectorMemo = new Map();
     const checked: CheckedInput[] = [];
     const details: Detail[] = [];
-    const run = async (set: InputSet, label: string, input: HeldOutInput): Promise<void> => {
-      const { outcome, seconds } = await imports.run(input);
-      const checks = await checkInput(outcome, bundle, memo);
-      checked.push({
-        set,
-        checks,
-        importSeconds: seconds,
-        importFinished: outcome.kind !== "unfinished",
-        bakedFromRecords:
-          outcome.kind === "imported" ? (outcome.result.report.records?.bakedFromRecords ?? 0) : 0,
-        timings: outcome.kind === "imported" ? outcome.result.report.timings : null,
-        compilerStartMs: outcome.kind === "imported" ? outcome.compilerStartMs : null,
-      });
-      details.push({ input: label, set, checks, importSeconds: seconds });
-      process.stdout.write(`${set}: ${checked.length} inputs checked\n`);
-    };
     const unsound: string[] = [];
 
     const corpus = await readCorpus(CORPUS);
+    const inputs: Input[] = [];
     for (const file of corpus) {
       const format = formatOf(file);
-      const bytes = await fetchPinned(file, join(CACHE_ROOT, "corpus"));
-      const name = decodeURIComponent(basename(new URL(file.url).pathname));
-      await run(format === "studio" ? "corpus, Studio" : "corpus, LDraw", file.url, {
-        name,
-        format,
-        bytes,
+      inputs.push({
+        set: format === "studio" ? "corpus, Studio" : "corpus, LDraw",
+        label: file.url,
+        input: {
+          name: decodeURIComponent(basename(new URL(file.url).pathname)),
+          format,
+          bytes: await fetchPinned(file, join(CACHE_ROOT, "corpus")),
+        },
       });
     }
 
@@ -153,21 +148,67 @@ it(
     await mkdir(builds, { recursive: true });
     for (const build of generateBuilds(pools, seed, perKind)) {
       await writeFile(join(builds, build.name), build.text);
-      await run(SET_OF_KIND[build.kind], build.name, {
-        name: build.name,
-        format: "ldraw",
-        bytes: encoder.encode(build.text),
-      });
-      await run("generated copies with a doubled part", `${build.name} doubled`, {
-        name: build.name,
-        format: "ldraw",
-        bytes: encoder.encode(build.collidingText),
-      });
+      inputs.push(
+        {
+          set: SET_OF_KIND[build.kind],
+          label: build.name,
+          input: { name: build.name, format: "ldraw", bytes: encoder.encode(build.text) },
+        },
+        {
+          set: "generated copies with a doubled part",
+          label: `${build.name} doubled`,
+          input: {
+            name: build.name,
+            format: "ldraw",
+            bytes: encoder.encode(build.collidingText),
+          },
+        },
+      );
       if (collisions(build.assembly) !== 0) unsound.push(`${build.name}: parts collide`);
       if (collisions(build.collidingAssembly) < 1)
         unsound.push(`${build.name} doubled: no collision`);
     }
-    await imports.close();
+
+    const completed = new Map<number, { outcome: LimitedOutcome; seconds: number }>();
+    let checking: Promise<void> = Promise.resolve();
+    const flush = async (): Promise<void> => {
+      for (;;) {
+        const index = checked.length;
+        const input = inputs[index];
+        const result = completed.get(index);
+        if (!input || !result) return;
+        completed.delete(index);
+        const { outcome, seconds } = result;
+        const checks = await checkInput(outcome, bundle, memo);
+        checked.push({
+          set: input.set,
+          checks,
+          importSeconds: seconds,
+          importFinished: outcome.kind !== "unfinished",
+          bakedFromRecords:
+            outcome.kind === "imported"
+              ? (outcome.result.report.records?.bakedFromRecords ?? 0)
+              : 0,
+          timings: outcome.kind === "imported" ? outcome.result.report.timings : null,
+          compilerStartMs: outcome.kind === "imported" ? outcome.compilerStartMs : null,
+        });
+        details.push({ input: input.label, set: input.set, checks, importSeconds: seconds });
+        process.stdout.write(`${input.set}: ${checked.length} inputs checked\n`);
+      }
+    };
+    try {
+      await inBatchOrder(
+        inputs.map((entry, index) => ({ entry, index })),
+        imports.map((lane) => async ({ entry, index }) => {
+          const result = await lane.run(entry.input);
+          completed.set(index, result);
+          checking = checking.then(flush);
+          await checking;
+        }),
+      );
+    } finally {
+      await Promise.all(imports.map((lane) => lane.close()));
+    }
 
     const pair = modulePair(pools, seed);
     for (const model of [pair.subject, pair.renamedSubject, pair.partner]) {
@@ -194,7 +235,7 @@ it(
         elapsedSeconds: Math.round((performance.now() - started) / MS_PER_SECOND),
         importLimitSeconds,
         recordsIndex: bundle.recordsIndex,
-        threadStartsMs: imports.threadStartsMs(),
+        threadStartsMs: imports.flatMap((lane) => lane.threadStartsMs()),
       },
       checked,
     ).concat("\n", acceptanceMarkdown(acceptance));
