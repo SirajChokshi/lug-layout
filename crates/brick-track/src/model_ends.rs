@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::f64::consts::SQRT_2;
 
 use brick_math::identify::{IDENTIFY_ACCEPTED_LDU, IDENTIFY_LDU, JOIN_REPRESENTATION_EPSILON_LDU};
@@ -266,6 +267,12 @@ impl Scene<'_> {
         })
     }
 
+    fn printed_at(&self, i: usize, position: &Zeta16) -> bool {
+        let (at, printed) = (to_studs(position), self.candidates[i].placement);
+        let near = |a: f64, b: f64| (a - b).abs() * STUD <= UNROUNDED_TOLERANCE_LDU;
+        near(at.x, printed.x) && near(at.z, printed.z)
+    }
+
     fn anchor(&self, i: usize) -> Option<(Pose16, bool)> {
         let candidate = &self.candidates[i];
         let (x, z) = (
@@ -384,11 +391,26 @@ fn settle(
             None => votes.push((shift, 1, seated)),
         }
     }
-    let mut corroborated: Vec<usize> = (0..votes.len())
-        .filter(|&v| votes[v].2 || votes[v].1 >= AGREEING_OFF_LATTICE)
+    let printed_at = |vote: &(Zeta16, u32, bool)| {
+        group.iter().all(|&i| {
+            state.placements[i]
+                .is_none_or(|placed| scene.printed_at(i, &add(&placed.position, &vote.0)))
+        })
+    };
+    let weight = |vote: &(Zeta16, u32, bool)| (vote.2, vote.1);
+    votes.sort_by_key(|vote| Reverse(weight(vote)));
+    let tied = votes.get(1).is_some_and(|v| weight(v) == weight(&votes[0]));
+    let settled = votes.first().is_some_and(|v| v.2 && printed_at(v));
+    let rivals: Vec<Zeta16> = votes
+        .iter()
+        .skip(1)
+        .filter(|vote| vote.2 || (!settled && printed_at(vote)))
+        .map(|vote| subtract(&vote.0, &votes[0].0))
         .collect();
-    corroborated.sort_by(|&a, &b| votes[b].1.cmp(&votes[a].1));
-    let Some(&winner) = corroborated.first() else {
+    let winner = votes
+        .first()
+        .filter(|vote| vote.2 || (vote.1 >= AGREEING_OFF_LATTICE && !tied && rivals.is_empty()));
+    let Some(winner) = winner else {
         state.ambiguous = before.0;
         state.over_limit = before.1;
         for &i in group {
@@ -397,19 +419,10 @@ fn settle(
         }
         return;
     };
-    let tied = corroborated
-        .get(1)
-        .is_some_and(|&r| votes[r].1 == votes[winner].1);
-    let rivals: Vec<Zeta16> = votes
-        .iter()
-        .enumerate()
-        .filter(|(v, _)| *v != winner)
-        .map(|(_, vote)| subtract(&vote.0, &votes[winner].0))
-        .collect();
     for &i in group {
         let moved = match state.placements[i] {
             Some(placed) if !tied => Some(Pose16::new(
-                add(&placed.position, &votes[winner].0),
+                add(&placed.position, &winner.0),
                 placed.heading,
             )),
             _ => None,
@@ -506,11 +519,9 @@ fn certify(scene: &Scene<'_>) -> (Vec<Result<Pose16, Uncertified>>, Vec<bool>) {
             }));
             continue;
         };
-        let absolute = anchors[i].map(|a| a.0);
-        let agreed = absolute.is_none_or(|a| a == placement)
-            && implied(scene, &mut state, i)
-                .iter()
-                .all(|o| *o == placement);
+        let agreed = implied(scene, &mut state, i)
+            .iter()
+            .all(|o| *o == placement);
         outcomes.push(if agreed {
             Ok(placement)
         } else {
@@ -860,5 +871,76 @@ mod tests {
             vec![(0, Uncertified::NotFlat), (1, Uncertified::Contradiction)]
         );
         assert!(ends.pieces.is_empty());
+    }
+
+    const STRAIGHT: usize = 0;
+    const LEFT: usize = 1;
+    const RIGHT: usize = 2;
+
+    fn curve(side: i64) -> CatalogPiece {
+        let mut end = ZERO;
+        end[QUARTER_AXIS] = 40 * side;
+        end[QUARTER_AXIS + 1] = -40;
+        if side < 0 {
+            end[QUARTER_AXIS + 1] = 0;
+            end[QUARTER_AXIS - 1] = 40;
+        }
+        CatalogPiece::new(
+            vec![Pose16::new(ZERO, HALF_TURN), Pose16::new(end, side)],
+            153.073,
+            15.0765 * side as f64,
+            side,
+        )
+    }
+
+    fn laid_from(heading: i64, pieces: &[usize], decimals: i32) -> (ModelTrackEnds, Vec<Pose16>) {
+        let catalog = [straight(), curve(1), curve(-1)];
+        let mut end = Pose16::new(ZERO, heading);
+        let mut poses = Vec::new();
+        let mut instances = Vec::new();
+        for (k, &piece) in pieces.iter().enumerate() {
+            let CatalogPiece {
+                connectors, offset, ..
+            } = &catalog[piece];
+            let pose = attach_pose16(&connectors[0], &end);
+            end = compose_pose16(&pose, &connectors[1]);
+            let at = to_studs(&pose.position);
+            let facing = direction(pose.heading);
+            let turn =
+                (pose.heading as f64 + catalog[piece].half_steps as f64 / 2.0) * step_radians();
+            let written = [
+                cos(turn),
+                sin(turn),
+                (at.x + facing.x * offset.x - facing.z * offset.z) * STUD,
+                (at.z + facing.z * offset.x + facing.x * offset.z) * STUD,
+            ];
+            let places = 10f64.powi(decimals);
+            let [c, s, x, z] = written.map(|v| (v * places).round() / places);
+            let mut instance = placed(x, k as u32);
+            instance.piece = piece as i32;
+            instance.matrix = [c, 0.0, -s, x, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, z];
+            instances.push(instance);
+            poses.push(pose);
+        }
+        (model_track_ends(&catalog, &instances), poses)
+    }
+
+    #[test]
+    fn a_run_on_the_studs_keeps_its_track_when_a_curve_also_fits_a_chance_place() {
+        let (ends, poses) = laid_from(0, &[LEFT, LEFT, RIGHT, STRAIGHT, RIGHT], 4);
+        assert_eq!(ends.uncertified, vec![]);
+        let found: Vec<Pose16> = ends.pieces.iter().map(|piece| piece.placement).collect();
+        assert_eq!(found, poses);
+    }
+
+    #[test]
+    fn a_turned_run_that_fits_two_places_stays_joined_in_its_own_frame() {
+        let mut run = [STRAIGHT; 9];
+        run[0] = LEFT;
+        run[6] = LEFT;
+        let (ends, _) = laid_from(1, &run, 12);
+        assert_eq!(ends.uncertified, vec![]);
+        assert_eq!(ends.runs.len(), 1);
+        assert_eq!(ends.runs[0].pieces.len(), run.len());
     }
 }
