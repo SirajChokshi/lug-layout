@@ -74,15 +74,18 @@ test("the systems the track tool can't draw with are named in visible text under
   await expect(choice).toHaveAccessibleDescription((await note.textContent()) ?? "");
 });
 
-test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, picking a result of another system leaves the picked system listed, and third-party pieces a search matches are counted while they're off", async ({
+test("the library's Track tab lists the current system's pieces at once and follows the inspector, while a search lists every system's pieces named with their system, and third-party pieces a search matches are enabled from the inspector", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   const palette = page.locator(".palette");
   const pieces = palette.locator('.palette-pieces [data-item^="track-piece:"]');
   await palette.locator('[role="tab"][data-filter="track"]').click();
-  await expect(palette.locator("[data-track-category-prompt]")).toBeVisible();
-  await expect(pieces).toHaveCount(0);
+  await expect(
+    palette.locator('.palette-pieces [data-item="track-piece:ldraw:74746"]'),
+  ).toBeVisible();
+  await expect(palette.getByRole("radiogroup", { name: "Track system" })).toHaveCount(0);
+  await expect(palette.getByRole("checkbox", { name: /Third-party track/u })).toHaveCount(0);
 
   await editor.chooseTrackSystem(PLASTIC);
   const plasticPieces = await pieces.evaluateAll((buttons) =>
@@ -110,22 +113,55 @@ test("the library's Track tab asks for a track system before it lists any piece,
       ["track-piece:ldraw:53400", "RC / Powered Up"],
     ]),
   );
-  await expect(palette.locator(`[data-track-category="${PLASTIC}"]`)).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
   await expect(page.locator(".tool-hud")).toContainText("9V track, not the RC / Powered Up");
   await expect(pieces).toHaveCount(2);
 
   await editor.escape();
+  await palette.locator('[role="tab"][data-filter="all"]').click();
+  await editor.choose("ldraw:3811@2");
+  await expect(editor.root).toHaveAttribute("data-mode", "place");
+  await expect(page.locator(".track-tool-section")).toHaveCount(0);
   await palette.locator(".palette-search").fill("R56");
   const hidden = palette.locator("[data-hidden-third-party]");
   await expect(hidden).toHaveAttribute("data-hidden-third-party", "1");
-  await hidden.locator("[data-third-party-toggle]").click();
+  await hidden.getByRole("button", { name: "Open Track settings" }).click();
+  await expect(page.locator(".track-tool-section [data-third-party-toggle]")).toBeVisible();
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", "ldraw:3811@2");
+
+  await page.locator(".track-tool-section > summary").click();
+  await expect(page.locator(".track-tool-section [data-third-party-toggle]")).toBeHidden();
+  await hidden.getByRole("button", { name: "Open Track settings" }).click();
+  await expect(page.locator(".track-tool-section [data-third-party-toggle]")).toBeVisible();
+  await page.locator(".track-tool-section [data-third-party-toggle]").click();
+  await expect(editor.root).toHaveAttribute("data-mode", "place");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", "ldraw:3811@2");
   const wide = palette.locator('.palette-results [data-group="track-piece:fxbricks:FxTrackR56"]');
   await expect(wide.locator("[data-track-brush-tag]")).toHaveText("Fx Bricks");
   await expect(wide.locator('[data-badge="third-party"]')).toBeVisible();
   await expect(hidden).toHaveCount(0);
+
+  await palette.locator(".palette-search").fill("");
+  await expect(
+    page.locator('.track-tool-section [data-brush="thirdparty-fxbricks"]'),
+  ).toHaveAttribute("aria-checked", "true");
+  const thirdParty = palette.locator(
+    '.palette-pieces [data-item="track-piece:fxbricks:FxTrackR56"]',
+  );
+  await thirdParty.click();
+  await expect(thirdParty).toHaveAttribute("aria-pressed", "true");
+
+  await palette.locator(".palette-search").fill("curved");
+  const official = palette.locator(
+    '.palette-results [data-group="track-piece:ldraw:74747"] .palette-result-main',
+  );
+  await official.click();
+  await expect(official).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".track-tool-section [data-third-party-toggle]").click();
+  await expect(page.locator('.track-tool-section [data-brush="thirdparty-fxbricks"]')).toHaveCount(
+    0,
+  );
+  await expect(official).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
 });
 
 test("the 9V · Dark Grey system lays 9V track in Dark Grey, and the colour is still there after a reload", async ({

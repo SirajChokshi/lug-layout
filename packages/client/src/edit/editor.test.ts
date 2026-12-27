@@ -45735,9 +45735,18 @@ describe("worlds the round-2 critic hand-edited", () => {
       reloaded: {
         ...afterDeleting,
         listed: [
-          ["placement 0", "99999 in Red at stud -30, 5"],
-          ["placement 1", "3811 in colour 9999 at stud 0, 0"],
-          ["placement 2", "3811zz in Green at stud 0, 32"],
+          [
+            "placement 0",
+            "99999 in Red (on Table 1, 34 studs from the left and 69 studs from the back)",
+          ],
+          [
+            "placement 1",
+            "3811 in colour 9999 (on Table 1, 64 studs from the left and 64 studs from the back)",
+          ],
+          [
+            "placement 2",
+            "3811zz in Green (on Table 1, 64 studs from the left and 96 studs from the back)",
+          ],
         ],
       },
     });
