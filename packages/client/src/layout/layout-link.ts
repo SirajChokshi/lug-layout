@@ -1083,6 +1083,7 @@ export class LayoutLink {
   private asynchronous = false;
 
   hold(): void {
+    this.flushDeferredTrackEdits();
     this.holding = this.asynchronous;
   }
 
@@ -1149,6 +1150,7 @@ export class LayoutLink {
   }
 
   flush(): void {
+    this.trackEditsDeferred = false;
     const endpoint = this.endpoint;
     if (!endpoint || this.current.state !== "loaded" || this.batchWords.count === 0) return;
     this.sending++;
@@ -1189,6 +1191,23 @@ export class LayoutLink {
     this.watchAlive();
   }
 
+  private trackEditsDeferred = false;
+
+  private readonly flushDeferredTrackEdits = (): void => {
+    if (this.trackEditsDeferred) this.flush();
+  };
+
+  flushTrackEditsLater(): void {
+    if (!this.asynchronous || this.holding || this.recovering) {
+      this.flush();
+      return;
+    }
+    if (!this.trackEditsDeferred) {
+      this.trackEditsDeferred = true;
+      queueMicrotask(this.flushDeferredTrackEdits);
+    }
+  }
+
   private editsQueued = false;
   private journalEdits: { readonly kind: "batch"; words: Float64Array; count: number } = {
     kind: "batch",
@@ -1219,6 +1238,7 @@ export class LayoutLink {
   }
 
   resetJournal(): void {
+    this.flushDeferredTrackEdits();
     this.laidJournaled = false;
     const kept = this.journal.filter((request) => request.kind === "facts");
     this.journal.length = 0;
@@ -1526,6 +1546,7 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (!this.recovering) this.flushDeferredTrackEdits();
     this.remember(request);
     if (this.recovering) {
       this.heldPosts.push(
@@ -3011,7 +3032,7 @@ export class LayoutTrackEngine {
 
   private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
+    this.link.flushTrackEditsLater();
   }
 
   private scene = 0;
