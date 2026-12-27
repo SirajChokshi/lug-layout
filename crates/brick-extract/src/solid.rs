@@ -161,7 +161,8 @@ impl RoundSurface {
         match self.shape {
             RoundShape::Wall { radius, .. } => (rho - radius).abs() <= IDENTIFY_LDU,
             RoundShape::Annulus { inner, outer, .. } => {
-                (rho - inner).abs() <= IDENTIFY_LDU || (rho - outer).abs() <= IDENTIFY_LDU
+                (inner > 0.0 && (rho - inner).abs() <= IDENTIFY_LDU)
+                    || (rho - outer).abs() <= IDENTIFY_LDU
             }
         }
     }

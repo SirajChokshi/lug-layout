@@ -2168,6 +2168,66 @@ fn a_pocket_with_a_slit_takes_a_receptor_only_when_a_far_brick_closes_the_slit()
     assert_eq!(centred("parts/slit-closed.dat"), 1);
 }
 
+fn round_cornered_plate_with_a_stud_hole(hole_rims_first: bool) -> String {
+    let rims = "1 16 0 0 0 6 0 0 0 1 0 0 0 6 4-4ndis.dat\n\
+                1 16 0 8 0 6 0 0 0 -1 0 0 0 6 4-4ndis.dat\n";
+    let mut rest = String::from("0 BFC INVERTNEXT\n1 16 0 0 0 6 0 0 0 8 0 0 0 6 48\\4-4cyli.dat\n");
+    for (x, z) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        let (cx, cz, rx, rz) = (6 * x, 6 * z, 4 * x, 4 * z);
+        rest += &format!("1 16 {cx} 0 {cz} {rx} 0 0 0 1 0 0 0 {rz} 1-4disc.dat\n");
+        rest += &format!("1 16 {cx} 8 {cz} {rx} 0 0 0 -1 0 0 0 {rz} 1-4disc.dat\n");
+        rest += &format!("1 16 {cx} 0 {cz} {rx} 0 0 0 8 0 0 0 {rz} 1-4cyli.dat\n");
+    }
+    for side in [1, -1] {
+        let (near, far, across) = (6 * side, 10 * side, -6 * side);
+        rest += &format!(
+            "4 16 {across} 0 {far} {across} 0 {near} {near} 0 {near} {near} 0 {far}\n\
+             4 16 {near} 8 {far} {near} 8 {near} {across} 8 {near} {across} 8 {far}\n\
+             4 16 {far} 0 {near} {near} 0 {near} {near} 0 {across} {far} 0 {across}\n\
+             4 16 {far} 8 {across} {near} 8 {across} {near} 8 {near} {far} 8 {near}\n\
+             4 16 {near} 0 {far} {near} 8 {far} {across} 8 {far} {across} 0 {far}\n\
+             4 16 {far} 0 {across} {far} 8 {across} {far} 8 {near} {far} 0 {near}\n"
+        );
+    }
+    let lines = if hole_rims_first {
+        format!("{rims}{rest}")
+    } else {
+        format!("{rest}{rims}")
+    };
+    format!("0 Custom Round Cornered Plate\n0 BFC CERTIFY CCW\n{lines}")
+}
+
+#[test]
+fn a_stud_hole_between_rounded_corners_is_open_whichever_lines_the_file_lists_first() {
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            (
+                "parts/rims-first.dat",
+                round_cornered_plate_with_a_stud_hole(true),
+            ),
+            (
+                "parts/corners-first.dat",
+                round_cornered_plate_with_a_stud_hole(false),
+            ),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut extractor = pinned_extractor(&library, &shadow);
+    let mut hole = vec![
+        round_face(Gender::Female, [0.0, 0.0, 0.0], 1, 6.0, 8.0),
+        round_face(Gender::Female, [0.0, -8.0, 0.0], -1, 6.0, 8.0),
+    ];
+    hole.sort();
+    for path in ["parts/rims-first.dat", "parts/corners-first.dat"] {
+        assert_eq!(
+            face_keys(&extractor.extract(path).connectors),
+            hole,
+            "{path}"
+        );
+    }
+}
+
 fn female_faces(connectors: &[Connector]) -> Vec<MatingFace> {
     let mut found: Vec<MatingFace> = faces_of(connectors)
         .into_iter()
