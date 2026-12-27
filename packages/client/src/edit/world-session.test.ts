@@ -542,6 +542,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return UNWATCHED;
   }
 
+  async forgetRead(): Promise<void> {}
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -6284,6 +6286,71 @@ async function storedColumns(origin: IDBFactory, id: string): Promise<number[]> 
     .flatMap((shard) => shard.placements.map((placement) => placement.x / BASEPLATE_LDU))
     .toSorted((a, b) => a - b);
 }
+
+describe("a world this tab opened before another tab edited it", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["with", { locks: new OriginLocks() }],
+    ["without", {}],
+  ])(
+    "is deleted from the list, newest copy and all, once this tab has another world open, %s Web Locks",
+    async (_, navigator) => {
+      vi.stubGlobal("navigator", navigator);
+      vi.stubGlobal("BroadcastChannel", undefined);
+      const origin = new IDBFactory();
+      const { session, edited, repository } = await sessionOnIndexedDb({ origin });
+      session.placementsEdited(edited.place(0));
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+      const id = session.view().world?.id ?? "";
+      expect(await session.newWorld("Next")).toBe(true);
+      const other = await sessionOnIndexedDb({ origin });
+      expect(await other.session.openWorld(id)).toBe(true);
+      other.session.placementsEdited(other.edited.place(1));
+      await vi.waitFor(() => expect(other.session.view().unsavedEdits).toBe(false));
+      expect(await other.session.newWorld("Elsewhere")).toBe(true);
+
+      const deleted = await session.deleteWorld(id);
+
+      expect({
+        deleted,
+        fileError: session.view().fileError,
+        listed: worldNames(session).toSorted(),
+        stored: (await repository.list()).map(({ name }) => name).toSorted(),
+        tombstoned: await repository.tombstoned(id),
+      }).toEqual({
+        deleted: true,
+        fileError: null,
+        listed: ["Elsewhere", "Next"],
+        stored: ["Elsewhere", "Next"],
+        tombstoned: true,
+      });
+    },
+  );
+
+  it("stays when it was the untouched first world, this tab opens an archive over it and the other tab, without Web Locks, has saved work in it", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const origin = new IDBFactory();
+    const opener = await sessionOnIndexedDb({ origin });
+    const builder = await sessionOnIndexedDb({ origin });
+    const id = builder.session.view().world?.id ?? "";
+    const archive = worldOneArchive(opener.repository);
+    const create = opener.repository.create.bind(opener.repository);
+    vi.spyOn(opener.repository, "create").mockImplementationOnce(async (...args) => {
+      builder.session.placementsEdited(builder.edited.place(1));
+      await vi.waitFor(() => expect(builder.session.view().unsavedEdits).toBe(false));
+      return create(...args);
+    });
+
+    expect(await opener.session.importWorld(archive)).toBe(true);
+
+    expect(worldNames(opener.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
+    expect(await storedColumns(origin, id)).toEqual([1]);
+  });
+});
 
 describe("a stale tab without Web Locks", () => {
   afterEach(() => {

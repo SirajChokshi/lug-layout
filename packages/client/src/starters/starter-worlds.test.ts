@@ -291,6 +291,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return UNWATCHED;
   }
 
+  async forgetRead(): Promise<void> {}
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
