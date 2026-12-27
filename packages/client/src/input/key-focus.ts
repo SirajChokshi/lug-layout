@@ -29,7 +29,13 @@ export const LAYOUT_FOCUS: KeyFocus = { kind: "layout" };
 const SPACE = " ";
 const ENTER = "Enter";
 const ARROWS: ReadonlySet<string> = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
-const RANGE_KEYS: ReadonlySet<string> = new Set([...ARROWS, "Home", "End", "PageUp", "PageDown"]);
+export const RANGE_KEYS: ReadonlySet<string> = new Set([
+  ...ARROWS,
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
 const TAB_LIST_KEYS: ReadonlySet<string> = new Set([...ARROWS, "Home", "End", SPACE, ENTER]);
 
 export function controlOwnsKey(role: ControlRole, key: string): boolean {
