@@ -2546,7 +2546,10 @@ export class LayoutSession {
       const aimCount = prefix + 13 + carriedWordCount(args, prefix + 13);
       const carriedAt = prefix + 13;
       if (aimCount > carriedAt + 1) {
-        const holes = this.prefixed(args, prefix);
+        const holes = this.hoverArgs.reset();
+        const withdrawn = 1 + (args[0] ?? 0);
+        holes.copy(args, 0, withdrawn);
+        holes.push(0);
         holes.push(model);
         holes.push(choice.x);
         holes.push(choice.z);
