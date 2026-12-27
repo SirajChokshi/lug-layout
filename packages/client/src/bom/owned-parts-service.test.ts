@@ -62,6 +62,19 @@ it("keeps the parts it has, saved and shown, when a file without the three colum
   expect((await openApp(browser)).view().owned?.name).toBe("mine.csv");
 });
 
+it("names a file the browser can't read any more and keeps the parts it has", async () => {
+  const owned = await openApp(new IDBFactory());
+  await owned.importFile(csvFile("mine.csv", OWNED_CSV));
+  const gone = new DOMException("A requested file or directory could not be found.");
+
+  await owned.importFile({ name: "moved.csv", text: () => Promise.reject(gone) });
+
+  expect(owned.view()).toMatchObject({
+    owned: { name: "mine.csv" },
+    problem: "moved.csv couldn't be read: check it's still on this device, then try again",
+  });
+});
+
 it("reads the saved parts the next time the panel opens, after a read that failed", async () => {
   const browser = new IDBFactory();
   await (await openApp(browser)).importFile(csvFile("mine.csv", OWNED_CSV));
