@@ -1,4 +1,5 @@
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
@@ -9,6 +10,7 @@ use crate::kit::{add_rotated, normalize_heading, KitFrames, Placement, COEFFICIE
 use crate::polygon::{boxes_overlap, plane_hypot, polygons_overlap};
 
 const TABLE_DEPTH: u32 = 7;
+const FALLBACK_TABLE_DEPTH: u32 = 10;
 const SEARCH_NODES: u32 = 4096;
 const SUPPORT_QUESTION_WORK: usize = 1;
 const DETOUR_PIECES: f64 = 3.0 * HEADINGS as f64;
@@ -19,6 +21,7 @@ const ORIGIN: [f64; COEFFICIENTS] = [0.0; COEFFICIENTS];
 
 type Coefficients = [f64; COEFFICIENTS];
 type Key = [i32; COEFFICIENTS + 1];
+type PiecesLeft = Rc<FxHashMap<Key, u32>>;
 
 fn key_of(coefficients: &Coefficients, heading: usize) -> Key {
     let mut key = [0; COEFFICIENTS + 1];
@@ -151,6 +154,7 @@ struct Site<'a> {
     ends: &'a ClosureEnds,
     answers: &'a FxHashMap<SupportQuery, bool>,
     clears: Option<&'a FxHashMap<ClearQuery, bool>>,
+    fallback_table: &'a OnceCell<PiecesLeft>,
     skipped: RefCell<Vec<i32>>,
     piece_budget: f64,
 }
@@ -465,7 +469,8 @@ struct Link {
 
 #[derive(Clone)]
 struct Search {
-    table: FxHashMap<Key, u32>,
+    table: PiecesLeft,
+    table_depth: u32,
     nodes: Vec<Node>,
     links: Vec<Link>,
     open: NodeHeap,
@@ -488,11 +493,43 @@ enum SearchEnd {
     Limit,
 }
 
+fn pieces_to_the_end(site: &Site<'_>, most: u32) -> PiecesLeft {
+    let ends = site.ends;
+    let mut table = FxHashMap::default();
+    let mut frontier = vec![(ends.final_coefficients, ends.final_heading)];
+    table.insert(key_of(&ends.final_coefficients, ends.final_heading), 0);
+    for depth in 1..=most {
+        let mut next = Vec::new();
+        for (coefficients, heading) in &frontier {
+            for piece in &site.kit.frames {
+                let before = normalize_heading(*heading as i32 - piece.turn);
+                let mut previous = *coefficients;
+                add_rotated(&piece.delta, before as i32, &mut previous, -1.0);
+                let key = key_of(&previous, before);
+                if table.contains_key(&key) {
+                    continue;
+                }
+                table.insert(key, depth);
+                next.push((previous, before));
+            }
+        }
+        frontier = next;
+    }
+    Rc::new(table)
+}
+
 impl Search {
-    fn new(site: &Site<'_>, lower_bound: f64, ceiling: f64) -> Self {
+    fn new(
+        site: &Site<'_>,
+        table: PiecesLeft,
+        table_depth: u32,
+        lower_bound: f64,
+        ceiling: f64,
+    ) -> Self {
         let (final_x, final_z) = site.world_of(&site.ends.final_coefficients);
         let mut search = Search {
-            table: FxHashMap::default(),
+            table,
+            table_depth,
             nodes: Vec::new(),
             links: Vec::new(),
             open: NodeHeap::default(),
@@ -508,7 +545,6 @@ impl Search {
             saw_blocked_join: false,
             one_per_spot: false,
         };
-        search.build_table(site);
         let root_key = key_of(&ORIGIN, site.ends.start_heading);
         let root = search.node(
             site,
@@ -534,30 +570,6 @@ impl Search {
         search
     }
 
-    fn build_table(&mut self, site: &Site<'_>) {
-        let ends = site.ends;
-        let mut frontier = vec![(ends.final_coefficients, ends.final_heading)];
-        self.table
-            .insert(key_of(&ends.final_coefficients, ends.final_heading), 0);
-        for depth in 1..=TABLE_DEPTH {
-            let mut next = Vec::new();
-            for (coefficients, heading) in &frontier {
-                for piece in &site.kit.frames {
-                    let before = normalize_heading(*heading as i32 - piece.turn);
-                    let mut previous = *coefficients;
-                    add_rotated(&piece.delta, before as i32, &mut previous, -1.0);
-                    let key = key_of(&previous, before);
-                    if self.table.contains_key(&key) {
-                        continue;
-                    }
-                    self.table.insert(key, depth);
-                    next.push((previous, before));
-                }
-            }
-            frontier = next;
-        }
-    }
-
     fn remaining(
         &self,
         site: &Site<'_>,
@@ -574,7 +586,7 @@ impl Search {
                     / site.kit.max_step_ldu
                     - BOUND_SLACK)
                     .ceil();
-                f64::from(TABLE_DEPTH + 1).max(steps).max(reach)
+                f64::from(self.table_depth + 1).max(steps).max(reach)
             }
         };
         bound.max(self.lower_bound - f64::from(pieces))
@@ -832,6 +844,7 @@ pub struct ClearClosure {
     algebraic: Algebraic,
     answers: FxHashMap<SupportQuery, bool>,
     clears: Option<FxHashMap<ClearQuery, bool>>,
+    fallback_table: Rc<OnceCell<PiecesLeft>>,
     asked: Option<Asked>,
     phase: Phase,
     expanded: u32,
@@ -844,6 +857,7 @@ impl ClearClosure {
             algebraic,
             answers: FxHashMap::default(),
             clears: None,
+            fallback_table: Rc::default(),
             asked: None,
             phase: Phase::Prepare(Box::new(Preparing {
                 stage: Stage::Run,
@@ -916,6 +930,7 @@ impl ClearClosure {
             ends: &self.ends,
             answers: &self.answers,
             clears: self.clears.as_ref(),
+            fallback_table: &self.fallback_table,
             skipped: RefCell::default(),
             piece_budget: self.algebraic.piece_budget(kit),
         };
@@ -945,8 +960,10 @@ impl ClearClosure {
                             .incumbent
                             .as_ref()
                             .map_or(f64::INFINITY, |incumbent| incumbent.cost);
+                        let fewest = self.algebraic.fewest_pieces;
+                        let table = pieces_to_the_end(&site, TABLE_DEPTH);
                         let search =
-                            Box::new(Search::new(&site, self.algebraic.fewest_pieces, ceiling));
+                            Box::new(Search::new(&site, table, TABLE_DEPTH, fewest, ceiling));
                         search_step(&site, prepared, search, budget, &mut self.expanded)
                     }
                 }
@@ -989,7 +1006,21 @@ fn search_step(
         }
         Ok(None) => (Phase::Searching(prepared, search), Step::Pending),
         Ok(Some(SearchEnd::Limit)) if !search.one_per_spot => {
-            let mut fallback = Box::new(Search::new(site, search.lower_bound, search.ceiling));
+            let Search {
+                lower_bound,
+                ceiling,
+                ..
+            } = *search;
+            let table = site
+                .fallback_table
+                .get_or_init(|| pieces_to_the_end(site, FALLBACK_TABLE_DEPTH));
+            let mut fallback = Box::new(Search::new(
+                site,
+                Rc::clone(table),
+                FALLBACK_TABLE_DEPTH,
+                lower_bound,
+                ceiling,
+            ));
             fallback.one_per_spot = true;
             search_step(site, prepared, fallback, budget, expanded)
         }
