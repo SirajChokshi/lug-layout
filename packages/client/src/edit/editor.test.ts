@@ -17468,6 +17468,47 @@ it("says a plan file is already in the world it was saved from, says how else to
   });
 }, 240_000);
 
+async function loopAroundMyCottage(brush: string) {
+  const tab = await startImportingEditor();
+  const cottage = await importUserFile(
+    tab.editor,
+    "my-cottage.ldr",
+    new TextEncoder().encode(MY_COTTAGE),
+  );
+  drawOval(tab.editor, tab.backend, brush);
+  await placer(tab.editor, tab.backend)(cottage, 1600, 1600);
+  tab.editor.chooseItem(null);
+  const plans = tab.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -2560, minZ: -2560, maxX: 2560, maxZ: 2560 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await tab.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${tab.editor.snapshot().fileError}`);
+  return { editor: tab.editor, planFile: { name: saved.fileName, bytes: saved.bytes } };
+}
+
+it("says a returned plan file with a loop laid again in Dark Grey around the same user's cottage overlaps the world it came from, not that everything in it is already placed", async () => {
+  const member = await loopAroundMyCottage(TRACK_ITEM_ID);
+  const organiser = await loopAroundMyCottage(DARK_GREY_9V_TRACK);
+  const before = editedWorld(member.editor);
+  const saidOpening = async (planFile: ModelFileInput) => {
+    await member.editor.openPlan(planFile);
+    return member.editor.snapshot().fileError;
+  };
+  const own = await saidOpening(member.planFile);
+  const returned = await saidOpening(organiser.planFile);
+
+  const inDarkGrey = before.track.map((record) => ({ ...record, color: DARK_GREY }));
+  expect(before.track.length).toBeGreaterThan(0);
+  expect(organiser.editor.dump().laidTrack).toEqual(inDarkGrey);
+  expect({ own, returned, after: editedWorld(member.editor) }).toEqual({
+    own: expect.stringContaining("everything Plan 1 places is already placed in this world"),
+    returned: expect.stringContaining(
+      "my-cottage: overlaps another my-cottage · open the file in a new world or use File > Add a world or plan file to this world to place it elsewhere",
+    ),
+    after: before,
+  });
+}, 240_000);
+
 async function userWorldWithAPlan(factory: IDBFactory) {
   const tab = await storingEditor(factory);
   const cottage = await importUserFile(
