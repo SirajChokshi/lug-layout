@@ -22,6 +22,7 @@ const SUBDIRECTORIES: [&str; 3] = ["s", "48", "8"];
 pub const INHERITED_COLOR: u32 = 16;
 const LINE_END: &str = "\r\n";
 const LIBRARY_PART_DIRECTORY: &str = "parts/";
+const PRIMITIVE_DIRECTORY: &str = "p/";
 const PART_EXTENSION: &str = ".dat";
 const SET_SEPARATOR: &str = " - ";
 const LAYOUT_TAG: &str = "layout";
@@ -442,13 +443,16 @@ fn part_line(color: u32, y_up: &Affine, reference: &str) -> Result<String, Strin
 
 pub fn library_reference(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
-    let inside = path.strip_prefix(LIBRARY_PART_DIRECTORY).unwrap_or(&path);
+    let inside = [LIBRARY_PART_DIRECTORY, PRIMITIVE_DIRECTORY]
+        .iter()
+        .find_map(|directory| path.strip_prefix(directory))
+        .unwrap_or(&path);
     inside.replace('/', "\\")
 }
 
 fn library_id(reference: &str) -> String {
     let normal = normalize_file_name(reference);
-    let inside = normal.strip_prefix("p/").unwrap_or(&normal);
+    let inside = normal.strip_prefix(PRIMITIVE_DIRECTORY).unwrap_or(&normal);
     inside
         .strip_suffix(PART_EXTENSION)
         .unwrap_or(inside)
@@ -903,9 +907,14 @@ fn embedded_drawn(
     }
     let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
     lines.extend(colours.definitions_for(parts.iter().map(|part| part.color)));
+    let own: HashSet<&String> = inline.iter().collect();
     let mut parts = parts.to_vec();
     for part in &mut parts {
-        part.reference = ids.reference(&part.reference);
+        part.reference = if own.contains(&part.reference) {
+            part.reference.replace('/', "\\")
+        } else {
+            ids.reference(&part.reference)
+        };
     }
     for part in without_redrawn_caps(parts, &carried) {
         lines.push(part_line(
@@ -1575,6 +1584,44 @@ mod tests {
             assert_reopens(vec![(original("boat.ldr", &boat), &boat)]);
             assert_reopens(vec![(cut_from("boat.ldr", &boat), &boat)]);
         }
+    }
+
+    #[test]
+    fn a_shape_from_the_primitive_folder_is_placed_by_its_own_name() {
+        let turret = Model {
+            key: "turret".to_owned(),
+            name: "turret.ldr".to_owned(),
+            body: ModelBody::Drawn {
+                notes: Vec::new(),
+                parts: ["ldraw:stud", "ldraw:48-4-4cyli", "p/box.dat"]
+                    .map(|reference| DrawnPart {
+                        color: 4,
+                        reference: reference.to_owned(),
+                        matrix: Affine::IDENTITY,
+                    })
+                    .to_vec(),
+                source: Some("1 4 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat".to_owned()),
+                inline: Vec::new(),
+            },
+        };
+        let library = ["p/stud.dat", "p/48/4-4cyli.dat"].map(str::to_owned);
+        let layout = laid_out("Ground.ldr", vec![turret], [0.0; 3]);
+        let placed: Vec<String> = bake_model(&write_layout(&layout, &library).unwrap())
+            .unwrap()
+            .instances
+            .into_iter()
+            .map(|instance| instance.part)
+            .collect();
+        assert_eq!(placed, ["stud.dat", "48/4-4cyli.dat", "box.dat"]);
+        let tank = format!(
+            "0 FILE tank.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 p\\ring.dat\n0 FILE p\\ring.dat\n{TILE}"
+        );
+        assert_reopens(vec![(cut_from("tank.ldr", &tank), &tank)]);
+        let van = format!(
+            "0 FILE van.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 own\\door.ldr\n0 FILE own\\door.ldr\n{TILE}"
+        );
+        let text = exported_with(vec![cut_from("van.ldr", &van)]);
+        assert_eq!(text.matches(" own\\door.ldr").count(), 2, "{text}");
     }
 
     #[test]
