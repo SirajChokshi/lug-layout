@@ -10751,6 +10751,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly ndcX: number;
     readonly ndcY: number;
     readonly input: ActionInput;
+    readonly ray: Float64Array;
     readonly picked: SelectionMember | null;
     readonly x: number;
     readonly z: number;
@@ -10765,6 +10766,7 @@ export class Editor implements IEditor, IEditedWorld {
       ndcX,
       ndcY,
       input,
+      ray: Float64Array.from(this.ray),
       picked,
       x: model?.handle.x ?? 0,
       z: model?.handle.z ?? 0,
@@ -17615,9 +17617,30 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       this.keptAim = false;
     }
+    if (this.editing === 0 && this.queuedEdits.length > 0) {
+      const press = this.captureSelectPress(ndcX, ndcY);
+      this.queueAction(() => this.togglePicked(() => this.pressedMember(press)), press.input);
+      return;
+    }
+    this.togglePicked(() => this.pickAt(ndcX, ndcY));
+  }
+
+  private pressedMember(press: NonNullable<Editor["selectPress"]>): SelectionMember | null {
+    const { picked, ray } = press;
+    const model = picked?.kind === "model" ? this.standingModel(picked.model) : null;
+    if (model !== null) return { kind: "model", model };
+    return this.pickOnRay(ray, this.clickHit) ? this.clickHit.member() : null;
+  }
+
+  private standingModel(model: PlacedModel): PlacedModel | null {
+    if (model.handle.live) return model;
+    return this.placed.models().find(({ placement }) => placement === model.placement) ?? null;
+  }
+
+  private togglePicked(pick: () => SelectionMember | null): void {
     if (this.state.mode !== "select" || this.gesture) return;
     this.dismissFailedPick();
-    const picked = this.pickAt(ndcX, ndcY);
+    const picked = pick();
     if (!picked) return;
     const refusal = this.selectionRefusal(picked);
     if (refusal !== null) {
@@ -17640,8 +17663,21 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       this.keptAim = false;
     }
+    if (this.editing === 0 && this.queuedEdits.length > 0) {
+      const press = this.captureSelectPress(ndcX, ndcY);
+      if (press.picked?.kind !== "track") return false;
+      this.queueAction(
+        () => void this.selectPathOf(() => this.pressedMember(press), scope),
+        press.input,
+      );
+      return true;
+    }
+    return this.selectPathOf(() => this.pickAt(ndcX, ndcY), scope);
+  }
+
+  private selectPathOf(pick: () => SelectionMember | null, scope: TrackPathScope): boolean {
     if (this.state.mode !== "select" || this.gesture) return false;
-    const picked = this.pickAt(ndcX, ndcY);
+    const picked = pick();
     if (picked?.kind !== "track") return false;
     const locked = this.lockedSelectionRefusal(picked);
     if (locked !== null) {
@@ -24391,10 +24427,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture)
       return null;
     if (picked !== null && model !== null && movable) {
-      const current = model.handle.live
-        ? model
-        : (this.placed.models().find((candidate) => candidate.placement === model.placement) ??
-          null);
+      const current = this.standingModel(model);
       if (current !== null) {
         this.forgetPick();
         this.dropQueuedGroup();

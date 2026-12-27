@@ -20429,6 +20429,57 @@ it("keeps a stroke whose Escape comes before the layout worker's answer, and let
   expect(atOnce).toEqual({ mode: "track", laid: 4, continuing: false, undo: "lay-track" });
 }, 120_000);
 
+it("selects the model shift-clicked while a Delete still waits for the layout worker, though the view has moved on before the Delete is done", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    await placeAt(BASEPLATE, 0, 0);
+    await placeAt(BASEPLATE, 60 * STUD, 0);
+    await placeAt(BASEPLATE, 120 * STUD, 0);
+    clickGround(editor, backend, 0, 0);
+    await workerAnswers(started);
+    editor.deleteSelection(0);
+    backend.aim(60 * STUD, 0);
+    editor.toggleSelected(0, 0);
+    backend.aim(120 * STUD, 0);
+    await workerAnswers(started);
+    const box = editor.placementsBox(editor.selectedPlacements());
+    const selected = box && (box.minX + box.maxX) / 2;
+    return { poses: posesOf(editor), selected, undo: editor.snapshot().history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    poses: [`${BASEPLATE} 1200,0 y0`, `${BASEPLATE} 2400,0 y0`],
+    selected: 60 * STUD,
+    undo: "remove",
+  });
+}, 120_000);
+
+it("selects a whole track network shift-double-clicked while a Delete still waits for the layout worker", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    await placeAt(BASEPLATE, 0, 60 * STUD);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-32 * STUD, 0], [32 * STUD, 0]);
+    await workerAnswers(started);
+    editor.chooseItem(null);
+    clickGround(editor, backend, 0, 60 * STUD);
+    await workerAnswers(started);
+    editor.deleteSelection(0);
+    backend.aim(8 * STUD, 0);
+    editor.toggleSelected(0, 0);
+    editor.toggleSelected(0, 0);
+    const path = editor.selectTrackPath(0, 0, "network");
+    await workerAnswers(started);
+    return { path, poses: posesOf(editor), selected: editor.selectedPlacements().length };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ path: true, poses: [], selected: 4 });
+}, 120_000);
+
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
   const { editor, backend, posted, placeAt } = await editorAnsweredByMessage();
   const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
