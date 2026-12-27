@@ -1,11 +1,14 @@
 import {
   BUNDLE_LODS,
+  LINK_PROGRESS,
   PART_BUNDLE_LOADER,
+  type ILinkProgress,
   type IPartBundleLoader,
   type PackageAttribution,
 } from "@brr/catalog";
-import type { BundleLod, BundleManifest } from "@brr/schema/bundle";
+import type { BundleLod } from "@brr/schema/bundle";
 import { inject, injectable } from "inversify";
+import { watchSilence } from "../edit/bundle-reach.ts";
 import {
   buildCredits,
   creditsText,
@@ -46,7 +49,10 @@ function distinctCredits(
 
 @injectable()
 export class CreditsService implements ICredits {
-  constructor(@inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader) {}
+  constructor(
+    @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
+    @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
+  ) {}
 
   async load(): Promise<CreditsView> {
     const [manifests, connectivity, vocabularies, imported] = await Promise.all([
@@ -68,50 +74,69 @@ export class CreditsService implements ICredits {
   }
 
   async loadReachable(): Promise<CreditsView> {
+    const silence = Promise.withResolvers<null>();
+    const stopWatching = watchSilence(this.link, () => silence.resolve(null));
+    try {
+      return await this.reachedBefore(silence.promise);
+    } finally {
+      stopWatching();
+    }
+  }
+
+  private async reachedBefore(silence: Promise<null>): Promise<CreditsView> {
     const missing: string[] = [];
-    const reached = async <T>(what: string, loads: Promise<T>): Promise<T | null> => {
-      try {
-        return await loads;
-      } catch {
-        missing.push(what);
-        return null;
-      }
+    const reached = async <T>(what: string, loads: () => Promise<T>): Promise<T | null> => {
+      const found = await Promise.race([
+        loads().then(
+          (value) => ({ value }),
+          () => null,
+        ),
+        silence,
+      ]);
+      if (found === null) missing.push(what);
+      return found?.value ?? null;
     };
-    const levels = await Promise.all(
-      BUNDLE_LODS.map(async (lod) => {
-        const [manifest, connectivity, vocabulary] = await Promise.all([
-          reached(`${lod} LDraw files`, this.loader.loadManifest(lod)),
-          reached(`${lod} connector data`, this.loader.loadConnectivityAttribution(lod)),
-          reached(`${lod} section vocabulary`, this.loader.loadSectionVocabularyAttribution(lod)),
-        ]);
-        const held = manifest ?? (await this.indexAlone(lod));
-        return { lod, held, connectivity, vocabulary };
+    const level = async (lod: BundleLod) => {
+      const files = `${lod} LDraw files`;
+      const connectors = `${lod} connector data`;
+      const vocabularies = `${lod} section vocabulary`;
+      const index = await Promise.race([this.loader.loadIndex(lod).catch(() => null), silence]);
+      if (index === null) {
+        missing.push(files, connectors, vocabularies);
+        return { lod, held: null, connectivity: null, vocabulary: null };
+      }
+      const [manifest, connectivity, vocabulary] = await Promise.all([
+        reached(files, () => this.loader.loadManifest(lod)),
+        reached(connectors, () => this.loader.loadConnectivityAttribution(lod)),
+        reached(vocabularies, () => this.loader.loadSectionVocabularyAttribution(lod)),
+      ]);
+      const held = manifest ?? { ...index, parts: [], credits: [] };
+      return { lod, held, connectivity, vocabulary };
+    };
+    const [levels, errata] = await Promise.all([
+      Promise.all(BUNDLE_LODS.map(level)),
+      reached("corrections to More sets", async () => {
+        const { omrErrata } = await this.loader.importContext("standard");
+        return omrErrata;
       }),
-    );
+    ]);
     const view = buildCredits(
       levels.flatMap(({ lod, held }) => (held === null ? [] : [{ lod, manifest: held }])),
       [
         ...distinctCredits(
           CONNECTIVITY_PACKAGE,
           CONNECTIVITY_USE,
-          levels.map((level) => level.connectivity),
+          levels.map(({ connectivity }) => connectivity),
         ),
         ...distinctCredits(
           SECTION_VOCABULARY,
           SECTION_VOCABULARY_USE,
-          levels.map((level) => level.vocabulary),
+          levels.map(({ vocabulary }) => vocabulary),
         ),
       ],
+      errata,
     );
     return { ...view, missing: missing.toSorted() };
-  }
-
-  private async indexAlone(lod: BundleLod): Promise<BundleManifest | null> {
-    try {
-      return { ...(await this.loader.loadIndex(lod)), parts: [], credits: [] };
-    } catch {
-      return null;
-    }
   }
 
   exportText(view: CreditsView): string {
