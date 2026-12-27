@@ -23966,6 +23966,28 @@ it("selects nothing on a laid piece clicked in the track tool, leaves the tool o
   expect(editor.snapshot().history.undoLabel).toBe("lay 1 piece");
 }, 120_000);
 
+it("lays nothing when a track drag is pulled back to the open end it began on and let go there, while a click there lays the offered piece", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const laid = editor.dump().laidTrack.length;
+  const pressed = (reaches: ReadonlyArray<number>) => {
+    backend.aim(16 * STUD, 0);
+    editor.pointerMove(0, 0);
+    expect(editor.dragStart(0, 0)).toBe(true);
+    const shown = reaches.map((reach) => {
+      backend.aim(reach * STUD, 0);
+      editor.dragMove(0, 0);
+      return editor.snapshot().track?.drag?.pieces ?? 0;
+    });
+    editor.dragEnd(0, 0, 0);
+    return { shown, laid: editor.dump().laidTrack.length };
+  };
+
+  expect(pressed([48, 80, 60, 30, 16])).toEqual({ shown: [2, 4, 3, 1, 0], laid });
+  expect(pressed([])).toEqual({ shown: [], laid: laid + 1 });
+}, 120_000);
+
 it("lays a piece onto a road plate's roadway, reports it unsupported, and says why", async () => {
   const { editor, backend } = await startEditor([]);
   await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);

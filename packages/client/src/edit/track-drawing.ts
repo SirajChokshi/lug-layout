@@ -6849,6 +6849,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.drag !== null;
   }
 
+  dragLaidAny(): boolean {
+    return this.drag?.laidAny ?? false;
+  }
+
   currentDrag(): object | null {
     return this.drag;
   }
