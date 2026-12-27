@@ -45,6 +45,7 @@ import {
   type EngineReply,
   type EditorAnswer,
   type SlantedOpening,
+  type WantedShape,
   type KernelConnectorModel,
   type TileAlignInput,
   type TilingCover,
@@ -590,6 +591,7 @@ export class LayoutLink {
   private readonly waiters: Array<(error?: Error) => void> = [];
   private readonly runningWaiters: Array<() => void> = [];
   private readonly laidListeners: Array<() => void> = [];
+  private shapesListener: ((wanted: ReadonlyArray<WantedShape>) => void) | null = null;
   private closureListener: ((step: ClosureStepped) => void) | null = null;
   private envelopeListener: ((reply: EnvelopeReply) => void) | null = null;
   private supportAnswer: Extract<EngineReply, { kind: "support" }> | null = null;
@@ -942,6 +944,10 @@ export class LayoutLink {
     return this.endpoint;
   }
 
+  onShapesWanted(listener: (wanted: ReadonlyArray<WantedShape>) => void): void {
+    this.shapesListener = listener;
+  }
+
   onAnswers(listener: () => void): void {
     this.listeners.push(listener);
   }
@@ -963,6 +969,9 @@ export class LayoutLink {
       }
       case "failed":
         this.workerFailed(reply.reason);
+        return;
+      case "shapesWanted":
+        this.shapesListener?.(reply.wanted);
         return;
       case "twins":
         for (let k = 0; k < reply.roles.length; k++) {

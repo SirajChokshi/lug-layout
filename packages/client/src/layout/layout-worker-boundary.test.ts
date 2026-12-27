@@ -1,13 +1,16 @@
 import { LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
+import { IDBFactory } from "fake-indexeddb";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { PartSolids } from "../catalog/part-solids.ts";
+import { PlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
-import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
+import { LAYOUT_LINK, LAYOUT_MODULE, PLACEABLE_CATALOG, PLAN_SERVICE } from "../tokens.ts";
 import {
   editorOn,
   holdingYard,
@@ -23,6 +26,7 @@ const CHECKED_WITHIN_FRAMES = 20;
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -202,6 +206,7 @@ it("leaves a busy worker alone while nothing is owed, and restarts one that stay
   editor.pointerMove(0, 0);
   vi.advanceTimersByTime(SILENCE_MS);
   vi.useRealTimers();
+  vi.restoreAllMocks();
   await settle(wires);
 
   expect({
@@ -730,3 +735,163 @@ it("lays a whole run of track in the layout worker after one round of questions,
     ),
   ).toEqual([]);
 }, 120_000);
+
+const USER_FILES = new URL("../../../test-fixtures/user-files/", import.meta.url);
+const LAMP_SEAT = { x: 0, z: 0, yPlates: 1, rot: 0 };
+const SQUARE_SOCKET = [
+  ["[secs=R 6 4]", "[secs=S 6 4]"],
+  [
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud4.dat",
+    [
+      "1 16 6.25 0 0 0.25 0 0 0 -4 0 0 0 6.5 box5.dat",
+      "1 16 -6.25 0 0 0.25 0 0 0 -4 0 0 0 6.5 box5.dat",
+      "1 16 0 0 6.25 6 0 0 0 -4 0 0 0 0.25 box5.dat",
+      "1 16 0 0 -6.25 6 0 0 0 -4 0 0 0 0.25 box5.dat",
+    ].join("\n"),
+  ],
+] as const;
+
+function squared(text: string): string {
+  return SQUARE_SOCKET.reduce((edited, [round, square]) => edited.replace(round, square), text);
+}
+
+async function userFileOn(
+  wires: Wire[],
+  editor: IEditor,
+  name: string,
+  edited: (text: string) => string = (text) => text,
+): Promise<string> {
+  const text = await readFile(new URL(name, USER_FILES), "utf8");
+  return importedOn(wires, editor, name, new TextEncoder().encode(edited(text)));
+}
+
+function catalogOf(container: Container): PlaceableCatalog {
+  const catalog = container.get(PLACEABLE_CATALOG);
+  if (!(catalog instanceof PlaceableCatalog)) throw new Error("the catalog is another class");
+  return catalog;
+}
+
+function shapesSupplied(wires: Wire[]): number {
+  return wires
+    .flatMap((wire) => wire.sent)
+    .filter((request) => request.kind === "engine" && request.call.op === "slantedParts").length;
+}
+
+async function suppliedHover(wires: Wire[], editor: IEditor, supplied: number) {
+  for (let k = 0; k < SETTLE_ROUNDS && shapesSupplied(wires) < supplied; k++) await settle(wires);
+  return settledHover(wires, editor);
+}
+
+it("seats a user's own lamp between the prongs around the stud it joins once the worker has both shapes, and refuses a wider lamp that would cut those prongs", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, backend } = opened;
+  const socket = await userFileOn(wires, editor, "my-lamp-socket.mpd");
+  const lamp = await userFileOn(wires, editor, "my-lamp.mpd");
+  const wideLamp = await userFileOn(wires, editor, "my-wide-lamp.mpd");
+  await heldInAssistBeside(wires, opened, socket, lamp, 0, 0);
+  const seated = await suppliedHover(wires, editor, 2);
+  await pumped(wires, chosen(editor, wideLamp));
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const refused = await suppliedHover(wires, editor, 3);
+
+  expect({
+    supplied: shapesSupplied(wires),
+    seated: { pose: seated?.pose, accepted: seated?.accepted, joints: seated?.joints },
+    refused: { accepted: refused?.accepted, joints: refused?.joints },
+  }).toEqual({
+    supplied: 3,
+    seated: { pose: LAMP_SEAT, accepted: true, joints: 1 },
+    refused: { accepted: false, joints: 0 },
+  });
+}, 240_000);
+
+it("seats a user's own lamp with a square socket between its prongs in a world that already holds a hitch turned off the lattice", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, backend } = opened;
+  declareOutsideParts("my-angled-ball-hitch.ldr", ["ldraw:14417"]);
+  const hitch = await userFileOn(wires, editor, "my-angled-ball-hitch.ldr");
+  const socket = await userFileOn(wires, editor, "my-lamp-socket.mpd");
+  const lamp = await userFileOn(wires, editor, "my-lamp.mpd", squared);
+  await pumped(wires, chosen(editor, hitch));
+  backend.aim(20 * STUD_LDU, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(wires, editor);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  const before = shapesSupplied(wires);
+  await heldInAssistBeside(wires, opened, socket, lamp, 0, 0);
+  const seated = await suppliedHover(wires, editor, before + 2);
+
+  expect({
+    placed: editor.snapshot().placements,
+    pose: seated?.pose,
+    accepted: seated?.accepted,
+    joints: seated?.joints,
+  }).toEqual({ placed: 2, pose: LAMP_SEAT, accepted: true, joints: 1 });
+}, 240_000);
+
+it("seats a user's own lamp once a shape that didn't download arrives", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, container } = opened;
+  const socket = await userFileOn(wires, editor, "my-lamp-socket.mpd");
+  const lamp = await userFileOn(wires, editor, "my-lamp.mpd");
+  const catalog = catalogOf(container);
+  const missing = vi.spyOn(catalog.partSolids(), "readiness").mockReturnValue("missing");
+  const { placement } = await heldInAssistBeside(wires, opened, socket, lamp, 0, 0);
+  missing.mockRestore();
+  catalog["notify"]();
+  const seated = await suppliedHover(wires, editor, 2);
+
+  expect({
+    missing: placement?.accepted,
+    arrived: { pose: seated?.pose, accepted: seated?.accepted, joints: seated?.joints },
+  }).toEqual({
+    missing: false,
+    arrived: { pose: LAMP_SEAT, accepted: true, joints: 1 },
+  });
+}, 240_000);
+
+it("drops the overlap a reopened world finds between a user's own lamp and its prongs once both shapes arrive", async () => {
+  const indexedDb = new IDBFactory();
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true, indexedDb);
+  const { editor } = opened;
+  const socket = await userFileOn(wires, editor, "my-lamp-socket.mpd");
+  const lamp = await userFileOn(wires, editor, "my-lamp.mpd");
+  await heldInAssistBeside(wires, opened, socket, lamp, 0, 0);
+  await suppliedHover(wires, editor, 2);
+  editor.click(0, 0, 0);
+  await vi.waitFor(async () => {
+    await settle(wires);
+    expect(editor.snapshot()).toMatchObject({ placements: 2, unsavedEdits: false });
+  });
+  editor.dispose();
+
+  const missing = vi.spyOn(PartSolids.prototype, "readiness").mockReturnValue("missing");
+  const again: Wire[] = [];
+  const reopened = await editorOn(again, true, indexedDb);
+  const catalog = catalogOf(reopened.container);
+  const plans = reopened.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const overlaps = async (count: number) => {
+    await vi.waitFor(async () => {
+      await settle(again);
+      expect(plans.unmeasuredCount(planId)).toBe(0);
+      expect(plans.issues(planId).filter(({ rule }) => rule === "overlap")).toHaveLength(count);
+    });
+    return count;
+  };
+  const withoutShapes = await overlaps(2);
+  missing.mockRestore();
+  catalog["notify"]();
+
+  expect({
+    placements: reopened.editor.snapshot().placements,
+    withoutShapes,
+    withShapes: await overlaps(0),
+  }).toEqual({ placements: 2, withoutShapes: 2, withShapes: 0 });
+}, 240_000);

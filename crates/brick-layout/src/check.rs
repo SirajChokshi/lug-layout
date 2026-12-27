@@ -6,7 +6,7 @@ use crate::bodies::{BodyError, BodyWorld, CellScan, HeldBody};
 use crate::bridge::Proposals;
 use crate::face::Gender;
 use crate::ids::{PartKey, PlacementId};
-use crate::mate_zones::{Engagement, MateRow, ANY_INSTANCE};
+use crate::mate_zones::{holds_the_line, Engagement, MateRow, ANY_INSTANCE};
 use crate::placed::Region;
 use crate::plugin::LayoutPlugins;
 use crate::pose::LatticePose;
@@ -553,7 +553,7 @@ impl Checker {
         )? {
             return Ok(true);
         }
-        Ok(query
+        let named = query
             .plugin_mates
             .iter()
             .chain(self.slanted.iter().map(|(mate, _)| mate))
@@ -561,7 +561,33 @@ impl Checker {
                 mate.held_instance == instance
                     && mate.owner == hit.owner as u32
                     && mate.instance == hit.instance as u32
-            }))
+            });
+        Ok(named || self.stud_joins_hit(worlds, query)?)
+    }
+
+    fn stud_joins_hit(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        query: &CheckQuery<'_>,
+    ) -> Result<bool, CheckError> {
+        let hit = self.hit;
+        let Some(theirs) = worlds.bodies.placed_part_box(hit.owner, hit.instance) else {
+            return Ok(false);
+        };
+        self.gather(worlds.solver, query, Mates::NamingOwners)?;
+        let part = query.solver_part;
+        let facts = worlds.solver.facts(part).unwrap_or_default();
+        for mate in self.mates.iter().filter(|mate| mate.partner == hit.owner) {
+            let fact = fact_of(facts, part, mate.connector)?;
+            let holds = fact.instance == hit.candidate_instance
+                && mate.spanned.is_some_and(|spanned| {
+                    holds_the_line(&theirs, &engagement(&fact, &spanned, worlds.shapes))
+                });
+            if holds {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn gather(

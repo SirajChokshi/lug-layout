@@ -334,6 +334,12 @@ export class PlanFacts {
     }
   }
 
+  noteShapesArrived(): void {
+    for (const model of this.placed.models()) {
+      if (model.facts[FACT_OVERLAP_SEGMENT] === MODEL_SEGMENT) this.dirty.add(model);
+    }
+  }
+
   noteReplaced(removed: ReadonlyArray<PlacedModel>, added: ReadonlyArray<PlacedModel>): void {
     for (let i = 0; i < added.length; i++) {
       const from = removed[i];

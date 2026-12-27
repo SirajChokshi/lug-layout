@@ -46,11 +46,13 @@ import {
   type WalkScratch,
   type WalkSolver,
 } from "./kernel-placement-walk.ts";
-import type { StagedBody, StagedModel, WorkerEditCheck } from "./layout-protocol.ts";
+import type { StagedBody, StagedModel, WantedShape, WorkerEditCheck } from "./layout-protocol.ts";
 import { instanceRotations, withInstanceRotations } from "../instance-rotations.ts";
 import { TwinProfiles } from "../layout-twin-profiles.ts";
 
 export const SETTLED_AT_ONCE = 0;
+
+const NO_WANTED_SHAPES: ReadonlyArray<WantedShape> = [];
 
 export type SearchStep = "settled" | "running" | "stale";
 
@@ -1699,6 +1701,22 @@ export class KernelSearchWorld {
     const placed = this.placed.get(placement) ?? this.fixed.get(placement);
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
     return placed;
+  }
+
+  wantedShapes(defined: ReadonlyMap<number, WorldBody>): ReadonlyArray<WantedShape> {
+    const pairs = this.kernel.wantedShapes(this.bodies);
+    if (pairs === null) return NO_WANTED_SHAPES;
+    const bodyOfKey = new Map<number, number>();
+    for (const [id, body] of defined) {
+      const key = this.bodyKeys.get(body);
+      if (key !== undefined) bodyOfKey.set(key, id);
+    }
+    const wanted: WantedShape[] = [];
+    for (let at = 0; at < pairs.length; at += 2) {
+      const body = bodyOfKey.get(pairs[at] ?? 0);
+      if (body !== undefined) wanted.push({ body, instance: pairs[at + 1] ?? 0 });
+    }
+    return wanted;
   }
 
   slantedOf(body: WorldBody): object {

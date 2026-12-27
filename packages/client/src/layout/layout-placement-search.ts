@@ -18,6 +18,7 @@ import {
   type ModelTrackPiece,
   type OverlapHit,
   type PartInstances,
+  type PartSolid,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
@@ -60,6 +61,11 @@ export interface IPlacementSearch {
   insertFixed(owner: number, model: ModelConnectors): void;
   removeFixed(owner: number): void;
   clear(): void;
+  supplyShapes(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void;
   search(
     body: PlacementBody,
     window: PlacementWindow,
@@ -133,6 +139,7 @@ const NO_OVERRIDES: StrandingOverrides = new Map();
 const PART_BOX_INTS = 6;
 const NO_PART_BOXES: PartBoxes = { boxes: new Int32Array(0) };
 const FIXED_TAG = -2;
+const SHAPES_TAG = -3;
 const AIM_WORDS = 32;
 const EVERY_TURN = 4;
 const NEXT_TURN = 1;
@@ -310,6 +317,15 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.edits++;
     this.link.editWords().push(owner);
     this.link.edit(LAYOUT_EDIT.removeFixed);
+  }
+
+  supplyShapes(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void {
+    this.link.slantedParts(body, parts, solids);
+    this.link.changeWorld(Float64Array.of(SHAPES_TAG, ++this.edits), 2);
   }
 
   clear(): void {

@@ -2800,6 +2800,10 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `my-grouped-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `my-grouped-socket.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-hitched-trailer.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-lamp-socket.mpd` | `my-lamp-socket.mpd` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-lamp-socket.mpd` | `my-lamp-socket.dat` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-lamp.mpd` | `my-lamp.mpd` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-lamp.mpd` | `my-lamp.dat` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `my-long-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
 | `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
@@ -2834,6 +2838,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `my-upright-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
 | `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
+| `packages/test-fixtures/user-files/my-wide-lamp.mpd` | `my-wide-lamp.mpd` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-wide-lamp.mpd` | `my-wide-lamp.dat` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-02 Synthetic model built from official LDraw library parts 3811, 3001 and 3031 |
 
 ## Hand-edited worlds

@@ -387,6 +387,7 @@ struct MemoKey {
     solver: u32,
     part: PartKey,
     revision: u32,
+    shapes: u32,
     moving: Option<i32>,
 }
 
@@ -742,6 +743,7 @@ impl Walker {
                 solver: aim.solver,
                 part: aim.solver_part,
                 revision: aim.revision,
+                shapes: worlds.bodies.shapes_revision(),
                 moving: aim.moving,
             },
             worlds.bodies.withheld(),
@@ -1085,7 +1087,7 @@ impl Walker {
             }
             if self.memo.verdict[slot] == 0 {
                 let op = CheckOp::Walk {
-                    exemptable: proposed,
+                    exemptable: proposed || dense > 0,
                 };
                 let checked = self.check_at(worlds, checker, &flight.aim, pose, op)?;
                 self.memo.verdict[slot] = if checked.blocked { BLOCKED } else { FREE };

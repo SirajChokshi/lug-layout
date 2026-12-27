@@ -734,6 +734,7 @@ export type LayoutReply =
       readonly lattices: Readonly<Record<string, number | null>>;
     }
   | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "shapesWanted"; readonly wanted: ReadonlyArray<WantedShape> }
   | {
       readonly kind: "twins";
       readonly firstShape: number;
@@ -913,6 +914,11 @@ export type EngineReply =
       readonly firstShape?: number;
       readonly shapes?: ShapeDefinitions | null;
     };
+
+export interface WantedShape {
+  readonly body: number;
+  readonly instance: number;
+}
 
 export interface SlantedOpening {
   readonly body: readonly [number, number] | null;

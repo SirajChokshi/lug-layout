@@ -255,6 +255,7 @@ pub enum Votes {
 pub enum Mates {
     All,
     NamingParts,
+    NamingOwners,
     Family(u32),
 }
 
@@ -889,6 +890,7 @@ impl ConnectionSolver {
             let wanted = match which {
                 Mates::All => true,
                 Mates::NamingParts => family.names_partner_parts(),
+                Mates::NamingOwners => !family.names_partner_parts(),
                 Mates::Family(only) => only as usize == f,
             };
             if !wanted {

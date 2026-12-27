@@ -189,7 +189,11 @@ export async function settle(wires: Wire[]): Promise<void> {
   }
 }
 
-export async function editorOn(wires: Wire[], libraryRecords = false) {
+export async function editorOn(
+  wires: Wire[],
+  libraryRecords = false,
+  indexedDb: IDBFactory = new IDBFactory(),
+) {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const backend = new AimedBackend();
   const container = new Container();
@@ -208,7 +212,7 @@ export async function editorOn(wires: Wire[], libraryRecords = false) {
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(INDEXED_DB).toConstantValue(indexedDb);
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);
   container

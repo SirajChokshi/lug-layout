@@ -1,0 +1,17 @@
+0 FILE my-lamp.mpd
+0 my-lamp.mpd, a user's own lamp that fits between the prongs of my-lamp-socket.mpd
+0 Name: my-lamp.mpd
+0 Author: lug-layout tests
+1 46 0 0 0 1 0 0 0 1 0 0 0 1 my-lamp.dat
+0 NOFILE
+0 FILE my-lamp.dat
+0 my-lamp.dat, a user's own lamp that fits between the prongs of my-lamp-socket.mpd
+0 Name: my-lamp.dat
+0 Author: lug-layout tests
+0 !LDRAW_ORG Unofficial_Part
+0 BFC CERTIFY CCW
+0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4]
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud4.dat
+1 16 0 -4 0 6 0 0 0 -8 0 0 0 6 box5.dat
+4 16 -6 -4 6 6 -4 6 6 -4 -6 -6 -4 -6
+0 NOFILE

@@ -1,9 +1,10 @@
 import type { ConnectorTable } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import type { Placeable } from "../edit/placeable.ts";
 
 export const SLANTED_CONNECTOR_FLOATS = 11;
 export const SLANTED_JOINT_FLOATS = 7;
-export const SLANTED_PART_FLOATS = 13;
+const SLANTED_PART_FLOATS = 13;
 const SEAT_HEADER_FLOATS = 13;
 const PLACED_POSE_FLOATS = 7;
 const MODEL_HEADER_FLOATS = 2;
@@ -74,6 +75,19 @@ export function rawSlanted(
     }
   }
   return out;
+}
+
+export function posedParts({
+  partTransforms: { count, partIndex, matrices },
+}: Pick<Placeable, "partTransforms">): Float64Array {
+  const parts = new Float64Array(1 + count * SLANTED_PART_FLOATS);
+  parts[0] = count;
+  for (let i = 0; i < count; i++) {
+    const at = 1 + i * SLANTED_PART_FLOATS;
+    parts[at] = partIndex[i] ?? 0;
+    parts.set(matrices.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS), at + 1);
+  }
+  return parts;
 }
 
 export function rawHasSlanted(raw: Float64Array): boolean {
