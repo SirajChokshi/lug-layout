@@ -59637,6 +59637,72 @@ describe("BlueBrick maps", () => {
   );
 });
 
+async function editorWithMySiding() {
+  const started = await startImportingEditor();
+  const siding = await importUserFile(started.editor, MY_SIDING, MY_SIDING_FILE);
+  await placer(started.editor, started.backend)(siding, SIDING_AT.x, SIDING_AT.z);
+  started.editor.chooseItem(null);
+  return { ...started, siding: `${siding} ${SIDING_AT.x},${SIDING_AT.z} y0` };
+}
+
+function modelsOnLayers(editor: IEditor, container: Container) {
+  const { placements, trackEnds } = editor.dump();
+  const layers = container.get(LAYER_SERVICE).table();
+  return {
+    models: posesOf(editor),
+    trackEnds: trackEnds.length,
+    on: [...new Set(placements.layer)].map((id) => layers.layer(id)?.name),
+    layers: layers.layers.map(({ name }) => name),
+  };
+}
+
+describe("a user's module that carries its own track", () => {
+  it("goes when opening the plan file that brought it is undone, and comes back when that's redone", async () => {
+    const { editor, container, siding } = await editorWithMySiding();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: 0, maxX: 640, maxZ: 1280 });
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    const saved = await editor.exportPlan(planId);
+    if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+    const show = await startImportingEditor();
+    expect(await show.editor.openPlan({ name: saved.fileName, bytes: saved.bytes })).toBe(true);
+    const opened = modelsOnLayers(show.editor, show.container);
+    show.editor.undo(0);
+    const undone = modelsOnLayers(show.editor, show.container);
+    show.editor.redo(0);
+
+    const withPlan = {
+      models: [siding],
+      trackEnds: 2,
+      on: ["Parts"],
+      layers: ["Tables", "Parts", "Notes"],
+    };
+    expect({ opened, undone, redone: modelsOnLayers(show.editor, show.container) }).toEqual({
+      opened: withPlan,
+      undone: { models: [], trackEnds: 0, on: [], layers: ["Parts", "Notes"] },
+      redone: withPlan,
+    });
+  }, 240_000);
+
+  it("moves onto its builder's own layer, and back when that's undone", async () => {
+    const { editor, backend, container, siding } = await editorWithMySiding();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const ada = roster.add("Ada");
+    if (!ada.ok) throw new Error("Ada wasn't added");
+    selectAt(editor, backend, SIDING_AT.x, SIDING_AT.z);
+    editor.labelSelection({ owner: ada.value }, 0);
+    editor.moveBuilderToOwnLayer(ada.value, 0);
+    const moved = modelsOnLayers(editor, container);
+    editor.undo(0);
+
+    const placed = { models: [siding], trackEnds: 2 };
+    expect({ moved, undone: modelsOnLayers(editor, container) }).toEqual({
+      moved: { ...placed, on: ["Ada"], layers: ["Parts", "Notes", "Ada"] },
+      undone: { ...placed, on: ["Parts"], layers: ["Parts", "Notes"] },
+    });
+  }, 240_000);
+});
+
 const MY_SIDING_RUN = [
   "0 My siding, one 9V straight",
   "0 Name: my-siding.ldr",
