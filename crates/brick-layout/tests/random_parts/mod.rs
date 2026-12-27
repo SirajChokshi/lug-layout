@@ -111,19 +111,27 @@ pub fn any_part(random: &mut Random) -> Part {
             let [at_x, at_z] = [x, z].map(|along| along * FULL + HALF);
             let [stud_x, tube_x] = [0; 2].map(|_| at_x - random.among(&[0, 0, 0, 0, 0, HALF]));
             let upright = !bare && random.below(6) < studded;
-            let sunk = random.below(8) == 0;
             if upright {
-                let shape = random.among(&[STUD, STUD, STUD, LOW_STUD, AXLE_STUD]);
-                let root = if sunk { middle } else { top };
-                connectors.push(connector([stud_x, root, at_z], POS_Y, shape));
+                let roots: &[i32] = match random.below(8) {
+                    0 => &[middle],
+                    1 => &[middle, top],
+                    _ => &[top],
+                };
+                for &root in roots {
+                    let shape = random.among(&[STUD, STUD, STUD, LOW_STUD, AXLE_STUD]);
+                    connectors.push(connector([stud_x, root, at_z], POS_Y, shape));
+                }
             }
             if !bare && random.below(6) < hollow {
-                let entrance = match random.below(5) {
-                    0 => middle - 1,
-                    1 => middle,
-                    _ => bottom,
+                let entrances: &[i32] = match random.below(6) {
+                    0 => &[middle - 1],
+                    1 => &[middle],
+                    2 => &[middle, bottom],
+                    _ => &[bottom],
                 };
-                connectors.push(connector([tube_x, entrance, at_z], NEG_Y, TUBE));
+                for &entrance in entrances {
+                    connectors.push(connector([tube_x, entrance, at_z], NEG_Y, TUBE));
+                }
             }
             if holed && !bare {
                 let last = x + 1 == from_x + wide;
