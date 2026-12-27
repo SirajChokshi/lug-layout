@@ -2914,6 +2914,7 @@ export class LayoutKernel {
   private anySlanted = false;
   private readonly slantedOpen = new WeakMap<object, Float64Array>();
   private readonly slantedBodies = new WeakMap<object, readonly [number, number]>();
+  private readonly releasedSlantedBodies = new WeakMap<object, readonly [number, number]>();
   private shapesSent = 0;
   private mated: KernelShapes | null = null;
   private mateSent = 0;
@@ -5717,6 +5718,7 @@ export class LayoutKernel {
     const known = this.slantedBodies.get(body.studs.model);
     if (known !== undefined && known[0] === world && known[1] === key) return;
     this.slantedBodies.set(body.studs.model, [world, key]);
+    this.releasedSlantedBodies.delete(body.studs.model);
     this.slantedLoaded.delete(body.studs.model);
     this.loadSlanted(body.studs.model);
   }
@@ -5768,6 +5770,11 @@ export class LayoutKernel {
   }
 
   holdSlanted(model: object, raw: Float64Array, slanted: boolean): void {
+    const released = this.releasedSlantedBodies.get(model);
+    if (released !== undefined) {
+      this.slantedBodies.set(model, released);
+      this.releasedSlantedBodies.delete(model);
+    }
     if (!this.anySlanted && !this.slantedRaw.has(model)) this.slantedModels.push(model);
     this.slantedRaw.set(model, raw);
     this.slantedOpen.delete(model);
@@ -5903,6 +5910,8 @@ export class LayoutKernel {
     this.slantedRaw.delete(model);
     this.slantedOpen.delete(model);
     this.slantedParts.delete(model);
+    const body = this.slantedBodies.get(model);
+    if (body !== undefined) this.releasedSlantedBodies.set(model, body);
     this.slantedBodies.delete(model);
     this.slantedLoaded.delete(model);
     if (this.slantedHeldModel === model) this.slantedHeldModel = null;

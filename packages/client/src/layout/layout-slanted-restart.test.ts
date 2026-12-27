@@ -158,6 +158,31 @@ it.each([
     if (otherPlacement === undefined) throw new Error("the second torso wasn't placed");
     expect(wires[0]?.session?.search.has(otherPlacement)).toBe(true);
 
+    const sharedIds = [torso, arm].map((item) => link.bodyId(bodyOf(item)));
+    for (const item of [torso, arm]) {
+      const placeable = editor["slantedParts"].get(bodyOf(item).studs.model);
+      if (!placeable) throw new Error(`${item} isn't in the catalog`);
+      editor["studsLanded"](placeable, placeable);
+      editor["connectedOf"](placeable);
+    }
+    link.flush();
+    await frames();
+    editor["stageSlantedParts"]();
+    link.flush();
+    await frames();
+    expect([torso, arm].map((item) => link.bodyId(bodyOf(item)))).toEqual(sharedIds);
+    const currentSession = wires[wires.length - 1]?.session;
+    if (!currentSession) throw new Error("the layout worker hasn't started");
+    for (const item of [torso, arm]) {
+      const body = currentSession["bodies"].get(link.bodyId(bodyOf(item)));
+      if (!body) throw new Error(`${item} isn't in the layout worker`);
+      expect(
+        currentSession["kernel"].slantedBodyOf(currentSession.search.slantedOf(body)),
+      ).toBeDefined();
+    }
+    expect(await armHover(arm)).toEqual(seated);
+    expect([torso, other, arm].map(state)).toEqual(before);
+
     await restart();
     expect([torso, other, arm].map(state)).toEqual(before);
     expect(await armHover(arm)).toEqual(seated);
