@@ -5780,7 +5780,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     tablePlates: number,
     moving: ReadonlySet<number>,
   ): boolean {
-    const field = this.bands.solid(tablePlates, tablePlates);
+    const field = this.bands.lyingAt(tablePlates);
     const rect = this.rectOutline;
     const box = this.collisionBox;
     const cell = this.tableCell;
@@ -9665,7 +9665,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private keepTableField(): void {
-    this.bands.solid(RESTS_ON_TABLE_Y_PLATES, RESTS_ON_TABLE_Y_PLATES);
+    this.bands.lyingAt(RESTS_ON_TABLE_Y_PLATES);
   }
 
   levelRaisedPieces(change: TrackChange): ReadonlyArray<RaisedPiece> {

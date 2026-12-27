@@ -15721,6 +15721,31 @@ describe("display stage", () => {
       stage: { minX: -480, minZ: -480, maxX: 1600, maxZ: 480 },
     });
   }, 240_000);
+
+  it("doesn't say the table grows to take a model held past its edge once a plan has tables of its own, which stay the size they were drawn", async () => {
+    const { editor, backend, frame, baseplate, container } = await editorWithUsersBaseplate();
+    await placer(editor, backend)(baseplate, 0, 0);
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -320, minZ: -320, maxX: 320, maxZ: 320 });
+    plans.updatePlan(planId, { roomWidthMm: 1024, roomDepthMm: 1024 });
+    await chosen(editor, baseplate);
+    const heldAt = async (x: number) => {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      return placementFeedback(editor.snapshot())?.lines.map(lineText);
+    };
+    const pastTheTable = await heldAt(660);
+    const pastThePlan = await heldAt(2600);
+    editor.click(0, 0, 0);
+    const tables = plans.plans()[0]?.footprint.tables.map(({ rect }) => [rect.width, rect.depth]);
+
+    expect({ pastTheTable, pastThePlan, tables }).toEqual({
+      pastTheTable: ["would stand off the tables"],
+      pastThePlan: [],
+      tables: [[256, 256]],
+    });
+  }, 240_000);
 });
 
 it("grows the room with a table enlarged past either of its walls in the same undo step, and leaves the room alone when the table shrinks", async () => {
@@ -52562,6 +52587,47 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   expect(pierBack).toBe(0);
   expect(undone).toEqual({ laid: laid - 1, piers: laid - 1 });
   expect(layoutState(editor)).toEqual(before);
+}, 180_000);
+
+it("counts the piers it builds under track one or two plates up as standing on the bare table, as it does under higher track, once laid and when the world is opened again", async () => {
+  const repository = new MemoryRepository();
+  const opened = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    });
+  const laying = await opened();
+  const plans = laying.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: -40 * STUD,
+    minZ: -20 * STUD,
+    maxX: 40 * STUD,
+    maxZ: 60 * STUD,
+  });
+  laying.editor.chooseItem(TRACK_ITEM_ID);
+  for (const plates of [1, 2, 3]) {
+    laying.editor.raiseTrack(1);
+    const z = (plates - 1) * 16 * STUD;
+    await layRaised(laying.editor, laying.backend, [-24 * STUD, z], [24 * STUD, z]);
+  }
+  const judged = async ({ editor, container }: Awaited<ReturnType<typeof opened>>) => {
+    const shown = container.get(PLAN_SERVICE);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await vi.waitFor(() => expect(shown.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      piers: placedImports(editor).map(({ yPlates }) => yPlates),
+      unsupported: planVerdict(shown, planId).unsupported,
+    };
+  };
+  const laid = await judged(laying);
+  await vi.waitFor(() => expect(laying.editor.snapshot().world?.save).toBe("saved"));
+  const reopened = await judged(await opened());
+
+  const standing = { piers: Array.from({ length: 9 }, () => 0), unsupported: [] };
+  expect({ laid, reopened }).toEqual({ laid: standing, reopened: standing });
 }, 180_000);
 
 const MY_RAISED_BRIDGE = "my-raised-bridge.ldr";
