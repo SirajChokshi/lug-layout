@@ -2823,6 +2823,7 @@ interface ScratchTrackSkip extends TrackSkip {
 
 interface HeldGroup extends GroupEdit {
   readonly kind: "move" | "paste";
+  readonly alone?: boolean;
   readonly frameModel: number | null;
   readonly frame: PlacementPose;
   readonly grabX: number;
@@ -24984,6 +24985,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdGroup({
       ...edit,
       kind: "move",
+      alone,
       frameModel,
       frame: frameModel === null ? WORLD_FRAME : (edit.models[frameModel]?.pose ?? WORLD_FRAME),
       grabX: grab.x + this.grabShiftX,
@@ -25382,7 +25384,7 @@ export class Editor implements IEditor, IEditedWorld {
     let edit: GroupEdit;
     if (held.kind === "move") {
       edit = {
-        ...this.groupEdit(this.selection.acting, "move"),
+        ...this.groupEdit(this.selection.acting, "move", held.alone),
         models: held.models,
         pieces: held.pieces,
         trains: held.trains,
