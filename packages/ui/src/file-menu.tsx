@@ -37,10 +37,13 @@ function plural(count: number, one: string, many: string): string {
 export function exportWorldFile(editor: IEditor): void {
   void editor.exportWorld().then((exported) => {
     try {
-      downloadBlob(
-        exported.fileName,
-        new Blob([exported.bytes.slice()], { type: "application/zip" }),
-      );
+      const bytes = exported.bytes;
+      const buffer = bytes.buffer;
+      const data =
+        buffer instanceof ArrayBuffer
+          ? new Uint8Array(buffer, bytes.byteOffset, bytes.byteLength)
+          : bytes.slice();
+      downloadBlob(exported.fileName, new Blob([data], { type: "application/zip" }));
     } catch (error) {
       exported.undelivered(error);
       return;
