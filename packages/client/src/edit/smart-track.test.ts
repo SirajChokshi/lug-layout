@@ -120,6 +120,19 @@ const USERS_MAIN = [
   "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
   ...Array.from({ length: 12 }, (_v, i) => `1 72 ${160 + 320 * i} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
 ].join("\n");
+const USERS_WIDE_YARD_FILE = "my-wide-yard.ldr";
+const USERS_WIDE_YARD_LINES_STUDS = [0, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352];
+const USERS_WIDE_YARD = [
+  "0 My wide yard",
+  `0 Name: ${USERS_WIDE_YARD_FILE}`,
+  "0 Author: Brick Railroad tests, a user's own yard of eleven 9V lines side by side",
+  ...USERS_WIDE_YARD_LINES_STUDS.flatMap((line) =>
+    Array.from(
+      { length: 20 },
+      (_v, i) => `1 72 ${320 * i - 3040} 0 ${-20 * line} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    ),
+  ),
+].join("\n");
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -1609,6 +1622,30 @@ it(
     expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: "spacing" });
     expect(wider.drawn.outcome.change).toEqual({ lift: [], lay: [] });
     expect(wider.faults).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke that leaves one line of a user's own wide yard, crosses seven more and stops on the next lays nothing when no branch reaches it, and never a switch far from the press",
+  async () => {
+    const layout = drawing(true);
+    await laidAsTrack(layout, USERS_WIDE_YARD_FILE, USERS_WIDE_YARD);
+    const { view, lifted, laid } = stroke(
+      layout,
+      polyline([
+        [-10, 0.4],
+        [32, 10.2],
+        [60, 40],
+        [60, 288.4],
+      ]),
+    );
+
+    expect({ closure: view?.closure, lifted, laid }).toEqual({
+      closure: "blocked",
+      lifted: [],
+      laid: [],
+    });
   },
   TIMEOUT_MS,
 );

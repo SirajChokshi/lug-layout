@@ -242,6 +242,8 @@ const NO_RUN_FRAME: TrackFrame = { id: 0, xLdu: 0, zLdu: 0 };
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
 const LOOP_BACK_PIECES = 4;
 
+type OwnedRun = { -readonly [Key in keyof FollowedRun]: FollowedRun[Key] };
+
 interface MovedStroke {
   readonly xLdu: number;
   readonly zLdu: number;
@@ -504,6 +506,13 @@ export class TrackDrag {
   );
   private readonly at = new Float64Array(2);
   private readonly missSpan = new Float64Array(2);
+  private readonly ownRun: OwnedRun = {
+    moves: NO_MOVES,
+    progressLdu: new Float64Array(0),
+    blocked: null,
+    blocker: NO_OBSTACLE,
+    joined: false,
+  };
   private field: DragField;
   private site: StrokeSite;
   private seatsPending: boolean;
@@ -695,7 +704,7 @@ export class TrackDrag {
     this.target = target;
     this.goal = goal?.pose ?? null;
     this.withheld = null;
-    const followed = this.router.follow(start, stroke, this.site, goal);
+    const followed = this.owned(this.router.follow(start, stroke, this.site, goal));
     const back = goal && !followed.joined ? this.backFrom(start, stroke, goal) : null;
     const planned = back ? null : this.smartPlan(start, stroke, followed, goal);
     const drawn =
@@ -810,6 +819,19 @@ export class TrackDrag {
     const goal: StrokeGoal = { pose, owner };
     this.lastGoal = goal;
     return goal;
+  }
+
+  private owned({ moves, progressLdu, blocked, blocker, joined }: FollowedRun): FollowedRun {
+    const { ownRun } = this;
+    if (ownRun.progressLdu.length !== progressLdu.length) {
+      ownRun.progressLdu = new Float64Array(progressLdu.length);
+    }
+    ownRun.progressLdu.set(progressLdu);
+    ownRun.moves = moves;
+    ownRun.blocked = blocked;
+    ownRun.blocker = blocker;
+    ownRun.joined = joined;
+    return ownRun;
   }
 
   private keepFollowed(followed: FollowedRun): void {
