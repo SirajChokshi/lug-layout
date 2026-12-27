@@ -4652,6 +4652,19 @@ describe("a chunk whose rows have rested", () => {
     },
   );
 
+  it.each<ChunkTier>(["near", "mid"])(
+    "has its merged mesh at %s write the outline ids its vertices carry before anything has been drawn with its material",
+    (tier) => {
+      const backend = restingBackend();
+      backend.forceTier(tier);
+      backend.setChunk(1, handedAndSeeThroughChunk());
+      rest(backend);
+
+      const outputs = mergedMeshes(backend).map((mesh) => materialOf(mesh).mrtNode);
+      expect(outputs.map((output) => output?.has("id"))).toEqual([true]);
+    },
+  );
+
   it("asks for no frame until its rows have rested, and for none once they are merged", () => {
     const backend = restingBackend();
     backend.setChunk(1, handedAndSeeThroughChunk());
@@ -4954,6 +4967,32 @@ describe("a chunk whose rows have rested", () => {
     expect(left.map(drawnBy)).toEqual(left.map(() => ({ merged: 1, rows: 0 })));
   });
 
+  it("goes on drawing the rows it could merge as one mesh until the mesh of all its rows is ready", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    const chunk = chunkWith(parts.flatMap((_, i) => [{ part: i }, { part: i }]));
+    const keys = Array.from({ length: HALF_FITTING_CHUNKS }, (_, key) => key);
+    const drawnBy = (key: number) => {
+      const { merged, plainRows } = drawnKinds(shownMeshes(placedRecord(backend, key).group));
+      return { merged, rows: plainRows };
+    };
+    for (const key of keys) backend.setChunk(key, chunk);
+    rest(backend);
+    const partial = keys.find((key) => drawnBy(key).merged > 0 && drawnBy(key).rows > 0);
+    if (partial === undefined) throw new Error("no chunk had to leave rows out");
+    const before = drawnBy(partial);
+
+    for (const key of keys) if (key !== partial) backend.deleteChunk(key);
+    drawUntilRest(backend);
+    vi.advanceTimersByTime(WELL_PAST_REST_MS);
+    const frames = frameByFrame(backend, () => drawnBy(partial));
+
+    const waited = frames.filter(({ rows }) => rows > 0);
+    expect(waited.length).toBeGreaterThan(1);
+    expect(waited).toEqual(waited.map(() => before));
+    expect(drawnBy(partial)).toEqual({ merged: 1, rows: 0 });
+  });
+
   it("draws its whole mid mesh at once on returning from near, where it had to leave rows out", () => {
     const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
     const backend = restingBackend(parts);
@@ -5038,6 +5077,228 @@ describe("a chunk whose rows have rested", () => {
 
     expect(crowded.merged).toBe(false);
     expect(roomier).toEqual({ tier: crowded.tier, merged: true });
+  });
+});
+
+const EYE_HEIGHT_LDU_AT = {
+  near: NEAR_EYE_HEIGHT_LDU,
+  mid: MID_EYE_HEIGHT_LDU,
+  far: FAR_TIER_EYE_HEIGHT_LDU,
+};
+const TIERS_BY_NUMBER: ReadonlyArray<ChunkTier> = ["near", "mid", "far"];
+const LONGEST_WAIT_FOR_OTHERS_MS = 100;
+const QUICK_INSTANCE_MS = 0.25;
+const MANY_CHUNKS = 24;
+
+function lookFromTier(backend: ThreeSceneBackend, tier: ChunkTier): void {
+  showView(backend, 320, EYE_HEIGHT_LDU_AT[tier], 321, 320, 0, 320);
+}
+
+function restedInView(
+  tier: ChunkTier,
+  chunks: ReadonlyArray<ChunkInstances> = [partlyVoxelizedChunk()],
+): ThreeSceneBackend {
+  const backend = restingBackend();
+  backend.forceTier(null);
+  chunks.forEach((chunk, i) => backend.setChunk(i + 1, chunk));
+  lookFromTier(backend, tier);
+  rest(backend);
+  drawUntilRest(backend);
+  return backend;
+}
+
+function drawnAs(backend: ThreeSceneBackend, key = 1) {
+  const { group, tier } = placedRecord(backend, key);
+  const { merged, plainRows } = drawnKinds(shownMeshes(group));
+  return { tier: TIERS_BY_NUMBER[tier], merged, plainRows };
+}
+
+function frameByFrame<Seen>(
+  backend: ThreeSceneBackend,
+  see: (at: number) => Seen,
+  msPerInstance = 1,
+): Seen[] {
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += msPerInstance));
+  const seen: Seen[] = [];
+  while (backend.needsFrame() && seen.length < MOST_MERGING_FRAMES) {
+    backend.renderFrame(frameStats());
+    seen.push(see(now));
+  }
+  clock.mockRestore();
+  return seen;
+}
+
+function trianglesInView(tier: ChunkTier, chunk: ChunkInstances): string[] {
+  const backend = restingBackend();
+  backend.setChunk(1, chunk);
+  backend.forceTier(tier);
+  return drawnPartTriangles(chunkMeshes(backend));
+}
+
+describe("a rested chunk that the view brings to another detail level", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each<{ readonly from: ChunkTier; readonly to: ChunkTier }>([
+    { from: "mid", to: "near" },
+    { from: "near", to: "mid" },
+    { from: "near", to: "far" },
+    { from: "far", to: "mid" },
+  ])(
+    "goes on drawing its merged rows at $from until those for $to are ready, and never draws row by row",
+    ({ from, to }) => {
+      const backend = restedInView(from);
+      const before = drawnAs(backend);
+
+      lookFromTier(backend, to);
+      const frames = frameByFrame(backend, () => drawnAs(backend));
+
+      const waited = frames.filter(({ tier }) => tier === from);
+      expect(before).toEqual({ tier: from, merged: 1, plainRows: 0 });
+      expect(waited.length).toBeGreaterThan(2);
+      expect(frames).toEqual([
+        ...waited.map(() => before),
+        ...frames.slice(waited.length).map(() => ({ tier: to, merged: 1, plainRows: 0 })),
+      ]);
+      expect(drawnAs(backend).tier).toBe(to);
+      expect(drawnPartTriangles(chunkMeshes(backend))).toEqual(
+        trianglesInView(to, partlyVoxelizedChunk()),
+      );
+    },
+  );
+
+  it("passes through mid on its way from far to near, which is ready sooner, and always draws merged rows", () => {
+    const backend = restedInView("far");
+
+    lookFromTier(backend, "near");
+    const frames = frameByFrame(backend, () => drawnAs(backend));
+
+    expect(frames.map(({ tier }) => tier).filter((tier, i, all) => tier !== all[i - 1])).toEqual([
+      "far",
+      "mid",
+      "near",
+    ]);
+    expect(frames.filter(({ plainRows }) => plainRows > 0)).toEqual([]);
+  });
+
+  it("changes level in the same frame as the chunks beside it", () => {
+    const beside = partlyVoxelizedChunk(CHUNK_LDU / 8);
+    const backend = restedInView("mid", [partlyVoxelizedChunk(), beside, beside]);
+
+    lookFromTier(backend, "near");
+    const tiers = frameByFrame(
+      backend,
+      () => [1, 2, 3].map((key) => drawnAs(backend, key).tier).join(" "),
+      QUICK_INSTANCE_MS,
+    );
+
+    expect(new Set(tiers)).toEqual(new Set(["mid mid mid", "near near near"]));
+  });
+
+  it("merges every row at the next level, within the memory budget, when the budget holds one level of the chunks in view but not two", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    const chunk = chunkWith(parts.flatMap((_, i) => [{ part: i }, { part: i }]));
+    const keys = Array.from({ length: HALF_FITTING_CHUNKS / 2 }, (_, key) => key);
+    const shown = () => keys.map((key) => drawnAs(backend, key));
+    const heldBytes = () =>
+      keys
+        .flatMap((key) => placedRecord(backend, key).group.children)
+        .filter((child): child is Mesh => isMergedMesh(child))
+        .reduce((sum, { geometry }) => sum + geometryBytes(geometry), 0);
+    backend.forceTier(null);
+    for (const key of keys) backend.setChunk(key, chunk);
+    lookFromTier(backend, "mid");
+    rest(backend);
+    const before = { shown: shown(), bytes: heldBytes() };
+
+    lookFromTier(backend, "near");
+    drawUntilRest(backend);
+
+    expect(before.shown).toEqual(keys.map(() => ({ tier: "mid", merged: 1, plainRows: 0 })));
+    expect(before.bytes).toBeGreaterThan(MOST_MERGED_BYTES / 2);
+    expect(shown()).toEqual(keys.map(() => ({ tier: "near", merged: 1, plainRows: 0 })));
+    expect(heldBytes()).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+  });
+
+  it("waits no more than a tenth of a second for the chunks beside it", () => {
+    const chunks = Array.from({ length: MANY_CHUNKS }, () => partlyVoxelizedChunk());
+    const backend = restedInView("mid", chunks);
+    const keys = chunks.map((_, i) => i + 1);
+
+    lookFromTier(backend, "near");
+    const frames = frameByFrame(
+      backend,
+      (at) => ({
+        at,
+        near: keys.filter((key) => drawnAs(backend, key).tier === "near").length,
+      }),
+      QUICK_INSTANCE_MS,
+    );
+
+    const [first] = frames;
+    const switched = frames.find(({ near }) => near > 0);
+    if (!first || !switched) throw new Error("no chunk was drawn near");
+    expect(switched.near).toBeLessThan(MANY_CHUNKS);
+    expect(switched.at - first.at).toBeGreaterThan(LONGEST_WAIT_FOR_OTHERS_MS);
+    expect(switched.at - first.at).toBeLessThan(LONGEST_WAIT_FOR_OTHERS_MS * 1.5);
+    expect(keys.map((key) => drawnAs(backend, key))).toEqual(
+      keys.map(() => ({ tier: "near", merged: 1, plainRows: 0 })),
+    );
+  });
+
+  it("keeps the merged mesh it draws, and comes to rest, when the view turns back before the change", () => {
+    const backend = restedInView("mid");
+    const before = mergedMeshes(backend);
+
+    lookFromTier(backend, "near");
+    backend.renderFrame(frameStats());
+    lookFromTier(backend, "mid");
+    const after = frameByFrame(backend, () => mergedMeshes(backend));
+
+    expect(before).toHaveLength(1);
+    expect(after.every(([mesh]) => mesh === before[0])).toBe(true);
+    expect(mergedMeshes(backend)).toEqual(before);
+    expect(drawnAs(backend).tier).toBe("mid");
+    expect(backend.needsFrame()).toBe(false);
+  });
+
+  it("draws at the level the view asks for as soon as an edit replaces its rows", () => {
+    const backend = restedInView("mid");
+    const edited = partlyVoxelizedChunk(HANDED_REBUILD_SHIFT_LDU);
+
+    lookFromTier(backend, "near");
+    backend.renderFrame(frameStats());
+    backend.setChunk(1, edited);
+    backend.renderFrame(frameStats());
+
+    expect(drawnAs(backend).tier).toBe("near");
+    expect(drawnPartTriangles(chunkMeshes(backend))).toEqual(trianglesInView("near", edited));
+  });
+
+  it("goes on drawing its merged rows while it takes up a mesh that arrived for the level it goes to", () => {
+    const chunk = chunkWith([{ part: 0 }, { part: 1 }]);
+    const backend = restedInView("mid", [chunk]);
+    for (const index of [0, 1]) {
+      backend.setPartMeshes([{ index, level: "far", part: part(`block ${index}`, 10) }]);
+    }
+    rest(backend);
+    const arrived = part("a", 40);
+    backend.setPartMeshes([{ index: 0, level: "detailed", part: arrived }]);
+
+    lookFromTier(backend, "near");
+    const frames = frameByFrame(backend, () => drawnAs(backend));
+
+    const fresh = restingBackend([arrived, printedPart("b", 30)]);
+    fresh.setChunk(1, chunk);
+    fresh.forceTier("near");
+    expect(frames.filter(({ merged, plainRows }) => merged !== 1 || plainRows > 0)).toEqual([]);
+    expect(new Set(frames.map(({ tier }) => tier))).toEqual(new Set(["mid", "near"]));
+    expect(drawnPartTriangles(chunkMeshes(backend))).toEqual(
+      drawnPartTriangles(chunkMeshes(fresh)),
+    );
   });
 });
 
