@@ -1,36 +1,36 @@
 {
   "reply": {
     "blobs": {
-      "bogieInstances": [65816,48],
-      "columnBottom": [3164,960],
-      "columnTop": [4124,960],
-      "flat": [3164,0],
-      "footingCell": [5084,0],
-      "footingInstance": [5084,0],
-      "footprint": [3164,0],
-      "partAims": [65304,0],
-      "partBoxes": [20028,44832],
-      "partCell": [5084,7472],
-      "partInstance": [12556,7472],
-      "partSurfaceIndices": [64860,0],
-      "partSurfaceInstanceMatrix": [65304,0],
-      "partSurfaceInstanceMesh": [64860,444],
-      "partSurfaceMeshes": [64860,0],
-      "partSurfaceVertices": [64860,0],
-      "unenclosed": [3164,0],
-      "vehicleBody": [65420,396],
-      "visibleBits": [65304,116]
+      "bogieInstances": [66195,48],
+      "columnBottom": [3479,992],
+      "columnTop": [4471,992],
+      "flat": [3479,0],
+      "footingCell": [5463,0],
+      "footingInstance": [5463,0],
+      "footprint": [3479,0],
+      "partAims": [65683,0],
+      "partBoxes": [20407,44832],
+      "partCell": [5463,7472],
+      "partInstance": [12935,7472],
+      "partSurfaceIndices": [65239,0],
+      "partSurfaceInstanceMatrix": [65683,0],
+      "partSurfaceInstanceMesh": [65239,444],
+      "partSurfaceMeshes": [65239,0],
+      "partSurfaceVertices": [65239,0],
+      "unenclosed": [3479,0],
+      "vehicleBody": [65799,396],
+      "visibleBits": [65683,116]
     },
     "cover": {
-      "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-920.0,-80.0],"size":[60,8]},
+      "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-940.0,-80.0],"size":[62,8]},
       "coveredStuds": 156,
       "keptOpenBelow": 184,
       "studs": 908
     },
-    "glyph": [0,3164],
+    "glyph": [0,3479],
     "instances": 111,
     "lattice": {
-      "aabb": {"max":[280.0,175.0,65.0],"min":[-920.0,-8.0,-65.0]},
+      "aabb": {"max":[290.0,175.0,65.0],"min":[-930.0,-8.0,-65.0]},
       "phase": [10,10],
       "phaseLayerAgreeing": 32,
       "phaseLayerStuds": 32,
@@ -39,12 +39,12 @@
     "offGridInstances": [
       {"at":[1440,880,0],"heading":4,"instance":2},
       {"at":[3040,880,0],"heading":4,"instance":3},
-      {"at":[3680,1008,0],"heading":12,"instance":6},
-      {"at":[4192,944,0],"heading":12,"instance":7},
+      {"at":[4000,1008,0],"heading":12,"instance":6},
+      {"at":[4512,944,0],"heading":12,"instance":7},
       {"at":[-3040,880,0],"heading":4,"instance":9},
       {"at":[-1440,880,0],"heading":4,"instance":10},
-      {"at":[-3680,1008,0],"heading":4,"instance":13},
-      {"at":[-4192,944,0],"heading":4,"instance":14},
+      {"at":[-4000,1008,0],"heading":4,"instance":13},
+      {"at":[-4512,944,0],"heading":4,"instance":14},
       {"at":[-3200,2800,160],"heading":0,"instance":51},
       {"at":[-3200,2800,-160],"heading":8,"instance":52},
       {"at":[-1920,2800,160],"heading":0,"instance":53},
@@ -59,12 +59,12 @@
       {"at":[3200,2800,-160],"heading":8,"instance":62},
       {"at":[-8800,880,0],"heading":4,"instance":65},
       {"at":[-7200,880,0],"heading":4,"instance":66},
-      {"at":[-6560,1008,0],"heading":12,"instance":69},
-      {"at":[-6048,944,0],"heading":12,"instance":70},
+      {"at":[-6240,1008,0],"heading":12,"instance":69},
+      {"at":[-5728,944,0],"heading":12,"instance":70},
       {"at":[-13280,880,0],"heading":4,"instance":72},
       {"at":[-11680,880,0],"heading":4,"instance":73},
-      {"at":[-13920,1008,0],"heading":4,"instance":76},
-      {"at":[-14432,944,0],"heading":4,"instance":77}
+      {"at":[-14240,1008,0],"heading":4,"instance":76},
+      {"at":[-14752,944,0],"heading":4,"instance":77}
     ],
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 0,
@@ -77,11 +77,11 @@
           {"axles":[[90.0,21.0,0.0],[190.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-190.0,21.0,0.0],[-90.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
         ],
-        "ends": [280.0,-280.0],
+        "ends": [290.0,-290.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
-          "face": [270.0,59.0,0.0],
+          "face": [290.0,59.0,0.0],
           "instance": 7,
           "obsoleteSources": [
             "parts/73092.dat",
@@ -133,7 +133,7 @@
         ],
         "rearCoupler": {
           "bogie": null,
-          "face": [-270.0,59.0,0.0],
+          "face": [-290.0,59.0,0.0],
           "instance": 14,
           "obsoleteSources": [
             "parts/73092.dat",
@@ -157,11 +157,11 @@
           {"axles":[[90.0,21.0,0.0],[190.0,21.0,0.0]],"instances":[6,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-190.0,21.0,0.0],[-90.0,21.0,0.0]],"instances":[9,3],"pivot":[-140.0,71.0,0.0]}
         ],
-        "ends": [280.0,-280.0],
+        "ends": [290.0,-290.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
-          "face": [270.0,59.0,0.0],
+          "face": [290.0,59.0,0.0],
           "instance": 70,
           "obsoleteSources": [
             "parts/73092.dat",
@@ -225,7 +225,7 @@
         ],
         "rearCoupler": {
           "bogie": null,
-          "face": [-270.0,59.0,0.0],
+          "face": [-290.0,59.0,0.0],
           "instance": 77,
           "obsoleteSources": [
             "parts/73092.dat",

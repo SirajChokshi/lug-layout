@@ -401,6 +401,7 @@ export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export type { CrossingOwner, PlanCrossing } from "./plan/crossing-issues.ts";
 export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
+export { locatedLabel, locationText, type LocationArea } from "./plan/location-text.ts";
 export {
   PlanEvaluation,
   type MarkedEndCounts,
@@ -468,7 +469,6 @@ export {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
-  studPointText,
 } from "./plan/track-issue-rows.ts";
 export { drawingKit, type DrawingKit, type TurnSign } from "./track/drawing-kit.ts";
 export {

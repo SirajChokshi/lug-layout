@@ -6,6 +6,8 @@ import {
   NO_MEETINGS,
   OutlineEdges,
   PlanDelta,
+  TRACK_MIXED_POWER,
+  TRACK_REVERSING,
   TRACK_OPEN_END,
   TrackOutline,
   type LduRect,
@@ -397,7 +399,7 @@ function movedOnBothAxes(rect: LduRect, byLdu: number): LduRect {
   };
 }
 
-it("prints a table's and a track end's distances from the left and back walls, and the room's size, by the walls it draws: an L of two rooms away from the plan's corner prints them unchanged once a table dropped past its walls is put back", async () => {
+it("prints a table's distances from the left and back walls, a track end's place on its table and the room's size, by the walls it draws: an L of two rooms away from the plan's corner prints them unchanged once a table dropped past its walls is put back", async () => {
   const venue = hall(10_000, 8000);
   const { plans, planId } = venue;
   const rooms: ReadonlyArray<readonly [string, MmRect]> = [
@@ -427,7 +429,7 @@ it("prints a table's and a track end's distances from the left and back walls, a
       room: printedMatches(mainPlan, /Room [^·]+ · [\d.]+ × [\d.]+ cm/gu),
       trackEnd: printedMatches(
         mainPlan,
-        /[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu,
+        /on Table 1, [\d.]+ studs from the left and [\d.]+ studs from the back/gu,
       ),
       schedule: printedMatches(tablePlan, /[\d.]+, [\d.]+ cm/gu),
       titleAndLabel: printedMatches(
@@ -447,7 +449,7 @@ it("prints a table's and a track end's distances from the left and back walls, a
   const fromWalls = "from the left wall 50 studs · 40 cm, from the back wall 100 studs · 80 cm";
   const byTheDrawnWalls = {
     room: ["Room 875 × 750 studs · 700 × 600 cm"],
-    trackEnd: ["100 cm from the left wall, 120 cm from the back wall"],
+    trackEnd: ["on Table 1, 75 studs from the left and 50 studs from the back"],
     schedule: ["40, 80 cm"],
     titleAndLabel: [fromWalls, fromWalls],
   };
@@ -581,3 +583,47 @@ it("says in a printed key how many part and colour pairs of a model were never p
     "my-goods-shed.ldr · warning: 3 part and colour pairs can't be checked",
   ]);
 });
+
+it.each([
+  ["reversing", "inside", TRACK_REVERSING, 2000, "Reversing loop through 1 · my-inside-loop.ldr ("],
+  [
+    "reversing",
+    "outside",
+    TRACK_REVERSING,
+    20000,
+    "Reversing loop through 1 · my-inside-loop.ldr (",
+  ],
+  [
+    "mixed-power",
+    "outside",
+    TRACK_MIXED_POWER,
+    20000,
+    "Powered and unpowered rails in one loop through 1 · my-inside-loop.ldr and my-outside-loop.ldr",
+  ],
+])(
+  "prints the numbered name of a %s loop that continues through another model %s the plan",
+  async (_, __, kind, secondX, expected) => {
+    const venue = hall(4000, 3000);
+    const { plans } = venue;
+    const inside = standingAt(1, "my-inside-loop.ldr", 600, 600);
+    const outside = standingAt(2, "my-outside-loop.ldr", secondX, 600);
+    const delta = new PlanDelta();
+    writeFullRebuild(delta, [inside, outside], null);
+    const track = delta.writeTrackIssues();
+    const loop = track.add(kind, "", "");
+    track.x[loop] = lduFromMm(650);
+    track.z[loop] = lduFromMm(650);
+    for (const model of [inside, outside]) {
+      const owner = track.addOwner(loop, LABEL_AT, model.placeable.label, model.handle.slot);
+      track.ownerChunkKey[owner] = model.handle.chunkKey;
+      const { minX, minY, minZ, maxX, maxY, maxZ } = model.box;
+      track.setOwnerBox(owner, Float64Array.of(minX, minY, minZ, maxX, maxY, maxZ), 0);
+    }
+    plans.apply(delta);
+
+    const text = textsIn(await printed(venue, ROOM_AREA))
+      .join(" ")
+      .replaceAll(/\s+/gu, " ");
+    expect(text).toContain(expected);
+  },
+);

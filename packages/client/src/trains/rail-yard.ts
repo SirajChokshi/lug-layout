@@ -2190,12 +2190,7 @@ export class RailYard implements IRailYard {
         boxes.push(vehicleBoxes(model, own));
         const remainder = only
           ? null
-          : standingRemainder(
-              model.model,
-              own,
-              own.flatMap((vehicle) => (vehicle.part ? [vehicle.part] : [])),
-              model.gear.instanceBoxes,
-            );
+          : standingRemainder(model.model, own, gear, model.gear.instanceBoxes);
         if (remainder) remainders.push({ ...remainder, vehicle: first + remainder.vehicle });
       }
       const geometry = new Float64Array(vehicles.length * GEOMETRY_FIELDS);

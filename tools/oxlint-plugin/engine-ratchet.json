@@ -31,7 +31,7 @@
     "packages/client/src/edit/track-obstacles.ts": 396,
     "packages/client/src/edit/track-piers.ts": 391,
     "packages/client/src/edit/track-studs.ts": 146,
-    "packages/client/src/edit/track-support.ts": 540,
+    "packages/client/src/edit/track-support.ts": 537,
     "packages/client/src/play/play-obstacles.ts": 268,
     "packages/client/src/running-gear/instance-boxes.ts": 184,
     "packages/client/src/trains/part-clash.ts": 197,

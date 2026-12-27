@@ -4,6 +4,7 @@ import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
+  STUD_LDU,
 } from "@brr/math";
 
 const AXES = 3;
@@ -67,17 +68,19 @@ function offWholeLdu(ldu: number): number {
 
 function betweenWholeLdu(ldu: number, axis: string, within: number): ReadonlyArray<string> {
   const off = offWholeLdu(ldu);
-  return off > within ? [`${shown(off)} LDU in ${axis}`] : [];
+  return off > within ? [`${Number((off / STUD_LDU).toFixed(6))} studs ${axis}`] : [];
 }
 
 function atPlan(placedAt: AuthoredPlacement | null): string {
   if (placedAt === null) return "";
   const [x, , z] = placedAt.position;
-  return `, at x = ${shown(x)}, z = ${shown(z)}`;
+  return `, ${shown(x / STUD_LDU)} studs across and ${shown(-z / STUD_LDU)} studs forward in the file`;
 }
 
 function atHeight(placedAt: AuthoredPlacement | null): string {
-  return placedAt === null ? "" : `, at y = ${shown(placedAt.position[Y])}`;
+  return placedAt === null
+    ? ""
+    : `, ${shown(-placedAt.position[Y] / PLATE_LDU)} plates up in the file`;
 }
 
 export function seatApartReason(
@@ -87,10 +90,10 @@ export function seatApartReason(
   anchorLabel: string,
 ): string {
   const along = [
-    ...betweenWholeLdu(apartX, "x", IDENTIFICATION_REPRESENTATION_GUARD_LDU),
-    ...betweenWholeLdu(apartZ, "z", IDENTIFICATION_REPRESENTATION_GUARD_LDU),
+    ...betweenWholeLdu(apartX, "across", IDENTIFICATION_REPRESENTATION_GUARD_LDU),
+    ...betweenWholeLdu(apartZ, "front to back", IDENTIFICATION_REPRESENTATION_GUARD_LDU),
   ];
-  return `sits ${along.join(" and ")} between whole LDU from ${anchorLabel}${atPlan(placedAt)}`;
+  return `sits ${along.join(" and ")} off the placement grid from ${anchorLabel}${atPlan(placedAt)}`;
 }
 
 export function heightApartReason(
@@ -100,7 +103,7 @@ export function heightApartReason(
 ): string {
   const side = apartLdu < 0 ? "below" : "above";
   const ldu = Math.abs(apartLdu);
-  return `sits ${shown(ldu)} LDU (${shown(ldu / PLATE_LDU)} plates) ${side} ${anchorLabel}, between whole plates${atHeight(placedAt)}`;
+  return `sits ${shown(ldu / PLATE_LDU)} plates ${side} ${anchorLabel}, between whole plates${atHeight(placedAt)}`;
 }
 
 export function unseatedReason(
@@ -119,11 +122,11 @@ export function unseatedReason(
   }
   const [x, , z] = placedAt.position;
   const along = [
-    ...betweenWholeLdu(x, "x", IDENTIFICATION_ACCEPTED_DEVIATION_LDU),
-    ...betweenWholeLdu(z, "z", IDENTIFICATION_ACCEPTED_DEVIATION_LDU),
+    ...betweenWholeLdu(x, "across", IDENTIFICATION_ACCEPTED_DEVIATION_LDU),
+    ...betweenWholeLdu(z, "front to back", IDENTIFICATION_ACCEPTED_DEVIATION_LDU),
   ];
   if (along.length === 0) return null;
-  return `sits ${along.join(" and ")} between whole LDU${atPlan(placedAt)}`;
+  return `sits ${along.join(" and ")} off the placement grid${atPlan(placedAt)}`;
 }
 
 export interface LeftOutAt {

@@ -140,7 +140,8 @@ it(
     const wanted = {
       tone: "refused",
       headline: "Can't place",
-      detail: "overlaps the Brick 2 × 4 of my-garage",
+      detail:
+        "overlaps the Brick 2 × 4 of my-garage (12.5 studs right and 0.5 studs back from the layout's starting point)",
     };
     expect(await shown(() => editor["outcomes"].latest()?.text, wanted)).toEqual(wanted);
   },
@@ -189,7 +190,7 @@ it(
     editor.pointerMove(0, 0);
     const wanted = {
       hover: { refusal: "Overlaps my-wall", outlined: [placed.box] },
-      said: "overlaps my-wall · move or delete it first",
+      said: "overlaps my-wall (10.5 studs right and 0.5 studs back from the layout's starting point) · move or delete it first",
     };
     const hover = await shown(
       () => ({
@@ -256,7 +257,8 @@ it(
       const refused = {
         tone: "refused",
         headline: "Can't place",
-        detail: "overlaps the Brick 2 × 4 (Obsolete) of my-garage",
+        detail:
+          "overlaps the Brick 2 × 4 (Obsolete) of my-garage (12.5 studs right and 0.5 studs back from the layout's starting point)",
       };
       expect(await shown(() => editor["outcomes"].latest()?.text, refused)).toEqual(refused);
       expect(editor["searchModels"].size).toBe(1);
