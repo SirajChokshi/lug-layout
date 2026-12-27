@@ -209,3 +209,51 @@ test("a fill of a user's own my-crossing-run.ldr across a road plate lays the ti
     /\d+ skipped: my-crossing-run: crosses the Train Track 9V \w+ laid there/u,
   );
 });
+
+test("a plan over a user's own road and track lists each missing crossing ramp and clears them when the ramps are built", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const road = await importUserModel(
+    editor,
+    "my-crossing-road.ldr",
+    [
+      "0 My road",
+      "0 Name: my-crossing-road.ldr",
+      LICENSE,
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+      "",
+    ].join("\n"),
+  );
+  const run = await importUserModel(editor, "my-crossing-run.ldr", USER_STRAIGHTS);
+  await editor.zoom(500);
+  await editor.placeAt(road, { x: 0, z: 0 });
+  await editor.placeAt(run, { x: 0, z: 0 });
+  await editor.escape();
+
+  const crossing = page
+    .locator(".layout-checks")
+    .getByRole("list", { name: "Level crossings" })
+    .getByRole("listitem")
+    .first();
+  await expect(crossing).toContainText("still to build");
+  const suggested = Number(await crossing.getAttribute("data-suggested"));
+  expect(suggested).toBeGreaterThan(1);
+
+  await editor.chooseMode("plan");
+  await page.locator(".plan-panel").getByRole("button", { name: "Check this layout" }).click();
+  const missing = async () =>
+    (await editor.planRows()).filter((row) => row.rule === "crossingParts");
+  await expect.poll(async () => (await missing()).length).toBe(suggested);
+  for (const row of await missing()) {
+    expect(row.severity).toBe("error");
+    expect(row.message).toMatch(/missing 4515 Slope Brick 10 6 x 8 at stud/u);
+  }
+
+  await crossing.getByRole("button", { name: /^Place \d+ ramps?$/u }).click();
+  await expect(crossing).toHaveAttribute("data-placed", String(suggested));
+  await expect.poll(missing).toEqual([]);
+
+  await editor.undo();
+  await expect.poll(async () => (await missing()).length).toBe(suggested);
+});

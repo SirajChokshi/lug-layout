@@ -112,6 +112,7 @@ export type PlanRuleId =
   | "reach"
   | "overlap"
   | "roadJoin"
+  | "crossingParts"
   | "bomMapping"
   | RealElementsRuleId
   | "unloaded"
@@ -1228,10 +1229,6 @@ export function placementIssueCount(
 
 const listScratch = new CoverageScratch();
 
-function cellsText(count: number): string {
-  return `${count} edge ${count === 1 ? "cell" : "cells"}`;
-}
-
 interface MovingBody extends BodyOutline {
   readonly keepsConnections: KeepsConnections | null;
   readonly runs?: RunsGate | null;
@@ -1790,7 +1787,7 @@ export function placementIssues(
       issue(
         "roadJoin",
         [key],
-        `${label}'s road doesn't continue into its neighbour on ${cellsText(mismatched)}: the lanes or curbs differ.`,
+        `${label}'s road doesn't continue into its neighbour on ${mismatched} edge ${mismatched === 1 ? "cell" : "cells"}: the lanes or curbs differ.`,
       ),
     );
   }

@@ -210,6 +210,15 @@ const CHECKED_RULES = {
     scope: roadScope,
     gap: skippedRoadGap,
   },
+  crossingParts: {
+    label: "Level crossings have their crossing parts",
+    failing: "Missing crossing parts",
+    scope: (contents) => scopeOf(contents.trackOverRoad, "track placement", "track placements"),
+    gap: (contents) =>
+      contents.crossingsChecked
+        ? NO_GAP
+        : { count: contents.trackOverRoad, why: "the crossing parts haven't been checked yet" },
+  },
   bomMapping: {
     label: "Parts have catalog ids",
     failing: "Parts without catalog ids",

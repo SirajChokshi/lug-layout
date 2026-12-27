@@ -1339,7 +1339,9 @@ export class LayoutLink {
       for (const request of held) {
         if (
           request.kind === "engine" &&
-          (request.call.op === "runFrameJudge" || request.call.op === "upperParts")
+          (request.call.op === "runFrameJudge" ||
+            request.call.op === "upperParts" ||
+            request.call.op === "crossingCheck")
         ) {
           unsent.add(request.call.ticket);
           continue;
@@ -1357,14 +1359,14 @@ export class LayoutLink {
         this.owedReplies++;
         try {
           this.engine(
-            waiting.upper
-              ? { op: "upperParts", ticket, input: waiting.input }
-              : {
-                  op: "runFrameJudge",
+            waiting.op === "runFrameJudge"
+              ? {
+                  op: waiting.op,
                   ticket,
                   input: waiting.input,
                   ...(waiting.fit ? { fit: true as const } : {}),
-                },
+                }
+              : { op: waiting.op, ticket, input: waiting.input },
           );
         } catch {
           this.runFrameWaits.delete(ticket);
@@ -1508,7 +1510,11 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (reply.answer.op === "runFrameJudge" || reply.answer.op === "upperParts") {
+        if (
+          reply.answer.op === "runFrameJudge" ||
+          reply.answer.op === "upperParts" ||
+          reply.answer.op === "crossingCheck"
+        ) {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
           waiting?.settle(reply.answer.output);
@@ -2719,7 +2725,7 @@ export class LayoutLink {
       readonly settle: (output: Float64Array | null) => void;
       readonly input: Float64Array;
       readonly fit?: true;
-      readonly upper?: true;
+      readonly op: "runFrameJudge" | "upperParts" | "crossingCheck";
       retried: boolean;
     }
   >();
@@ -2732,8 +2738,12 @@ export class LayoutLink {
     return this.floatQuery("upperParts", input);
   }
 
+  crossingCheck(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("crossingCheck", input);
+  }
+
   private async floatQuery(
-    op: "runFrameJudge" | "upperParts",
+    op: "runFrameJudge" | "upperParts" | "crossingCheck",
     input: Float64Array,
     fit?: true,
   ): Promise<Float64Array | null> {
@@ -2746,14 +2756,14 @@ export class LayoutLink {
         input,
         retried: false,
         ...(fit ? { fit } : {}),
-        ...(op === "upperParts" ? { upper: true as const } : {}),
+        op,
       });
       this.owedReplies++;
       try {
         this.engine(
-          op === "upperParts"
-            ? { op, ticket, input }
-            : { op, ticket, input, ...(fit ? { fit } : {}) },
+          op === "runFrameJudge"
+            ? { op, ticket, input, ...(fit ? { fit } : {}) }
+            : { op, ticket, input },
         );
       } catch {
         this.runFrameWaits.delete(ticket);

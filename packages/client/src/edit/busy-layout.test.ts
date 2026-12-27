@@ -9,6 +9,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
+import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import { LAYOUT_FOCUS } from "../input/key-focus.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import {
@@ -23,7 +24,7 @@ import {
 } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { IEditor } from "./editor.ts";
+import type { Editor, IEditor } from "./editor.ts";
 import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
@@ -201,6 +202,179 @@ it(
     }
     expect(sizes[0]).toBeGreaterThanOrEqual(count);
     expect(Math.max(...sizes)).toBeLessThanOrEqual(2 * count);
+  },
+  TIMEOUT_MS,
+);
+
+async function rampEditor() {
+  const frames: FrameRequestCallback[] = [];
+  const { editor, backend } = await editorAnsweredByMessage(frames);
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const line = async (
+    from: readonly [number, number],
+    to: readonly [number, number],
+    plates = 0,
+  ) => {
+    await chosen(editor, STRAIGHTS);
+    editor.raiseTrack(plates);
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    await settled();
+    editor.dropTrackEnd();
+    editor.raiseTrack(-plates);
+    editor.chooseItem(null);
+  };
+  return { editor, settled, line };
+}
+
+it(
+  "still counts a ramp as held up once undo takes away a line laid elsewhere",
+  async () => {
+    const { editor, settled, line } = await rampEditor();
+    const state = () => ({
+      pieces: editor.dump().laidTrack.length,
+      ramps: editor.dump().laidTrack.filter(({ rise }) => rise === 1).length,
+      unsupported: editor.snapshot().track?.unsupported,
+    });
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    const ramp = state();
+    await line([-960, 960], [320, 960]);
+    const elsewhere = state();
+    editor.undo(0);
+    await settled();
+    const undone = state();
+    editor.redo(0);
+    await settled();
+
+    expect({ ramp, elsewhere, undone, redone: state() }).toEqual({
+      ramp: { pieces: 8, ramps: 1, unsupported: 0 },
+      elsewhere: { pieces: 12, ramps: 1, unsupported: 0 },
+      undone: { pieces: 8, ramps: 1, unsupported: 0 },
+      redone: { pieces: 12, ramps: 1, unsupported: 0 },
+    });
+
+    const internal = editor as Editor;
+    const seats = () =>
+      internal["trackBridges"].current().map((piece, _, all) => ({
+        key: piece.key,
+        joints: piece.joints.map((joint) => all[joint]?.key).toSorted(),
+        carriers: piece.carriers.length,
+      }));
+    const currentSeats = () => {
+      const all = internal["trackWorld"].drawing()?.seatPieces() ?? [];
+      return all.map((piece) => ({
+        key: piece.key,
+        joints: piece.joints.map((joint) => all[joint]?.key).toSorted(),
+        carriers: piece.carriers.length,
+      }));
+    };
+    expect(seats()).toEqual(currentSeats());
+    editor.undo(0);
+    editor.undo(0);
+    await settled();
+    expect(seats()).toEqual(currentSeats());
+    expect(seats()).toHaveLength(4);
+    editor.redo(0);
+    await settled();
+    expect(seats()).toEqual(currentSeats());
+    expect(editor.snapshot().track?.unsupported).toBe(0);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  { when: "clearance is still waiting", blocked: true },
+  { when: "clearance can finish", blocked: false },
+])(
+  "finishes a waiting full layout check when track joints arrive and $when",
+  async ({ blocked }) => {
+    const { editor, settled, line } = await rampEditor();
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    await settled();
+
+    const internal = editor as Editor;
+    const evaluation = (
+      internal["plans"] as unknown as {
+        evaluation: { raisedSources: Map<number, ReadonlyMap<number, number>> };
+      }
+    ).evaluation;
+    const raised = () =>
+      [...evaluation.raisedSources.values()].reduce((sum, rows) => sum + rows.size, 0);
+    const expected = raised();
+    expect(expected).toBeGreaterThan(0);
+
+    internal["plans"].setRaisedTrack(new Map(), new Map());
+    expect(raised()).toBe(0);
+    let waiting = true;
+    const original = internal["reportClearance"].bind(internal);
+    internal["reportClearance"] = () => {
+      if (waiting) throw LAYOUT_PENDING;
+      original();
+    };
+    try {
+      internal["layoutChanged"]();
+      expect(internal["deferredWork"].has("layout checks")).toBe(true);
+      waiting = blocked;
+      internal["trackGraphSettled"]();
+      expect(internal["deferredWork"].has("layout checks")).toBe(blocked);
+      waiting = false;
+      internal["runDeferredWork"]();
+      await settled();
+      expect(raised()).toBe(expected);
+      expect(editor.snapshot().track?.unsupported).toBe(0);
+    } finally {
+      waiting = false;
+      internal["reportClearance"] = original;
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "updates track seats and ramp warnings when track joints arrive, also after waiting",
+  async () => {
+    const { editor, settled, line } = await rampEditor();
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    await settled();
+    const internal = editor as Editor;
+    const clearance = vi.spyOn(internal["trackWorld"], "measureClearance");
+    const seats = () => [...internal["bridgedPieces"].keys()].toSorted();
+    const expected = seats();
+    expect(expected.length).toBeGreaterThan(0);
+
+    for (const delayed of [false, true]) {
+      internal["bridgedPieces"].clear();
+      internal["syncedSeatPieces"] = null;
+      internal["trackBridges"].layWith([]);
+      const world = internal["trackWorld"];
+      const support = delayed
+        ? vi.spyOn(world, "measureSupport").mockImplementationOnce(() => {
+            throw LAYOUT_PENDING;
+          })
+        : null;
+      try {
+        internal["trackGraphSettled"]();
+        expect(internal["deferredWork"].has("layout checks")).toBe(delayed);
+      } finally {
+        support?.mockRestore();
+      }
+      internal["runDeferredWork"]();
+      await settled();
+      expect(seats()).toEqual(expected);
+      expect(internal["syncedSeatPieces"]).toBe(internal["trackWorld"].drawing()?.seatPieces());
+      expect(editor.snapshot().track?.unsupported).toBe(0);
+      expect(clearance).not.toHaveBeenCalled();
+    }
+    clearance.mockRestore();
   },
   TIMEOUT_MS,
 );

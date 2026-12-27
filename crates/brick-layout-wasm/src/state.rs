@@ -690,6 +690,27 @@ impl State {
         count
     }
 
+    #[cfg(feature = "roads")]
+    pub fn crossing_check(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = lug_engine::roads::crossing::check(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "roads"))]
+    pub fn crossing_check(&mut self, length: usize) -> i32 {
+        if self.floats.get(..length).is_none() {
+            return REFUSED;
+        }
+        NO_SUCH_PLUGIN
+    }
+
     pub fn floats(&mut self, length: usize) -> usize {
         if self.floats.len() < length {
             self.floats.resize(length, 0.0);

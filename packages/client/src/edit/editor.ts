@@ -377,6 +377,7 @@ import { groupOwnership } from "./group-owners.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import { CrossingChecker } from "./crossing-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
@@ -2566,6 +2567,25 @@ function laidCarrierAmong(
         box.minY <= support.box.maxY,
     ) ?? null
   );
+}
+
+function retainSeatJoints(
+  previous: ReadonlyArray<SeatPiece>,
+  current: ReadonlyArray<SeatPiece>,
+): ReadonlyArray<SeatPiece> {
+  const before = new Map(previous.map((piece) => [piece.key, piece]));
+  const now = new Map(current.map((piece, index) => [piece.key, index]));
+  return current.map((piece) => {
+    const old = before.get(piece.key);
+    if (old === undefined) return piece;
+    const joints: number[] = [];
+    for (const joint of old.joints) {
+      const other = previous[joint];
+      const index = other === undefined ? undefined : now.get(other.key);
+      if (index !== undefined) joints.push(index);
+    }
+    return { ...piece, joints, carriers: old.carriers };
+  });
 }
 
 function seatSignatures(pieces: ReadonlyArray<SeatPiece>): Map<string, WorldBox> {
@@ -7492,6 +7512,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dispose(): void {
+    this.crossingChecker?.dispose();
     this.catalog.dispose();
     this.session.dispose();
     this.link.close?.();
@@ -9438,10 +9459,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private syncTrackBridges(): void {
-    const pieces = this.trackWorld.drawing()?.seatPieces() ?? NO_SEAT_PIECES;
-    if (pieces === this.syncedSeatPieces) return;
+    const drawing = this.trackWorld.drawing();
+    const source = drawing?.seatPieces() ?? NO_SEAT_PIECES;
+    this.seatsAwaitingGraph = drawing?.graphSettling ?? false;
+    if (source === this.syncedSeatPieces) return;
+    const previous = this.syncedSeatPieces;
+    const pieces =
+      drawing?.graphSettling && previous !== null
+        ? retainSeatJoints(this.trackBridges.current(), source)
+        : source;
     const wanted = seatSignatures(pieces);
-    this.syncedSeatPieces = pieces;
+    this.syncedSeatPieces = source;
     let changed = false;
     for (const [signature, box] of this.bridgedPieces) {
       if (wanted.has(signature)) continue;
@@ -9493,10 +9521,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   };
 
-  private refreshCrossings(): void {
+  private crossingChecker: CrossingChecker | null = null;
+
+  private refreshCrossings(force = false): void {
     this.trackWorld.refreshCrossings();
     const { laid, carriers } = this.trackWorld.trackOverRoad();
     this.plans.setTrackOverRoad(laid, carriers);
+    this.crossingChecker ??= new CrossingChecker(this.trackWorld, this.plans);
+    this.crossingChecker.refresh(laid.size + carriers.size > 0, force);
   }
 
   private forgetLayout(): void {
@@ -9510,6 +9542,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
       this.plans.setHeadroom(NO_HEADROOM);
     }
+    this.crossingChecker?.dispose();
+    this.crossingChecker = null;
+    this.plans.setCrossings(null);
     this.settleOr("crossings", this.showCrossingsNow);
   }
 
@@ -15301,8 +15336,18 @@ export class Editor implements IEditor, IEditedWorld {
     this.assistBetweenFrames();
   };
 
+  private seatsAwaitingGraph = false;
+
   private readonly settleTrackGraph = (): void => {
-    if (this.trackWorld.settleGraph()) this.settleOr("track graph", this.trackGraphSettledNow);
+    if (
+      this.trackWorld.settleGraph() ||
+      (this.seatsAwaitingGraph &&
+        this.trackWorld.drawing()?.graphSettling === false &&
+        !this.deferredWork.has("track graph") &&
+        !this.deferredWork.has("layout checks"))
+    ) {
+      this.settleOr("track graph", this.trackGraphSettledNow);
+    }
     this.finishTrackJoinSound();
     this.tellClosedLoop();
   };
@@ -15375,9 +15420,31 @@ export class Editor implements IEditor, IEditedWorld {
     this.railsChanged();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
-    if (!this.roadFollowUpsOwed) this.settleOr("crossings", this.showCrossingsNow);
+    if (this.deferredWork.get("layout checks") === this.finishDeferredLayoutChecks) {
+      this.settleOr("layout checks", this.finishDeferredLayoutChecks);
+    } else {
+      this.settleOr("layout checks", this.checkTrackGraphNow);
+      if (this.deferredWork.has("layout checks"))
+        this.deferredWork.set("layout checks", this.finishDeferredTrackGraphChecks);
+    }
     this.update(this.tracks.view());
   }
+
+  private readonly checkTrackGraphNow = (): void => {
+    this.syncLaidTrack();
+    this.syncTrackBridges();
+    this.trackWorld.measureSupport();
+    this.pushUnsupported();
+    if (!this.roadFollowUpsOwed) {
+      this.refreshCrossings();
+      this.showMarkers();
+    }
+  };
+
+  private readonly finishDeferredTrackGraphChecks = (): void => {
+    this.checkTrackGraphNow();
+    this.settleOr("checked track view", this.publishCheckedTrack);
+  };
 
   private closureFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
@@ -33100,6 +33167,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.keepModelTablesOfWorld(consists);
     this.bridgedPieces.clear();
     this.syncedSeatPieces = null;
+    this.seatsAwaitingGraph = false;
     this.forgetLayout();
     this.update({
       placements: world.size,

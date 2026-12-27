@@ -181,6 +181,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "runFrameJudge",
   "upperParts",
   "verticalGaps",
+  "crossingCheck",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -3617,6 +3618,16 @@ export class LayoutSession {
           gaps: kernel.verticalGaps(call.input),
         });
         return;
+      case "crossingCheck": {
+        let output: Float64Array;
+        try {
+          output = kernel.crossingCheck(call.input);
+        } catch {
+          output = new Float64Array(0);
+        }
+        this.editorReply(call.ticket, { op: "crossingCheck", output });
+        return;
+      }
       case "modelBuild":
         kernel.mirror(this.search.shapes);
         this.editorReply(call.ticket, { op: "modelBuild", out: kernel.modelTable(call.staged) });
