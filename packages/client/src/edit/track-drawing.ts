@@ -9840,10 +9840,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   shownSwitchLevers(): ReadonlyArray<SwitchLeverView> {
-    this.shownLeverViews ??= this.switchLevers().filter(
+    this.shownLeverViews ??= this.findShownSwitchLevers();
+    return this.shownLeverViews;
+  }
+
+  private findShownSwitchLevers(): ReadonlyArray<SwitchLeverView> {
+    return this.switchLevers().filter(
       (lever) => !this.shownLayers.isHidden(this.placementLayer(lever.placement)),
     );
-    return this.shownLeverViews;
   }
 
   showLabelLayers(layers: Pick<LayerTable, "isHidden">, hiddenHeld: Uint8Array): void {
