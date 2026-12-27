@@ -1,5 +1,41 @@
 import type { IKeptModelResults, KernelShapes } from "@brr/domain";
-import type { IAssetCache } from "@brr/storage";
+import type { ModelResultsReply, ModelResultsRequest } from "@brr/rpc";
+
+interface ModelResultsCache {
+  get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined>;
+  put(key: string, bytes: Uint8Array): Promise<void>;
+}
+
+export function modelResultsPort(port: MessagePort): ModelResultsCache {
+  let next = 0;
+  const pending = new Map<
+    number,
+    {
+      readonly resolve: (bytes: Uint8Array<ArrayBuffer> | undefined) => void;
+      readonly reject: (error: Error) => void;
+    }
+  >();
+  port.addEventListener("message", (event: MessageEvent<ModelResultsReply>) => {
+    const reply = event.data;
+    const waiting = pending.get(reply.id);
+    if (waiting === undefined) return;
+    pending.delete(reply.id);
+    if (reply.ok) waiting.resolve(reply.bytes);
+    else waiting.reject(new Error("model results could not be read or written"));
+  });
+  port.start();
+  const send = (request: ModelResultsRequest): Promise<Uint8Array<ArrayBuffer> | undefined> =>
+    new Promise((resolve, reject) => {
+      pending.set(request.id, { resolve, reject });
+      port.postMessage(request);
+    });
+  return {
+    get: (key) => send({ id: next++, kind: "get", key }),
+    put: async (key, bytes) => {
+      await send({ id: next++, kind: "put", key, bytes });
+    },
+  };
+}
 
 const VERSION = 1;
 const BUDGET_BYTES = 64 * 1024 * 1024;
@@ -155,7 +191,7 @@ export class KeptModelResults implements IKeptModelResults {
   private key: string | null = null;
 
   constructor(
-    private readonly cache: Pick<IAssetCache, "get" | "put">,
+    private readonly cache: ModelResultsCache,
     engine: Promise<string | null>,
   ) {
     this.ready = this.load(engine).catch(() => undefined);

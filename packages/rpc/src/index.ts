@@ -9,5 +9,7 @@ export {
   SIM_PROTOCOL,
   type BakeHelperHandoff,
   type LayoutWorkerStart,
+  type ModelResultsReply,
+  type ModelResultsRequest,
 } from "./protocols.ts";
 export { openLinkProgressBroadcast } from "./link-progress-broadcast.ts";

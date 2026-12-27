@@ -73,8 +73,16 @@ import {
   type BuiltRoadSurface,
   type RoadParts,
 } from "@brr/domain";
-import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort } from "@brr/rpc";
-import { inject, injectable } from "inversify";
+import {
+  LAYOUT_RPC_PROTOCOL,
+  RpcEndpoint,
+  type LayoutWorkerStart,
+  type ModelResultsReply,
+  type ModelResultsRequest,
+  type RpcPort,
+} from "@brr/rpc";
+import { BAKE_CACHE, type IAssetCache } from "@brr/storage";
+import { inject, injectable, optional } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
 import { LayoutCoverage } from "./layout-coverage.ts";
@@ -613,6 +621,9 @@ export class LayoutLink {
     @inject(ENGINE_MODULES) private readonly modules: IEngineModules,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(LAYOUT_DRIVE) private readonly drive: ILayoutDrive,
+    @inject(BAKE_CACHE)
+    @optional()
+    private readonly resultsCache: Pick<IAssetCache, "get" | "put"> | null = null,
   ) {
     this.useWorkerSeams();
     bindShapeMates(shapes, {
@@ -703,9 +714,7 @@ export class LayoutLink {
       this.moduleDigest = digest;
       const reply = await new Promise<LayoutReply>((resolve) => {
         this.settleStart = resolve;
-        this.open().post(
-          digest === null ? { kind: "start", module } : { kind: "start", module, digest },
-        );
+        this.startWorker(module);
       });
       if (reply.kind === "ready") {
         this.useWorkerSeams();
@@ -909,10 +918,57 @@ export class LayoutLink {
       this.coverage.settle();
       this.arriveNow();
     };
+    this.startWorker(module);
+  }
+
+  private resultsPort: MessagePort | null = null;
+
+  private startWorker(module: WebAssembly.Module): void {
+    const endpoint = this.open();
+    this.resultsPort?.close();
+    this.resultsPort = null;
     const digest = this.moduleDigest;
-    this.open().post(
-      digest === null ? { kind: "start", module } : { kind: "start", module, digest },
-    );
+    const cache = this.resultsCache;
+    if (digest === null || cache === null || cache === undefined) {
+      endpoint.post({ kind: "start", module });
+      return;
+    }
+    const channel = new MessageChannel();
+    const port = channel.port1;
+    this.resultsPort = port;
+    port.addEventListener("message", (event: MessageEvent<ModelResultsRequest>) => {
+      const request = event.data;
+      const run = async (): Promise<Uint8Array<ArrayBuffer> | undefined> => {
+        switch (request.kind) {
+          case "get":
+            return cache.get(request.key);
+          case "put":
+            await cache.put(request.key, request.bytes);
+            return undefined;
+          default: {
+            const unhandled: never = request;
+            throw new Error(`unknown model results request ${String(unhandled)}`);
+          }
+        }
+      };
+      void run().then(
+        (bytes) => {
+          const reply: ModelResultsReply =
+            bytes === undefined
+              ? { id: request.id, ok: true }
+              : { id: request.id, ok: true, bytes };
+          port.postMessage(reply);
+        },
+        () => {
+          const reply: ModelResultsReply = { id: request.id, ok: false };
+          port.postMessage(reply);
+        },
+      );
+    });
+    port.start();
+    endpoint.post({ kind: "start", module, results: { digest, port: channel.port2 } }, [
+      channel.port2,
+    ]);
   }
 
   private forgetAnswers(): void {

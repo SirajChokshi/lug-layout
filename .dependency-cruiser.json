@@ -205,7 +205,7 @@
       "severity": "error",
       "from": {
         "path": "^packages/workers/",
-        "pathNot": "^packages/workers/(import-worker|layout-worker)/"
+        "pathNot": "^packages/workers/import-worker/"
       },
       "to": {
         "pathNot": [
@@ -223,19 +223,6 @@
       "to": {
         "pathNot": [
           "^packages/(rpc|import|math|schema|domain|catalog|storage|workers)/",
-          "(^|/)node_modules/inversify/"
-        ]
-      }
-    },
-    {
-      "name": "layout-worker-depends-on-rpc-engine-and-storage",
-      "severity": "error",
-      "from": {
-        "path": "^packages/workers/layout-worker/"
-      },
-      "to": {
-        "pathNot": [
-          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|storage|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }

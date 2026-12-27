@@ -528,12 +528,6 @@ importers:
       '@brr/rpc':
         specifier: workspace:*
         version: link:../../rpc
-      '@brr/storage':
-        specifier: workspace:*
-        version: link:../../storage
-      inversify:
-        specifier: 8.3.0
-        version: 8.3.0(reflect-metadata@0.2.2)
     devDependencies:
       '@brr/config':
         specifier: workspace:*
