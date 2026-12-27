@@ -3052,6 +3052,7 @@ export class LayoutSession {
         return;
       case "place": {
         const count = call.words.length / CONNECTOR_WORDS;
+        kernel.unplace(call.placement);
         kernel.connectorWords(count).set(call.words);
         kernel.place(call.placement, count);
         return;

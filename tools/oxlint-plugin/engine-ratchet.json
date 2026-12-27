@@ -7,7 +7,7 @@
   ],
   "files": {
     "packages/client/src/catalog/part-solids.ts": 204,
-    "packages/client/src/connect/connector-snap.ts": 271,
+    "packages/client/src/connect/connector-snap.ts": 267,
     "packages/client/src/connect/connector-tables.ts": 142,
     "packages/client/src/connect/frame-snap.ts": 476,
     "packages/client/src/connect/held-track-turn.ts": 109,

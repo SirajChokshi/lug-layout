@@ -161,10 +161,10 @@ export function keepCandidate(
 export class ConnectorSnap implements IConnectorSnap {
   private kernel: ConnectorKernel | null = null;
   private endKind = -1;
-  private readonly lattices = new Map<SnapLattice, number | null>();
   private world: SnapWorld | null = null;
   private worldVersion = -1;
   private held: HeldConnectors | null = null;
+  private readonly placed = new Map<number, ReadonlyArray<SnapEnd>>();
   private readonly staged: SnapAim = {
     xSixteenths: 0,
     zSixteenths: 0,
@@ -215,20 +215,14 @@ export class ConnectorSnap implements IConnectorSnap {
     const kernel = this.ready();
     if (!kernel) return null;
     if (world !== this.world || world.version !== this.worldVersion) {
-      kernel.clearConnectors();
-      world.forEachPlacedEnds(this.placeEnds);
+      this.placeEnds(kernel, world);
       this.world = world;
       this.worldVersion = world.version;
     }
     if (held !== this.held) {
-      const lattice = this.latticeOf(kernel, held.lattice);
+      const lattice = kernel.lattice(held.lattice);
       if (lattice === null) return null;
-      const words = kernel.connectorWords(held.ends.length);
-      for (let e = 0; e < held.ends.length; e++) {
-        const end = held.ends[e];
-        if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
-      }
-      kernel.hold(lattice, held.ends.length);
+      kernel.hold(lattice, this.writeEnds(kernel, held.ends));
       this.held = held;
     }
     return kernel;
@@ -243,29 +237,31 @@ export class ConnectorSnap implements IConnectorSnap {
     if (kernel !== this.kernel) {
       this.kernel = kernel;
       this.endKind = kernel?.kind(TRACK_END_KIND) ?? -1;
-      this.lattices.clear();
+      this.placed.clear();
+      kernel?.clearConnectors();
       this.world = null;
       this.held = null;
     }
     return kernel && this.endKind >= 0 ? kernel : null;
   }
 
-  private readonly placeEnds = (placement: number, ends: ReadonlyArray<SnapEnd>): void => {
-    const kernel = this.kernel;
-    if (!kernel) return;
-    const words = kernel.connectorWords(ends.length);
-    for (let e = 0; e < ends.length; e++) {
-      const end = ends[e];
-      if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
+  private placeEnds(kernel: ConnectorKernel, world: SnapWorld): void {
+    const lifted = new Set(this.placed.keys());
+    world.forEachPlacedEnds((placement, ends) => {
+      lifted.delete(placement);
+      if (this.placed.get(placement) === ends) return;
+      kernel.place(placement, this.writeEnds(kernel, ends));
+      this.placed.set(placement, ends);
+    });
+    for (const placement of lifted) {
+      kernel.place(placement, 0);
+      this.placed.delete(placement);
     }
-    kernel.place(placement, ends.length);
-  };
+  }
 
-  private latticeOf(kernel: ConnectorKernel, name: SnapLattice): number | null {
-    const known = this.lattices.get(name);
-    if (known !== undefined) return known;
-    const found = kernel.lattice(name);
-    this.lattices.set(name, found);
-    return found;
+  private writeEnds(kernel: ConnectorKernel, ends: ReadonlyArray<SnapEnd>): number {
+    const words = kernel.connectorWords(ends.length);
+    ends.forEach((end, e) => writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end));
+    return ends.length;
   }
 }
