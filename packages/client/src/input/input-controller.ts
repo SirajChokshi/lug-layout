@@ -13,6 +13,7 @@ import {
   commandBlocker,
   commandEnabled,
   commandForKey,
+  commandsForKey,
   commandSpec,
   drivesHeldPart,
   holdsPart,
@@ -24,6 +25,7 @@ import {
   runEditorAction,
   runPlayAction,
   showKeyboardCursor,
+  trackCommandCanWait,
   type CommandId,
   type CommandMatch,
   type CommandSpec,
@@ -307,6 +309,22 @@ export class InputController implements IInputController {
     return commandEnabled(id, this.editor.snapshot(), this.play.snapshot(), this.viewing());
   }
 
+  private defersTrackCommand(id: CommandId): boolean {
+    return trackCommandCanWait(
+      id,
+      this.editor.snapshot(),
+      this.play.snapshot(),
+      this.viewing(),
+      this.editor.layoutWaiting() || this.editor.queuedEditsWaiting?.() === true,
+    );
+  }
+
+  private keyEnabled(id: CommandId): boolean {
+    if (this.enabled(id)) return true;
+    if (!this.defersTrackCommand(id)) return false;
+    return !(id === "extend-preview" && this.enabled("cursor-commit"));
+  }
+
   followingOtherTab(): boolean {
     const snapshot = this.editor.snapshot();
     return snapshot.readOnly && snapshot.opening === null && !snapshot.savedElsewhere;
@@ -376,7 +394,7 @@ export class InputController implements IInputController {
     if (key === ALT) return this.altPressed(press, typing);
     const overlay = this.shell?.overlayOpen() === true;
     const untouched = typing && focus.singleLine && !focus.inDialog && !focus.edited;
-    const bound = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+    const bound = commandForKey(press, typing, (id) => this.keyEnabled(id), untouched);
     const match =
       bound !== null && (commandSpec(bound.id).dev !== true || this.shell?.devCommands() === true)
         ? bound
@@ -422,12 +440,45 @@ export class InputController implements IInputController {
       blocked?.status === "no-change" &&
       (match.id === "undo" || match.id === "redo") &&
       this.editor.queuedEditsWaiting?.() === true;
-    const block = deferHistory ? null : blocked;
+    const shared = commandsForKey(press, typing, untouched).length > 1;
+    const deferTrack =
+      blocked !== null ? this.keyEnabled(match.id) : shared && this.defersTrackCommand(match.id);
+    const block = deferHistory || deferTrack ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
-    if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
+    if (deferTrack) {
+      this.editor.inOrder(
+        () => {
+          this.editor.updateTrackPreview();
+          const resolved =
+            commandForKey(press, typing, (id) => this.enabled(id), untouched) ?? match;
+          const later = commandBlocker(
+            resolved.id,
+            this.editor.snapshot(),
+            this.play.snapshot(),
+            this.viewing(),
+          );
+          if (later !== null) {
+            if (!press.repeat) {
+              const original =
+                commandBlocker(
+                  match.id,
+                  this.editor.snapshot(),
+                  this.play.snapshot(),
+                  this.viewing(),
+                ) ?? later;
+              reportBlockedCommand(this.outcomes, match.id, original);
+            }
+            return;
+          }
+          this.runMatchNow(resolved, press.timeStampMs);
+        },
+        false,
+        placementCommand(match.id, this.editor.snapshot()),
+      );
+    } else if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
       this.runMatch(match, press.timeStampMs);
     }
     if (
