@@ -21103,6 +21103,7 @@ async function editorAnsweredByMessage(atOnce = false) {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
     bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
   });
@@ -46460,6 +46461,192 @@ it("keeps the colour of laid track in a kit, and opens a stored world whose trac
   });
   expect(warnedStored).not.toBeNull();
   expect(unloadedWarning(editor)).toBe(warnedStored);
+}, 120_000);
+
+it("leaves in a builder's hand the track they picked up while a kit, or another builder's world file, was still opening, says that one isn't held, and holds it when it's asked for again", async () => {
+  const { editor, backend } = await storingEditor(new IDBFactory());
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  await editor.saveKit("Lone plate", "personal");
+  const [kit] = editor.snapshot().kits;
+  if (!kit) throw new Error("the kit wasn't listed");
+  const file = await editor.exportWorld();
+  const world = editor.snapshot().world?.name ?? "";
+  const opens = [
+    () => editor.placeKit(kit.id),
+    () => editor.addToWorld({ name: file.fileName, bytes: file.bytes }),
+  ];
+  const shown = () => {
+    const { activeItem, gesture, fileError } = editor.snapshot();
+    return { activeItem, carried: gesture?.kind ?? null, fileError };
+  };
+
+  const seen = [];
+  for (const open of opens) {
+    const opening = open();
+    editor.chooseItem(TRACK_ITEM_ID);
+    const overtaken = { opened: await opening, ...shown() };
+    const again = { opened: await open(), ...shown() };
+    editor.chooseItem(null);
+    seen.push({ overtaken, again });
+  }
+
+  expect(seen).toEqual(
+    ["placing the kit failed: Lone plate", `adding to this world failed: ${world}`].map((what) => ({
+      overtaken: {
+        opened: false,
+        activeItem: TRACK_ITEM_ID,
+        carried: null,
+        fileError: `${what}: it isn't held, because you picked something else up while it opened`,
+      },
+      again: { opened: true, activeItem: null, carried: "paste", fileError: null },
+    })),
+  );
+}, 120_000);
+
+async function lonePlateKit() {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend, placeAt } = started;
+  expect(await placeAt(BASEPLATE, 0, 0)).toBe(true);
+  selectAt(editor, backend, 0, 0);
+  await workerAnswers(started);
+  await editor.saveKit("Lone plate", "personal");
+  const [kit] = editor.snapshot().kits;
+  if (!kit) throw new Error("the kit wasn't listed");
+  const { fileName, bytes } = await editor.exportWorld();
+  let clicks = 0;
+  const clickWaits = () => {
+    const { placements } = editor.snapshot();
+    backend.aim(++clicks * 64 * STUD, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    expect({ waiting: editor.layoutWaiting(), placements: editor.snapshot().placements }).toEqual({
+      waiting: true,
+      placements,
+    });
+  };
+  const seen = async (opening: Promise<boolean>) => {
+    const opened = await opening;
+    expect(await workerAnswers(started)).toBe(true);
+    const { activeItem, gesture, fileError, catalogError } = editor.snapshot();
+    editor.chooseItem(null);
+    return {
+      opened,
+      hand: { activeItem, carried: gesture?.kind ?? null },
+      said: fileError ?? catalogError,
+      clicksLanded: editor.snapshot().placements - 1 === clicks,
+    };
+  };
+  return {
+    editor,
+    clickWaits,
+    seen,
+    placeKit: () => editor.placeKit(kit.id),
+    addToWorld: () => editor.addToWorld({ name: fileName, bytes }),
+  };
+}
+
+const HELD_AFTER_THE_CLICKS = {
+  opened: true,
+  hand: { activeItem: null, carried: "paste" },
+  said: null,
+  clicksLanded: true,
+};
+
+it("holds a kit, or another builder's world file, that a builder asks for while an earlier click, and a pick after it, still wait for the layout worker", async () => {
+  const { editor, clickWaits, seen, placeKit, addToWorld } = await lonePlateKit();
+  const afterClick = async (hold: () => Promise<unknown>, open: () => Promise<boolean>) => {
+    await hold();
+    clickWaits();
+    return seen(open());
+  };
+  const plateInHand = () => chosen(editor, BASEPLATE);
+  const trackThen = (open: () => Promise<boolean>) => () => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    return open();
+  };
+
+  await plateInHand();
+  expect({
+    nothingWaiting: await seen(placeKit()),
+    plateThenKit: await afterClick(plateInHand, placeKit),
+    kitThenKit: await afterClick(placeKit, placeKit),
+    kitThenFile: await afterClick(placeKit, addToWorld),
+    plateThenTrackThenKit: await afterClick(plateInHand, trackThen(placeKit)),
+    plateThenTrackThenFile: await afterClick(plateInHand, trackThen(addToWorld)),
+    kitThenTrackThenFile: await afterClick(placeKit, trackThen(addToWorld)),
+  }).toEqual({
+    nothingWaiting: HELD_AFTER_THE_CLICKS,
+    plateThenKit: HELD_AFTER_THE_CLICKS,
+    kitThenKit: HELD_AFTER_THE_CLICKS,
+    kitThenFile: HELD_AFTER_THE_CLICKS,
+    plateThenTrackThenKit: HELD_AFTER_THE_CLICKS,
+    plateThenTrackThenFile: HELD_AFTER_THE_CLICKS,
+    kitThenTrackThenFile: HELD_AFTER_THE_CLICKS,
+  });
+}, 120_000);
+
+it("holds a world file whose builder only put down what they held while it opened", async () => {
+  const { editor, seen, addToWorld } = await lonePlateKit();
+  await chosen(editor, BASEPLATE);
+  const opening = addToWorld();
+  editor.chooseItem(null);
+
+  expect(await seen(opening)).toEqual(HELD_AFTER_THE_CLICKS);
+}, 120_000);
+
+it("holds a kit asked for while the baseplate a builder clicked down is still loading, once that plate can't be loaded", async () => {
+  const gate = heldPartConnectivity("3811");
+  const { editor, backend } = await startEditor([], gate, [], (bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+  await placer(editor, backend)(SMALLER_BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  await editor.saveKit("Lone plate", "personal");
+  const [kit] = editor.snapshot().kits;
+  if (!kit) throw new Error("the kit wasn't listed");
+  editor.chooseItem(BASEPLATE);
+  backend.aim(1280, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  expect(editor.snapshot().queuedPlacement).not.toBeNull();
+  const opened = await editor.placeKit(kit.id);
+  gate.fail("the connection dropped");
+  await queueSettled(editor);
+
+  const { activeItem, gesture, placements } = editor.snapshot();
+  expect({ opened, activeItem, carried: gesture?.kind ?? null, placements }).toEqual({
+    opened: true,
+    activeItem: null,
+    carried: "paste",
+    placements: 1,
+  });
+}, 120_000);
+
+it("leaves in a builder's hand the track they picked after asking for a kit, though an earlier click still waited for the layout worker, and says the kit isn't held", async () => {
+  const { editor, clickWaits, seen, placeKit } = await lonePlateKit();
+  const overtaken = async (hold: () => Promise<unknown>) => {
+    await hold();
+    clickWaits();
+    const opening = placeKit();
+    editor.chooseItem(TRACK_ITEM_ID);
+    const { hand, said, clicksLanded } = await seen(opening);
+    return { hand, said, clicksLanded };
+  };
+  const kept = {
+    hand: { activeItem: TRACK_ITEM_ID, carried: null },
+    said: expect.stringMatching(
+      /Lone plate: it isn't held, because you picked something else up while it opened$/u,
+    ),
+    clicksLanded: true,
+  };
+
+  expect({
+    plateInHand: await overtaken(() => chosen(editor, BASEPLATE)),
+    kitInHand: await overtaken(placeKit),
+  }).toEqual({ plateInHand: kept, kitInHand: kept });
 }, 120_000);
 
 it("refuses to ungroup a group that also holds a part this app couldn't load, so the world stays readable", async () => {
