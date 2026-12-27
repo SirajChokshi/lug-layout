@@ -48,6 +48,7 @@ import {
   type KernelSwap,
   type KernelPlanOutline,
   type KernelPlanRegion,
+  ENVELOPE_BOX_FLOATS,
   PLAN_PIECE_WORDS,
   PLAN_PIECE_FLOATS,
   type KernelEndRail,
@@ -1040,6 +1041,7 @@ export class LayoutSession {
     readonly envelope: number;
     readonly job: number;
     readonly units: number;
+    readonly batch: ClearanceBatch | null;
   }> = [];
   private readonly outlinesOwed: Array<{
     readonly handle: number;
@@ -1069,8 +1071,16 @@ export class LayoutSession {
       }
       const verdict = kernel.envelopeCheckResume(owed.envelope, owed.units);
       if (verdict === null) continue;
+      if (owed.batch !== null) {
+        owed.batch.verdicts.push(verdict);
+        if (!this.nextClearance(owed.envelope, owed.batch)) continue;
+      }
       this.clearancesOwed.shift();
-      this.reply({ kind: "clearance", job: owed.job, verdict });
+      this.reply(clearanceReply(owed.job, verdict, owed.batch));
+    }
+    const waiting = this.clearancesOwed[0];
+    if (waiting?.batch && waiting.batch.verdicts.length > waiting.batch.sent) {
+      this.reply(clearanceReply(waiting.job, CLEAR_VERDICT, waiting.batch, true));
     }
     while (this.outlinesOwed.length > 0 && this.now() < deadlineMs) {
       const owed = this.outlinesOwed[0];
@@ -3073,6 +3083,26 @@ export class LayoutSession {
   private readonly guideways = new Map<number, number>();
   private readonly envelopes = new Map<number, number | null>();
 
+  private nextClearance(envelope: number, batch: ClearanceBatch): boolean {
+    const { call, counts, verdicts } = batch;
+    while (verdicts.length < counts.length) {
+      const count = counts[verdicts.length] ?? 0;
+      const end = batch.at + count * ENVELOPE_BOX_FLOATS;
+      const boxes = call.boxes.subarray(batch.at, end);
+      batch.at = end;
+      const verdict = this.kernel.envelopeCheckStart(
+        envelope,
+        boxes,
+        count,
+        call.budget,
+        call.units,
+      );
+      if (verdict === null) return false;
+      verdicts.push(verdict);
+    }
+    return true;
+  }
+
   private envelope(call: EnvelopeCall): void {
     const kernel = this.kernel;
     switch (call.op) {
@@ -3110,6 +3140,30 @@ export class LayoutSession {
       case "check": {
         const envelope = this.envelopes.get(call.handle) ?? null;
         this.cancelOwedClearance(call.handle);
+        if (call.counts !== undefined) {
+          const batch: ClearanceBatch = { call, counts: call.counts, at: 0, sent: 0, verdicts: [] };
+          if (envelope === null) {
+            for (let k = 0; k < call.counts.length; k++) batch.verdicts.push(CLEAR_VERDICT);
+          } else {
+            while (!this.nextClearance(envelope, batch)) {
+              if (this.background) {
+                this.clearancesOwed.push({
+                  handle: call.handle,
+                  envelope,
+                  job: call.job,
+                  units: call.units,
+                  batch,
+                });
+                return;
+              }
+              let verdict = kernel.envelopeCheckResume(envelope, call.units);
+              while (verdict === null) verdict = kernel.envelopeCheckResume(envelope, call.units);
+              batch.verdicts.push(verdict);
+            }
+          }
+          this.reply(clearanceReply(call.job, CLEAR_VERDICT, batch));
+          return;
+        }
         if (envelope !== null && this.background) {
           const verdict = kernel.envelopeCheckStart(
             envelope,
@@ -3124,6 +3178,7 @@ export class LayoutSession {
               envelope,
               job: call.job,
               units: call.units,
+              batch: null,
             });
             return;
           }
@@ -3775,6 +3830,29 @@ export class LayoutSession {
       }
     }
   }
+}
+
+interface ClearanceBatch {
+  readonly call: Extract<EnvelopeCall, { op: "check" }>;
+  readonly counts: Int32Array;
+  at: number;
+  sent: number;
+  readonly verdicts: KernelClearance[];
+}
+
+function clearanceReply(
+  job: number,
+  verdict: KernelClearance,
+  batch: ClearanceBatch | null,
+  more = false,
+): EnvelopeReply {
+  if (batch === null) return { kind: "clearance", job, verdict };
+  const from = batch.sent;
+  const verdicts = batch.verdicts.slice(from);
+  batch.sent = batch.verdicts.length;
+  return more
+    ? { kind: "clearance", job, verdict, verdicts, from, more }
+    : { kind: "clearance", job, verdict, verdicts, from };
 }
 
 function checked(

@@ -7,6 +7,7 @@ const STUD_LDU = 20;
 const YARDS = 4;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -62,5 +63,44 @@ it("checks every model in a world too big for the page to remember the layout wo
     checked: { owes: false, asked: YARDS },
     kept: true,
     keptPastTrackChange: 0,
+  });
+}, 120_000);
+
+it("keeps a neighbour's known track overlap when its recheck waits for the layout worker", async () => {
+  const wires: Wire[] = [];
+  const { facts, models } = await fourCraneYards(wires);
+  const [model] = models;
+  if (!model) throw new Error("no yard was placed");
+  const before = Array.from(model.facts);
+  const overlaps = vi.spyOn(facts["track"], "overlapOf");
+  const out: PlacedModel[] = [];
+  const rechecked = async (wait: () => void) => {
+    wait();
+    facts.noteTouching(model.box);
+    facts.flush(out);
+    const waited = facts.owes;
+    for (let round = 0; round < 20 && facts.owes; round++) {
+      await settle(wires);
+      facts.flush(out);
+    }
+    return { waited, owes: facts.owes, overlaps: overlaps.mock.calls.length };
+  };
+
+  const meetings = await rechecked(() => {
+    vi.spyOn(facts["search"], "standsOnTable").mockImplementationOnce(() => {
+      throw LAYOUT_PENDING;
+    });
+  });
+  const beside = await rechecked(() => {
+    facts["nearbyOf"](model);
+    vi.spyOn(facts["search"], "heldBy").mockImplementationOnce(() => {
+      throw LAYOUT_PENDING;
+    });
+  });
+
+  expect({ meetings, beside, after: Array.from(model.facts) }).toEqual({
+    meetings: { waited: true, owes: false, overlaps: 0 },
+    beside: { waited: true, owes: false, overlaps: 0 },
+    after: before,
   });
 }, 120_000);

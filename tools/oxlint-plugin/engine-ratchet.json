@@ -75,7 +75,7 @@
     "packages/domain/src/solid-contact.ts": 656,
     "packages/domain/src/technic-fit.ts": 230,
     "packages/domain/src/track/clear-closure.ts": 59,
-    "packages/domain/src/track/closure.ts": 591,
+    "packages/domain/src/track/closure.ts": 579,
     "packages/domain/src/track/drawing-kit.ts": 81,
     "packages/domain/src/track/end-gaps.ts": 102,
     "packages/domain/src/track/heading-footprints.ts": 107,
