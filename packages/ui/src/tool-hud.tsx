@@ -6,7 +6,6 @@ import {
   toolHints,
   TOOL_TIP_TEXTS,
   toolTipId,
-  type EditorMode,
   type EditorSnapshot,
   type IEditorCamera,
   type HotbarSlotView,
@@ -20,6 +19,7 @@ import {
   type ToolHint,
   type ToolHintView,
   type ToolSpeech,
+  type ToolTipId,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import {
@@ -292,13 +292,7 @@ function FailedStart({ error }: { readonly error: string | null }) {
   );
 }
 
-function useToolTip(
-  toolTips: IToolTips,
-  mode: EditorMode,
-  shellMode: ShellMode,
-  ready: boolean,
-): string | null {
-  const tool = toolTipId(mode, shellMode);
+function useToolTip(toolTips: IToolTips, tool: ToolTipId, ready: boolean): string | null {
   const shown = useSyncExternalStore(
     (listener) => toolTips.subscribe(listener),
     () => toolTips.shown(),
@@ -325,8 +319,7 @@ export function ToolStatus({
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   const tip = useToolTip(
     toolTips,
-    snapshot.mode,
-    shellMode,
+    toolTipId(snapshot, shellMode),
     snapshot.status === "ready" && !welcomeOpen,
   );
   return (
@@ -391,8 +384,7 @@ export function ToolTip({
 }: Pick<ToolStatusProps, "snapshot" | "shellMode" | "toolTips" | "welcomeOpen">) {
   const tip = useToolTip(
     toolTips,
-    snapshot.mode,
-    shellMode,
+    toolTipId(snapshot, shellMode),
     snapshot.status === "ready" && !welcomeOpen,
   );
   if (tip === null) return null;

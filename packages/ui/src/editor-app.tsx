@@ -872,7 +872,7 @@ function EditorShell({
               <deferred.panels.PlanPanel
                 camera={camera}
                 editor={editor}
-                drawing={snapshot.mode === "table"}
+                drawing={snapshot.mode === "table" && !snapshot.drawingAisles}
                 held={heldItem(snapshot)}
                 fillGridStuds={snapshot.fillGridStuds}
                 plans={plans}

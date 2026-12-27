@@ -803,6 +803,22 @@ button.world-flag {
   white-space: nowrap;
 }
 
+.named-glance {
+  display: flex;
+  white-space: pre;
+}
+
+.named-glance > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.named-glance > .named-glance-name {
+  flex-shrink: 1000;
+  min-width: 2em;
+}
+
 .inspector-section-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1495,9 +1511,27 @@ button.world-flag {
   border-radius: var(--radius-xs);
 }
 
-.table-type-name {
-  flex: 1;
+.table-type-head > button {
+  flex: none;
+}
+
+.table-type-head > strong {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.table-type-head > [data-placed] {
+  min-width: 5em;
+}
+
+.table-type-head.editing {
+  flex-wrap: wrap;
+}
+
+.table-type-name {
+  flex: 1 0 60%;
+  min-width: 0;
+  box-sizing: border-box;
   font: inherit;
 }
 

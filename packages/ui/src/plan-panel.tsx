@@ -64,7 +64,7 @@ import {
   type VenueList,
 } from "@brr/client";
 import { UnderlaySection } from "./underlay-section.tsx";
-import { InspectorSection } from "./inspector-section.tsx";
+import { InspectorSection, NamedGlance } from "./inspector-section.tsx";
 import {
   createContext,
   memo,
@@ -415,9 +415,10 @@ function PlanItems({
   );
 }
 
-function planGlance(active: PlanRegion | null, plans: IPlanService): string | null {
+function planGlance(active: PlanRegion | null, plans: IPlanService): ReactNode {
   if (!active) return null;
-  return `${active.name} · ${planVerdictText(plans.displayedCoverage(active.id).verdict)}`;
+  const verdict = planVerdictText(plans.displayedCoverage(active.id).verdict);
+  return <NamedGlance name={active.name} after={` · ${verdict}`} />;
 }
 
 const STAGE_NOTE =
@@ -818,7 +819,11 @@ function TableTypeRow({
         close(true);
       }}
     >
-      <div className="plan-item-head">
+      <div
+        className={
+          editing ? "plan-item-head table-type-head editing" : "plan-item-head table-type-head"
+        }
+      >
         {editing ? (
           <>
             <input
@@ -1153,9 +1158,17 @@ function VenueSection<L extends VenueList, T extends string>({
   );
 }
 
-function newAisleRect(roomWidthMm: number, roomDepthMm: number): MmRect {
-  const depth = Math.min(roomDepthMm, DEFAULT_AISLE_DEPTH_MM);
-  return { x: 0, z: roomDepthMm - depth, width: roomWidthMm, depth };
+function floorArea({ width, depth }: MmRect): number {
+  return width * depth;
+}
+
+function newAisleRect({ rooms, roomWidthMm, roomDepthMm }: PlanRegion["footprint"]): MmRect {
+  const [first, ...rest] = rooms.map(({ rect }) => rect);
+  const hall = first
+    ? rest.reduce((largest, rect) => (floorArea(rect) > floorArea(largest) ? rect : largest), first)
+    : { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm };
+  const depth = Math.min(hall.depth, DEFAULT_AISLE_DEPTH_MM);
+  return { x: hall.x, z: hall.z + hall.depth - depth, width: hall.width, depth };
 }
 
 function VenueEditors({
@@ -1222,7 +1235,7 @@ function VenueEditors({
         nouns="aisles"
         newItem={(name): VenueInput<"aisles"> => ({
           name,
-          rect: newAisleRect(roomWidthMm, roomDepthMm),
+          rect: newAisleRect(plan.footprint),
           side: "crew",
         })}
         action={

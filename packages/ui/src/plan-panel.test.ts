@@ -1436,3 +1436,27 @@ it("adds an aisle inside the room without drawing it", () => {
   ]);
   expect(screen.getByRole("button", { name: "Draw aisles" })).toBeTruthy();
 });
+
+it("adds an aisle along the front of a plan's largest room, not across the corner an L-shaped hall leaves out", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "L hall",
+    roomWidthMm: 10_000,
+    roomDepthMm: 8000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const rect of [
+    { x: 6000, z: 4000, width: 4000, depth: 4000 },
+    { x: 0, z: 0, width: 10_000, depth: 4000 },
+  ]) {
+    plans.addVenueItem(planId, "rooms", { name: "Room", rect });
+  }
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "Add aisle" }));
+
+  expect(plans.plans()[0]?.footprint.aisles.map(({ rect }) => rect)).toEqual([
+    { x: 0, z: 3000, width: 10_000, depth: 1000 },
+  ]);
+});

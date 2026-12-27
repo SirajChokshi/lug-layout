@@ -1,4 +1,4 @@
-import { InspectorSection } from "./inspector-section.tsx";
+import { InspectorSection, NamedGlance } from "./inspector-section.tsx";
 import {
   checksHeldWarning,
   issueTallyText,
@@ -11,7 +11,7 @@ import {
   type PlanIssue,
   type PlanVerdict,
 } from "@brr/client";
-import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { IssueRows, MarksLocked, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
 import { useCanvasReveal } from "./canvas-reveal.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -61,23 +61,28 @@ function shortVerdict(verdict: PlanVerdict): string {
   }
 }
 
-function glanceText(
+function glance(
   plans: IPlanService,
   outside: number,
   placed: number,
   heldWarning: string | null,
-): string {
+): ReactNode {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
-  const parts: string[] = heldWarning === null ? [] : ["held warning"];
-  if (active)
-    parts.push(`${active.name}: ${shortVerdict(plans.displayedCoverage(active.id).verdict)}`);
-  if (outside > 0) {
-    const where = active ? " outside plans" : "";
-    parts.push(`${counted(outside, "warning", "warnings")}${where}`);
-  } else if (!active && placed > 0) {
-    parts.push("no warnings");
+  const held = heldWarning === null ? [] : ["held warning"];
+  const found = outside === 0 ? [] : [counted(outside, "warning", "warnings")];
+  if (active) {
+    const verdict = shortVerdict(plans.displayedCoverage(active.id).verdict);
+    const others = found.map((warnings) => ` · ${warnings} outside plans`);
+    return (
+      <NamedGlance
+        before={held.map((text) => `${text} · `).join("")}
+        name={active.name}
+        after={`: ${verdict}${others.join("")}`}
+      />
+    );
   }
-  return parts.join(" · ");
+  const none = outside === 0 && placed > 0 ? ["no warnings"] : [];
+  return [...held, ...found, ...none].join(" · ");
 }
 
 function OutsideChecks({
@@ -155,7 +160,7 @@ export function LayoutChecks({
           className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
           data-sandbox-warnings={outside.length}
         >
-          {glanceText(plans, outside.length, placed, heldWarning)}
+          {glance(plans, outside.length, placed, heldWarning)}
         </span>
       }
       open={open}
