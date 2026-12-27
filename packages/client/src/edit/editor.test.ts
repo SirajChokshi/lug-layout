@@ -19213,6 +19213,10 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.archives;
   }
 
+  async readReadablePart(): Promise<null> {
+    return null;
+  }
+
   storedPlacements(): number {
     let count = 0;
     for (const world of this.worlds.values()) {

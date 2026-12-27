@@ -280,6 +280,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
+  [REASON.partUnread]:
+    "part of this world can't be read back in this browser, so it's read-only; open a saved version (File > Versions), or export it and open that file",
   [REASON.otherTabKeptEditing]:
     "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
   [REASON.savedElsewhere]:

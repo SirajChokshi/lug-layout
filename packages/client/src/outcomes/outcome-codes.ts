@@ -80,6 +80,7 @@ export const REASON = {
   editorLoading: "lug:editor-loading",
   editorStopped: "lug:editor-stopped",
   readOnly: "lug:read-only",
+  partUnread: "lug:part-unread",
   savedElsewhere: "lug:saved-elsewhere",
   otherTabKeptEditing: "lug:other-tab-kept-editing",
   stillOpening: "lug:still-opening",
