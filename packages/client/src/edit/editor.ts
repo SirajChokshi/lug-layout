@@ -5126,9 +5126,11 @@ class ActionInput {
   copied: Copied | null = null;
   drag: "start" | "move" | "end" | null = null;
   madeAt = 0;
+  cursorMoves = 0;
 
   copy(input: ActionInput): void {
     this.madeAt = input.madeAt;
+    this.cursorMoves = input.cursorMoves;
     this.pointerNdcX = input.pointerNdcX;
     this.pointerNdcY = input.pointerNdcY;
     this.hitX = input.hitX;
@@ -13204,9 +13206,36 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private actionInputsMade = 0;
+  private cursorMoves = 0;
+  private movedCursorX = Number.NaN;
+  private movedCursorZ = Number.NaN;
+
+  private noteCursorMove(): void {
+    if (this.replayingInput !== null || this.editing > 0) return;
+    const x = nearestStud(this.hitX);
+    const z = nearestStud(this.hitZ);
+    if (x !== this.movedCursorX || z !== this.movedCursorZ) {
+      this.movedCursorX = x;
+      this.movedCursorZ = z;
+      this.cursorMoves++;
+    }
+    if (this.holdsActionPreview()) this.forgetPendingTurnsAway();
+  }
+
+  private forgetMovedTurn(target: ActionInput, source: ActionInput): void {
+    if (
+      target.cursorMoves !== source.cursorMoves ||
+      nearestStud(target.hitX) !== target.pendingTurnsAtX ||
+      nearestStud(target.hitZ) !== target.pendingTurnsAtZ
+    ) {
+      target.pendingTurns = HELD_TURN;
+      target.snapTurnTaken = false;
+    }
+  }
 
   private readActionInput(input: ActionInput): ActionInput {
     input.madeAt = this.replayingInput?.madeAt ?? ++this.actionInputsMade;
+    input.cursorMoves = this.replayingInput?.cursorMoves ?? this.cursorMoves;
     input.pointerNdcX = this.pointerNdcX;
     input.pointerNdcY = this.pointerNdcY;
     input.hitX = this.hitX;
@@ -13468,6 +13497,10 @@ export class Editor implements IEditor, IEditedWorld {
       if (previous === null) {
         this.forwardActionChanges(input, installed, result, turned);
         this.settledRoadTurn = null;
+        if (turned || live.cursorMoves !== input.cursorMoves) {
+          merged.cursorMoves = live.cursorMoves;
+          this.forgetMovedTurn(merged, input);
+        }
       }
       this.writeActionCursor(merged);
       this.writeActionTools(merged);
@@ -13618,6 +13651,7 @@ export class Editor implements IEditor, IEditedWorld {
         later.pendingTurnsAtZ = after.pendingTurnsAtZ;
         later.snapTurnTaken = after.snapTurnTaken;
         later.keptRoadSnap = after.keptRoadSnap;
+        this.forgetMovedTurn(later, input);
       }
       if (selection) {
         later.selection = after.selection;
@@ -16351,6 +16385,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.hovering = this.groundHit(ndcX, ndcY);
+    this.noteCursorMove();
     if (this.holdsActionPreview()) {
       this.deferredHover = true;
       return;
@@ -16377,6 +16412,7 @@ export class Editor implements IEditor, IEditedWorld {
   aimKeyboard(step: KeyboardStep): void {
     this.keptAim = false;
     this.hovering = this.cellHit(step.cell.x, step.cell.z);
+    this.noteCursorMove();
     this.update({ keyboardCursor: step.cell });
     if (this.holdsActionPreview()) {
       this.deferredHover = true;
