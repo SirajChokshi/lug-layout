@@ -227,14 +227,16 @@ function mergedIdOutput(): MRTNode {
   return mrt({ [ID_OUTPUT]: unpackEdgeId(edgeId.toFloat(), float(0)) });
 }
 
-function mergedEdgeOutput(lookups: StudLookups): MRTNode {
+function mergedEdgeOutput(lookups: StudLookups, opacity: number): MRTNode {
   const color = mergedColor();
   const inked = select(
     isFixedColor(color),
     vec3(0, 0, 0),
     paletteColorOf(color, lookups.linearEdgeTexture),
   );
-  return mrt({ [EDGE_OUTPUT]: vec4(varying(inked), OPAQUE_EDGE) });
+  return mrt({
+    [EDGE_OUTPUT]: vec4(varying(inked), opacity < 1 ? SEE_THROUGH_EDGE : OPAQUE_EDGE),
+  });
 }
 
 function applyMergedColor(lookups: StudLookups): void {
@@ -642,7 +644,7 @@ export class PlasticMaterials {
       applyMergedColor,
     );
     withLookOutputs(material, look, this.lookups, mergedColor(), this.emissiveOver);
-    material.lookOutputs = mergedEdgeOutput(this.lookups).merge(mergedIdOutput());
+    material.lookOutputs = mergedEdgeOutput(this.lookups, material.opacity).merge(mergedIdOutput());
     material.mrtNode = material.lookOutputs;
     return this.adopt(
       this.merged,
