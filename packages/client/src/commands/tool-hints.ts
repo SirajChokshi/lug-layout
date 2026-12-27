@@ -1314,10 +1314,23 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
               : [key("cancel", "cancel stroke")],
         };
       }
+      const cancelHint = commandEnabled("cancel", snapshot)
+        ? key(
+            "cancel",
+            snapshot.keyboardCursor !== null && snapshot.selection === null
+              ? "hide the cursor"
+              : "cancel",
+          )
+        : null;
       const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
-      if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track, track.smart);
+      const active =
+        holding ?? (track?.extend ? extendView(track.extend, released, track, track.smart) : null);
+      if (active) {
+        return cancelHint
+          ? { ...active, hints: [...active.hints.slice(0, -1), cancelHint] }
+          : active;
+      }
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const endsOpen = (track?.openEnds ?? 0) > 0;
       const hints = [
@@ -1326,7 +1339,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        key("draw-track", "done"),
+        cancelHint ?? key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
       return {
