@@ -10,6 +10,8 @@ import type {
   StagedModelTable,
   TileAlignInput,
   TilingInput,
+  ClosureAhead,
+  ClosureAheadAnswer,
   KernelClosureBegin,
   KernelClearance,
   KernelClosureStatus,
@@ -603,6 +605,7 @@ export type ClosureCall =
       readonly job: number;
       readonly supported: boolean;
       readonly skips: Int32Array;
+      readonly ahead?: ReadonlyArray<ClosureAheadAnswer>;
     }
   | { readonly op: "drop"; readonly job: number };
 
@@ -705,6 +708,7 @@ export interface ClosureStepped {
   readonly job: number;
   readonly status: KernelClosureStatus;
   readonly query: Int32Array;
+  readonly ahead?: ReadonlyArray<ClosureAhead>;
   readonly run: ReadonlyArray<number>;
   readonly blocker: number;
 }

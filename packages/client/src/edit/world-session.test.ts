@@ -368,6 +368,10 @@ class BaseplateWorld implements IEditedWorld {
     return { kind: "refused", issues: [{ path: "plan", message: "is not opened in this test" }] };
   }
 
+  async kitSelectionContents(): Promise<Decoded<KitContents>> {
+    return this.selectionContents();
+  }
+
   selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
     const kit = { placements, track: [], placed: [], imported: [], trainsLeft: [] };
@@ -3386,6 +3390,7 @@ describe("the watch on the open world's stored copy", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     const onItsOwn = restores.mock.calls.length;
     await tab.session.keepStoredWorld();
+    await vi.waitFor(() => expect(restores.mock.calls.length).toBeGreaterThanOrEqual(7));
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     expect({ onItsOwn, afterTheCheck: restores.mock.calls.length }).toEqual({

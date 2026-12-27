@@ -343,3 +343,68 @@ it("keeps editor answers for each world state when an operation alternates betwe
   expect(read(false)).toEqual([2]);
   expect(state.asked).toBe(3);
 });
+
+it("keeps every pending and recent editor answer when one operation asks more questions than the cache usually holds", async () => {
+  const state = { asked: 0 };
+  const worker = (): RpcPort => {
+    const [main, other] = messageChannelPorts({ count: 0 });
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      other,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    host.listen((request) => {
+      if (request.kind === "start") {
+        host.post({
+          kind: "ready",
+          protocol: LAYOUT_PROTOCOL,
+          plugins: [],
+          kinds: {},
+          lattices: {},
+        });
+      } else if (request.kind === "engine" && request.call.op === "recheckNeighbours") {
+        state.asked++;
+        host.post({
+          kind: "editor",
+          ticket: request.call.ticket,
+          answer: {
+            op: "recheckNeighbours",
+            neighbours: Int32Array.of(request.call.owner * 3 + 1),
+          },
+        });
+      }
+    });
+    return main;
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const owners = Array.from({ length: 613 }, (_, k) => k + 7);
+  const readAll = (): number[] => {
+    const values: number[] = [];
+    let pending = false;
+    for (const owner of owners) {
+      try {
+        values.push(link.recheckNeighbours(owner)[0] ?? -1);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        pending = true;
+      }
+    }
+    if (pending) throw LAYOUT_PENDING;
+    return values;
+  };
+
+  expect(readAll).toThrow(LAYOUT_PENDING);
+  await link.idle();
+  expect(readAll()).toEqual(owners.map((owner) => owner * 3 + 1));
+  expect(state.asked).toBe(owners.length);
+});

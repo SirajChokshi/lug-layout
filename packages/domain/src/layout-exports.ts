@@ -94,6 +94,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_closure_begin: take("brr_layout_closure_begin", 9),
     brr_layout_closure_advance: take("brr_layout_closure_advance", 2),
     brr_layout_closure_answer: take("brr_layout_closure_answer", 3),
+    brr_layout_closure_clone: take("brr_layout_closure_clone", 1),
     brr_layout_closure_drop: take("brr_layout_closure_drop", 1),
     brr_layout_out_floats: take("brr_layout_out_floats", 0),
     brr_layout_bounds_grow: take("brr_layout_bounds_grow", 1),

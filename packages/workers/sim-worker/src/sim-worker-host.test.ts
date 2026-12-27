@@ -6,7 +6,7 @@ import {
   layoutExportsFrom,
 } from "@brr/domain";
 import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/math";
-import { RpcEndpoint, SIM_PROTOCOL } from "@brr/rpc";
+import { RpcEndpoint, SIM_PROTOCOL, type RpcPort } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
   MANUAL_ROUTE,
@@ -113,28 +113,46 @@ function connect(): {
   client: RpcEndpoint<SimRequest, SimReply>;
   clock: ManualClock;
   frames: SimReply[];
+  settle: () => Promise<void>;
 } {
   const channel = new MessageChannel();
   channels.push(channel);
   channel.port1.start();
   channel.port2.start();
+  let inFlight = 0;
+  let delivered: (() => void) | undefined;
+  const tracked = (port: MessagePort): RpcPort => ({
+    postMessage: (message, transfer) => {
+      inFlight++;
+      port.postMessage(message, transfer);
+    },
+    addEventListener: (type, listener) => {
+      port.addEventListener(type, (event) => {
+        listener(event);
+        inFlight--;
+        if (inFlight === 0) delivered?.();
+      });
+    },
+  });
   const clock = new ManualClock();
   const container = new Container();
-  container.load(simWorkerModule(channel.port2));
+  container.load(simWorkerModule(tracked(channel.port2)));
   container.rebind(SIM_CLOCK).toConstantValue(clock);
   container.get(SIM_WORKER_HOST).serve();
-  const client = new RpcEndpoint<SimRequest, SimReply>(channel.port1, SIM_PROTOCOL);
+  const client = new RpcEndpoint<SimRequest, SimReply>(tracked(channel.port1), SIM_PROTOCOL);
   const frames: SimReply[] = [];
   client.listen((reply) => frames.push(reply));
-  return { client, clock, frames };
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  const settle = (): Promise<void> =>
+    inFlight === 0
+      ? Promise.resolve()
+      : new Promise((resolve) => {
+          delivered = resolve;
+        });
+  return { client, clock, frames, settle };
 }
 
 it("streams fixed ticks over the port", async () => {
-  const { client, clock, frames } = connect();
+  const { client, clock, frames, settle } = connect();
   const loaded = await client.request({ kind: "load", load: straightLine(), engine: simEngine });
   expect(loaded.kind).toBe("loaded");
   const throttled = await client.request({
@@ -153,7 +171,7 @@ it("streams fixed ticks over the port", async () => {
 });
 
 it("runs a train on a route the layout module finds for it", async () => {
-  const { client, clock, frames } = connect();
+  const { client, clock, frames, settle } = connect();
   const layout = new WebAssembly.Module(await engineModuleBytes("layout"));
   const loaded = await client.request({
     kind: "load",
@@ -183,7 +201,7 @@ it("runs a train on a route the layout module finds for it", async () => {
 });
 
 it("hands a train on its own route to the autopilot, and back to its route when the route is picked again", async () => {
-  const { client, clock, frames } = connect();
+  const { client, clock, frames, settle } = connect();
   const layout = new WebAssembly.Module(await engineModuleBytes("layout"));
   const loaded = await client.request({
     kind: "load",
