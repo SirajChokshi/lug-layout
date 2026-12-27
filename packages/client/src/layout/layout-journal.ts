@@ -1,11 +1,14 @@
 import {
   LAYOUT_BATCH,
   LAYOUT_EDIT,
+  type BodyDefinition,
   type ConnectorCall,
   type EngineCall,
   type EnvelopeCall,
   type LayoutEditOp,
+  type LayoutFacts,
   type LayoutRequest,
+  type ModelDefinition,
   type RoadCall,
 } from "@brr/domain";
 
@@ -16,6 +19,15 @@ const ASK_HEAD = 4;
 const EDIT_HEAD = 3;
 const EDIT_WORDS = 1024;
 const UNHEARD = 0;
+const NO_SHAPES: LayoutFacts["shapes"] = {
+  caps: [],
+  slides: [],
+  sectionCounts: [],
+  codes: [],
+  sizes: [],
+  lengths: [],
+  groups: [],
+};
 
 function latest<K, V>(map: Map<K, V>, key: K, value: V): void {
   map.delete(key);
@@ -24,6 +36,7 @@ function latest<K, V>(map: Map<K, V>, key: K, value: V): void {
 
 export class LayoutJournal {
   private readonly facts: Array<Kept<"facts">> = [];
+  private readonly defined = new Map<number, ModelDefinition | BodyDefinition>();
   private laid: Kept<"laid"> | null = null;
   private pins: Kept<"pins"> | null = null;
 
@@ -55,7 +68,7 @@ export class LayoutJournal {
   note(request: LayoutRequest): void {
     switch (request.kind) {
       case "facts":
-        this.facts.push(request);
+        this.noteFacts(request.facts);
         return;
       case "laid":
         this.laid = request;
@@ -95,6 +108,7 @@ export class LayoutJournal {
 
   *requests(): Generator<LayoutRequest> {
     yield* this.facts;
+    if (this.defined.size > 0) yield this.definitions();
     if (this.pins) yield this.pins;
     if (this.laid) yield this.laid;
     yield* this.roadRequests();
@@ -104,6 +118,47 @@ export class LayoutJournal {
     if (edits) yield edits;
     yield* this.engineRequests();
     yield* this.envelopeRequests();
+  }
+
+  private noteFacts(facts: LayoutFacts): void {
+    const { shapes, solids, primitives } = facts;
+    if (shapes.caps.length > 0 || solids.length > 0 || primitives !== null) {
+      this.facts.push({
+        kind: "facts",
+        facts: { ...facts, models: [], bodies: [], forgotten: [] },
+      });
+    }
+    for (const definition of facts.models) this.defined.set(definition.model, definition);
+    for (const definition of facts.bodies) {
+      this.defined.set(definition.body, definition);
+      this.defined.set(definition.model, definition);
+    }
+    for (const id of facts.forgotten) {
+      this.defined.delete(id);
+      this.slanted.delete(id);
+      this.slantedParts.delete(id);
+    }
+  }
+
+  private definitions(): Kept<"facts"> {
+    const models: ModelDefinition[] = [];
+    const bodies: BodyDefinition[] = [];
+    for (const definition of new Set(this.defined.values())) {
+      if ("body" in definition) bodies.push(definition);
+      else models.push(definition);
+    }
+    return {
+      kind: "facts",
+      facts: {
+        firstShape: 0,
+        shapes: NO_SHAPES,
+        models,
+        bodies,
+        forgotten: [],
+        primitives: null,
+        solids: [],
+      },
+    };
   }
 
   private noteRoad(call: RoadCall): void {
@@ -212,7 +267,7 @@ export class LayoutJournal {
         this.ownerTops.set(id, Array.from(words.subarray(at, at + count)));
         return;
       case LAYOUT_EDIT.pinModels:
-        this.pinnedModels = Array.from(words.subarray(at, at + count));
+        this.pinnedModels = Array.from(words.subarray(at + 1, at + count));
         return;
       case LAYOUT_EDIT.clear:
         this.placed.clear();
@@ -250,7 +305,8 @@ export class LayoutJournal {
     for (const args of this.fixed.values()) write(LAYOUT_EDIT.insertFixed, args);
     for (const args of this.placed.values()) write(LAYOUT_EDIT.add, args);
     for (const args of this.ownerTops.values()) write(LAYOUT_EDIT.ownerTop, args);
-    if (this.pinnedModels) write(LAYOUT_EDIT.pinModels, this.pinnedModels);
+    const pinned = this.pinnedModels?.filter((id) => this.defined.has(id));
+    if (pinned) write(LAYOUT_EDIT.pinModels, [pinned.length, ...pinned]);
     return count === 0 ? null : { kind: "batch", words, count };
   }
 

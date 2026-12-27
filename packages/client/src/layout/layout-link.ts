@@ -701,6 +701,8 @@ export class LayoutLink {
   >();
   private nextId = 1;
   private readonly models: ModelDefinition[] = [];
+  private readonly forgotten: number[] = [];
+  private readonly released = new FinalizationRegistry<number>((id) => this.forgotten.push(id));
   private sending = 0;
   private owedReplies = 0;
   private readonly backgroundJobs = new Set<number>();
@@ -1457,23 +1459,18 @@ export class LayoutLink {
       body: id,
       model,
       item,
-      facts,
       staged: stagedBody(body),
       stagedModel: stagedModel(body.model, facts.instances.matrices),
     });
+    this.released.register(body.volumes, id);
+    this.released.register(body.model, model);
   }
 
-  registerModel(
-    model: ModelConnectors,
-    definition: Omit<ModelDefinition, "model" | "staged">,
-  ): void {
+  registerModel(model: ModelConnectors, matrices: Float64Array): void {
     const id = this.nextId++;
     this.modelIds.set(model, id);
-    this.models.push({
-      ...definition,
-      model: id,
-      staged: stagedModel(model, definition.instances.matrices),
-    });
+    this.models.push({ model: id, staged: stagedModel(model, matrices) });
+    this.released.register(model, id);
   }
 
   private sendSolid(part: number, solid: PartSolid): void {
@@ -1584,12 +1581,21 @@ export class LayoutLink {
     this.shapesSent = shapes.count;
     const models = this.models.splice(0);
     const bodies = this.bodies.splice(0);
+    const forgotten = this.forgotten.splice(0);
     const solids = this.solidFacts.splice(0);
     const primitives = this.primitivesPending;
     this.primitivesPending = null;
     this.post(endpoint, {
       kind: "facts",
-      facts: { firstShape: first, shapes: definitions, models, bodies, primitives, solids },
+      facts: {
+        firstShape: first,
+        shapes: definitions,
+        models,
+        bodies,
+        forgotten,
+        primitives,
+        solids,
+      },
     });
   }
 
