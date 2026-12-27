@@ -15534,8 +15534,52 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     clipboard: editor.snapshot().clipboard,
     note: editor.snapshot().selectionNote,
   }).toEqual({
-    clipboard: selected + 1,
-    note: `Copied ${selected + 1}`,
+    clipboard: selected,
+    note: `Copied ${selected}`,
+  });
+}, 120_000);
+
+it("selects a builder's own wagons with everything, so Delete clears the layout, while the Track filter leaves them out and the builder's own booth and track selected with them still take a group and an owner", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([]);
+  const booth = await importUserFile(
+    editor,
+    "my-ticket-booth.ldr",
+    usersBricks("my-ticket-booth.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(wagons, -500, 0);
+  await place(booth, 0, 2400);
+  expect(container.get(CONTRIBUTOR_ROSTER).add("Noor").ok).toBe(true);
+  editor.chooseItem(null);
+  const pieces = editor.snapshot().track?.pieces ?? 0;
+  const selected = () => {
+    const { tally, groups } = editor.snapshot().selection ?? {};
+    return { pieces: tally?.pieces, trains: tally?.trains, models: tally?.models, groups };
+  };
+  const owner = () => editor.snapshot().selection?.labels?.owner;
+  const selectAll = (kinds: SelectionFilter["kinds"]) => {
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds });
+    editor.selectAll();
+    return selected();
+  };
+
+  expect(selectAll("track")).toEqual({ pieces, trains: 0, models: 0, groups: [] });
+  expect(selectAll("everything")).toEqual({ pieces, trains: 1, models: 1, groups: [] });
+  editor.groupSelection(0);
+  const groups = ["Group 1"];
+  expect(selected()).toEqual({ pieces, trains: 0, models: 1, groups });
+  expect(selectAll("everything")).toEqual({ pieces, trains: 1, models: 1, groups });
+  expect(owner()).toBeNull();
+  editor.labelSelection({ owner: 0 }, 0);
+  expect(owner()).toBe(0);
+  selectAll("everything");
+  editor.deleteSelection(0);
+  const { trains, track, placements, selectionRefusal } = editor.snapshot();
+  expect({ trains, pieces: track?.pieces, placements, selectionRefusal }).toEqual({
+    trains: [],
+    pieces: 0,
+    placements: 0,
+    selectionRefusal: null,
   });
 }, 120_000);
 
