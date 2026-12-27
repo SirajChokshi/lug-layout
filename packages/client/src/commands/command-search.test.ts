@@ -1,15 +1,22 @@
 import { STUD_LDU } from "@brr/math";
 import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
+import type { CatalogRow } from "../catalog/catalog-results.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
+import { LibraryQuery } from "../catalog/library-query.ts";
 import type { OmrSetHit } from "../catalog/omr-set-index.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { MatchQuality } from "../catalog/search-text.ts";
 import { AssemblyIndex } from "../catalog/set-assemblies.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import type { PlacedCopy } from "../edit/editor.ts";
-import { searchPalette, type PaletteResult, type PaletteSources } from "./command-search.ts";
+import type { NamedGroup, PlacedCopy } from "../edit/editor.ts";
+import {
+  itemsNotListedAsParts,
+  searchPalette,
+  type PaletteResult,
+  type PaletteSources,
+} from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
 function studField(wide: number, deep: number): ItemSize {
@@ -125,6 +132,10 @@ const NO_SETS = {
   assemblies: new AssemblyIndex([]),
   sets: { query: "", hits: [] },
 };
+const AS_TYPED: Pick<PaletteSources, "understood" | "closest"> = {
+  understood: (query) => query,
+  closest: () => [],
+};
 const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
 const TREE: LibraryPartHit = {
   part: {
@@ -161,6 +172,7 @@ function search(
   library: LibraryMatches = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
   sets: Pick<PaletteSources, "rowOfPart" | "assemblies" | "sets"> = NO_SETS,
+  groups: ReadonlyArray<NamedGroup> = [],
 ) {
   return searchPalette(query, {
     catalog,
@@ -169,9 +181,11 @@ function search(
     remote,
     library,
     ...sets,
+    ...AS_TYPED,
     enabled: (id: CommandId) => id !== "delete",
     placed: (items, named) =>
       placed.filter((copy) => items.has(copy.item) || (copy.name !== null && named(copy.name))),
+    groups: (named) => groups.filter((group) => named(group.name)),
   });
 }
 
@@ -186,6 +200,8 @@ function name(result: PaletteResult | undefined): string {
       return result.spec.id;
     case "placed":
       return result.label;
+    case "group":
+      return `group:${result.name} (${result.pieces})`;
     case "assembly":
       return `assembly:${result.assembly.title}`;
     case "set":
@@ -207,6 +223,7 @@ function kindOf(result: PaletteResult): string {
     case "command":
     case "assembly":
     case "set":
+    case "group":
       return result.kind;
     default: {
       const unhandled: never = result;
@@ -326,17 +343,17 @@ describe("palette search", () => {
     );
   });
 
-  it("lists the parts library's matches for the query typed after every word match and before anything matched only by a typo, and marks one placed recently", () => {
-    const trees = { query: "tree", hits: [TREE], offered: [] };
-    const results = search("tree", ["ldraw:3470@2"], SERVER_OFF, trees);
-    const typos = search("tree").map(name);
+  it("lists the parts library's matches for the query typed after every word match and before anything that only holds it inside a word, and marks one placed recently", () => {
+    const runways = { query: "unway", hits: [TREE], offered: [] };
+    const results = search("unway", ["ldraw:3470@2"], SERVER_OFF, runways);
+    const inside = search("unway").map(name);
 
     expect({
-      typos: typos.length > 0,
+      inside: inside.length > 0,
       order: results.map(name),
       recent: results[0]?.kind === "part" && results[0].recent,
-      stale: search("tre", [], SERVER_OFF, trees).map(name).includes("part:3470"),
-    }).toEqual({ typos: true, order: ["part:3470", ...typos], recent: true, stale: false });
+      stale: search("unwa", [], SERVER_OFF, runways).map(name).includes("part:3470"),
+    }).toEqual({ inside: true, order: ["part:3470", ...inside], recent: true, stale: false });
   });
 
   it("lists each placed copy of a matching part at its stud, ranked with its own colour's row, and no copy of a part that doesn't match", () => {
@@ -402,12 +419,14 @@ describe("palette search", () => {
     const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
     const sources = {
       ...NO_SETS,
+      ...AS_TYPED,
       catalog: withTree,
       index: new PaletteIndex([...catalog, tree]),
       recent: [],
       remote: SERVER_OFF,
       enabled: () => true,
       placed: (items: ReadonlySet<string>) => placed.filter((copy) => items.has(copy.item)),
+      groups: () => [],
     };
     const treeRows = (library: LibraryMatches) =>
       searchPalette("tree", { ...sources, library })
@@ -477,11 +496,117 @@ describe("palette search", () => {
     });
   });
 
+  it("finds a group by the name its builder gave it or part of it, as a group with its piece count, after the placed models that name matches and with every other row where it was", () => {
+    const placed = [copyOf("ldraw:3811@2", 1, 0, 0, "Green lane")];
+    const groups: ReadonlyArray<NamedGroup> = [
+      { id: 4, name: "Green yard", pieces: 3, key: { chunkKey: 0, slot: 7 } },
+      { id: 6, name: "Anna's station module", pieces: 1, key: { chunkKey: 0, slot: 9 } },
+    ];
+    const found = (query: string) =>
+      search(query, [], SERVER_OFF, NO_PARTS, placed, NO_SETS, groups).map(name);
+    const groupRows = (query: string) => found(query).filter((row) => row.startsWith("group:"));
+    const withoutGroups = search("green", [], SERVER_OFF, NO_PARTS, placed).map(name);
+
+    expect({
+      first: found("green").slice(0, 2),
+      others: found("green").filter((row) => !row.startsWith("group:")),
+      typing: groupRows("station mod"),
+      excluded: groupRows("green -yard"),
+      otherWords: groupRows("baseplate"),
+      nothingTyped: groupRows(""),
+    }).toEqual({
+      first: ["Green lane at stud 0, 0", "group:Green yard (3)"],
+      others: withoutGroups,
+      typing: ["group:Anna's station module (1)"],
+      excluded: [],
+      otherWords: [],
+      nothingTyped: [],
+    });
+  });
+
   it("lists every matching part once before any part's other colours", () => {
     const groups = search("baseplate").flatMap((result) =>
       result.kind === "item" ? [result.item.group] : [],
     );
     const firstRepeat = groups.findIndex((group, at) => groups.indexOf(group) < at);
     expect(new Set(groups.slice(0, firstRepeat)).size).toBe(new Set(groups).size);
+  });
+
+  it("searches the parts list for what the typed query is understood as, and still finds a placed model or group by the name exactly as typed", () => {
+    const placed = [copyOf("ldraw:3867@2", 1, 0, 0, "Tre")];
+    const groups: ReadonlyArray<NamedGroup> = [
+      { id: 4, name: "Tre", pieces: 3, key: { chunkKey: 0, slot: 7 } },
+    ];
+    const sources = {
+      ...NO_SETS,
+      catalog,
+      index,
+      recent: [],
+      remote: SERVER_OFF,
+      library: { query: "tree", hits: [TREE], offered: [] },
+      enabled: () => true,
+      placed: (items: ReadonlySet<string>, named: (name: string) => boolean) =>
+        placed.filter((copy) => copy.name !== null && named(copy.name)),
+      groups: (named: (name: string) => boolean) => groups.filter((group) => named(group.name)),
+      understood: () => LibraryQuery.parse("tree"),
+      closest: () => [],
+    };
+    const results = searchPalette("tre", sources);
+
+    expect(results.map(name)).toContain("part:3470");
+    expect(results.filter((result) => result.kind === "placed").map(name)).toHaveLength(1);
+    expect(results.map(name)).toContain("group:Tre (3)");
+  });
+
+  it("lists the closest matches last and marks them, once each, and only when few rows match every word", () => {
+    const treeRow: CatalogRow = { kind: "part", key: "part:3470", quality: "exact", hit: TREE };
+    const sources = {
+      ...NO_SETS,
+      catalog,
+      index,
+      recent: [],
+      remote: SERVER_OFF,
+      library: NO_PARTS,
+      enabled: () => true,
+      placed: () => [],
+      groups: () => [],
+      understood: (query: LibraryQuery) => query,
+      closest: (_query: LibraryQuery, listed: ReadonlyArray<CatalogRow>) =>
+        [treeRow].filter(({ key }) => !listed.some((row) => row.key === key)),
+    };
+    const listed = (query: string, library = NO_PARTS) =>
+      searchPalette(query, { ...sources, library }).map(
+        (result) => `${name(result)}${result.closest === true ? " (closest)" : ""}`,
+      );
+    const manyParts = Array.from({ length: 8 }, (_, nth) => ({
+      ...TREE,
+      part: { ...TREE.part, id: `tree-${nth}` },
+    }));
+
+    expect(listed("lovely tree")).toEqual(["part:3470 (closest)"]);
+    expect(listed("crossroads").at(-1)).toBe("part:3470 (closest)");
+    expect(listed("tree", { query: "tree", hits: [TREE], offered: [] })).not.toContain(
+      "part:3470 (closest)",
+    );
+    expect(listed("tree", { query: "tree", hits: manyParts, offered: [] })).not.toContain(
+      "part:3470 (closest)",
+    );
+
+    const [green] = itemsNotListedAsParts(
+      index,
+      index.search(LibraryQuery.parse("4186"), "all"),
+      [],
+    );
+    if (green === undefined) throw new Error("the catalog has no part 4186");
+    const fromServer = searchPalette("lovely baseplate", {
+      ...sources,
+      remote: served("lovely baseplate", ["ldraw:4186@2"]),
+      closest: () => [{ kind: "item", key: "item:ldraw:4186", ...green }, treeRow],
+    });
+
+    expect(fromServer.map((result) => [name(result), result.closest === true])).toEqual([
+      ["ldraw:4186@2", false],
+      ["part:3470", true],
+    ]);
   });
 });

@@ -45,6 +45,14 @@ function chunkRequests(page: Page): ReadonlyArray<string> {
   return urls;
 }
 
+function chunkRequestTypes(page: Page): ReadonlyArray<string> {
+  const types: string[] = [];
+  page.on("request", (request) => {
+    if (DEFERRED_CHUNK.test(request.url())) types.push(request.resourceType());
+  });
+  return types;
+}
+
 async function expectPanelsOnlyInDeferredChunk(page: Page, deferredUrl: string): Promise<void> {
   const mainSrc = await page
     .locator('script[type="module"][src*="/assets/index-"]')
@@ -92,10 +100,15 @@ for (const failure of FAILURES) {
     page,
   }) => {
     const requests = chunkRequests(page);
-    await page.route(DEFERRED_CHUNK, failure.block);
+    const requestTypes = chunkRequestTypes(page);
+    await page.context().route(DEFERRED_CHUNK, failure.block);
     const editor = await EditorPage.openStarter(page, "train-loop");
 
     expect(requests.length).toBeGreaterThan(0);
+    expect(
+      new Set(requestTypes),
+      "the chunk that failed was downloaded, not imported, so the browser has no failed import to remember",
+    ).toEqual(new Set(["fetch"]));
     await expectBuildIntact(editor, page);
     await expectNotice(page, "Stats");
     await expectNotice(page, "Checks");
@@ -113,7 +126,7 @@ for (const failure of FAILURES) {
     await expect(fallback.locator(TRY_AGAIN)).toBeVisible();
     await expect(fallback.locator('[data-action="stop-play"]')).toBeEnabled();
 
-    await page.unroute(DEFERRED_CHUNK, failure.block);
+    await page.context().unroute(DEFERRED_CHUNK, failure.block);
     await fallback.locator(TRY_AGAIN).click();
     await expect(page.locator("section.play-panel")).toBeVisible();
     await expect(page.locator(FAILURE)).toHaveCount(0);
@@ -132,7 +145,7 @@ test("when Try again fails too, the Stats drawer, Checks, the parts list, Event,
   page,
 }) => {
   const requests = chunkRequests(page);
-  await page.route(DEFERRED_CHUNK, aborted);
+  await page.context().route(DEFERRED_CHUNK, aborted);
   const editor = await EditorPage.openStarter(page, "train-loop");
   await chooseShellMode(page, "play");
   await expectNotice(page, "Play");
@@ -153,7 +166,7 @@ test("when Try again fails too, the Stats drawer, Checks, the parts list, Event,
   await expectNotice(page, "Parts list");
   await expectReloadOnly(page, 4);
 
-  await page.unroute(DEFERRED_CHUNK, aborted);
+  await page.context().unroute(DEFERRED_CHUNK, aborted);
   await expect(editor.root).toHaveAttribute("data-unsaved", "0");
   const reloaded = page.waitForEvent("load");
   await page.locator(`${SHOWN} ${FAILURE} ${RELOAD}`).first().click();
@@ -167,9 +180,14 @@ test("when the deferred panels' chunk never answers, the sections say Loading…
   page,
 }) => {
   const held: Route[] = [];
+  let holding = true;
   await page.clock.install();
-  await page.route(DEFERRED_CHUNK, (route) => {
-    held.push(route);
+  await page.context().route(DEFERRED_CHUNK, (route) => {
+    if (holding) {
+      held.push(route);
+      return;
+    }
+    return route.continue();
   });
   const editor = await EditorPage.open(page);
   await expectBuildIntact(editor, page);
@@ -184,6 +202,7 @@ test("when the deferred panels' chunk never answers, the sections say Loading…
   await expectReloadOnly(page, 4);
   await expect(editor.root).toHaveAttribute("data-status", "ready");
 
+  holding = false;
   for (const route of held.splice(0)) await route.continue();
   await expect(page.locator(".plan-panel")).toBeVisible();
   await expect(page.locator(".event-panel")).toBeVisible();
@@ -197,7 +216,7 @@ test("when the browser is offline for the deferred panels' chunk, the editor sta
   page,
   context,
 }) => {
-  await page.route(DEFERRED_CHUNK, disconnected);
+  await page.context().route(DEFERRED_CHUNK, disconnected);
   const editor = await EditorPage.open(page);
 
   await expectBuildIntact(editor, page);
@@ -205,7 +224,7 @@ test("when the browser is offline for the deferred panels' chunk, the editor sta
   await expectNotice(page, "Plan");
   await expect(page.locator(`${SHOWN} ${FAILURE} ${TRY_AGAIN}`).first()).toBeVisible();
 
-  await page.unroute(DEFERRED_CHUNK, disconnected);
+  await page.context().unroute(DEFERRED_CHUNK, disconnected);
   await context.setOffline(true);
   await context.setOffline(false);
 

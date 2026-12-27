@@ -1,5 +1,6 @@
 import {
   STUD_LDU,
+  isWithinReachLdu,
   addExactRational,
   divideExactRational,
   exactRational,
@@ -411,6 +412,45 @@ function moved(
   z: Rounded,
 ): BlueBrickNoteIssue[] {
   return x.exact && z.exact ? [] : [{ kind: "moved", layer, item, at, dx: x.shift, dz: z.shift }];
+}
+
+interface BlueBrickArea {
+  readonly x: BlueBrickDecimal;
+  readonly y: BlueBrickDecimal;
+  readonly width: BlueBrickDecimal;
+  readonly height: BlueBrickDecimal;
+}
+
+export function blueBrickCentre({ x, y, width, height }: BlueBrickArea): {
+  readonly x: number;
+  readonly z: number;
+} {
+  return {
+    x: inLdu(middle(x, width), STUD_LDU).value,
+    z: inLdu(middle(y, height), STUD_LDU).value,
+  };
+}
+
+export function blueBrickAreaBeyondReach({ x, y, width, height }: BlueBrickArea): boolean {
+  return [
+    exact(x),
+    addExactRational(exact(x), exact(width)),
+    exact(y),
+    addExactRational(exact(y), exact(height)),
+  ].some((edge) => !isWithinReachLdu(inLdu(edge, STUD_LDU).value));
+}
+
+export function blueBrickDecimalInRange(value: BlueBrickDecimal): boolean {
+  return Number.isFinite(exactRationalToFloat64(exact(value)));
+}
+
+export function blueBrickAreaInRange({ x, y, width, height }: BlueBrickArea): boolean {
+  return [
+    exact(x),
+    addExactRational(exact(x), exact(width)),
+    exact(y),
+    addExactRational(exact(y), exact(height)),
+  ].every((edge) => Number.isFinite(inLdu(edge, STUD_LDU).value));
 }
 
 export function blueBrickNotes(map: BlueBrickMap): BlueBrickNotes {

@@ -49,11 +49,13 @@ function partLabel(part: string, title: string): string {
 export class BundlePartUnloaded extends Error {
   readonly part: string;
   readonly label: string;
+  readonly title: string;
 
   constructor(part: string, title: string, cause?: unknown) {
     const label = partLabel(part, title);
     super(`the part bundle didn't send the mesh of ${label}`, { cause });
     this.part = part;
     this.label = label;
+    this.title = title;
   }
 }

@@ -107,11 +107,27 @@ function lineNote(
   return part?.bricklink && part.bricklinkFromKeywordOnly ? KEYWORD_ONLY_NOTE : null;
 }
 
+export interface FileColorRef {
+  readonly code: number;
+  readonly name: string;
+}
+
+export type FileColorOf = (ldrawColor: number) => FileColorRef | null;
+
+const NO_FILE_COLORS: FileColorOf = () => null;
+
+function noted(note: string | null, fileColor: FileColorRef | null): string | null {
+  if (fileColor === null) return note;
+  const own = `colour ${fileColor.name} is defined by the model's own file`;
+  return note === null ? own : `${note}; ${own}`;
+}
+
 export function plainBomCsv(
   resolved: ReadonlyArray<ResolvedLine>,
   crosswalk: Crosswalk,
   uncounted: ReadonlyArray<UncountedItem>,
   disclaimer: string,
+  fileColorOf: FileColorOf = NO_FILE_COLORS,
 ): string {
   return csv([
     [
@@ -127,21 +143,22 @@ export function plainBomCsv(
     ],
     ...resolved.map((line) => {
       const part = crosswalk.parts.get(line.part);
+      const fileColor = fileColorOf(line.ldrawColor);
       return [
         line.part,
-        line.ldrawColor,
+        fileColor?.code ?? line.ldrawColor,
         line.quantity,
         part?.rebrickable ?? null,
         catalogColor(crosswalk, part, line.ldrawColor, "rebrickable"),
         part?.bricklink ?? null,
         catalogColor(crosswalk, part, line.ldrawColor, "bricklink"),
         line.expandedFrom,
-        lineNote(line.part, part, crosswalk.thirdParty?.get(line.part)),
+        noted(lineNote(line.part, part, crosswalk.thirdParty?.get(line.part)), fileColor),
       ];
     }),
     ...uncounted.map((item) => [
       asSpreadsheetText(item.item),
-      item.ldrawColor,
+      item.ldrawColor === null ? null : (fileColorOf(item.ldrawColor)?.code ?? item.ldrawColor),
       item.quantity,
       null,
       null,

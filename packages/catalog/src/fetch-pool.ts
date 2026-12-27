@@ -23,6 +23,7 @@ function otherPriority(priority: FetchPriority): FetchPriority {
 export class FetchPool {
   private active = 0;
   private activeMeshes = 0;
+  private startsSoon = false;
   private readonly waiting: Record<FetchLane, WaitingFetch[]> = {
     structural: [],
     high: [],
@@ -46,8 +47,8 @@ export class FetchPool {
   }
 
   async run<T>(path: string, task: () => Promise<T>, lane: FetchLane): Promise<T> {
-    if (this.admits(lane)) this.claim(lane);
-    else await new Promise<void>((start) => this.waiting[lane].push({ path, start }));
+    if (lane !== "low" && this.admits(lane)) this.claim(lane);
+    else await new Promise<void>((start) => this.wait(lane, { path, start }));
     try {
       return await task();
     } finally {
@@ -66,6 +67,16 @@ export class FetchPool {
       this.waiting[priority].push(fetch);
       return;
     }
+  }
+
+  private wait(lane: FetchLane, fetch: WaitingFetch): void {
+    this.waiting[lane].push(fetch);
+    if (lane !== "low" || this.startsSoon) return;
+    this.startsSoon = true;
+    setTimeout(() => {
+      this.startsSoon = false;
+      this.startWaiting();
+    }, 0);
   }
 
   private admits(lane: FetchLane): boolean {

@@ -7,6 +7,7 @@ use brick_math::zeta16;
 
 use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
 use crate::ldraw::{normalize_reference, parse, parse_color, rereferenced_subfile_line, Line};
+use crate::model::declared_as_model;
 
 const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
 const FIRST_HEX_COLOUR: u32 = 0x0100_0000;
@@ -736,9 +737,27 @@ fn model_tag(key: &str) -> String {
 
 fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
-    let sections = split(text, &name);
+    let mut sections = split(&declared_as_model(text, &name), &name);
     if sections.is_empty() {
         return Err(format!("{name} has no LDraw lines"));
+    }
+    let inferred = crate::model::inferred_models(text);
+    for section in &mut sections {
+        if inferred.contains(&crate::ldraw::normalize_file_name(&section.name)) {
+            let end = section
+                .lines
+                .iter()
+                .position(|line| is_end_meta(line))
+                .unwrap_or(section.lines.len());
+            let declaration = "0 !LDRAW_ORG Model".to_owned();
+            match section.lines[..end]
+                .iter()
+                .rposition(|line| line.split_whitespace().take(2).eq(["0", "!LDRAW_ORG"]))
+            {
+                Some(at) => section.lines[at] = declaration,
+                None => section.lines.insert(0, declaration),
+            }
+        }
     }
     Ok(classify(model, sections))
 }
@@ -1261,7 +1280,77 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use super::lift_layout_frames;
+    use super::*;
+    use crate::model::bake_model;
+
+    fn exported(name: &str, text: &str) -> String {
+        let layout = LayoutFile {
+            name: "world".to_owned(),
+            title: "World".to_owned(),
+            notes: Vec::new(),
+            groups: vec![Group {
+                name: "Layer".to_owned(),
+                notes: Vec::new(),
+                placements: vec![Placement {
+                    color: INHERITED_COLOR,
+                    target: Target::Model("file:0".to_owned()),
+                    pose: Pose::Lattice(LatticePose {
+                        x: 0.0,
+                        z: 0.0,
+                        y_plates: 0.0,
+                        turn: 0,
+                        shift: [0.0; 3],
+                    }),
+                }],
+            }],
+            models: vec![Model {
+                key: "file:0".to_owned(),
+                name: name.to_owned(),
+                body: ModelBody::Original {
+                    text: text.to_owned(),
+                },
+            }],
+            colours: Vec::new(),
+        };
+        write_layout(&layout, &["parts/3001.dat".to_owned()]).unwrap()
+    }
+
+    #[test]
+    fn an_exported_model_that_draws_shapes_or_is_named_as_a_part_keeps_its_parts() {
+        let brick = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let decal = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        for (name, text) in [
+            ("shed.ldr", format!("0 Shed\n{brick}{decal}")),
+            ("shed.dat", format!("0 FILE shed.dat\n0 Shed\n{brick}")),
+            ("shed.dat", format!("0 Shed\n{brick}")),
+            (
+                "shed.dat",
+                format!(
+                    "0 FILE shed.dat\n0 Shed\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 inner.dat\n0 FILE inner.dat\n0 Inner\n{brick}"
+                ),
+            ),
+            (
+                "shed.mpd",
+                format!("0 FILE shed.ldr\n0 !LDRAW_ORG Unofficial_Part\n{brick}{decal}"),
+            ),
+        ] {
+            let file = exported(name, &text);
+            let parts: Vec<_> = bake_model(&file)
+                .unwrap()
+                .instances
+                .into_iter()
+                .map(|instance| (instance.part, instance.inline))
+                .collect();
+            assert_eq!(parts, [("3001.dat".to_owned(), None)], "{file}");
+        }
+    }
+
+    #[test]
+    fn an_exported_model_already_read_as_one_keeps_every_line_as_written() {
+        let text = "0 Shed\n0 !LDRAW_ORG Unofficial_Model\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        let file = exported("shed.ldr", text);
+        assert!(file.ends_with(&text.replace('\n', "\r\n")), "{file}");
+    }
 
     #[test]
     fn a_framed_layer_and_the_framed_models_in_it_become_the_pieces_main_file() {
@@ -1297,5 +1386,63 @@ mod tests {
     fn a_piece_without_frames_is_left_as_it_was() {
         let piece = "0 FILE yard.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr\n0 FILE Upper.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
         assert_eq!(lift_layout_frames(piece).unwrap(), piece);
+    }
+
+    #[test]
+    fn exported_legacy_models_keep_their_submodels_beside_ordinary_custom_parts() {
+        let legacy = "0 preamble\n0 FILE building.dat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n1 4 80 0 0 1 0 0 0 1 0 0 0 1 decal.dat\n0 FILE wing.dat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat\n0 NOFILE\n0 FILE decal.dat\n4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        let ordinary = "0 FILE ordinary.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 custom.dat\n0 FILE custom.dat\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 4-4cyli.dat\n";
+        let pose = || {
+            Pose::Lattice(LatticePose {
+                x: 0.0,
+                z: 0.0,
+                y_plates: 0.0,
+                turn: 0,
+                shift: [0.0; 3],
+            })
+        };
+        let models: Vec<Model> = [("legacy", legacy), ("ordinary", ordinary)]
+            .into_iter()
+            .map(|(key, text)| Model {
+                key: key.into(),
+                name: format!("{key}.mpd"),
+                body: ModelBody::Original { text: text.into() },
+            })
+            .collect();
+        let layout = LayoutFile {
+            name: "World.ldr".into(),
+            title: "World".into(),
+            notes: vec![],
+            groups: vec![Group {
+                name: "Layer.ldr".into(),
+                notes: vec![],
+                placements: models
+                    .iter()
+                    .map(|model| Placement {
+                        color: 16,
+                        target: Target::Model(model.key.clone()),
+                        pose: pose(),
+                    })
+                    .collect(),
+            }],
+            models,
+            colours: vec![],
+        };
+        let exported = write_layout(&layout, &[]).unwrap();
+        let baked = crate::model::bake_model(&exported).unwrap();
+        let parts: Vec<(&str, bool)> = baked
+            .instances
+            .iter()
+            .map(|instance| (instance.part.as_str(), instance.inline.is_some()))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("3001.dat", false),
+                ("3003.dat", false),
+                ("decal.dat", true),
+                ("custom.dat", true),
+            ]
+        );
     }
 }

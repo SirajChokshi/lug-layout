@@ -214,7 +214,7 @@ async function amberPixels(page: Page): Promise<number> {
   );
 }
 
-test("open road edges are drawn while Show road joins is on in Build, around Market Street's tiles and a user's own street, and never in Play", async ({
+test("once a road plate joins a user's own street, open road edges are drawn while Show road joins is on in Build, around Market Street's tiles and a user's own street, and never in Play", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -225,8 +225,10 @@ test("open road edges are drawn while Show road joins is on in Build, around Mar
   expect(street.status, street.text).toBe("placeable");
   await editor.zoom(300);
   await editor.placeAt(MARKET_STREET, { x: 0, z: 0 });
-  await editor.placeAt(street.item, { x: 0, z: 960 });
+  await editor.placeAt(street.item, { x: 0, z: 960 }, 1);
+  await editor.placeAt(SIX_STUD_STRAIGHT, { x: 640, z: 960 }, 1);
   await editor.escape();
+  expect(await editor.counter("road-joined")).toBeGreaterThan(0);
   await page.mouse.move(0, 0);
   const drawnWithJoinsOnAndOff = async () => {
     const on = await amberPixels(page);

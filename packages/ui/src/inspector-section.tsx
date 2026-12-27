@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 
 export function InspectorSection({
@@ -8,8 +8,8 @@ export function InspectorSection({
   open = true,
   onOpenChange,
   actions,
-  ref,
   children,
+  ...details
 }: {
   readonly title: string;
   readonly glance?: ReactNode;
@@ -17,14 +17,13 @@ export function InspectorSection({
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
   readonly actions?: ReactNode;
-  readonly ref?: Ref<HTMLDetailsElement>;
-  readonly children: ReactNode;
-}) {
+  readonly children?: ReactNode;
+} & Omit<ComponentProps<"details">, "className" | "onToggle" | "open" | "title">) {
   return (
     <details
-      ref={ref}
       className={`inspector-section ${className}`}
       aria-label={title}
+      {...details}
       open={open}
       onToggle={(event) => onOpenChange?.(event.currentTarget.open)}
     >

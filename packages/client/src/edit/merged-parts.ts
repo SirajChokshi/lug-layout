@@ -4,7 +4,10 @@ export class MergedParts {
   private readonly assets: PartAsset[] = [];
   private readonly byId = new Map<string, number>();
 
-  constructor(initial: ReadonlyArray<PartAsset>) {
+  constructor(
+    initial: ReadonlyArray<PartAsset>,
+    private readonly install: (added: ReadonlyArray<PartAsset>) => void,
+  ) {
     for (const part of initial) this.add(part);
   }
 
@@ -32,6 +35,21 @@ export class MergedParts {
   }
 
   remap<M extends Pick<PartModel, "instanceCount" | "partIndex">>(
+    model: M,
+    modelParts: ReadonlyArray<PartAsset>,
+  ): M {
+    const before = this.assets.length;
+    try {
+      const remapped = this.merge(model, modelParts);
+      if (this.assets.length > before) this.install(this.assets.slice(before));
+      return remapped;
+    } catch (error) {
+      for (const part of this.assets.splice(before)) this.byId.delete(part.id);
+      throw error;
+    }
+  }
+
+  private merge<M extends Pick<PartModel, "instanceCount" | "partIndex">>(
     model: M,
     modelParts: ReadonlyArray<PartAsset>,
   ): M {

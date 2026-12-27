@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 const APP_SCRIPT = "**/assets/index-*.js";
 const BUNDLE_REQUESTS = "**/bundle/**";
 const COULD_NOT_LOAD = "The editor couldn't load.";
+const PAST_THE_PAGES_POLICY_AS_AN_EXTENSIONS_SCRIPT_IS = { bypassCSP: true };
 
 type Box = readonly [number, number, number, number];
 type Region = "menubar" | "brand" | "toolstrip" | "library" | "side" | "toolStatus" | "statusBar";
@@ -66,10 +67,19 @@ function regionBoxes(page: Page, selectors: Readonly<Record<Region, string>>) {
   );
 }
 
+function reportAsFirefoxNamesAnInsertedScript(): void {
+  dispatchEvent(
+    new ErrorEvent("error", {
+      filename: `${document.URL} line 6 > injectedScript`,
+      error: new Error("a page script outside the app threw"),
+    }),
+  );
+}
+
 test("when the app's script can't load, the startup shell stops saying it's loading and offers a reload", async ({
   page,
 }) => {
-  await page.route(APP_SCRIPT, (route) => route.abort());
+  await page.context().route(APP_SCRIPT, (route) => route.abort());
   await page.goto("/", { waitUntil: "commit" });
   const shell = page.locator(".startup-shell");
 
@@ -90,12 +100,13 @@ test("when the app throws before it renders, as a link with ?tier=bogus does, th
 });
 
 test("an error from a script that isn't the app's, thrown before the app renders, leaves the startup shell saying Loading until the editor mounts", async ({
-  page,
+  browser,
 }) => {
+  const page = await browser.newPage(PAST_THE_PAGES_POLICY_AS_AN_EXTENSIONS_SCRIPT_IS);
   const appScript = Promise.withResolvers<void>();
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.route(APP_SCRIPT, async (route) => {
+  await page.context().route(APP_SCRIPT, async (route) => {
     await appScript.promise;
     await route.continue();
   });
@@ -109,6 +120,10 @@ test("an error from a script that isn't the app's, thrown before the app renders
     document.head.append(outsider);
   });
   await expect.poll(() => pageErrors).toContain("a page script outside the app threw");
+  await expect(shell.getByRole("alert")).toBeHidden();
+  await expect(shell.getByRole("status")).toHaveText("Loading…");
+
+  await page.evaluate(reportAsFirefoxNamesAnInsertedScript);
   await expect(shell.getByRole("alert")).toBeHidden();
   await expect(shell.getByRole("status")).toHaveText("Loading…");
 
@@ -132,14 +147,14 @@ for (const layout of LAYOUTS) {
       }),
     ] as const);
 
-    await page.route(APP_SCRIPT, () => undefined);
+    await page.context().route(APP_SCRIPT, () => undefined);
     await page.goto("/", { waitUntil: "commit" });
     await expect(page.locator(".startup-shell")).toBeVisible();
     await expect(page.locator(".startup-shell")).toHaveCSS("display", "grid");
     const shell = await regionBoxes(page, SHELL);
 
-    await page.unroute(APP_SCRIPT);
-    await page.route(BUNDLE_REQUESTS, () => undefined);
+    await page.context().unroute(APP_SCRIPT);
+    await page.context().route(BUNDLE_REQUESTS, () => undefined);
     await page.goto("/", { waitUntil: "commit" });
     await expect(page.locator(".editor")).toHaveAttribute("data-status", "loading");
 

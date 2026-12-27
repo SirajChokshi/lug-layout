@@ -5,6 +5,7 @@ import { EditorPage, TRACK_ITEM, type LatticePoint, type TrackEnd } from "./edit
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const SWITCH_NAME = "75541 Train Track 9V Switch Right";
+const LEFT_SWITCH = "track-piece:ldraw:75542-f1";
 const SWITCH_AT: LatticePoint = { x: 0, z: -800 };
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const LAYOUT_NAME = "custom-siding-plate.ldr";
@@ -18,6 +19,7 @@ const WEST = 8;
 const EAST = 0;
 const STRAIGHT_LDU = 320;
 const RUN_STRAIGHTS = 3;
+const SWAP_RUN_STRAIGHTS = 6;
 
 function customLayout(): string {
   return [
@@ -181,4 +183,63 @@ test("a selection is named, never shown by its raw id: a switch thrown to its br
     panelName: SWITCH_NAME,
   });
   await expect(scope).toHaveText(`Selection (${LAYOUT_NAME})`);
+});
+
+test("Swap hand lays a selected switch's other hand where it lies, in a line drawn off a user's own layout file: the line through it stays joined, only its branch end moves across the line, X swaps it back and each swap is one undo step", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(LAYOUT_NAME);
+  await writeFile(file, customLayout());
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.zoom(1200);
+  await editor.placeAt(imported.item, { x: 0, z: 0 });
+  await editor.escape();
+  const west = (await editor.trackEnds()).find((end) => end.heading === WEST);
+  if (!west) throw new Error("the layout's track has no west end");
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack(along(west, 0), along(west, SWAP_RUN_STRAIGHTS * STRAIGHT_LDU));
+  await editor.escape();
+  const inTheRun = along(west, (SWAP_RUN_STRAIGHTS - 2) * STRAIGHT_LDU - STRAIGHT_LDU / 2);
+  const openBefore = await editor.trackEnds();
+  await editor.placeAt(RIGHT_SWITCH, inTheRun);
+  await editor.escape();
+  await editor.escape();
+  const state = async () => ({
+    selected: await editor.root.getAttribute("data-selection"),
+    ends: (await editor.trackEnds()).map((end) => [
+      Math.round(end.xLdu),
+      Math.round(end.zLdu),
+      end.heading,
+    ]),
+  });
+
+  await editor.clickAt(inTheRun);
+  await expect(editor.root).toHaveAttribute("data-selection", RIGHT_SWITCH);
+  const right = await state();
+  const branch = right.ends.find(
+    ([x, z]) =>
+      !openBefore.some((open) => Math.round(open.xLdu) === x && Math.round(open.zLdu) === z),
+  );
+  if (!branch) throw new Error(`the switch left no branch end open: ${JSON.stringify(right)}`);
+  const [branchX = 0, branchZ = 0, branchHeading = 0] = branch;
+  await editor.swapSelectedSwitchHand();
+  await expect(editor.root).toHaveAttribute("data-selection", LEFT_SWITCH);
+  const left = await state();
+  await editor.press("x");
+  await expect(editor.root).toHaveAttribute("data-selection", RIGHT_SWITCH);
+  const back = await state();
+  await editor.undo();
+  const undone = await state();
+  await editor.undo();
+  const undoneTwice = await state();
+
+  expect(left.ends).toEqual(
+    right.ends.map((end) =>
+      end === branch ? [branchX, 2 * west.zLdu - branchZ, (16 - branchHeading) % 16] : end,
+    ),
+  );
+  expect({ back, undone, undoneTwice }).toEqual({ back: right, undone: left, undoneTwice: right });
 });

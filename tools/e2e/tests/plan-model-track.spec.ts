@@ -105,7 +105,7 @@ async function twoTables(page: Page): Promise<EditorPage> {
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator(".plan-checks").scrollIntoViewIfNeeded();
+  await page.locator("details.layout-checks").scrollIntoViewIfNeeded();
   await page
     .locator(".plan-panel")
     .screenshot({ path: test.info().outputPath(`${name}-rows.png`) });
@@ -228,4 +228,100 @@ test("a user's Studio module whose baseplate ends exactly on the seam stands on 
   expect(outlineRows(straddling).filter((row) => row.startsWith("seam: "))).toEqual([
     `seam: my-signal-box-module.io at stud ${SEAM_LDU / 2 / STUD_LDU}, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 8 studs toward "Table 1" or 24 toward "Table 2". ${ONE_TOP}`,
   ]);
+});
+
+const CORNER_RUN = userFile("my-corner-run.ldr", [
+  "1 72 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 72 480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 72 796.072 0 -15.372 0.980785 0 0.19509 0 1 0 -0.19509 0 0.980785 74747.dat",
+  "1 72 1084.456 0 -134.824 0.83147 0 0.55557 0 1 0 -0.55557 0 0.83147 74747.dat",
+  "1 72 1305.176 0 -355.544 0.55557 0 0.83147 0 1 0 -0.83147 0 0.55557 74747.dat",
+  "1 72 1424.628 0 -643.928 0.19509 0 0.980785 0 1 0 -0.980785 0 0.19509 74747.dat",
+  "1 72 1440 0 -960 0 0 1 0 1 0 -1 0 0 74746.dat",
+]);
+
+test("a user's own corner run whose curve stands across the seam from the front row of tables onto the leg says no move of its run clears it and that a joint on the seam or one top would", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(900);
+  await editor.drawTable({ x: -1000, z: -500 }, { x: 0, z: 0 });
+  await editor.drawTable({ x: 0, z: -500 }, { x: 1000, z: 0 });
+  await editor.drawTable({ x: 0, z: 0 }, { x: 1000, z: 500 });
+  await editor.chooseMode("plan");
+  const set = async (name: string, value: number) => {
+    const field = page.locator(`.plan-panel input[name="${name}"]`).first();
+    await field.fill(String(value));
+    await field.press("Enter");
+  };
+  await set("room-width", 3000);
+  await set("room-depth", 2000);
+  await expect.poll(async () => (await editor.plans())[0]?.footprint.tables.length ?? 0).toBe(3);
+  const tables = [
+    [0, 0, 64, 56],
+    [64, 0, 80, 56],
+    [64, 56, 80, 48],
+  ] as const;
+  for (const [i, [x, z, w, d]] of tables.entries()) {
+    await set(`plan-0-table-${i + 1}-x-studs`, x);
+    await set(`plan-0-table-${i + 1}-z-studs`, z);
+    await set(`plan-0-table-${i + 1}-width-studs`, w);
+    await set(`plan-0-table-${i + 1}-depth-studs`, d);
+  }
+  await expect
+    .poll(async () => (await editor.plans())[0]?.footprint.tables.map((table) => table.rect))
+    .toEqual([
+      { x: 0, z: 0, width: 512, depth: 448 },
+      { x: 512, z: 0, width: 640, depth: 448 },
+      { x: 512, z: 448, width: 640, depth: 384 },
+    ]);
+  await editor.chooseMode("build");
+  await editor.zoom(600);
+  const corner = await imported(editor, "my-corner-run.ldr", CORNER_RUN);
+  await editor.placeAt(corner, { x: 1000, z: 700 });
+  await editor.escape();
+  const rows = outlineRows(await editor.planRows());
+  await editor.chooseMode("plan");
+  await shot(page, "corner-curve-across-the-seam");
+
+  expect(rows.filter((row) => row.startsWith("trackSeam: "))).toEqual([
+    `trackSeam: Track carried by my-corner-run.ldr at stud 50, 35 stands across the seam between tables "Table 2" and "Table 3"; a seam must fall between placements. No move that lands a joint on the seam keeps track on the tables. Replace the model or change its file so a joint sits on the seam. ${ONE_TOP}`,
+  ]);
+});
+
+test("undoing and redoing a move of a user's own track module across a table seam keeps its two track pieces joined", async ({
+  page,
+}) => {
+  const editor = await twoTables(page);
+  await editor.chooseMode("plan");
+  await editor.chooseMode("build");
+  const module = await imported(
+    editor,
+    "my-track-module.ldr",
+    userFile("my-track-module.ldr", twoStraights("74746.dat")),
+  );
+  await editor.placeAt(module, { x: SEAM_LDU / 2, z: 0 });
+  await editor.escape();
+
+  const expectJoined = async (x: number) => {
+    expect((await editor.poses()).map((pose) => pose.x)).toEqual([x]);
+    expect((await editor.trackEnds()).map((end) => end.xLdu)).toEqual([x - SEAM_LDU, x + SEAM_LDU]);
+  };
+
+  await expectJoined(SEAM_LDU / 2);
+  await editor.select({ x: 0, z: 0 });
+  await editor.press("ArrowRight");
+  await editor.escape();
+  await expectJoined(SEAM_LDU / 2 + STUD_LDU);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await editor.undo();
+    await expectJoined(SEAM_LDU / 2);
+    await editor.redo();
+    await expectJoined(SEAM_LDU / 2 + STUD_LDU);
+  }
+  await editor.undo();
+  await editor.undo();
+  await expect.poll(async () => (await editor.poses()).length).toBe(0);
+  expect(await editor.trackEnds()).toEqual([]);
 });

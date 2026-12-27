@@ -1,7 +1,7 @@
+import type { IPlacementSearch } from "../layout/layout-placement-search.ts";
 import type { ConnectorTable, ModelConnectors, PartInstances } from "@brr/domain";
 import { chunkKey, chunkOf } from "@brr/math";
 import type { WorldBox } from "@brr/render";
-import type { IPlacementSearch } from "../connect/placement-search.ts";
 import { boxesTouch } from "./plan-facts.ts";
 import type { SeatPiece, TrackOwner } from "./track-drawing.ts";
 
@@ -12,6 +12,7 @@ const ONE_PART: PartInstances = {
 };
 const NO_TRACK_ENDS: ReadonlyArray<never> = [];
 const NO_PIECES: ReadonlyArray<number> = [];
+const NO_SEATS: ReadonlySet<number> = new Set();
 const NO_CARRIERS: ReadonlyArray<TrackOwner> = [];
 
 type BridgeSide = Pick<TrackOwner, "box" | "handle">;
@@ -22,6 +23,7 @@ function samePlacement(a: BridgeSide, b: BridgeSide): boolean {
 
 export class TrackBridges {
   private pieces: ReadonlyArray<SeatPiece> = [];
+  private readonly byPlacement = new Map<number, number>();
   private readonly byChunk = new Map<number, number[]>();
   private readonly seats = new Map<number, ReadonlySet<number>>();
   private readonly models = new WeakMap<ConnectorTable, ModelConnectors>();
@@ -34,10 +36,12 @@ export class TrackBridges {
   layWith(pieces: ReadonlyArray<SeatPiece>): void {
     this.pieces = pieces;
     this.byChunk.clear();
+    this.byPlacement.clear();
     this.seats.clear();
     this.seenIn = new Uint32Array(pieces.length);
     this.epoch = 0;
-    pieces.forEach(({ box }, p) => {
+    pieces.forEach(({ box, placement }, p) => {
+      this.byPlacement.set(placement, p);
       for (let cz = chunkOf(box.minZ); cz <= chunkOf(box.maxZ); cz++) {
         for (let cx = chunkOf(box.minX); cx <= chunkOf(box.maxX); cx++) {
           const key = chunkKey(cx, cz);
@@ -51,6 +55,11 @@ export class TrackBridges {
 
   forget(): void {
     this.seats.clear();
+  }
+
+  seatedOn(placement: number): ReadonlySet<number> {
+    const p = this.byPlacement.get(placement);
+    return p === undefined ? NO_SEATS : this.seatsOf(p);
   }
 
   bridge(a: number, aSide: BridgeSide, b: number, bSide: BridgeSide): boolean {

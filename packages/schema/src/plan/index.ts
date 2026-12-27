@@ -3,12 +3,17 @@ import { decode, forwardedTo, type Decoded, type Issue } from "../decode/index.t
 import {
   CREDITS_FILE,
   Count,
+  LeftOutPieceV2,
   EventRecordV2,
   MANIFEST_FILE,
+  PlacementRecordV1,
+  PlacementRecordV2,
   PlanRecordV2,
   SHEETS_OF_UNLISTED_TABLES,
   SheetSetListV2,
   ShardListV1,
+  TrackRecordV1,
+  TrackRecordV2,
   canonicalJson,
   tableAreasListed,
   compareSuperChunks,
@@ -20,17 +25,20 @@ import {
   unexpectedFiles,
   type ArchiveText,
   type ImportedFile,
+  type ShardDecoder,
   type SheetSetRecordV2,
   type ShardEntryV1,
-  type WorldShardV1,
 } from "../world/index.ts";
+import { decodePlanShard, type PlanShardV1 } from "./shard.ts";
 
 export { PlanRecordV2 } from "../world/index.ts";
+export { planShards, worldShardOfPlan, type PlanShardV1, type PlanTrackRecordV1 } from "./shard.ts";
 
 const PLAN_FORMAT = "brr.plan";
-export const PLAN_SCHEMA_VERSION = 4;
-const PLAN_SCHEMA_VERSIONS = [1, 2, 3, PLAN_SCHEMA_VERSION] as const;
+export const PLAN_SCHEMA_VERSION = 5;
+const PLAN_SCHEMA_VERSIONS = [1, 2, 3, 4, PLAN_SCHEMA_VERSION] as const;
 const EVENT_AND_SHEETS_SCHEMA = 4;
+const TRACK_COLOR_SCHEMA = 5;
 const NEW_IN_EVENT_AND_SHEETS_SCHEMA = `is new in plan schema ${EVENT_AND_SHEETS_SCHEMA}, and this file says it's older`;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
@@ -67,6 +75,36 @@ const PlanSchemaVersion = v.picklist(PLAN_SCHEMA_VERSIONS, (issue) => versionMes
 const PlanFormatField = v.looseObject({ format: PlanFormat });
 const PlanVersionField = v.looseObject({ schemaVersion: PlanSchemaVersion });
 
+export const PlanMissingPieces = v.pipe(
+  v.strictObject(
+    {
+      leftOut: v.array(LeftOutPieceV2),
+      placements: v.array(
+        v.strictObject(
+          { ...PlacementRecordV1.entries, offGrid: PlacementRecordV2.entries.offGrid },
+          strictMessage,
+        ),
+      ),
+      track: v.array(
+        v.strictObject(
+          {
+            ...TrackRecordV1.entries,
+            runFrame: TrackRecordV2.entries.runFrame,
+            color: TrackRecordV2.entries.color,
+          },
+          strictMessage,
+        ),
+      ),
+    },
+    strictMessage,
+  ),
+  v.check(
+    (missing) => missing.leftOut.length + missing.placements.length + missing.track.length > 0,
+    "is empty: leave it out instead",
+  ),
+);
+export type PlanMissingPieces = v.InferOutput<typeof PlanMissingPieces>;
+
 const PlanManifestFields = v.strictObject(
   {
     format: PlanFormat,
@@ -89,6 +127,7 @@ const PlanManifestFields = v.strictObject(
     disclaimer: v.pipe(v.string(), v.minLength(1, "is empty")),
     event: v.exactOptional(EventRecordV2),
     sheets: v.exactOptional(SheetSetListV2),
+    missing: v.exactOptional(PlanMissingPieces),
   },
   strictMessage,
 );
@@ -158,11 +197,12 @@ export interface PlanHeader {
   readonly disclaimer: string;
   readonly event?: EventRecordV2;
   readonly sheets?: ReadonlyArray<SheetSetRecordV2>;
+  readonly missing?: PlanMissingPieces;
 }
 
 export interface PlanFiles {
   readonly manifest: PlanManifestV3;
-  readonly shards: ReadonlyArray<WorldShardV1>;
+  readonly shards: ReadonlyArray<PlanShardV1>;
   readonly credits: string;
   readonly outputs: PlanOutputs;
 }
@@ -190,6 +230,7 @@ export function planManifest(
     disclaimer: header.disclaimer,
     ...(header.event ? { event: header.event } : {}),
     ...(header.sheets && header.sheets.length > 0 ? { sheets: [...header.sheets] } : {}),
+    ...(header.missing ? { missing: header.missing } : {}),
   };
 }
 
@@ -229,7 +270,9 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   const decoded = decode(PlanManifestV3, json.value, MANIFEST_FILE);
   if (!decoded.ok) return decoded;
   const manifest = migratePlanManifest(decoded.value);
-  const read = readShardFiles(files, manifest.shards, decodeShardV1);
+  const decodeShard: ShardDecoder<PlanShardV1> =
+    decoded.value.schemaVersion >= TRACK_COLOR_SCHEMA ? decodePlanShard : decodeShardV1;
+  const read = readShardFiles(files, manifest.shards, decodeShard);
   const credits = files.get(CREDITS_FILE);
   const issues: Issue[] = [
     ...read.issues,

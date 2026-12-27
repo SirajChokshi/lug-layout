@@ -1,4 +1,4 @@
-import { LibraryFilesFile, type LibraryFilesRef } from "@brr/schema/bundle";
+import { LibraryFilesFile, unpackSortedPaths, type LibraryFilesRef } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import type { FetchFunction, MirrorSource } from "./ldraw-mirror.ts";
 import { VerifiedFiles, type IByteCache } from "./verified-files.ts";
@@ -11,6 +11,7 @@ export interface LibraryFilesSource {
 export interface ListedFiles {
   readonly source: MirrorSource;
   readonly files: ReadonlySet<string>;
+  readonly texts: ReadonlyMap<string, string>;
 }
 
 export interface ILibraryListing {
@@ -45,6 +46,10 @@ export class LibraryListing implements ILibraryListing {
       decode(LibraryFilesFile, JSON.parse(new TextDecoder().decode(bytes))),
       file,
     );
-    return { source: listing.source, files: new Set(listing.files) };
+    return {
+      source: listing.source,
+      files: new Set(unpackSortedPaths(listing.files)),
+      texts: new Map(Object.entries(listing.texts)),
+    };
   }
 }

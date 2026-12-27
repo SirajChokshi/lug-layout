@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::end_rails::{midpoint_of, residual_limit, EndFaceLine};
+use crate::rail_profile::midpoint;
 use crate::rail_scan::{
     crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, running_rails,
     scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
@@ -115,18 +116,6 @@ enum Verdict {
     None,
 }
 
-fn rational(value: i64) -> ExactRational {
-    ExactRational::integer(value)
-}
-
-fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
-}
-
 fn float(value: &ExactRational) -> f64 {
     rational_to_f64(value)
 }
@@ -206,7 +195,7 @@ fn vertical_planes(tree: &PlacementTree) -> Vec<Plane> {
         let (from, to) = (plan_point(from), plan_point(to));
         let a = from.z.sub(&to.z);
         let b = to.x.sub(&from.x);
-        let scale = if absolute(&a).compare(&absolute(&b)) != Ordering::Less {
+        let scale = if a.abs().compare(&b.abs()) != Ordering::Less {
             a.clone()
         } else {
             b.clone()
@@ -357,7 +346,7 @@ impl FlatIndex {
             .map(f64::abs)
             .fold(0.0, f64::max);
         let whole = (farthest * REACH_PER_EXTENT).ceil();
-        rational(if whole.is_finite() { whole as i64 } else { 0 } + STUD_LDU)
+        ExactRational::integer(if whole.is_finite() { whole as i64 } else { 0 } + STUD_LDU)
     }
 
     fn near(&self, line: &ScanLine) -> Vec<&FlatPolygon> {
@@ -377,7 +366,7 @@ impl FlatIndex {
                 }
             }
         }
-        found.sort_unstable();
+        brick_math::sort(&mut found);
         found.dedup();
         found
             .into_iter()
@@ -466,8 +455,8 @@ fn holds_rail_ends(
 
 fn rails_reach_face(index: &FlatIndex, face: &Face, outward: &PlanPoint, rails: &RailPair) -> bool {
     let centre = midpoint(&face.least.point, &face.greatest.point);
-    let inward = scaled(outward, &rational(-1));
-    let start = shifted(&centre, &scaled(outward, &rational(STUD_LDU)));
+    let inward = scaled(outward, &ExactRational::integer(-1));
+    let start = shifted(&centre, &scaled(outward, &ExactRational::integer(STUD_LDU)));
     let line = scan_from(face, &start, &inward);
     let levels = level_scans_from_top(&index.near(&line), &line);
     rails.heads.iter().all(|head| {
@@ -487,14 +476,6 @@ fn nothing_rises_across(index: &FlatIndex, line: &ScanLine, lowest: &Exact) -> b
 
 fn overlaps(a: &Interval, b: &Interval) -> bool {
     a.from.compare(&b.to) == Ordering::Less && b.from.compare(&a.to) == Ordering::Less
-}
-
-fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
-    let two = rational(2);
-    PlanPoint {
-        x: a.x.add(&b.x).div(&two).expect("two is not zero"),
-        z: a.z.add(&b.z).div(&two).expect("two is not zero"),
-    }
 }
 
 fn scaled(point: &PlanPoint, factor: &ExactRational) -> PlanPoint {
@@ -525,7 +506,7 @@ fn covers_midline(face: &Face, normal: &PlanPoint, rails: &RailPair) -> bool {
         .from
         .add(&near.to)
         .add(&far.from.add(&far.to))
-        .div(&rational(4))
+        .div(&ExactRational::integer(4))
         .expect("four is not zero");
     let at = across(
         normal,
@@ -547,13 +528,13 @@ fn strictly_inside(rails: &RailPair) -> bool {
 }
 
 fn outward_of(normal: &PlanPoint, side: i64) -> PlanPoint {
-    scaled(normal, &rational(side))
+    scaled(normal, &ExactRational::integer(side))
 }
 
 fn verdict_of(index: &FlatIndex, planes: &[Plane], face: &Face, side: i64) -> Verdict {
     let normal = &planes[face.plane].normal;
     let outward = outward_of(normal, side);
-    let inward = scaled(&outward, &rational(-1));
+    let inward = scaled(&outward, &ExactRational::integer(-1));
     let centre = midpoint(&face.least.point, &face.greatest.point);
     if !nothing_rises_across(index, &scan_from(face, &centre, &outward), &face.lowest) {
         return Verdict::None;
@@ -582,7 +563,7 @@ fn verdict_of(index: &FlatIndex, planes: &[Plane], face: &Face, side: i64) -> Ve
     {
         return Verdict::None;
     }
-    let deeper_start = shifted(&centre, &scaled(&inward, &rational(STUD_LDU)));
+    let deeper_start = shifted(&centre, &scaled(&inward, &ExactRational::integer(STUD_LDU)));
     let Some(deeper) = rail_scan(index, scan_from(face, &deeper_start, &inward)).pair else {
         return Verdict::None;
     };
@@ -664,7 +645,10 @@ enum Part {
 }
 
 fn own_rails(index: &FlatIndex, planes: &[Plane], face: &Face, side: i64) -> RailScan {
-    let inward = scaled(&outward_of(&planes[face.plane].normal, side), &rational(-1));
+    let inward = scaled(
+        &outward_of(&planes[face.plane].normal, side),
+        &ExactRational::integer(-1),
+    );
     let centre = midpoint(&face.least.point, &face.greatest.point);
     rail_scan(index, scan_from(face, &centre, &inward))
 }
@@ -754,7 +738,7 @@ fn outermost_per_side(planes: &[Plane], candidates: Vec<Candidate>) -> Vec<Candi
     let mut kept_all = Vec::new();
     for key in order {
         let mut side = sides.remove(&key).unwrap_or_default();
-        side.sort_by(|a, b| b.along.compare(&a.along));
+        brick_math::sort_by(&mut side, |a, b| b.along.compare(&a.along));
         let mut kept: Vec<Candidate> = Vec::new();
         for candidate in side {
             let span = span_of(&candidate.face);
@@ -863,7 +847,7 @@ fn local_vertex(tree: &PlacementTree, holder: usize, vertex: &FaceVertex) -> Loc
 fn placed_row(matrix: &[f64; 12], row: usize, direction: &[ExactRational; 3]) -> f64 {
     let largest = direction
         .iter()
-        .map(absolute)
+        .map(ExactRational::abs)
         .reduce(|a, b| {
             if b.compare(&a) == Ordering::Greater {
                 b
@@ -871,7 +855,7 @@ fn placed_row(matrix: &[f64; 12], row: usize, direction: &[ExactRational; 3]) ->
                 a
             }
         })
-        .unwrap_or_else(|| rational(1));
+        .unwrap_or_else(|| ExactRational::integer(1));
     let terms: Vec<f64> = (0..3)
         .filter(|&k| direction[k].sign() != Ordering::Equal)
         .map(|k| {
@@ -896,7 +880,7 @@ fn tolerance_of(tree: &PlacementTree, holder: usize, face: &Face) -> f64 {
         float(
             &ExactRational::from_exact(&least.point[k])
                 .add(&ExactRational::from_exact(&greatest.point[k]))
-                .div(&rational(2))
+                .div(&ExactRational::integer(2))
                 .expect("two is not zero"),
         )
     });
@@ -957,7 +941,7 @@ fn running_of(
     ];
     let inward = scaled(
         &outward_of(&planes[face.plane].normal, candidate.side),
-        &rational(-1),
+        &ExactRational::integer(-1),
     );
     let centre = midpoint(&face.least.point, &face.greatest.point);
     let wide = scan_line_along(&centre, &inward, &across_part);
@@ -998,15 +982,14 @@ fn level_beneath(levels: &[LevelScan], head: &Interval) -> Option<Exact> {
 
 fn within_residual(plane: &Plane, point: &ExactPoint) -> bool {
     let at = plan_point(point);
-    let off = absolute(
-        &plane
-            .normal
-            .x
-            .mul(&at.x)
-            .add(&plane.normal.z.mul(&at.z))
-            .sub(&plane.offset),
-    );
-    let scale = absolute(&plane.normal.x).add(&absolute(&plane.normal.z));
+    let off = plane
+        .normal
+        .x
+        .mul(&at.x)
+        .add(&plane.normal.z.mul(&at.z))
+        .sub(&plane.offset)
+        .abs();
+    let scale = plane.normal.x.abs().add(&plane.normal.z.abs());
     off.compare(&residual_limit().mul(&scale)) != Ordering::Greater
 }
 
@@ -1221,7 +1204,7 @@ pub fn end_faces_of(tree: &PlacementTree) -> Vec<FaceEnd> {
         .iter()
         .map(|candidate| end_of(&index, tree, &planes, candidate))
         .collect();
-    ends.sort_by(|p, q| {
+    brick_math::sort_by(&mut ends, |p, q| {
         let dx = p.x - q.x;
         if dx != 0.0 {
             dx.partial_cmp(&0.0).unwrap_or(Ordering::Equal)

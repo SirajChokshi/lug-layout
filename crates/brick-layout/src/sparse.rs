@@ -1,7 +1,11 @@
+use std::cell::OnceCell;
+use std::ops::Range;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::axis::Axis;
 use crate::ids::PartKey;
+use crate::live_keys::entry_reusing_dead;
 use crate::model_cache::{Counted, ModelCache};
 use crate::stud_lattice::MateClassTable;
 use crate::units::{CHUNK_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
@@ -75,6 +79,7 @@ pub struct WalkProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MateRow {
     pub connector: u32,
+    pub own_class: u32,
     pub partner_class: u32,
     pub partner_source: u8,
     pub partner_status: u8,
@@ -259,13 +264,14 @@ struct LineIndex {
 }
 
 impl LineIndex {
-    fn build(position: &[[i32; 3]], axis: &[u8], ball: &[bool], n: usize, size: i32) -> Self {
-        let total = QUARTER_TURNS * n;
+    fn build(turned: &Turned, turns: Range<usize>, size: i32) -> Self {
+        let n = turned.count;
+        let position = &turned.position;
         let mut lines: FxHashMap<[i32; 4], u32> = FxHashMap::default();
-        let mut entries: Vec<(u32, i32, u32)> = Vec::with_capacity(total);
-        for m in 0..total {
-            let own = dimension(axis[m]);
-            let alongs = if ball[m % n.max(1)] {
+        let mut entries: Vec<(u32, i32, u32)> = Vec::with_capacity(turns.len() * n);
+        for m in turns.start * n..turns.end * n {
+            let own = dimension(turned.axis[m]);
+            let alongs = if turned.ball[m % n] {
                 0..DIMENSIONS
             } else {
                 own..own + 1
@@ -332,8 +338,8 @@ struct Turned {
     group_key: Vec<i32>,
     group_end: Vec<u32>,
     groups_of_turn: [u32; QUARTER_TURNS + 1],
-    exact: LineIndex,
-    column: LineIndex,
+    exact: [OnceCell<LineIndex>; QUARTER_TURNS],
+    column: OnceCell<LineIndex>,
     off_axis_phases: Option<Vec<i32>>,
     rows: Option<Rows>,
     line_shared: Vec<u8>,
@@ -459,7 +465,7 @@ impl Turned {
         for rot in 0..QUARTER_TURNS {
             groups_of_turn[rot] = group_key.len() as u32;
             let turn = &mut order[rot * n..(rot + 1) * n];
-            turn.sort_by_key(|&m| connector_group_key[m as usize]);
+            brick_math::sort_by_key(turn, |&m| connector_group_key[m as usize]);
             for (k, &m) in turn.iter().enumerate() {
                 let key = connector_group_key[m as usize];
                 let end = (rot * n + k + 1) as u32;
@@ -472,8 +478,6 @@ impl Turned {
             }
         }
         groups_of_turn[QUARTER_TURNS] = group_key.len() as u32;
-        let exact = LineIndex::build(&position, &axis, &ball, n, 1);
-        let column = LineIndex::build(&position, &axis, &ball, n, CELL);
         let line_shared = part.line_shared.clone();
         let instance = part.connectors.iter().map(|c| c.instance).collect();
         Self {
@@ -495,14 +499,23 @@ impl Turned {
             group_key,
             group_end,
             groups_of_turn,
-            exact,
-            column,
+            exact: Default::default(),
+            column: OnceCell::new(),
             off_axis_phases: None,
             rows: None,
             line_shared,
             instance,
             instance_start: part.instance_start.clone(),
         }
+    }
+
+    fn exact(&self, rot: usize) -> &LineIndex {
+        self.exact[rot].get_or_init(|| LineIndex::build(self, rot..rot + 1, 1))
+    }
+
+    fn column(&self) -> &LineIndex {
+        self.column
+            .get_or_init(|| LineIndex::build(self, 0..QUARTER_TURNS, CELL))
     }
 
     fn build_lattice_indexes(&mut self) {
@@ -530,18 +543,19 @@ impl Turned {
     }
 
     fn row_index(&self) -> Rows {
-        let lines = self.column.start.len() - 1;
+        let column = self.column();
+        let lines = column.start.len() - 1;
         let mut line_turned_dimension = vec![0i32; lines];
         let mut line_across = vec![0i32; lines];
         let mut line_beyond = vec![0i32; lines];
         for line in 0..lines {
-            let key = self.column.keys[line];
+            let key = column.keys[line];
             line_turned_dimension[line] = key[0] * DIMENSIONS as i32 + key[1];
             line_across[line] = key[2];
             line_beyond[line] = key[3];
         }
         let mut order: Vec<u32> = (0..lines as u32).collect();
-        order.sort_by(|&a, &b| {
+        brick_math::sort_by(&mut order, |&a, &b| {
             let (a, b) = (a as usize, b as usize);
             line_turned_dimension[a]
                 .cmp(&line_turned_dimension[b])
@@ -946,7 +960,7 @@ impl SparseFinder {
             cell_of(at[1], CHUNK),
             cell_of(at[2], CHUNK),
         ];
-        let count = self.chunks.entry(key).or_insert(0);
+        let count = entry_reusing_dead(&mut self.chunks, key, 0);
         *count = (*count).max(0) + delta;
     }
 
@@ -1039,13 +1053,13 @@ impl SparseFinder {
                 cell_of(at[1], REGION),
                 cell_of(at[2], REGION),
             ];
-            let next = self.cells.get(&cell).copied().unwrap_or(NO_SLOT);
-            self.cells.insert(cell, slot as i32);
-            let head = self.regions.get(&region).copied().unwrap_or(NO_SLOT);
+            let cell_head = entry_reusing_dead(&mut self.cells, cell, NO_SLOT);
+            let next = std::mem::replace(cell_head, slot as i32);
+            let region_head = entry_reusing_dead(&mut self.regions, region, NO_SLOT);
+            let head = std::mem::replace(region_head, slot as i32);
             if head != NO_SLOT {
                 self.slots[head as usize].region_prev = slot as i32;
             }
-            self.regions.insert(region, slot as i32);
             self.slots[slot] = Slot {
                 at,
                 axis,
@@ -1102,8 +1116,9 @@ impl SparseFinder {
             cell_of(at[1], CELL),
             cell_of(at[2], CELL),
         ];
+        let head = self.cells.get_mut(&key)?;
         let mut previous = NO_SLOT;
-        let mut slot = self.cells.get(&key).copied().unwrap_or(NO_SLOT);
+        let mut slot = *head;
         while slot != NO_SLOT {
             let here = self.slots[slot as usize];
             if here.owner != owner || here.connector != connector {
@@ -1112,7 +1127,7 @@ impl SparseFinder {
                 continue;
             }
             if previous == NO_SLOT {
-                self.cells.insert(key, here.next);
+                *head = here.next;
             } else {
                 self.slots[previous as usize].next = here.next;
             }
@@ -1134,7 +1149,9 @@ impl SparseFinder {
                 cell_of(at[1], REGION),
                 cell_of(at[2], REGION),
             ];
-            self.regions.insert(key, region_next);
+            if let Some(head) = self.regions.get_mut(&key) {
+                *head = region_next;
+            }
         } else {
             self.slots[region_prev as usize].region_next = region_next;
         }
@@ -1144,9 +1161,10 @@ impl SparseFinder {
     }
 
     pub fn clear(&mut self) {
-        self.cells.clear();
-        self.regions.clear();
-        self.chunks.clear();
+        self.cells = FxHashMap::default();
+        self.regions = FxHashMap::default();
+        self.chunks = FxHashMap::default();
+        self.slots = Vec::new();
         self.used = 0;
         self.free = NO_SLOT;
         self.revision = self.revision.wrapping_add(1);
@@ -1560,7 +1578,7 @@ impl SparseFinder {
                     }
                     Some(rows) => {
                         n += 1;
-                        rows.push(Self::row(i, &here, d, axis, at));
+                        rows.push(Self::row(i, own, &here, d, axis, at));
                     }
                 }
             }
@@ -1568,9 +1586,10 @@ impl SparseFinder {
         n
     }
 
-    fn row(i: usize, slot: &Slot, offset: i32, axis: u8, at: [i32; 3]) -> MateRow {
+    fn row(i: usize, own_class: u32, slot: &Slot, offset: i32, axis: u8, at: [i32; 3]) -> MateRow {
         MateRow {
             connector: i as u32,
+            own_class,
             partner_class: slot.class,
             partner_source: slot.source,
             partner_status: slot.status,
@@ -1642,24 +1661,20 @@ impl SparseFinder {
         let beyond = (along_dimension + 2) % DIMENSIONS;
         let along = t[along_dimension];
         let key = [rot as i32, along_dimension as i32, t[across], t[beyond]];
-        let Some(&line) = turned.exact.lines.get(&key) else {
+        let exact = turned.exact(rot);
+        let Some(&line) = exact.lines.get(&key) else {
             return 0;
         };
         let first = along + (s.wrapping_mul(low)).min(s.wrapping_mul(high));
         let last = along + (s.wrapping_mul(low)).max(s.wrapping_mul(high));
         let line = line as usize;
-        let end = turned.exact.start[line + 1] as usize;
+        let end = exact.start[line + 1] as usize;
         let base = rot * turned.count;
         let mut n = 0;
-        let mut k = first_at_least(
-            &turned.exact.along,
-            turned.exact.start[line] as usize,
-            end,
-            first,
-        );
-        while k < end && turned.exact.along[k] <= last {
-            let m = turned.exact.order[k] as usize;
-            let offset = (turned.exact.along[k] - along).wrapping_mul(s);
+        let mut k = first_at_least(&exact.along, exact.start[line] as usize, end, first);
+        while k < end && exact.along[k] <= last {
+            let m = exact.order[k] as usize;
+            let offset = (exact.along[k] - along).wrapping_mul(s);
             k += 1;
             let i = m - base;
             if (turned.axis[m] != wanted && !turned.ball[i])
@@ -1680,7 +1695,14 @@ impl SparseFinder {
                 None => n += self.new_joint(turned.instance[i], &here, wanted, at),
                 Some(rows) => {
                     n += 1;
-                    rows.push(Self::row(i, &here, offset, wanted, at));
+                    rows.push(Self::row(
+                        i,
+                        turned.connector_class[i],
+                        &here,
+                        offset,
+                        wanted,
+                        at,
+                    ));
                 }
             }
         }
@@ -2039,22 +2061,19 @@ impl SparseFinder {
         let beyond = (along + 2) % DIMENSIONS;
         let along_low = block[along] * CELL;
         let along_high = (block[along + 3] + 1) * CELL - 1;
+        let column = turned.column();
         for a in block[across]..=block[across + 3] {
             for b in block[beyond]..=block[beyond + 3] {
                 let key = [rot as i32, along as i32, a, b];
-                let Some(&line) = turned.column.lines.get(&key) else {
+                let Some(&line) = column.lines.get(&key) else {
                     continue;
                 };
                 let line = line as usize;
-                let end = turned.column.start[line + 1] as usize;
-                let mut k = first_at_least(
-                    &turned.column.along,
-                    turned.column.start[line] as usize,
-                    end,
-                    along_low,
-                );
-                while k < end && turned.column.along[k] <= along_high {
-                    let m = turned.column.order[k];
+                let end = column.start[line + 1] as usize;
+                let mut k =
+                    first_at_least(&column.along, column.start[line] as usize, end, along_low);
+                while k < end && column.along[k] <= along_high {
+                    let m = column.order[k];
                     k += 1;
                     let at = m as usize;
                     if (turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)])
@@ -2092,6 +2111,7 @@ impl SparseFinder {
         let beyond = (along + 2) % DIMENSIONS;
         let along_low = block[along] * CELL;
         let along_high = (block[along + 3] + 1) * CELL - 1;
+        let column = turned.column();
         let turned_dimension = rot * DIMENSIONS + along;
         let rows_end = rows.dimension_row_start[turned_dimension + 1] as usize;
         let cc = turned.class_count as usize;
@@ -2111,15 +2131,11 @@ impl SparseFinder {
             );
             while c < row_end && rows.row_beyond[c] <= block[beyond + 3] {
                 let line = rows.row_line[c] as usize;
-                let end = turned.column.start[line + 1] as usize;
-                let mut k = first_at_least(
-                    &turned.column.along,
-                    turned.column.start[line] as usize,
-                    end,
-                    along_low,
-                );
-                while k < end && turned.column.along[k] <= along_high {
-                    let m = turned.column.order[k];
+                let end = column.start[line + 1] as usize;
+                let mut k =
+                    first_at_least(&column.along, column.start[line] as usize, end, along_low);
+                while k < end && column.along[k] <= along_high {
+                    let m = column.order[k];
                     k += 1;
                     let at = m as usize;
                     if (turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)])
@@ -2276,6 +2292,55 @@ mod tests {
             finder.load(PartKey(9), vec![connector; 3], vec![0, 1, 3], false),
             Ok(())
         );
+    }
+
+    #[test]
+    fn counting_joints_sorts_only_the_turn_a_part_lies_at_and_proposing_sorts_its_columns() {
+        let mut finder = finder();
+        finder.insert(HOLES, pose(0, 0), 7).unwrap();
+        let sorted = |finder: &SparseFinder| {
+            let (part, turned) = finder.turned.as_ref().expect("a part was asked for");
+            assert_eq!(*part, PINS);
+            (
+                [0, 1, 2, 3].map(|rot: usize| turned.exact[rot].get().is_some()),
+                turned.column.get().is_some(),
+            )
+        };
+        assert_eq!(finder.count(PINS, pose(0, 0)).unwrap(), 2);
+        assert_eq!(sorted(&finder), ([true, false, false, false], false));
+        let turned_round = |x: i32| SparsePose {
+            rot: 2,
+            ..pose(x, 0)
+        };
+        assert_eq!(finder.count(PINS, turned_round(0)).unwrap(), 0);
+        assert_eq!(sorted(&finder), ([true, false, false, false], false));
+        finder.insert(HOLES, turned_round(1000), 8).unwrap();
+        assert_eq!(finder.count(PINS, turned_round(1000)).unwrap(), 2);
+        assert_eq!(sorted(&finder), ([true, false, true, false], false));
+        let mut proposed = Vec::new();
+        finder
+            .propose(
+                PINS,
+                SparseWindow {
+                    pose: pose(0, 0),
+                    cells: 1,
+                    plates: 0,
+                    turns: 1,
+                },
+                false,
+                &mut WalkProgress {
+                    turn: 0,
+                    cell: 0,
+                    slot: NO_SLOT,
+                    resumed: false,
+                    revision: 0,
+                },
+                None,
+                &mut proposed,
+            )
+            .unwrap();
+        assert_eq!(sorted(&finder), ([true, false, true, false], true));
+        assert!(proposed.contains(&[0, 0, 0, 0]), "{proposed:?}");
     }
 
     #[test]
@@ -2514,5 +2579,18 @@ mod tests {
         assert!(!whole.is_empty());
         assert!(pauses > 4);
         assert_eq!(sliced, whole);
+    }
+
+    #[test]
+    fn a_part_carried_far_and_wide_keeps_the_keys_of_only_a_few_places() {
+        let mut finder = finder();
+        for step in 0..1_000 {
+            let at = pose(step * 320, 0);
+            finder.insert(HOLES, at, 1).unwrap();
+            finder.remove(HOLES, at, 1).unwrap();
+        }
+        for keys in [&finder.cells, &finder.regions, &finder.chunks] {
+            assert!(keys.capacity() < 32, "{} keys", keys.capacity());
+        }
     }
 }

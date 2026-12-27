@@ -1,3 +1,4 @@
+mod random;
 mod worlds;
 
 use std::collections::BTreeSet;
@@ -9,7 +10,8 @@ use brick_layout::sparse::{
 use brick_layout::stud_lattice::MateClassTable;
 use brick_layout::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 use brick_layout::PartKey;
-use worlds::{classes, engages, Random};
+use random::Random;
+use worlds::{classes, engages};
 
 const SCENES: u64 = 1_000;
 const PROPOSING_SCENES: u64 = 120;

@@ -1,5 +1,6 @@
 export const SUBJECT = {
   placement: "core:placement",
+  loosePart: "lug:loose-part",
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
@@ -40,6 +41,7 @@ export const CHANGE = {
   opened: "lug:opened",
   saved: "lug:saved",
   loopClosed: "lug:loop-closed",
+  pinned: "lug:pinned",
   tableResized: "lug:table-resized",
   tableTurned: "lug:table-turned",
 } as const;
@@ -56,19 +58,27 @@ export const REASON = {
   partMeshUnloaded: "lug:part-mesh-unloaded",
   unknownColour: "lug:unknown-colour",
   looseGeometry: "lug:loose-geometry",
+  nothingSnaps: "lug:nothing-snaps",
+  connectorsUnread: "lug:connectors-unread",
+  connectorsUnreadHere: "lug:connectors-unread-here",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
+  leftStanding: "lug:left-standing",
   leftOffTables: "lug:left-off-tables",
   dragToLay: "lug:drag-to-lay",
   alreadyThereMove: "lug:already-at-position",
   outsideWorld: "lug:outside-world",
   planFileLeavesOut: "lug:plan-file-leaves-out",
+  planFileMissingPieces: "lug:plan-file-missing-pieces",
+  planFileOverlaps: "lug:plan-file-overlaps",
   kitLeavesOut: "lug:kit-leaves-out",
   kitNumbered: "lug:kit-numbered",
   storageUnavailable: "lug:storage-unavailable",
   storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",
+  versionsStay: "lug:versions-stay",
   editorLoading: "lug:editor-loading",
+  editorStopped: "lug:editor-stopped",
   readOnly: "lug:read-only",
   savedElsewhere: "lug:saved-elsewhere",
   otherTabKeptEditing: "lug:other-tab-kept-editing",
@@ -86,6 +96,7 @@ export const REASON = {
   selectTwo: "lug:select-two",
   noGroupSelected: "lug:no-group-selected",
   noSwitchSelected: "lug:no-switch-selected",
+  severalSwitches: "lug:several-switches",
   notMovable: "lug:not-movable",
   dragging: "lug:dragging",
   notSelecting: "lug:not-selecting",
@@ -115,6 +126,7 @@ export const REASON = {
   importRefused: "lug:import-refused",
   notAModelFile: "lug:not-a-model-file",
   worldFile: "lug:world-file",
+  planFile: "lug:plan-file",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
@@ -130,6 +142,7 @@ export const REASON = {
   libraryUnserved: "lug:library-unserved",
   libraryBusy: "lug:library-busy",
   planClosed: "lug:plan-closed",
+  noPlan: "lug:no-plan",
   unsavedEdits: "lug:unsaved-edits",
   importsNotStored: "lug:imports-not-stored",
   belowTable: "lug:below-table",
@@ -139,6 +152,7 @@ export const REASON = {
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
   realSetUnread: "lug:real-set-unread",
+  vehicleWontRun: "lug:vehicle-wont-run",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 
@@ -151,7 +165,12 @@ export const REMEDY = {
   tryInAMinute: "lug:try-in-a-minute",
   reopenPlan: "lug:reopen-plan",
   exportAnotherPlan: "lug:export-another-plan",
+  openInNewWorld: "lug:open-in-new-world",
+  addToThisWorld: "lug:add-to-this-world",
   unlockLayer: "lug:unlock-layer",
+  showLayer: "lug:show-layer",
 } as const;
+
+export type LayerReasonCode = typeof REASON.layerLocked | typeof REASON.layerHidden;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

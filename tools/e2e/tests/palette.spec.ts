@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM } from "./editor-page.ts";
 
@@ -9,6 +9,59 @@ const CROSSROADS = "ldraw:44343p03@72";
 const PALETTE_SET = "omr:7936-1";
 const PALETTE_SET_NUMBER = "7936";
 const MORE_SETS_ONLY = "rattle";
+const DRAGGABLE_ENTRIES = [
+  "catalog-item",
+  "palette-recent",
+  "palette-result-main",
+  "palette-row-label",
+  "palette-swatch",
+];
+const INSIDE_THE_EDGE_PX = 0.5;
+
+interface DraggablePresses {
+  readonly entries: ReadonlyArray<string>;
+  readonly onTheButtonItself: ReadonlyArray<string>;
+}
+
+async function draggablePresses(page: Page): Promise<DraggablePresses> {
+  return page.evaluate((inside) => {
+    const entries = new Set<string>();
+    const onTheButtonItself = new Set<string>();
+    for (const entry of document.querySelectorAll<HTMLElement>('[draggable="true"]')) {
+      entry.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const box = entry.getBoundingClientRect();
+      const border = getComputedStyle(entry);
+      const left = box.left + Number.parseFloat(border.borderLeftWidth);
+      const top = box.top + Number.parseFloat(border.borderTopWidth);
+      const right = box.right - Number.parseFloat(border.borderRightWidth);
+      const bottom = box.bottom - Number.parseFloat(border.borderBottomWidth);
+      const midX = (left + right) / 2;
+      const midY = (top + bottom) / 2;
+      if (!entry.contains(document.elementFromPoint(midX, midY))) continue;
+      entries.add(entry.className);
+      const presses: ReadonlyArray<readonly [string, number, number]> = [
+        ["middle", midX, midY],
+        ["left edge", left + inside, midY],
+        ["right edge", right - inside, midY],
+        ["top edge", midX, top + inside],
+        ["bottom edge", midX, bottom - inside],
+      ];
+      for (const [where, x, y] of presses) {
+        if (document.elementFromPoint(x, y) !== entry) continue;
+        const onItsOwnText = [...entry.childNodes].some((node) => {
+          if (node.nodeType !== Node.TEXT_NODE) return false;
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          return [...text.getClientRects()].some(
+            (line) => x >= line.left && x <= line.right && y >= line.top && y <= line.bottom,
+          );
+        });
+        if (!onItsOwnText) onTheButtonItself.add(`${entry.className}: ${where}`);
+      }
+    }
+    return { entries: [...entries], onTheButtonItself: [...onTheButtonItself] };
+  }, INSIDE_THE_EDGE_PX);
+}
 
 test("a swatch dragged out of palette search lands where it is dropped, and the tool picked before comes back", async ({
   page,
@@ -23,7 +76,9 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
   const crossroads = page.locator(`.palette [data-item="${CROSSROADS}"]`);
 
   await search.fill("3811 green");
-  const swatch = page.locator(`.palette-results [data-item="${GREEN_BASEPLATE}"]`);
+  const swatch = page.locator(
+    `.palette-results [data-group="${GREEN_BASEPLATE.split("@")[0]}"] .palette-result-main`,
+  );
   await editor.dragOnto(swatch, drop);
   expect(await editor.poses()).toEqual([{ item: GREEN_BASEPLATE, ...target, yPlates: 0, rot: 0 }]);
 
@@ -32,10 +87,103 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
 
   await search.fill("");
   await expect(crossroads).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(`.palette [data-item="${GREEN_BASEPLATE}"]`)).toHaveAttribute(
-    "aria-pressed",
-    "false",
+  await expect(
+    page.locator(`.palette [data-group="${GREEN_BASEPLATE.split("@")[0]}"] [aria-pressed="true"]`),
+  ).toHaveCount(0);
+});
+
+test("clearing the library search hands keyboard focus back to the layout, so the next P switches the view instead of typing into the search, and keeps it in the search while the narrow library drawer is open", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const search = page.locator(".palette-search");
+  const plan = page.locator('[data-action="view-plan"]');
+  const planShown = async (): Promise<boolean> =>
+    (await plan.getAttribute("aria-pressed")) === "true";
+  const cleared = async (clear: () => Promise<void>) => {
+    await search.click();
+    await page.keyboard.type("brick");
+    await expect(search).toHaveValue("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await page.keyboard.press("p");
+    await expect.poll(planShown).toBe(!before);
+    return {
+      value: await search.inputValue(),
+      focused: await search.evaluate((input) => document.activeElement === input),
+    };
+  };
+  const afterEscape = await cleared(() => page.keyboard.press("Escape"));
+  const afterClearButton = await cleared(() =>
+    page.getByRole("button", { name: "Clear the search" }).click(),
   );
+  expect({ afterEscape, afterClearButton }).toEqual({
+    afterEscape: { value: "", focused: false },
+    afterClearButton: { value: "", focused: false },
+  });
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");
+  await page.locator('[data-action="toggle-library"]').click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-drawer", "library");
+  const keptInDrawer = async (clear: () => Promise<void>) => {
+    await search.fill("");
+    await search.click();
+    await page.keyboard.type("brick");
+    await expect(search).toHaveValue("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("p");
+    await expect(search).toHaveValue("p");
+    return { planUnchanged: (await planShown()) === before };
+  };
+  const drawerEscape = await keptInDrawer(() => page.keyboard.press("Escape"));
+  const drawerClearButton = await keptInDrawer(() =>
+    page.getByRole("button", { name: "Clear the search" }).click(),
+  );
+  expect({ drawerEscape, drawerClearButton }).toEqual({
+    drawerEscape: { planUnchanged: true },
+    drawerClearButton: { planUnchanged: true },
+  });
+});
+
+test("a press anywhere on a draggable library entry lands on something inside it, never on the button itself, where Firefox starts no drag", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+  await editor.escape();
+  const browsed = await draggablePresses(page);
+  await page.locator(".palette-search").fill("3811 green");
+  const colorResult = page.locator(
+    `.palette-results [data-group="${GREEN_BASEPLATE.split("@")[0]}"]`,
+  );
+  await colorResult.locator(".color-choice-button").click();
+  await expect(colorResult.locator(`[data-item="${GREEN_BASEPLATE}"]`)).toBeVisible();
+  const searched = await draggablePresses(page);
+  await page.keyboard.press("Escape");
+  const library: DraggablePresses[] = [];
+  for (const [query, selector] of [
+    ["3470", '.palette-ranked [data-library-part="3470"] .palette-result-main'],
+    ["minifig", ".palette-ranked [data-assembly-item]"],
+    ["Titanic", ".palette-ranked [data-omr-model]"],
+  ] as const) {
+    await page.locator(".palette-search").fill(query);
+    await expect(page.locator(`${selector}[draggable="true"]`).first()).toBeVisible();
+    const colors = page.locator('.palette-ranked [data-library-part="3470"] .color-choice-button');
+    if (query === "3470") await colors.click();
+    library.push(await draggablePresses(page));
+    if (query === "3470") await page.keyboard.press("Escape");
+  }
+
+  const all = [browsed, searched, ...library];
+  expect(all.flatMap((presses) => presses.entries)).toEqual(
+    expect.arrayContaining(DRAGGABLE_ENTRIES),
+  );
+  expect(all.flatMap((presses) => presses.onTheButtonItself)).toEqual([]);
 });
 
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({
@@ -95,11 +243,12 @@ test("a baseplate row's name says the colour it places, on Any and with a colour
   await palette.locator('[role="tab"][data-filter="baseplates"]').click();
 
   await expect(row).toHaveAttribute("data-item", GREEN_BASEPLATE);
-  await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 x 32, Green, 12 colours");
+  await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 × 32, Green, 12 colours");
 
+  await shelf.locator(".section-color .color-choice-button").click();
   await shelf.locator('.palette-color[data-color="19"]').click();
   await expect(row).toHaveAttribute("data-item", TAN_BASEPLATE);
-  await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 x 32, Tan");
+  await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 × 32, Tan");
 });
 
 test("mirroring a held switch shows only the mirrored switch as picked", async ({ page }) => {
@@ -224,18 +373,25 @@ test("the library's tab, search and colour come back after a reload", async ({ p
   const palette = page.locator(".palette");
   const search = palette.locator(".palette-search");
   const baseplates = palette.locator('[role="tab"][data-filter="baseplates"]');
-  const tanSwatch = palette.locator(`.palette-results [data-item="${TAN_BASEPLATE}"]`);
+  const tanRow = palette.locator(
+    `.palette-results .color-choice-button[aria-label$="colours, Tan"]`,
+  );
+  const sectionColor = palette.locator(".palette-ranked .section-color [data-color-name]");
   const baseplateSearch = '"32 x 32"';
+  const baseplateColor = palette.locator(`[data-section="baseplates"] .section-color`);
 
   await baseplates.click();
-  await palette.locator(`[data-section="baseplates"] .palette-color[data-color="${TAN}"]`).click();
+  await baseplateColor.locator(".color-choice-button").click();
+  await baseplateColor.locator(`.palette-color[data-color="${TAN}"]`).click();
   await search.fill(baseplateSearch);
-  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
+  await expect(sectionColor).toHaveAttribute("data-color-name", String(TAN));
+  await expect(tanRow).toBeVisible();
 
   await editor.reload();
   await expect(baseplates).toHaveAttribute("aria-selected", "true");
   await expect(search).toHaveValue(baseplateSearch);
-  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
+  await expect(sectionColor).toHaveAttribute("data-color-name", String(TAN));
+  await expect(tanRow).toBeVisible();
 });
 
 const MY_TERRAIN_MODULE = fileURLToPath(

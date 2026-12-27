@@ -23,6 +23,7 @@ export const BUNDLE_DATA_FILES = {
   libraryConnectorsPin: `${PIPELINE_DIRECTORY}/library-connectors.json`,
   libraryEndFaces: `${PIPELINE_DIRECTORY}/library-end-faces.json`,
   libraryMoves: `${PIPELINE_DIRECTORY}/library-moves.json`,
+  libraryPins: `${PIPELINE_DIRECTORY}/library-pins.json`,
   librarySeats: `${PIPELINE_DIRECTORY}/library-seats.json`,
   shadowLibraryPin: `${PIPELINE_DIRECTORY}/shadow-library.json`,
   thirdPartyTrack: `${PIPELINE_DIRECTORY}/third-party-track.json`,

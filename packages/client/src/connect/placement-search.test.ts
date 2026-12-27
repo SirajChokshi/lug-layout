@@ -1,4 +1,6 @@
+import { BARE_TABLE } from "../layout/layout-placement-search.ts";
 import {
+  partBoxes,
   AXIS_NEG_X,
   AXIS_NEG_Y,
   AXIS_NEG_Z,
@@ -12,7 +14,6 @@ import {
   CAP_FAR,
   CAP_ROOT,
   type CellVolumes,
-  type ConnectionSolver,
   ConnectorTable,
   ENGAGED_AXIS,
   ENGAGED_FROM,
@@ -21,27 +22,39 @@ import {
   ENGAGED_U,
   ENGAGED_V,
   ENGAGEMENT_FLOATS,
-  LAYOUT_IMPORTS,
-  LayoutKernel,
+  FrozenTechnic,
+  FrozenVolumes,
   GENDER_FEMALE,
   GENDER_MALE,
+  type HeldCells,
+  placementChoice,
+  type LatticePose,
+  LAYOUT_IMPORTS,
+  LayoutKernel,
   MateReport,
   ModelConnectors,
   NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
   NOT_ENGAGED,
+  type OverlapHit,
+  type PartBoxes,
+  type PlacementBody,
+  type PlacementChoice,
+  type PlacementWindow,
+  PosedCells,
   SECTION_AXLE,
   SECTION_FEMALE_FINGER,
   SECTION_MALE_FINGER,
   SECTION_ROUND,
+  SETTLED_AT_ONCE,
   type SnapMating,
   type SnapShapes,
   SOURCE_INFERRED,
   SOURCE_SHADOW,
   STATUS_VERIFIED,
-  type LatticePose,
-  type OverlapHit,
+  StudSolids,
+  TRACK_FAMILY,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,
@@ -53,7 +66,6 @@ import {
   withInstanceRotations,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
-import { TRACK_FAMILY } from "./finders.ts";
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   PLATE_LDU,
@@ -76,7 +88,6 @@ import { importedFile, loadCatalogItem } from "../catalog/catalog-item.test-supp
 import { mainThreadModules } from "../client.module.ts";
 import { catalogBody, studless } from "../layout/boxed-volumes.test-support.ts";
 import { lcg } from "../plan/plan-sync.test-support.ts";
-import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
 import { connectorKind, mateCounts } from "../edit/placement-hover-view.ts";
@@ -84,35 +95,20 @@ import type { HoverMateCount, PlacedModelView } from "../edit/placement-hover.ts
 import type { PlaceablePartCells } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import {
-  BODY_INDEX,
-  CONNECTION_SOLVER,
   CONNECTOR_TABLES,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
-  PLACEMENT_SEARCH,
-  REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
-  TRACK_NETWORK,
 } from "../tokens.ts";
-import { partBoxes, type PartBoxes } from "./part-boxes.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
 import { typedArraysConstructedDuring } from "./typed-arrays.test-support.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
-import { StudSolids } from "./stud-solids.ts";
-import {
-  BARE_TABLE,
-  SETTLED_AT_ONCE,
-  placementChoice,
-  type IPlacementSearch,
-  type PlacementBody,
-  type PlacementChoice,
-  type PlacementWindow,
-} from "./placement-search.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
-import { LazyHeld, type BodyIndex, type HeldCells } from "./body-index.ts";
-import { PosedCells } from "./posed-cells.ts";
+import {
+  bindTestLayoutLoader,
+  engineSearchOn,
+  layoutExportsOf,
+  type EngineSearch,
+} from "../layout/layout-module.test-support.ts";
 
 const HALF = STUD_LDU / 2;
 const SLAB_LDU = 4;
@@ -148,9 +144,9 @@ type Box = ReadonlyArray<number>;
 type Spec = readonly [shape: number, gender: number, x: number, y: number, z: number, axis: number];
 
 interface Fixture {
-  readonly search: IPlacementSearch;
-  readonly bodies: BodyIndex;
-  readonly solver: ConnectionSolver;
+  readonly search: EngineSearch;
+  readonly bodies: number;
+  readonly solver: EngineSearch["solver"];
   readonly shapes: SnapShapes;
   readonly connectors: (
     parts: ReadonlyArray<ConnectorTable | null>,
@@ -182,18 +178,23 @@ function freshLayoutKernel(): LayoutKernel {
   return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule, LAYOUT_IMPORTS)));
 }
 
+const searches = new WeakMap<Container, EngineSearch>();
+
 const tableKernel = freshLayoutKernel();
 
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   bindTestLayoutLoader(container);
-  const layoutKernel = freshLayoutKernel();
-  container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
-  container.get(REST_FACES).useKernel(layoutKernel);
-  container.get(BODY_INDEX).useKernel(layoutKernel);
-  container.get(TRACK_NETWORK).useKernel(layoutKernel);
+  const search = engineSearchOn(freshLayoutKernel(), container.get(SNAP_MATING));
+  searches.set(container, search);
   return container;
+}
+
+function searchIn(container: Container): EngineSearch {
+  const search = searches.get(container);
+  if (!search) throw new Error("this container holds no placement search");
+  return search;
 }
 
 function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
@@ -201,10 +202,12 @@ function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
   const shapes = container.get(SNAP_SHAPES);
   prelude(shapes);
   const mating = container.get(SNAP_MATING);
+  const search = searchIn(container);
+  search.followShapes(shapes);
   return {
-    search: container.get(PLACEMENT_SEARCH),
-    bodies: container.get(BODY_INDEX),
-    solver: container.get(CONNECTION_SOLVER),
+    search,
+    bodies: search["bodies"],
+    solver: search.solver,
     shapes,
     connectors: (parts, trackEnds = []) =>
       ModelConnectors.fromParts(
@@ -659,7 +662,7 @@ function verdict(choice: PlacementChoice): readonly [boolean, number, number] {
 
 const NO_STUD_SHAPES: ReadonlySet<number> = new Set();
 
-describe("PlacementSearch", () => {
+describe("KernelSearchWorld", () => {
   it("takes the nearest mated pose that fits when the cursor pose collides, breaking an equal-distance tie by lattice order", () => {
     const f = fixture();
     const choice = choose(f, world(f), window(0, 0, 1));
@@ -882,6 +885,21 @@ describe("PlacementSearch", () => {
     expect(extraSlices.reduce((sum, extra) => sum + extra, 0)).toBeGreaterThan(0);
   });
 
+  it("takes a removed model's track end out with it when its connections were just weighed as if moved", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    const beside: LatticePose = { x: TRACK_STUDS * STUD_LDU, z: 0, yPlates: 0, rot: 0 };
+    const report = new MateReport();
+    const joins = () => {
+      f.search.evaluate(next.connectors, beside, report);
+      return report.count;
+    };
+    expect(joins()).toBe(1);
+    f.search.keepsConnectionsMoved(LAID, STUD_LDU, 0);
+    f.search.remove(LAID);
+    expect(joins()).toBe(0);
+  });
+
   it("gives exactly precise's verdict wherever assist ends at the cursor pose: nothing mated in reach, or the cursor pose itself mated and free", () => {
     const f = fixture();
     const plate = world(f);
@@ -980,6 +998,23 @@ describe("PlacementSearch", () => {
     expect([choice.accepted, choice.votes]).toEqual([true, 4]);
   });
 
+  it("strands no baseplate that still lies on another's studs once the model on top of it goes", () => {
+    const f = fixture();
+    const slab = studdedSlab(f, 4, 4);
+    const raised = 31;
+    place(f, BASEPLATE, slab);
+    place(f, raised, slab, { x: 0, z: 0, yPlates: 1, rot: 0 });
+    place(f, BRICK, block(f, 2, 2, BRICK_LDU), { x: 0, z: 0, yPlates: 1, rot: 0 });
+    const onTable = (placement: number): boolean => placement === BASEPLATE;
+    expect(f.search.strandedByRemoval(new Set([BRICK]), onTable)).toEqual({ kind: "none" });
+    expect(f.search.strandedByRemoval(new Set([BASEPLATE, BRICK]), onTable)).toEqual(
+      stranded(raised),
+    );
+    expect(f.search.strandedByRemoval(new Set([BASEPLATE, raised]), onTable)).toEqual(
+      stranded(BRICK),
+    );
+  });
+
   it("counts as holding a placed model the mates on its connectors that don't face up: under it or beside it, never above it", () => {
     const f = fixture();
     const plate = world(f);
@@ -1026,7 +1061,7 @@ describe("PlacementSearch", () => {
   });
 });
 
-describe("PlacementSearch mate zones", () => {
+describe("KernelSearchWorld mate zones", () => {
   it("lets a pin end wider than a bore sit in it only where it mates that bore, and only over the mated length", () => {
     const f = fixture();
     place(f, BORED, boredBlock(f));
@@ -1346,7 +1381,7 @@ function bricksStepped(f: Fixture): Piece {
   };
 }
 
-describe("PlacementSearch assist support", () => {
+describe("KernelSearchWorld assist support", () => {
   const WALL = 7;
   const CEILING = 8;
   const FLOOR = 9;
@@ -1544,7 +1579,7 @@ interface Listed {
 class LiveWorld {
   readonly listed = new Map<number, Listed>();
 
-  constructor(readonly search: IPlacementSearch) {}
+  constructor(readonly search: EngineSearch) {}
 
   readonly restsOnTable = (placement: number): boolean =>
     this.listed.get(placement)?.pose.yPlates === TABLE_Y_PLATES;
@@ -2060,7 +2095,7 @@ const CARRIER_SHARE_OF_TEN = 5;
 
 interface GeneratedWorld {
   readonly live: LiveWorld;
-  readonly solver: ConnectionSolver;
+  readonly solver: EngineSearch["solver"];
   readonly carriers: ReadonlyArray<number>;
   readonly placements: ReadonlyArray<number>;
 }
@@ -2135,7 +2170,7 @@ function removalSets(
   return sets;
 }
 
-describe("PlacementSearch stranding by removal", () => {
+describe("KernelSearchWorld stranding by removal", () => {
   it.each([1, 2, 3])(
     "names the same stranded placement as checking every placed model and taking the lowest, then by x, z, turn and item, in generated worlds of stacks, jumpers, side studs, pins, axles, clips, hollow studs, hinges, turntables, joined track, connectorless and 2,304-stud models, turned and half a stud off the grid (seed %i)",
     (seed) => {
@@ -2216,9 +2251,18 @@ describe("PlacementSearch stranding by removal", () => {
     const pinnedAt = { ...ORIGIN, z: PINNED_AWAY_STUDS * STUD_LDU, yPlates: RAISED_Y_PLATES };
     live.place(70, pinnedBlock(f, STUD_LDU), pinnedAt);
     live.place(71, boredBlock(f), pinnedAt);
-    expect([live.stranded(new Set([50])), live.stranded(new Set([70]))]).toEqual([
-      stranded(51),
-      stranded(71),
+    const removing = (placement: number) => {
+      const answer = live.stranded(new Set([placement]));
+      const evaluated = f.search.strandEvaluated.map((owner) => {
+        const pose = live.listed.get(owner)?.pose ?? ORIGIN;
+        return { z: pose.z, yPlates: pose.yPlates };
+      });
+      return { answer, evaluated };
+    };
+
+    expect([removing(50), removing(70)]).toEqual([
+      { answer: stranded(51), evaluated: [{ z: seated.z, yPlates: seated.yPlates }] },
+      { answer: stranded(71), evaluated: [{ z: pinnedAt.z, yPlates: pinnedAt.yPlates }] },
     ]);
   });
 
@@ -2260,13 +2304,14 @@ async function officialParts() {
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
   const tables = container.get(CONNECTOR_TABLES);
-  const search = container.get(PLACEMENT_SEARCH);
+  const search = searchIn(container);
   const loaded = async (item: string) => {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
     const { tables: parts } = await tables.load(placeable);
     return { placeable, parts };
   };
-  const piece = async (item: string) => pieceOfBody(await catalogBody(container, item));
+  const piece = async (item: string): Promise<Piece> =>
+    pieceOfBody(await catalogBody(container, item));
   const officialBrick = await piece(OFFICIAL_BRICK);
   const officialBaseplate = await piece(OFFICIAL_BASEPLATE);
   const baseplate = await loaded(OFFICIAL_BASEPLATE);
@@ -2288,7 +2333,7 @@ async function officialParts() {
     }
     return {
       ...officialBaseplate,
-      connectors: search.model(
+      connectors: search.mating.model(
         baseplate.parts,
         { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
         [],
@@ -2307,7 +2352,7 @@ async function officialParts() {
   );
   const custom = (partIndex: ReadonlyArray<number>, matrices: ReadonlyArray<number>): Piece => ({
     ...officialBrick,
-    connectors: search.model(
+    connectors: search.mating.model(
       both,
       { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
       [],
@@ -2315,7 +2360,7 @@ async function officialParts() {
   });
   return {
     live: new LiveWorld(search),
-    solver: container.get(CONNECTION_SOLVER),
+    solver: search["solver"],
     shapes: container.get(SNAP_SHAPES),
     officialBaseplate,
     officialBrick,
@@ -2358,7 +2403,7 @@ function seatedNear(live: LiveWorld, piece: Piece, at: PlacementWindow): Lattice
   return { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
 }
 
-describe("PlacementSearch stranding by removal, on official parts", () => {
+describe("KernelSearchWorld stranding by removal, on official parts", () => {
   it("names what the generated official-part scenes leave stranded, as checking every placed model does: a 3001 on a 3001 on a 3811, and a 3001 on a 3794b jumper's off-centre stud on a 3001, where the jumper is stranded only when both neighbours go", async () => {
     const { live, officialBaseplate, officialBrick, officialJumper } = await officialParts();
     live.place(80, officialBaseplate, ORIGIN);
@@ -2492,7 +2537,7 @@ function displayRemovals(
   return sets;
 }
 
-describe("PlacementSearch stranding by removal, on a user's display bases", () => {
+describe("KernelSearchWorld stranding by removal, on a user's display bases", () => {
   it("names the same stranded placement as checking every placed model with the removed ones withdrawn, on nine display bases each a user's own model of eight official 3811s, with official 3001s stacked on them and 3794b jumpers carrying 3001s, whatever is removed and in whatever order they were placed", async () => {
     const parts = await officialParts();
     const { live } = parts;
@@ -2528,7 +2573,7 @@ describe("PlacementSearch stranding by removal, on a user's display bases", () =
 
 interface CarryWorld {
   readonly live: LiveWorld;
-  readonly solver: ConnectionSolver;
+  readonly solver: EngineSearch["solver"];
 }
 
 type CarryEnding = "cancel" | "drop" | "drop, undo and redo" | "throw";
@@ -2691,7 +2736,7 @@ class CarryAgainstOracle {
 
 const CARRY_GROUPS = [1, 10, 100, 1, 10, 100, 1, 10];
 
-describe("PlacementSearch withdrawals during carries", () => {
+describe("KernelSearchWorld withdrawals during carries", () => {
   it.each([1, 2])(
     "answers carries of 1, 10 and 100 placements of generated stacks, jumpers, side studs, pins, axles, clips, hinges, turntables and joined track, turned mid-carry and dropped, cancelled, undone and redone or thrown out of, exactly as removing and re-inserting them around each move does (seed %i)",
     (seed) => {
@@ -2708,9 +2753,62 @@ describe("PlacementSearch withdrawals during carries", () => {
     },
     CARRY_TIMEOUT_MS,
   );
+
+  it("snaps a lifted plate back onto the plate under it, though a search beside it ran while it still stood there", () => {
+    const f = fixture();
+    const plate: Piece = {
+      connectors: f.connectors([
+        table([
+          [f.stud, GENDER_MALE, HALF, PLATE_LDU, HALF, AXIS_POS_Y],
+          [f.receptor(4), GENDER_FEMALE, HALF, 0, HALF, AXIS_NEG_Y],
+        ]),
+      ]),
+      volumes: columns(1, 1, 0, PLATE_LDU),
+      parts: partsOf([[0, 0, 0, STUD_LDU, PLATE_LDU, STUD_LDU]]),
+    };
+    place(f, PLATE, plate);
+    place(f, OTHER, plate, { x: 0, z: 0, yPlates: 1, rot: 0 });
+    const beside = window(-STUD_LDU, 0, 1, 1, 0);
+    const standing = choose(f, plate, beside);
+    expect([standing.accepted, standing.x, standing.votes]).toEqual([false, -STUD_LDU, 0]);
+    const back = f.search.withdrawn(new Set([OTHER]), () => choose(f, plate, beside));
+    expect([back.accepted, back.x, back.votes]).toEqual([true, 0, 1]);
+  });
 });
 
 type OfficialParts = Awaited<ReturnType<typeof officialParts>>;
+
+describe("PlacementSearch with custom models built from official parts", () => {
+  it.each([-4, 4])(
+    "snaps a lifted brick back onto a stack on a user's display base, searching from %i studs away, and refuses that place once the brick is put back",
+    async (dx) => {
+      const parts = await officialParts();
+      const { live, officialBrick } = parts;
+      live.place(80, parts.displayBase(), ORIGIN);
+      const lower = seatedNear(live, officialBrick, window(2 * STUD_LDU, 2 * STUD_LDU, 1));
+      live.place(81, officialBrick, lower);
+      const upper = { ...lower, yPlates: lower.yPlates + 3 };
+      live.place(82, officialBrick, upper);
+      const at = window(upper.x + dx * STUD_LDU, upper.z, 4, upper.yPlates, 0);
+      const ask = () => {
+        const choice = placementChoice();
+        live.search.search(bodyOf(officialBrick), at, TABLE_Y_PLATES, null, choice);
+        return [choice.accepted, choice.x, choice.z, choice.yPlates, choice.votes];
+      };
+      const blocked = [false, at.x, at.z, at.yPlates, 0];
+      expect(ask()).toEqual(blocked);
+      expect(live.search.withdrawn(new Set([82]), ask)).toEqual([
+        true,
+        upper.x + Math.sign(dx) * 3 * STUD_LDU,
+        upper.z,
+        upper.yPlates,
+        2,
+      ]);
+      expect(ask()).toEqual(blocked);
+    },
+    60_000,
+  );
+});
 
 const OFFICIAL_ROWS = 10;
 const OFFICIAL_COLUMNS = 12;
@@ -2747,7 +2845,7 @@ function officialWorld(parts: OfficialParts): ReadonlyArray<number> {
   return placed;
 }
 
-describe("PlacementSearch withdrawals during carries, on official parts", () => {
+describe("KernelSearchWorld withdrawals during carries, on official parts", () => {
   it(
     "answers carries of 1, 10 and 100 official 3001s and 3794b jumpers and custom models built from their tables, a 3001 with a 3001 on its side and a 3794b on a 3001, on an official 3811, exactly as removing and re-inserting them around each move does",
     async () => {
@@ -3517,8 +3615,8 @@ interface NamedEntry {
 }
 
 interface NamingParts {
-  readonly search: IPlacementSearch;
-  readonly solver: ConnectionSolver;
+  readonly search: EngineSearch;
+  readonly solver: EngineSearch["solver"];
   readonly mating: SnapMating;
   readonly shapes: SnapShapes;
   readonly pieces: Readonly<Record<string, NamedPiece>>;
@@ -3680,7 +3778,9 @@ function zoneCovers(zones: ReadonlyArray<ZoneCells>, owner: number, x: number, z
 }
 
 function heldAt(local: CellVolumes, pose: LatticePose): HeldCells {
-  return new LazyHeld(new PosedCells(0)).as(local, pose);
+  const posed = new PosedCells(0);
+  posed.place(local, pose);
+  return { local, pose, posed };
 }
 
 const cellBodies = new WeakMap<PlacementBody, PlacementBody[]>();
@@ -3753,15 +3853,8 @@ function cellBody(body: PlacementBody, c: number, mating: SnapMating): Placement
   return one;
 }
 
-function oneOwnerSearch(parts: NamingParts, kernel: LayoutKernel): IPlacementSearch {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SNAP_SHAPES).toConstantValue(parts.shapes);
-  container.rebind(SNAP_MATING).toConstantValue(parts.mating);
-  container.get(CONNECTION_SOLVER).useKernel(kernel);
-  container.get(REST_FACES).useKernel(kernel);
-  container.get(BODY_INDEX).useKernel(kernel);
-  return container.get(PLACEMENT_SEARCH);
+function oneOwnerSearch(parts: NamingParts, kernel: LayoutKernel): EngineSearch {
+  return engineSearchOn(kernel, parts.mating);
 }
 
 class NamingHistory {
@@ -3863,13 +3956,13 @@ class NamingHistory {
 }
 
 class NamingOracle {
-  private readonly soloWorlds = new Map<string, IPlacementSearch>();
+  private readonly soloWorlds = new Map<string, EngineSearch>();
   private readonly kernel = freshLayoutKernel();
   private readonly checked = placementChoice();
 
   constructor(private readonly history: NamingHistory) {}
 
-  private solo(name: string): IPlacementSearch {
+  private solo(name: string): EngineSearch {
     let alone = this.soloWorlds.get(name);
     if (!alone) {
       const { piece, pose } = this.history.entry(name);
@@ -4059,8 +4152,8 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
   const pieces: Record<string, NamedPiece> = {};
   for (const [key, item, as] of loaded) pieces[key] = await load(item, as);
   return {
-    search: container.get(PLACEMENT_SEARCH),
-    solver: container.get(CONNECTION_SOLVER),
+    search: searchIn(container),
+    solver: searchIn(container).solver,
     mating: container.get(SNAP_MATING),
     shapes,
     pieces,
@@ -4094,8 +4187,8 @@ async function technicNamingParts(): Promise<NamingParts> {
     return load(outcome.item.id);
   };
   return {
-    search: container.get(PLACEMENT_SEARCH),
-    solver: container.get(CONNECTION_SOLVER),
+    search: searchIn(container),
+    solver: searchIn(container).solver,
     mating: container.get(SNAP_MATING),
     shapes: container.get(SNAP_SHAPES),
     pieces: {
@@ -4219,7 +4312,7 @@ const WITNESSED_OFFICIAL = [
   "stranded",
 ] as const;
 
-describe("PlacementSearch names models in one fixed order for a given world", () => {
+describe("KernelSearchWorld names models in one fixed order for a given world", () => {
   it("names the same lands-on, overlap, partner and stranded model on official 3001s and 3794b jumpers for the same world however it was reached, as the specification names it: inserted in another order under new ids, re-added under new ids after carries and earlier queries, or rebuilt with shapes interned and models first turned in another order", async () => {
     const built = await Promise.all([
       officialNamingParts(false),
@@ -4507,7 +4600,7 @@ function emptySearchAt(cursor: LatticePose) {
   };
 }
 
-describe("PlacementSearch.clear", () => {
+describe("KernelSearchWorld.clear", () => {
   it("answers as removing every placement one at a time does: empty despite a warm gather, a placed stud's reach or an owed carry, and the same after a partial re-add", () => {
     const f = fixture();
     const pins = pinRow(f);
@@ -4591,7 +4684,7 @@ function blockBeside(f: Fixture, fromX: number, receptor: boolean): Piece {
   };
 }
 
-describe("PlacementSearch stud clearance", () => {
+describe("KernelSearchWorld stud clearance", () => {
   const cases = [
     { name: "flush on the stud's face", fromX: STUD_LDU, receptor: false },
     { name: "flush, taking the stud in a receptor", fromX: STUD_LDU, receptor: true },

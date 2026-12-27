@@ -110,6 +110,20 @@ describe("canvas key", () => {
     });
   });
 
+  it("names no edges until two road edges meet, whether they join or mismatch, or track crosses a road", () => {
+    const loose = { joinedCells: 0, flushCells: 3, openCells: 6, mismatchedCells: 0 };
+
+    expect({
+      loose: cues({ ...BARE, roads: loose }),
+      mismatched: cues({ ...BARE, roads: { ...loose, mismatchedCells: 4 } }),
+      crossed: cues({ ...crossing(0), roads: loose }),
+    }).toEqual({
+      loose: [],
+      mismatched: ["Edges: edge-flush", "Edges: edge-open", "Edges: edge-mismatch"],
+      crossed: ["Edges: edge-flush", "Edges: edge-open"],
+    });
+  });
+
   it("names the suggested ramp corners while a level crossing still has ramps to place, and not once they're all placed or in Play", () => {
     expect({
       suggested: cues(crossing(4)),

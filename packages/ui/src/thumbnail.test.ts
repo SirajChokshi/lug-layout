@@ -7,10 +7,17 @@ import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 const WALL = "my-wall.ldr";
 const GATE = "my-gate.ldr";
 const GATE_PREVIEW = "data:image/png;base64,iVBORw0KGgo=";
+const OVAL = "track-blueprint:oval:ldraw:74746";
+const OVAL_SKETCH = "data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E";
+const OVAL_PREVIEW = "data:image/png;base64,iVBORw0KGgp=";
 
 class UnseenObserver {
   observe(): void {}
   disconnect(): void {}
+}
+
+function shown(): string | null | undefined {
+  return document.querySelector("img.palette-thumb")?.getAttribute("src");
 }
 
 function drawnAs(view: PaletteThumbnailsView): IPaletteThumbnails {
@@ -39,6 +46,22 @@ it("shows a model whose preview couldn't be drawn as not drawn, beside a drawn o
     notDrawn: screen.getByRole("img", { name: "Couldn't draw a preview" }).dataset["thumbFailed"],
     drawn: document.querySelector(`img[data-thumb="${GATE}"]`)?.getAttribute("src"),
   }).toEqual({ notDrawn: WALL, drawn: GATE_PREVIEW });
+});
+
+it("shows a blueprint's plan sketch in its tile while its picture hasn't been drawn, and the picture once it has", () => {
+  const oval = { id: OVAL, thumbnail: null, planSketch: OVAL_SKETCH };
+  const tile = (view: PaletteThumbnailsView) =>
+    createElement(
+      ThumbnailsContext,
+      { value: drawnAs(view) },
+      createElement(Thumbnail, { item: oval }),
+    );
+
+  const { rerender } = render(tile({ urls: new Map(), failed: new Set() }));
+  const waiting = shown();
+  rerender(tile({ urls: new Map([[OVAL, OVAL_PREVIEW]]), failed: new Set() }));
+
+  expect({ waiting, drawn: shown() }).toEqual({ waiting: OVAL_SKETCH, drawn: OVAL_PREVIEW });
 });
 
 it("asks for a preview while its row is in view and lets go of it when the row scrolls away", () => {

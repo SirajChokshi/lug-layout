@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ldraw::{self, Line};
+use crate::ldraw::Line;
 use crate::library::{resolve_reference, Library, Lod};
 use brick_connect::NO_PIECE;
 
@@ -79,8 +79,8 @@ impl<'a, L: Library + ?Sized> PieceNumbering<'a, L> {
         if let Some(&kind) = self.kinds.get(path) {
             return kind;
         }
-        let kind = self.library.source(path).map_or(Kind::Other, |source| {
-            kind_of_org(ldraw::parse(source).header.ldraw_org.as_deref())
+        let kind = self.library.parsed(path).map_or(Kind::Other, |file| {
+            kind_of_org(file.header.ldraw_org.as_deref())
         });
         self.kinds.insert(path.to_string(), kind);
         kind
@@ -92,14 +92,13 @@ impl<'a, L: Library + ?Sized> PieceNumbering<'a, L> {
         }
         let children: Vec<Option<String>> = self
             .library
-            .source(path)
-            .map(|source| {
-                ldraw::parse(source)
-                    .lines
-                    .into_iter()
+            .parsed(path)
+            .map(|file| {
+                file.lines
+                    .iter()
                     .filter_map(|line| match line {
                         Line::Subfile { reference, .. } => {
-                            Some(resolve_reference(self.library, Lod::Standard, &reference))
+                            Some(resolve_reference(self.library, Lod::Standard, reference))
                         }
                         _ => None,
                     })

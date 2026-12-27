@@ -14,7 +14,7 @@ export interface PaletteThumbnailsView {
 export interface IPaletteThumbnails {
   subscribe(listener: () => void): () => void;
   snapshot(): PaletteThumbnailsView;
-  request(itemId: string): () => void;
+  request(itemId: string, first?: boolean): () => void;
 }
 
 const IDLE_WAIT_LIMIT_MS = 1_000;
@@ -43,6 +43,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly asked = new Set<string>();
   private readonly retried = new Set<string>();
   private readonly showing = new Map<string, number>();
+  private readonly first = new Map<string, number>();
   private readonly queue: Preview[] = [];
   private draining = false;
 
@@ -62,14 +63,20 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     return this.view;
   }
 
-  request(itemId: string): () => void {
+  request(itemId: string, first = false): () => void {
     this.showing.set(itemId, (this.showing.get(itemId) ?? 0) + 1);
+    if (first) this.first.set(itemId, (this.first.get(itemId) ?? 0) + 1);
     this.ask(itemId);
     let shown = true;
     return () => {
       if (!shown) return;
       shown = false;
       this.hide(itemId);
+      if (first) {
+        const left = (this.first.get(itemId) ?? 0) - 1;
+        if (left > 0) this.first.set(itemId, left);
+        else this.first.delete(itemId);
+      }
     };
   }
 
@@ -111,8 +118,13 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     if (this.draining) return;
     this.draining = true;
     try {
-      for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
-        if (this.showing.has(next.itemId)) await idle();
+      while (this.queue.length > 0) {
+        const waiting =
+          this.queue.find((preview) => this.first.has(preview.itemId)) ?? this.queue[0];
+        if (waiting !== undefined && this.showing.has(waiting.itemId)) await idle();
+        const at = this.queue.findIndex((preview) => this.first.has(preview.itemId));
+        const next = this.queue.splice(Math.max(0, at), 1)[0];
+        if (next === undefined) break;
         if (!this.showing.has(next.itemId)) {
           this.unask(next);
           continue;

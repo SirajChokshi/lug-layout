@@ -124,13 +124,13 @@ it(
       bundle.colors,
       bundle.producedColors,
     );
-    const { editor, backend, frame, clock, plans } = await startHeadlessEditor(
+    const { editor, backend, frame, clock, answered, plans } = await startHeadlessEditor(
       BUNDLE_ROOT,
       bundle,
       fetchUrl,
     );
     await editor.newWorld(`Show world ${scale} ${seed}`);
-    const path = new EditorPath(editor, backend, frame, clock);
+    const path = new EditorPath(editor, backend, frame, clock, answered);
     const { catalog, trackTools } = editor.snapshot();
     const trackTool = defaultTrackTool(trackTools);
     if (trackTool === null) throw new Error("the catalog offers no track tool");

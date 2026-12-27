@@ -27,6 +27,8 @@ export interface RetryingFetch extends RetryRunner {
   readonly fetch: FetchUrl;
 }
 
+export class RetryLimitError extends Error {}
+
 export const DOWNLOAD_RETRY: RetryPolicy = { attempts: 6, baseDelayMs: 1000, maxDelayMs: 30_000 };
 export const BUCKET_RETRY: RetryPolicy = { attempts: 10, baseDelayMs: 1000, maxDelayMs: 60_000 };
 
@@ -152,7 +154,7 @@ export async function requestWithRetry<T>(
     );
     await clock.sleep(delayMs);
   }
-  throw new Error(
+  throw new RetryLimitError(
     `${label} failed with ${reason} after ${policy.attempts} attempts`,
     cause === null ? undefined : { cause },
   );
