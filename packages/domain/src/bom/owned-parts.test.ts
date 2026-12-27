@@ -142,6 +142,14 @@ describe("readOwnedPartsCsv", () => {
     });
     expect(readOwnedPartsCsv("empty.csv", "").ok).toBe(false);
   });
+
+  it("refuses a 100 MB table of other columns from its first row", () => {
+    const otherTable = "inventory_id,part_num,color_id,quantity\n".concat(
+      "1,3001,4,10\n".repeat(8e6),
+    );
+
+    expect(readOwnedPartsCsv("inventory_parts.csv", otherTable).ok).toBe(false);
+  }, 5_000);
 });
 
 describe("ownVsBuy", () => {

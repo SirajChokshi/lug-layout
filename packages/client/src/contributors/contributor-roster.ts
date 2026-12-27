@@ -3,6 +3,7 @@ import { readOwnedPartsCsv, summedOwnedParts, type OwnedParts } from "@brr/domai
 import {
   CONTRIBUTOR_ID_MAX,
   ContributorRecordV2,
+  INVENTORY_CSV_MAX_LENGTH,
   LABEL_MAX_LENGTH,
   type ContributorRecordV2 as Contributor,
   type InventoryLeftOutV2,
@@ -278,6 +279,14 @@ export class ContributorRoster implements IContributorRoster {
       return [];
     }
     const name = file.name.trim().slice(0, LABEL_MAX_LENGTH) || "inventory.csv";
+    if (file.csv.length > INVENTORY_CSV_MAX_LENGTH) {
+      return [
+        {
+          path: contributorPath(id),
+          message: `${name} is too long to keep with this world: an inventory holds up to 1,000,000 characters`,
+        },
+      ];
+    }
     const inventory =
       leftOut.length > 0 ? { name, csv: file.csv, leftOut: [...leftOut] } : { name, csv: file.csv };
     const read = inventoryOf(inventory);
