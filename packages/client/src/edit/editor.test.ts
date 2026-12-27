@@ -3791,7 +3791,7 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
       [
         "realElementsUnverifiable",
         "warning",
-        "my-own-brick-under-a-tall-brick.mpd at stud 20, 20 has 1 part and colour pair that can't be checked against real elements: 2454 in Red ×1 (no Rebrickable part).",
+        "my-own-brick-under-a-tall-brick.mpd (on Bench, 18 studs from the left and 19 studs from the back) has 1 part and colour pair that can't be checked against real elements: 2454 in Red ×1 (no Rebrickable part).",
       ],
     ],
     blocking: 0,
@@ -9048,7 +9048,11 @@ describe("a piece that something else depends on stays in its set", () => {
     }).toEqual({
       tookOut: false,
       refusal: `Can't take it out. ${reason}`,
-      said: { status: "refused", headline: "Take out", detail: reason },
+      said: {
+        status: "refused",
+        headline: "Take out",
+        detail: `${reason.slice(0, -1)} (on ${LEVEL_CROSSING_SET}, 16 studs from the left and 24.5 studs from the back).`,
+      },
       world: before,
     });
   }, 480_000);
@@ -9063,7 +9067,11 @@ describe("a piece that something else depends on stays in its set", () => {
     const reason = `Track (${LEVEL_CROSSING_SET}): ${train} stands on ${LEVEL_CROSSING_SET}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`;
     expect({ refusal, said: saidLast(container.get(OUTCOMES)), world: worldOf(editor) }).toEqual({
       refusal: `Can't delete. ${reason}`,
-      said: { status: "refused", headline: "Delete", detail: reason },
+      said: {
+        status: "refused",
+        headline: "Delete",
+        detail: `${reason.slice(0, -1)} (on ${LEVEL_CROSSING_SET}, 16 studs from the left and 24.5 studs from the back).`,
+      },
       world: before,
     });
   }, 480_000);
@@ -32589,7 +32597,9 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
         pose: [twoStudsIn, 320, precise.picked.pose?.[2]],
         accepted: false,
         magnetised: false,
-        refusal: expect.stringMatching(/^Overlaps 7936-1 Level Crossing \(2010\) at stud /u),
+        refusal: expect.stringMatching(
+          /^Overlaps 7936-1 Level Crossing \(2010\) \(on terrain-module, 16 studs from the left and 16 studs from the back\)$/u,
+        ),
       },
       dragged: { ...precise.picked, refusal: movedSetRefusal },
       pasted: { ...precise.picked, refusal: movedSetRefusal },
@@ -43952,7 +43962,7 @@ function studCount(value: number): string {
 }
 
 const END_PLACE =
-  / (?:on|outside|in) .+, [\d.]+ studs? (?:from the left|past the (?:left|right) edge) and [\d.]+ studs? (?:from the back|past the (?:back|front) edge)$/u;
+  /(?: (?:on|outside|in) .+, [\d.]+ studs? (?:from the left|past the (?:left|right) edge) and [\d.]+ studs? (?:from the back|past the (?:back|front) edge)|(?:, [\d.]+ studs? (?:left|right|back|forward)(?: and [\d.]+ studs? (?:back|forward))? from| at) the layout's starting point)$/u;
 
 function openEndRows(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<ReadonlyArray<string>> {
   return issues

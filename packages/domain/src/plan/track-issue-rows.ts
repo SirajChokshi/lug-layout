@@ -409,7 +409,7 @@ export function trackIssue(
         rule: "trackOpenEnd",
         severity: "error",
         placements,
-        message: `Open end of ${listed(names)} ${at}`,
+        message: `Open end of ${listed(names)}${/^[\d]/u.test(at) ? "," : ""} ${at}`,
         ...fit,
         end: endPoint(rows, issue),
       };
@@ -418,7 +418,7 @@ export function trackIssue(
         rule: "trackOpenEnd",
         severity: "warning",
         placements,
-        message: `Dead-end siding of ${listed(names)} ${at}`,
+        message: `Dead-end siding of ${listed(names)}${/^[\d]/u.test(at) ? "," : ""} ${at}`,
         ...fit,
         end: endPoint(rows, issue),
       };
