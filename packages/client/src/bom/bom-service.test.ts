@@ -136,14 +136,6 @@ it("writes the spreadsheet when it is asked for, not each time the parts are cou
   const bom = await container.get(BOM_SERVICE).billOfMaterials(
     {
       bomInput: () => ({ ...threeVansAndTwoShops(), uncounted: [hose] }),
-      bomRevision: () => "1",
-      bomWorld: () => 0,
-      itemParts: async () => null,
-      placedPartsRevision: () => 0,
-      placedParts: () => {
-        throw new Error("this test counts no placed parts");
-      },
-      exportName: () => "",
     },
     { kind: "world" },
   );
@@ -167,14 +159,6 @@ it("asks each shop for a sticker sheet per copy of the model that uses it, not p
   const bom = await service.billOfMaterials(
     {
       bomInput: threeVansAndTwoShops,
-      bomRevision: () => "1",
-      bomWorld: () => 0,
-      itemParts: async () => null,
-      placedPartsRevision: () => 0,
-      placedParts: () => {
-        throw new Error("this test counts no placed parts");
-      },
-      exportName: () => "",
     },
     { kind: "world" },
   );

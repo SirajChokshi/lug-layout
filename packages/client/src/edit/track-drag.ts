@@ -541,6 +541,7 @@ export class TrackDrag {
   private viewRoute: DragRoute | null = null;
   private searchingJoin = false;
   private everLaid = false;
+  private owesRoute = false;
   private hitX: number;
   private hitZ: number;
   private drawnX: number;
@@ -625,6 +626,10 @@ export class TrackDrag {
 
   get searching(): boolean {
     return this.searchingJoin;
+  }
+
+  get routeOwed(): boolean {
+    return this.owesRoute;
   }
 
   get currentField(): DragField {
@@ -762,6 +767,12 @@ export class TrackDrag {
   }
 
   reroute(): void {
+    this.owesRoute = true;
+    this.findRoute();
+    this.owesRoute = false;
+  }
+
+  private findRoute(): void {
     const { hitX, hitZ } = this;
     this.revised++;
     this.searchingJoin = false;

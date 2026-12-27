@@ -123,7 +123,7 @@ import type {
   PartFileCredit,
   ImportedModelCredit,
 } from "../credits/credits-view.ts";
-import type { IBomService } from "../bom/bom-service.ts";
+import type { BomInput, IBomService } from "../bom/bom-service.ts";
 import { partDisplayTitle } from "../bom/part-labels.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import { builderOf } from "../bom/builders.ts";
@@ -541,6 +541,7 @@ export interface PlanContents extends KitContents {
   readonly labelsLeft: MemberLabels;
   readonly annotationsLeft: PlanAnnotations;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
+  readonly parts: BomInput;
 }
 
 export interface StoredPlan {
@@ -652,7 +653,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   prepareImportedModel(file: ImportedFile): void;
   prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
-  planContents(planId: string): Decoded<PlanContents>;
+  planContents(openPlanId: () => string): Promise<Decoded<PlanContents>>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
@@ -5262,12 +5263,12 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  private async planOutputs(openPlanId: () => string): Promise<PlanOutputs> {
+  private async planOutputs(openPlanId: () => string, parts: BomInput): Promise<PlanOutputs> {
     const edited = this.editedWorld();
-    const partsList = await this.boms.billOfMaterials(edited, {
-      kind: "plan",
-      planId: openPlanId(),
-    });
+    const partsList = await this.boms.billOfMaterials(
+      { bomInput: () => parts },
+      { kind: "plan", planId: openPlanId() },
+    );
     const { files } = partsList;
     return {
       [PLAN_SHEET_FILE]: await this.planService.settle(() => {
@@ -5283,16 +5284,15 @@ export class WorldSession implements IWorldSession {
 
   private async packPlan(openPlanId: () => string): Promise<PackedPlan> {
     await this.sheetSetsLoaded();
-    const { read, sheets } = await this.planService.settle(() => {
+    let sheets = this.sheetSets.records(openPlanId());
+    const read = await this.editedWorld().planContents(() => {
       const planId = openPlanId();
-      return {
-        read: this.editedWorld().planContents(planId),
-        sheets: this.sheetSets.records(planId),
-      };
+      sheets = this.sheetSets.records(planId);
+      return planId;
     });
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
-      Promise.all([this.loadCredits(), this.planOutputs(openPlanId)]),
+      Promise.all([this.loadCredits(), this.planOutputs(openPlanId, read.value.parts)]),
     );
     const { region, placements, track, placed, imported, trainImports } = read.value;
     const { trainsLeft, missing, labelsLeft, annotationsLeft } = read.value;

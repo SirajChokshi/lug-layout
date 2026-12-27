@@ -361,7 +361,7 @@ export interface OwnVsBuyReport {
 }
 
 export interface IBomService {
-  billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials>;
+  billOfMaterials(source: Pick<IBomSource, "bomInput">, scope: BomScope): Promise<BillOfMaterials>;
   ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport>;
   libraryBudget(source: IBomSource, owned: OwnedParts): LibraryBudgetLedger;
 }
@@ -591,7 +591,10 @@ export class BomService implements IBomService {
     return { crosswalk, disclaimer };
   }
 
-  async billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials> {
+  async billOfMaterials(
+    source: Pick<IBomSource, "bomInput">,
+    scope: BomScope,
+  ): Promise<BillOfMaterials> {
     const input = source.bomInput(scope);
     const { crosswalk, disclaimer } = await this.crosswalkOf(input.lod);
     const {

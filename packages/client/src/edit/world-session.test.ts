@@ -382,7 +382,7 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test builds no frame variants");
   }
 
-  planContents(): Decoded<PlanContents> {
+  async planContents(): Promise<Decoded<PlanContents>> {
     return { ok: false, issues: [{ path: "plan", message: "is not saved in this test" }] };
   }
 
@@ -8377,7 +8377,7 @@ class DownloadingYard extends ModelYard {
     return super.partsIn(shards);
   }
 
-  override planContents(): Decoded<PlanContents> {
+  override async planContents(): Promise<Decoded<PlanContents>> {
     const contents = { placements: [], track: [], placed: [], imported: [], trainsLeft: [] };
     const region = emptyPlan("plan-0", "Show floor");
     return {
@@ -8390,6 +8390,7 @@ class DownloadingYard extends ModelYard {
         missing: null,
         labelsLeft: { names: 0, builders: 0, trackBuilders: 0, groups: 0, layers: 0 },
         annotationsLeft: { notes: [], stations: 0 },
+        parts: this.bomInput(),
       },
     };
   }
