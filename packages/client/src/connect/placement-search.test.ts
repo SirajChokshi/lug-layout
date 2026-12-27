@@ -82,7 +82,7 @@ import type { PartTechnic } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { importedFile, loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogBody, studless } from "../layout/boxed-volumes.test-support.ts";
@@ -2785,6 +2785,27 @@ describe("KernelSearchWorld withdrawals during carries", () => {
     expect([standing.accepted, standing.x, standing.votes]).toEqual([false, -STUD_LDU, 0]);
     const back = f.search.withdrawn(new Set([OTHER]), () => choose(f, plate, beside));
     expect([back.accepted, back.x, back.votes]).toEqual([true, 0, 1]);
+  });
+
+  it("asks about lifted plates without taking their tops out of the layout and putting them back", () => {
+    const f = fixture();
+    const plate: Piece = {
+      connectors: f.connectors([table([[f.stud, GENDER_MALE, HALF, PLATE_LDU, HALF, AXIS_POS_Y]])]),
+      volumes: columns(1, 1, 0, PLATE_LDU),
+      parts: partsOf([[0, 0, 0, STUD_LDU, PLATE_LDU, STUD_LDU]]),
+    };
+    place(f, PLATE, plate);
+    place(f, OTHER, plate, { x: 0, z: 0, yPlates: 1, rot: 0 });
+    const takenOut = vi.spyOn(LayoutKernel.prototype, "restRemove");
+    const putBack = vi.spyOn(LayoutKernel.prototype, "restInsert");
+    try {
+      f.search.withdrawn(new Set([PLATE, OTHER]), () => choose(f, plate, window(0, 0, 1, 1, 0)));
+      expect([takenOut.mock.calls.length, putBack.mock.calls.length]).toEqual([0, 0]);
+      f.search.remove(OTHER);
+      expect(takenOut.mock.calls.length).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 
