@@ -22,6 +22,7 @@ import {
   type RunScene,
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
+import { RpcEndpoint } from "@brr/rpc";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { setFlagsFromString } from "node:v8";
@@ -67,6 +68,7 @@ const TOLD: ReadonlySet<LayoutRequest["kind"]> = new Set([
   "closure",
   "envelopes",
 ]);
+const UNSENT = "the message can't be copied";
 const CRASHED = "the layout worker stopped answering";
 const MORE_CRASHES_THAN_RESTARTS = 8;
 const RESTARTS = 4;
@@ -616,6 +618,73 @@ it("waits for nothing more once a new layout worker has answered what was asked 
     workers: 2,
   });
 }, 120_000);
+
+it.each([
+  { unsent: "a held edit", held: true },
+  { unsent: "an edit", held: false },
+])(
+  "tells a new layout worker about the rails that waited behind $unsent when that couldn't be sent",
+  async ({ held }) => {
+    const { container, wires, finished } = await rigged();
+    const link = container.get(LAYOUT_LINK);
+    const port = wires[0]?.port;
+    if (!port) throw new Error("the first layout worker never started");
+    const rails: string[] = [];
+    link.onEnvelopeReply((reply) => rails.push(reply.kind));
+    const drawRails = (handle: number): void =>
+      link.envelopes({
+        op: "guideway",
+        handle,
+        guideway: { routes: [], successorStart: [0], successors: [] },
+      });
+    const refused = vi.spyOn(port, "postMessage").mockImplementationOnce(() => {
+      throw new Error(UNSENT);
+    });
+    if (held) link.hold();
+    link.editWords();
+    link.edit(LAYOUT_EDIT.clear);
+    drawRails(1);
+    drawRails(2);
+    if (held) link.release();
+    await finished(link.idle());
+
+    expect({ refused: refused.mock.calls.length, rails, workers: wires.length }).toEqual({
+      refused: 1,
+      rails: ["guideway", "guideway"],
+      workers: 2,
+    });
+  },
+  120_000,
+);
+
+it.each([
+  { second: "the start of the new worker", refused: [1, 2], ends: { state: "failed", workers: 2 } },
+  { second: "what the new worker is told", refused: [1, 3], ends: { state: "loaded", workers: 3 } },
+])(
+  "waits for nothing more when an edit and then $second couldn't be sent",
+  async ({ refused, ends }) => {
+    const { container, wires, finished } = await rigged();
+    const link = container.get(LAYOUT_LINK);
+    const post = RpcEndpoint.prototype.post;
+    let posts = 0;
+    vi.spyOn(RpcEndpoint.prototype, "post").mockImplementation(function (
+      this: unknown,
+      ...message
+    ) {
+      const toWorker = wires.some(({ port }) => port === Reflect.get(this as object, "port"));
+      if (toWorker && refused.includes(++posts)) throw new Error(UNSENT);
+      return Reflect.apply(post, this, message);
+    });
+    link.editWords();
+    link.edit(LAYOUT_EDIT.clear);
+    link.flush();
+    await finished(link.idle().catch(() => undefined));
+    vi.restoreAllMocks();
+
+    expect({ state: link.status.state, workers: wires.length }).toEqual(ends);
+  },
+  120_000,
+);
 
 it("fills the tables though the layout worker is being replaced when asked to", async () => {
   const { container, editor, wires, hold, frames } = await rigged();

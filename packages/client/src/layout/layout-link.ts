@@ -854,6 +854,7 @@ export class LayoutLink {
   private module: WebAssembly.Module | null = null;
   private workerEpoch = 0;
   private recovering = false;
+  private sendFailed = false;
   private readonly journal = new LayoutJournal();
   private readonly queued: LayoutRequest[] = [];
   private readonly failedAt: number[] = [];
@@ -930,6 +931,7 @@ export class LayoutLink {
     this.port = null;
     this.endpoint = null;
     this.workerEpoch++;
+    this.sendFailed = false;
     const settle = this.settleStart;
     this.settleStart = null;
     this.owedReplies = 0;
@@ -948,6 +950,10 @@ export class LayoutLink {
     this.crashed = stopped;
     this.halt(reason);
     this.failureListener?.(stopped ? LAYOUT_ENGINE_STOPPED : reason);
+  };
+
+  private readonly replaceUnsentWorker = (): void => {
+    if (this.sendFailed) this.workerFailed("the layout worker couldn't be sent a message");
   };
 
   private failsTooOften(): boolean {
@@ -986,7 +992,7 @@ export class LayoutLink {
       if (!endpoint) return;
       for (const request of this.journal.requests()) {
         this.expectReply(request);
-        endpoint.post(request);
+        this.send(endpoint, request);
       }
       this.watchAlive();
       this.flush();
@@ -995,7 +1001,7 @@ export class LayoutLink {
     };
     const unsent = this.noteUnsent();
     const supportOwed = this.supportSettling || this.supportAnswer !== null || this.supportChanged;
-    this.open().post({ kind: "start", module });
+    this.send(this.open(), { kind: "start", module });
     this.forgetAnswers();
     if (supportOwed) this.requestSupportSettle();
     this.retryRunFrames(unsent);
@@ -1218,6 +1224,7 @@ export class LayoutLink {
   private asynchronous = false;
 
   hold(): void {
+    this.replaceUnsentWorker();
     this.holding = this.asynchronous;
   }
 
@@ -1333,7 +1340,26 @@ export class LayoutLink {
     transfer: Transferable[] = NO_TRANSFERS,
   ): void {
     this.journal.note(request);
-    endpoint.post(request, transfer);
+    this.send(endpoint, request, transfer);
+  }
+
+  private send(
+    endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
+    request: LayoutRequest | LayoutWorkerStart,
+    transfer: Transferable[] = NO_TRANSFERS,
+  ): void {
+    if (this.sendFailed) return;
+    try {
+      endpoint.post(request, transfer);
+    } catch (error) {
+      if (!this.asynchronous) throw error;
+      this.sendFailed = true;
+      try {
+        queueMicrotask(this.replaceUnsentWorker);
+      } catch {
+        return;
+      }
+    }
   }
 
   shrinkAnswers(): void {
