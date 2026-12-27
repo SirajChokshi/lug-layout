@@ -520,6 +520,10 @@ export class DisplayGround {
     this.roomShown.value = shown ? 1 : 0;
   }
 
+  extentSample(): LineSegments {
+    return new LineSegments(this.extent.geometry, this.extent.material);
+  }
+
   showExtent(holding: boolean): boolean {
     this.holding = holding;
     const shown = this.table.visible && holding;

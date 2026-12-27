@@ -397,11 +397,13 @@ function glyphMaterial(
   return material;
 }
 
+type OverlayMesh = Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>;
+
 function overlayMesh(
   geometry: InstancedBufferGeometry,
   material: MeshBasicNodeMaterial,
   renderOrder: number,
-): Mesh {
+): OverlayMesh {
   const mesh = new Mesh(geometry, material);
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = false;
@@ -410,9 +412,16 @@ function overlayMesh(
   return mesh;
 }
 
+function sampleOf(mesh: OverlayMesh, names: ReadonlyArray<string>): Mesh {
+  const buffers = new InstanceBuffers(names);
+  buffers.reserve(1);
+  buffers.commit(1);
+  return new Mesh(buffers.geometry, mesh.material);
+}
+
 interface PageGlyphs {
   readonly buffers: InstanceBuffers;
-  readonly mesh: Mesh;
+  readonly mesh: OverlayMesh;
 }
 
 export class HeldGlyph {
@@ -470,6 +479,19 @@ export class HeldGlyph {
   constructor() {
     this.group.matrixAutoUpdate = false;
     this.group.visible = false;
+  }
+
+  strokeSamples(): ReadonlyArray<Mesh> {
+    return [
+      sampleOf(this.halo, SEGMENT_ATTRIBUTES),
+      sampleOf(this.inked, SEGMENT_ATTRIBUTES),
+      sampleOf(this.sideHalo, SIDE_ATTRIBUTES),
+      sampleOf(this.sideInk, SIDE_ATTRIBUTES),
+    ];
+  }
+
+  glyphSample(atlasPage: AtlasPage): Mesh {
+    return sampleOf(this.pageGlyphs(0, atlasPage).mesh, GLYPH_ATTRIBUTES);
   }
 
   get drawn(): boolean {

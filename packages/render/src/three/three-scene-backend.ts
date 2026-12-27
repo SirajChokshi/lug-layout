@@ -124,6 +124,7 @@ import {
   GROUND_HALF_WIDTH,
 } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
+import { GhostShaders } from "./ghost-shaders.ts";
 import { grownCapacity, slimCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { EnvelopeLines } from "./envelope-lines.ts";
@@ -1847,6 +1848,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostMarks = new Uint8Array(0);
   private spareGhostMarks = new Uint8Array(0);
   private pipeline: LookPipeline | undefined;
+  private ghostShaders: GhostShaders | undefined;
+  private heldGlyphSampled = false;
+  private idleWorkHeld: () => boolean = () => false;
   private nodeFrame: NodeFrame | undefined;
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
@@ -2613,6 +2617,25 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       );
     }
     this.stageOverlays();
+    const input = config.canvas.ownerDocument.defaultView;
+    if (input) {
+      this.ghostShaders = new GhostShaders(
+        {
+          renderer,
+          scene: this.scene,
+          input,
+          busy: () => this.ghostModel !== null || this.needsFrame() || this.idleWorkHeld(),
+          lost: () => this.failure !== undefined,
+          passFor: (camera) =>
+            camera === this.perspective && this.pipeline ? this.pipeline.scenePass : null,
+        },
+        this.ghostMaterials,
+      );
+      this.ghostShaders.prepareOverlay(this.ground.extentSample());
+      for (const sample of this.plan.heldStrokeSamples()) {
+        this.ghostShaders.prepareOverlay(sample, this.orthographic);
+      }
+    }
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
       requestedApi: config.api,
@@ -3024,6 +3047,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       look.alpha === OPAQUE_ALPHA ? 0 : 1,
     );
     this.colorLookSlot = slots.colorLookSlot;
+    this.ghostShaders?.prepare(this.slotLooks);
     refreshLookup(this.studLookups.linearColorTexture, opaqueLookup(this.linearColors, colorCount));
     refreshLookup(
       this.studLookups.linearEdgeTexture,
@@ -5534,6 +5558,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.viewMoved = false;
     this.changed = !this.shadowsAtRest();
     this.liveChanged = false;
+    const shaders = this.ghostShaders;
+    if (!shaders) return;
+    if (!this.heldGlyphSampled && this.camera === this.orthographic) {
+      const sample = this.plan.heldGlyphSample();
+      if (sample) {
+        this.heldGlyphSampled = true;
+        shaders.prepareOverlay(sample, this.orthographic);
+      }
+    }
+    shaders.drew(this.camera);
   }
 
   private draw(renderer: WebGPURenderer): void {
@@ -5653,6 +5687,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ) {
       this.chunkMerging.disposeSpare();
     }
+  }
+
+  holdIdleWork(busy: () => boolean): void {
+    this.idleWorkHeld = busy;
   }
 
   deferredRenderPending(): boolean {
