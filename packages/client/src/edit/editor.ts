@@ -24501,8 +24501,24 @@ export class Editor implements IEditor, IEditedWorld {
     const turned =
       sameWay === null ? standing !== null && this.railYard.runsAgainstLine(standing) : !sameWay;
     this.update({ selectionRefusal: null });
-    this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
+    this.gesture = { kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS };
+    this.dragTrain(ndcX, ndcY);
   }
+
+  private trainNdcX = 0;
+  private trainNdcY = 0;
+
+  private dragTrain(ndcX: number, ndcY: number): void {
+    this.trainNdcX = ndcX;
+    this.trainNdcY = ndcY;
+    this.settleOr(SELECT_DRAG_MOVE, this.dragTrainNow);
+  }
+
+  private readonly dragTrainNow = (): void => {
+    const gesture = this.gesture;
+    if (gesture?.kind !== "train") return;
+    this.aimHeldTrain({ ...gesture, ndcX: this.trainNdcX, ndcY: this.trainNdcY });
+  };
 
   private aimHeldTrain(held: HeldTrain): RailAim {
     if (
@@ -24616,7 +24632,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ gesture: { kind: "box", rule: this.boxRule, ...tallyOf(inside) } });
       return;
     }
-    if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
+    if (gesture.kind === "train") this.dragTrain(ndcX, ndcY);
     if (gesture.kind !== "move") return;
     this.deferredWork.delete(SELECT_DRAG_MOVE);
     const shown = this.shownEdits;

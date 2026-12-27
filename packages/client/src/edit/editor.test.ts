@@ -20527,6 +20527,74 @@ it("shows the way round a wall while the pointer holds still at the end of a str
   expect(atOnce).toEqual({ closure: "exact", pieces: 25, blocked: null });
 }, 180_000);
 
+it("says what stands in a dragged train's way though the layout worker answers later, and leaves the train where it was", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(
+    async (started) => {
+      const { editor, backend, frame, catalog } = started;
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-96 * STUD, 0], [96 * STUD, 0]);
+      await workerAnswers(started);
+      editor.chooseItem(null);
+      await loadCatalogItem(catalog, LOCOMOTIVE);
+      const low = await importUserFile(
+        editor,
+        "my-low-tunnel.ldr",
+        tunnelFile("my-low-tunnel.ldr", 3),
+      );
+      await heldAlongTrack(editor, backend, frame, low, 0);
+      editor.click(0, 0, 0);
+      await workerAnswers(started);
+      await chosen(editor, LOCOMOTIVE);
+      backend.aim(-60 * STUD, 0);
+      editor.pointerMove(0, 0);
+      await workerAnswers(started);
+      editor.click(0, 0, 0);
+      await workerAnswers(started);
+      editor.chooseItem(null);
+      clickGround(editor, backend, -60 * STUD, 0);
+      await workerAnswers(started);
+      const grabbed = editor.selectDragStart(0, 0, false);
+      const inTheWay = () => {
+        const { gesture } = editor.snapshot();
+        return gesture?.kind === "train" ? gesture.refusal : null;
+      };
+      backend.aim(0, 0);
+      await vi.waitFor(async () => {
+        editor.selectDragMove(0, 0);
+        await workerAnswers(started);
+        expect(inTheWay()).toContain("would run into");
+      });
+      const said: Array<string | null> = [];
+      for (const studs of [-50, 2]) {
+        backend.aim(studs * STUD, 0);
+        editor.selectDragMove(0, 0);
+        await workerAnswers(started);
+        said.push(inTheWay());
+      }
+      editor.selectDragEnd(0, 0, 0);
+      await workerAnswers(started);
+      const { trains, selectionRefusal, history } = editor.snapshot();
+      return {
+        grabbed,
+        said,
+        selectionRefusal,
+        trains: trains.length,
+        undo: history.undo,
+      };
+    },
+    [LOCOMOTIVE.slice(4)],
+  );
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    grabbed: "move",
+    said: [null, `${LOCOMOTIVE_NAME} would run into my-low-tunnel.ldr`],
+    selectionRefusal: `Can't move it there. ${LOCOMOTIVE_NAME} would run into my-low-tunnel.ldr`,
+    trains: 1,
+    undo: "place",
+  });
+}, 180_000);
+
 async function planOfStackedModels(started: AnsweringEditor): Promise<string> {
   const { editor, backend, container, catalog } = started;
   const plans = container.get(PLAN_SERVICE);
