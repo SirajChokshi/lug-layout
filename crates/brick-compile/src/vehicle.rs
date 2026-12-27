@@ -1660,20 +1660,10 @@ pub fn parts_join(
     let pose = identified_pose(inverse_a.then(&b.matrix));
     b_faces.iter().any(|y| {
         SeenFace::seen(&pose, y).is_some_and(|other| {
-            let line = other.line();
-            a_faces.iter().any(|x| {
-                if x.gender == y.gender {
-                    return false;
-                }
-                let own = SeenFace::own(x);
-                if own.line() != line {
-                    return false;
-                }
-                match (x.gender, y.gender) {
-                    (Gender::Male, Gender::Female) => mates(x, own, y, other),
-                    (Gender::Female, Gender::Male) => mates(y, other, x, own),
-                    _ => false,
-                }
+            a_faces.iter().any(|x| match (x.gender, y.gender) {
+                (Gender::Male, Gender::Female) => mates(x, SeenFace::own(x), y, other),
+                (Gender::Female, Gender::Male) => mates(y, other, x, SeenFace::own(x)),
+                _ => false,
             })
         })
     })
