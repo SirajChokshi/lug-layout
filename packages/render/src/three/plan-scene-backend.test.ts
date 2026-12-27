@@ -69,6 +69,9 @@ const LOW_DECK_LDU = 16;
 const HIGH_DECK_LDU = 64;
 const DECK_MID_LDU = 4;
 const DECK_TOP_LDU = 8;
+const RAIL_TOP_LDU = 24;
+const SLEEPER_TOP_LDU = 8;
+const STUD_HEIGHT_LDU = 4;
 const DECK_POINTS: ReadonlyArray<readonly [number, number]> = [
   [0, 5],
   [0, -5],
@@ -112,7 +115,19 @@ function planScale(studPitchPx: number, lduPerPx: number): Float64Array {
   return scale;
 }
 
-function glyph(colors: ReadonlyArray<number>, pixels: ReadonlyArray<[number, number]>): PlanGlyph {
+interface PixelExtras {
+  readonly blend?: number;
+  readonly share?: number;
+  readonly drop?: number;
+}
+
+type GlyphPixel = readonly [covered: number, index: number, extras?: PixelExtras];
+
+function glyph(
+  colors: ReadonlyArray<number>,
+  pixels: ReadonlyArray<GlyphPixel>,
+  topLdu = 0,
+): PlanGlyph {
   return {
     pixelsPerStud: 8,
     samplesPerPixelSide: 4,
@@ -120,9 +135,13 @@ function glyph(colors: ReadonlyArray<number>, pixels: ReadonlyArray<[number, num
     originZ: 0,
     width: pixels.length,
     depth: 1,
+    topLdu,
     colors: Uint32Array.from(colors),
     coverage: Uint8Array.from(pixels, ([covered]) => covered),
     colorIndex: Uint16Array.from(pixels, ([, index]) => index),
+    blendIndex: Uint16Array.from(pixels, ([, , extras]) => extras?.blend ?? 0),
+    blendShare: Uint8Array.from(pixels, ([, , extras]) => extras?.share ?? 0),
+    drops: Uint16Array.from(pixels, ([, , extras]) => extras?.drop ?? 0),
     loopStarts: new Uint32Array(1),
     vertices: new Uint16Array(0),
   };
@@ -326,12 +345,13 @@ function blueSprite(): PlanSprite {
     glyph: glyph([BLUE], [[SAMPLES, 0]]),
     inheritedColor: RED,
     shiftX: 0,
+    shiftY: 0,
     shiftZ: 0,
   };
 }
 
 function laidGlyphSprite(): PlanSprite {
-  return { ...blueSprite(), glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]]) };
+  return { ...blueSprite(), glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]], TRACK_TOP_LDU) };
 }
 
 function laidTrackLines(): PlanPartLines {
@@ -385,6 +405,7 @@ describe("the plan scene", () => {
       ),
       inheritedColor: RED,
       shiftX: 0,
+      shiftY: 0,
       shiftZ: 0,
     });
     backend.setPalette(palette());
@@ -433,7 +454,73 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every placement in an 8 × 8 chunk area with one sprite draw, and drops the area once it's empty", () => {
+  it("mixes a pixel's second colour in by the samples it shows", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      ...blueSprite(),
+      glyph: glyph([RED, BLUE], [[SAMPLES, 0, { blend: 1, share: SAMPLES / 4 }]]),
+    });
+    backend.plan.prepare(planScale(1, 1));
+    const page = backend.plan["atlas"].pages[0];
+    const slot = backend.plan["slots"][0];
+    if (!page || !slot) throw new Error("the glyph has no atlas slot");
+    const [red, blue] = [RED_SRGB, BLUE_SRGB].map((srgb) =>
+      new Color().setHex(srgb, SRGBColorSpace),
+    );
+    if (!red || !blue) throw new Error("two colours");
+    const mixed = red.lerp(blue, 1 / 4);
+    const at = (slot.texelY * 4096 + slot.texelX) * 4;
+    expect(Array.from(page.data.subarray(at, at + 4))).toEqual(
+      [mixed.r, mixed.g, mixed.b, 1].map((channel) => Math.round(channel * 255)),
+    );
+  });
+
+  it("draws a small model standing on a taller one's low ground before it, so the taller one's clear roof blends over it, each pixel at its own height, and the bare pixels round them at the nearest one's", () => {
+    const backend = backendWithPalette();
+    const [towerTop, groundDrop, carTop, rest] = [200, 192, 24, 8];
+    backend.plan.setSprite(0, {
+      ...blueSprite(),
+      glyph: glyph(
+        [BLUE],
+        [
+          [SAMPLES, 0],
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          [SAMPLES, 0, { drop: groundDrop }],
+        ],
+        towerTop,
+      ),
+    });
+    backend.plan.setSprite(1, {
+      ...blueSprite(),
+      shiftY: 4,
+      glyph: glyph([BLUE], [[SAMPLES, 0]], carTop - 4),
+    });
+    backend.plan.setPlacements(0, { ...placements(0, 0, 1), rest: Float32Array.of(rest) });
+    backend.plan.setPlacements(1, placements(CHUNK_LDU, 0, 0));
+    backend.plan.prepare(planScale(1, 1));
+
+    const [draw] = meshesOf(backend);
+    const page = backend.plan["atlas"].pages[0];
+    const slot = backend.plan["slots"][0];
+    if (!(draw instanceof Mesh) || !page || !slot) throw new Error("the sprites have no draw");
+    const dropAt = (column: number, row = 0) => {
+      const at = ((slot.texelY + row) * 4096 + slot.texelX + column) * 2;
+      return (page.dropData[at] ?? 0) * 256 + (page.dropData[at + 1] ?? 0);
+    };
+    expect({
+      tops: [0, 1].map((n) => instanceVec4(draw, "spritePose", n)[2]),
+      drops: [-1, 0, 1, 2, 3, 4, 5].map((column) => dropAt(column)),
+      below: [0, 4].map((column) => dropAt(column, 1)),
+    }).toEqual({
+      tops: [rest + carTop, towerTop],
+      drops: [0, 0, 0, 0, groundDrop, groundDrop, groundDrop],
+      below: [0, groundDrop],
+    });
+  });
+
+  it("draws every placement in an 8 × 8 chunk area with one draw for solid pixels and one for see-through ones, and drops the area once it's empty", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());
     for (let chunk = 0; chunk < 8; chunk++) {
@@ -448,9 +535,30 @@ describe("the plan scene", () => {
     backend.plan.prepare(planScale(1, 1));
 
     expect({ drawn, afterDelete: meshesOf(backend).length }).toEqual({
-      drawn: [8, 1],
+      drawn: [8, 8, 1, 1],
       afterDelete: 0,
     });
+  });
+
+  it("draws the soft edges of every glyph after the solid pixels of all of them, so track laid on a baseplate shows no table at its edges", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, blueSprite());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.plan.setPartLines(0, centredTrackLines());
+    backend.plan.setPlacements(0, placements(0, 0, 0));
+    backend.setChunk(5, chunkWithStuds(0, []));
+    backend.plan.prepare(planScale(1, 1));
+    const passes = new Map<unknown, number[]>();
+    for (const { geometry, renderOrder } of meshesOf(backend)) {
+      if (!geometry.hasAttribute("spriteRect") && !geometry.hasAttribute("partRect")) continue;
+      passes.set(geometry, [...(passes.get(geometry) ?? []), renderOrder]);
+    }
+    const [sprite = [], track = []] = [...passes.values()];
+
+    expect([sprite.length, track.length]).toEqual([2, 2]);
+    expect(Math.max(Math.min(...sprite), Math.min(...track))).toBeLessThan(
+      Math.min(Math.max(...sprite), Math.max(...track)),
+    );
   });
 
   it("draws each chunk's stud dots on their own, bounded by that chunk's studs", () => {
@@ -503,6 +611,32 @@ describe("the plan scene", () => {
       count: 1,
       centre: [CHUNK_LDU + 30, 8 + STUD_TOP_LDU, 50, STUD_RADIUS_LDU],
     });
+  });
+
+  it("dots a see-through stud at its colour's own alpha", () => {
+    const backend = backendWithPalette();
+    const { detailed, ldrawColors } = palette();
+    backend.setPalette({
+      detailed,
+      ldrawColors,
+      colors: plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf),
+        Uint8Array.of(255, CLEAR_ALPHA),
+      ),
+    });
+    const chunk = chunkWithStuds(0, [...UPRIGHT, ...UPRIGHT]);
+    backend.setChunk(0, {
+      ...chunk,
+      studs: { ...chunk.studs, colorIndex: Uint16Array.of(0, 1) },
+    });
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const dots = meshesOf(backend).find((mesh) => mesh.geometry.hasAttribute("dotColor"));
+    const [, , , opaque, , , , clear] = dots?.geometry.getAttribute("dotColor").array ?? [];
+
+    expect([opaque, clear].map((alpha) => Math.round((alpha ?? 0) * 255))).toEqual([
+      255,
+      CLEAR_ALPHA,
+    ]);
   });
 
   it("keeps edge markers of distant chunks in their own draws and rebuilds only the chunk whose markers changed", () => {
@@ -644,7 +778,7 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws track lines after a model's glyph and over it whatever its height, so track laid on a model's own plate stays in the plan", () => {
+  it("draws track lines after a model's glyph, the centreline over it whatever its height and the outline only where nothing stands higher, so a train on the track covers its sleepers' lines", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());
     const roofHigh = placements(0, 0, 0);
@@ -677,7 +811,7 @@ describe("the plan scene", () => {
     }).toEqual({
       glyphAboveTheLines: true,
       linesAfterGlyphsInTheirPass: true,
-      linesIgnoreGlyphDepth: [true, true],
+      linesIgnoreGlyphDepth: [false, true],
     });
   });
 
@@ -886,11 +1020,10 @@ describe("the plan scene", () => {
     });
     const washes = () => {
       backend.plan.prepare(planScale(1, 1));
-      const tints = meshesOf(backend).flatMap((mesh) => {
-        const tint = mesh.geometry.getAttribute("spriteTint");
-        return tint ? [Array.from(tint.array)] : [];
-      });
-      return tints.flat();
+      const tints = new Set(
+        meshesOf(backend).map((mesh) => mesh.geometry.getAttribute("spriteTint")),
+      );
+      return [...tints].flatMap((tint) => (tint ? Array.from(tint.array) : []));
     };
     const before = washes();
     backend.plan.setOwnerTints({ tintOf: (owner) => (owner === TINTED_OWNER ? RED_TINT : null) });
@@ -951,6 +1084,23 @@ describe("the plan scene", () => {
       ...DECK_POINTS.flatMap(() => toneColors(0, 1).fill),
     ]);
   });
+
+  it("draws a raised part's deck above the studs it can stand on and below everything the part itself shows", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, { ...raisedTestLines(), topY: RAIL_TOP_LDU });
+    backend.setChunk(5, {
+      ...chunkWithStuds(0, []),
+      matrices: Float32Array.from(placedAt(HIGH_DECK_LDU, 0)),
+    });
+    backend.plan.prepare(planScale(1, 1));
+    const { deckPositions } = shadedTrack(backend);
+    const heights = deckPositions.filter((_, i) => i % 3 === 1).map((y) => y - HIGH_DECK_LDU);
+
+    expect(heights).toHaveLength(DECK_POINTS.length);
+    expect(Math.min(...heights)).toBeGreaterThan(STUD_HEIGHT_LDU);
+    expect(Math.max(...heights)).toBeLessThan(SLEEPER_TOP_LDU);
+  });
+
   it("leaves a held modular's street side to the held glyph's own arrow in the 2D plan, hiding the 3D ghost's arrow there, and shows it again in 3D", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());
@@ -1045,6 +1195,34 @@ describe("the plan scene", () => {
 
     expect(lower).toBeLessThan(chosen);
     expect(chosen).toBeLessThan(upper);
+  });
+
+  it("with a level chosen, draws a see-through part at its colour's opacity and after the solid ones, so what stands under it shows", () => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette({
+      ...palette(),
+      colors: plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf),
+        Uint8Array.of(255, CLEAR_ALPHA),
+      ),
+    });
+    backend.setChunk(7, {
+      ...chunkWithStuds(0, []),
+      count: 2,
+      partIndex: Uint16Array.of(CARRIAGE_PART, CARRIAGE_PART),
+      colorIndex: Uint16Array.of(BLUE_PALETTE_INDEX, RED_PALETTE_INDEX),
+      matrices: Float32Array.from([...raisedTo(0), ...raisedTo(0)]),
+    });
+    backend.plan.setLevelBand(0, 72);
+    backend.plan.prepare(planScale(1, 1));
+    const drawn = meshesOf(backend)
+      .filter((mesh) => mesh instanceof InstancedMesh)
+      .toSorted((a, b) => a.renderOrder - b.renderOrder);
+
+    expect(
+      drawn.map(({ material }) => (Array.isArray(material) ? null : material.opacity)),
+    ).toEqual([1, CLEAR_ALPHA / 255]);
+    expect(new Set(drawn.map((mesh) => mesh.renderOrder)).size).toBe(2);
   });
 
   it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {

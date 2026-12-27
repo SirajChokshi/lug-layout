@@ -6,7 +6,6 @@ pub mod end_faces;
 pub mod end_rails;
 pub mod file_reasons;
 pub mod glb;
-pub mod glyph;
 pub mod inline;
 pub mod interlock;
 pub mod kept_joints;

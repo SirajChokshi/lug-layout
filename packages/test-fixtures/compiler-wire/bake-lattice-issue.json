@@ -1,8 +1,8 @@
 {
   "reply": {
-    "blobs": {"visibleBits":[117,4]},
+    "blobs": {"visibleBits":[192,4]},
     "cover": {"cells":null,"coveredStuds":0,"keptOpenBelow":0,"studs":2},
-    "glyph": [0,117],
+    "glyph": [0,192],
     "instances": 2,
     "lattice": null,
     "latticeIssue": "lowest stud layer at y = 0 has tied lattice phases [[0, 0], [10, 0]], and no receptor phase the model stands on seats",

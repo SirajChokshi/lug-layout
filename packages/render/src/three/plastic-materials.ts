@@ -55,6 +55,7 @@ import { LookObserver, type LookInputs } from "./look-observer.ts";
 import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
+import { glassOpacity } from "./glass-opacity.ts";
 import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
@@ -226,14 +227,16 @@ function mergedIdOutput(): MRTNode {
   return mrt({ [ID_OUTPUT]: unpackEdgeId(edgeId.toFloat(), float(0)) });
 }
 
-function mergedEdgeOutput(lookups: StudLookups): MRTNode {
+function mergedEdgeOutput(lookups: StudLookups, opacity: number): MRTNode {
   const color = mergedColor();
   const inked = select(
     isFixedColor(color),
     vec3(0, 0, 0),
     paletteColorOf(color, lookups.linearEdgeTexture),
   );
-  return mrt({ [EDGE_OUTPUT]: vec4(varying(inked), OPAQUE_EDGE) });
+  return mrt({
+    [EDGE_OUTPUT]: vec4(varying(inked), opacity < 1 ? SEE_THROUGH_EDGE : OPAQUE_EDGE),
+  });
 }
 
 function applyMergedColor(lookups: StudLookups): void {
@@ -641,7 +644,7 @@ export class PlasticMaterials {
       applyMergedColor,
     );
     withLookOutputs(material, look, this.lookups, mergedColor(), this.emissiveOver);
-    material.lookOutputs = mergedEdgeOutput(this.lookups).merge(mergedIdOutput());
+    material.lookOutputs = mergedEdgeOutput(this.lookups, material.opacity).merge(mergedIdOutput());
     material.mrtNode = material.lookOutputs;
     return this.adopt(
       this.merged,
@@ -662,7 +665,11 @@ export class PlasticMaterials {
     alike: MeshStandardNodeMaterial | undefined,
   ): MeshStandardNodeMaterial {
     if (!this.hatch && !this.emissiveOver) material.watchedInputs = this.inputs;
-    if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
+    const glassAlpha = material.opacity / this.opacityScale;
+    const opacity =
+      glassAlpha < 1 ? glassOpacity(glassAlpha).mul(this.opacityScale) : materialOpacity;
+    if (this.hatch) material.opacityNode = opacity.mul(hatchKept(this.hatch));
+    else if (glassAlpha < 1) material.opacityNode = opacity;
     if (alike) shareShader(material, alike);
     this.applyTint(material);
     this.applyPass(material);

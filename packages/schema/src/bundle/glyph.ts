@@ -1,6 +1,6 @@
 import type { Decoded } from "../decode/index.ts";
 
-const PLAN_GLYPH_MAGIC = "BRRGLYF1";
+const PLAN_GLYPH_MAGIC = "BRRGLYF2";
 
 export interface PlanGlyph {
   readonly pixelsPerStud: number;
@@ -9,9 +9,13 @@ export interface PlanGlyph {
   readonly originZ: number;
   readonly width: number;
   readonly depth: number;
+  readonly topLdu: number;
   readonly colors: Uint32Array;
   readonly coverage: Uint8Array;
   readonly colorIndex: Uint16Array;
+  readonly blendIndex: Uint16Array;
+  readonly blendShare: Uint8Array;
+  readonly drops: Uint16Array;
   readonly loopStarts: Uint32Array;
   readonly vertices: Uint16Array;
 }
@@ -20,12 +24,14 @@ const MAX_SIDE_PIXELS = 16_383;
 const MAX_PIXELS = 1 << 24;
 const MAX_COLORS = 1 << 16;
 const NARROW_PALETTE = 1 << 8;
+const BYTE_VALUES = 1 << 8;
 const MIN_LOOP_VERTICES = 4;
 const VARINT_MAX_BYTES = 5;
 const VARINT_PAYLOAD = 0x7f;
 const VARINT_MORE = 0x80;
 const VARINT_PAYLOAD_BITS = 7;
 const U32_LIMIT = 2 ** 32;
+const MAX_DROP_LDU = 0xffff;
 
 class GlyphFormatError extends Error {}
 
@@ -117,7 +123,8 @@ function header(reader: GlyphReader) {
   ) {
     throw new GlyphFormatError(`the plan glyph can't be ${width} × ${depth} pixels`);
   }
-  return { pixelsPerStud, samplesPerPixelSide, originX, originZ, width, depth };
+  const topLdu = reader.i32();
+  return { pixelsPerStud, samplesPerPixelSide, originX, originZ, width, depth, topLdu };
 }
 
 function palette(reader: GlyphReader): Uint32Array {
@@ -134,24 +141,31 @@ function palette(reader: GlyphReader): Uint32Array {
   return colors;
 }
 
+type PixelColors = Pick<PlanGlyph, "coverage" | "colorIndex" | "blendIndex" | "blendShare">;
+
 function pixels(
   reader: GlyphReader,
   pixelCount: number,
   colorCount: number,
   samplesPerPixel: number,
-): { readonly coverage: Uint8Array; readonly colorIndex: Uint16Array } {
+): PixelColors {
   const narrow = colorCount <= NARROW_PALETTE;
+  const paletteIndex = (): number => (narrow ? reader.u8() : reader.u16());
   const runs = reader.u32();
-  reader.fits(runs, narrow ? 3 : 4);
+  reader.fits(runs, narrow ? 4 : 5);
   const coverage = new Uint8Array(pixelCount);
   const colorIndex = new Uint16Array(pixelCount);
+  const blendIndex = new Uint16Array(pixelCount);
+  const blendShare = new Uint8Array(pixelCount);
   let filled = 0;
   let previous = -1;
   for (let run = 0; run < runs; run++) {
     const length = reader.varint() + 1;
     const covered = reader.u8();
-    const index = narrow ? reader.u8() : reader.u16();
-    const key = covered * MAX_COLORS + index;
+    const share = reader.u8();
+    const index = paletteIndex();
+    const blend = share > 0 ? paletteIndex() : 0;
+    const key = ((covered * BYTE_VALUES + share) * MAX_COLORS + index) * MAX_COLORS + blend;
     if (key === previous) throw new GlyphFormatError("the plan glyph repeats a pixel run");
     if (filled + length > pixelCount) {
       throw new GlyphFormatError(`the plan glyph's pixel runs overrun its ${pixelCount} pixels`);
@@ -162,15 +176,49 @@ function pixels(
     if ((covered === 0 && index !== 0) || (covered > 0 && index >= colorCount)) {
       throw new GlyphFormatError(`a plan glyph pixel names colour ${index}`);
     }
+    if (share > 0 && (share >= covered || blend === index || blend >= colorCount)) {
+      throw new GlyphFormatError(
+        `a plan glyph pixel gives ${share} of ${covered} samples to colour ${blend}`,
+      );
+    }
     previous = key;
-    coverage.fill(covered, filled, filled + length);
-    colorIndex.fill(index, filled, filled + length);
-    filled += length;
+    const end = filled + length;
+    coverage.fill(covered, filled, end);
+    colorIndex.fill(index, filled, end);
+    blendIndex.fill(blend, filled, end);
+    blendShare.fill(share, filled, end);
+    filled = end;
   }
   if (filled !== pixelCount) {
     throw new GlyphFormatError(`the plan glyph's runs fill ${filled} of ${pixelCount} pixels`);
   }
-  return { coverage, colorIndex };
+  return { coverage, colorIndex, blendIndex, blendShare };
+}
+
+function heightDrops(reader: GlyphReader, pixelCount: number): Uint16Array {
+  const runs = reader.u32();
+  reader.fits(runs, 2);
+  const drops = new Uint16Array(pixelCount);
+  let filled = 0;
+  let drop = 0;
+  for (let run = 0; run < runs; run++) {
+    const length = reader.varint() + 1;
+    const step = reader.signedVarint();
+    if (run > 0 && step === 0) throw new GlyphFormatError("the plan glyph repeats a height run");
+    if (filled + length > pixelCount) {
+      throw new GlyphFormatError(`the plan glyph's height runs overrun its ${pixelCount} pixels`);
+    }
+    drop += step;
+    if (drop < 0 || drop > MAX_DROP_LDU) {
+      throw new GlyphFormatError(`a plan glyph pixel lies ${drop} LDU below its top`);
+    }
+    drops.fill(drop, filled, filled + length);
+    filled += length;
+  }
+  if (filled !== pixelCount) {
+    throw new GlyphFormatError(`the plan glyph's heights fill ${filled} of ${pixelCount} pixels`);
+  }
+  return drops;
 }
 
 function outline(
@@ -216,7 +264,9 @@ export function decodePlanGlyph(bytes: Uint8Array): Decoded<PlanGlyph> {
     const head = header(reader);
     const colors = palette(reader);
     const samplesPerPixel = head.samplesPerPixelSide * head.samplesPerPixelSide;
-    const raster = pixels(reader, head.width * head.depth, colors.length, samplesPerPixel);
+    const pixelCount = head.width * head.depth;
+    const raster = pixels(reader, pixelCount, colors.length, samplesPerPixel);
+    const drops = heightDrops(reader, pixelCount);
     const lines = outline(
       reader,
       head.width * head.samplesPerPixelSide,
@@ -225,7 +275,7 @@ export function decodePlanGlyph(bytes: Uint8Array): Decoded<PlanGlyph> {
     if (reader.remaining !== 0) {
       throw new GlyphFormatError(`the plan glyph has ${reader.remaining} bytes after its end`);
     }
-    return { ok: true, value: { ...head, colors, ...raster, ...lines } };
+    return { ok: true, value: { ...head, colors, ...raster, drops, ...lines } };
   } catch (error) {
     if (!(error instanceof GlyphFormatError)) throw error;
     return { ok: false, issues: [{ path: "$", message: error.message }] };

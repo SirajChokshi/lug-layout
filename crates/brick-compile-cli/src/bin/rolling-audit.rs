@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use brick_compile::compile::{required_stud_roundness, RollingMode};
 use brick_compile::{compile_part, CompileOptions};
-use brick_extract::TechnicPrimitives;
 use brick_ldraw::library::{Library, Lod};
 use serde_json::json;
 
@@ -124,9 +123,7 @@ fn run(args: &Args) -> Result<(), String> {
     let without = CompileOptions {
         lod: args.lod,
         stud_primitives: args.studs.clone(),
-        unofficial_allowlist: Vec::new(),
-        technic: TechnicPrimitives::default(),
-        rolling_mode: RollingMode::Skip,
+        ..CompileOptions::default()
     };
     let with = CompileOptions {
         rolling_mode: RollingMode::ReadBy(roundness),

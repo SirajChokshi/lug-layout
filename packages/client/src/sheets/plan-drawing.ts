@@ -1083,17 +1083,22 @@ export class PlanDrawing implements IPlanDrawing {
   private modelItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
     return sheet.placements
       .filter((placement) => placement.segment === "model" && drawableRings(placement.rings))
-      .toSorted((a, b) => a.top - b.top)
       .flatMap((placement) => [
-        ...placement.colours.map((patch) =>
-          path("colour", modelColourPaint(patch), frame.localRings(patch.rings)),
-        ),
-        path(
-          placementRole(placement),
-          placementPaint(placement),
-          frame.localRings(placement.rings),
-        ),
-      ]);
+        ...placement.colours.map((patch) => ({
+          top: patch.top,
+          item: path("colour", modelColourPaint(patch), frame.localRings(patch.rings)),
+        })),
+        {
+          top: placement.colours.reduce((top, patch) => Math.max(top, patch.top), placement.top),
+          item: path(
+            placementRole(placement),
+            placementPaint(placement),
+            frame.localRings(placement.rings),
+          ),
+        },
+      ])
+      .toSorted((a, b) => a.top - b.top)
+      .map(({ item }) => item);
   }
 
   private placementItems(

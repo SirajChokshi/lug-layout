@@ -7,7 +7,6 @@ use std::f64::consts::TAU;
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table, stud_roundness};
 use brick_compile::wheelset::wheelsets;
 use brick_compile::{compile_part, CompileOptions};
-use brick_extract::TechnicPrimitives;
 use brick_ldraw::{Library, Lod};
 use brick_math::exact::ExactRational;
 use brick_math::trig::{cos, sin};
@@ -375,8 +374,7 @@ fn options<L: Library>(library: &L, lod: Lod) -> CompileOptions {
         lod,
         rolling_mode: rolling_mode_from_studs(library, &stud_primitives),
         stud_primitives,
-        unofficial_allowlist: Vec::new(),
-        technic: TechnicPrimitives::default(),
+        ..CompileOptions::default()
     }
 }
 

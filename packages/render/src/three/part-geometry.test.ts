@@ -1,6 +1,11 @@
 import { INHERIT_COLOR, type MeshArrays, type PartAsset } from "@brr/catalog";
 import { expect, it } from "vitest";
-import { studdedBodyGeometry, studlessBodyGeometry } from "./part-geometry.ts";
+import { bodyCornersOf } from "./body-corners.ts";
+import {
+  fixedColorGeometries,
+  studdedBodyGeometry,
+  studlessBodyGeometry,
+} from "./part-geometry.ts";
 
 const STUD: MeshArrays = {
   positions: Float32Array.of(-6, 0, -6, 6, 0, -6, 0, 4, 6),
@@ -32,4 +37,33 @@ it.each([
   expect(studless.boundingBox).toEqual(studded?.boundingBox);
   expect(studless.boundingSphere).toEqual(studded?.boundingSphere);
   expect(studless.index?.count).toBe(0);
+});
+
+const TWO_TRIANGLES = Float32Array.of(-40, 0, -20, 40, 0, 20, 0, 8, 0, 40, 0, 20);
+const TRANSLUCENT = 128;
+
+it("knows how many of its corners belong to the part and not to its studs, in its own colour and in fixed ones", () => {
+  const asset = part(TWO_TRIANGLES);
+  const groups = [
+    { ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2, 1, 2, 3) },
+    { ldrawColor: FIXED_COLOR, indices: Uint32Array.of(0, 1, 2) },
+  ];
+  const mesh = { ...asset.mesh, groups };
+  const body = studdedBodyGeometry({ ...asset, mesh }, [STUD]);
+  const fixed = fixedColorGeometries(
+    mesh,
+    () => undefined,
+    () => TRANSLUCENT,
+    { studs: asset, primitives: [STUD] },
+  );
+
+  const drawn = [body, ...fixed.map(({ geometry }) => geometry)];
+  expect(
+    drawn.map(
+      (geometry) => geometry && { part: bodyCornersOf(geometry), all: geometry.index?.count },
+    ),
+  ).toEqual([
+    { part: 6, all: 12 },
+    { part: 3, all: 6 },
+  ]);
 });

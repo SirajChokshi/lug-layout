@@ -60,6 +60,7 @@ class CountingDevice {
   readonly features = new Set(["core-features-and-limits"]);
   readonly limits = { maxTextureDimension2D: LARGEST_TEXTURE_PX };
   readonly lost = new Promise(() => {});
+  readonly buffers = new Set<object>();
   readonly queue = {
     submit: () => {},
     writeBuffer: () => {},
@@ -127,7 +128,14 @@ class CountingDevice {
 
   createBuffer({ size }: GPUBufferDescriptor) {
     const mapped = new ArrayBuffer(size);
-    return { size, getMappedRange: () => mapped, unmap: () => {}, destroy: () => {} };
+    const buffer = {
+      size,
+      getMappedRange: () => mapped,
+      unmap: () => {},
+      destroy: () => this.buffers.delete(buffer),
+    };
+    this.buffers.add(buffer);
+    return buffer;
   }
 }
 
@@ -182,6 +190,7 @@ function installGpu(device: CountingDevice): void {
 export interface CountedBackend {
   readonly backend: ThreeSceneBackend;
   taken(): GpuFrame;
+  heldBuffers(): number;
 }
 
 export async function countedBackend(look: LookSettings): Promise<CountedBackend> {
@@ -195,5 +204,5 @@ export async function countedBackend(look: LookSettings): Promise<CountedBackend
     antialias: true,
     look,
   });
-  return { backend, taken: () => device.taken() };
+  return { backend, taken: () => device.taken(), heldBuffers: () => device.buffers.size };
 }

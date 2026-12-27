@@ -176,6 +176,7 @@ fn ride(
         unofficial_allowlist,
         technic: TechnicPrimitives::from_table(&table)?,
         rolling_mode: RollingMode::ReadBy(roundness),
+        ..CompileOptions::default()
     };
     let files = library_parts(root)?;
     let shards = thread::available_parallelism().map_or(1, usize::from);

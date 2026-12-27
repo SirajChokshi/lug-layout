@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
+use brick_glyph::StudMeshes;
 use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
 use crate::glb;
-use crate::glyph::StudMeshes;
 use crate::rolling::{read_printed_rolling, PartRolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
@@ -68,6 +70,7 @@ pub struct CompileOptions {
     pub unofficial_allowlist: Vec<String>,
     pub technic: TechnicPrimitives,
     pub rolling_mode: RollingMode,
+    pub see_through: HashSet<u32>,
 }
 
 const UNOFFICIAL_PREFIX: &str = "Unofficial_";
@@ -301,6 +304,42 @@ pub fn stud_roundness<L: Library>(library: &L, stud_primitives: &[String]) -> Op
     Roundness::of_studs(&at(Lod::Standard), &at(Lod::Low))
 }
 
+fn drop_hidden_from_above(triangles: &mut Vec<Triangle>, see_through: &HashSet<u32>) {
+    let is_see_through = |triangle: &Triangle| see_through.contains(&triangle.color);
+    if !triangles.iter().any(is_see_through) {
+        return occlusion::drop_hidden_from_above(triangles);
+    }
+    let solid: Vec<Triangle> = triangles
+        .iter()
+        .filter(|triangle| !is_see_through(triangle))
+        .cloned()
+        .collect();
+    let mut seen_past_all = occlusion::visible_from_above(triangles).into_iter();
+    let mut seen_past_solid = occlusion::visible_from_above(&solid).into_iter();
+    triangles.retain(|triangle| {
+        let seen = seen_past_all.next();
+        if is_see_through(triangle) {
+            seen.unwrap_or(true)
+        } else {
+            seen_past_solid.next().unwrap_or(true)
+        }
+    });
+}
+
+pub fn compile_stud_meshes<L: Library>(
+    library: &L,
+    names: &[String],
+    allowlist: &[String],
+) -> Result<StudMeshes, CompileError> {
+    let options = CompileOptions {
+        unofficial_allowlist: allowlist.to_vec(),
+        ..CompileOptions::default()
+    };
+    StudMeshes::compile(names, |name| {
+        compile_part(library, name, &options).map(|part| part.mesh)
+    })
+}
+
 pub fn compile_part<L: Library>(
     library: &L,
     reference: &str,
@@ -341,7 +380,7 @@ pub fn compile_part<L: Library>(
         None => read_printed_rolling(&flattened.triangles, &flattened.exact, roundness),
     });
     if options.lod == Lod::Far {
-        occlusion::drop_hidden_from_above(&mut flattened.triangles);
+        drop_hidden_from_above(&mut flattened.triangles, &options.see_through);
     }
     for edge in &mut flattened.hard_edges {
         *edge = edge.map(to_y_up);
@@ -380,7 +419,7 @@ pub fn compile_part<L: Library>(
         let mut primitives: Vec<String> = studs.iter().map(|stud| stud.primitive.clone()).collect();
         primitives.sort();
         primitives.dedup();
-        let meshes = StudMeshes::compile(library, &primitives, &options.unofficial_allowlist)?;
+        let meshes = compile_stud_meshes(library, &primitives, &options.unofficial_allowlist)?;
         let bounds = studs_only_mesh(&meshes, &mesh, &studs)
             .map_err(|reference| {
                 CompileError::Flatten(FlattenError::Unresolved {
