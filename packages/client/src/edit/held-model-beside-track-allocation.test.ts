@@ -4,6 +4,7 @@ import { attachPose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -76,7 +77,7 @@ it(
     expect(
       await editor.importModelFile({ name: "my-gantry-siding.ldr", bytes: GANTRY_SIDING }),
     ).toBe(true);
-    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
     const item = editor.snapshot().modelImport?.item ?? null;
     const placeable = container
       .get(PLACEABLE_CATALOG)

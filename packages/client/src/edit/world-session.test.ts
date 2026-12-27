@@ -81,6 +81,7 @@ import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { REASON } from "../outcomes/outcome-codes.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
 import { NO_PLANS } from "../plan/plan-document.ts";
@@ -107,6 +108,7 @@ import type { GhostMember } from "./group-ghost.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import type { ISheetSets } from "../sheets/sheet-sets.ts";
+import { WorldSession } from "./world-session.ts";
 import type {
   HeldMemberFile,
   IEditedWorld,
@@ -745,7 +747,7 @@ async function sessionWithFullStorage(
   repository.storageFullSaves = refusals;
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
-  await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+  await expectWhenNotified(session, () => expect(session.view().world?.save).not.toBe("saving"));
   return { session, repository, assets, edited, outcomes: container.get(OUTCOMES), bakes };
 }
 
@@ -804,7 +806,7 @@ describe("a save the browser refuses because the site's storage is full", () => 
     const refused = latestSaid(outcomes);
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("saved"));
 
     expect({
       refused: refused?.status,
@@ -1029,7 +1031,7 @@ describe("unsaved edits after a failed save", () => {
       ...DEFAULT_WORLD_DOCUMENT,
     });
     session.placementsEdited(edited.placeTrain());
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
 
     expect(await session.openWorld(other.id)).toBe(false);
 
@@ -1114,10 +1116,10 @@ describe("unsaved edits after a failed save", () => {
       storage: (stored) => worldWritesOnFullDisk(stored, disk, ["save", "restore"]),
     });
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("saved"));
     disk.full = true;
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     await clearSiteData(origin);
     await session.keepStoredWorld();
 
@@ -1154,13 +1156,13 @@ describe("unsaved edits after a failed save", () => {
       storage: (stored) => watchingNothing(worldWritesOnFullDisk(stored, disk, ["restore"])),
     });
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() =>
+    await expectWhenNotified(session, () =>
       expect(session.view().world).toMatchObject({ save: "saved", placements: 1 }),
     );
     await clearSiteData(origin);
     disk.full = true;
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
 
     const discarded = await session.discardUnsavedEdits();
     const error = session.view().fileError;
@@ -1192,12 +1194,14 @@ describe("unsaved edits after a failed save", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const placementsBefore = holding.edited.placements;
 
     const discarded = await holding.session.discardUnsavedEdits();
@@ -1229,7 +1233,9 @@ describe("unsaved edits after a failed save", () => {
       const origin = new IDBFactory();
       const deleting = await sessionOnIndexedDb({ origin });
       deleting.session.placementsEdited(deleting.edited.place(0));
-      await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+      await expectWhenNotified(deleting.session, () =>
+        expect(deleting.session.view().unsavedEdits).toBe(false),
+      );
       const doomed = deleting.session.view().world?.id ?? "";
       expect(await deleting.session.newWorld("Second")).toBe(true);
       const kept = deleting.session.view().world?.id ?? "";
@@ -1265,10 +1271,10 @@ describe("unsaved edits after a failed save", () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ origin });
     const id = session.view().world?.id ?? "";
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     vi.spyOn(repository, "save").mockRejectedValue(new Error("the disk is full"));
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
     await session.deleteWorld(id);
     const placementsBefore = edited.placements;
@@ -1299,10 +1305,10 @@ describe("unsaved edits after a failed save", () => {
     const { session, repository, container, edited } = await sessionOnIndexedDb({ origin });
     const id = session.view().world?.id ?? "";
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const save = vi.spyOn(repository, "save").mockRejectedValue(new Error("the disk is full"));
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
 
     const deleted = await session.deleteWorld(id);
@@ -1317,7 +1323,7 @@ describe("unsaved edits after a failed save", () => {
       afterRetry,
       toldOtherTabs: told.mock.calls.map(([world]) => world),
       listed: (await reloaded.repository.list()).some((world) => world.id === id),
-    }).toEqual({ deleted: false, afterRetry: "failed", toldOtherTabs: [], listed: false });
+    }).toEqual({ deleted: false, afterRetry: "deleted", toldOtherTabs: [], listed: false });
   });
 });
 
@@ -1344,6 +1350,7 @@ function worldWritesOnFullDisk(
 class HeldSheetSetRepository extends FailingSaveRepository {
   failSheetSets = false;
   holdSaves = false;
+  undoHistoryHeldBy: Promise<void> | null = null;
   private readonly held: Array<() => void> = [];
   private readonly heldSaves: Array<() => void> = [];
 
@@ -1360,6 +1367,11 @@ class HeldSheetSetRepository extends FailingSaveRepository {
 
   finishSaves(): void {
     for (const save of this.heldSaves.splice(0)) save();
+  }
+
+  override async putUndoHistory(id: string, history: unknown): Promise<void> {
+    await this.undoHistoryHeldBy;
+    return super.putUndoHistory(id, history);
   }
 
   override putSheetSets(id: string, sets: unknown): Promise<void> {
@@ -1507,7 +1519,7 @@ it.each(["world's own copy", "world list"])(
       storage: watchingNothing,
     });
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const id = session.view().world?.id ?? "";
     await deleteDatabase(
       origin,
@@ -1552,7 +1564,8 @@ describe("print sheet sets", () => {
     repository.settle();
 
     expect(whileWriting).toEqual({ unsavedEdits: true, told: [] });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
+    await sessionQueueFinished(session);
     expect(session.view().world?.save).toBe("saved");
     expect(saves.announced).toEqual(["world-1"]);
   });
@@ -1603,7 +1616,9 @@ describe("print sheet sets", () => {
       const whileSaving = session.view().unsavedEdits;
       repository.failSaves = fails;
       repository.finishSaves();
-      await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+      await expectWhenNotified(session, () =>
+        expect(session.view().world?.save).not.toBe("saving"),
+      );
 
       expect({
         whileSaving,
@@ -1622,7 +1637,8 @@ describe("print sheet sets", () => {
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.failSheetSets = false;
     repository.settle();
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
+    await sessionQueueFinished(session);
 
     expect({
       save: session.view().world?.save,
@@ -1643,7 +1659,7 @@ describe("print sheet sets", () => {
     repository.settle();
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.settle();
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     const failed = session.view();
     const clearedOnFailure = assets.cleared;
     const toldOfTheFailure = [...saves.announced];
@@ -1682,7 +1698,7 @@ describe("print sheet sets", () => {
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     const id = session.view().world?.id ?? "";
     await deleteDatabase(factory, worldDatabaseName(id));
@@ -1690,10 +1706,10 @@ describe("print sheet sets", () => {
     const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() =>
+    await expectWhenNotified(session, () =>
       expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
     );
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const toldOfTheRestore = told.mock.calls.map(([world]) => world);
     const reloaded = await sessionOnIndexedDb({ origin: factory });
     const reloadedSets = reloaded.container.get(SHEET_SETS);
@@ -1715,7 +1731,7 @@ describe("print sheet sets", () => {
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const id = session.view().world?.id ?? "";
     await deleteDatabase(factory, worldDatabaseName(id));
     const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
@@ -1723,10 +1739,11 @@ describe("print sheet sets", () => {
 
     container.get(EDITOR_CAMERA).orbit(5, 0);
     session.pollCamera();
-    await vi.waitFor(() =>
+    await vi.advanceTimersToNextTimerAsync();
+    await expectWhenNotified(session, () =>
       expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
     );
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("saved"));
 
     expect(told.mock.calls.map(([world]) => world)).toEqual([id]);
   });
@@ -1740,7 +1757,7 @@ describe("print sheet sets", () => {
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     const name = session.view().world?.name ?? "";
     await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
@@ -1759,7 +1776,7 @@ describe("print sheet sets", () => {
     });
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() =>
+    await expectWhenNotified(session, () =>
       expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
     );
     const restored = session.view();
@@ -1791,7 +1808,7 @@ describe("print sheet sets", () => {
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const name = session.view().world?.name ?? "";
     await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
     const put = IDBObjectStore.prototype.put;
@@ -1806,7 +1823,7 @@ describe("print sheet sets", () => {
     });
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() =>
+    await expectWhenNotified(session, () =>
       expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
     );
     const failed = session.view();
@@ -1865,7 +1882,7 @@ describe("print sheet sets", () => {
     repository.settle();
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.settle();
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.failSheetSets = false;
     const retrying = session.retrySave();
@@ -1898,7 +1915,7 @@ describe("print sheet sets", () => {
     repository.settle();
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.settle();
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     const refused = said();
     repository.failSheetSets = false;
     const saving = session.saveWorld();
@@ -1966,13 +1983,13 @@ describe("print sheet sets", () => {
     repository.settle();
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.settle();
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     const refused = latestSaid(outcomes);
     repository.failSheetSets = false;
     sheetSets.add("plan-0");
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.settle();
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
 
     expect({
       refused: refused?.status,
@@ -2013,7 +2030,7 @@ describe("print sheet sets", () => {
     };
     repository.holdSaves = false;
     repository.finishSaves();
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("saved"));
 
     expect({
       whileWorldSaving,
@@ -2028,11 +2045,41 @@ describe("print sheet sets", () => {
     });
   });
 
+  it("land without clearing the unsaved mark of a placement whose undo history is still being written", async () => {
+    const { session, repository, sheetSets, edited } = await sessionWithHeldSheetSets();
+    const undoHistory = Promise.withResolvers<void>();
+    repository.undoHistoryHeldBy = undoHistory.promise;
+    const seen = () => ({
+      unsavedEdits: session.view().unsavedEdits,
+      placements: session.view().world?.placements,
+      save: session.view().world?.save,
+    });
+
+    session.placementsEdited(edited.place(0));
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+    repository.settle();
+    await vi.waitFor(async () =>
+      expect(await repository.sheetSets("world-1")).toMatchObject({
+        plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWritingUndoHistory = seen();
+    undoHistory.resolve();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({ whileWritingUndoHistory, once: seen() }).toEqual({
+      whileWritingUndoHistory: { unsavedEdits: true, placements: 0, save: "saving" },
+      once: { unsavedEdits: false, placements: 1, save: "saved" },
+    });
+  });
+
   it("say the world is saved only once the print sheets still being written land, when the world save a full storage refused lands before them", async () => {
     const { session, repository, sheetSets, outcomes, edited } = await sessionWithHeldSheetSets();
     repository.storageFullSaves = 2;
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     const refusal = outcomes.latest()?.serial ?? 0;
 
     sheetSets.add("plan-0");
@@ -2045,7 +2092,7 @@ describe("print sheet sets", () => {
       unsavedEdits: session.view().unsavedEdits,
     };
     repository.settle();
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
 
     expect({
       refused: outcomes.recent().find((reported) => reported.serial === refusal)?.outcome.status,
@@ -2085,7 +2132,7 @@ describe("print sheet sets", () => {
 
     container.get(SHEET_SETS).add("plan-0");
     const deleted = await session.deleteWorld(id);
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const databases = (await origin.databases()).map((database) => database.name);
     const listed = (await repository.list()).map((world) => world.id);
 
@@ -2102,10 +2149,10 @@ describe("print sheet sets", () => {
     const id = session.view().world?.id ?? "";
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const free = refuseSheetSetWrites(Number.POSITIVE_INFINITY);
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("failed"));
     vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
 
     const deleted = await session.deleteWorld(id);
@@ -2124,7 +2171,7 @@ describe("print sheet sets", () => {
       sheetSets: (await reloaded.repository.sheetSets(id)) ?? null,
     }).toEqual({
       deleted: false,
-      afterRetry: "failed",
+      afterRetry: "deleted",
       toldOtherTabs: [],
       listed: false,
       sheetSets: null,
@@ -2139,7 +2186,7 @@ describe("print sheet sets", () => {
 
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     const reloaded = await sessionOnIndexedDb({ origin });
     const reloadedSets = reloaded.container.get(SHEET_SETS);
@@ -2164,7 +2211,9 @@ describe("print sheet sets", () => {
     refuseSheetSetWrites(1);
 
     sheetSets.add("plan-0");
-    await vi.waitFor(() => expect(fresh.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(fresh.session, () =>
+      expect(fresh.session.view().unsavedEdits).toBe(false),
+    );
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     const reloaded = await sessionOnIndexedDb({ origin });
     const reloadedSets = reloaded.container.get(SHEET_SETS);
@@ -2196,7 +2245,7 @@ describe("print sheet sets", () => {
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     await clearSiteData(origin);
 
@@ -2224,7 +2273,7 @@ describe("print sheet sets", () => {
     const sheetSets = container.get(SHEET_SETS);
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const name = session.view().world?.name ?? "";
     await clearSiteData(origin);
     const put = IDBObjectStore.prototype.put;
@@ -2277,7 +2326,9 @@ describe("print sheet sets", () => {
     const firstSets = first.container.get(SHEET_SETS);
     const yard = firstSets.add("plan-0");
     firstSets.update("plan-0", yard.id, { name: "Yard sheet" });
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const names = firstSets.sets("plan-0").map((set) => set.name);
     const { session, container, edited } = await sessionOnIndexedDb({
       origin,
@@ -2298,7 +2349,7 @@ describe("print sheet sets", () => {
     });
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() =>
+    await expectWhenNotified(session, () =>
       expect(session.view().fileError ?? "").toContain("Saving the print sheets failed"),
     );
     const failed = session.view().world?.save;
@@ -2332,15 +2383,15 @@ describe("print sheet sets", () => {
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const names = sheetSets.sets("plan-0").map((set) => set.name);
     await clearSiteData(origin);
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() =>
+    await expectWhenNotified(session, () =>
       expect(session.view().fileError ?? "").toContain("cleared the saved copy"),
     );
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const saved = session.view().world?.save;
     const reloaded = await sessionOnIndexedDb({ origin });
     const reloadedSets = reloaded.container.get(SHEET_SETS);
@@ -2367,19 +2418,27 @@ describe("a world the user deleted", () => {
     const keeping = await sessionOnIndexedDb({ origin });
     const id = keeping.session.view().world?.id ?? "";
     keeping.session.placementsEdited(keeping.edited.place(0));
-    await vi.waitFor(() => expect(keeping.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(keeping.session, () =>
+      expect(keeping.session.view().unsavedEdits).toBe(false),
+    );
     const deleting = await sessionOnIndexedDb({ origin });
     const openedTheSameWorld = deleting.session.view().world?.id === id;
     await deleting.session.newWorld("Other");
 
     const deleted = await deleting.session.deleteWorld(id);
-    await vi.waitFor(() => expect(keeping.session.view().fileError).not.toBeNull());
-    await vi.waitFor(() => expect(keeping.session.view().world?.save).not.toBe("saving"));
+    await expectWhenNotified(keeping.session, () =>
+      expect(keeping.session.view().fileError).not.toBeNull(),
+    );
+    await expectWhenNotified(keeping.session, () =>
+      expect(keeping.session.view().world?.save).not.toBe("saving"),
+    );
     const told = keeping.session.view().fileError;
     const saves = vi.spyOn(keeping.repository, "save");
     keeping.session.placementsEdited(keeping.edited.place(1));
     await vi.waitFor(() => expect(saves).toHaveBeenCalled());
-    await vi.waitFor(() => expect(keeping.session.view().world?.save).not.toBe("saving"));
+    await expectWhenNotified(keeping.session, () =>
+      expect(keeping.session.view().world?.save).not.toBe("saving"),
+    );
     await keeping.session.retrySave();
     const listed = (await deleting.repository.list()).map((world) => world.id);
 
@@ -2396,7 +2455,7 @@ describe("a world the user deleted", () => {
       openedTheSameWorld: true,
       deleted: true,
       told: DELETED_WORLD_TOLD,
-      afterRetry: { save: "failed", fileError: DELETED_WORLD_TOLD },
+      afterRetry: { save: "deleted", fileError: DELETED_WORLD_TOLD },
       listed: false,
     });
   });
@@ -2405,7 +2464,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
 
     const deleted = await tab.session.deleteWorld(id);
@@ -2434,13 +2495,15 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
 
     const deleted = await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     await deleting.session.keepStoredWorld();
     const { manifest } = await deleting.repository.checkStored(id, []);
 
@@ -2463,7 +2526,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "tombstone").mockRejectedValueOnce(
       new DOMException("The quota has been exceeded.", "QuotaExceededError"),
@@ -2492,7 +2557,9 @@ describe("a world the user deleted", () => {
       const origin = new IDBFactory();
       const deleting = await sessionOnIndexedDb({ origin });
       deleting.session.placementsEdited(deleting.edited.place(0));
-      await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+      await expectWhenNotified(deleting.session, () =>
+        expect(deleting.session.view().unsavedEdits).toBe(false),
+      );
       const id = deleting.session.view().world?.id ?? "";
       const holding = await sessionOnIndexedDb(
         watcher === "on" ? { origin } : { origin, storage: watchingNothing },
@@ -2500,7 +2567,7 @@ describe("a world the user deleted", () => {
 
       const deleted = await deleting.session.deleteWorld(id);
       holding.session.placementsEdited(holding.edited.place(1));
-      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
       const afterEdit = {
         told: holding.session.view().fileError,
         unsavedEdits: holding.session.view().unsavedEdits,
@@ -2545,7 +2612,9 @@ describe("a world the user deleted", () => {
       const origin = new IDBFactory();
       const tab = await sessionOnIndexedDb({ origin });
       tab.session.placementsEdited(tab.edited.place(0));
-      await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+      await expectWhenNotified(tab.session, () =>
+        expect(tab.session.view().unsavedEdits).toBe(false),
+      );
       const id = tab.session.view().world?.id ?? "";
       const restore = vi
         .spyOn(tab.repository, "restore")
@@ -2588,7 +2657,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "tombstoned").mockRejectedValue(
       new DOMException("The database couldn't be opened.", "UnknownError"),
@@ -2619,7 +2690,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     const save = vi
@@ -2649,7 +2722,7 @@ describe("a world the user deleted", () => {
       .map((world) => world.id)
       .includes(id);
     holding.session.placementsEdited(holding.edited.place(2));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     await holding.session.keepStoredWorld();
     const afterTheHoldingTabsReload = (
       await (await sessionOnIndexedDb({ origin })).repository.list()
@@ -2687,7 +2760,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const holder = await sessionOnIndexedDb({ origin });
     holder.session.placementsEdited(holder.edited.place(0));
-    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
     const id = holder.session.view().world?.id ?? "";
     const follower = await sessionOnIndexedDb({ origin });
     const readOnlyBefore = follower.session.view().readOnly;
@@ -2695,7 +2770,9 @@ describe("a world the user deleted", () => {
     vi.spyOn(follower.repository, "create").mockRejectedValue(new Error("the disk failed"));
 
     await holder.session.deleteWorld(id);
-    await vi.waitFor(() => expect(follower.session.view().fileError).not.toBeNull());
+    await expectWhenNotified(follower.session, () =>
+      expect(follower.session.view().fileError).not.toBeNull(),
+    );
     const view = follower.session.view();
 
     expect({
@@ -2714,7 +2791,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const holder = await sessionOnIndexedDb({ origin });
     holder.session.placementsEdited(holder.edited.place(0));
-    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
     const id = holder.session.view().world?.id ?? "";
     const follower = await sessionOnIndexedDb({ origin });
     await holder.repository.tombstone(id);
@@ -2740,7 +2819,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const holder = await sessionOnIndexedDb({ origin });
     holder.session.placementsEdited(holder.edited.place(0));
-    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
     const id = holder.session.view().world?.id ?? "";
     const reader = await sessionOnIndexedDb({ origin });
     const readOnlyBefore = reader.session.view().readOnly;
@@ -2778,7 +2859,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
 
     const deleted = await tab.session.deleteWorld(id);
@@ -2807,7 +2890,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     const held = {
@@ -2819,7 +2904,7 @@ describe("a world the user deleted", () => {
     const next = deleting.session.view().world?.id;
     await sessionOnIndexedDb({ origin });
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const toldOnSave = holding.session.view().fileError;
     await holding.session.keepStoredWorld();
     const reloaded = await sessionOnIndexedDb({ origin });
@@ -2847,7 +2932,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     const check = vi
@@ -2860,7 +2947,9 @@ describe("a world the user deleted", () => {
 
     await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD));
+    await expectWhenNotified(holding.session, () =>
+      expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD),
+    );
 
     expect({ afterFailedCheck, afterDelete: holding.session.view().unsavedEdits }).toEqual({
       afterFailedCheck: true,
@@ -2873,7 +2962,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     const check = vi
@@ -2899,7 +2990,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
     deleting.session.placementsEdited(deleting.edited.place(0));
-    await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(deleting.session, () =>
+      expect(deleting.session.view().unsavedEdits).toBe(false),
+    );
     const id = deleting.session.view().world?.id ?? "";
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
 
@@ -2907,8 +3000,8 @@ describe("a world the user deleted", () => {
     const deletingTabAtDelete = deleting.session.view();
     deleting.session.placementsEdited(deleting.edited.place(1));
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("deleted"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const fresh = await sessionOnIndexedDb({ origin });
 
     expect({
@@ -2971,7 +3064,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "checkStored").mockRejectedValueOnce(
       new DOMException("The database couldn't be opened.", "UnknownError"),
@@ -2994,7 +3089,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "untombstone").mockRejectedValueOnce(
       new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
@@ -3018,7 +3115,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
 
     const deleted = await tab.session.deleteWorld(id);
@@ -3039,7 +3138,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
 
     const deleted = await tab.session.deleteWorld(id);
@@ -3062,7 +3163,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin, storage: removalFails });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "untombstone").mockRejectedValueOnce(
       new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
@@ -3086,7 +3189,9 @@ describe("a world the user deleted", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "untombstone").mockRejectedValue(
       new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
@@ -3105,6 +3210,15 @@ describe("a world the user deleted", () => {
   });
 });
 
+async function sessionQueueFinished(session: IWorldSession): Promise<void> {
+  if (!(session instanceof WorldSession)) throw new Error("the session isn't a WorldSession");
+  let queue: Promise<void>;
+  do {
+    queue = session["fileQueue"];
+    await queue;
+  } while (queue !== session["fileQueue"]);
+}
+
 describe("the watch on the open world's stored copy", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -3114,7 +3228,9 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     const stored = (await origin.databases()).find((db) => db.name === worldDatabaseName(id));
     const upgrade = origin.open.bind(origin);
@@ -3135,7 +3251,7 @@ describe("the watch on the open world's stored copy", () => {
         "This browser can't say whether World 1 is still saved here",
       ),
     );
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await sessionQueueFinished(tab.session);
 
     expect({
       opens: opens.mock.calls.length,
@@ -3148,17 +3264,28 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     const checks = vi.spyOn(tab.repository, "checkStored");
+    const watch = tab.repository.watchStored.bind(tab.repository);
+    let rewatching = Promise.withResolvers<void>();
+    vi.spyOn(tab.repository, "watchStored").mockImplementation((world, lost) => {
+      const stop = watch(world, lost);
+      rewatching.resolve();
+      return stop;
+    });
     const stored = async () => (await tab.repository.checkStored(id, [])).manifest;
     const perClear: number[] = [];
     const storedAfter: boolean[] = [];
 
     for (let clear = 0; clear < 3; clear += 1) {
       const before = checks.mock.calls.length;
+      rewatching = Promise.withResolvers<void>();
       await deletedDatabase(origin, worldDatabaseName(id));
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await rewatching.promise;
+      await sessionQueueFinished(tab.session);
       const after = checks.mock.calls.length;
       storedAfter.push(await stored());
       perClear.push(after - before);
@@ -3177,15 +3304,31 @@ describe("the watch on the open world's stored copy", () => {
     const restores = vi.fn<(id: string) => void>();
     const tab = await sessionOnIndexedDb({ origin, storage: copiesDontStay(origin, restores) });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
 
+    const session = tab.session;
+    if (!(session instanceof WorldSession)) throw new Error("the session isn't a WorldSession");
+    const watch = tab.repository.watchStored.bind(tab.repository);
+    let exhausted = Promise.withResolvers<void>();
+    vi.spyOn(tab.repository, "watchStored").mockImplementation((world, lost) =>
+      watch(world, () => {
+        const before = session["fileQueue"];
+        lost();
+        if (session["fileQueue"] === before) exhausted.resolve();
+      }),
+    );
     await deletedDatabase(origin, worldDatabaseName(id));
-    await vi.waitFor(() => expect(restores).toHaveBeenCalledTimes(3));
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await exhausted.promise;
+    await sessionQueueFinished(session);
+    expect(restores).toHaveBeenCalledTimes(3);
     const onItsOwn = restores.mock.calls.length;
-    await tab.session.keepStoredWorld();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    exhausted = Promise.withResolvers<void>();
+    await session.keepStoredWorld();
+    await exhausted.promise;
+    await sessionQueueFinished(session);
 
     expect({ onItsOwn, afterTheCheck: restores.mock.calls.length }).toEqual({
       onItsOwn: 3,
@@ -3197,14 +3340,18 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     vi.spyOn(tab.repository, "checkStored").mockRejectedValueOnce(
       new DOMException("The connection was closed.", "AbortError"),
     );
 
     await deletedDatabase(origin, worldDatabaseName(id));
-    await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN),
+    );
     const reloaded = await sessionOnIndexedDb({ origin });
 
     expect({
@@ -3221,7 +3368,9 @@ describe("the watch on the open world's stored copy", () => {
         failing === "removing its database" ? { origin, storage: removalFails } : { origin },
       );
       tab.session.placementsEdited(tab.edited.place(0));
-      await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+      await expectWhenNotified(tab.session, () =>
+        expect(tab.session.view().unsavedEdits).toBe(false),
+      );
       const id = tab.session.view().world?.id ?? "";
       if (failing === "writing its tombstone") {
         const full = new DOMException("The quota has been exceeded.", "QuotaExceededError");
@@ -3232,7 +3381,9 @@ describe("the watch on the open world's stored copy", () => {
 
       const deleted = await tab.session.deleteWorld(id);
       await deletedDatabase(origin, worldDatabaseName(id));
-      await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+      await expectWhenNotified(tab.session, () =>
+        expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN),
+      );
       const reloaded = await sessionOnIndexedDb({ origin });
 
       expect({ deleted, reopens: reloaded.session.view().world?.id === id }).toEqual({
@@ -3247,15 +3398,21 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const holder = await sessionOnIndexedDb({ origin });
     holder.session.placementsEdited(holder.edited.place(0));
-    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holder.session, () =>
+      expect(holder.session.view().unsavedEdits).toBe(false),
+    );
     const id = holder.session.view().world?.id ?? "";
     const reader = await sessionOnIndexedDb({ origin });
     const readOnlyBefore = reader.session.view().readOnly;
 
     await holder.session.newWorld("Other");
-    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    await expectWhenNotified(reader.session, () =>
+      expect(reader.session.view().readOnly).toBe(false),
+    );
     await deletedDatabase(origin, worldDatabaseName(id));
-    await vi.waitFor(() => expect(reader.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
+    await expectWhenNotified(reader.session, () =>
+      expect(reader.session.view().fileError).toBe(WORLD_1_STORED_AGAIN),
+    );
     const { manifest } = await reader.repository.checkStored(id, []);
 
     expect({ readOnlyBefore, manifest }).toEqual({ readOnlyBefore: true, manifest: true });
@@ -3265,7 +3422,9 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const tab = await sessionOnIndexedDb({ origin });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const id = tab.session.view().world?.id ?? "";
     await tab.repository.tombstone(id);
     await removedListEntry(origin, id);
@@ -3274,7 +3433,7 @@ describe("the watch on the open world's stored copy", () => {
     const checks = vi.spyOn(tab.repository, "checkStored");
 
     await deletedDatabase(origin, worldDatabaseName(id));
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sessionQueueFinished(tab.session);
 
     expect({ told, checksAfterTheDatabaseWent: checks.mock.calls.length }).toEqual({
       told: DELETED_WORLD_TOLD,
@@ -3287,13 +3446,17 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const holding = await sessionOnIndexedDb({ origin });
     holding.session.placementsEdited(holding.edited.place(0));
-    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holding.session, () =>
+      expect(holding.session.view().unsavedEdits).toBe(false),
+    );
     const id = holding.session.view().world?.id ?? "";
     const deleting = await sessionOnIndexedDb({ origin });
     await deleting.session.newWorld("Other");
 
     const deleted = await deleting.session.deleteWorld(id);
-    await vi.waitFor(() => expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD));
+    await expectWhenNotified(holding.session, () =>
+      expect(holding.session.view().fileError).toBe(DELETED_WORLD_TOLD),
+    );
     await holding.session.keepStoredWorld();
     const databases = (await origin.databases()).map((db) => db.name);
 
@@ -3308,7 +3471,9 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     holding.session.placementsEdited(holding.edited.place(0));
-    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holding.session, () =>
+      expect(holding.session.view().unsavedEdits).toBe(false),
+    );
     const id = holding.session.view().world?.id ?? "";
     const opening = await sessionOnIndexedDb({ origin });
     await opening.session.newWorld("Mine");
@@ -3342,7 +3507,9 @@ describe("the watch on the open world's stored copy", () => {
     const origin = new IDBFactory();
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     holding.session.placementsEdited(holding.edited.place(0));
-    await vi.waitFor(() => expect(holding.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(holding.session, () =>
+      expect(holding.session.view().unsavedEdits).toBe(false),
+    );
     const id = holding.session.view().world?.id ?? "";
     const opening = await sessionOnIndexedDb({ origin });
     await opening.session.newWorld("Mine");
@@ -3352,7 +3519,7 @@ describe("the watch on the open world's stored copy", () => {
     const leftIt = await holding.session.newWorld("Elsewhere");
     const third = await sessionOnIndexedDb({ origin });
     const thirdOpened = await third.session.openWorld(id);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sessionQueueFinished(third.session);
 
     expect({
       opened,
@@ -3372,7 +3539,9 @@ describe("the watch on the open world's stored copy", () => {
   it("stores no prepared offer and tells the builder nothing, in an error or a result, when it checks the stored copy of a world whose offers no lay has placed", async () => {
     const tab = await sessionOnIndexedDb({ edited: new PlanOpeningWorld(() => 0) });
     tab.session.placementsEdited(tab.edited.place(0));
-    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(tab.session, () =>
+      expect(tab.session.view().unsavedEdits).toBe(false),
+    );
     const pier = await customModel("track-pier-2x4-1-plates.ldr", 2);
     const offered = await tab.session.addModelFile({ name: pier.name, bytes: pier.bytes }, "offer");
     const storedWhenOffered = (await tab.repository.importedFile(pier.sha256)) !== undefined;
@@ -3960,7 +4129,9 @@ it("compacts the user's model files stored as whole archives in idle time after 
 
   await session.start(new BaseplateWorld(), "test");
   const whenOpened = session.view().importCompaction.status;
-  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  await expectWhenNotified(session, () =>
+    expect(session.view().importCompaction.status).toBe("done"),
+  );
   const stored = await repository.importedFile(shed.sha256);
 
   expect({
@@ -4017,12 +4188,12 @@ it.each([
     const { session } = sessionAsking(storage);
     const edited = new BaseplateWorld();
     await session.start(edited, "test");
-    await vi.waitFor(() => expect(session.view().storageKept).not.toBe("unknown"));
+    await expectWhenNotified(session, () => expect(session.view().storageKept).not.toBe("unknown"));
     const atOpen = session.view().storageKept;
 
     session.placementsEdited(edited.place(0));
     await vi.waitFor(() => expect(storage.persistRequests).toBe(1));
-    await vi.waitFor(() => expect(session.view().storageKept).toBe(afterSave));
+    await expectWhenNotified(session, () => expect(session.view().storageKept).toBe(afterSave));
 
     expect(atOpen).toBe("best-effort");
   },
@@ -4055,15 +4226,15 @@ it("stops saying this browser can clear saved worlds once it grants persistent s
   await session.start(edited, "test");
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(storage.asked).toBe(true));
-  await vi.waitFor(() =>
+  await expectWhenNotified(session, () =>
     expect(session.view().world).toMatchObject({ placements: 1, save: "saved" }),
   );
-  await vi.waitFor(() => expect(session.view().storageKept).toBe("best-effort"));
+  await expectWhenNotified(session, () => expect(session.view().storageKept).toBe("best-effort"));
   const saves = vi.spyOn(repository, "save");
 
   storage.allow();
 
-  await vi.waitFor(() => expect(session.view().storageKept).toBe("persisted"));
+  await expectWhenNotified(session, () => expect(session.view().storageKept).toBe("persisted"));
   expect(saves).not.toHaveBeenCalled();
 });
 
@@ -4192,7 +4363,9 @@ describe("plan files", () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
-    await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+    await expectWhenNotified(session, () =>
+      expect(session.view().importCompaction.status).toBe("done"),
+    );
     const files = await Promise.all([
       customModel("my-station.mpd", 20_000),
       customModel("my-module.ldr", 9_000),
@@ -4241,7 +4414,9 @@ describe("plan files", () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
-    await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+    await expectWhenNotified(session, () =>
+      expect(session.view().importCompaction.status).toBe("done"),
+    );
     const [station, yard, depot, unseen] = await Promise.all([
       customModel("my-module.ldr", 3),
       customModel("my-module.ldr", 4),
@@ -4326,7 +4501,9 @@ it("holds a model file an earlier version stored as a view into its whole archiv
   const factory = new IDBFactory();
   const edited = new StoredModelWorld();
   const { session, repository } = await sessionOnIndexedDb({ edited, origin: factory });
-  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  await expectWhenNotified(session, () =>
+    expect(session.view().importCompaction.status).toBe("done"),
+  );
   const shed = { ...(await customModel("my-shed.ldr", 40)), number: 1 };
   await repository.putImportedFiles([shed]);
   await storeTheOldWay(factory, shed);
@@ -4359,7 +4536,9 @@ it("numbers a kept, unplaced model an opened world archive carries after the sto
   const kept = await customModel("my-wall.ldr", 3);
   elsewhere.session.placementsEdited(elsewhere.edited.place(0));
   await elsewhere.session.addModelFile({ name: kept.name, bytes: kept.bytes }, "quiet");
-  await vi.waitFor(() => expect(elsewhere.session.view().unsavedEdits).toBe(false));
+  await expectWhenNotified(elsewhere.session, () =>
+    expect(elsewhere.session.view().unsavedEdits).toBe(false),
+  );
   const exported = await elsewhere.session.exportWorld();
   const archive = await elsewhere.repository.readArchive(exported.bytes);
 
@@ -4450,7 +4629,9 @@ describe("a reopened world whose unplaced models are still loading", () => {
     const tab = await sessionOnIndexedDb({ origin, edited, storage: watchingNothing });
     expect(await tab.session.openWorld(id)).toBe(true);
     const saved = async () => {
-      await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+      await expectWhenNotified(tab.session, () =>
+        expect(tab.session.view().unsavedEdits).toBe(false),
+      );
       const stored = await tab.repository.read(id);
       return stored.ok ? stored.value.manifest.models : stored.issues;
     };
@@ -4673,7 +4854,7 @@ describe("schema v2 document data", () => {
     const id = session.view().world?.id ?? "";
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.placements).toBe(2));
+    await expectWhenNotified(session, () => expect(session.view().world?.placements).toBe(2));
     const stored = await repository.read(id);
     if (!stored.ok) throw new Error("the edited world didn't reopen");
 
@@ -4719,7 +4900,7 @@ describe("schema v2 document data", () => {
     const opened = named();
     const openedStored = await storedLayers(id);
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.placements).toBe(2));
+    await expectWhenNotified(session, () => expect(session.view().world?.placements).toBe(2));
 
     expect({ fresh, freshStored, opened, openedStored, saved: await storedLayers(id) }).toEqual({
       fresh: [
@@ -4789,7 +4970,7 @@ describe("schema v2 document data", () => {
     session.placementsEdited(edited.place(1));
     expect(layers.setLocked(2, true)).toEqual([]);
     session.documentEdited();
-    await vi.waitFor(() => expect(session.view().world?.placements).toBe(3));
+    await expectWhenNotified(session, () => expect(session.view().world?.placements).toBe(3));
     const stored = await repository.read(id);
     if (!stored.ok) throw new Error("the edited world didn't reopen");
 
@@ -4868,7 +5049,7 @@ describe("schema v2 document data", () => {
     sheetSets.sets("plan-1");
     const yard = sheetSets.add("plan-0");
     sheetSets.update("plan-0", yard.id, { name: "Yard plan", format: "svg" });
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const stored = await repository.read(id);
     const kept = await repository.sheetSets(id);
 
@@ -4943,7 +5124,7 @@ describe("schema v2 document data", () => {
     };
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.placements).toBe(3));
+    await expectWhenNotified(session, () => expect(session.view().world?.placements).toBe(3));
     const rewritten = await saved();
     ungroup(0);
     await vi.waitFor(async () => expect((await saved()).groups).toHaveLength(1));
@@ -4990,7 +5171,7 @@ describe("schema v2 document data", () => {
     const added = roster.add("Grace");
 
     session.placementsEdited(edited.place(1));
-    await vi.waitFor(() => expect(session.view().world?.placements).toBe(2));
+    await expectWhenNotified(session, () => expect(session.view().world?.placements).toBe(2));
     const stored = await repository.read(id);
     if (!stored.ok) throw new Error("the edited world didn't reopen");
     const before = await repository.list();
@@ -5072,7 +5253,9 @@ describe("imported world names", () => {
 
     const used = await sessionOnIndexedDb();
     used.session.placementsEdited(used.edited.place(1));
-    await vi.waitFor(() => expect(used.session.view().world?.placements).toBe(1));
+    await expectWhenNotified(used.session, () =>
+      expect(used.session.view().world?.placements).toBe(1),
+    );
     expect(await used.session.importWorld(showArchive(used.repository, [PLATE], exported))).toBe(
       true,
     );
@@ -5102,7 +5285,9 @@ describe("imported world names", () => {
 
     const opened = await fresh.session.importWorld(archive);
     fresh.session.placementsEdited(fresh.edited.place(1));
-    await vi.waitFor(() => expect(fresh.session.view().world?.placements).toBe(2));
+    await expectWhenNotified(fresh.session, () =>
+      expect(fresh.session.view().world?.placements).toBe(2),
+    );
     const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
     if (!stored.ok) throw new Error("the opened world didn't store");
 
@@ -5259,9 +5444,13 @@ describe("opening an archive in place of the untouched World 1", () => {
     const readOnlyBefore = reader.session.view().readOnly;
 
     expect(await opener.session.importWorld(worldOneArchive(opener.repository))).toBe(true);
-    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    await expectWhenNotified(reader.session, () =>
+      expect(reader.session.view().readOnly).toBe(false),
+    );
     reader.session.placementsEdited(reader.edited.place(1));
-    await vi.waitFor(() => expect(reader.session.view().world?.placements).toBe(1));
+    await expectWhenNotified(reader.session, () =>
+      expect(reader.session.view().world?.placements).toBe(1),
+    );
 
     expect({
       readOnlyBefore,
@@ -5725,14 +5914,20 @@ describe("a stale tab without Web Locks", () => {
     const origin = new IDBFactory();
     const stale = await sessionOnIndexedDb({ origin });
     stale.session.placementsEdited(stale.edited.place(0));
-    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().unsavedEdits).toBe(false),
+    );
     const id = stale.session.view().world?.id ?? "";
     const newer = await sessionOnIndexedDb({ origin });
     newer.session.placementsEdited(newer.edited.place(1));
-    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(newer.session, () =>
+      expect(newer.session.view().unsavedEdits).toBe(false),
+    );
 
     stale.session.placementsEdited(stale.edited.place(2));
-    await vi.waitFor(() => expect(stale.session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().world?.save).toBe("failed"),
+    );
     const afterStaleSave = await storedColumns(origin, id);
     const held = {
       savedElsewhere: stale.session.view().savedElsewhere,
@@ -5747,7 +5942,9 @@ describe("a stale tab without Web Locks", () => {
     const opened = await stale.session.discardUnsavedEdits();
     const shownNewer = stale.edited.placements;
     stale.session.placementsEdited(stale.edited.place(3));
-    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().unsavedEdits).toBe(false),
+    );
 
     expect({
       afterStaleSave,
@@ -5791,13 +5988,17 @@ describe("a stale tab without Web Locks", () => {
         }),
     });
     stale.session.placementsEdited(stale.edited.place(0));
-    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().unsavedEdits).toBe(false),
+    );
     const id = stale.session.view().world?.id ?? "";
     const newer = await sessionOnIndexedDb({ origin });
     const deleteFailed = !(await stale.session.deleteWorld(id));
     failRemoval = false;
     newer.session.placementsEdited(newer.edited.place(1));
-    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(newer.session, () =>
+      expect(newer.session.view().unsavedEdits).toBe(false),
+    );
 
     stale.session.placementsEdited(stale.edited.place(2));
     const saved = await stale.session.saveWorld();
@@ -5809,10 +6010,14 @@ describe("a stale tab without Web Locks", () => {
     };
     const opened = await stale.session.discardUnsavedEdits();
     newer.session.placementsEdited(newer.edited.place(3));
-    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(newer.session, () =>
+      expect(newer.session.view().unsavedEdits).toBe(false),
+    );
     await vi.waitFor(() => expect(sheets.loading()).toBe(false));
     sheets.add("plan-0");
-    await vi.waitFor(() => expect(stale.session.view().savedElsewhere).toBe(true));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().savedElsewhere).toBe(true),
+    );
 
     expect({
       deleteFailed,
@@ -5834,15 +6039,21 @@ describe("a stale tab without Web Locks", () => {
     const origin = new IDBFactory();
     const idle = await sessionOnIndexedDb({ origin });
     idle.session.placementsEdited(idle.edited.place(0));
-    await vi.waitFor(() => expect(idle.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(idle.session, () =>
+      expect(idle.session.view().unsavedEdits).toBe(false),
+    );
     const newer = await sessionOnIndexedDb({ origin });
     newer.session.placementsEdited(newer.edited.place(1));
-    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(newer.session, () =>
+      expect(newer.session.view().unsavedEdits).toBe(false),
+    );
 
     await idle.session.keepStoredWorld();
     await vi.waitFor(() => expect(idle.edited.placements).toBe(2));
     idle.session.placementsEdited(idle.edited.place(2));
-    await vi.waitFor(() => expect(idle.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(idle.session, () =>
+      expect(idle.session.view().unsavedEdits).toBe(false),
+    );
     const id = idle.session.view().world?.id ?? "";
 
     expect({
@@ -5885,7 +6096,9 @@ describe("two tabs taking turns editing one world", () => {
     const origin = new IDBFactory();
     const first = await sessionOnIndexedDb({ origin });
     first.session.placementsEdited(first.edited.place(0));
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const second = await sessionOnIndexedDb({ origin });
     const taken = await second.session.takeEditing();
     const openBeforeDispose = opened.size;
@@ -5911,7 +6124,9 @@ describe("two tabs taking turns editing one world", () => {
     const origin = new IDBFactory();
     const first = await sessionOnIndexedDb({ origin });
     first.session.placementsEdited(first.edited.place(0));
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const second = await sessionOnIndexedDb({ origin });
     const following = second.container.get(INPUT_CONTROLLER).followingOtherTab();
     first.session.placementsEdited(first.edited.place(1));
@@ -5949,11 +6164,15 @@ describe("two tabs taking turns editing one world", () => {
     const origin = new IDBFactory();
     const first = await sessionOnIndexedDb({ origin });
     first.session.placementsEdited(first.edited.place(0));
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const second = await sessionOnIndexedDb({ origin });
     vi.spyOn(first.repository, "save").mockRejectedValue(new Error("the disk failed"));
     first.session.placementsEdited(first.edited.place(1));
-    await vi.waitFor(() => expect(first.session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().world?.save).toBe("failed"),
+    );
 
     const taken = await second.session.takeEditing();
 
@@ -5977,18 +6196,26 @@ describe("two tabs taking turns editing one world", () => {
     const origin = new IDBFactory();
     const stale = await sessionOnIndexedDb({ origin });
     stale.session.placementsEdited(stale.edited.place(0));
-    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().unsavedEdits).toBe(false),
+    );
     const newer = await sessionOnIndexedDb({ origin });
     stale.session.placementsEdited(stale.edited.place(1));
-    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().unsavedEdits).toBe(false),
+    );
     newer.session.placementsEdited(newer.edited.place(2));
-    await vi.waitFor(() => expect(newer.session.view().world?.save).toBe("failed"));
+    await expectWhenNotified(newer.session, () =>
+      expect(newer.session.view().world?.save).toBe("failed"),
+    );
     newer.container.get(EDITOR);
     const following = newer.container.get(INPUT_CONTROLLER).followingOtherTab();
 
     const taken = await newer.session.takeEditing();
     stale.session.placementsEdited(stale.edited.place(3));
-    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(stale.session, () =>
+      expect(stale.session.view().unsavedEdits).toBe(false),
+    );
     const id = stale.session.view().world?.id ?? "";
     const stored = await stale.repository.read(id);
 
@@ -6018,7 +6245,9 @@ describe("two tabs taking turns editing one world", () => {
     const origin = new IDBFactory();
     const first = await sessionOnIndexedDb({ origin });
     first.session.placementsEdited(first.edited.place(0));
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const archive = await first.repository.readArchive((await first.session.exportWorld()).bytes);
     if (!archive.ok) throw new Error("the world didn't export");
     const keptStations = JSON.stringify(
@@ -6070,14 +6299,20 @@ describe("two tabs taking turns editing one world", () => {
     const origin = new IDBFactory();
     const first = await sessionOnIndexedDb({ origin });
     first.session.placementsEdited(first.edited.place(0));
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const second = await sessionOnIndexedDb({ origin });
     expect(await second.session.takeEditing()).toBe(true);
 
     await second.session.newWorld("Other");
-    await vi.waitFor(() => expect(first.session.view().readOnly).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().readOnly).toBe(false),
+    );
     first.session.placementsEdited(first.edited.place(1));
-    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
     const id = first.session.view().world?.id ?? "";
     const stored = await first.repository.read(id);
 
@@ -6251,7 +6486,7 @@ describe("floor-plan underlay", () => {
     const opened = session.view();
     const shown = withoutImage.underlay.view();
     session.placementsEdited(edited.place(4));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const reopened = await sessionOnIndexedDb({ origin });
 
     expect({ name: opened.world?.name, shown }).toEqual({ name, shown: null });
@@ -6391,7 +6626,7 @@ describe("worlds and models left unreachable", () => {
       storage: watchingNothing,
     });
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const id = session.view().world?.id ?? "";
     await session.newWorld("Elsewhere");
     await removedListEntry(origin, id);
@@ -6410,7 +6645,9 @@ describe("worlds and models left unreachable", () => {
     const origin = new IDBFactory();
     const before = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     before.session.placementsEdited(before.edited.place(0));
-    await vi.waitFor(() => expect(before.session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(before.session, () =>
+      expect(before.session.view().unsavedEdits).toBe(false),
+    );
     const id = before.session.view().world?.id ?? "";
     await removedListEntry(origin, id);
 
@@ -6431,7 +6668,7 @@ describe("worlds and models left unreachable", () => {
 
     edited.inUse.push(shed.sha256);
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
 
     expect(beforePlacing).toBeUndefined();
     expect((await repository.importedFile(shed.sha256))?.name).toBe(shed.name);
@@ -6483,10 +6720,10 @@ describe("worlds and models left unreachable", () => {
     const world = await repository.create({ ...SHOW, models: [kept.sha256] }, [], []);
     edited.outcome = { kind: "refused", reason: "it can't be read" };
     expect(await session.openWorld(world.id)).toBe(true);
-    await vi.waitFor(() => expect(session.view().opening).toBeNull());
+    await expectWhenNotified(session, () => expect(session.view().opening).toBeNull());
 
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
 
     const stored = await repository.read(world.id);
     expect(stored.ok && stored.value.manifest.models).toEqual([kept.sha256]);
@@ -6519,7 +6756,7 @@ describe("worlds and models left unreachable", () => {
     const { session, repository } = await sessionOnIndexedDb({ edited });
     const { bytes } = await shedArchive(repository);
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await expectWhenNotified(session, () => expect(session.view().unsavedEdits).toBe(false));
     const id = session.view().world?.id ?? "";
     const landing = Promise.withResolvers<void>();
     const readArchive = repository.readArchive.bind(repository);
@@ -6583,7 +6820,7 @@ describe("worlds and models left unreachable", () => {
 
     session.placementsEdited(edited.place(0));
     const atOnce = session.view().world?.save;
-    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+    await expectWhenNotified(session, () => expect(session.view().world?.save).toBe("saved"));
 
     expect({ before, atOnce, firstShown: shown[0], last: shown.at(-1) }).toEqual({
       before: "saved",
