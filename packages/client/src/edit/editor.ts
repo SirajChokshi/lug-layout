@@ -375,6 +375,7 @@ import {
   posedColourPatches,
   type GlyphColourCells,
 } from "../sheets/glyph-colours.ts";
+import { noteLiesOver } from "../sheets/sheet-areas.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   CONNECTOR_SNAP,
@@ -906,6 +907,7 @@ import type {
   ModelFileInput,
   ModelFileOutcome,
   ModelImportNotice,
+  PlanAnnotations,
   PlanContents,
   PlanOpening,
   ReportedWorldExport,
@@ -4715,7 +4717,9 @@ function studText(ldu: number): number {
   return ldu / STUD_LDU;
 }
 
-function trackRecordSpot({ position }: TrackRecordV2): Pick<UnloadedPlace, "x" | "z"> {
+function trackRecordSpot({
+  position,
+}: Pick<TrackRecordV2, "position">): Pick<UnloadedPlace, "x" | "z"> {
   const studs = zeta16FloorStuds(decodeTrackPosition(position));
   return { x: Number(studs.x) * STUD_LDU, z: Number(studs.z) * STUD_LDU };
 }
@@ -22218,8 +22222,11 @@ export class Editor implements IEditor, IEditedWorld {
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
     const notes = bottomLayerFirst(this.annotations.records(), (note) => note.layer, layers);
+    return this.sheetNotes(notes.filter((note) => !layers.isHidden(note.layer)));
+  }
+
+  private sheetNotes(notes: ReadonlyArray<NoteRecordV2>): ReadonlyArray<SheetNote> {
     return notes.flatMap((note): SheetNote[] => {
-      if (layers.isHidden(note.layer)) return [];
       switch (note.kind) {
         case "zone":
           return [
@@ -27582,8 +27589,24 @@ export class Editor implements IEditor, IEditedWorld {
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
         missing: this.missingFrom(planId),
         labelsLeft: this.labelsAmong(models, pieces),
+        annotationsLeft: this.annotationsLeftBy(planId),
       },
     };
+  }
+
+  private annotationsLeftBy(planId: string): PlanAnnotations {
+    const rooms = this.plans
+      .plans()
+      .map(({ id }) => ({ id, room: this.plans.regionView(id).room }));
+    const notes = this.sheetNotes(this.annotations.records()).filter((note) => {
+      const under = rooms.filter(({ room }) => noteLiesOver(note, room));
+      return under.length === 0 || under.some(({ id }) => id === planId);
+    });
+    const stations = this.stationList.filter(({ piece }) => {
+      const { x, z } = piece.on === "track" ? trackRecordSpot(piece) : piece;
+      return this.scopeHolds({ kind: "plan", planId }, x, z);
+    });
+    return { notes: notes.map(({ kind }) => kind), stations: stations.length };
   }
 
   private missingFrom(planId: string): PlanMissingPieces | null {
@@ -27613,13 +27636,22 @@ export class Editor implements IEditor, IEditedWorld {
       ...pieces.map((placement) => ({ kind: "track", placement }) as const),
     ];
     const groups = new Set(members.flatMap((member) => this.grouping.outermostOf(member) ?? []));
+    const layers = new Set(members.map((member) => this.memberLayer(member) ?? BASE_LAYER_ID));
+    layers.delete(BASE_LAYER_ID);
     const handles = models.map(({ handle }) => handle);
+    const drawing = this.trackWorld.drawing();
     return {
       names: handles.filter(({ name }) => name !== null).length,
       builders: handles.filter(
         ({ owner, group }) => builderOf(owner, group, this.groupTable) !== null,
       ).length,
+      trackBuilders: pieces.filter(
+        (piece) =>
+          drawing !== null &&
+          builderOf(drawing.pieceOwner(piece), drawing.pieceGroup(piece), this.groupTable) !== null,
+      ).length,
       groups: groups.size,
+      layers: layers.size,
     };
   }
 

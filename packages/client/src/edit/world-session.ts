@@ -525,13 +525,21 @@ export interface KitContents extends MemberRecords {
 export interface MemberLabels {
   readonly names: number;
   readonly builders: number;
+  readonly trackBuilders: number;
   readonly groups: number;
+  readonly layers: number;
+}
+
+export interface PlanAnnotations {
+  readonly notes: ReadonlyArray<NoteRecordV2["kind"]>;
+  readonly stations: number;
 }
 
 export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
   readonly missing: PlanMissingPieces | null;
   readonly labelsLeft: MemberLabels;
+  readonly annotationsLeft: PlanAnnotations;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
 
@@ -1360,6 +1368,7 @@ interface PackedPlan {
   readonly trainsLeft: ReadonlyArray<string>;
   readonly missing: PlanMissingPieces | null;
   readonly labelsLeft: MemberLabels;
+  readonly annotationsLeft: PlanAnnotations;
 }
 
 function namesOf(trains: ReadonlyArray<string>): string {
@@ -1394,11 +1403,34 @@ function labelLeft(what: string, count: number, one: string, many: string): stri
     : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, one, many)}`];
 }
 
-function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
+function itemsLeft(count: number, one: string): string[] {
+  return count === 0 ? [] : [countedText(count, one, `${one}s`)];
+}
+
+function labelsNamed(labels: MemberLabels): string[] {
+  const { names, builders, trackBuilders, groups, layers } = labels;
   return [
     ...labelLeft("name", names, "model", "models"),
     ...labelLeft("builder", builders, "model", "models"),
-    ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+    ...labelLeft("builder", trackBuilders, "track piece", "track pieces"),
+    ...itemsLeft(groups, "group"),
+    ...itemsLeft(layers, "layer"),
+  ];
+}
+
+const NOTE_NOUNS = [
+  ["zone", "zone"],
+  ["text", "label"],
+  ["ruler", "ruler"],
+  ["legend", "legend"],
+] as const satisfies ReadonlyArray<readonly [NoteRecordV2["kind"], string]>;
+
+function annotationsNamed({ notes, stations }: PlanAnnotations): string[] {
+  return [
+    ...NOTE_NOUNS.flatMap(([kind, noun]) =>
+      itemsLeft(notes.filter((note) => note === kind).length, noun),
+    ),
+    ...itemsLeft(stations, "station"),
   ];
 }
 
@@ -4924,7 +4956,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private reportPlanSaved(planId: string, packed: PackedPlan): void {
-    const { trainsLeft, missing, labelsLeft, exported } = packed;
+    const { trainsLeft, missing, labelsLeft, annotationsLeft, exported } = packed;
     const plan = this.plans.regions.find((region) => region.id === planId);
     const tableTypes = this.plans.tableTypes.length;
     const leftOut = [
@@ -4932,6 +4964,7 @@ export class WorldSession implements IWorldSession {
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
       ...venueBuildersNamed(plan),
       ...labelsNamed(labelsLeft),
+      ...annotationsNamed(annotationsLeft),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),
@@ -4995,7 +5028,7 @@ export class WorldSession implements IWorldSession {
       Promise.all([this.loadCredits(), this.planOutputs(planId)]),
     );
     const { region, placements, track, placed, imported, trainImports } = read.value;
-    const { trainsLeft, missing, labelsLeft } = read.value;
+    const { trainsLeft, missing, labelsLeft, annotationsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = await this.importedModelCredits([...imported, ...trainImports], loadedCredits);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
@@ -5023,6 +5056,7 @@ export class WorldSession implements IWorldSession {
       trainsLeft,
       missing,
       labelsLeft,
+      annotationsLeft,
       exported: {
         fileName,
         bytes: this.repository.packPlanArchive({

@@ -185,6 +185,7 @@ import {
   isNewerStations,
   type StoredStations,
   type SavedViewV1,
+  type StationRecordV1,
   type TrackRecordV2,
   type WorldArchive,
   WorldHeader,
@@ -61161,6 +61162,113 @@ describe("names and owners", () => {
       both: planLeavesOut("the builders of 2 tables"),
       none: { status: "applied", detail: null },
     });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the zones, labels, rulers and legends over its plan or beside every plan, hidden ones too, and not those over another plan alone", async () => {
+    const { editor, container } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const elsewhere = plans.createPlan({
+      name: "Other hall",
+      roomWidthMm: 1024,
+      roomDepthMm: 1024,
+      originChunkX: 40,
+      originChunkZ: 0,
+    });
+    const { room } = plans.regionView(elsewhere);
+    const layer = 1;
+    const color = "#202020";
+    const zone = (name: string, x: number, z: number) =>
+      annotations.add({
+        kind: "zone",
+        layer,
+        name,
+        color,
+        outline: [
+          [x, z],
+          [x + 400, z],
+          [x + 400, z + 400],
+          [x, z + 400],
+        ],
+      });
+    const added = [
+      zone("Yard", 1080, 0),
+      zone("Harbour", 400, 0),
+      zone("Bar", room.minX + 400, room.minZ + 400),
+      annotations.add({
+        kind: "text",
+        layer,
+        text: "Power comes in here",
+        x: 0,
+        z: 4000,
+        rot: 0,
+        heightStuds: 3,
+        color,
+      }),
+      annotations.add({
+        kind: "ruler",
+        layer,
+        from: { on: "point", x: -1280, z: 0 },
+        to: { on: "point", x: 1280, z: 0 },
+        color,
+      }),
+      annotations.add({
+        kind: "legend",
+        layer,
+        x: room.minX + 400,
+        z: room.minZ + 1200,
+        entries: [{ color, label: "Bar" }],
+      }),
+    ];
+    expect(added.map(({ ok }) => ok)).toEqual(added.map(() => true));
+
+    const show = await savedPlanSaid({ editor, container }, planId);
+    const other = await savedPlanSaid({ editor, container }, elsewhere);
+    container.get(LAYER_SERVICE).setVisible(layer, false);
+    const hidden = await savedPlanSaid({ editor, container }, planId);
+
+    expect({ show, other, hidden }).toEqual({
+      show: planLeavesOut("2 zones, 1 label and 1 ruler"),
+      other: planLeavesOut("1 zone, 1 label and 1 legend"),
+      hidden: planLeavesOut("2 zones, 1 label and 1 ruler"),
+    });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the builder and layer of its laid track and the station marked on it, and not a station marked outside it", async () => {
+    const { editor, backend, container, owner } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 40 * STUD], [24 * STUD, 40 * STUD]);
+    dragTrack(editor, backend, [-24 * STUD, 200 * STUD], [24 * STUD, 200 * STUD]);
+    boxSelect(editor, backend, [-30 * STUD, 30 * STUD], [30 * STUD, 50 * STUD]);
+    editor.labelSelection({ owner }, 0);
+    const scenery = container.get(LAYER_SERVICE).create("Scenery", "parts");
+    if (!scenery.ok) throw new Error("the Scenery layer wasn't made");
+    editor.moveSelectionToLayer(scenery.value, 0);
+    const laid = editor.dump().laidTrack;
+    const pieces = laid.filter((record) => record.layer === scenery.value).length;
+    const station = (id: number, layer: number | undefined): StationRecordV1 => {
+      const piece = laid.find((record) => record.layer === layer);
+      if (!piece) throw new Error(`no track is on layer ${layer}`);
+      const { ref, heading, position, yPlates } = piece;
+      return {
+        id,
+        piece: { on: "track", ref, heading, position, yPlates },
+        route: 0,
+        direction: "forward",
+        offsetSixteenths: 0,
+        stopSide: "both",
+        dwellTicks: 60,
+      };
+    };
+    expect(editor.setStations([station(0, scenery.value), station(1, undefined)])).toBe(true);
+
+    expect(pieces).toBeGreaterThan(1);
+    expect(await savedPlanSaid({ editor, container }, planId)).toEqual(
+      planLeavesOut(`the builders of ${pieces} track pieces, 1 layer and 1 station`),
+    );
   }, 240_000);
 
   it("gives a user's imported model and the laid track beside it to one builder in one step, draws both in the builder's colour, moves them onto the builder's own layer, undoes that, and keeps the track's owner when the world reopens", async () => {
