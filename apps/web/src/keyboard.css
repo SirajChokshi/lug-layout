@@ -520,6 +520,10 @@
   border-top: 1px solid var(--border-chrome);
 }
 
+.side-panel:has(> .tool-first-tip) {
+  scroll-padding-bottom: calc(3 * var(--statusbar-height));
+}
+
 .editor > .editor-footer > .tool-first-tip,
 .library > .tool-first-tip {
   display: none;
