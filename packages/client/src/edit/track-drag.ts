@@ -27,6 +27,7 @@ import {
   pose16Equals,
   zeta16,
   type Pose16,
+  planeHypot,
   planeHypotInto,
 } from "@brr/math";
 import {
@@ -42,6 +43,17 @@ import {
   type SmartRoute,
   type SmartRun,
 } from "./smart-run.ts";
+import {
+  MOVE_BY_X,
+  MOVE_BY_Z,
+  MOVE_LDU,
+  MOVE_TO_X,
+  MOVE_TO_Z,
+  POINTER_MOVE_FLOATS,
+  PulledBack,
+  STROKE_POINT_FLOATS,
+  headsAlong,
+} from "./pulled-back.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { Reason } from "@brr/schema/outcome";
@@ -240,6 +252,13 @@ const ROUNDING_BAND_INNER_SQ = (STROKE_SPACING_LDU - FRAME_ROUNDING_MARGIN_LDU) 
 const ROUNDING_BAND_OUTER_SQ = (STROKE_SPACING_LDU + FRAME_ROUNDING_MARGIN_LDU) ** 2;
 const NO_RUN_FRAME: TrackFrame = { id: 0, xLdu: 0, zLdu: 0 };
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
+const NOTHING_FOLLOWED: FollowedRun = {
+  moves: NO_MOVES,
+  progressLdu: new Float64Array(0),
+  blocked: null,
+  blocker: NO_OBSTACLE,
+  joined: false,
+};
 const LOOP_BACK_PIECES = 4;
 
 interface MovedStroke {
@@ -496,7 +515,7 @@ export class DragField {
 }
 
 export class TrackDrag {
-  private readonly stroke: StrokePath;
+  private stroke: StrokePath;
   private readonly wholeClosures = new Map<Pose16, Map<Pose16, ClosureResult>>();
   private readonly runStarts: Array<Pose16 | null> = Array.from(
     { length: ZETA16_ORDER },
@@ -504,6 +523,8 @@ export class TrackDrag {
   );
   private readonly at = new Float64Array(2);
   private readonly missSpan = new Float64Array(2);
+  private readonly move = new Float64Array(POINTER_MOVE_FLOATS);
+  private readonly pulledBack = new PulledBack();
   private field: DragField;
   private site: StrokeSite;
   private seatsPending: boolean;
@@ -519,8 +540,11 @@ export class TrackDrag {
   private readout = new Float64Array(READOUT_SLOTS);
   private viewRoute: DragRoute | null = null;
   private searchingJoin = false;
+  private everLaid = false;
   private hitX: number;
   private hitZ: number;
+  private drawnX: number;
+  private drawnZ: number;
   private revised = 0;
   private lastGoal: StrokeGoal | null = null;
   private solvingStart: Pose16 | null = null;
@@ -570,6 +594,8 @@ export class TrackDrag {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.hitX = press.hitX;
     this.hitZ = press.hitZ;
+    this.drawnX = press.hitX;
+    this.drawnZ = press.hitZ;
     this.anchorX = press.hitX;
     this.anchorZ = press.hitZ;
     this.start = fromEnd === null ? null : ends.pose(fromEnd);
@@ -643,6 +669,60 @@ export class TrackDrag {
   }
 
   extend(hitX: number, hitZ: number): void {
+    this.hitX = hitX;
+    this.hitZ = hitZ;
+    this.move[MOVE_TO_X] = hitX;
+    this.move[MOVE_TO_Z] = hitZ;
+    this.move[MOVE_BY_X] = hitX - this.drawnX;
+    this.move[MOVE_BY_Z] = hitZ - this.drawnZ;
+    planeHypotInto(this.move, MOVE_BY_X, this.move, MOVE_LDU);
+    this.draw(hitX, hitZ);
+    this.reroute();
+  }
+
+  private draw(hitX: number, hitZ: number): void {
+    const { at, move, pulledBack, stroke } = this;
+    const reach = this.router.startReachLdu;
+    const movedLdu = move[MOVE_LDU] ?? 0;
+    if (movedLdu >= STUD_LDU && pulledBack.along(stroke, move, reach)) {
+      this.pullBack();
+      if (pulledBack.pastStart) this.record(hitX, hitZ);
+    } else {
+      stroke.pointAt(stroke.length, at);
+      const tipX = at[0] ?? 0;
+      const tipZ = at[1] ?? 0;
+      const besideLdu = Math.max(STUD_LDU, planeHypot(this.drawnX - tipX, this.drawnZ - tipZ));
+      if (movedLdu < besideLdu) {
+        stroke.pointAt(stroke.length - reach, at);
+        const goesOn = headsAlong(move, tipX - (at[0] ?? 0), tipZ - (at[1] ?? 0));
+        if (besideLdu > STUD_LDU || movedLdu === 0 || !goesOn) return;
+      }
+      this.record(hitX, hitZ);
+    }
+    this.drawnX = hitX;
+    this.drawnZ = hitZ;
+  }
+
+  private pullBack(): void {
+    const { press, pulledBack } = this;
+    const kept = this.strokeUntil(pulledBack.to[0] ?? 0);
+    pulledBack.read(kept);
+    this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
+    this.anchorX = press.hitX;
+    this.anchorZ = press.hitZ;
+    this.hitCount = 0;
+    this.replaceableHitLast = false;
+    this.moved = null;
+    this.framedMoved = null;
+    this.framedStroke = null;
+    this.smart?.forgetStroke();
+    for (let i = 1; i < kept.points; i++) {
+      const at = i * STROKE_POINT_FLOATS;
+      this.record(pulledBack.points[at] ?? 0, pulledBack.points[at + 1] ?? 0);
+    }
+  }
+
+  private record(hitX: number, hitZ: number): void {
     const points = this.stroke.points;
     const driftX = hitX - this.anchorX;
     const driftZ = hitZ - this.anchorZ;
@@ -669,9 +749,10 @@ export class TrackDrag {
     this.hits[at + 1] = hitZ;
     const framed = this.framedStroke;
     if (framed) framed.extend(hitX - this.framedStrokeX, hitZ - this.framedStrokeZ);
-    this.hitX = hitX;
-    this.hitZ = hitZ;
-    this.reroute();
+  }
+
+  get laidAny(): boolean {
+    return this.everLaid;
   }
 
   private armRamp: ((field: DragField, target: number | null) => void) | null = null;
@@ -686,7 +767,10 @@ export class TrackDrag {
     this.searchingJoin = false;
     if (this.fromEnd === null) this.start = this.newRunStart();
     const start = this.start;
-    if (!start) return;
+    if (!start) {
+      this.layNothing();
+      return;
+    }
     const entered = this.ends.entered(this.stroke, this.fromEnd);
     const target = entered?.end ?? this.ends.near(hitX, hitZ, this.fromEnd);
     const stroke = entered ? this.strokeUntil(entered.arcLdu) : this.stroke;
@@ -727,6 +811,7 @@ export class TrackDrag {
       this.closure !== "impossible" || this.goal === null
         ? NO_MOVES
         : (smart?.reachable ?? this.unjoined(followed).moves);
+    if (this.moves.length > 0) this.everLaid = true;
     const end = this.runEnd(this.runStart, this.moves);
     const miss = this.missSpan;
     miss[0] = end.endXStuds - hitX / STUD_LDU;
@@ -810,6 +895,15 @@ export class TrackDrag {
     const goal: StrokeGoal = { pose, owner };
     this.lastGoal = goal;
     return goal;
+  }
+
+  private layNothing(): void {
+    this.keepFollowed(NOTHING_FOLLOWED);
+    this.target = null;
+    this.runStart = null;
+    this.smartRoute = null;
+    this.smartSkip = null;
+    this.reachable = NO_MOVES;
   }
 
   private keepFollowed(followed: FollowedRun): void {
