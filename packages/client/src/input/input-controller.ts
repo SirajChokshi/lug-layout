@@ -382,7 +382,9 @@ export class InputController implements IInputController {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
-    this.runMatch(match, press.timeStampMs);
+    if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
+      this.runMatch(match, press.timeStampMs);
+    }
     if (
       drivesHeldPart(match.id) &&
       focus.kind === "control" &&
