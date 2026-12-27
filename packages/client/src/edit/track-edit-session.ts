@@ -1668,6 +1668,7 @@ export class TrackEditSession implements ITrackEditSession {
       thirdParty,
     });
     this.trackPress = { x: latticeX, z: latticeZ };
+    this.dragUnshown = false;
     this.clearLayOutcome();
     try {
       this.showGhost(null);
@@ -1686,11 +1687,15 @@ export class TrackEditSession implements ITrackEditSession {
 
   continueClosure(deadlineMs: number): TrackEditView | null {
     const track = this.trackWorld.drawing();
-    if (!track?.isDragging() || !track.continueDragClosure(deadlineMs)) return null;
+    if (!track?.isDragging()) return null;
+    if (!track.continueDragClosure(deadlineMs) && !this.dragUnshown) return null;
     return this.dragShown(track);
   }
 
+  private dragUnshown = false;
+
   private dragShown(track: TrackDrawing): TrackEditView {
+    this.dragUnshown = true;
     this.aimTables(track);
     this.showTrackGhost(track);
     const target = track.dragTarget();
@@ -1700,7 +1705,9 @@ export class TrackEditSession implements ITrackEditSession {
       this.dragMisses = target && !target.joins ? [target.end] : NO_ENDS;
     }
     this.targetTrackEnds(this.dragTargets, this.dragMisses);
-    return this.view();
+    const view = this.view();
+    this.dragUnshown = false;
+    return view;
   }
 
   endDrag(
@@ -1875,7 +1882,8 @@ export class TrackEditSession implements ITrackEditSession {
   previewLoop(key: string | null): TrackEditView | null {
     const track = this.trackWorld.drawing();
     if (!track || (key !== null && (this.held || track.isDragging()))) return null;
-    return track.closer.preview(key) ? this.paint(track) : null;
+    const changed = track.closer.preview(key) || track.closer.version !== this.loopsVersion;
+    return changed ? this.paint(track) : null;
   }
 
   closeLoop(key: string | null): TrackLayRequest | null {

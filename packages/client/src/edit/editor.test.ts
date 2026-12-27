@@ -21982,13 +21982,14 @@ async function answeredWithin(posted: { count: number }, done: () => boolean): P
   return done();
 }
 
-async function editorAnsweredByMessage(atOnce = false) {
+async function editorAnsweredByMessage(atOnce = false, sets: ReadonlyArray<string> = []) {
   const posted = { count: 0 };
   const worker = loopbackLayout(
     layoutKernelOf,
     atOnce ? undefined : () => messageChannelPorts(posted),
   );
-  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+  const userSets = sets.filter((set) => set === USER_BRICK);
+  const started = await startEditor(sets, new BundleDirectoryFetcher(), userSets, (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
@@ -22055,11 +22056,12 @@ async function workerAnswers({
 
 async function seenAnsweringAtOnceAndLater<T>(
   use: (started: AnsweringEditor) => Promise<T>,
+  sets: ReadonlyArray<string> = [],
 ): Promise<{ readonly atOnce: T; readonly later: T }> {
-  const atOnce = await editorAnsweredByMessage(true);
+  const atOnce = await editorAnsweredByMessage(true, sets);
   const seenAtOnce = await use(atOnce);
   disposeStarted(atOnce.editor);
-  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage()) };
+  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage(false, sets)) };
 }
 
 it("does what each track key says once, whether the layout worker answers at once or later: the next choice is one choice on, flip turns a held siding over, raising names the pieces that need piers, and down to table lays the way down, also when that is the choice shown", async () => {
@@ -22247,6 +22249,332 @@ it("places a piece where it was clicked though the pointer moved on before the l
 
   expect(later).toEqual(atOnce);
   expect(atOnce).toEqual({ placed: true, poses: [`${BASEPLATE} 0,0 y0`], hover: 2000, held: null });
+}, 120_000);
+
+it("keeps a stroke whose Escape comes before the layout worker's answer, and lets go of its end as Escape after the stroke does", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-32 * STUD, 0], [32 * STUD, 0]);
+    runEditorAction(editor, container.get(EDITOR_CAMERA), "select-tool", 0);
+    await workerAnswers(started);
+    const { mode, track, history } = editor.snapshot();
+    const continuing = track?.extend?.continuing ?? false;
+    return { mode, laid: track?.pieces, continuing, undo: history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ mode: "track", laid: 4, continuing: false, undo: "lay-track" });
+}, 120_000);
+
+it("shows the track that would close a gap the first time it's pointed at, and lays nothing more on the next press once the gap is closed, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    for (const side of [-1, 1]) {
+      dragTrack(editor, backend, [side * 16 * STUD, 0], [side * 48 * STUD, 0]);
+      await workerAnswers(started);
+      editor.dropTrackEnd();
+    }
+    await vi.waitFor(async () => {
+      await workerAnswers(started);
+      expect(editor.snapshot().track?.loops?.closures).not.toHaveLength(0);
+    });
+    const key = editor.snapshot().track?.loops?.closures[0]?.key ?? null;
+    editor.previewTrackLoop(key);
+    await workerAnswers(started);
+    const previewed = editor.snapshot().track?.loops?.previewed === key;
+    editor.previewTrackLoop(null);
+    backend.aim(-16 * STUD, 0);
+    editor.pointerMove(0, 0);
+    const laid: Array<number | undefined> = [];
+    for (let press = 0; press < 3; press++) {
+      editor.extendTrack(null, 0);
+      await workerAnswers(started);
+      laid.push(editor.snapshot().track?.pieces);
+    }
+    return { previewed, laid };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ previewed: true, laid: [6, 6, 7] });
+}, 120_000);
+
+it("re-arms the end an undone piece grew from though the undo comes before the layout worker's answer, so the next key lays on", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    await workerAnswers(started);
+    editor.extendTrack("straight", 0);
+    await workerAnswers(started);
+    editor.extendTrack("straight", 0);
+    editor.undo(0);
+    await workerAnswers(started);
+    const armed = armedEnd(editor);
+    editor.extendTrack("left", 0);
+    await workerAnswers(started);
+    return { armed, laid: editor.dump().laidTrack.length, last: lastLaidStuds(editor) };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toMatchObject({ armed: { continuing: true }, laid: 6 });
+}, 120_000);
+
+it("shows the way round a wall while the pointer holds still at the end of a stroke, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    const bricks = Array.from(
+      { length: 21 },
+      (_, k) => `1 4 0 -24 ${(2 * k - 20) * STUD} 1 0 0 0 1 0 0 0 1 3001.dat`,
+    );
+    const wall = await importUserFile(editor, "my-wall.ldr", userRoadFile("my-wall.ldr", bricks));
+    await placeAt(wall, 48 * STUD, 40 * STUD);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+    await workerAnswers(started);
+    editor.dropTrackEnd();
+    dragTrack(editor, backend, [144 * STUD, 80 * STUD], [96 * STUD, 80 * STUD]);
+    await workerAnswers(started);
+    editor.dropTrackEnd();
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    await workerAnswers(started);
+    for (let step = 1; step <= 20; step++) {
+      backend.aim(((96 * step) / 20) * STUD, 4 * step * STUD);
+      editor.dragMove(0, 0);
+      await started.frame();
+    }
+    await workerAnswers(started);
+    for (let turn = 0; turn < 200; turn++) await started.frame();
+    await workerAnswers(started);
+    const drag = editor.snapshot().track?.drag;
+    return { closure: drag?.closure, pieces: drag?.pieces, blocked: drag?.blocked?.code ?? null };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ closure: "exact", pieces: 25, blocked: null });
+}, 180_000);
+
+it("says what stands in a dragged train's way though the layout worker answers later, and leaves the train where it was", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(
+    async (started) => {
+      const { editor, backend, frame, catalog } = started;
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-96 * STUD, 0], [96 * STUD, 0]);
+      await workerAnswers(started);
+      editor.chooseItem(null);
+      await loadCatalogItem(catalog, LOCOMOTIVE);
+      const low = await importUserFile(
+        editor,
+        "my-low-tunnel.ldr",
+        tunnelFile("my-low-tunnel.ldr", 3),
+      );
+      await heldAlongTrack(editor, backend, frame, low, 0);
+      editor.click(0, 0, 0);
+      await workerAnswers(started);
+      await chosen(editor, LOCOMOTIVE);
+      backend.aim(-60 * STUD, 0);
+      editor.pointerMove(0, 0);
+      await workerAnswers(started);
+      editor.click(0, 0, 0);
+      await workerAnswers(started);
+      editor.chooseItem(null);
+      clickGround(editor, backend, -60 * STUD, 0);
+      await workerAnswers(started);
+      const grabbed = editor.selectDragStart(0, 0, false);
+      const inTheWay = () => {
+        const { gesture } = editor.snapshot();
+        return gesture?.kind === "train" ? gesture.refusal : null;
+      };
+      backend.aim(0, 0);
+      await vi.waitFor(async () => {
+        editor.selectDragMove(0, 0);
+        await workerAnswers(started);
+        expect(inTheWay()).toContain("would run into");
+      });
+      const said: Array<string | null> = [];
+      for (const studs of [-50, 2]) {
+        backend.aim(studs * STUD, 0);
+        editor.selectDragMove(0, 0);
+        await workerAnswers(started);
+        said.push(inTheWay());
+      }
+      editor.selectDragEnd(0, 0, 0);
+      await workerAnswers(started);
+      const { trains, selectionRefusal, history } = editor.snapshot();
+      return {
+        grabbed,
+        said,
+        selectionRefusal,
+        trains: trains.length,
+        undo: history.undo,
+      };
+    },
+    [LOCOMOTIVE.slice(4)],
+  );
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    grabbed: "move",
+    said: [null, `${LOCOMOTIVE_NAME} would run into my-low-tunnel.ldr`],
+    selectionRefusal: `Can't move it there. ${LOCOMOTIVE_NAME} would run into my-low-tunnel.ldr`,
+    trains: 1,
+    undo: "place",
+  });
+}, 180_000);
+
+async function planOfStackedModels(started: AnsweringEditor): Promise<string> {
+  const { editor, backend, container, catalog } = started;
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  editor.setPlacementMode("assist");
+  await loadCatalogItem(catalog, HELD_BRICK);
+  for (const [item, x] of [
+    [BASEPLATE, 0],
+    [HELD_BRICK, 100],
+    [HELD_BRICK, 100],
+  ] as const) {
+    await chosen(editor, item);
+    backend.aim(x, x);
+    editor.pointerMove(0, 0);
+    await workerAnswers(started);
+    editor.click(0, 0, 0);
+    await workerAnswers(started);
+  }
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  await workerAnswers(started);
+  return planId;
+}
+
+it("saves a plan of stacked models on the first press though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(
+    async (started) => {
+      const { editor } = started;
+      const saving = editor.exportPlan(await planOfStackedModels(started));
+      await workerAnswers(started);
+      const saved = await saving;
+      return {
+        heights: placedRefs(editor).map(({ yPlates }) => yPlates),
+        saved: saved?.fileName,
+        error: editor.snapshot().fileError,
+      };
+    },
+    [USER_BRICK],
+  );
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    heights: [0, 0, 3],
+    saved: "World-1.plan-1.brrplan.zip",
+    error: null,
+  });
+}, 120_000);
+
+it("counts a saved plan's parts from the models the file holds though an Undo waits behind the save", async () => {
+  const started = await editorAnsweredByMessage(false, [USER_BRICK]);
+  const { editor, container } = started;
+  const planId = await planOfStackedModels(started);
+  const parts = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const saving = editor.exportPlan(planId);
+  for (let turn = 0; turn < FRAMES_TO_ANSWER && !editor.layoutWaiting(); turn++) {
+    await started.frame();
+  }
+  editor.undo(0);
+  await workerAnswers(started);
+  const saved = await saving;
+  const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
+
+  expect(posesOf(editor)).toHaveLength(2);
+  expect(archive?.ok && archive.value.shards.flatMap(({ placements }) => placements)).toHaveLength(
+    3,
+  );
+  expect(archive?.ok && archive.value.outputs["parts.csv"]).toBe(parts.files.plainCsv);
+}, 120_000);
+
+it("moves a model onto another layer on the first press while a loose pin stands in the world, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const pin = await importUserFile(
+      editor,
+      "my-pin.ldr",
+      userRoadFile("my-pin.ldr", ["1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat"]),
+    );
+    await placeAt(BASEPLATE, 0, 0);
+    await placeAt(pin, 100 * STUD, 0);
+    const scenery = createdLayer(container.get(LAYER_SERVICE), "Scenery");
+    clickGround(editor, backend, 0, 0);
+    await workerAnswers(started);
+    editor.moveSelectionToLayer(scenery, 0);
+    await workerAnswers(started);
+    const { layer } = editor.dump().placements;
+    return { layers: Array.from(layer), scenery, undo: editor.snapshot().history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce.undo).toBe("move-to-layer");
+  expect(atOnce.layers.toSorted()).toEqual([BASE_LAYER_ID, atOnce.scenery]);
+}, 120_000);
+
+it("selects the model shift-clicked while a Delete still waits for the layout worker, though the view has moved on before the Delete is done", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    await placeAt(BASEPLATE, 0, 0);
+    await placeAt(BASEPLATE, 60 * STUD, 0);
+    await placeAt(BASEPLATE, 120 * STUD, 0);
+    clickGround(editor, backend, 0, 0);
+    await workerAnswers(started);
+    editor.deleteSelection(0);
+    backend.aim(60 * STUD, 0);
+    editor.toggleSelected(0, 0);
+    backend.aim(120 * STUD, 0);
+    await workerAnswers(started);
+    const box = editor.placementsBox(editor.selectedPlacements());
+    const selected = box && (box.minX + box.maxX) / 2;
+    return { poses: posesOf(editor), selected, undo: editor.snapshot().history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    poses: [`${BASEPLATE} 1200,0 y0`, `${BASEPLATE} 2400,0 y0`],
+    selected: 60 * STUD,
+    undo: "remove",
+  });
+}, 120_000);
+
+it("selects a whole track network shift-double-clicked while a Delete still waits for the layout worker", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    await placeAt(BASEPLATE, 0, 60 * STUD);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-32 * STUD, 0], [32 * STUD, 0]);
+    await workerAnswers(started);
+    editor.chooseItem(null);
+    clickGround(editor, backend, 0, 60 * STUD);
+    await workerAnswers(started);
+    editor.deleteSelection(0);
+    backend.aim(8 * STUD, 0);
+    editor.toggleSelected(0, 0);
+    editor.toggleSelected(0, 0);
+    const path = editor.selectTrackPath(0, 0, "network");
+    await workerAnswers(started);
+    return { path, poses: posesOf(editor), selected: editor.selectedPlacements().length };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ path: true, poses: [], selected: 4 });
 }, 120_000);
 
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {

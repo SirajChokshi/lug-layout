@@ -7630,11 +7630,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const drag = this.drag;
     if (!drag) return false;
     const { closures } = this.active;
-    if (!drag.searching) {
-      closures.prepare(drag.currentField, deadlineMs);
-      return false;
+    if (!drag.routeOwed) {
+      if (!drag.searching) {
+        closures.prepare(drag.currentField, deadlineMs);
+        return false;
+      }
+      if (!closures.continueUntil(deadlineMs)) return false;
     }
-    if (!closures.continueUntil(deadlineMs)) return false;
     drag.reroute();
     return true;
   }
@@ -8440,6 +8442,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   endMayJoin(end: number): boolean {
     return this.endJoinable[end] === true;
+  }
+
+  endStands(end: Pose16): boolean {
+    for (let p = 0; p < this.layout.count; p++) {
+      const piece = this.placedEnds[p];
+      if (piece?.placement.frame.id !== WORLD_TRACK_FRAME.id) continue;
+      if (piece.ends.some(({ pose }) => pose16Equals(pose, end))) return true;
+    }
+    return false;
   }
 
   forEachPlacedEnds(visit: (placement: number, ends: ReadonlyArray<SnapEnd>) => void): void {

@@ -59,12 +59,14 @@ type TurnChoice = SingleChoice & { readonly kind: ExtensionTurn };
 
 export interface ExtensionSite {
   readonly kit: DrawingKit;
+  readonly graphSettling: boolean;
   endPoses(): ReadonlyArray<Pose16>;
   joinTargets(
     ends: ReadonlyArray<Pose16>,
     from: number | null,
   ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>>;
   endMayJoin(end: number): boolean;
+  endStands(end: Pose16): boolean;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null;
@@ -197,6 +199,7 @@ export class TrackExtension {
   private anchor: Pose16 | null = null;
   private anchorEnd: number | null = null;
   private continuing = false;
+  private laidUnsettled = false;
   private focus: Focus | null = null;
   private preferred: PreferredKind = "straight";
   private piece: TrackMove | null = null;
@@ -239,7 +242,9 @@ export class TrackExtension {
       if (this.anchorEnd === null) {
         this.anchor = null;
         this.continuing = false;
-        if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
+        if (lost !== null && !(this.laidUnsettled && this.site.endStands(lost))) {
+          this.armNearest(lost, this.rearmReachLdu());
+        }
       }
     } catch (error) {
       this.anchor = lost;
@@ -247,6 +252,7 @@ export class TrackExtension {
       this.continuing = previousContinuing;
       throw error;
     }
+    if (!this.site.graphSettling || this.anchor !== lost) this.laidUnsettled = false;
     this.changes++;
   }
 
@@ -310,12 +316,14 @@ export class TrackExtension {
 
   continueFrom(end: Pose16 | null): void {
     this.anchorAt(end);
+    this.laidUnsettled = this.site.graphSettling;
     this.continuing = this.anchor !== null;
   }
 
   private anchorAt(end: Pose16 | null): void {
     this.anchorEnd = end === null ? null : this.endIndex(end);
     this.anchor = this.anchorEnd === null ? null : end;
+    this.laidUnsettled = false;
     this.focus = null;
     this.retained = null;
     this.changes++;
