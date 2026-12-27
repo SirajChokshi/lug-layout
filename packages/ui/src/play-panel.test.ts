@@ -95,6 +95,54 @@ it("says a train nobody asked to move is stopped, though another train stands ju
   expect(heldRowText(train(0, "Ore Runner", true), 0)).toBe("stopped");
 });
 
+it("announces why a locked switch won't throw, each time it is tried, in a status that was in the console before the first try", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const real = container.get(TRAIN_PLAY);
+  const consoleSaying = (notice: string | null, refusedThrows: number) => {
+    const snapshot: PlaySnapshot = {
+      ...real.snapshot(),
+      status: "running",
+      trains: [train(0, "my-log-train.ldr", false)],
+      notice,
+      refusedThrows,
+    };
+    const play: ITrainPlay = Object.create(real);
+    play.snapshot = () => snapshot;
+    return createElement(PlayConsole, { play });
+  };
+  const locked =
+    "Switch 1 is locked: my-log-train is on it. Drive my-log-train off this switch to unlock it.";
+  const { rerender } = render(consoleSaying(null, 0));
+  const status = screen.getByRole("status");
+  const additions = new MutationObserver(() => {});
+  additions.observe(status, { childList: true, subtree: true, characterData: true });
+  const heard = () =>
+    additions
+      .takeRecords()
+      .flatMap(({ addedNodes }) => [...addedNodes].map(({ textContent }) => textContent));
+
+  const atFirst = status.textContent;
+  rerender(consoleSaying(locked, 1));
+  const firstTry = heard();
+  rerender(consoleSaying(locked, 1));
+  const whileItStays = heard();
+  rerender(consoleSaying(locked, 2));
+
+  expect({ atFirst, firstTry, whileItStays, secondTry: heard() }).toEqual({
+    atFirst: "",
+    firstTry: [locked],
+    whileItStays: [],
+    secondTry: [locked],
+  });
+});
+
 it("keeps Stop and the throttle focusable at their limits, speaks the throttle in the speedometer's units and never announces the changing speed", () => {
   const container = new Container();
   container.load(
