@@ -1260,8 +1260,11 @@ function byReference(parts: ReadonlyArray<PartFileCredit>): PartFileCredit[] {
 class NextLease {
   stopFollowing: () => void = NOT_FOLLOWING;
   savedWhileOpening = false;
+  readonly heldElsewhere: boolean;
 
-  constructor(readonly lease: WorldLease) {}
+  constructor(readonly lease: WorldLease) {
+    this.heldElsewhere = !lease.exclusive;
+  }
 }
 
 export interface WorldUnderlay {
@@ -2563,14 +2566,15 @@ export class WorldSession implements IWorldSession {
     this.releaseLease();
     this.stopFollowingSaves();
     this.stopFollowingSaves = next.stopFollowing;
+    const mayEdit = lease.exclusive && !next.heldElsewhere;
     this.lease = lease;
-    this.update({ readOnly: !lease.exclusive });
+    this.update({ readOnly: !mayEdit });
     this.stopHearing = this.saves.hear(id, (notice, tab) => this.heard(id, lease, notice, tab));
-    if (lease.exclusive) {
+    if (mayEdit) {
       this.watchLoss(id, lease);
       return;
     }
-    if (next.savedWhileOpening) this.otherTabSaved(id, lease);
+    if (next.savedWhileOpening && !lease.exclusive) this.otherTabSaved(id, lease);
     this.awaitTurn(id, lease, false);
   }
 
