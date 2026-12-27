@@ -2718,6 +2718,7 @@ class FillTileMemo {
   z = 0;
   rot = 0;
   yPlates = 0;
+  fillLevelYPlates = 0;
   state: FillTileState = "free";
   revision = -1;
   trackRevision = -1;
@@ -5335,6 +5336,7 @@ export class Editor implements IEditor, IEditedWorld {
   private fillAlignNeighbours = new Int32Array(64);
   private readonly fillAligned = new Int32Array(3);
   private fillBaseYPlates = 0;
+  private fillStartYPlates = 0;
   private readonly fillCellMin: [number, number, number] = [0, 0, 0];
   private readonly fillCellMax: [number, number, number] = [0, 0, 0];
   private readonly fillCellBox = { min: this.fillCellMin, max: this.fillCellMax };
@@ -10720,6 +10722,7 @@ export class Editor implements IEditor, IEditedWorld {
     rot: number,
     aimRay: Float64Array,
     placedRoads: PlacedRoads,
+    fillLevel: number | null = null,
   ): PlacementCheck {
     const check = this.check;
     const train = this.activeTrain;
@@ -10734,7 +10737,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose.x = x;
     pose.z = z;
     pose.rot = rot;
-    pose.yPlates = this.restingYPlatesAt(x, z);
+    pose.yPlates = fillLevel ?? this.restingYPlatesAt(x, z);
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
@@ -16818,6 +16821,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+    this.fillBaseYPlates = RESTS_ON_TABLE_Y_PLATES;
     this.fillReplaces = false;
     this.commitFill(fill, placeable, eventTimeMs);
   }
@@ -17023,7 +17027,8 @@ export class Editor implements IEditor, IEditedWorld {
     const gridLdu = this.state.fillGridStuds * STUD_LDU;
     const anchor = this.fillAnchor(placeable);
     fill.begin(placeable.cells, this.ghostRot, gridLdu, anchor, this.hitX, this.hitZ);
-    this.fillBaseYPlates = anchor.copyYPlates ?? this.query.placement?.pose.yPlates ?? 0;
+    this.fillStartYPlates = anchor.copyYPlates ?? this.query.placement?.pose.yPlates ?? 0;
+    this.fillBaseYPlates = this.fillStartYPlates;
     this.alignFill(fill);
     return true;
   }
@@ -17033,7 +17038,7 @@ export class Editor implements IEditor, IEditedWorld {
     const kernel = this.layoutKernel.kernel;
     if (kernel === null) throw new Error("the layout engine isn't loaded");
     const head = this.fillAlignHead;
-    head[8] = this.fillBaseYPlates;
+    head[8] = this.fillStartYPlates;
     const area = this.copyBox;
     area.minX = (head[4] ?? 0) - (head[2] ?? 0);
     area.maxX = (head[6] ?? 0) + (head[2] ?? 0);
@@ -17073,7 +17078,15 @@ export class Editor implements IEditor, IEditedWorld {
     input.neighbours = beside;
     input.count = kept;
     kernel.tileAlign(input, this.fillAligned);
-    return fill.align(this.fillAligned[0] ?? 0, this.fillAligned[1] ?? 0);
+    const neighbour = this.fillAligned[2] ?? -1;
+    const level =
+      neighbour >= 0
+        ? Math.min(this.fillStartYPlates, beside[neighbour * 6 + 4] ?? this.fillStartYPlates)
+        : this.fillStartYPlates;
+    const changed = level !== this.fillBaseYPlates;
+    this.fillBaseYPlates = level;
+    const moved = fill.align(this.fillAligned[0] ?? 0, this.fillAligned[1] ?? 0);
+    return moved || changed;
   }
 
   private fillAnchor(placeable: Placeable): FillAnchor {
@@ -17135,6 +17148,8 @@ export class Editor implements IEditor, IEditedWorld {
       const moved = fill.drag(this.hitX, this.hitZ);
       const aligned = fill.previewing && this.alignFill(fill);
       if (moved || aligned) this.previewFill(fill);
+    } else if (fill.previewing && this.alignFill(fill)) {
+      this.previewFill(fill);
     }
     const started = fill.previewing;
     fill.end();
@@ -17451,14 +17466,30 @@ export class Editor implements IEditor, IEditedWorld {
       const liftedBefore = this.fillLifted.size;
       const refillBefore = this.fillRefills.length;
       const spansBefore = this.fillSpans.length;
-      const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
+      const placed = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
+      const aboveFill = placed.yPlates > this.fillBaseYPlates;
+      const check = aboveFill
+        ? this.checkPlacement(
+            placeable,
+            x,
+            z,
+            rot,
+            this.downRayAt(x, z),
+            placedRoads,
+            this.fillBaseYPlates,
+          )
+        : placed;
       const there =
         placementRefused(check, "refused") && this.alreadyPlacedAt(placeable, x, z, rot);
       this.fillLiftReason = null;
       const refused =
         placementRefused(check, "refused") &&
         !there &&
-        !(this.fillReplaces && this.fillReplacesUnder(placeable, tile, x, z, rot, check.yPlates));
+        !(
+          !aboveFill &&
+          this.fillReplaces &&
+          this.fillReplacesUnder(placeable, tile, x, z, rot, check.yPlates)
+        );
       if (refused && !there && (reason === null || this.fillLiftReason !== null)) {
         const refusal = this.fillLiftReason ?? placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
@@ -17584,6 +17615,7 @@ export class Editor implements IEditor, IEditedWorld {
       memo.x !== x ||
       memo.z !== z ||
       memo.rot !== rot ||
+      memo.fillLevelYPlates !== this.fillBaseYPlates ||
       memo.revision !== this.search.revision() ||
       memo.trackRevision !==
         (this.trackWorld.drawing()?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION) ||
@@ -17662,6 +17694,7 @@ export class Editor implements IEditor, IEditedWorld {
     memo.x = x;
     memo.z = z;
     memo.rot = rot;
+    memo.fillLevelYPlates = this.fillBaseYPlates;
     memo.yPlates = yPlates;
     memo.state = state;
     memo.revision = this.search.revision();
