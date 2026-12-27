@@ -794,6 +794,59 @@ fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section
         .collect()
 }
 
+fn inherit_carried_colours(source: &str, fallback: &str, carried: &mut [Section]) {
+    if carried.is_empty() || !source.contains("!COLOUR") {
+        return;
+    }
+    let sections = split(source, fallback);
+    let by_name: HashMap<String, usize> = sections
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, section)| (normalize_reference(&section.name), index))
+        .collect();
+    let mut inherited: HashMap<usize, BTreeMap<u32, String>> = HashMap::new();
+    let mut seen: HashSet<(usize, BTreeMap<u32, String>)> = HashSet::new();
+    let mut pending = vec![(0, BTreeMap::<u32, String>::new())];
+    while let Some((index, mut scope)) = pending.pop() {
+        let Some(section) = sections.get(index) else {
+            continue;
+        };
+        if !seen.insert((index, scope.clone())) {
+            continue;
+        }
+        inherited.entry(index).or_insert_with(|| scope.clone());
+        let mut children = Vec::new();
+        for line in &section.lines {
+            if let Some(colour) = parse_colour_definition(line) {
+                if colour.code != INHERITED_COLOR && colour.code != EDGE_COLOR {
+                    scope.insert(colour.code, line.trim().to_owned());
+                }
+            } else if let Some(child) =
+                line_reference(line).and_then(|reference| by_name.get(&reference).copied())
+            {
+                children.push((child, scope.clone()));
+            }
+        }
+        pending.extend(children.into_iter().rev());
+    }
+    for section in carried {
+        let Some(scope) = by_name
+            .get(&normalize_reference(&section.name))
+            .and_then(|index| inherited.get(index))
+        else {
+            continue;
+        };
+        if scope.is_empty() {
+            continue;
+        }
+        let at = usize::from(section.lines.first().is_some_and(|line| {
+            line.split_whitespace().next() == Some("0") && parse_colour_definition(line).is_none()
+        }));
+        section.lines.splice(at..at, scope.values().cloned());
+    }
+}
+
 fn line_colour(line: &str) -> Option<u32> {
     let mut tokens = line.split_whitespace();
     matches!(tokens.next(), Some("1" | "2" | "3" | "4" | "5"))
@@ -819,7 +872,11 @@ fn embedded_drawn(
     for note in notes {
         lines.extend(comment_lines(note));
     }
-    let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
+    let carried = source.map_or_else(Vec::new, |source| {
+        let mut carried = custom_closure(source, &name, inline);
+        inherit_carried_colours(source, &name, &mut carried);
+        carried
+    });
     lines.extend(colours.definitions_for(parts.iter().map(|part| part.color)));
     for part in parts {
         lines.push(part_line(
@@ -1261,7 +1318,7 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use super::lift_layout_frames;
+    use super::{custom_closure, inherit_carried_colours, lift_layout_frames};
 
     #[test]
     fn a_framed_layer_and_the_framed_models_in_it_become_the_pieces_main_file() {
@@ -1297,5 +1354,33 @@ mod tests {
     fn a_piece_without_frames_is_left_as_it_was() {
         let piece = "0 FILE yard.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr\n0 FILE Upper.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
         assert_eq!(lift_layout_frames(piece).unwrap(), piece);
+    }
+
+    #[test]
+    fn carried_custom_parts_keep_the_colours_of_their_parent_models() {
+        let source = [
+            "0 FILE figure.ldr",
+            "0 !COLOUR Root_Orange CODE 500 VALUE #E8761B EDGE #333333",
+            "1 16 0 0 0 1 0 0 0 1 0 0 0 1 body.ldr",
+            "0 FILE body.ldr",
+            "0 !COLOUR Body_Green CODE 500 VALUE #237841 EDGE #333333",
+            "1 16 0 0 0 1 0 0 0 1 0 0 0 1 badge.dat",
+            "0 FILE badge.dat",
+            "0 Badge",
+            "3 500 0 0 0 10 0 0 0 10 0",
+            "0 FILE unused.ldr",
+            "0 !COLOUR Unused CODE 600 VALUE #000000 EDGE #000000",
+        ]
+        .join("\n");
+        let mut carried = custom_closure(&source, "figure.ldr", &["badge.dat".to_owned()]);
+        inherit_carried_colours(&source, "figure.ldr", &mut carried);
+        assert_eq!(
+            carried[0].lines,
+            [
+                "0 Badge",
+                "0 !COLOUR Body_Green CODE 500 VALUE #237841 EDGE #333333",
+                "3 500 0 0 0 10 0 0 0 10 0",
+            ]
+        );
     }
 }

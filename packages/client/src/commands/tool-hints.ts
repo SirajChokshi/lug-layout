@@ -1247,7 +1247,11 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
     case "place": {
       const held = heldItem(snapshot);
       if (held?.tables === "loading") return loadingView(snapshot, held);
-      const name = itemLabel(snapshot.catalog, snapshot.activeItem);
+      const name =
+        snapshot.heldOfferedLabel !== null &&
+        !snapshot.catalog.some((item) => item.id === snapshot.activeItem)
+          ? snapshot.heldOfferedLabel.replaceAll("_", " ")
+          : itemLabel(snapshot.catalog, snapshot.activeItem);
       if (snapshot.fillDraft) {
         return {
           ...fillingView(snapshot.fillDraft, name),
