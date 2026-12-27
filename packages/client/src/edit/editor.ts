@@ -6512,7 +6512,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     plans.subscribe(() => this.plansChanged());
     runJudge.subscribe(this, Editor.runsJudged);
-    layoutLink.coverage.onSettled(this.coverageSettled);
+    layoutLink.coverage.onAnswered(this.coverageSettled);
     this.update({ activePlan: plans.activePlanId() });
     plans.onEdit((change) => this.planEdited(change));
     plans.onEditsWaiting(() => {

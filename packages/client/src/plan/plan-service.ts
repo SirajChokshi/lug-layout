@@ -765,8 +765,8 @@ export class PlanService implements IPlanService {
     runJudge.subscribe(this, PlanService.runsJudged);
     coverage.remote?.onSettled(() => {
       this.evaluation.resetChanges();
-      this.evaluation.recheckCoverage();
-      this.afterChange(true);
+      const changed = this.evaluation.recheckCoverage();
+      if (changed || !this.evaluation.coverageUnsettled()) this.afterChange(false);
     });
     const rows = this.evaluation.rows;
     this.view = {
