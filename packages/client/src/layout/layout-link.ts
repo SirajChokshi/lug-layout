@@ -132,6 +132,79 @@ function slantedState(request: LayoutRequest): boolean {
   );
 }
 
+type RoadRequest = Extract<LayoutRequest, { readonly kind: "roads" }>;
+
+function retainedRoadRequests(journal: ReadonlyArray<LayoutRequest>): Set<LayoutRequest> {
+  const surfaces = new Map<number, RoadRequest>();
+  const cells = new Map<number, RoadRequest>();
+  const bodies = new Map<number, RoadRequest>();
+  const places = new Map<number, RoadRequest>();
+  const added = new Map<number, RoadRequest[]>();
+  const views = new Map<number, RoadRequest>();
+  for (const request of journal) {
+    if (request.kind !== "roads") continue;
+    const call = request.call;
+    switch (call.op) {
+      case "surface":
+        surfaces.set(call.key, request);
+        break;
+      case "cells":
+        cells.set(call.key, request);
+        break;
+      case "body":
+        bodies.set(call.key, request);
+        break;
+      case "dropBody":
+        bodies.delete(call.key);
+        break;
+      case "place":
+        places.set(call.id, request);
+        break;
+      case "unplace":
+        places.delete(call.id);
+        break;
+      case "unplaceAll":
+        places.clear();
+        break;
+      case "add": {
+        const same = added.get(call.id);
+        if (same) same.push(request);
+        else added.set(call.id, [request]);
+        break;
+      }
+      case "remove": {
+        const same = added.get(call.id);
+        same?.shift();
+        if (same?.length === 0) added.delete(call.id);
+        break;
+      }
+      case "clear":
+        added.clear();
+        break;
+      case "view":
+        views.set(call.view, request);
+        break;
+      case "dropView":
+        views.delete(call.view);
+        break;
+      case "touch":
+        break;
+      default: {
+        const unhandled: never = call;
+        throw new Error(`unhandled road call ${String(unhandled)}`);
+      }
+    }
+  }
+  const kept = new Set<LayoutRequest>();
+  for (const group of [surfaces, cells, bodies, places, views]) {
+    for (const request of group.values()) kept.add(request);
+  }
+  for (const same of added.values()) {
+    for (const request of same) kept.add(request);
+  }
+  return kept;
+}
+
 function replayOwes(request: LayoutRequest): boolean {
   if (request.kind === "pins") return true;
   if (request.kind !== "envelopes") return false;
@@ -1480,8 +1553,13 @@ export class LayoutLink {
   resetJournal(): void {
     this.answers.shrink();
     this.laidJournaled = false;
+    const roads = retainedRoadRequests(this.journal);
     const kept = this.journal.filter(
-      (request) => request.kind === "facts" || slantedState(request),
+      (request) =>
+        request.kind === "facts" ||
+        request.kind === "pins" ||
+        slantedState(request) ||
+        roads.has(request),
     );
     this.journal.length = 0;
     for (const request of kept) this.journal.push(request);
