@@ -1,3 +1,9 @@
+import {
+  headroomView,
+  NO_HEADROOM,
+  type HeadroomReport,
+  type HeadroomView,
+} from "./bridge-headroom.ts";
 import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
@@ -80,6 +86,7 @@ import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
   TABLE_TYPE_ID_MAX,
   TableTypeRecordV2,
+  WORLD_NAME_MAX_LENGTH,
   type PlanRecordV2,
   type AisleSide,
 } from "@brr/schema/world";
@@ -87,6 +94,7 @@ import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } fr
 import { inject, injectable } from "inversify";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
+import { unusedName } from "../edit/numbered-name.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
@@ -98,6 +106,7 @@ import {
   withPlanIds,
 } from "./plan-document.ts";
 import { nextTableRect } from "./next-table.ts";
+import { decodeTableFits, encodeTableFits } from "./placements-box.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 750;
@@ -237,6 +246,8 @@ export interface IPlanService {
     train: string,
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
+  setHeadroom(report: HeadroomReport): void;
+  headroom(planId: string | null): HeadroomView | null;
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   setTrains(count: number): void;
@@ -262,6 +273,10 @@ export interface IPlanService {
   placeTable(planId: string, tableId: string, rect: LduRect): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
+  fittedTable(planId: string, tableId: string): LduRect | null;
+  fitTable(planId: string, tableId: string): void;
+  fitVersion(): number;
+  subscribeToFits(listener: () => void): () => void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
   updateVenueItem<L extends VenueList>(
     planId: string,
@@ -311,6 +326,11 @@ const NO_PLAN_OVERLAYS: ReadonlyArray<PlanOverlay> = [];
 interface UnreadableBox {
   readonly box: WorldBox;
   readonly caught: unknown;
+}
+
+interface CachedRealSets {
+  readonly at: number;
+  readonly sets: ReadonlyArray<PlanRealSet>;
 }
 
 interface UncheckedIssues {
@@ -632,12 +652,11 @@ export class PlanService implements IPlanService {
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation: PlanEvaluation;
+  private headroomReport: HeadroomReport = NO_HEADROOM;
   private realSetOf: RealSetLookup | null = null;
-  private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
+  private readonly realSetsRead = new Map<string, CachedRealSets>();
   private realSetsReadFor: RealSetLookup | null = null;
   private realSetsReadIn: ReadonlyArray<PlanRegion> = [];
-  private realSetsReadPlan = "";
-  private realSetsReadAt = -1;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
@@ -651,6 +670,13 @@ export class PlanService implements IPlanService {
   private reach = false;
   private layoutTaken = true;
   private changes = 0;
+  private fitAnswers = 0;
+  private readonly fitListeners = new Set<() => void>();
+  private fitPending = false;
+  private fits: {
+    readonly changes: number;
+    readonly fitted: ReadonlyMap<string, LduRect> | null;
+  } | null = null;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
@@ -806,15 +832,14 @@ export class PlanService implements IPlanService {
     const lookup = this.realSetOf;
     if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
     const index = this.indexOf(planId);
-    const at = this.evaluation.issueVersion(index);
-    if (
-      lookup === this.realSetsReadFor &&
-      this.regions === this.realSetsReadIn &&
-      planId === this.realSetsReadPlan &&
-      at === this.realSetsReadAt
-    ) {
-      return this.realSetsRead;
+    const at = this.evaluation.version;
+    if (lookup !== this.realSetsReadFor || this.regions !== this.realSetsReadIn) {
+      this.realSetsRead.clear();
+      this.realSetsReadFor = lookup;
+      this.realSetsReadIn = this.regions;
     }
+    const cached = this.realSetsRead.get(planId);
+    if (cached !== undefined && cached.at === at) return cached.sets;
     const rows = this.evaluation.rows;
     const sets: PlanRealSet[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -822,11 +847,7 @@ export class PlanService implements IPlanService {
       const realSet = lookup(rows.refOf(row));
       if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
     }
-    this.realSetsRead = sets;
-    this.realSetsReadFor = lookup;
-    this.realSetsReadIn = this.regions;
-    this.realSetsReadPlan = planId;
-    this.realSetsReadAt = at;
+    this.realSetsRead.set(planId, { at, sets });
     return sets;
   }
 
@@ -1015,6 +1036,37 @@ export class PlanService implements IPlanService {
     const trackChanged = evaluation.setRaisedTrack(TRACK_SEGMENT, track);
     const modelsChanged = evaluation.setRaisedTrack(MODEL_SEGMENT, models);
     if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setHeadroom(report: HeadroomReport): void {
+    if (this.headroomReport === report) return;
+    this.headroomReport = report;
+    this.afterChange(false);
+  }
+
+  headroom(planId: string | null): HeadroomView | null {
+    const rows = this.evaluation.rows;
+    const rooms =
+      planId === null
+        ? this.regions.map((_, index) => this.evaluation.context(index).room)
+        : [this.evaluation.context(this.indexOf(planId)).room];
+    return headroomView(this.headroomReport, (owner) => {
+      const row = rows.find(owner.kind === "track" ? TRACK_SEGMENT : MODEL_SEGMENT, owner.id);
+      if (row === undefined || row === NO_ROW) return null;
+      const box = this.boxOf(row);
+      const meets = rooms.some(
+        (room) =>
+          room.minX < box.maxX &&
+          box.minX < room.maxX &&
+          room.minZ < box.maxZ &&
+          box.minZ < room.maxZ,
+      );
+      return {
+        key: rows.keyOf(row),
+        label: rows.labelOf(row),
+        inside: planId === null ? !meets : meets,
+      };
+    });
   }
 
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void {
@@ -1250,7 +1302,11 @@ export class PlanService implements IPlanService {
     const region: PlanRegion = withPlanIds(
       {
         id,
-        name: plan.name,
+        name: unusedName(
+          plan.name,
+          new Set(this.regions.map((existing) => existing.name)),
+          WORLD_NAME_MAX_LENGTH,
+        ),
         originChunkX: plan.originChunkX,
         originChunkZ: plan.originChunkZ,
         footprint: {
@@ -1577,6 +1633,50 @@ export class PlanService implements IPlanService {
 
   turnTable(planId: string, tableId: string): void {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId, this.grow), true);
+  }
+
+  fitVersion(): number {
+    return this.fitAnswers;
+  }
+
+  subscribeToFits(listener: () => void): () => void {
+    this.fitListeners.add(listener);
+    return () => {
+      this.fitListeners.delete(listener);
+    };
+  }
+
+  fittedTable(planId: string, tableId: string): LduRect | null {
+    if (!this.regionView(planId).tables.some((top) => top.id === tableId)) return null;
+    if (this.fits?.changes !== this.changes && !this.fitPending) {
+      const changes = this.changes;
+      const plans = this.tableRegions().map((region) => ({
+        tables: region.tables,
+        obstacles: [
+          ...region.region.footprint.obstacles.filter((obstacle) => !isMarker(obstacle)),
+          ...region.region.footprint.aisles,
+        ].map((area) => mmRectInWorld(region.region, area.rect)),
+        rooms: region.region.footprint.rooms.length > 0 ? floorRects(region.region) : [],
+      }));
+      const tables = plans.flatMap((plan) => plan.tables);
+      this.fits = { changes, fitted: null };
+      this.fitPending = true;
+      void runJudge.fitSurfaces(encodeTableFits(this.view, plans)).then((output) => {
+        this.fitPending = false;
+        this.fits =
+          changes === this.changes
+            ? { changes, fitted: output === null ? null : decodeTableFits(tables, output) }
+            : null;
+        this.fitAnswers++;
+        this.fitListeners.forEach(this.deliver);
+      });
+    }
+    return this.fits?.changes === this.changes ? (this.fits.fitted?.get(tableId) ?? null) : null;
+  }
+
+  fitTable(planId: string, tableId: string): void {
+    const fitted = this.fittedTable(planId, tableId);
+    if (fitted) this.placeTable(planId, tableId, fitted);
   }
 
   drawAisle(rect: LduRect): string | null {

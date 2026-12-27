@@ -56,6 +56,11 @@ const ALSO_CALLED: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ["color", ["colour"]],
   ["switch", ["turnout", "points"]],
   ["curved", ["curve"]],
+  ["locomotive", ["loco", "train"]],
+  ["loco", ["locomotive", "train"]],
+  ..."locomotives wagon wagons waggon waggons caboose cabooses railcar railcars"
+    .split(SPACE)
+    .map((word): [string, string[]] => [word, ["train"]]),
 ]);
 
 export function withSpellings(words: ReadonlyArray<string>): ReadonlyArray<string> {

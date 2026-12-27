@@ -77,7 +77,12 @@ interface PosedBody {
   readonly onRails: { readonly vehicleAt: number; readonly body: number } | null;
 }
 
-function writeFlatFrame(poses: Float64Array, at: number, y: number, out: Float64Array): void {
+export function writeFlatFrame(
+  poses: Float64Array,
+  at: number,
+  y: number,
+  out: Float64Array,
+): void {
   const c = Math.cos(poses[at + 2] ?? 0);
   const s = Math.sin(poses[at + 2] ?? 0);
   out.set([c, 0, -s, poses[at] ?? 0, 0, 1, 0, y, s, 0, c, poses[at + 1] ?? 0]);

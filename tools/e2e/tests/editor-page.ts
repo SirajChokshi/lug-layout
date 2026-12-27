@@ -12,7 +12,13 @@ import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import {
+  fitGroundMap,
+  sampleGround,
+  trackGroundPointerInput,
+  type GroundMap,
+  type GroundSample,
+} from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
@@ -519,6 +525,8 @@ export async function serveLdrawLibrary(context: BrowserContext): Promise<RawLib
   return { served: () => served };
 }
 
+const pointerTracking = new WeakSet<Page>();
+
 export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;
@@ -561,6 +569,10 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
+    if (!pointerTracking.has(page)) {
+      await page.addInitScript(trackGroundPointerInput);
+      pointerTracking.add(page);
+    }
     await page.goto(
       `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
       { waitUntil: "domcontentloaded" },
@@ -722,12 +734,6 @@ export class EditorPage {
     return { x, z };
   }
 
-  private async sample(point: ScreenPoint): Promise<void> {
-    if (!(await this.onCanvas(point))) return;
-    const hover = await this.hoverAt(point);
-    if (hover) this.samples.push({ ...point, ...hover });
-  }
-
   private async readoutPlane(): Promise<string> {
     return this.root.evaluate((root) => {
       if (root.getAttribute("data-mode") !== "track") return "ground";
@@ -745,11 +751,14 @@ export class EditorPage {
     this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const step of SAMPLE_STEPS_PX) {
-      for (const gx of SAMPLE_GRID) {
-        for (const gy of SAMPLE_GRID) {
-          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
-        }
-      }
+      this.samples.push(
+        ...(await sampleGround(
+          this.page,
+          SAMPLE_GRID.flatMap((gx) =>
+            SAMPLE_GRID.map((gy) => ({ sx: centre.sx + gx * step, sy: centre.sy + gy * step })),
+          ),
+        )),
+      );
       if (samplesSpanRows(this.samples)) break;
     }
     if ((await this.viewAtRest()) !== view) {
@@ -791,11 +800,14 @@ export class EditorPage {
       }
       const hover = await this.hoverAt(point);
       if (hover?.x === target.x && hover.z === target.z) return point;
-      for (const dx of LOCAL_SAMPLES_PX) {
-        for (const dy of LOCAL_SAMPLES_PX) {
-          await this.sample({ sx: point.sx + dx, sy: point.sy + dy });
-        }
-      }
+      this.samples.push(
+        ...(await sampleGround(
+          this.page,
+          LOCAL_SAMPLES_PX.flatMap((dx) =>
+            LOCAL_SAMPLES_PX.map((dy) => ({ sx: point.sx + dx, sy: point.sy + dy })),
+          ),
+        )),
+      );
       this.map = fitGroundMap(this.samples);
     }
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
@@ -884,6 +896,7 @@ export class EditorPage {
   private async chooseShelfColor(item: string): Promise<void> {
     const [group, color] = item.split("@");
     const shelf = this.page.locator(`.palette-section:has(.palette-row[data-group="${group}"])`);
+    await shelf.locator(".section-color .color-choice-button").click();
     await shelf.locator(`.palette-color[data-color="${color}"]`).click();
   }
 
@@ -1331,9 +1344,9 @@ export class EditorPage {
 
   async openPlanFile(file: string): Promise<void> {
     await UsersOwnParts.of(this.page.context()).learn(file);
-    await this.page
-      .locator('input[aria-label="Open a .brrplan.zip plan file"]')
-      .setInputFiles(file);
+    const chooser = this.page.waitForEvent("filechooser");
+    await chooseFromFileMenu(this.page, "open-plan");
+    await (await chooser).setFiles(file);
   }
 
   private async importOutcome(name: string): Promise<ModelImport> {
@@ -1373,17 +1386,35 @@ export class EditorPage {
   }
 
   async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
-    const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const row = this.page.locator(`.palette-ranked [data-library-part="${number}"]`);
+    const main = row.locator(".palette-result-main");
+    const well = row.locator(".part-color .color-choice-button");
     const refused = this.page.locator(
       `.palette-ranked [data-library-refused="${number}@${color}"]`,
     );
-    await swatch.click();
+    let partInColor: string | null;
+    if ((await well.count()) === 0) {
+      partInColor = await main.getAttribute("title");
+      if (
+        partInColor === null ||
+        (await main.getAttribute("data-library-item")) !== `${number}@${color}`
+      )
+        throw new Error(`the library offers no ${number} in colour ${color}`);
+      await main.click();
+    } else {
+      await well.click();
+      const swatch = row.locator(`[data-library-item="${number}@${color}"]`);
+      partInColor = await swatch.getAttribute("aria-label");
+      if (partInColor === null) {
+        throw new Error(`the library offers no ${number} in colour ${color}`);
+      }
+      await swatch.click();
+    }
     await expect
       .poll(
         async () =>
-          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
+          (await refused.count()) > 0 ||
+          (await row.getAttribute("data-library-held")) === `${number}@${color}`,
         { timeout: MODEL_IMPORT_TIMEOUT_MS },
       )
       .toBe(true);
@@ -1588,7 +1619,7 @@ export class EditorPage {
 
   async showPlanIssue(rule: string, text: string | RegExp): Promise<void> {
     await this.page
-      .locator(`.plan-checks > li[data-check="${rule}"] .plan-issue`)
+      .locator(`.layout-checks .plan-checks > li[data-check="${rule}"] .plan-issue`)
       .filter({ hasText: text })
       .click();
     await this.settle();

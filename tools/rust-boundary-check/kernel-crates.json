@@ -20,6 +20,7 @@
     "brick-rolling",
     "brick-studio",
     "brick-tablegen",
+    "brick-signals",
     "brick-sim-wasm",
     "brick-track",
     "lug-engine"
@@ -45,6 +46,7 @@
     "brick-pins",
     "brick-roads",
     "brick-rolling",
+    "brick-signals",
     "brick-sim-wasm",
     "brick-track",
     "lug-engine"

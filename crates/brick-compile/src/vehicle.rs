@@ -1329,18 +1329,10 @@ impl PartBoxes<'_> {
 
 fn contact_graph(boxes: &PartBoxes, axles: &[Option<f64>]) -> Vec<Vec<usize>> {
     let bounds = boxes.model;
-    let mut neighbours = vec![Vec::new(); bounds.len()];
-    for i in 0..bounds.len() {
-        for j in (i + 1)..bounds.len() {
-            let rolled_over =
-                wholly_below(axles[i], &bounds[j]) || wholly_below(axles[j], &bounds[i]);
-            if !rolled_over && boxes.touch(i, j) {
-                neighbours[i].push(j);
-                neighbours[j].push(i);
-            }
-        }
-    }
-    neighbours
+    brick_solid::pose::overlapping_graph(bounds, |i, j| {
+        let rolled_over = wholly_below(axles[i], &bounds[j]) || wholly_below(axles[j], &bounds[i]);
+        !rolled_over && boxes.touch(i, j)
+    })
 }
 
 fn volume(bounds: &Bounds) -> f64 {
@@ -1791,12 +1783,11 @@ pub fn parts_join(
         return false;
     };
     let pose = identified_pose(inverse_a.then(&b.matrix));
-    a_faces.iter().any(|x| {
-        let own = SeenFace::own(x);
-        b_faces.iter().any(|y| {
-            SeenFace::seen(&pose, y).is_some_and(|other| match (x.gender, y.gender) {
-                (Gender::Male, Gender::Female) => mates(x, own, y, other),
-                (Gender::Female, Gender::Male) => mates(y, other, x, own),
+    b_faces.iter().any(|y| {
+        SeenFace::seen(&pose, y).is_some_and(|other| {
+            a_faces.iter().any(|x| match (x.gender, y.gender) {
+                (Gender::Male, Gender::Female) => mates(x, SeenFace::own(x), y, other),
+                (Gender::Female, Gender::Male) => mates(y, other, x, SeenFace::own(x)),
                 _ => false,
             })
         })

@@ -20,7 +20,7 @@ runs:
         node-version: 22
     - id: key
       shell: bash
-      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/oxlint-plugin/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
+      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/oxlint-plugin/**', 'tools/asset-pipeline/**', 'crates/**', 'packages/schema/src/bundle-pointer/**', 'packages/schema/src/bluebrick/**', 'packages/schema/src/compiler-wire/**', 'packages/schema/src/outcome/**', 'packages/catalog/src/part-bundle.ts', 'packages/catalog/src/thumbnail/**', 'packages/domain/src/track/track-power.ts') }}" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v4
       with:
@@ -43,10 +43,31 @@ runs:
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       uses: ./.github/actions/asset-pipeline-tools
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      name: Restore earlier outputs so Turbo rebuilds only the tasks whose inputs changed
+      uses: actions/cache/restore@v4
+      with:
+        path: .turbo/cache
+        key: ${{ steps.key.outputs.turbo }}
+        restore-keys: turbo-outputs-v2-
+    - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      id: connector-results
+      name: Restore earlier connector results for reuse when the extractor binary is unchanged
+      uses: actions/cache/restore@v4
+      with:
+        path: .cache/library-connectors-results
+        key: lane-connector-results-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: lane-connector-results-v1-
+    - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      id: build
       shell: bash
-      run: pnpm install --frozen-lockfile && pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
+      run: pnpm install --frozen-lockfile && pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline && node .github/actions/lane-inputs/prune.mjs
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: .turbo/cache
         key: ${{ steps.key.outputs.turbo }}
+    - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' && steps.build.outputs.connector-cache-updated == 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: .cache/library-connectors-results
+        key: lane-connector-results-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

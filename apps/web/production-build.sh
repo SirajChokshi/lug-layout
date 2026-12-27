@@ -21,4 +21,3 @@ fi
 rustup install
 (cd ../.. && pnpm turbo run build --filter="@brr/web^...")
 pnpm run build
-cp _headers dist/_headers
