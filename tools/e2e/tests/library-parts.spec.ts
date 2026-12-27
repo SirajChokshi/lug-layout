@@ -301,6 +301,9 @@ test("a library part seats on top of an imported custom model, on the studs its 
   expect(fence.status, fence.text).toBe("placeable");
   const onTheWall = await editor.topFaceCentre(wallBox);
   await page.mouse.click(onTheWall.sx, onTheWall.sy);
+  await expect
+    .poll(async () => (await editor.poses()).some((pose) => pose.item === fence.item))
+    .toBe(true);
   await editor.escape();
 
   expect(await editor.poses()).toEqual(
