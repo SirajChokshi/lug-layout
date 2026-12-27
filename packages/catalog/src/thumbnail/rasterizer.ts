@@ -209,6 +209,7 @@ class Target {
   private screen = new Float32Array(0);
   private worldNormal = new Float32Array(0);
   private readonly shaded = new Float32Array(3);
+  private handedness = 1;
   readonly size: number;
   private readonly camera: Camera;
   private readonly lighting: Lighting;
@@ -243,6 +244,9 @@ class Target {
     const c20 = (a[m + 1] ?? 0) * (a[m + 6] ?? 0) - (a[m + 2] ?? 0) * (a[m + 5] ?? 0);
     const c21 = (a[m + 2] ?? 0) * (a[m + 4] ?? 0) - (a[m] ?? 0) * (a[m + 6] ?? 0);
     const c22 = (a[m] ?? 0) * (a[m + 5] ?? 0) - (a[m + 1] ?? 0) * (a[m + 4] ?? 0);
+    const determinant = (a[m] ?? 0) * c00 + (a[m + 1] ?? 0) * c01 + (a[m + 2] ?? 0) * c02;
+    const handedness = determinant < 0 ? -1 : 1;
+    this.handedness = handedness;
     const p = mesh.positions;
     const n = mesh.normals;
     for (let v = 0; v < vertices; v++) {
@@ -269,7 +273,7 @@ class Target {
       const tx = c00 * nx + c01 * ny + c02 * nz;
       const ty = c10 * nx + c11 * ny + c12 * nz;
       const tz = c20 * nx + c21 * ny + c22 * nz;
-      const length = Math.hypot(tx, ty, tz) || 1;
+      const length = handedness * (Math.hypot(tx, ty, tz) || 1);
       this.worldNormal[v * 3] = tx / length;
       this.worldNormal[v * 3 + 1] = ty / length;
       this.worldNormal[v * 3 + 2] = tz / length;
@@ -310,6 +314,7 @@ class Target {
     const y2 = s[i2 * 3 + 1] ?? 0;
     const area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if (area === 0) return;
+    if (!blend && area * this.handedness > 0) return;
     const size = this.size;
     const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
     const maxX = Math.min(size - 1, Math.ceil(Math.max(x0, x1, x2)));
