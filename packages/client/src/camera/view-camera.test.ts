@@ -658,6 +658,21 @@ it("the view footprint outlines the ground the panels leave uncovered, not the w
   });
 });
 
+it("the plan view still looks straight down, north up, after a distance is entered", () => {
+  const camera = settledCamera("plan");
+  const before = camera.savedView();
+
+  camera.setDistance(2500);
+
+  const { yaw, pitch, targetY, distance } = camera.savedView();
+  expect({ yaw, pitch, targetY, distance }).toEqual({
+    yaw: before.yaw,
+    pitch: before.pitch,
+    targetY: before.targetY,
+    distance: 2500,
+  });
+});
+
 function dot(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number {
   return a.reduce((sum, v, i) => sum + v * (b[i] ?? 0), 0);
 }

@@ -652,6 +652,10 @@ export class ViewCamera {
     }
     this.orbitAngles.copy(this.pose);
     this.orthographic = true;
+    this.lookStraightDown();
+  }
+
+  private lookStraightDown(): void {
     this.pose.yaw = NORTH_UP_YAW;
     this.pose.pitch = PLAN_PITCH;
     this.pose.targetY = 0;
@@ -744,6 +748,7 @@ export class ViewCamera {
     this.glideLog = 0;
     this.pose.copy(this.placeholder);
     this.pose.distance = clamp(distanceLdu, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    if (this.mode === "plan") this.lookStraightDown();
     this.to.copy(this.pose);
   }
 
