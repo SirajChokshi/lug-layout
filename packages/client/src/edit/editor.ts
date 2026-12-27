@@ -2657,6 +2657,8 @@ interface BoxDrag {
 
 const NO_PINNED_MODELS: ReadonlySet<ModelConnectors> = new Set();
 
+const MEMBERS_ASKED_FIRST = 8;
+
 interface ModelCheck {
   readonly models: ReadonlyArray<ModelMember>;
   readonly exempt: ReadonlySet<PlacedModel>;
@@ -26539,7 +26541,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.leftHeld = held;
     this.leftTargets = targets;
     try {
-      this.search.withdrawn(this.heldSearchIds(held.exempt), this.countLeftOfWithdrawn);
+      this.search.withdrawn(this.heldSearchIds(held.exempt), this.countLeftTogether);
     } finally {
       this.leftHeld = null;
       this.leftTargets = null;
@@ -26561,6 +26563,46 @@ export class Editor implements IEditor, IEditedWorld {
       const before = this.jointsBefore.count(this.memberMates);
       this.search.evaluate(model, target, this.memberMates);
       addLeftJoints(before, this.jointsAfter.count(this.memberMates), this.leftJoints);
+    }
+  };
+
+  private askTogether(count: number, ask: (question: number) => void): void {
+    const shapesWait = this.heldShapesWait;
+    const { kind, part } = this.trackShapes;
+    try {
+      this.layoutLink.askEach(count, ask);
+    } catch {}
+    this.heldShapesWait = shapesWait;
+    this.trackShapes.kind = kind;
+    this.trackShapes.part = part;
+  }
+
+  private eachTogether(count: number, each: (index: number) => void): void {
+    try {
+      for (let index = 0; index < count; index++) each(index);
+    } catch (error) {
+      if (isLayoutPending(error)) this.askTogether(count, each);
+      throw error;
+    }
+  }
+
+  private readonly askLeftJoint = (question: number): void => {
+    const index = question >> 1;
+    const member = this.leftHeld?.models[index];
+    const target = this.leftTargets?.[index];
+    if (!member?.model || !target || samePose(target, member.model.handle)) return;
+    const pose = (question & 1) === 0 ? member.model.handle : target;
+    this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.memberMates);
+  };
+
+  private readonly countLeftTogether = (): void => {
+    try {
+      this.countLeftOfWithdrawn();
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        this.askTogether(2 * (this.leftHeld?.models.length ?? 0), this.askLeftJoint);
+      }
+      throw error;
     }
   };
 
@@ -27159,13 +27201,17 @@ export class Editor implements IEditor, IEditedWorld {
       return at;
     };
     const carries = chosen.map((carrier) => this.searchIds.has(carrier.id));
-    const mates = chosen.map((model, i) =>
-      carries[i] &&
-      chosen.some((carrier, j) => j !== i && carries[j] && boxesTouch(model.box, carrier.box))
-        ? this.mateCountOf(model)
-        : 0,
-    );
-    chosen.forEach((carrier, j) => {
+    const mates = new Int32Array(chosen.length);
+    this.eachTogether(chosen.length, (i) => {
+      const model = chosen[i];
+      if (!model || !carries[i]) return;
+      if (chosen.some((other, j) => j !== i && carries[j] && boxesTouch(model.box, other.box))) {
+        mates[i] = this.mateCountOf(model);
+      }
+    });
+    this.eachTogether(chosen.length, (j) => {
+      const carrier = chosen[j];
+      if (!carrier) return;
       const id = this.searchIds.get(carrier.id);
       if (id === undefined) return;
       const touching = chosen.flatMap((model, i) =>
@@ -27175,15 +27221,18 @@ export class Editor implements IEditor, IEditedWorld {
       );
       if (touching.length === 0) return;
       this.search.withdrawn(new Set([id]), () => {
-        for (const i of touching) {
+        this.eachTogether(touching.length, (k) => {
+          const i = touching[k] ?? 0;
           const model = chosen[i];
           if (model && this.mateCountOf(model) < (mates[i] ?? 0)) parent[root(i)] = root(j);
-        }
+        });
       });
     });
     if (withResting) {
       const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
-      chosen.forEach((model, i) => {
+      this.eachTogether(chosen.length, (i) => {
+        const model = chosen[i];
+        if (!model) return;
         for (const under of this.restsOn(model)) {
           const j = indexOf.get(under);
           if (j !== undefined) parent[root(i)] = root(j);
@@ -27540,12 +27589,10 @@ export class Editor implements IEditor, IEditedWorld {
     const known = this.carriedLaid.get(edit.pieces);
     if (known && known.exempt === edit.exempt && known.sets === this.syncedLaidSets) return known;
     const partners = new Set<number>();
-    partners.clear();
-    for (const id of moving) {
-      const found = new Set<number>();
-      this.search.matedPartners(id, found);
-      for (const partner of found) partners.add(partner);
-    }
+    const ids = [...moving];
+    this.eachTogether(ids.length, (k) => {
+      this.search.matedPartners(ids[k] ?? 0, partners);
+    });
     const carried = {
       exempt: edit.exempt,
       sets: this.syncedLaidSets,
@@ -27666,12 +27713,26 @@ export class Editor implements IEditor, IEditedWorld {
     poses: ReadonlyArray<PlacementPose>,
     held: ReadonlySet<number> = NO_COMPONENTS,
   ): RefusedClick | null {
+    try {
+      return this.firstRefusal(check, poses, held);
+    } catch (error) {
+      if (isLayoutPending(error)) this.askMembers(check, poses);
+      throw error;
+    }
+  }
+
+  private firstRefusal(
+    check: ModelCheck,
+    poses: ReadonlyArray<PlacementPose>,
+    held: ReadonlySet<number>,
+  ): RefusedClick | null {
     const { models: members, exempt, placedRoads, trackSkip: skip, riding } = check;
     const components = this.componentSupport;
     components.begin(members.length);
     for (const component of held) components.support(component);
     const order = this.memberRanking.rank(poses, members);
     for (let ranked = 0; ranked < poses.length; ranked++) {
+      this.refusalRank = ranked;
       const index = order[ranked] ?? 0;
       const pose = poses[index];
       const member = members[index];
@@ -27728,12 +27789,61 @@ export class Editor implements IEditor, IEditedWorld {
     return null;
   }
 
+  private refusalRank = 0;
+
+  private askOnward(total: number, kinds: number, ask: (rank: number, kind: number) => void): void {
+    if (total < 2) return;
+    const from = this.refusalRank;
+    const last = from < MEMBERS_ASKED_FIRST ? MEMBERS_ASKED_FIRST : total;
+    const count = Math.min(last, total) - from;
+    this.askTogether(kinds * count, (question) => {
+      ask(from + (question % count), Math.floor(question / count));
+    });
+  }
+
+  private askMembers(check: ModelCheck, poses: ReadonlyArray<PlacementPose>): void {
+    const { models, exempt, placedRoads, trackSkip } = check;
+    const order = this.memberRanking.rank(poses, models);
+    this.askOnward(poses.length, 3, (rank, kind) => {
+      const index = order[rank] ?? 0;
+      const pose = poses[index];
+      const placeable = models[index]?.placeable;
+      if (!pose || !placeable || !isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) return;
+      if (kind === 0) {
+        const connected = this.connectedOf(placeable);
+        this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.groupChoice);
+      } else if (kind === 1) this.trackPlacementReason(placeable, pose, exempt, trackSkip);
+      else this.roadOverlap(placeable, placedRoads, pose);
+    });
+  }
+
+  private askPieces(edit: GroupEdit, poses: ReadonlyArray<Pose16>): void {
+    const { moving, owners } = edit.trackSkip;
+    this.askOnward(edit.pieces.length, 1, (rank) => {
+      const member = edit.pieces[rank];
+      const pose = poses[rank];
+      if (!member || !pose) return;
+      const { piece, yPlates, rise } = member;
+      this.trackWorld.drawing()?.pieceBlock(piece, pose, yPlates, rise, moving, owners);
+    });
+  }
+
   private pieceRefusal(edit: GroupEdit, poses: ReadonlyArray<Pose16>): RefusedClick | null {
+    try {
+      return this.firstPieceRefusal(edit, poses);
+    } catch (error) {
+      if (isLayoutPending(error)) this.askPieces(edit, poses);
+      throw error;
+    }
+  }
+
+  private firstPieceRefusal(edit: GroupEdit, poses: ReadonlyArray<Pose16>): RefusedClick | null {
     const track = this.trackWorld.drawing();
     if (!track || edit.pieces.length === 0) return null;
     this.trackWorld.ensureObstacles();
     const { moving, owners } = edit.trackSkip;
     for (let index = 0; index < edit.pieces.length; index++) {
+      this.refusalRank = index;
       const member = edit.pieces[index];
       const pose = poses[index];
       if (!member || !pose) continue;
