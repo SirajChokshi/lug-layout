@@ -1,5 +1,6 @@
 import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
+  type CarrierPose,
   type ClosureKernel,
   ModelJobs,
   type LatticePose,
@@ -80,7 +81,7 @@ import {
   type ClashOut,
   type SolidKernel,
 } from "../trains/part-clash.ts";
-import type { RailCarrier } from "../trains/rail-track.ts";
+import { RailTrack, type RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
 import type { Placeable } from "./placeable.ts";
@@ -296,6 +297,10 @@ export interface ITrackWorld extends PlanTrackSource {
   carrierOf(piece: number): PlacedModel | null;
   modelCounts(): ModelTrackCounts;
   playRails(): PlayRails;
+  railsLaidAs(
+    records: ReadonlyArray<TrackRecordV2>,
+    models: ReadonlyArray<{ readonly placeable: Placeable; readonly pose: CarrierPose }>,
+  ): RailTrack | null;
   invalidateObstacles(): void;
   modelsAdded(added: ReadonlyArray<PlacedModel>): void;
   setObstacles(): void;
@@ -1253,12 +1258,41 @@ export class TrackWorld implements ITrackWorld {
       const pose = { refId, colorId, x, z, yPlates, rot };
       return [{ pose, first: laid + range[0], count: range[1] - range[0] }];
     });
-    const railHeads = this.bundle?.compiler?.vehicles?.railHeads ?? [];
     return {
-      track: track ? { ...track.playTrack(), railHeads } : null,
+      track: track ? { ...track.playTrack(), railHeads: this.railHeads() } : null,
       carriers,
       layers: track?.layersOfPlacements() ?? NO_LAYERS,
     };
+  }
+
+  private railHeads(): PlayTrack["railHeads"] {
+    return this.bundle?.compiler?.vehicles?.railHeads ?? [];
+  }
+
+  railsLaidAs(
+    records: ReadonlyArray<TrackRecordV2>,
+    models: ReadonlyArray<{ readonly placeable: Placeable; readonly pose: CarrierPose }>,
+  ): RailTrack | null {
+    const laid = this.track?.laidPieces(records);
+    if (!this.track || !laid?.ok) return null;
+    const held: FramedTrackPiece[] = [];
+    const carriers: RailCarrier[] = [];
+    let nextRunFrame = WORLD_TRACK_FRAME.id + 1;
+    for (const { placeable, pose } of models) {
+      const track = this.modelTrack(placeable);
+      const frame = track ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+      if (!track || !frame) continue;
+      const pieces = [
+        ...heldPieces(track, frame, pose.yPlates),
+        ...heldRuns(track, frame, pose.yPlates, nextRunFrame),
+      ];
+      nextRunFrame += track.runs.length;
+      carriers.push({ pose, first: laid.value.length + held.length, count: pieces.length });
+      held.push(...pieces);
+    }
+    if (laid.value.length + held.length === 0) return null;
+    const track = this.track.playTrackLaidAs(laid.value, held);
+    return new RailTrack({ ...track, railHeads: this.railHeads() }, carriers);
   }
 
   invalidateObstacles(): void {

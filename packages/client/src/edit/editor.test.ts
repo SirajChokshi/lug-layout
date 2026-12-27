@@ -109,6 +109,7 @@ import {
   type KernelWorldNetwork,
   VEHICLE_POSE_FLOATS,
   ConsistHandle,
+  FOOTPRINT_SEGMENT_FLOATS,
   LayerTable,
   worldPlacements,
   LAYOUT_IMPORTS,
@@ -411,7 +412,12 @@ import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor, type KeptUndoHistory } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
+import type {
+  IWorldSession,
+  ModelFileInput,
+  ModelImportNotice,
+  StoredContents,
+} from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
@@ -19064,33 +19070,33 @@ function nextMicrotask(): Promise<void> {
   return new Promise<void>((resolve) => queueMicrotask(resolve));
 }
 
+function storedNow(editor: Editor): StoredContents {
+  const contents = editor.contents();
+  return {
+    shards: worldShards(
+      [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+      contents.track,
+    ),
+    consists: contents.consists,
+    models: [],
+    sheets: [],
+    notes: [],
+    stations: [],
+    stationRoutes: [],
+    stationNextId: 0,
+    newerStations: null,
+    document: DEFAULT_WORLD_DOCUMENT,
+    plans: NO_PLANS,
+    groups: contents.groups,
+  };
+}
+
 it("marks a train changed while comparing versions when a wagon is uncoupled from it, and unchanged again once the wagon is coupled back", async () => {
   const { editor, backend } = await coupledTrainEditor();
   if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
-  const contents = editor.contents();
   const coupled = trainLabels(editor);
   expect(coupled).toHaveLength(1);
-  await editor.compareWith({
-    version: 1,
-    name: "Coupled",
-    stored: {
-      shards: worldShards(
-        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
-        contents.track,
-      ),
-      consists: contents.consists,
-      models: [],
-      sheets: [],
-      notes: [],
-      stations: [],
-      stationRoutes: [],
-      stationNextId: 0,
-      newerStations: null,
-      document: DEFAULT_WORLD_DOCUMENT,
-      plans: NO_PLANS,
-      groups: contents.groups,
-    },
-  });
+  await editor.compareWith({ version: 1, name: "Coupled", stored: storedNow(editor) });
   const changes = () => {
     const shown = editor.comparison;
     return shown && [shown.added, shown.removed, shown.moved];
@@ -19109,6 +19115,50 @@ it("marks a train changed while comparing versions when a wagon is uncoupled fro
   expect(trainLabels(editor)).toEqual(coupled);
   expect(changes()).toEqual([0, 0, 0]);
 }, 60_000);
+
+it.each([
+  { facing: "one way", turned: false },
+  { facing: "the other way", turned: true },
+])(
+  "marks a removed train facing $facing where it stood in the compared version, also once the track under it is gone",
+  async ({ turned }) => {
+    const { editor, backend } = await startTrainEditor([LOCOMOTIVE], null);
+    if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
+    const guides = vi.spyOn(backend, "setVersionGuides");
+    editor.chooseItem(TRACK_ITEM_ID);
+    strokeTrack(editor, backend, [
+      [-LONG_STRAIGHT_HALF_LDU, 0],
+      [0, 0],
+      [LONG_STRAIGHT_HALF_LDU, 0],
+    ]);
+    await chosen(editor, LOCOMOTIVE);
+    if (turned) editor.rotate(0, 1);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    expect(trainLabels(editor)).toEqual([LOCOMOTIVE_NAME]);
+    const stored = storedNow(editor);
+    const marked = async (): Promise<ReadonlyArray<string>> => {
+      await editor.compareWith({ version: 1, name: "With a train", stored });
+      await nextMicrotask();
+      const [segments = new Float64Array(), count = 0] = guides.mock.lastCall ?? [];
+      return Array.from({ length: count }, (_, k) =>
+        segments.slice(k * FOOTPRINT_SEGMENT_FLOATS, (k + 1) * FOOTPRINT_SEGMENT_FLOATS).join(" "),
+      );
+    };
+
+    editor.undo(0);
+    const onItsTrack = await marked();
+    editor.undo(0);
+    const withoutTrack = await marked();
+
+    expect(editor.dump().laidTrack).toEqual([]);
+    expect(onItsTrack.length).toBeGreaterThan(0);
+    expect(onItsTrack.filter((side) => !withoutTrack.includes(side))).toEqual([]);
+  },
+  60_000,
+);
 
 it("uncouples a train with a builder's own models in it where it stands, so both parts share a track piece; takes a vehicle out of the middle; couples on contact when one part is dragged into the other; and Play runs both parts and stops one at the other's couplers", async () => {
   const sim = new InThreadSim();

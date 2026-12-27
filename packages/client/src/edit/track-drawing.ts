@@ -3026,10 +3026,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [...this.byDef.values()].filter((part) => this.active.members.has(part.piece.system));
   }
 
-  private mostLaidSystem(): SystemKit {
+  private mostLaidSystem(layout: TrackLayout): SystemKit {
     const counts = new Map<SystemKit, number>();
-    for (let p = 0; p < this.combined.count; p++) {
-      const system = this.pieces[this.combined.piece(p)]?.system;
+    for (let p = 0; p < layout.count; p++) {
+      const system = this.pieces[layout.piece(p)]?.system;
       const kit = system === undefined ? undefined : this.kitOfSystem(system);
       if (kit) counts.set(kit, (counts.get(kit) ?? 0) + 1);
     }
@@ -3040,10 +3040,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   playTrack(): DrawnTrack {
-    const rail = this.mostLaidSystem();
+    return this.playTrackOn(this.combined, this.graph);
+  }
+
+  playTrackLaidAs(
+    laid: ReadonlyArray<TrackPieceAt>,
+    held: ReadonlyArray<FramedTrackPiece>,
+  ): DrawnTrack {
+    const layout = new TrackLayout(this.pieceSpecs);
+    for (const { piece, pose, yPlates, rise, frame } of laid)
+      layout.place(piece, pose, yPlates, rise, frame);
+    for (const { catalogIndex, placement, yPlates, frame } of held)
+      layout.place(catalogIndex, placement, yPlates, 0, frame);
+    return this.playTrackOn(layout, TrackGraph.of(layout, this.kernel));
+  }
+
+  private playTrackOn(layout: TrackLayout, graph: TrackGraph): DrawnTrack {
+    const rail = this.mostLaidSystem(layout);
     return {
-      layout: this.combined,
-      graph: this.graph,
+      layout,
+      graph,
       pieces: this.pieces,
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,

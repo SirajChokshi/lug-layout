@@ -850,7 +850,7 @@ import {
   type TrainMember,
   type VehicleFootprint,
 } from "../trains/rail-yard.ts";
-import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
+import { laidPieceRecord, laidPieceRef, type RailTrack } from "../trains/rail-track.ts";
 import { carriedTrains, type CarryingModel } from "../trains/carried-trains.ts";
 import { consistLabel, trainLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
@@ -10575,7 +10575,11 @@ export class Editor implements IEditor, IEditedWorld {
     const trains = this.restoredConsists(stored.consists, (ref, color) =>
       this.readyTarget(ref, color),
     );
-    this.writeTrainFootprints(held, items, trains.poses);
+    const rails =
+      trains.poses.length === 0
+        ? null
+        : await this.layoutLink.settle(() => this.storedRails(stored.shards));
+    this.writeTrainFootprints(held, items, trains.poses, rails);
     this.layoutLink.holdFootprints(
       held.words.subarray(0, held.wordCount),
       held.floats.subarray(0, held.floatCount),
@@ -10594,12 +10598,40 @@ export class Editor implements IEditor, IEditedWorld {
     columns: FootprintColumns,
     items: VersionItems,
     poses: ReadonlyArray<ConsistPose>,
+    rails: RailTrack | null,
   ): void {
     const refs = this.catalog.refs();
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
-      if (pose) this.writeTrainFootprint(columns, items, refs, pose, null);
+      if (pose) this.writeTrainFootprint(columns, items, refs, pose, null, rails);
     }
+  }
+
+  private storedRails(shards: ReadonlyArray<WorldShardV2>): RailTrack | null {
+    const models = shards.flatMap(({ placements }) =>
+      placements.flatMap(({ ref, color, x, z, yPlates, rot }) => {
+        const target = this.readyTarget(ref, color);
+        return target
+          ? [
+              {
+                placeable: this.placeableAt(target.refId),
+                pose: { refId: target.refId, colorId: target.colorId, x, z, yPlates, rot },
+              },
+            ]
+          : [];
+      }),
+    );
+    const lays = (record: TrackRecordV2): boolean => this.laysRecord(record);
+    return this.trackWorld.railsLaidAs(laidOrder(worldTrack(shards).filter(lays)), models);
+  }
+
+  private laysRecord(record: TrackRecordV2): boolean {
+    const drawing = this.trackWorld.drawing();
+    return (
+      drawing !== null &&
+      drawing.laysPiece(record.ref) &&
+      drawing.laidPieces([{ ...record, index: 0 }]).ok
+    );
   }
 
   private writeTrainFootprint(
@@ -10608,6 +10640,7 @@ export class Editor implements IEditor, IEditedWorld {
     refs: ReadonlyArray<string>,
     pose: ConsistPose,
     standing: RailSeat | null,
+    rails: RailTrack | null,
   ): void {
     let item = items.knownTrain(pose);
     if (item < 0) {
@@ -10626,7 +10659,7 @@ export class Editor implements IEditor, IEditedWorld {
     let seat = standing;
     if (seat === null) {
       const members = this.trainMembers(pose);
-      if (members) seat = this.railYard.seatOnRails(members, anchor);
+      if (members) seat = this.railYard.seatOnRails(members, anchor, rails);
     }
     let count = 0;
     if (seat) {
@@ -10712,10 +10745,13 @@ export class Editor implements IEditor, IEditedWorld {
     writeRecordFootprints(columns, items, this.unresolved, this.unresolvedTrack);
     this.trackWorld.drawing()?.writeLaidFootprints(columns, items, TRACK_OUTLINE_UNITS);
     const handles = this.consists.consists();
+    const rails = this.railYard.rails();
     for (let i = 0; i < handles.length; i++) {
       const handle = handles[i];
-      if (handle)
-        this.writeTrainFootprint(columns, items, refs, handle.pose, this.railYard.seatOf(handle));
+      if (handle) {
+        const seat = this.railYard.seatOf(handle);
+        this.writeTrainFootprint(columns, items, refs, handle.pose, seat, rails);
+      }
     }
     const changes = this.versionChanges;
     const comparedNow = this.layoutLink.compareFootprints(
@@ -29432,11 +29468,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? null
         : (this.trackWorld.drawing()?.unallowedThirdParty(records) ?? null);
     if (refused) return { ok: false, issues: [refused] };
-    const drawing = this.trackWorld.drawing();
-    const lays = (record: TrackRecordV2): boolean =>
-      drawing !== null &&
-      drawing.laysPiece(record.ref) &&
-      drawing.laidPieces([{ ...record, index: 0 }]).ok;
+    const lays = (record: TrackRecordV2): boolean => this.laysRecord(record);
     const unresolvedTrack = records
       .filter((record) => !lays(record))
       .map((record) => ({ ...record, ref: this.currentPieceRef(record.ref) }));

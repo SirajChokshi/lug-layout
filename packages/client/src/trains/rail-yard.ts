@@ -320,7 +320,11 @@ export interface IRailYard {
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
   memberOffsets(handle: ConsistHandle): Float64Array | null;
   anchorBehind(handle: ConsistHandle, distanceLdu: number, head: BehindHead): ConsistAnchor | null;
-  seatOnRails(members: ReadonlyArray<TrainMember>, anchor: ConsistAnchor): RailSeat | null;
+  seatOnRails(
+    members: ReadonlyArray<TrainMember>,
+    anchor: ConsistAnchor,
+    rails: RailTrack | null,
+  ): RailSeat | null;
   trial(
     members: ReadonlyArray<TrainMember>,
     anchor: ConsistAnchor,
@@ -1351,8 +1355,11 @@ export class RailYard implements IRailYard {
     return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
   }
 
-  seatOnRails(members: ReadonlyArray<TrainMember>, anchor: ConsistAnchor): RailSeat | null {
-    const rails = this.track;
+  seatOnRails(
+    members: ReadonlyArray<TrainMember>,
+    anchor: ConsistAnchor,
+    rails: RailTrack | null,
+  ): RailSeat | null {
     if (!rails) return null;
     const head = rails.headOf(anchor);
     if (!head) return null;
@@ -1906,7 +1913,7 @@ export class RailYard implements IRailYard {
     aimed: RailHead | null = null,
     recentred = false,
   ): RailSeat | string {
-    const run = this.run;
+    const run = rails === this.track ? this.run : new RailRun(rails.network);
     if (!run) return `${label} has no track to stand on.`;
     const network = rails.network;
     const reach = network.reachBehind(head.edge, head.offsetLdu, prepared.straightLdu);
