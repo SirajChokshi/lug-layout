@@ -337,29 +337,112 @@ it(
   TIMEOUT_MS,
 );
 
-it(
-  "moves two baseplates with the track laid on them and a user's train standing on it, and refuses one of them alone while the train also stands on the other's track",
-  async () => {
-    const { editor, imported, place, select, toggle, drag, lay, track } =
-      await builder(WAGONS_ROOF);
-    const wagons = await imported(WAGONS_FILE, await readFile(WAGONS));
+it.each([
+  { where: "wholly on one baseplate", at: 0, lines: [0], short: true },
+  { where: "across two baseplates", at: PLATE_SPAN / 2, lines: [0], short: false },
+  {
+    where: "across two baseplates on two parallel lines",
+    at: PLATE_SPAN / 2,
+    lines: [-160, 160],
+    short: false,
+  },
+])(
+  "drags one baseplate with its track and a user's whole train standing $where, as one undo step, and a Ctrl-drag moves only the baseplate",
+  async ({ at, lines, short }) => {
+    const {
+      editor,
+      backend,
+      imported,
+      place,
+      select,
+      toggle,
+      drag,
+      lay,
+      track,
+      standing,
+      refusal,
+    } = await builder(WAGONS_ROOF);
+    const file = await readFile(WAGONS);
+    const text = new TextDecoder().decode(file);
+    const wagons = await imported(
+      WAGONS_FILE,
+      short ? new TextEncoder().encode(text.slice(0, text.indexOf("1 0 -640 -79 0"))) : file,
+    );
     await place(BASEPLATE, [0, 0]);
     await place(BASEPLATE, [PLATE_SPAN, 0]);
-    lay([-320, 0], [960, 0]);
-    await place(wagons, [PLATE_SPAN / 2, 0]);
-    select(PLATE_CORNER);
-    const one = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
-    const laid = track();
-    toggle([PLATE_SPAN + 200, -200]);
-    const both = drag(PLATE_CORNER, CLEAR_OF_IT).gesture;
+    for (const z of lines) lay([-320, z], [960, z]);
+    for (const z of lines) await place(wagons, [at, z]);
+    const vehicles = () =>
+      [...backend.vehicles.values()]
+        .map((pose) => [...pose])
+        .toSorted(
+          (a, b) =>
+            Math.round(a[2] ?? 0) - Math.round(b[2] ?? 0) ||
+            Math.round(a[0] ?? 0) - Math.round(b[0] ?? 0),
+        );
+    const before = {
+      standing: standing(),
+      track: track(),
+      vehicles: vehicles(),
+      trains: editor.snapshot().trains,
+      undo: editor.snapshot().history.undoDepth,
+    };
+    expect(before.vehicles.length).toBeGreaterThan(0);
+    expect(before.trains).toHaveLength(lines.length);
 
-    expect(one).toMatchObject({ models: 1, riders: 2 });
-    expect(one).toHaveProperty("refusal", expect.stringContaining(`Select ${WAGONS_FILE} too`));
-    expect(both).toMatchObject({ models: 2, riders: laid.length, trains: 1, refusal: null });
-    expect(track()).not.toEqual(laid);
-    expect(editor.snapshot().trains).toMatchObject([{ onRails: true }]);
+    expect(
+      lines.map((z) => {
+        const along = before.vehicles.filter((pose) => Math.round(pose[2] ?? 0) === z);
+        return {
+          onFirst: along.some((pose) => Math.abs(pose[0] ?? 0) < PLATE_SPAN / 2),
+          onSecond: along.some((pose) => (pose[0] ?? 0) > PLATE_SPAN / 2),
+        };
+      }),
+    ).toEqual(lines.map(() => ({ onFirst: true, onSecond: !short })));
+    const from: Ground = [-200, 280];
+    const to: Ground = [from[0], from[1] + 800];
+    expect(select(from)).toEqual([BASEPLATE]);
+    const moved = drag(from, to).gesture;
+    const after = { standing: standing(), track: track(), vehicles: vehicles() };
+
+    expect(moved).toMatchObject({ models: 1, trains: lines.length, refusal: null });
+    expect(refusal()).toBeNull();
+    expect(after.standing).toEqual([`${BASEPLATE} 0,800 y0`, `${BASEPLATE} ${PLATE_SPAN},0 y0`]);
+    expect(after.vehicles).toHaveLength(before.vehicles.length);
+    after.vehicles.forEach((pose, i) => {
+      const was = before.vehicles[i] ?? [];
+      expect(pose[0]).toBeCloseTo(was[0] ?? 0);
+      expect(pose[2]).toBeCloseTo((was[2] ?? 0) + 800);
+    });
+    expect(editor.snapshot().trains).toEqual(before.trains);
+    expect(editor.snapshot().trains.map((train) => train.onRails)).toEqual(lines.map(() => true));
+    expect(editor.snapshot().history.undoDepth).toBe(before.undo + 1);
+
     editor.undo(0);
-    expect(track()).toEqual(laid);
+    expect({ standing: standing(), track: track(), vehicles: vehicles() }).toEqual({
+      standing: before.standing,
+      track: before.track,
+      vehicles: before.vehicles,
+    });
+    editor.redo(0);
+    expect({ standing: standing(), track: track(), vehicles: vehicles() }).toEqual(after);
+    editor.undo(0);
+
+    select(from);
+    drag(from, to, true);
+    expect({ standing: standing(), track: track(), vehicles: vehicles() }).toEqual({
+      standing: after.standing,
+      track: before.track,
+      vehicles: before.vehicles,
+    });
+
+    editor.undo(0);
+    select(from);
+    toggle([PLATE_SPAN + 200, 280]);
+    const both = drag(from, to).gesture;
+    expect(both).toMatchObject({ models: 2, trains: lines.length, refusal: null });
+    expect(standing()).toEqual([`${BASEPLATE} 0,800 y0`, `${BASEPLATE} ${PLATE_SPAN},800 y0`]);
+    expect(editor.snapshot().trains.map((train) => train.onRails)).toEqual(lines.map(() => true));
   },
   TIMEOUT_MS,
 );

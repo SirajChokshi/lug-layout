@@ -28881,10 +28881,25 @@ export class Editor implements IEditor, IEditedWorld {
     if (models.length + pieces.length === 0) return NO_RIDERS;
     this.settleFacts();
     const hanging: PlacedModel[] = [];
+    const underTrains: number[] = [];
     for (;;) {
-      const carried = this.carriedAlong.with([...models, ...hanging], pieces);
-      const riders = { ...carried, models: [...hanging, ...carried.models] };
-      const laid = this.laidSupportsOf([...pieces, ...carried.pieces]);
+      const carried = this.carriedAlong.with(
+        [...models, ...hanging],
+        underTrains.length === 0 ? pieces : [...pieces, ...underTrains],
+      );
+      const riders = {
+        models: [...hanging, ...carried.models],
+        pieces:
+          underTrains.length === 0
+            ? carried.pieces
+            : [...new Set([...underTrains, ...carried.pieces])].toSorted((a, b) => a - b),
+      };
+      const rest = this.restOfTrackUnderTrains(models, pieces, riders);
+      if (rest.length > 0) {
+        underTrains.push(...rest);
+        continue;
+      }
+      const laid = this.laidSupportsOf([...pieces, ...riders.pieces]);
       const stranding = this.strandedBy([...models, ...riders.models], NO_SWAPPING, laid);
       if (stranding.kind === "none") return { ...riders, strandsNone: true };
       const next = this.searchModels.get(stranding.rider.searchId);
@@ -28893,6 +28908,55 @@ export class Editor implements IEditor, IEditedWorld {
       }
       hanging.push(next);
     }
+  }
+
+  private restOfTrackUnderTrains(
+    picked: ReadonlyArray<PlacedModel>,
+    laid: ReadonlyArray<number>,
+    riders: CarriedAlong,
+  ): ReadonlyArray<number> {
+    const track = this.trackWorld.drawing();
+    const trains = this.railYard.trains();
+    if (!track || trains.length === 0 || riders.models.length + riders.pieces.length === 0)
+      return [];
+    const count = this.trackWorld.pieceCount;
+    const carried = new Set(riders.pieces);
+    const moving = new Set([...laid, ...riders.pieces]);
+    const models = [...picked, ...riders.models];
+    const rest: number[] = [];
+    for (const { handle } of trains) {
+      const seat = this.railYard.seatOf(handle);
+      if (!seat) continue;
+      let ridesAlong = false;
+      let movable = true;
+      const remaining: number[] = [];
+      for (const placement of seat.pieces) {
+        if (
+          carried.has(placement) ||
+          this.carrierMember(riders.models, count, placement) !== null
+        ) {
+          ridesAlong = true;
+        }
+        if (moving.has(placement) || this.carrierMember(models, count, placement) !== null)
+          continue;
+        if (
+          placement < 0 ||
+          placement >= count ||
+          this.layers.isLocked(track.pieceLayer(placement))
+        ) {
+          movable = false;
+        } else {
+          remaining.push(placement);
+        }
+      }
+      if (!ridesAlong || !movable) continue;
+      for (const placement of remaining) {
+        rest.push(placement);
+        moving.add(placement);
+        carried.add(placement);
+      }
+    }
+    return rest;
   }
 
   private groupEdit(
