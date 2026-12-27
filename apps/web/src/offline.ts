@@ -1,4 +1,4 @@
-import type { IEditor, IStarterWorlds } from "@brr/client";
+import { assetCacheWrites, type IEditor, type IStarterWorlds } from "@brr/client";
 
 const RESOURCE_TIMING_ENTRIES = 10_000;
 const OPENED = { opened: true } as const;
@@ -82,9 +82,29 @@ function whenWorldOpens(editor: OpeningEditor, welcome: Welcome, opened: () => v
 export function keepEditorOffline(editor: OpeningEditor, welcome: Welcome): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   performance.setResourceTimingBufferSize(RESOURCE_TIMING_ENTRIES);
+  window.addEventListener("pagehide", handOffPendingWrites);
+  void navigator.serviceWorker.ready.then((registration) => {
+    activeWorker = registration.active;
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") handOffPendingWrites();
+  });
   whenWorldOpens(editor, welcome, () => {
     tellEditorOpened();
     keepLaterResources();
     register().catch(() => undefined);
   });
+}
+
+let activeWorker: ServiceWorker | null = null;
+
+function handOffPendingWrites(): void {
+  const worker = navigator.serviceWorker.controller ?? activeWorker;
+  if (!worker) return;
+  const files: Array<{ url: string; bytes: Uint8Array<ArrayBuffer> }> = [];
+  for (const file of assetCacheWrites.files()) {
+    if (file.url === null) continue;
+    files.push({ url: new URL(file.url, location.href).href, bytes: file.bytes });
+  }
+  if (files.length > 0) worker.postMessage({ keepPendingAssets: files }, []);
 }

@@ -493,12 +493,62 @@ addEventListener("activate", (event) => {
   (event as unknown as LifetimeEvent).waitUntil(retireOldBuilds().then(() => clients.claim()));
 });
 
+let handedOff: Promise<void> = Promise.resolve();
+
+function pendingAssets(
+  data: unknown,
+): ReadonlyArray<{ url: string; bytes: Uint8Array<ArrayBuffer> }> | null {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !("keepPendingAssets" in data) ||
+    !Array.isArray(data.keepPendingAssets)
+  )
+    return null;
+  const files: Array<{ url: string; bytes: Uint8Array<ArrayBuffer> }> = [];
+  for (const file of data.keepPendingAssets as unknown[]) {
+    if (
+      typeof file === "object" &&
+      file !== null &&
+      "url" in file &&
+      typeof file.url === "string" &&
+      isData(file.url) &&
+      "bytes" in file &&
+      file.bytes instanceof Uint8Array &&
+      file.bytes.buffer instanceof ArrayBuffer
+    ) {
+      files.push({ url: file.url, bytes: new Uint8Array(file.bytes) });
+    }
+  }
+  return files;
+}
+
+async function keepPendingAssets(
+  files: ReadonlyArray<{ url: string; bytes: Uint8Array<ArrayBuffer> }>,
+): Promise<void> {
+  const cache = await caches.open(DATA_CACHE);
+  await Promise.all(
+    files.map(async ({ url, bytes }) => {
+      const claim = await claimDataWrite(url);
+      if ("kept" in claim) return;
+      try {
+        await cache.put(url, new Response(bytes));
+      } catch {
+        return;
+      } finally {
+        claim.written();
+      }
+    }),
+  );
+  await noteReads(files.map((file) => file.url));
+}
+
 addEventListener("fetch", (raw) => {
   const event = raw as unknown as WorkerFetchEvent;
   const { request } = event;
   if (request.method !== "GET") return;
   if (request.mode === "navigate") {
-    event.respondWith(shellFirstOffline(request));
+    event.respondWith(handedOff.then(() => shellFirstOffline(request)));
     return;
   }
   const url = new URL(request.url);
@@ -506,7 +556,8 @@ addEventListener("fetch", (raw) => {
     event.respondWith(cacheFirst(request, SHELL_CACHE, event));
     return;
   }
-  if (isData(url.href)) event.respondWith(cacheFirst(request, DATA_CACHE, event));
+  if (isData(url.href))
+    event.respondWith(handedOff.then(() => cacheFirst(request, DATA_CACHE, event)));
 });
 
 function preparedUrls(data: unknown): readonly string[] | null {
@@ -517,6 +568,12 @@ function preparedUrls(data: unknown): readonly string[] | null {
 addEventListener("message", (raw) => {
   const event = raw as unknown as WorkerMessageEvent;
   const [reply] = event.ports;
+  const pending = pendingAssets(event.data);
+  if (pending !== null) {
+    handedOff = handedOff.then(() => keepPendingAssets(pending)).catch(() => undefined);
+    event.waitUntil(handedOff);
+    return;
+  }
   const prepared = preparedUrls(event.data);
   if (prepared !== null && reply !== undefined) {
     const message = event.data as {

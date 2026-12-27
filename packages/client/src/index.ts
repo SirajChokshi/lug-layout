@@ -65,6 +65,7 @@ export type {
   StartedCatalog,
 } from "./catalog/placeable-catalog.ts";
 export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
+export { assetCacheWrites } from "./catalog/caching-asset-fetcher.ts";
 export type {
   ClubFolderFile,
   ClubItem,

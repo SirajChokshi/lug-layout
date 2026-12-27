@@ -1,3 +1,4 @@
+import { assetCacheWrites } from "../catalog/caching-asset-fetcher.ts";
 import type { ImportProgressWatcher } from "../catalog/import-progress-relay.ts";
 import { builderArchive, returnBuilderArchive, type BuilderFormat } from "./builder-handoff.ts";
 import {
@@ -2263,6 +2264,7 @@ export class WorldSession implements IWorldSession {
       return await store();
     } catch (error) {
       if (!storageIsFull(error)) throw error;
+      assetCacheWrites.forget();
       await clearSavedCoverage();
       await Promise.all([
         ...[this.assets, this.bakes].map((cache) => cache.clear().catch(() => undefined)),

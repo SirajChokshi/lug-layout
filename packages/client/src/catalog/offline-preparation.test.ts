@@ -216,6 +216,8 @@ async function setup() {
       Request,
       Response,
       Headers,
+      Uint8Array,
+      ArrayBuffer,
       setTimeout,
       clearTimeout,
       Promise,
@@ -339,6 +341,11 @@ async function setup() {
     kitPart,
     incidental,
     startWorker,
+    handOff: (url: string, body: string): Promise<void> =>
+      dispatch("message", {
+        data: { keepPendingAssets: [{ url, bytes: encoder.encode(body) }] },
+        ports: [],
+      }),
     fetchOffline: async (url: string): Promise<Response | undefined> => {
       let response: Promise<Response> | undefined;
       await dispatch("fetch", {
@@ -387,6 +394,20 @@ describe("offline preparation", () => {
     expect(await s.data.match(s.kitPart)).toBeDefined();
     for (const part of s.parts) expect(await s.data.match(part)).toBeDefined();
     expect(await s.data.match(s.incidental)).toBeUndefined();
+    await s.preparation.check();
+    expect(s.report().ready).toBe(true);
+  });
+
+  it("serves parts handed off on an early reload beside the prepared files", async () => {
+    const s = await setup();
+    await s.preparation.download();
+    s.files.clear();
+
+    const handed = s.handOff(s.incidental, "handed off");
+    const served = await s.fetchOffline(s.incidental);
+    await handed;
+
+    expect(await served?.text()).toBe("handed off");
     await s.preparation.check();
     expect(s.report().ready).toBe(true);
   });

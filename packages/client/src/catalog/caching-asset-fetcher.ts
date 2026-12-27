@@ -1,9 +1,14 @@
-import { AssetResponseError, NETWORK_ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import {
+  AssetResponseError,
+  BUNDLE_BASE_URL,
+  NETWORK_ASSET_FETCHER,
+  type IAssetFetcher,
+} from "@brr/catalog";
 import { BundleIndex, contentDigestOf } from "@brr/schema/bundle";
 import { BUNDLE_MANIFEST_FILE_PATTERN, isContentAddressedPath } from "@brr/schema/bundle-pointer";
 import { decode } from "@brr/schema/decode";
 import { ASSET_CACHE, contentSha256, type IAssetCache } from "@brr/storage";
-import { inject, injectable } from "inversify";
+import { inject, injectable, optional } from "inversify";
 
 const utf8 = new TextDecoder();
 
@@ -24,6 +29,38 @@ function isBundleIndex(bytes: Uint8Array): boolean {
   }
 }
 
+export interface PendingAssetWrite {
+  readonly url: string | null;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+const pendingWrites = new Set<PendingAssetWrite>();
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+export const assetCacheWrites = {
+  pending(): boolean {
+    return pendingWrites.size > 0;
+  },
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  files(): ReadonlyArray<PendingAssetWrite> {
+    return [...pendingWrites];
+  },
+  forget(): void {
+    if (pendingWrites.size === 0) return;
+    pendingWrites.clear();
+    notify();
+  },
+};
+
 @injectable()
 export class CachingAssetFetcher implements IAssetFetcher {
   private readonly manifestsServedFromCache = new Set<string>();
@@ -31,7 +68,21 @@ export class CachingAssetFetcher implements IAssetFetcher {
   constructor(
     @inject(NETWORK_ASSET_FETCHER) private readonly network: IAssetFetcher,
     @inject(ASSET_CACHE) private readonly cache: IAssetCache,
+    @inject(BUNDLE_BASE_URL) @optional() private readonly baseUrl: string | null = null,
   ) {}
+
+  private keep(path: string, bytes: Uint8Array<ArrayBuffer>): void {
+    const entry: PendingAssetWrite = {
+      url: this.baseUrl === null ? null : `${this.baseUrl.replace(/\/$/u, "")}/${path}`,
+      bytes,
+    };
+    pendingWrites.add(entry);
+    if (pendingWrites.size === 1) notify();
+    const done = (): void => {
+      if (pendingWrites.delete(entry) && pendingWrites.size === 0) notify();
+    };
+    void this.cache.put(path, bytes).then(done, done);
+  }
 
   async bytes(path: string): Promise<ArrayBuffer> {
     return (await this.read(path)).buffer;
@@ -55,7 +106,7 @@ export class CachingAssetFetcher implements IAssetFetcher {
       }
     }
     const bytes = await this.download(path);
-    if (isBundleIndex(bytes)) void this.cache.put(path, bytes);
+    if (isBundleIndex(bytes)) this.keep(path, bytes);
     return bytes;
   }
 
@@ -63,14 +114,14 @@ export class CachingAssetFetcher implements IAssetFetcher {
     const hit = await this.cache.get(path);
     if (hit !== undefined && (await matchesAddress(path, hit))) return hit;
     const bytes = await this.download(path);
-    if (await matchesAddress(path, bytes)) void this.cache.put(path, bytes);
+    if (await matchesAddress(path, bytes)) this.keep(path, bytes);
     return bytes;
   }
 
   private async networkFirst(path: string): Promise<Uint8Array<ArrayBuffer>> {
     try {
       const bytes = await this.download(path);
-      void this.cache.put(path, bytes);
+      this.keep(path, bytes);
       return bytes;
     } catch (error) {
       if (error instanceof AssetResponseError) throw error;
