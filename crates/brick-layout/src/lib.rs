@@ -23,6 +23,7 @@ pub mod placed;
 pub mod plugin;
 pub mod pose;
 pub mod probes;
+pub mod rect_fit;
 pub mod rest;
 pub mod shapes;
 pub mod side_flush;

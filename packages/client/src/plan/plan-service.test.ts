@@ -28,6 +28,7 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { serveRunFramesInTests } from "../edit/run-frame-judge.test-support.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
@@ -1037,6 +1038,29 @@ function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
 
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const { plans } = planService();
+  const hall = {
+    name: "Club hall",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 750,
+    footprint: { roomWidthMm: 1000, roomDepthMm: 1000, tables: [], obstacles: [] },
+  };
+
+  for (const record of [hall, hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
+  ]);
+});
+
 it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -1283,4 +1307,40 @@ it("drops a waiting plan edit that fails, says so, and still applies the ones be
   expect(plans.editsWaiting()).toBe(false);
   expect(raised).toHaveLength(1);
   expect(raised[0]).toThrow("the table is gone");
+});
+
+it("fits a drawn table to a user's module through the plan worker and discards an answer made before the module moved", async () => {
+  serveRunFramesInTests();
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1920, maxZ: 1280 });
+  const place = (minX: number): void => {
+    const delta = new PlanDelta();
+    writeFullRebuild(delta, [myModule(1, minX)], null);
+    plans.apply(delta);
+  };
+  place(0);
+  expect(plans.fittedTable(planId, tableId)).toBeNull();
+  place(640);
+  plans.fitTable(planId, tableId);
+  expect(plans.regionView(planId).tables[0]?.surface).toEqual({
+    minX: 0,
+    minZ: 0,
+    maxX: 1920,
+    maxZ: 1280,
+  });
+  await vi.waitFor(() =>
+    expect(plans.fittedTable(planId, tableId)).toEqual({
+      minX: 640,
+      minZ: 0,
+      maxX: 1280,
+      maxZ: 640,
+    }),
+  );
+  plans.fitTable(planId, tableId);
+  expect(plans.regionView(planId).tables[0]?.surface).toEqual({
+    minX: 640,
+    minZ: 0,
+    maxX: 1280,
+    maxZ: 640,
+  });
 });

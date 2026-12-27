@@ -56,25 +56,25 @@ export class BlockKeeper {
   chainLength = 0;
   readonly placementOwner: Int32Array;
   readonly blockHeldPieces: Int32Array;
-  readonly arrivals: Uint32Array;
-  readonly targetBlock: Int32Array;
-  readonly clearAheadLdu: Float64Array;
-  readonly heldBy: Int32Array;
+  arrivals: Uint32Array;
+  targetBlock: Int32Array;
+  clearAheadLdu: Float64Array;
+  heldBy: Int32Array;
   private readonly placementHolders: Int32Array;
-  private readonly trainHolds: Int32Array;
+  private trainHolds: Int32Array;
   private readonly span = new Float64Array(3);
   private gap = Number.POSITIVE_INFINITY;
   private gapBy = NO_TRAIN;
   private readonly ringCapacity: number;
-  private readonly ringEdge: Int32Array;
-  private readonly ringStartS: Float64Array;
-  private readonly ringFloor: Int32Array;
-  private readonly ringHead: Int32Array;
-  private readonly ringNext: Int32Array;
-  private readonly frontSeq: Int32Array;
-  private readonly heldEndS: Float64Array;
-  private readonly placed: Uint8Array;
-  private readonly mode: Uint8Array;
+  private ringEdge: Int32Array;
+  private ringStartS: Float64Array;
+  private ringFloor: Int32Array;
+  private ringHead: Int32Array;
+  private ringNext: Int32Array;
+  private frontSeq: Int32Array;
+  private heldEndS: Float64Array;
+  private placed: Uint8Array;
+  private mode: Uint8Array;
   private readonly route: Int32Array;
   private readonly reverseRoute: Int32Array;
   private readonly reverseFromOffset = new Float64Array(1);
@@ -85,7 +85,7 @@ export class BlockKeeper {
   constructor(
     readonly blocks: BlockMap,
     private readonly planner: RoutePlanner,
-    readonly trainCapacity: number,
+    private trainCapacity: number,
   ) {
     const { graph } = blocks;
     this.placementOwner = new Int32Array(graph.placementCount).fill(NO_TRAIN);
@@ -169,6 +169,65 @@ export class BlockKeeper {
         throw new Error(`train ${train} overlaps track held by train ${other}`);
       }
     }
+  }
+
+  regroup(
+    changed: ReadonlyArray<number>,
+    trails: ReadonlyArray<ReadonlyArray<number>>,
+    trains: KeeperTrainBodies,
+    absorbed: number,
+    survivor: number,
+  ): void {
+    for (const train of changed) {
+      if (train >= this.trainCapacity) this.grow(train + 1);
+      if (this.placed[train] === 1) {
+        while ((this.ringNext[train] ?? 0) > (this.ringHead[train] ?? 0)) this.dropOldest(train);
+      }
+      this.placed[train] = 0;
+      this.mode[train] = MODE_MANUAL;
+      this.targetBlock[train] = NO_BLOCK;
+      this.heldBy[train] = NO_TRAIN;
+      this.clearAheadLdu[train] = Number.POSITIVE_INFINITY;
+      this.arrivals[train] = 0;
+    }
+    if (absorbed !== NO_TRAIN) {
+      for (let t = 0; t < this.trainCapacity; t++) {
+        if (this.heldBy[t] === absorbed) this.heldBy[t] = survivor;
+      }
+    }
+    changed.forEach((train, k) => {
+      const trail = trails[k] ?? [];
+      if (trail.length === 0) return;
+      trains.solveBody(train);
+      const length = trains.trainBodyLength[train] ?? 0;
+      let covered = trains.trainOffset[train] ?? 0;
+      let count = 1;
+      this.route[0] = trail[0] ?? 0;
+      while (covered < length && count < trail.length) {
+        const edge = trail[count] ?? NO_EDGE;
+        this.route[count++] = edge;
+        covered += this.blocks.edgeLengthLdu[edge] ?? 0;
+      }
+      this.holdBody(train, count, trains);
+    });
+  }
+
+  private grow(capacity: number): void {
+    this.trainHolds = grownArray(this.trainHolds, capacity * this.blocks.graph.placementCount);
+    this.ringEdge = grownArray(this.ringEdge, capacity * this.ringCapacity);
+    this.ringStartS = grownArray(this.ringStartS, capacity * this.ringCapacity);
+    this.ringFloor = grownArray(this.ringFloor, capacity);
+    this.ringHead = grownArray(this.ringHead, capacity);
+    this.ringNext = grownArray(this.ringNext, capacity);
+    this.frontSeq = grownArray(this.frontSeq, capacity);
+    this.heldEndS = grownArray(this.heldEndS, capacity);
+    this.placed = grownArray(this.placed, capacity);
+    this.mode = grownArray(this.mode, capacity);
+    this.arrivals = grownArray(this.arrivals, capacity);
+    this.targetBlock = grownArray(this.targetBlock, capacity, NO_BLOCK);
+    this.clearAheadLdu = grownArray(this.clearAheadLdu, capacity, Number.POSITIVE_INFINITY);
+    this.heldBy = grownArray(this.heldBy, capacity, NO_TRAIN);
+    this.trainCapacity = capacity;
   }
 
   turnRound(train: number, trains: KeeperTrainBodies): void {
@@ -767,4 +826,16 @@ export class BlockKeeper {
     for (let i = 1; i < count; i++) this.append(train, this.route[i] ?? 0);
     this.mode[train] = MODE_ROUTED;
   }
+}
+
+export function grownArray<T extends Int32Array | Float64Array | Uint8Array | Uint32Array>(
+  array: T,
+  length: number,
+  fill = 0,
+): T {
+  const Constructor = array.constructor as new (length: number) => T;
+  const next = new Constructor(length);
+  next.fill(fill);
+  next.set(array as T);
+  return next;
 }

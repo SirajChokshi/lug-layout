@@ -114,6 +114,7 @@ import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
 import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
+import { ChunkRenderOrigin } from "./chunk-render-origin.ts";
 import {
   DisplayGround,
   GROUND_CENTRE_X,
@@ -1522,6 +1523,7 @@ class ChunkRecord {
       mesh.matrixWorld = group.matrixWorld;
     }
     children.length = this.meshCount;
+    this.meshes.length = this.meshCount;
   }
 
   detachRows(): void {
@@ -1529,6 +1531,8 @@ class ChunkRecord {
     for (const child of group.children) {
       if (child.parent === group) child.parent = null;
     }
+    group.children.length = 0;
+    this.meshes.length = 0;
   }
 
   dispose(): void {
@@ -1959,6 +1963,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostPosed = false;
   private forcedTier: number | null = null;
   private readonly farModelNodes = new Map<number, FarModelNode>();
+  private readonly farModelChunks = new Map<number, number>();
   private farModelList: FarModelNode[] = [];
   private readonly farModelMatrix = new Float32Array(MATRIX4_FLOATS);
   private linearColors = new Float32Array(0);
@@ -1969,6 +1974,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private colorLookSlot = new Uint8Array(0);
   private readonly chunks = new Map<number, ChunkRecord>();
   private readonly retiredRows = new RetiredRows();
+  private releaseRetiredRowsAfterFrame = false;
   private readonly spareRecords: ChunkRecord[] = [];
   private readonly pageScratch = new PageWriteScratch();
   private readonly needsMatch = new NeedsMatch(TIER_COUNT);
@@ -1981,6 +1987,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly bufferTally = new GpuBufferTally();
   private focalLengthPx = 1;
   private renderOriginX = 0;
+  private readonly chunkRenderOrigin = new ChunkRenderOrigin();
   private renderOriginZ = 0;
   private readonly view = new Float64Array(BACKEND_VIEW_FLOATS);
   private readonly planScale = new Float64Array(PLAN_SCALE_FLOATS);
@@ -2559,6 +2566,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
         }),
     );
+    this.chunkRenderOrigin.install(renderer);
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
@@ -2658,9 +2666,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.shadowStale = true;
   }
 
-  private staleTierShadows(left: number): void {
-    if (left === TIER_FAR) this.staleShadows();
+  private staleTierShadows(record: ChunkRecord): void {
+    if (record.tier === TIER_FAR && this.farModelChunks.has(record.key)) this.staleShadows();
     else this.restShadowsStale = true;
+  }
+
+  private countFarModelChunks(node: FarModelNode, change: number): void {
+    for (let i = 0; i < node.chunkKeys.length; i++) {
+      const key = node.chunkKeys[i] ?? 0;
+      const count = (this.farModelChunks.get(key) ?? 0) + change;
+      if (count > 0) this.farModelChunks.set(key, count);
+      else this.farModelChunks.delete(key);
+    }
   }
 
   private refreshShadows(): void {
@@ -2965,6 +2982,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const node of this.farModelList) disposeDescendants(node.group);
     this.farModelHolders.clear();
     this.farModelNodes.clear();
+    this.farModelChunks.clear();
     this.farModelPlacements.clear();
     this.farModelList = [];
     this.setGhost(null);
@@ -3253,7 +3271,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     group.updateMatrixWorld(true);
   }
 
-  private placeChunk(key: number, page: InstancePage): void {
+  private placeChunk(key: number, page: InstancePage, tierRebuild = false): void {
     this.changed = true;
     const record = this.chunks.get(key);
     if (!record) throw new Error(`chunk ${key} is not placed`);
@@ -3293,9 +3311,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.settleOwners();
     this.maskStandIns(record);
     this.placeGroup(record.group, page.originX, page.originZ);
+    this.chunkRenderOrigin.add(record.group, page.originX, page.originZ);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
-    this.staleShadows();
+    if (tierRebuild) this.restShadowsStale = true;
+    else this.staleShadows();
     this.disposeRetiredRowsWhenHeadless();
   }
 
@@ -3308,6 +3328,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (current) return record.needs;
     const found = record.earlierNeeds.swap(earlier, record.needs);
     return found ?? pageNeeds(page, this.tiered);
+  }
+
+  releaseRetiredRows(): void {
+    if (!this.renderer) {
+      this.retiredRows.disposeAll();
+      return;
+    }
+    this.releaseRetiredRowsAfterFrame = true;
+    this.changed = true;
   }
 
   private disposeRetiredRowsWhenHeadless(): void {
@@ -4635,17 +4664,23 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     boxes: ReadonlyArray<WorldBox>,
     make: () => Group | LineSegments,
   ): Anchored[] {
+    const retain = group === this.hoverGroup;
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
       if (!extra) continue;
+      if (retain) {
+        extra.object.visible = false;
+        continue;
+      }
       group.remove(extra.object);
       extra.object.dispose();
       disposeDescendants(extra.object);
     }
-    return boxes.map((box, i) => {
+    const fitted: Anchored[] = boxes.map((box, i) => {
       const reused = shown[i]?.object;
       const lines = reused ?? make();
       if (!reused) group.add(lines);
+      if (retain) lines.visible = true;
       lines.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
       lines.position.y = (box.minY + box.maxY) / 2;
       const anchored = {
@@ -4656,6 +4691,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(anchored);
       return anchored;
     });
+    if (retain) {
+      for (let i = boxes.length; i < shown.length; i++) {
+        const extra = shown[i];
+        if (extra) fitted.push(extra);
+      }
+    }
+    return fitted;
   }
 
   private positionAnchored(anchored: Anchored): void {
@@ -5066,7 +5108,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const halfHeightChanged = flat && halfHeight !== view[VIEW_PLAN_HALF_HEIGHT];
     const viewChanged = eyeMoved || targetMoved || cameraChanged || halfHeightChanged;
     const tiersChanged = cameraChanged || (flat ? halfHeightChanged : eyeMoved);
-    if (eyeMoved) this.eyeMoveUnstamped = true;
+    if (eyeMoved || targetMoved) this.eyeMoveUnstamped = true;
     if (viewChanged) {
       this.changed = true;
       this.shadowFitStale = true;
@@ -5117,8 +5159,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private followEye(): void {
-    const chunkX = chunkOfAt(this.view, VIEW_EYE_X);
-    const chunkZ = chunkOfAt(this.view, VIEW_EYE_Z);
+    const chunkX = chunkOfAt(this.view, VIEW_AT_X);
+    const chunkZ = chunkOfAt(this.view, VIEW_AT_Z);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
     const far =
@@ -5128,6 +5170,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const started = performance.now();
     this.renderOriginX = chunkX * CHUNK_LDU;
     this.renderOriginZ = chunkZ * CHUNK_LDU;
+    this.chunkRenderOrigin.set(this.renderOriginX, this.renderOriginZ);
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (record) this.placeGroup(record.group, record.page.originX, record.page.originZ);
@@ -5178,8 +5221,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private eyeInOriginChunk(): boolean {
     return (
-      chunkOfAt(this.view, VIEW_EYE_X) === this.renderOriginX / CHUNK_LDU &&
-      chunkOfAt(this.view, VIEW_EYE_Z) === this.renderOriginZ / CHUNK_LDU
+      chunkOfAt(this.view, VIEW_AT_X) === this.renderOriginX / CHUNK_LDU &&
+      chunkOfAt(this.view, VIEW_AT_Z) === this.renderOriginZ / CHUNK_LDU
     );
   }
 
@@ -5245,6 +5288,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.farModelHolders.remove(existing.group);
       disposeDescendants(existing.group);
       this.farModelNodes.delete(id);
+      this.countFarModelChunks(existing, -1);
       this.farModelList = this.farModelList.filter((node) => node !== existing);
     }
     this.farModelPlacements.delete(id);
@@ -5278,6 +5322,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ...placement.chunkKeys,
     ]);
     this.farModelNodes.set(id, node);
+    this.countFarModelChunks(node, 1);
     this.farModelList.push(node);
     this.farModelHolders.add(group, id);
     this.dirtyOwners.add(id + 1);
@@ -5317,7 +5362,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (tier === record.tier && studs === record.studsShown) continue;
       this.changed = true;
       if (tier !== record.tier) {
-        this.staleTierShadows(record.tier);
+        this.staleTierShadows(record);
         this.chunkTiersChanged(record);
         this.retieredRecords.push(record);
         if (record.needsRebuild) {
@@ -5333,7 +5378,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < this.rebuildKeys.length; i++) {
       const key = this.rebuildKeys[i] ?? 0;
       const record = this.chunks.get(key);
-      if (record) this.placeChunk(key, record.page);
+      if (record) this.placeChunk(key, record.page, true);
     }
     this.rebuildKeys.length = 0;
     if (this.retieredRecords.length > 0) this.retryOutOfRoom(this.chunkMerging);
@@ -5454,7 +5499,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.chunkMerging.disposeSpare();
     }
     this.draw(renderer);
-    this.retiredRows.settle();
+    if (this.releaseRetiredRowsAfterFrame) {
+      this.releaseRetiredRowsAfterFrame = false;
+      this.retiredRows.disposeAll();
+    } else {
+      this.retiredRows.settle();
+    }
     out.drawCalls = renderer.info.render.drawCalls;
     out.triangles = renderer.info.render.triangles;
     out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;

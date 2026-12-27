@@ -54,6 +54,7 @@ it("counts the parts list only after the next frame has been shown", async () =>
       selectionLabel: null,
       plans: container.get(PLAN_SERVICE),
       thumbnails: null,
+      onShow: () => {},
       roster: container.get(CONTRIBUTOR_ROSTER),
     }),
   );
@@ -84,6 +85,7 @@ it("groups the parts list's scope choices under one name", () => {
       selectionLabel: null,
       plans,
       thumbnails: null,
+      onShow: () => {},
     }),
   );
 
@@ -139,6 +141,7 @@ function panelIn(container: Container) {
     selectionLabel: null,
     plans: container.get(PLAN_SERVICE),
     thumbnails: null,
+    onShow: () => {},
   };
   const listed = vi.spyOn(service, "billOfMaterials");
   const { rerender } = render(createElement("div"));
@@ -249,6 +252,7 @@ it("lists every left-out piece of an imported layout, counting two of one name a
       selectionLabel: null,
       plans: null,
       thumbnails: null,
+      onShow: () => {},
     }),
   );
   const rows = await screen.findAllByText("2× Straight from club.bbm: it is tipped 5 degrees");

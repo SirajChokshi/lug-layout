@@ -558,7 +558,11 @@ export class BrickCompiler {
       }),
     );
     const response = answered(reply);
-    for (const path of delta?.files ?? []) this.sentFiles.add(path);
+    for (const path of delta?.files ?? []) {
+      if (!(path.startsWith("parts/brr-model-track-") && path.endsWith(".dat"))) {
+        this.sentFiles.add(path);
+      }
+    }
     for (const path of delta?.absent ?? []) this.sentAbsent.add(path);
     for (const reference of records?.files.keys() ?? []) this.sentRecords.add(reference);
     return { reply, response };

@@ -1099,3 +1099,44 @@ fn a_model_whose_train_wheels_dip_below_its_track_rests_on_its_lowest_point() {
     assert_eq!(ring.cells.bottom_y, -2.0);
     assert_eq!(wheel_only.cells.bottom_y, -2.0);
 }
+
+#[test]
+fn a_users_model_of_several_tiles_stands_only_on_the_anti_studs_at_its_underside() {
+    let bench = Bench::new();
+    for (name, text) in [
+        (
+            "as written",
+            "0 My tile mosaic
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 2412b.dat
+1 47 0 0 20 1 0 0 0 1 0 0 0 1 2412b.dat
+1 1 30 0 0 1 0 0 0 1 0 0 0 1 98138.dat
+1 2 0 -8 0 1 0 0 0 1 0 0 0 1 2412b.dat
+",
+        ),
+        (
+            "turned",
+            "0 My tile mosaic, turned
+1 4 40 0 -20 0 0 1 0 1 0 -1 0 0 2412b.dat
+1 47 60 0 -20 0 0 1 0 1 0 -1 0 0 2412b.dat
+1 1 40 0 -50 0 0 1 0 1 0 -1 0 0 98138.dat
+1 2 40 -8 -20 0 0 1 0 1 0 -1 0 0 2412b.dat
+",
+        ),
+    ] {
+        let StandingCells { cells, stands_on } = bench.standing_cells(text);
+        assert_eq!(stands_on.len(), 5, "{name}");
+        let footing: BTreeSet<(usize, usize)> = cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .zip(cells.footing.cell.iter().copied())
+            .collect();
+        assert_eq!(footing, stands_on, "{name}: footing");
+        let footprint: BTreeSet<usize> = cells.footprint.iter().copied().collect();
+        let receptors: BTreeSet<usize> = stands_on.iter().map(|&(_, cell)| cell).collect();
+        assert_eq!(footprint.len(), 5, "{name}");
+        assert_eq!(footprint, receptors, "{name}: footprint");
+        assert!(cells.flat.is_empty(), "{name}");
+    }
+}

@@ -395,6 +395,7 @@ export interface ISceneBackend {
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
+  releaseRetiredRows?(): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;
   setGhost(
     model: ChunkInstances | null,

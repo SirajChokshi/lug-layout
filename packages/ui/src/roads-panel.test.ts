@@ -1,9 +1,9 @@
 import { EDITOR, EDITOR_CAMERA, mainThreadModules, type RoadIssueView } from "@brr/client";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
-import { RoadsPanel } from "./roads-panel.tsx";
+import { createElement, Fragment } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import { RoadChecks, RoadsPanel } from "./roads-panel.tsx";
 
 afterEach(cleanup);
 
@@ -46,7 +46,7 @@ function roadsPanel(): (
   const camera = container.get(EDITOR_CAMERA);
   const snapshot = editor.snapshot();
   return (toLookAt) =>
-    createElement(RoadsPanel, {
+    createElement(RoadChecks, {
       editor,
       camera,
       snapshot: {
@@ -114,12 +114,18 @@ function shownFor(cells: { readonly mismatchedCells: number }) {
       issue("open", 2),
     ],
   };
+  vi.spyOn(editor, "editingRoad", "get").mockReturnValue(true);
   const { container: root } = render(
-    createElement(RoadsPanel, {
-      editor,
-      camera: container.get(EDITOR_CAMERA),
-      snapshot: { ...snapshot, roads },
-    }),
+    createElement(
+      Fragment,
+      null,
+      createElement(RoadsPanel, { editor, snapshot: { ...snapshot, roads } }),
+      createElement(RoadChecks, {
+        editor,
+        camera: container.get(EDITOR_CAMERA),
+        snapshot: { ...snapshot, roads },
+      }),
+    ),
   );
   return {
     counts: Array.from(root.querySelectorAll(".road-key li"), (row) => row.textContent),

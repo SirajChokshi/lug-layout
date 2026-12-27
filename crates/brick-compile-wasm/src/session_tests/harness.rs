@@ -315,7 +315,7 @@ pub struct Records<'a> {
 }
 
 pub struct Compiler {
-    session: Session,
+    pub(super) session: Session,
     key: String,
     custom: HashMap<String, String>,
     held: Vec<(String, Vec<u8>)>,
@@ -394,9 +394,23 @@ impl Compiler {
             .difference(&self.sent_absent)
             .map(String::as_str)
             .collect();
-        let unsent_files: Vec<(&str, &[u8])> = self.held[self.sent_files..]
+        let requested_parts: Vec<&str> = request["query"]["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let unsent_files: Vec<(&str, &[u8])> = self
+            .held
             .iter()
-            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+            .enumerate()
+            .filter(|(index, (path, _))| {
+                *index >= self.sent_files
+                    || requested_parts.iter().any(|part| {
+                        part.starts_with("brr-model-track-") && *path == format!("parts/{part}.dat")
+                    })
+            })
+            .map(|(_, (path, bytes))| (path.as_str(), bytes.as_slice()))
             .collect();
         let mut frame =
             Frame::default()

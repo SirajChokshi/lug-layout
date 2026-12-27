@@ -1323,7 +1323,12 @@ export class LayoutLink {
         this.runFrameWaits.set(ticket, waiting);
         this.owedReplies++;
         try {
-          this.engine({ op: "runFrameJudge", ticket, input: waiting.input });
+          this.engine({
+            op: "runFrameJudge",
+            ticket,
+            input: waiting.input,
+            ...(waiting.fit ? { fit: true as const } : {}),
+          });
         } catch {
           this.runFrameWaits.delete(ticket);
           this.owedReplies--;
@@ -2647,19 +2652,25 @@ export class LayoutLink {
     {
       readonly settle: (output: Float64Array | null) => void;
       readonly input: Float64Array;
+      readonly fit?: true;
       retried: boolean;
     }
   >();
 
-  async runFrameJudge(input: Float64Array): Promise<Float64Array | null> {
+  async runFrameJudge(input: Float64Array, fit?: true): Promise<Float64Array | null> {
     const status = await this.start();
     if (status.state !== "loaded") return null;
     return new Promise((resolve) => {
       const ticket = this.nextEngineTicket++;
-      this.runFrameWaits.set(ticket, { settle: resolve, input, retried: false });
+      this.runFrameWaits.set(ticket, {
+        settle: resolve,
+        input,
+        retried: false,
+        ...(fit ? { fit } : {}),
+      });
       this.owedReplies++;
       try {
-        this.engine({ op: "runFrameJudge", ticket, input });
+        this.engine({ op: "runFrameJudge", ticket, input, ...(fit ? { fit } : {}) });
       } catch {
         this.runFrameWaits.delete(ticket);
         this.owedReplies--;

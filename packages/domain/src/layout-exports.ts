@@ -77,6 +77,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_track_snap_over: take("brr_layout_track_snap_over", 7),
     brr_layout_track_swap: take("brr_layout_track_swap", 1),
     brr_layout_track_run_frame: take("brr_layout_track_run_frame", 1),
+    brr_layout_rect_fit: take("brr_layout_rect_fit", 1),
     brr_layout_track_plan: take("brr_layout_track_plan", 2),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side", 1),
     brr_layout_track_stroke_lines: take("brr_layout_track_stroke_lines", 1),

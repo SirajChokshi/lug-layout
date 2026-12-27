@@ -3409,7 +3409,7 @@ export class LayoutSession {
       case "runFrameJudge": {
         let output: Float64Array;
         try {
-          output = kernel.runFrame(call.input);
+          output = call.fit ? kernel.fitSurfaces(call.input) : kernel.runFrame(call.input);
         } catch {
           output = new Float64Array(0);
         }

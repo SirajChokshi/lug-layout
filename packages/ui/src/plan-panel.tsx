@@ -80,7 +80,7 @@ import {
 import { OwnerField } from "./builders.tsx";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
-import { usePlanVersion } from "./use-plan-version.ts";
+import { usePlanVersion, useTableFitVersion } from "./use-plan-version.ts";
 import { useCanvasReveal } from "./canvas-reveal.ts";
 import { usePrintRequest } from "./print-request.ts";
 import { useFocusFirstField } from "./use-focus-first-field.ts";
@@ -638,6 +638,7 @@ function TablesEditor({
   readonly roster: IContributorRoster;
 }) {
   const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
+  useTableFitVersion(plans);
   const walls = mmRectFromWorld(plan, wallBounds(plan));
   const refused = fullFootprint === plan.footprint;
   const addTable = () => {

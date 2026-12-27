@@ -73,7 +73,7 @@ use crate::wire;
 
 #[derive(Default)]
 pub struct Session {
-    library: TrackingLibrary,
+    pub(crate) library: TrackingLibrary,
     records: RecordShelf,
     other_format_records: HashSet<String>,
     records_key: String,
@@ -189,6 +189,7 @@ impl Session {
     pub fn handle(&mut self, input: &[u8]) -> Vec<u8> {
         let mut body = Body::default();
         let reply = self.dispatch(input, &mut body).unwrap_or_else(Reply::error);
+        self.library.release_temporary();
         respond(&reply, &body.into_bytes())
     }
 

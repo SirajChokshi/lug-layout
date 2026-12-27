@@ -50,6 +50,7 @@ interface BomPanelProps {
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
   readonly thumbnails: IPaletteThumbnails | null;
+  readonly onShow: (scope: BomScope, key: string, setsAsParts: boolean) => void;
   readonly defaultOpen?: boolean;
 }
 
@@ -429,6 +430,7 @@ export function BomPanel({
   selectionLabel,
   plans,
   thumbnails,
+  onShow,
   defaultOpen = true,
 }: BomPanelProps) {
   const plan = useActivePlan(plans);
@@ -637,7 +639,13 @@ export function BomPanel({
         {error && <p className="error">{error}</p>}
         {bom && <UnloadedLines lines={bom.unloaded} />}
         {bom && <LeftOutLines lines={bom.leftOut} />}
-        {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+        {bom?.shopping && (
+          <ShoppingLines
+            list={bom.shopping}
+            thumbnails={thumbnails}
+            onShow={(lineKey, setsAsParts) => onShow(bom.scope, lineKey, setsAsParts)}
+          />
+        )}
         <div role="status">
           {bom && (
             <dl>

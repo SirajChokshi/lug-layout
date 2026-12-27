@@ -349,3 +349,43 @@ it("refuses markers with a hole before changing anything, and keeps placing and 
     "post at x -640",
   ]);
 });
+
+it("draws every triangle of the marker shapes present, and only those, as shapes change and the buffer grows", () => {
+  const arrows = new TrackEndArrows(ownSize);
+  const names = [...TRACK_END_HEAD_SHAPES, "post"];
+  const triangles = (kinds: ReadonlyArray<TrackEndKind>): Record<string, string[]> => {
+    arrows.set(
+      kinds.map((kind, i) => marker(i * 100, 0, 0, kind)),
+      0,
+      0,
+    );
+    const geometry = drawn(arrows, cameraLookingDownZ());
+    const index = geometry.getIndex();
+    const part = geometry.getAttribute("vertexPart");
+    const position = geometry.getAttribute("position");
+    const result: Record<string, string[]> = {};
+    const count = Math.min(geometry.drawRange.count, index?.count ?? 0);
+    for (let i = 0; i < count; i += 3) {
+      const vertices = [0, 1, 2].map((j) => index?.getX(i + j) ?? 0);
+      const name = names[part.getX(vertices[0] ?? 0)] ?? "";
+      const corners = vertices.map((v) =>
+        [position.getX(v), position.getY(v), position.getZ(v)].join(","),
+      );
+      (result[name] ??= []).push(corners.join(" "));
+    }
+    return result;
+  };
+
+  const all = triangles(["open", "target", "joinable", "gap"]);
+  expect(Object.keys(all).toSorted()).toEqual(names.toSorted());
+  const pick = (...shapes: string[]) =>
+    Object.fromEntries(shapes.map((shape) => [shape, all[shape]]));
+
+  expect(triangles(["open"])).toEqual(pick("arrow", "post"));
+  expect(triangles(["open", "gap"])).toEqual(pick("arrow", "cross", "post"));
+  expect(triangles(Array.from({ length: 10 }, (): TrackEndKind => "joinable"))).toEqual(
+    pick("ring", "post"),
+  );
+  expect(triangles(["target"])).toEqual(pick("double-arrow", "post"));
+  expect(triangles(["open", "target", "joinable", "gap"])).toEqual(all);
+});

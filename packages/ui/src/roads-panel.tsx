@@ -7,12 +7,12 @@ import {
   type RoadIssueView,
   type RoadJoinView,
 } from "@brr/client";
+import { useSyncExternalStore } from "react";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { useCanvasReveal } from "./canvas-reveal.ts";
 import { CueGlyph } from "./canvas-key.tsx";
 import { CrossingSummary } from "./crossing-summary.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
-import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -109,22 +109,16 @@ function RoadIssues({
 
 interface RoadsPanelProps {
   readonly editor: IEditor;
-  readonly camera: IEditorCamera;
   readonly snapshot: ShellSnapshot;
 }
 
-export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
-  const { roads, showJoins } = snapshot;
-  const revealCanvas = useCanvasReveal();
-  const show = (frame: Parameters<IEditorCamera["focus"]>[0]): void => {
-    camera.focus(frame);
-    revealCanvas();
-  };
-  const crossings = snapshot.track?.crossings ?? [];
-  if (!roadsMeet(roads, crossings)) return null;
-  const mismatches = roads.toLookAt.filter((issue) => issue.status === "mismatch");
-  const openEnds = roads.toLookAt.filter((issue) => issue.status === "open");
-  const more = roads.toLookAt.length === LISTED_ROAD_ISSUES ? "+" : "";
+export function RoadsPanel({ editor, snapshot }: RoadsPanelProps) {
+  const editingRoad = useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => editor.editingRoad,
+  );
+  const { roads } = snapshot;
+  if (!editingRoad || !roadsMeet(roads, snapshot.track?.crossings)) return null;
   return (
     <section
       className="roads-panel"
@@ -144,62 +138,81 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
             </li>
           ))}
         </ul>
-        <label className="road-joins-toggle">
-          <input
-            type="checkbox"
-            checked={showJoins}
-            onChange={(event) => editor.setShowJoins(event.target.checked)}
-          />
-          Show edges on the table <kbd className="key-hint">{shortcutText("toggle-joins")}</kbd>
-        </label>
-        {mismatches.length > 0 && (
-          <RoadIssues
-            camera={camera}
-            snapshot={snapshot}
-            issues={mismatches}
-            label="Road edges to look at"
-          />
-        )}
-        {openEnds.length > 0 && (
-          <details className="road-open-ends">
-            <summary>
-              {openEnds.length}
-              {more} open {openEnds.length === 1 && more === "" ? "end" : "ends"}
-            </summary>
-            <RoadIssues camera={camera} snapshot={snapshot} issues={openEnds} label="Open ends" />
-          </details>
-        )}
-        {crossings.length > 0 && (
-          <div className="road-crossings">
-            <h3>Level crossings</h3>
-            <ol aria-label="Level crossings">
-              {crossings.map((crossing, index) => (
-                <li
-                  key={`${index}-${crossing.roadwayCells}`}
-                  data-suggested={crossing.suggested}
-                  data-placed={crossing.placed}
-                >
-                  <CrossingSummary crossing={crossing} index={index} />
-                  <div className="road-crossing-actions">
-                    {crossing.suggested > 0 && (
-                      <button
-                        type="button"
-                        disabled={snapshot.readOnly}
-                        onClick={(event) => void editor.placeCrossingRamps(index, event.timeStamp)}
-                      >
-                        {`Place ${integer.format(crossing.suggested)} ${crossing.suggested === 1 ? "ramp" : "ramps"}`}
-                      </button>
-                    )}
-                    <button type="button" onClick={() => show(crossing.frame)}>
-                      Show
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
-        )}
       </InspectorSection>
     </section>
+  );
+}
+
+export function RoadChecks({
+  editor,
+  camera,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly camera: IEditorCamera;
+  readonly snapshot: ShellSnapshot;
+}) {
+  const { roads } = snapshot;
+  const revealCanvas = useCanvasReveal();
+  const show = (frame: Parameters<IEditorCamera["focus"]>[0]): void => {
+    camera.focus(frame);
+    revealCanvas();
+  };
+  const crossings = snapshot.track?.crossings ?? [];
+  if (!roadsMeet(roads, crossings)) return null;
+  if (roads.toLookAt.length === 0 && crossings.length === 0) return null;
+  const mismatches = roads.toLookAt.filter((issue) => issue.status === "mismatch");
+  const openEnds = roads.toLookAt.filter((issue) => issue.status === "open");
+  const more = roads.toLookAt.length === LISTED_ROAD_ISSUES ? "+" : "";
+  return (
+    <div className="road-checks">
+      {mismatches.length > 0 && (
+        <RoadIssues
+          camera={camera}
+          snapshot={snapshot}
+          issues={mismatches}
+          label="Road edges to look at"
+        />
+      )}
+      {openEnds.length > 0 && (
+        <details className="road-open-ends">
+          <summary>
+            {openEnds.length}
+            {more} open {openEnds.length === 1 && more === "" ? "end" : "ends"}
+          </summary>
+          <RoadIssues camera={camera} snapshot={snapshot} issues={openEnds} label="Open ends" />
+        </details>
+      )}
+      {crossings.length > 0 && (
+        <div className="road-crossings">
+          <h3>Level crossings</h3>
+          <ol aria-label="Level crossings">
+            {crossings.map((crossing, index) => (
+              <li
+                key={`${index}-${crossing.roadwayCells}`}
+                data-suggested={crossing.suggested}
+                data-placed={crossing.placed}
+              >
+                <CrossingSummary crossing={crossing} index={index} />
+                <div className="road-crossing-actions">
+                  {crossing.suggested > 0 && (
+                    <button
+                      type="button"
+                      disabled={snapshot.readOnly}
+                      onClick={(event) => void editor.placeCrossingRamps(index, event.timeStamp)}
+                    >
+                      {`Place ${integer.format(crossing.suggested)} ${crossing.suggested === 1 ? "ramp" : "ramps"}`}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => show(crossing.frame)}>
+                    Show
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
   );
 }

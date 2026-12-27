@@ -15,6 +15,7 @@ export interface SimLoad {
   readonly openEnds: OpenEndRule;
   readonly obstacles?: SimObstacles;
   readonly layout?: unknown;
+  readonly trackside?: Float64Array;
 }
 
 export interface SimTrainRoute {
@@ -27,12 +28,21 @@ export interface SimTrainRoute {
 export interface SimLoaded {
   readonly layout: SimFrameLayout;
   readonly routes: ReadonlyArray<ReadonlyArray<SimTrainRoute>>;
+  readonly trackside?: Float64Array;
 }
 
 export interface SimFrameMessage {
   readonly tick: number;
   readonly stateHash: number;
   readonly data: Float64Array;
+}
+
+export type SimRegroupCommand = Extract<SimCommand, { readonly kind: "uncouple" | "couple" }>;
+
+export interface SimRegrouped {
+  readonly layout: SimFrameLayout;
+  readonly vehicleOrder: Int32Array;
+  readonly routes: ReadonlyArray<ReadonlyArray<SimTrainRoute>>;
 }
 
 export type SimRequest =
@@ -44,5 +54,10 @@ export type SimRequest =
 export type SimReply =
   | { readonly kind: "loaded"; readonly loaded: SimLoaded }
   | { readonly kind: "frame"; readonly frame: SimFrameMessage }
-  | { readonly kind: "commanded"; readonly accepted: boolean; readonly tick: number }
+  | {
+      readonly kind: "commanded";
+      readonly accepted: boolean;
+      readonly tick: number;
+      readonly regrouped?: SimRegrouped;
+    }
   | { readonly kind: "failed"; readonly message: string };

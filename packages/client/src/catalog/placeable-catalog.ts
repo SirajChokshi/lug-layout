@@ -447,6 +447,10 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
   wholeFile(ref: string, color: number): Promise<Placeable | string>;
   modelSource(placeable: Placeable): ModelSource | null;
+  importedFile(placeable: Placeable): ImportedFile | null;
+  importedPalettePart(
+    placeable: Placeable,
+  ): { readonly item: string; readonly color: number } | null;
   ldrawCatalog(): Promise<LdrawCatalog>;
   writeLayout(layout: LayoutFileInput): Promise<string>;
   ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
@@ -500,6 +504,7 @@ function namingOf(
 }
 
 interface ResolvedListing {
+  readonly palettePart?: { readonly item: string; readonly color: number };
   readonly label: string;
   readonly shortLabel: string | null;
   readonly color: CatalogColorView | null;
@@ -2480,6 +2485,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
     const listing = this.listingOf(file, model, parts, set, naming);
+    if (listing.palettePart !== undefined) {
+      this.importedPaletteParts.set(importRef(file.sha256), listing.palettePart);
+    } else {
+      this.importedPaletteParts.delete(importRef(file.sha256));
+    }
     const { numbered } = listing;
     const title = listing.listing === undefined ? ownTitle(credit) : null;
     const listed = numbered === null ? listing.label : numberedText(numbered);
@@ -2637,7 +2647,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       case "file":
         return asFile(naming.label);
       case "part":
-        if (this.slots.some((slot) => slot.id === facts.item)) return asFile(naming.label);
+        if (this.slots.some((slot) => slot.id === facts.item)) {
+          return {
+            ...asFile(naming.label),
+            palettePart: { item: facts.item, color: facts.color.code },
+          };
+        }
         return {
           label: facts.label,
           shortLabel: facts.shortLabel,
@@ -2961,6 +2976,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   modelSource(placeable: Placeable): ModelSource | null {
     return this.modelSources.get(placeable.id) ?? null;
+  }
+
+  importedFile(placeable: Placeable): ImportedFile | null {
+    const sha256 = importedSha256(placeable.id);
+    return sha256 === null ? null : (this.importSources.get(sha256) ?? null);
+  }
+
+  private readonly importedPaletteParts = new Map<
+    string,
+    { readonly item: string; readonly color: number }
+  >();
+
+  importedPalettePart(
+    placeable: Placeable,
+  ): { readonly item: string; readonly color: number } | null {
+    return this.importedPaletteParts.get(placeable.id) ?? null;
   }
 
   private partPaths: ReadonlyMap<string, string> = new Map();

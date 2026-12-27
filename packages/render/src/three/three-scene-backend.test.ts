@@ -2235,7 +2235,13 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
     .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
     .flatMap((child) => (child === liveRoot ? liveRoot.children : [child]))
     .map((container) =>
-      container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
+      container.children.map(
+        (child) =>
+          labels.get(child) ??
+          (container === backend["hoverGroup"] && !child.visible
+            ? `hidden at x ${child.position.x}`
+            : `at x ${child.position.x}`),
+      ),
     );
 }
 
@@ -2366,7 +2372,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 210", "at x 10"],
       ["at x 710"],
       ["at x 410", "at x 510"],
-      ["at x 710"],
+      ["at x 710", "hidden at x 810"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -2378,7 +2384,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 210", "at x 10"],
       ["at x 710"],
       ["at x 410", "at x 510"],
-      ["at x 710"],
+      ["at x 710", "hidden at x 810"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -2464,6 +2470,19 @@ describe("the render origin", () => {
       frameOnceStill: true,
       rebased: [[0, 0]],
     });
+  });
+
+  it("keeps the render origin at the point in view while switching between 3D and the 2D plan", () => {
+    const { backend, rebasedChunks } = settlingBackend();
+    const target = 20 * CHUNK_LDU + CHUNK_LDU / 2;
+    for (const plan of [PERSPECTIVE_VIEW, TABLE_PLAN_HALF_HEIGHT_LDU, PERSPECTIVE_VIEW]) {
+      const eyeZ = plan === PERSPECTIVE_VIEW ? target + 30 * CHUNK_LDU : target + 1;
+      showView(backend, target, VIEW_EYE_HEIGHT_LDU, eyeZ, target, 0, target, plan);
+      vi.advanceTimersByTime(WELL_PAST_SETTLE_MS);
+      backend["settleIfDue"]();
+    }
+
+    expect(rebasedChunks()).toEqual([[20, 20]]);
   });
 
   it("asks for no frame when the eye is back in the origin's chunk by the settle time", () => {
@@ -2960,6 +2979,27 @@ it.each([
   },
 );
 
+it("releases the previous world's unused meshes after drawing the next world, keeping the meshes the next world reuses and what they share", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette(palette([part("a", 20), part("b", 20), part("c", 20)]));
+  backend.setChunk(1, chunkWith([{ part: 0 }, { part: 1 }, { part: 2 }]));
+  drawnScene(backend);
+  const previous = renderablesUnder(placedRecord(backend).group);
+  const watch = new DisposeWatch();
+  watch.watch(previous);
+  const reused = previous[0];
+
+  backend.deleteChunk(1);
+  backend.setChunk(2, chunkOf(0));
+  backend.releaseRetiredRows();
+  drawnScene(backend);
+  const current = renderablesUnder(placedRecord(backend, 2).group);
+
+  expect(previous).toHaveLength(3);
+  expect(current).toEqual([reused]);
+  expect(watch.disposedAmong(previous)).toEqual(["Mesh object", "Mesh object"]);
+});
+
 const SHADOWS_ONLY = {
   plastic: false,
   gtao: false,
@@ -3054,7 +3094,7 @@ it("redraws the shadow map only when what casts, a tier, the render origin or th
   const vehicle = shadowMapRedrawn(shadowed);
   backend.setVehiclePose(0, 640, 0, 320, 0);
   const vehicleStill = shadowMapRedrawn(shadowed);
-  showView(backend, 1_600, 60_000, 90_000, 1_600, 0, 640);
+  showView(backend, 1_600, 60_000, 90_000, 1_600 + 9 * CHUNK_LDU, 0, 640);
   const zoomedOut = shadowMapRedrawn(shadowed);
   const zoomedOutAtRest = shadowMapRedrawn(shadowed);
   backend.setShadows(false);
@@ -3214,40 +3254,47 @@ const NEAR_EYE_HEIGHT_LDU = 800;
 const MID_EYE_HEIGHT_LDU = 3_000;
 const FAR_TIER_EYE_HEIGHT_LDU = 12_000;
 
-it("draws a chunk's new tier into the shadow map on the first frame the view rests, which it asks for, but at once when the chunk leaves the far tier", () => {
-  stopClock();
-  const shadowed = shadowedBackend([[0, 0]]);
-  const { backend } = shadowed;
-  backend.setFarStuds([]);
-  const frameFrom = (eyeHeight: number) => {
-    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
-    return restingFrame();
-  };
-  const restingFrame = () => {
-    const redrawn = shadowMapRedrawn(shadowed);
-    return { redrawn, asksForAnother: backend.needsFrame() };
-  };
-  frameFrom(NEAR_EYE_HEIGHT_LDU);
-  restingFrame();
+it.each([
+  { chunk: "a chunk of parts", farModel: false },
+  { chunk: "a chunk drawn by a far model", farModel: true },
+])(
+  "draws the new tier of $chunk into the shadow map when the view rests, or at once when a far model gives way to its parts",
+  ({ farModel }) => {
+    stopClock();
+    const shadowed = shadowedBackend([[0, 0]]);
+    const { backend } = shadowed;
+    backend.setFarStuds([]);
+    if (farModel) backend.setFarModel(7, { ...FAR_MODEL, chunkKeys: [0] });
+    const frameFrom = (eyeHeight: number) => {
+      showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+      return restingFrame();
+    };
+    const restingFrame = () => {
+      const redrawn = shadowMapRedrawn(shadowed);
+      return { redrawn, asksForAnother: backend.needsFrame() };
+    };
+    frameFrom(NEAR_EYE_HEIGHT_LDU);
+    restingFrame();
 
-  expect({
-    toMid: frameFrom(MID_EYE_HEIGHT_LDU),
-    backToNear: frameFrom(NEAR_EYE_HEIGHT_LDU),
-    toFar: frameFrom(FAR_TIER_EYE_HEIGHT_LDU),
-    rested: restingFrame(),
-    restedAgain: restingFrame(),
-    leavingFar: frameFrom(MID_EYE_HEIGHT_LDU),
-    restedAtMid: restingFrame(),
-  }).toEqual({
-    toMid: { redrawn: false, asksForAnother: true },
-    backToNear: { redrawn: false, asksForAnother: true },
-    toFar: { redrawn: false, asksForAnother: true },
-    rested: { redrawn: true, asksForAnother: false },
-    restedAgain: { redrawn: false, asksForAnother: false },
-    leavingFar: { redrawn: true, asksForAnother: true },
-    restedAtMid: { redrawn: false, asksForAnother: false },
-  });
-});
+    expect({
+      toMid: frameFrom(MID_EYE_HEIGHT_LDU),
+      backToNear: frameFrom(NEAR_EYE_HEIGHT_LDU),
+      toFar: frameFrom(FAR_TIER_EYE_HEIGHT_LDU),
+      rested: restingFrame(),
+      restedAgain: restingFrame(),
+      leavingFar: frameFrom(MID_EYE_HEIGHT_LDU),
+      restedAtMid: restingFrame(),
+    }).toEqual({
+      toMid: { redrawn: false, asksForAnother: true },
+      backToNear: { redrawn: false, asksForAnother: true },
+      toFar: { redrawn: false, asksForAnother: true },
+      rested: { redrawn: true, asksForAnother: false },
+      restedAgain: { redrawn: false, asksForAnother: false },
+      leavingFar: { redrawn: farModel, asksForAnother: true },
+      restedAtMid: { redrawn: !farModel, asksForAnother: false },
+    });
+  },
+);
 
 interface PlacedPart {
   readonly originX: number;
@@ -3324,6 +3371,7 @@ function shadowArea({ sun }: ShadowedBackend): ReadonlyArray<number> {
 }
 
 it("draws the shadow map once when shadows come back on after the view moved, over the same area as if they had stayed on", () => {
+  stopClock();
   const [keptOn, turnedBackOn] = [shadowedBackend(TOWN_CHUNKS), shadowedBackend(TOWN_CHUNKS)];
   for (const { backend } of [keptOn, turnedBackOn]) {
     showView(backend, ...TOWN_VIEW);
@@ -3333,6 +3381,8 @@ it("draws the shadow map once when shadows come back on after the view moved, ov
   turnedBackOn.backend.setShadows(false);
   for (const { backend } of [keptOn, turnedBackOn]) {
     showView(backend, ...STREET_VIEW);
+    drawUntilRest(backend);
+    vi.advanceTimersByTime(WELL_PAST_SETTLE_MS);
     drawUntilRest(backend);
   }
   turnedBackOn.sun.shadow.needsUpdate = false;

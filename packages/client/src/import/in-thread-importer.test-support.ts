@@ -78,6 +78,7 @@ interface RunningImport {
   readonly test: unknown;
   readonly file: string;
   readonly record: OutsidePartFailure;
+  readonly background: boolean;
 }
 
 const runningImports = new Map<Promise<unknown>, RunningImport>();
@@ -106,12 +107,26 @@ export function checkOutsidePartDeclarations(): void {
   }
 }
 
+export async function settleBackgroundPierImports(): Promise<void> {
+  const test = TestRunner.getCurrentTest();
+  for (;;) {
+    const pending: Promise<unknown>[] = [];
+    for (const [running, entry] of runningImports) {
+      if (entry.test === test && entry.background) pending.push(running);
+    }
+    if (pending.length === 0) return;
+    await Promise.allSettled(pending);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
 function keptInItsTest<T>(
   running: Promise<T>,
   file: string,
   record: OutsidePartFailure,
+  background = false,
 ): Promise<T> {
-  runningImports.set(running, { test: TestRunner.getCurrentTest(), file, record });
+  runningImports.set(running, { test: TestRunner.getCurrentTest(), file, record, background });
   const settled = (): void => {
     runningImports.delete(running);
   };
@@ -672,6 +687,7 @@ export class InThreadModelImporter implements IModelImporter {
       ),
       fileName,
       this.recordFailure,
+      fileName.startsWith("track-pier-") && text.startsWith("0 Track pier "),
     );
   }
 

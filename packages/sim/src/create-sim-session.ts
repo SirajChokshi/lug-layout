@@ -32,6 +32,7 @@ export function createSimSession(scenario: SimScenario): SimSession {
         track,
         simulation.trains,
         simulation.trainEdge.subarray(0, simulation.trains),
+        simulation.vehicles,
       ),
     );
   }

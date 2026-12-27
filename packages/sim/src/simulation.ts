@@ -13,7 +13,7 @@ import {
   type VehicleGeometry,
 } from "@brr/domain";
 import type { Autopilot } from "./blocks/autopilot.ts";
-import { NO_TRAIN, type BlockKeeper } from "./blocks/block-keeper.ts";
+import { grownArray, NO_TRAIN, type BlockKeeper } from "./blocks/block-keeper.ts";
 import { NO_BLOCK } from "./blocks/block-map.ts";
 import { SimEngine, type SimTrainMirrors } from "./sim-engine.ts";
 import { MANUAL_ROUTE, type TrainRoutes } from "./routing/train-routes.ts";
@@ -38,11 +38,14 @@ const FRONT_TRAIL_AXLE = 1;
 const REAR_LEAD_AXLE = 2;
 const REAR_TRAIL_AXLE = 3;
 
+export type VehicleEnd = "none" | "coupler" | "sharedBogie";
+
 export interface VehicleSpec {
   readonly lengthLdu: number;
   readonly frontBogieLdu: number;
   readonly rearBogieLdu: number;
   readonly geometry?: VehicleGeometry;
+  readonly ends?: readonly [VehicleEnd, VehicleEnd];
 }
 
 export interface TrainSpec {
@@ -74,14 +77,14 @@ export class Simulation {
   private trainCount = 0;
   private vehicleCount = 0;
   readonly switchStates: Uint8Array;
-  readonly trainEdge: Int32Array;
-  readonly trainOffset: Float64Array;
-  readonly trainSpeed: Float64Array;
-  readonly trainThrottle: Float64Array;
-  readonly trainBodyLength: Float64Array;
-  readonly trainBraking: Float64Array;
-  readonly trainDerailSpeed: Float64Array;
-  readonly trainBlockedBy: Int32Array;
+  trainEdge: Int32Array;
+  trainOffset: Float64Array;
+  trainSpeed: Float64Array;
+  trainThrottle: Float64Array;
+  trainBodyLength: Float64Array;
+  trainBraking: Float64Array;
+  trainDerailSpeed: Float64Array;
+  trainBlockedBy: Int32Array;
   readonly track: SimTrack;
   readonly capacity: SimCapacity;
   readonly keeper: BlockKeeper | null;
@@ -90,6 +93,8 @@ export class Simulation {
   private openEndRule: OpenEndRule;
   private readonly engine: SimEngine;
   private readonly mirrors: SimTrainMirrors;
+  private readonly vehicleEnds: VehicleEnd[] = [];
+  private readonly inactive = new Set<number>();
   private stationIds = new Int32Array(0);
   private stationEdges = new Int32Array(0);
   private stationOffsets = new Float64Array(0);
@@ -97,10 +102,10 @@ export class Simulation {
   private stationCount = 0;
   private readonly trainStops: (Int32Array | null)[];
   private stationSlot = -1;
-  readonly trainAutopilot: Uint8Array;
-  private readonly trainDwell: Int32Array;
-  private readonly trainServedRoute: Int32Array;
-  private readonly trainAtEnd: Uint8Array;
+  trainAutopilot: Uint8Array;
+  private trainDwell: Int32Array;
+  private trainServedRoute: Int32Array;
+  private trainAtEnd: Uint8Array;
 
   constructor(
     track: SimTrack,
@@ -155,6 +160,14 @@ export class Simulation {
 
   get openEnds(): OpenEndRule {
     return this.openEndRule;
+  }
+
+  setTrackside(models: Float64Array): Float64Array | null {
+    return this.engine.trackside(models);
+  }
+
+  writeTrainLimits(out: Float64Array, start: number): void {
+    this.engine.copyTrainLimits(out, start);
   }
 
   setOpenEnds(rule: OpenEndRule): void {
@@ -236,9 +249,138 @@ export class Simulation {
     }
     this.pull();
     this.vehicleCount += count;
+    for (const vehicle of spec.vehicles) {
+      this.vehicleEnds.push(...(vehicle.ends ?? (["none", "none"] as const)));
+    }
     this.keeper?.place(train, this, this.switchStates);
     this.trainCount++;
     return train;
+  }
+
+  active(train: number): boolean {
+    return train >= 0 && train < this.trainCount && !this.inactive.has(train);
+  }
+
+  coupling(
+    train: number,
+  ): { readonly train: number; readonly ahead: boolean; readonly turned: boolean } | null {
+    if (!this.active(train) || !this.vehicleEnds.includes("coupler")) return null;
+    this.sendCouplers();
+    this.engine.pushSwitches(this.switchStates);
+    return this.engine.coupling(train);
+  }
+
+  private sendCouplers(): void {
+    if (this.couplersSent) return;
+    this.engine.couplers(
+      Int32Array.from(this.vehicleEnds, (end) => {
+        switch (end) {
+          case "none":
+            return 0;
+          case "coupler":
+            return 1;
+          case "sharedBogie":
+            return 2;
+          default: {
+            const unhandled: never = end;
+            throw new Error(`unhandled vehicle end ${String(unhandled)}`);
+          }
+        }
+      }),
+    );
+    this.couplersSent = true;
+  }
+
+  private couplersSent = false;
+
+  couple(train: number, other: number): boolean {
+    this.assertTrain(train);
+    this.assertTrain(other);
+    if (!this.active(train) || !this.active(other)) return false;
+    this.sendCouplers();
+    this.engine.pushSwitches(this.switchStates);
+    if (!this.engine.couple(train, other)) return false;
+    this.inactive.add(other);
+    this.regrouped([train, other], other, train);
+    return true;
+  }
+
+  uncouple(train: number, cut: number, keepRear: boolean): number {
+    this.assertTrain(train);
+    if (!this.active(train)) return -1;
+    this.sendCouplers();
+    this.engine.pushSwitches(this.switchStates);
+    let slot = 0;
+    while (slot < this.trainCount && !this.inactive.has(slot)) slot++;
+    const added = this.engine.uncouple(train, cut, keepRear, this.trainCount);
+    if (added < 0) return -1;
+    if (added !== slot) throw new Error("the simulation split a train into an unexpected slot");
+    if (added === this.trainCount) {
+      this.growTrains(added + 1);
+      this.trainCount++;
+    }
+    this.inactive.delete(added);
+    this.regrouped([train, added], NO_TRAIN, train);
+    return added;
+  }
+
+  vehicleOrder(): Int32Array {
+    return this.engine.vehicleOrder();
+  }
+
+  private growTrains(count: number): void {
+    if (count <= this.trainEdge.length) return;
+    this.trainEdge = grownArray(this.trainEdge, count);
+    this.trainOffset = grownArray(this.trainOffset, count);
+    this.trainSpeed = grownArray(this.trainSpeed, count);
+    this.trainThrottle = grownArray(this.trainThrottle, count);
+    this.trainBodyLength = grownArray(this.trainBodyLength, count);
+    this.trainBraking = grownArray(this.trainBraking, count);
+    this.trainDerailSpeed = grownArray(this.trainDerailSpeed, count);
+    this.trainBlockedBy = grownArray(this.trainBlockedBy, count);
+    this.trainAutopilot = grownArray(this.trainAutopilot, count);
+    this.trainDwell = grownArray(this.trainDwell, count);
+    this.trainServedRoute = grownArray(this.trainServedRoute, count, NO_EDGE);
+    this.trainAtEnd = grownArray(this.trainAtEnd, count);
+    while (this.trainStops.length < count) this.trainStops.push(null);
+    Object.assign(this.mirrors, {
+      edge: this.trainEdge,
+      offset: this.trainOffset,
+      speed: this.trainSpeed,
+      throttle: this.trainThrottle,
+      body: this.trainBodyLength,
+      braking: this.trainBraking,
+      derail: this.trainDerailSpeed,
+      blocked: this.trainBlockedBy,
+    });
+  }
+
+  regroupings = 0;
+
+  private regrouped(changed: ReadonlyArray<number>, absorbed: number, survivor: number): void {
+    this.regroupings++;
+    this.pull();
+    for (const train of changed) {
+      this.releaseRoute(train);
+      this.trainAutopilot[train] = AUTOPILOT_OFF;
+      this.trainDwell[train] = 0;
+      this.trainAtEnd[train] = 0;
+      this.trainServedRoute[train] = NO_EDGE;
+    }
+    this.trainStops[changed[1] ?? survivor] =
+      absorbed === NO_TRAIN ? (this.trainStops[survivor] ?? null) : null;
+    this.keeper?.regroup(
+      changed,
+      changed.map((train) => (this.active(train) ? this.engine.trail(train) : [])),
+      this,
+      absorbed,
+      survivor,
+    );
+    this.routes?.regroup(
+      changed,
+      changed.map((train) => (this.active(train) ? (this.trainEdge[train] ?? NO_EDGE) : NO_EDGE)),
+    );
+    this.pull();
   }
 
   attachRoutes(routes: TrainRoutes): void {
@@ -261,10 +403,12 @@ export class Simulation {
     if (!routes || !this.keeper) return false;
     const fronts = this.trainEdge.slice(0, this.trainCount);
     for (let t = 0; t < this.trainCount; t++) {
-      if (this.derailed(t)) fronts[t] = NO_EDGE;
+      if (this.derailed(t) || this.inactive.has(t)) fronts[t] = NO_EDGE;
     }
     routes.dispatch(fronts);
-    for (let t = 0; t < this.trainCount; t++) this.settleRoute(t);
+    for (let t = 0; t < this.trainCount; t++) {
+      if (!this.inactive.has(t)) this.settleRoute(t);
+    }
     return true;
   }
 
@@ -346,6 +490,7 @@ export class Simulation {
   }
 
   setTrainStops(train: number, stops: ReadonlyArray<number> | null): boolean {
+    if (this.inactive.has(train)) return false;
     this.assertTrain(train);
     this.trainStops[train] = stops === null ? null : Int32Array.from(stops);
     return true;
@@ -602,10 +747,16 @@ export class Simulation {
     const keeper = this.keeper;
     if (keeper) {
       for (let t = 0; t < this.trainCount; t++) {
-        if (keeper.routeState(t) === "reversing" && this.trainSpeed[t] === 0) this.reverse(t);
+        if (
+          !this.inactive.has(t) &&
+          keeper.routeState(t) === "reversing" &&
+          this.trainSpeed[t] === 0
+        )
+          this.reverse(t);
       }
     }
     for (let t = 0; t < this.trainCount; t++) {
+      if (this.inactive.has(t)) continue;
       if (this.engine.turnPending(t)) this.completeTurn(t);
       this.runAutopilot(t);
       this.runRoute(t);
@@ -667,7 +818,12 @@ export class Simulation {
   }
 
   private assertTrain(train: number): void {
-    if (!Number.isInteger(train) || train < 0 || train >= this.trainCount) {
+    if (
+      !Number.isInteger(train) ||
+      train < 0 ||
+      train >= this.trainCount ||
+      this.inactive.has(train)
+    ) {
       throw new Error(`train ${train} is not in the simulation`);
     }
   }

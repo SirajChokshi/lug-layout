@@ -1,6 +1,7 @@
 use brick_math::trig::{cos, sin};
 
 use crate::gear::{Poser, GEOMETRY_FIELDS, PIVOT_POINT_FLOATS, VEHICLE_POSE_FLOATS};
+use crate::motion_plugin::{MotionLimit, MotionPlugin, PathAhead, MODEL_FLOATS};
 use crate::play_clearance::PlayClearance;
 
 pub const SIM_TICK_HZ: f64 = 60.0;
@@ -235,6 +236,7 @@ pub struct Train {
     vehicle_count: usize,
     solved_tick: i64,
     trail: Trail,
+    active: bool,
 }
 
 pub struct State {
@@ -276,9 +278,15 @@ pub struct Railway {
     pub bogies_off: Vec<f64>,
     pub vehicle_edges: Vec<i32>,
     upcoming: Vec<HeldEdge>,
+    motion_plugins: Option<brick_plugin::Sealed<dyn MotionPlugin>>,
+    pub train_limits: Vec<f64>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
+    coupler_ends: Vec<[i32; 2]>,
+    pub vehicle_order: Vec<i32>,
 }
+
+mod shunting;
 
 impl Railway {
     pub fn new(track: Track, trains: usize, vehicles: usize, derail: bool) -> Self {
@@ -323,9 +331,13 @@ impl Railway {
             poses: vec![0.0; vehicles * VEHICLE_POSE_FLOATS],
             bogies_off: vec![0.0; vehicles],
             vehicle_edges: vec![0; vehicles],
+            motion_plugins: None,
+            train_limits: vec![-1.0; trains],
             switches_before: vec![0; track_switches],
             switches_after: vec![0; track_switches],
             upcoming: Vec::new(),
+            coupler_ends: Vec::new(),
+            vehicle_order: Vec::new(),
         }
     }
 
@@ -346,6 +358,53 @@ impl Railway {
         self.edge_placement = Some(edge_placement);
         self.placement_train = vec![NOBODY; placements];
         self.placement_tick = vec![-1; placements];
+    }
+
+    pub fn set_motion_plugins(&mut self, plugins: brick_plugin::Sealed<dyn MotionPlugin>) {
+        self.motion_plugins = Some(plugins);
+    }
+
+    pub fn set_trackside_models(&mut self, models: &[[f64; MODEL_FLOATS]]) -> bool {
+        let Some(plugins) = self.motion_plugins.as_mut() else {
+            return false;
+        };
+        let mut any = false;
+        for plugin in plugins.iter_mut() {
+            plugin.set_models(&self.track, models);
+            any = true;
+        }
+        self.train_limits.fill(-1.0);
+        any
+    }
+
+    pub fn trackside_locations(&self) -> &[f64] {
+        self.motion_plugins
+            .as_ref()
+            .and_then(|plugins| plugins.iter().next())
+            .map_or(&[], |plugin| plugin.locations())
+    }
+
+    fn motion_limit(&self, t: usize) -> MotionLimit {
+        let mut limit = MotionLimit::default();
+        let Some(plugins) = self.motion_plugins.as_ref() else {
+            return limit;
+        };
+        let train = &self.trains[t];
+        let lookahead = train.max_speed * train.max_speed / (2.0 * train.braking)
+            + train.max_speed * SIM_TICK_SECONDS * 2.0
+            + 1.0;
+        let path = PathAhead {
+            track: &self.track,
+            switches: &self.state.switch_states,
+            drive: &self.drive_chain,
+        };
+        for plugin in plugins.iter() {
+            let next = plugin.limit(&path, train.edge as usize, train.offset, lookahead);
+            if next.distance < limit.distance {
+                limit = next;
+            }
+        }
+        limit
     }
 
     pub fn set_clearance(&mut self, clearance: PlayClearance) {
@@ -449,7 +508,11 @@ impl Railway {
             vehicle_count: axles.len(),
             solved_tick: NOT_SOLVED,
             trail,
+            active: true,
         });
+        for v in first..first + axles.len() {
+            self.vehicle_order.extend([v as i32, 0, t as i32]);
+        }
         self.sync_out(t);
         Ok(t)
     }
@@ -617,6 +680,9 @@ impl Railway {
     pub fn write_poses(&mut self) {
         self.sync_all_in();
         for t in 0..self.trains.len() {
+            if !self.trains[t].active {
+                continue;
+            }
             self.pose_train(t, true, true);
             self.sync_out(t);
             let train = self.trains[t];
@@ -683,7 +749,9 @@ impl Railway {
         let train = &self.trains[t];
         let mut edge = train.edge as usize;
         let mut clear = self.track.edge_length[edge] - train.offset;
-        while clear < limit {
+        let mut looked = 0;
+        while clear < limit || (clear <= 0.0 && looked < self.track.edges()) {
+            looked += 1;
             let next = self.track.successor(edge, &self.state.switch_states);
             if next == NO_EDGE {
                 return clear;
@@ -706,7 +774,8 @@ impl Railway {
         }
         let mut speed = train.speed;
         let keeper = self.drive_chain.keeper;
-        let stop_ahead = self.drive_chain.stop_ahead;
+        let limit = self.motion_limit(t);
+        let stop_ahead = self.drive_chain.stop_ahead.min(limit.distance);
         let clear = if keeper {
             if self.drive_chain.runs_off_held_end {
                 f64::INFINITY
@@ -780,6 +849,16 @@ impl Railway {
             length = self.track.edge_length[edge as usize];
             trail.push(&mut self.path, edge);
         }
+        let reached_limit =
+            limit.distance.is_finite() && travel >= limit.distance && clear <= limit.distance;
+        if reached_limit {
+            speed = 0.0;
+        }
+        self.train_limits[t] = if reached_limit {
+            f64::from(limit.index)
+        } else {
+            -1.0
+        };
         let train = &mut self.trains[t];
         trail.edge = edge;
         trail.offset = offset;
@@ -944,6 +1023,9 @@ impl Railway {
         };
         self.sync_all_in();
         for t in 0..self.trains.len() {
+            if !self.trains[t].active {
+                continue;
+            }
             self.pose_train(t, false, false);
             self.sync_out(t);
         }
@@ -951,6 +1033,9 @@ impl Railway {
         let mut shared = false;
         for t in 0..self.trains.len() {
             let train = self.trains[t];
+            if !self.trains[t].active {
+                continue;
+            }
             let mut covered = train.offset;
             let mut used = 1;
             let front = train.trail.back(&self.path, 0) as usize;

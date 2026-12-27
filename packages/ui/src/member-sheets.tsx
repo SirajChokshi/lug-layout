@@ -95,7 +95,7 @@ export function MemberOverview({
   readonly onOpen: (builder: number | null) => void;
 }) {
   const members = membersOf(builders);
-  const key = `${revision} ${members.map((member) => `${member.builder}:${member.name}`).join(",")}`;
+  const key = `${revision} ${members.map((member) => `${member.builder}:${member.name}`).join(",")} ${source.exportName()}`;
   const [list, setList] = useState<OverviewList | null>(null);
   useEffect(() => {
     let current = true;

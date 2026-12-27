@@ -1,6 +1,8 @@
 import { NO_ROW, type LduRect, type TableTop } from "@brr/domain";
-import { describe, expect, it } from "vitest";
-import { tablesAroundTheirModels } from "./placements-box.ts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { runJudge } from "../edit/run-frame-judge.ts";
+import { serveRunFramesInTests } from "../edit/run-frame-judge.test-support.ts";
+import { decodeTableFits, encodeTableFits, type FitPlan } from "./placements-box.ts";
 import type { PlanPlacementsView } from "./plan-service.ts";
 
 function rect(minX: number, minZ: number, maxX: number, maxZ: number): LduRect {
@@ -166,15 +168,27 @@ const CASES: ReadonlyArray<FitCase> = [
   },
 ];
 
-describe("tablesAroundTheirModels", () => {
-  it.each(CASES)("$name", ({ tables, models, obstacles, rooms, otherPlan, fitted }) => {
+describe("fitting tables to models", () => {
+  beforeAll(() => serveRunFramesInTests());
+
+  const fit = async (models: ReadonlyArray<LduRect>, plans: ReadonlyArray<FitPlan>) => {
+    const output = await runJudge.fitSurfaces(encodeTableFits(placements(models), plans));
+    if (output === null) throw new Error("the layout worker returned no table fit");
+    return decodeTableFits(
+      plans.flatMap((plan) => plan.tables),
+      output,
+    );
+  };
+
+  it.each(CASES)("$name", async ({ tables, models, obstacles, rooms, otherPlan, fitted }) => {
     const [first] = tables;
     if (!first) throw new Error("a case needs a table");
     const others = otherPlan ? [{ ...otherPlan, obstacles: [] }] : [];
     const plan = { tables, obstacles: obstacles ?? [], rooms: rooms ?? [] };
-    const floor = [plan, ...others];
-    const reversed = [{ ...plan, tables: tables.toReversed() }, ...others];
-    expect(tablesAroundTheirModels(placements(models), floor).get(first.id)).toEqual(fitted);
-    expect(tablesAroundTheirModels(placements(models), reversed).get(first.id)).toEqual(fitted);
+    expect((await fit(models, [plan, ...others])).get(first.id) ?? null).toEqual(fitted);
+    expect(
+      (await fit(models, [{ ...plan, tables: tables.toReversed() }, ...others])).get(first.id) ??
+        null,
+    ).toEqual(fitted);
   });
 });

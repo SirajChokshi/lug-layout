@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+
+TURN = "Choose main CI run"
+RUN_STEP = "Run full CI for this main commit"
+CONTINUE = "Deploy and continue main CI"
+RELEASE_STEP = "Release main CI turn"
+DEFER_STEP = "Defer this main commit to the next CI run"
+ACTIVE = ("queued", "in_progress", "pending", "waiting", "requested")
+
+
+def api(path, method="GET", data=None):
+    args = ["gh", "api", "-X", method, f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"]
+    if data is not None:
+        args += ["--input", "-"]
+    result = subprocess.run(
+        args,
+        input=json.dumps(data) if data is not None else None,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def pages(path, key):
+    page = 1
+    while True:
+        separator = "&" if "?" in path else "?"
+        items = api(f"{path}{separator}per_page=100&page={page}")[key]
+        yield from items
+        if len(items) < 100:
+            return
+        page += 1
+
+
+def eligible(run):
+    return run.get("head_branch") == "main" and run.get("event") in {"push", "workflow_dispatch"}
+
+
+def active_runs():
+    runs = {}
+    for status in ACTIVE:
+        for run in pages(f"actions/workflows/ci.yml/runs?branch=main&status={status}", "workflow_runs"):
+            if eligible(run) and run.get("status") != "completed":
+                runs[run["id"]] = run
+    return list(runs.values())
+
+
+def coordinated_commit(commit):
+    try:
+        api(f"contents/.github/main-ci.py?ref={commit}")
+        return True
+    except subprocess.CalledProcessError as error:
+        if "HTTP 404" in (error.stderr or ""):
+            return False
+        raise
+
+
+def state(run):
+    jobs = list(pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs"))
+    turn = next((job for job in jobs if job.get("name") == TURN), None)
+    if turn is None:
+        if not jobs and run.get("status") != "completed" and coordinated_commit(run["head_sha"]):
+            return "undecided"
+        return "legacy"
+    if turn.get("conclusion") == "skipped":
+        return "legacy"
+    steps = {step["name"]: step.get("conclusion") for step in turn.get("steps") or []}
+    if steps.get(DEFER_STEP) == "success":
+        return "deferred"
+    if steps.get(RUN_STEP) == "success":
+        for job in jobs:
+            if job.get("name") == CONTINUE:
+                for step in job.get("steps") or []:
+                    if step.get("name") == RELEASE_STEP and step.get("conclusion") == "success":
+                        return "released"
+        return "full"
+    if turn.get("status") == "completed" or run.get("status") == "completed":
+        return "failed"
+    return "undecided"
+
+
+def admit():
+    current = int(os.environ["GITHUB_RUN_ID"])
+    try:
+        for run in active_runs():
+            if run["id"] != current and state(run) == "full":
+                print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
+                return False
+    except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+        print(f"::warning::Could not read other main CI runs; running full CI: {error}")
+    return True
+
+
+def follow():
+    tip = api("git/ref/heads/main")["object"]["sha"]
+    for run in active_runs():
+        if os.environ.get("GITHUB_JOB") == "main-continue" and str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
+            continue
+        if state(run) in {"full", "undecided"}:
+            print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
+            return
+    query = urllib.parse.urlencode({"branch": "main", "head_sha": tip})
+    for run in pages(f"actions/workflows/ci.yml/runs?{query}", "workflow_runs"):
+        if eligible(run) and state(run) != "deferred":
+            print(f"Latest main commit {tip} already has CI run {run['id']}.")
+            return
+    api("actions/workflows/ci.yml/dispatches", "POST", {"ref": "main", "inputs": {"follow_up": True}})
+    print(f"Started CI for latest main commit {tip}.")
+
+
+def deploy():
+    commit = os.environ["GITHUB_SHA"]
+    api("actions/workflows/deploy.yml/dispatches", "POST", {"ref": "main", "inputs": {"commit": commit}})
+    print(f"Started deployment for tested main commit {commit}.")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in {"admit", "follow", "deploy"}:
+        raise SystemExit("usage: main-ci.py admit|follow|deploy")
+    if sys.argv[1] == "deploy":
+        deploy()
+    elif sys.argv[1] == "admit":
+        run = admit()
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
+            file.write(f"run={'true' if run else 'false'}\n")
+    else:
+        follow()
+
+
+if __name__ == "__main__":
+    main()

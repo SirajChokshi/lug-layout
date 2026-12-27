@@ -928,10 +928,10 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { id: "zoom-out", title: "Zoom out", group: "View", keys: [{ key: "-" }], repeats: true },
   {
     id: "toggle-joins",
-    title: "Show road joins",
+    title: "Show edges on the table",
     group: "View",
     keys: [{ key: "j" }],
-    keywords: "toggle edges open mismatch",
+    keywords: "toggle road joins edges open mismatch hide",
   },
   {
     id: "toggle-builder-colours",

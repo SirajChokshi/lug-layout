@@ -1072,6 +1072,12 @@ pub extern "C" fn brr_layout_search_advance(handle: u32, budget: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_rect_fit(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.fit_surfaces(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_track_run_frame(floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.run_frame(floats))
 }

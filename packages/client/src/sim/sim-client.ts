@@ -1,6 +1,8 @@
 import { RpcEndpoint, SIM_PROTOCOL, type RpcPort } from "@brr/rpc";
 import type {
   SimCommand,
+  SimRegroupCommand,
+  SimRegrouped,
   SimFrameMessage,
   SimLoad,
   SimLoaded,
@@ -15,6 +17,7 @@ export interface ISimClient {
   load(load: SimLoad): Promise<SimLoaded>;
   run(running: boolean): void;
   command(command: SimCommand): Promise<boolean>;
+  regroup(command: SimRegroupCommand): Promise<SimRegrouped | null>;
   latestFrame(): SimFrameMessage | null;
 }
 
@@ -46,6 +49,8 @@ export class SimWorkerProxy implements ISimClient {
   private connection: Connection | null;
   private latest: SimFrameMessage | null = null;
   private unansweredLoads = 0;
+  private holdingFrames = false;
+  private heldFrame: SimFrameMessage | null = null;
 
   constructor(
     @inject(SIM_WORKER_FACTORY) private readonly startWorker: SimWorkerFactory,
@@ -71,8 +76,9 @@ export class SimWorkerProxy implements ISimClient {
     });
     endpoint.listen((reply) => {
       if (reply.kind !== "frame" || this.unansweredLoads > 0) return;
-      const previous = this.latest;
-      this.latest = reply.frame;
+      const previous = this.holdingFrames ? this.heldFrame : this.latest;
+      if (this.holdingFrames) this.heldFrame = reply.frame;
+      else this.latest = reply.frame;
       if (previous) {
         endpoint.post({ kind: "recycle", buffer: previous.data }, [previous.data.buffer]);
       }
@@ -113,6 +119,28 @@ export class SimWorkerProxy implements ISimClient {
     const reply = await this.request({ kind: "command", command });
     if (reply.kind !== "commanded") throw unexpected(reply, "commanded");
     return reply.accepted;
+  }
+
+  async regroup(command: SimRegroupCommand): Promise<SimRegrouped | null> {
+    this.holdingFrames = true;
+    try {
+      const reply = await this.request({ kind: "command", command });
+      if (reply.kind !== "commanded") throw unexpected(reply, "commanded");
+      return reply.accepted ? (reply.regrouped ?? null) : null;
+    } finally {
+      this.holdingFrames = false;
+      const held = this.heldFrame;
+      this.heldFrame = null;
+      if (held) {
+        const previous = this.latest;
+        this.latest = held;
+        if (previous) {
+          this.connection?.endpoint.post({ kind: "recycle", buffer: previous.data }, [
+            previous.data.buffer,
+          ]);
+        }
+      }
+    }
   }
 
   latestFrame(): SimFrameMessage | null {

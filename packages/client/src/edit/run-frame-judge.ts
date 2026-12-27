@@ -9,7 +9,7 @@ import {
   type RunVerdict,
 } from "@brr/domain";
 export interface RunFrameLayout {
-  runFrameJudge(input: Float64Array): Promise<Float64Array | null>;
+  runFrameJudge(input: Float64Array, fit?: true): Promise<Float64Array | null>;
 }
 
 interface Answer {
@@ -90,6 +90,14 @@ class RunFrameJudge {
         };
       },
     };
+  }
+
+  async fitSurfaces(input: Float64Array): Promise<Float64Array | null> {
+    try {
+      return (await this.layout?.runFrameJudge(input, true)) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private changed(): void {

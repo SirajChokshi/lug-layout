@@ -116,7 +116,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   }
 
   private understood(typed: LibraryQuery): LibraryQuery {
-    return namesCommand(typed.text) ? typed : understoodQuery(typed, wordSources(this.indexes()));
+    return understoodQuery(typed, wordSources(this.indexes()), !namesCommand(typed.text));
   }
 
   private closest(
@@ -157,8 +157,11 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
 
   private update(): void {
     if (this.searching) return;
-    if (this.understood(this.typed).text === this.query.text) this.publish();
-    else this.searchFor(this.typed);
+    const current = this.understood(this.typed);
+    if (current.text === this.query.text) {
+      this.query = current;
+      this.publish();
+    } else this.searchFor(this.typed);
   }
 
   private publish(): void {

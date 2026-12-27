@@ -50,6 +50,7 @@ it("counts the track a layout needs, models included, apart from the Track lines
     createElement(ShoppingLines, {
       list: listOf([LAID_TRACK, MY_JUNCTION], needed(53, 6)),
       thumbnails: null,
+      onShow: () => {},
     }),
   );
 
@@ -64,6 +65,7 @@ it("shows the track only a model carries in the track needed, with no empty Trac
     createElement(ShoppingLines, {
       list: listOf([MY_JUNCTION], needed(6, 6)),
       thumbnails: null,
+      onShow: () => {},
     }),
   );
 

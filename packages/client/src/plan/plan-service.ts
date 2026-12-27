@@ -108,7 +108,7 @@ import {
 } from "./plan-document.ts";
 import { nextTableRect } from "./next-table.ts";
 import { pendingPlanCoverage, planCoverage, type PlanCoverage } from "./plan-coverage.ts";
-import { tablesAroundTheirModels } from "./placements-box.ts";
+import { decodeTableFits, encodeTableFits } from "./placements-box.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 750;
@@ -316,6 +316,8 @@ export interface IPlanService {
   turnTable(planId: string, tableId: string): void;
   fittedTable(planId: string, tableId: string): LduRect | null;
   fitTable(planId: string, tableId: string): void;
+  fitVersion(): number;
+  subscribeToFits(listener: () => void): () => void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
   updateVenueItem<L extends VenueList>(
     planId: string,
@@ -734,9 +736,12 @@ export class PlanService implements IPlanService {
   private reach = false;
   private layoutTaken = true;
   private changes = 0;
+  private fitAnswers = 0;
+  private readonly fitListeners = new Set<() => void>();
+  private fitPending = false;
   private fits: {
     readonly changes: number;
-    readonly fitted: ReadonlyMap<string, LduRect | null>;
+    readonly fitted: ReadonlyMap<string, LduRect> | null;
   } | null = null;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -1845,17 +1850,40 @@ export class PlanService implements IPlanService {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId, this.grow), true);
   }
 
+  fitVersion(): number {
+    return this.fitAnswers;
+  }
+
+  subscribeToFits(listener: () => void): () => void {
+    this.fitListeners.add(listener);
+    return () => {
+      this.fitListeners.delete(listener);
+    };
+  }
+
   fittedTable(planId: string, tableId: string): LduRect | null {
     if (!this.regionView(planId).tables.some((top) => top.id === tableId)) return null;
-    if (this.fits?.changes !== this.changes) {
+    if (this.fits?.changes !== this.changes && !this.fitPending) {
+      const changes = this.changes;
       const plans = this.tableRegions().map((region) => ({
         tables: region.tables,
         obstacles: tableBlocks(region.region),
         rooms: region.region.footprint.rooms.length > 0 ? floorRects(region.region) : [],
       }));
-      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, plans) };
+      const tables = plans.flatMap((plan) => plan.tables);
+      this.fits = { changes, fitted: null };
+      this.fitPending = true;
+      void runJudge.fitSurfaces(encodeTableFits(this.view, plans)).then((output) => {
+        this.fitPending = false;
+        this.fits =
+          changes === this.changes
+            ? { changes, fitted: output === null ? null : decodeTableFits(tables, output) }
+            : null;
+        this.fitAnswers++;
+        this.fitListeners.forEach(this.deliver);
+      });
     }
-    return this.fits.fitted.get(tableId) ?? null;
+    return this.fits?.changes === this.changes ? (this.fits.fitted?.get(tableId) ?? null) : null;
   }
 
   fitTable(planId: string, tableId: string): void {

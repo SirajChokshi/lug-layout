@@ -5,7 +5,8 @@ export type HeldPlanHint =
   | { readonly kind: "obstacle" }
   | { readonly kind: "seam" }
   | { readonly kind: "reach" }
-  | { readonly kind: "planEdge" };
+  | { readonly kind: "planEdge" }
+  | { readonly kind: "train"; readonly train: string; readonly proved: boolean };
 
 export const NO_HELD_PLAN_HINTS: ReadonlyArray<HeldPlanHint> = [];
 
@@ -25,6 +26,8 @@ function hintPhrase(hint: HeldPlanHint): string {
       return "be out of reach";
     case "planEdge":
       return "cross the plan's edge";
+    case "train":
+      return hint.proved ? `block ${hint.train}` : `possibly block ${hint.train}`;
     default: {
       const unhandled: never = hint;
       throw new Error(`unhandled plan hint ${String(unhandled)}`);

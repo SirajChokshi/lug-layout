@@ -59,7 +59,11 @@ test.describe("a phone", () => {
     await openStarter(page, "station-street");
     const editor = page.locator(".editor");
     await showDrawer(page, "toggle-side-drawer");
-    await page.locator(".road-open-ends > summary").tap();
+    const checks = page.locator("details.layout-checks");
+    if (!(await checks.evaluate((element: HTMLDetailsElement) => element.open))) {
+      await checks.locator(":scope > summary").tap();
+    }
+    await page.locator(".layout-checks .road-open-ends > summary").tap();
     await page.locator(".road-issues").getByRole("button", { name: "Show" }).first().tap();
     await expect.soft(editor).not.toHaveAttribute("data-drawer");
 

@@ -5079,6 +5079,132 @@ describe("notes", () => {
     expect(afterDelete.stationsNotice).toContain("Station 1's track piece is gone");
   }, 240_000);
 
+  it("updates station stops of trains split in Play and restores each train's stops when it is uncoupled again", async () => {
+    const sim = new InThreadSim();
+    const { editor, backend, container, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          );
+        bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      },
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-120 * STUD, 0], [120 * STUD, 0]);
+    editor.chooseItem(null);
+    const wagons = await importUserFile(
+      editor,
+      "my-container-and-tank-wagons.ldr",
+      await myWagons(),
+    );
+    const flatbed = await importUserFile(
+      editor,
+      "my-flatbed-wagon.ldr",
+      await readFile(new URL("../../../import/test-data/my-flatbed-wagon.ldr", import.meta.url)),
+    );
+    await settledPlacer(editor, backend)(wagons, 0, 0);
+    await settledPlacer(editor, backend)(flatbed, 1300, 0);
+    editor.chooseItem(null);
+    const yard = container.get(RAIL_YARD);
+    const play = container.get(TRAIN_PLAY);
+    const stops = new Map<number, ReadonlyArray<number> | null>();
+    const command = sim.command.bind(sim);
+    vi.spyOn(sim, "command").mockImplementation((next) => {
+      if (next.kind === "trainStops") stops.set(next.train, next.stops);
+      return command(next);
+    });
+
+    await play.start();
+    await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+    const rails = yard.rails();
+    if (!rails) throw new Error("no rails");
+    const refs = {
+      refOf: () => "",
+      refIdOf: () => null,
+      movedRef: (ref: string) => ref,
+    };
+    const starts = yard.trains().map((train) => {
+      const station = rails.stationAnchor(train.head.edge, 0, refs);
+      if (!station) throw new Error("train has no starting track");
+      return station;
+    });
+    expect(starts).toHaveLength(2);
+    const [first, second] = starts;
+    if (!first || !second) throw new Error("two trains are needed");
+    const stations = [
+      { ...first, id: 0, stopSide: "both" as const, dwellTicks: 60 },
+      { ...second, id: 1, stopSide: "both" as const, dwellTicks: 60 },
+    ];
+    const routes = [
+      { train: first.piece, stops: [0] },
+      { train: second.piece, stops: [1] },
+    ];
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await frame();
+    };
+    const active = () =>
+      play
+        .snapshot()
+        .trains.filter((train) => train.active !== false)
+        .map((train) => train.index);
+
+    play.chooseDriven(0);
+    play.uncouple(1);
+    await vi.waitFor(() => expect(active()).toHaveLength(3));
+    expect(editor.setStations(stations, routes)).toBe(true);
+    await settle();
+    expect([stops.get(0), stops.get(1), stops.get(2)]).toEqual([[0], [1], [0]]);
+
+    play.chooseDriven(0);
+    await settle();
+    play.couple();
+    await vi.waitFor(() => expect(active()).toHaveLength(2));
+
+    play.chooseDriven(0);
+    play.drive(TRAIN_SPEED_LDU_PER_S);
+    for (let tick = 0; tick < 1200; tick += 10) {
+      sim.advance(10);
+      await settle();
+      play.chooseDriven(0);
+      const driven = play.snapshot().trains.find((train) => train.index === 0);
+      if (driven?.coupleWith != null) break;
+    }
+    play.drive(0);
+    sim.advance(120);
+    await settle();
+    play.chooseDriven(0);
+    play.couple();
+    await vi.waitFor(() => expect(active()).toHaveLength(1));
+
+    play.uncouple(1);
+    await vi.waitFor(() => expect(active()).toHaveLength(2));
+    await settle();
+    const detached = active().find((index) => index !== 0);
+    if (detached === undefined) throw new Error("no detached train");
+    expect(
+      editor.setStations(
+        stations.slice(0, 2).map((station) => ({ ...station, dwellTicks: 120 })),
+        routes,
+      ),
+    ).toBe(true);
+    await settle();
+    expect({
+      driven: stops.get(0),
+      detached: stops.get(detached),
+      detachedVehicles: play.snapshot().trains[detached]?.vehicles,
+    }).toEqual({ driven: [0], detached: [1], detachedVehicles: 1 });
+    play.stop();
+  }, 240_000);
+
   it("opens a world whose stations file is of a newer version read-only, says so in one message naming that file, and leaves the file untouched", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     drawOval(editor, backend);
@@ -21636,6 +21762,29 @@ it("marks a placed road end flush once a user's cottage stands beside it and ope
     besideADualCarriageway: expect.objectContaining({ first: "mismatch" }),
   });
   expect(besideADualCarriageway.mismatchedCells).toBeGreaterThan(0);
+
+  const street = await importUserFile(
+    editor,
+    "my-street.ldr",
+    userRoadFile("my-street.ldr", PLATE_ON_BASEPLATE),
+  );
+  const beforeStreets = editor.snapshot().roads.toLookAtCount;
+  await place(street, 1280, -2560);
+  const perStreet = editor.snapshot().roads.toLookAtCount - beforeStreets;
+  expect(perStreet).toBeGreaterThan(0);
+  const copies = Math.ceil(13 / perStreet);
+  for (let i = 2; i <= copies; i++) await place(street, i * 1280, -2560);
+  const many = editor.snapshot().roads;
+  editor.undo(0);
+  expect({
+    total: many.toLookAtCount,
+    listed: many.toLookAt.length,
+    afterUndo: editor.snapshot().roads.toLookAtCount,
+  }).toEqual({
+    total: beforeStreets + copies * perStreet,
+    listed: 12,
+    afterUndo: beforeStreets + (copies - 1) * perStreet,
+  });
 }, 120_000);
 
 const PLATE_ON_BASEPLATE = [
@@ -42979,7 +43128,127 @@ type FillRiderTable = {
   readonly place: ReturnType<typeof placer>;
 };
 
-it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
+it("fills a user's own plates around a user's raised model, and fills the raised model when the drag starts on it", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    importsInThread,
+  );
+  const platform = await importUserFile(
+    editor,
+    "my-raised-platform.ldr",
+    usersBricks("my-raised-platform.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 80 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -8 20 1 0 0 0 1 0 0 0 1 3031.dat",
+      "1 1 80 -8 20 1 0 0 0 1 0 0 0 1 3031.dat",
+    ]),
+  );
+  const tile = await importUserFile(
+    editor,
+    "my-small-baseplate.ldr",
+    usersBricks("my-small-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat"]),
+  );
+  const tileRef = catalog.itemRefId(tile) ?? -1;
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(platform, 200, 0);
+  const before = posesOf(editor);
+  await chosen(editor, tile);
+
+  dragFill(editor, backend, [0, 0], [320, 0]);
+  const around = placedPoses(editor, tileRef);
+  const aroundFill = editor.snapshot().lastFill;
+  editor.undo(0);
+  const undone = posesOf(editor);
+
+  await chosen(editor, tile);
+  dragFill(editor, backend, [160, 0], [240, 0]);
+  const raised = placedPoses(editor, tileRef);
+
+  expect({ around, refused: aroundFill?.refused, undone }).toEqual({
+    around: [
+      [0, 0, 0],
+      [80, 0, 0],
+      [320, 0, 0],
+    ],
+    refused: 2,
+    undone: before,
+  });
+  expect(raised.length).toBe(2);
+  expect(raised.every(([, , y]) => y === 4)).toBe(true);
+
+  editor.undo(0);
+  await placer(editor, backend)(platform, 680, 0);
+  await chosen(editor, tile);
+  dragFill(editor, backend, [280, 20], [900, 20]);
+  expect(placedPoses(editor, tileRef)).toEqual([
+    [320, 0, 0],
+    [400, 0, 0],
+    [480, 0, 0],
+    [560, 0, 0],
+    [800, 0, 0],
+    [880, 0, 0],
+  ]);
+  expect(editor.snapshot().lastFill?.refused).toBe(2);
+  editor.undo(0);
+
+  await chosen(editor, tile);
+  dragFill(editor, backend, [280, 20], [-160, 20]);
+  const across = placedPoses(editor, tileRef);
+  expect(across.length).toBeGreaterThan(0);
+  expect(across.every(([, , y]) => y === 0)).toBe(true);
+  editor.undo(0);
+
+  const internals = editor as unknown as {
+    alignFill(...args: unknown[]): boolean;
+    fillAnchor(...args: unknown[]): unknown;
+    backend: ISceneBackend;
+  };
+  for (const delayed of ["alignFill", "fillAnchor"] as const) {
+    await chosen(editor, tile);
+    backend.aim(280, 20);
+    editor.pointerMove(0, 0);
+    let waiting = true;
+    const method = internals[delayed].bind(editor);
+    const spy = vi.spyOn(internals, delayed).mockImplementation((...args: unknown[]) => {
+      if (waiting) throw LAYOUT_PENDING;
+      return method(...args) as never;
+    });
+    const sky = vi.spyOn(internals.backend, "rayThrough");
+    try {
+      editor.dragStart(0, 0);
+      backend.aim(900, 20);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+      waiting = false;
+      sky.mockImplementation((_x, _y, out) => {
+        out.set([900, 1000, 20, 0, 1, 0]);
+      });
+      editor.dragEnd(0, 0, 0);
+    } finally {
+      waiting = false;
+      spy.mockRestore();
+      sky.mockRestore();
+    }
+    expect({ delayed, placed: placedPoses(editor, tileRef) }).toEqual({
+      delayed,
+      placed: [
+        [320, 0, 0],
+        [400, 0, 0],
+        [480, 0, 0],
+        [560, 0, 0],
+        [800, 0, 0],
+        [880, 0, 0],
+      ],
+    });
+    editor.undo(0);
+  }
+}, 120_000);
+
+it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, skipping a model already in the row", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     userModel,
@@ -43012,12 +43281,12 @@ it("fills a dragged row with a user's model at its own size, or rounded up to th
     Array(2).fill(640),
   ]);
   expect(row[0]).toEqual([0, 0, 0]);
-  expect(placedPoses(editor, refId).filter(([, , y]) => y > 0)).toEqual([[under[0], under[1], 3]]);
+  expect(placedPoses(editor, refId).filter(([, , y]) => y > 0)).toEqual([]);
   expect(editor.snapshot().lastFill).toEqual({
     item: brick,
-    placed: row.length,
+    placed: row.length - 1,
     refused: 0,
-    alreadyThere: 0,
+    alreadyThere: 1,
     reason: null,
   });
 }, 120_000);
@@ -55186,6 +55455,83 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   expect(listedNow()).toEqual([]);
 }, 180_000);
 
+it("warns on the ghost while a custom gantry is held or dragged into a train's path, clears the warning away from the track, and agrees with the check after placing", async () => {
+  const { editor, backend, catalog, frame } = await clearanceEditor();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  const item = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await clearanceSettled(editor, frame);
+  const before = editor.snapshot().placements;
+  const shown = () => {
+    const feedback = placementFeedback(editor.snapshot());
+    return {
+      ghost: ghostVerdict(editor.snapshot())?.tone ?? null,
+      warnings: (feedback?.lines ?? []).map(lineText).filter((text) => text.includes("block")),
+    };
+  };
+  const settle = async () => {
+    await settledHover(editor, frame);
+    for (let i = 0; i < 20; i++) await frame();
+  };
+  const hover = async (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    await settle();
+    return shown();
+  };
+
+  await chosen(editor, item);
+  const clear = await hover(8, 24);
+  const blocking = await hover(8, -9);
+  backend.aim(8 * STUD, 24 * STUD);
+  editor.pointerMove(0, 0);
+  const movedAway = shown();
+  const clearAgain = await hover(8, 24);
+  const blockingAgain = await hover(8, -9);
+  expect(editor.snapshot().placements).toBe(before);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+
+  expect(clear.warnings).toEqual([]);
+  expect(blocking.ghost).toBe("warns");
+  expect(blocking.warnings).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(movedAway.warnings).toEqual([]);
+  expect(clearAgain.warnings).toEqual([]);
+  expect(blockingAgain).toEqual(blocking);
+  expect(editor.snapshot().placements).toBe(before + 1);
+  expect(editor.snapshot().trainClearance.blocked).toEqual([
+    { model: "my-gantry.ldr", train: expect.stringContaining(TALLEST_TRAIN), proved: true },
+  ]);
+
+  selectAt(editor, backend, 8 * STUD, -9 * STUD);
+  backend.aim(8 * STUD, -9 * STUD);
+  editor.selectDragStart(0, 0, false);
+  const drag = async (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    for (let i = 0; i < 20; i++) await frame();
+    return shown();
+  };
+  const draggedClear = await drag(8, 24);
+  const draggedBack = await drag(16, -9);
+  const draggedClearAgain = await drag(8, 24);
+  editor.selectDragEnd(0, 0, 0);
+  await clearanceSettled(editor, frame);
+
+  expect(draggedClear.warnings).toEqual([]);
+  expect(draggedBack.ghost).toBe("warns");
+  expect(draggedBack.warnings).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(draggedClearAgain.warnings).toEqual([]);
+  expect(editor.snapshot().gesture).toBeNull();
+  expect(editor.snapshot().trainClearance.blocked).toEqual([]);
+}, 180_000);
+
 const OTHER_TRACK_Z = 32 * STUD;
 
 it("names the train whose track reaches a custom gantry, not a train of the same cars standing on track of its own", async () => {
@@ -57568,6 +57914,260 @@ it("refuses a train set where its body meets a model over the track and a model 
     },
     trains: 1,
   });
+}, 180_000);
+
+const looseBrickStack = (z: number) =>
+  [1, 2, 3, 4, 5, 6].map((k) => `1 4 0 ${-BRICK_LDU * k} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`);
+
+it("checks the loose parts of a builder's own train against models and other trains", async () => {
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const parallel = -16 * STUD;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  dragTrack(editor, backend, [-64 * STUD, parallel], [64 * STUD, parallel]);
+  editor.chooseItem(null);
+  const wagon = [
+    "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+    "1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat",
+    "1 0 90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 0 200 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat",
+    "1 0 230 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat",
+    "1 0 262 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat",
+    "1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat",
+    "1 0 -190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 -90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 -180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 0 -200 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat",
+    "1 0 -230 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat",
+    "1 0 -262 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat",
+    "1 72 -120 -87 -40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 -120 -87 0 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 -120 -87 40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 120 -87 -40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 120 -87 0 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 120 -87 40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 70 -120 -111 -10 1 0 0 0 1 0 0 0 1 3009.dat",
+    "1 70 -120 -111 10 1 0 0 0 1 0 0 0 1 3009.dat",
+    "1 4 120 -111 -40 1 0 0 0 1 0 0 0 1 3003.dat",
+    "1 4 120 -111 40 1 0 0 0 1 0 0 0 1 3003.dat",
+  ];
+  const plain = await importUserFile(
+    editor,
+    "my-plain-wagon.ldr",
+    userRoadFile("my-plain-wagon.ldr", wagon),
+  );
+  const withLoose = await importUserFile(
+    editor,
+    "my-wagon-with-loose-bricks.ldr",
+    userRoadFile("my-wagon-with-loose-bricks.ldr", [
+      ...wagon,
+      ...looseBrickStack(160),
+      ...looseBrickStack(320),
+    ]),
+  );
+  const crate = await importUserFile(
+    editor,
+    "my-crate.ldr",
+    userRoadFile("my-crate.ldr", [
+      "1 2 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -72 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -96 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -120 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const yard = container.get(RAIL_YARD);
+  const place = settledPlacer(editor, backend);
+  const beside = -160;
+  const hover = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await frame();
+    return (await settledHover(editor, frame))?.refusal ?? null;
+  };
+  const drag = (from: { x: number; z: number }, to: { x: number; z: number }) => {
+    editor.chooseItem(null);
+    const result = dragTrain(editor, backend, from, to, "drop");
+    editor.chooseItem(null);
+    return result.refusal;
+  };
+  const positions = () =>
+    yard.trains().map(({ handle }) => {
+      const seat = yard.seatOf(handle);
+      return seat
+        ? [Math.round(seat.solids.bounds[0] ?? 0), Math.round(seat.solids.bounds[2] ?? 0)]
+        : [];
+    });
+
+  await place(crate, 0, beside);
+  const looseIntoModel = await hover(withLoose, 0, 0);
+  await place(withLoose, 0, 0);
+  const trainsAfterRefusedPlacement = editor.snapshot().trains.length;
+  const plainBesideModel = await hover(plain, 0, 0);
+  await place(withLoose, -800, 0);
+  const initiallyPlaced = positions();
+  const moveIntoModel = drag({ x: -800, z: 0 }, { x: 0, z: 0 });
+  const afterRefusedModelMove = positions();
+
+  await place(plain, 800, parallel);
+  const bothPlaced = positions();
+  const looseIntoTrain = await hover(withLoose, 800, 0);
+  const moveLooseIntoTrain = drag({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const trainIntoLoose = await hover(plain, -800, parallel);
+  const moveTrainIntoLoose = drag({ x: 800, z: parallel }, { x: -800, z: parallel });
+  const modelIntoLoose = await hover(crate, -800, beside);
+  const afterRefusedTrainMoves = positions();
+
+  const clearMove = drag({ x: -800, z: 0 }, { x: -600, z: 0 });
+  const afterClearMove = positions();
+
+  expect({
+    looseIntoModel,
+    trainsAfterRefusedPlacement,
+    plainBesideModel,
+    moveIntoModel,
+    looseIntoTrain,
+    moveLooseIntoTrain,
+    trainIntoLoose,
+    moveTrainIntoLoose,
+    modelIntoLoose,
+    clearMove,
+  }).toEqual({
+    looseIntoModel: "my-wagon-with-loose-bricks.ldr would run into my-crate.ldr",
+    trainsAfterRefusedPlacement: 0,
+    plainBesideModel: null,
+    moveIntoModel:
+      "Can't move it there. my-wagon-with-loose-bricks.ldr would run into my-crate.ldr",
+    looseIntoTrain: "my-wagon-with-loose-bricks.ldr would run into my-plain-wagon.ldr",
+    moveLooseIntoTrain:
+      "Can't move it there. my-wagon-with-loose-bricks.ldr would run into my-plain-wagon.ldr",
+    trainIntoLoose: "my-plain-wagon.ldr would run into my-wagon-with-loose-bricks.ldr",
+    moveTrainIntoLoose:
+      "Can't move it there. my-plain-wagon.ldr would run into my-wagon-with-loose-bricks.ldr",
+    modelIntoLoose: "Cuts through my-wagon-with-loose-bricks standing there",
+    clearMove: null,
+  });
+  expect(initiallyPlaced).toHaveLength(1);
+  expect(bothPlaced).toHaveLength(2);
+  expect(bothPlaced[0]).toEqual(initiallyPlaced[0]);
+  expect(afterRefusedModelMove).toEqual(initiallyPlaced);
+  expect(afterRefusedTrainMoves).toEqual(bothPlaced);
+  expect(afterClearMove).toEqual([
+    [(initiallyPlaced[0]?.[0] ?? Number.NaN) + 200, initiallyPlaced[0]?.[1]],
+    bothPlaced[1],
+  ]);
+
+  const blocking = await importUserFile(
+    editor,
+    "my-wagon-with-bricks-at-both-ends.ldr",
+    userRoadFile("my-wagon-with-bricks-at-both-ends.ldr", [
+      ...wagon,
+      ...[-650, 650].flatMap((x) =>
+        [1, 2, 3, 4, 5, 6].map((k) => `1 4 ${x} ${-BRICK_LDU * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    ]),
+  );
+  const side = await importUserFile(
+    editor,
+    "my-wagon-with-bricks-beside.ldr",
+    userRoadFile("my-wagon-with-bricks-beside.ldr", [...wagon, ...looseBrickStack(-160)]),
+  );
+  const couplingTrack = 32 * STUD;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, couplingTrack], [64 * STUD, couplingTrack]);
+  editor.chooseItem(null);
+  await place(plain, 0, couplingTrack);
+  const couplingBlocked = await hover(blocking, 0, couplingTrack);
+  await place(blocking, 0, couplingTrack);
+  const vehiclesAfterRefusedCoupling = yard
+    .trains()
+    .map(({ handle }) => yard.seatOf(handle)?.consist.vehicles.length ?? 0);
+  const couplingClear = await hover(side, 0, couplingTrack);
+  await place(side, 0, couplingTrack);
+  const vehiclesAfterCoupling = yard
+    .trains()
+    .map(({ handle }) => yard.seatOf(handle)?.consist.vehicles.length ?? 0);
+  expect({
+    couplingBlocked,
+    vehiclesAfterRefusedCoupling,
+    couplingClear,
+    vehiclesAfterCoupling,
+  }).toEqual({
+    couplingBlocked: "my-wagon-with-bricks-at-both-ends.ldr would run into my-plain-wagon.ldr",
+    vehiclesAfterRefusedCoupling: [1, 1, 1],
+    couplingClear: null,
+    vehiclesAfterCoupling: [1, 1, 2],
+  });
+  const coupled = yard.trains()[2]?.handle;
+  if (!coupled) throw new Error("the coupled train is missing");
+  const sideMember = yard
+    .seatOf(coupled)
+    ?.consist.vehicleModels.findIndex((model) => model.label === "my-wagon-with-bricks-beside.ldr");
+  const sideBefore = yard.seatOf(coupled);
+  const pickLooseTestVehicle = (seat: RailSeat, member: number, z: number) => {
+    const position = member + 1;
+    for (let x = seat.solids.bounds[0] ?? 0; x <= (seat.solids.bounds[3] ?? 0); x += STUD) {
+      selectAt(editor, backend, x, z);
+      editor.click(0, 0, 0);
+      const primary = editor.snapshot().selection?.primary;
+      if (primary?.kind === "vehicle" && primary.position === position) return primary;
+    }
+    throw new Error("the vehicle with loose bricks could not be selected");
+  };
+  if (!sideBefore) throw new Error("the coupled train is missing");
+  pickLooseTestVehicle(sideBefore, sideMember ?? 0, couplingTrack);
+  editor.rotate(0);
+  expect(editor.snapshot().selectionRefusal).toBeNull();
+  expect(yard.seatOf(yard.trains()[2]?.handle ?? coupled)).not.toBe(sideBefore);
+
+  const oneEnd = await importUserFile(
+    editor,
+    "my-wagon-with-bricks-at-one-end.ldr",
+    userRoadFile("my-wagon-with-bricks-at-one-end.ldr", [
+      ...wagon,
+      ...[1, 2, 3, 4, 5, 6].map((k) => `1 4 650 ${-BRICK_LDU * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+    ]),
+  );
+  const turningTrack = 64 * STUD;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, turningTrack], [64 * STUD, turningTrack]);
+  editor.chooseItem(null);
+  await place(oneEnd, 0, turningTrack);
+  const standing = yard.trains()[3]?.handle;
+  const oneEndSeat = standing ? yard.seatOf(standing) : null;
+  if (!oneEndSeat) throw new Error("the train with loose bricks is missing");
+  const looseX =
+    ((oneEndSeat.remainderSolids.bounds[0] ?? 0) + (oneEndSeat.remainderSolids.bounds[3] ?? 0)) / 2;
+  const vehicleX = ((oneEndSeat.solids.bounds[0] ?? 0) + (oneEndSeat.solids.bounds[3] ?? 0)) / 2;
+  await place(plain, vehicleX + Math.sign(vehicleX - looseX) * 200, turningTrack);
+  const joined = yard.trains()[3]?.handle;
+  const beforeTurn = joined ? yard.seatOf(joined) : null;
+  expect(beforeTurn?.consist.vehicles.length).toBe(2);
+  if (!joined || !beforeTurn) throw new Error("the trains did not couple");
+  const looseMember = beforeTurn.consist.vehicleModels.findIndex(
+    (model) => model.label === "my-wagon-with-bricks-at-one-end.ldr",
+  );
+  pickLooseTestVehicle(beforeTurn, looseMember, turningTrack);
+  editor.rotate(0);
+  expect(editor.snapshot().selectionRefusal).toContain("would run into");
+  expect(yard.seatOf(joined)).toBe(beforeTurn);
 }, 180_000);
 
 const MIDDLE_PLATES = 6;
@@ -66964,6 +67564,7 @@ function parityRandom(seed: number): () => number {
 }
 
 const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set([
+  "toLookAtCount",
   "streetFacing",
   "turnOnR",
   "turnRot",
