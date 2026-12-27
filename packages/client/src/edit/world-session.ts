@@ -618,7 +618,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   ): Promise<ModelFileOutcome>;
   connectorsUnreadIn(models: Iterable<string>): Promise<ReadonlyArray<Subject>>;
   prepareImportedModel(file: ImportedFile): void;
-  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void;
+  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): () => void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
@@ -3838,13 +3838,27 @@ export class WorldSession implements IWorldSession {
     }
     const pulled = await this.variantSources([...found, ...unplaced], sources, fileOf);
     const storedNumbers = await this.storedNumbers([...pulled, ...found, ...unplaced]);
-    const numbered: LibraryImport[] = [];
     const queue = sourcesFirst([
       ...found.map((file) => ({ file, forPlacement: true })),
       ...pulled.map((file) => ({ file, forPlacement: false })),
       ...unplaced.map((file) => ({ file, forPlacement: false })),
     ]);
-    if (queue.length > 1) this.editedWorld().prefetchImportedModels(queue.map(({ file }) => file));
+    const adding = () => this.addQueued(queue, storedNumbers, kept, settledEach, failed);
+    if (queue.length < 2) return adding();
+    const stopReadingAhead = this.editedWorld().prefetchImportedModels(
+      queue.map(({ file }) => ({ ...file, name: this.importName(file, storedNumbers) })),
+    );
+    return adding().finally(stopReadingAhead);
+  }
+
+  private async addQueued(
+    queue: ReadonlyArray<{ readonly file: StoredImport; readonly forPlacement: boolean }>,
+    storedNumbers: StoredNames,
+    kept: Set<string> | null,
+    settledEach: ((sha256: string, refusal: string | null) => void) | undefined,
+    failed: string[] | null,
+  ): Promise<ReadonlyArray<LibraryImport>> {
+    const numbered: LibraryImport[] = [];
     for (const { file: each, forPlacement } of queue) {
       const file = this.numberedImport(each, storedNumbers);
       const refusal = await this.addWorldModel(file, forPlacement).then(
@@ -3910,7 +3924,16 @@ export class WorldSession implements IWorldSession {
     const edited = this.editedWorld();
     const loading = new OpeningModels(new Set(files.map(({ sha256 }) => sha256)));
     this.libraryModels = loading;
-    edited.prefetchImportedModels(files);
+    const stopReadingAhead = edited.prefetchImportedModels(files);
+    await this.addLibrary(world, files, loading).finally(stopReadingAhead);
+  }
+
+  private async addLibrary(
+    world: string,
+    files: ReadonlyArray<LibraryImport>,
+    loading: OpeningModels,
+  ): Promise<void> {
+    const edited = this.editedWorld();
     const queue = [...files];
     for (const file of queue) {
       this.update({ loadingLibrary: loading.view() });
@@ -3983,14 +4006,21 @@ export class WorldSession implements IWorldSession {
     return this.repository.importNames(unnamed.map(({ sha256, name }) => ({ sha256, name })));
   }
 
+  private importName(file: StoredImport, storedNumbers: StoredNames): string {
+    const known = this.importedFiles.get(file.sha256) ?? this.unlistedFiles.get(file.sha256);
+    if (known) return known.name;
+    if (file.number !== undefined) return file.name;
+    return storedNumbers.stored.get(file.sha256)?.name ?? file.name;
+  }
+
   private numberedImport(file: StoredImport, storedNumbers: StoredNames): LibraryImport {
     const known = this.importedFiles.get(file.sha256) ?? this.unlistedFiles.get(file.sha256);
     if (known) return known;
     const { sha256 } = file;
     const bytes = ownBuffer(file.bytes);
-    if (file.number !== undefined) return { sha256, name: file.name, bytes, number: file.number };
+    const name = this.importName(file, storedNumbers);
+    if (file.number !== undefined) return { sha256, name, bytes, number: file.number };
     const stored = storedNumbers.stored.get(sha256);
-    const name = stored?.name ?? file.name;
     if (stored?.number !== undefined) return { sha256, name, bytes, number: stored.number };
     const taken = new Set(storedNumbers.taken.get(name));
     for (const other of [...this.importedFiles.values(), ...this.unlistedFiles.values()]) {

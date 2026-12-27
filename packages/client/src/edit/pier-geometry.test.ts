@@ -296,6 +296,22 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
   expect(catalog.pierCourses().courses.map((course) => course.part)).toEqual(learned);
 }, 120_000);
 
+it("builds piers from an own brick whose file was read ahead for a world the builder left before it was placed", async () => {
+  const { catalog, pier, tall, importTall, pool } = await pierEditor(true);
+  const stopReadingAhead = catalog.prefetchImports([
+    {
+      name: "my-left-bricks.mpd",
+      sha256: "1".repeat(64),
+      bytes: new TextEncoder().encode(tall),
+    },
+  ]);
+  await vi.waitFor(() => expect(pool.known).toHaveLength(1));
+  stopReadingAhead();
+  await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");
+
+  expect((await pier()).map(({ heights }) => heights)).toEqual([[TALL_BRICK_LDU]]);
+}, 120_000);
+
 it("stacks own bricks from separate imports after a cancelled import retires the import worker", async () => {
   const { editor, catalog, pier, tall, extendedTall, importTall, pool } = await pierEditor(true);
   await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");

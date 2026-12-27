@@ -206,8 +206,15 @@ class BaseplateWorld implements IEditedWorld {
   onceSwapped: () => void = () => undefined;
   private loads = 0;
   readonly heldKits: Array<{ name: string; shards: ReadonlyArray<WorldShardV2> }> = [];
+  readonly readAheadBegun: string[][] = [];
+  readAheadStopped = 0;
 
-  prefetchImportedModels(): void {}
+  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): () => void {
+    this.readAheadBegun.push(files.map(({ name }) => name));
+    return () => {
+      this.readAheadStopped++;
+    };
+  }
 
   get placements(): number {
     return this.world.size;
@@ -4374,6 +4381,7 @@ class CountingIndexedDb extends IDBFactory {
 }
 
 class PlanOpeningWorld extends BaseplateWorld {
+  placedWhenReadAheadStopped = Number.NaN;
   importOpensWhenPlaced = Number.NaN;
   readonly bufferBytesHanded = new Map<string, number>();
   private readonly importOpens: () => number;
@@ -4386,6 +4394,14 @@ class PlanOpeningWorld extends BaseplateWorld {
   override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
     this.bufferBytesHanded.set(file.sha256, file.bytes.buffer.byteLength);
     return { kind: "added", item: "imported" };
+  }
+
+  override prefetchImportedModels(files: ReadonlyArray<ImportedFile>): () => void {
+    const stop = super.prefetchImportedModels(files);
+    return () => {
+      this.placedWhenReadAheadStopped = this.bufferBytesHanded.size;
+      stop();
+    };
   }
 
   override async addPlan(): Promise<PlanOpening> {
@@ -4525,6 +4541,33 @@ describe("plan files", () => {
       fileError: null,
       importOpensToLookUp: 1,
       numbered: ["my-module.ldr 1", "my-module.ldr 2", "my-depot.ldr 1", "my-module.ldr 3"],
+    });
+  });
+
+  it("reads the models an opened plan carries ahead under the names this device gave them, and stops once they are placed", async () => {
+    const edited = new PlanOpeningWorld(() => 0);
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const [depot, unseen] = await Promise.all([
+      customModel("my-depot.ldr", 5),
+      customModel("my-module.ldr", 6),
+    ]);
+    await repository.putImportedFiles([{ ...depot, number: 1 }]);
+
+    const opened = await session.openPlan({
+      name: "my-plan.brrplan.zip",
+      bytes: repository.packPlanArchive(
+        planCarrying([{ ...depot, name: "adas-depot.ldr" }, unseen]),
+      ),
+    });
+
+    expect({
+      opened,
+      begun: edited.readAheadBegun.map((names) => names.toSorted()),
+      placedWhenStopped: edited.placedWhenReadAheadStopped,
+    }).toEqual({
+      opened: true,
+      begun: [["my-depot.ldr", "my-module.ldr"]],
+      placedWhenStopped: 2,
     });
   });
 
@@ -4779,6 +4822,20 @@ describe("a reopened world whose unplaced models are still loading", () => {
     expect(carried.map((file) => file?.sha256)).toEqual(models);
   });
 
+  it("reads their files ahead until they are all in", async () => {
+    const { edited, allIn } = await reopened();
+    const begun = edited.readAheadBegun.map((names) => names.toSorted());
+    const stoppedEarly = edited.readAheadStopped;
+    for (const name of NAMES) edited.land(name);
+    await allIn();
+
+    expect({ begun, stoppedEarly, stopped: edited.readAheadStopped }).toEqual({
+      begun: [NAMES.toSorted()],
+      stoppedEarly: 0,
+      stopped: 1,
+    });
+  });
+
   it("loads the one an import was cancelled over again, after the others", async () => {
     const { session, edited, allIn } = await reopened();
     const [first = ""] = edited.asked;
@@ -4815,12 +4872,16 @@ describe("a reopened world whose unplaced models are still loading", () => {
     session.placementsEdited(edited.place(0));
     await saved();
     const inOther = { loading: session.view().loadingLibrary, ...(await exported()) };
-    const lateInOther = { asked: edited.asked.length, listed: [...edited.listed] };
+    const lateInOther = {
+      asked: edited.asked.length,
+      listed: [...edited.listed],
+      readAheadStopped: edited.readAheadStopped,
+    };
     await session.openWorld(id);
     await allIn();
 
     expect(inOther).toEqual({ loading: null, models: undefined, files: [] });
-    expect(lateInOther).toEqual({ asked: 1, listed: [] });
+    expect(lateInOther).toEqual({ asked: 1, listed: [], readAheadStopped: 1 });
     expect(edited.listed.toSorted()).toEqual(NAMES.toSorted());
     expect(await saved()).toEqual(models);
     expect(await exported()).toEqual({ models, files: models });
