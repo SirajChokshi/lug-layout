@@ -765,6 +765,7 @@ export class ViewCamera {
       return;
     }
     this.beginTween();
+    this.land();
     this.swapped = true;
   }
 
