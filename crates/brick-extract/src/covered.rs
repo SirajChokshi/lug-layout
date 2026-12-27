@@ -60,6 +60,51 @@ pub(super) fn drop_covered_inferences(extraction: &mut Extraction) {
     extraction.connectors = kept;
 }
 
+fn occupied_span(face: &MatingFace) -> Option<(usize, f64, f64)> {
+    let along = usize::from(face.direction? / 2);
+    let inward = match face.gender {
+        Gender::Male => face.axis[along].signum(),
+        Gender::Female => -face.axis[along].signum(),
+    };
+    let start = face.origin[along];
+    let end = start + inward * length(&face.sections);
+    Some((along, start.min(end), start.max(end)))
+}
+
+fn fills(pin: &MatingFace, hole: &MatingFace) -> bool {
+    let (Some((along, pin_low, pin_high)), Some((hole_along, hole_low, hole_high))) =
+        (occupied_span(pin), occupied_span(hole))
+    else {
+        return false;
+    };
+    along == hole_along
+        && (0..3).all(|k| k == along || identifies(hole.origin[k] - pin.origin[k]))
+        && beyond(pin_high.min(hole_high) - pin_low.max(hole_low))
+}
+
+pub(super) fn drop_inferred_holes_in_pins(
+    extraction: &Extraction,
+    holes: Vec<Connector>,
+) -> Vec<Connector> {
+    let pins: Vec<MatingFace> = extraction
+        .connectors
+        .iter()
+        .filter(|connector| connector.source != Source::Inferred)
+        .filter_map(|connector| mating_faces(connector).ok())
+        .flatten()
+        .filter(|face| face.gender == Gender::Male)
+        .collect();
+    holes
+        .into_iter()
+        .filter(|connector| {
+            let faces = mating_faces(connector).unwrap_or_default();
+            !faces.iter().any(|face| {
+                face.gender == Gender::Female && pins.iter().any(|pin| fills(pin, face))
+            })
+        })
+        .collect()
+}
+
 fn verified_covers(extraction: &Extraction) -> Vec<MatingFace> {
     let may_be_withheld: HashSet<(usize, usize)> = free_faces_of_partly_held(extraction)
         .into_iter()
