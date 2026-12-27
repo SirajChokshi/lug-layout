@@ -1621,12 +1621,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           if (this.disposed) return;
           const refId = this.itemRefId(`${entry.origin}:${entry.name}`);
           if (refId === null || this.undrawnMerges.has(refId)) continue;
-          const record = await this.loader
-            .loadModelRecord(this.lod, entry.name)
-            .catch((error: unknown) => {
-              this.reportUndrawnFailure({ entry }, error);
-              return null;
-            });
+          const record = await this.loader.loadModelRecord(this.lod, entry.name).catch(() => null);
           if (record === null || record.undrawnSource === null || record.undrawn === null) continue;
           await this.mergeUndrawn(refId, record, record.undrawnSource, record.undrawn).catch(
             () => undefined,
@@ -1676,7 +1671,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (this.disposed) return;
       this.failedUndrawn.set(refId, [record, source, undrawn]);
       if (this.retriedUndrawn.has(refId)) {
-        this.reportUndrawnFailure(record, error);
+        if (this.placeablesByRefId[refId]) this.reportUndrawnFailure(record, error);
         return;
       }
       this.retriedUndrawn.add(refId);

@@ -1007,7 +1007,7 @@ type CatalogErrorSource =
   | "pins"
   | "held-parts"
   | "parts-list"
-  | "credits";
+  | "custom-parts";
 
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
@@ -6824,8 +6824,11 @@ export class Editor implements IEditor, IEditedWorld {
     frames.setBeforeRender(this.flushLayoutEdits);
     layoutLink.onAnswers(this.layoutAnswered);
     layoutLink.onFailure(this.layoutFailed);
-    catalog.onSwap((previous, next) => this.undrawnMerged(previous, next));
-    catalog.onUndrawnFailure((message) => this.update({ catalogError: message }));
+    catalog.onSwap(async (previous, next) => {
+      await this.undrawnMerged(previous, next);
+      this.catalogRecovered("custom-parts");
+    });
+    catalog.onUndrawnFailure((message) => this.catalogFailed("custom-parts", message));
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
@@ -7477,7 +7480,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.update({ status: "stopped", error: String(error) }),
       );
       void this.startFarTier();
-      void this.countCreditedFiles();
+      void this.countCreditedFiles().catch(() => undefined);
       this.startPins();
     } catch (error) {
       this.update({ status: "error", error: String(error), startNotice: null });
@@ -7588,13 +7591,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async countCreditedFiles(): Promise<void> {
-    try {
-      const manifest = await this.loader.loadManifest(EDITOR_LOD);
-      const credits = this.state.credits;
-      if (credits) this.update({ credits: { ...credits, partFiles: manifest.credits.length } });
-    } catch (error) {
-      this.catalogFailed("credits", `the part credits can't be loaded: ${errorText(error)}`);
-    }
+    const manifest = await this.loader.loadManifest(EDITOR_LOD);
+    const credits = this.state.credits;
+    if (credits) this.update({ credits: { ...credits, partFiles: manifest.credits.length } });
   }
 
   private loadedPlaceables(): ReadonlyArray<Placeable> {
