@@ -1204,7 +1204,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     farPartMeshes: NO_MESHES,
     farModelMeshes: NO_MESHES,
     undrawnParts: [],
-    requestedMeshFailed: false,
+    requestedMeshFailure: null,
   };
   private slots: CatalogSlot[] = [];
   private refsOf: CatalogSlot[] | null = null;

@@ -5079,7 +5079,7 @@ export class Editor implements IEditor, IEditedWorld {
       farPartMeshes: NO_MESHES,
       farModelMeshes: NO_MESHES,
       undrawnParts: [],
-      requestedMeshFailed: false,
+      requestedMeshFailure: null,
     },
     measuring: false,
     measurement: null,

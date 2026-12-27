@@ -28979,6 +28979,32 @@ it("a part placed while its mesh can't download is told once, retried when picke
   expect(editor.snapshot().meshes.undrawnParts).toEqual([]);
 }, 120_000);
 
+it("a part placed while its mesh is gone from the parts host asks for a reload, not for another try", async () => {
+  const reload = vi.fn<() => void>();
+  vi.stubGlobal("location", { reload });
+  const baseplatePart = BASEPLATE.split("@")[0] ?? "";
+  const mesh = (await partMeshPaths("standard")).get(baseplatePart);
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => path === mesh,
+    (path) => new AssetResponseError(path, 404),
+  );
+  const { editor, backend, container } = await startEditor([], fetcher);
+  const notices = container.get(NOTICES);
+
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().meshes.detailedPartMeshes.failed).toBe(1));
+  const [told] = notices.notices();
+  told?.action?.run(0);
+
+  expect(told).toMatchObject({
+    tone: "warn",
+    text: "Some parts aren't fully drawn because this page is out of date. Reload it to get them.",
+    action: { label: "Reload" },
+  });
+  expect(reload).toHaveBeenCalledOnce();
+}, 120_000);
+
 it("an item that can't be loaded is reported again when its next pick fails the same way, and the report goes once a pick loads it", async () => {
   let refusing = false;
   const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), () => refusing);
