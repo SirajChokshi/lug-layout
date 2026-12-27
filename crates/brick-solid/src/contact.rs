@@ -339,6 +339,35 @@ pub fn components(neighbours: &[Vec<usize>], mut seen: Vec<bool>) -> Vec<Vec<usi
     groups
 }
 
+pub fn geometry_members(
+    neighbours: &[Vec<usize>],
+    bounds: &[[Vec3; 2]],
+    measured: impl Fn(usize) -> bool,
+    attachments: &[usize],
+) -> Vec<usize> {
+    let groups = components(neighbours, vec![false; neighbours.len()]);
+    let mut owner = vec![0; neighbours.len()];
+    for (index, group) in groups.iter().enumerate() {
+        for &i in group {
+            owner[i] = index;
+        }
+    }
+    groups
+        .into_iter()
+        .enumerate()
+        .filter(|(index, group)| {
+            group.iter().any(|&i| measured(i))
+                || (group.iter().any(|i| attachments.contains(i))
+                    && group.iter().any(|&i| {
+                        (0..bounds.len())
+                            .any(|j| owner[j] != *index && boxes_meet(&bounds[i], &bounds[j]))
+                    }))
+        })
+        .flat_map(|(_, group)| group)
+        .filter(|&i| measured(i) || attachments.contains(&i))
+        .collect()
+}
+
 pub fn link_assemblies(neighbours: &mut [Vec<usize>], assemblies: &[Option<Assembly>]) {
     for assembly in assemblies.iter().flatten() {
         for pair in assembly.members.windows(2) {
