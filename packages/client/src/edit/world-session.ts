@@ -1411,6 +1411,7 @@ export class WorldSession implements IWorldSession {
   private watchedChecksLeft = WATCHED_CHECKS;
   private renamingOnly = false;
   private pictureHeld = false;
+  private readSinceListed: { readonly id: string } | null = null;
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
@@ -2487,10 +2488,14 @@ export class WorldSession implements IWorldSession {
   private async refreshWorlds(): Promise<void> {
     if (this.state.storageError !== null) return;
     const id = this.current?.id ?? null;
+    const read = this.readSinceListed;
     const worlds = await this.repository.list();
     const kits = await this.repository.kits();
     this.savedVersions = id === null ? [] : await this.repository.versions(id);
     this.update({ worlds, kits });
+    if (read === null || read !== this.readSinceListed) return;
+    this.readSinceListed = null;
+    this.keepOpenPicture(read.id, true);
   }
 
   private async openFirstWorld(): Promise<void> {
@@ -2872,6 +2877,8 @@ export class WorldSession implements IWorldSession {
       );
       if (this.current?.id !== id) return;
       if (reloaded) {
+        await this.refreshWorlds().catch(() => undefined);
+        if (this.current?.id !== id) return;
         this.update({ readOnly: !this.lease?.exclusive });
       } else {
         this.holdNewerSave(current);
@@ -3120,7 +3127,7 @@ export class WorldSession implements IWorldSession {
       await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
       if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
       this.keptModels = kept;
-      this.keepOpenPicture(id, true);
+      this.readSinceListed = { id };
       await this.restoreUndoHistory(id);
       return;
     }
@@ -3157,7 +3164,7 @@ export class WorldSession implements IWorldSession {
     if (complete) {
       this.reportSkippedModels(manifest.name, opened.refusals, failed);
       await this.storeNumbers(await importing, manifest.name);
-      this.keepOpenPicture(id, true);
+      this.readSinceListed = { id };
       await this.restoreUndoHistory(id);
       return;
     }
