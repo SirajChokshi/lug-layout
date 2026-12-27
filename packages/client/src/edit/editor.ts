@@ -757,6 +757,14 @@ import {
   standsApart,
 } from "./assembly-labels.ts";
 import {
+  completeSets,
+  type CompleteSets,
+  loadedPlaceable,
+  paletteSetRef,
+  rejoinedPiece,
+  wholeRefOf,
+} from "./set-pieces.ts";
+import {
   Selection,
   boxesOf,
   sameMember,
@@ -1772,6 +1780,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   lookInsideSelected(): Promise<void>;
   showUpperParts(): void;
   takeOutSelected(eventTimeMs: number): Promise<boolean>;
+  putBackSelected(key: string, eventTimeMs: number): Promise<boolean>;
   selectAll(): void;
   setSelectionFilter(filter: SelectionFilter): void;
   selectedPlacements(): ReadonlyArray<PlacementKey>;
@@ -3004,6 +3013,7 @@ const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
   carry: "moving",
   delete: "deleting",
   "take-out": "taking out",
+  "put-back": "putting back",
   replace: "replacing",
 };
 
@@ -3013,6 +3023,7 @@ const ACTING_ON_IT: Readonly<Record<BlockAction, string>> = {
   carry: "moving it",
   delete: "deleting it",
   "take-out": "taking it out",
+  "put-back": "putting it back",
   replace: "replacing it",
 };
 
@@ -3809,7 +3820,15 @@ function liesUnder(model: PlacedModel, topLdu: number): boolean {
   return topOfLdu(model) <= topLdu;
 }
 
-type PieceAction = "take-out" | "delete";
+type PieceAction = "take-out" | "put-back" | "delete";
+
+interface PutBackChoice {
+  readonly key: string;
+  readonly label: string;
+  readonly set: PlacedModel;
+  readonly piece: PlacedModel | null;
+  readonly spec: PieceSpec;
+}
 type BlockAction = GroupAction | PieceAction;
 
 interface StagedPieces {
@@ -4205,6 +4224,7 @@ function remedy(action: BlockAction, other: string): string {
       return `Delete ${other} first, or select it too.`;
     case "take-out":
     case "carry":
+    case "put-back":
       return `Move or delete ${other} first.`;
     case "turn":
     case "move":
@@ -4435,6 +4455,7 @@ const RENAME: OutcomeAction = { name: "Rename", done: "Renamed" };
 const CARRIED_TRAIN_KEEPS_NAME =
   "This train is part of a model, so it can't be given a name of its own.";
 const TAKE_OUT: OutcomeAction = { name: "Take out", done: "Took out" };
+const PUT_BACK: OutcomeAction = { name: "Put back", done: "Put back" };
 const MOVE_TO: OutcomeAction = { name: "Move to", done: "Moved" };
 const MOVE_TABLE_AND_LAYOUT: OutcomeAction = {
   name: "Move the table and what stands on it",
@@ -4663,6 +4684,8 @@ function editLabel(edit: EditSummary | null): string | null {
       return "delete";
     case "take-out":
       return "take out";
+    case "put-back":
+      return "put back";
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
     case "replace":
@@ -19526,6 +19549,333 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private putBackChoices(): ReadonlyArray<PutBackChoice> {
+    const members = this.selection.members;
+    if (members.length === 0 || members.length > 2) return [];
+    const selected: PlacedModel[] = [];
+    for (const member of members) {
+      if (member.kind !== "model" && member.kind !== "child") return [];
+      if (!member.model.handle.live) return [];
+      if (!selected.includes(member.model)) selected.push(member.model);
+    }
+    const [first] = selected;
+    if (!first) return [];
+    const firstPiece = pieceOfRef(first.placeable.id);
+    if (firstPiece === null || firstPiece.seat !== "set") return [];
+
+    const choices: PutBackChoice[] = [];
+    const whole = loadedPlaceable(this.catalog, wholeRefOf(firstPiece), first.placeable.worldColor);
+    const missingName = (token: string): string => {
+      if (whole === null) return "missing piece";
+      const assembly = this.catalog.assembly(whole);
+      const node = assembly.nodeWithToken(token);
+      return node === NO_NODE ? "missing piece" : assemblyLabel(assembly, node, whole.label);
+    };
+    const pieceName = (piece: PlacedModel, set: PlacedModel): string => {
+      const ref = pieceOfRef(piece.placeable.id);
+      const own = piece.handle.name;
+      if (own !== null && own !== set.handle.name) return own;
+      return ref === null ? piece.placeable.label : missingName(ref.keep);
+    };
+    const add = (set: PlacedModel, piece: PlacedModel): void => {
+      if (set.id === piece.id) return;
+      const setRef = pieceOfRef(set.placeable.id);
+      const pieceRef = pieceOfRef(piece.placeable.id);
+      if (setRef === null || pieceRef === null) return;
+      const spec = rejoinedPiece(setRef, pieceRef);
+      if (spec === null) return;
+      const other = set.id === first.id ? piece : set;
+      if (this.layers.table().isHidden(other.handle.layer)) return;
+      const setName = set.handle.name ?? set.placeable.label;
+      const label =
+        selected.length === 2
+          ? `Put back ${pieceName(piece, set)} into ${setName}`
+          : set.id === first.id
+            ? `Put back ${pieceName(piece, set)}`
+            : `Put back into ${setName}`;
+      choices.push({ key: `${set.id}:${piece.id}`, label, set, piece, spec });
+    };
+
+    const [, second] = selected;
+    if (second) {
+      add(first, second);
+      add(second, first);
+    } else {
+      const candidates = this.placed
+        .models()
+        .filter((model) => model.handle.live && model.id !== first.id);
+      const matching = candidates.filter((model) => {
+        const ref = pieceOfRef(model.placeable.id);
+        return (
+          ref !== null &&
+          ref.sha256 === firstPiece.sha256 &&
+          ref.copyOf === firstPiece.copyOf &&
+          ref.seat === "set"
+        );
+      });
+      for (const model of matching) {
+        if (firstPiece.keep !== WHOLE_FILE_PIECE) add(model, first);
+      }
+      const unloaded = this.unresolved.flatMap((record) => {
+        const ref = pieceOfRef(record.ref);
+        return ref !== null &&
+          ref.sha256 === firstPiece.sha256 &&
+          ref.copyOf === firstPiece.copyOf &&
+          ref.seat === "set"
+          ? [ref]
+          : [];
+      });
+      const others = [
+        ...matching.flatMap((model) => pieceOfRef(model.placeable.id) ?? []),
+        ...unloaded,
+      ];
+      for (const token of firstPiece.without) {
+        const detached = matching.filter((model) => pieceOfRef(model.placeable.id)?.keep === token);
+        for (const model of detached) add(first, model);
+        const available = others.filter((ref) => ref.keep === token).length;
+        const missing = [firstPiece, ...others].filter((ref) => ref.without.includes(token)).length;
+        if (missing > available) {
+          const assembly = whole === null ? null : this.catalog.assembly(whole);
+          const node = assembly?.nodeWithToken(token) ?? NO_NODE;
+          const separate =
+            assembly === null || node === NO_NODE
+              ? []
+              : others.flatMap(({ keep }) => {
+                  const inner = assembly.nodeWithToken(keep);
+                  return inner !== NO_NODE && inner !== node && assembly.path(inner).includes(node)
+                    ? [keep]
+                    : [];
+                });
+          choices.push({
+            key: `${first.id}:deleted:${token}`,
+            label: `Restore deleted ${missingName(token)}`,
+            set: first,
+            piece: null,
+            spec: {
+              keep: firstPiece.keep,
+              without: [
+                ...firstPiece.without.filter((dropped) => dropped !== token),
+                ...new Set(separate),
+              ],
+            },
+          });
+        }
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const choice of choices) counts.set(choice.label, (counts.get(choice.label) ?? 0) + 1);
+    const located = choices.map((choice) => {
+      if ((counts.get(choice.label) ?? 0) < 2) return choice;
+      const other = choice.set.id === first.id ? choice.piece : choice.set;
+      return other === null
+        ? choice
+        : {
+            ...choice,
+            label: `${choice.label} (at stud ${studText(other.handle.x)}, ${studText(other.handle.z)})`,
+          };
+    });
+    const locatedCounts = new Map<string, number>();
+    for (const choice of located) {
+      locatedCounts.set(choice.label, (locatedCounts.get(choice.label) ?? 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    return located.map((choice) => {
+      if ((locatedCounts.get(choice.label) ?? 0) < 2) return choice;
+      const index = (seen.get(choice.label) ?? 0) + 1;
+      seen.set(choice.label, index);
+      return { ...choice, label: `${choice.label} · ${index}` };
+    });
+  }
+
+  private async restoredPiece(set: PlacedModel, spec: PieceSpec): Promise<CutPiece | string> {
+    const ref = pieceOfRef(set.placeable.id);
+    if (ref === null) return "this model isn't part of a set";
+    const color = set.placeable.worldColor;
+    const whole = await this.catalog.wholeFile(set.placeable.id, color);
+    if (typeof whole === "string") return whole;
+    if (spec.keep === WHOLE_FILE_PIECE && spec.without.length === 0) {
+      const palette = paletteSetRef(this.catalog, ref);
+      const paletteRef = palette === null ? null : this.catalog.resolveRef(palette, color);
+      if (paletteRef !== null) {
+        const loaded = await this.catalog.merged(await this.catalog.load(paletteRef.refId));
+        const source = this.catalog.modelSource(loaded);
+        const dx = set.placeable.frameShift[0] - loaded.frameShift[0];
+        const dy = set.placeable.frameShift[1] - loaded.frameShift[1];
+        const dz = set.placeable.frameShift[2] - loaded.frameShift[2];
+        if (
+          source?.sha256 === ref.sha256 &&
+          source.model === ref.copyOf &&
+          dx % STUD_LDU === 0 &&
+          dz % STUD_LDU === 0 &&
+          dy % PLATE_LDU === 0
+        ) {
+          return { placeable: loaded, refId: paletteRef.refId };
+        }
+      }
+      if (ref.copyOf === null) {
+        const refId = this.catalog.resolveRef(whole.id, color)?.refId;
+        if (refId !== undefined) return { placeable: whole, refId };
+      }
+    }
+    const cut = await this.catalog.piece(whole, spec);
+    switch (cut.kind) {
+      case "piece":
+        return cut;
+      case "refused":
+        return cut.reason;
+      case "empty":
+        return "the restored model draws nothing";
+      default: {
+        const unhandled: never = cut;
+        throw new Error(`unhandled piece outcome ${String(unhandled)}`);
+      }
+    }
+  }
+
+  async putBackSelected(key: string, eventTimeMs: number): Promise<boolean> {
+    if (this.state.readOnly || this.gesture || this.state.takingOut !== null) return false;
+    const choice = this.putBackChoices().find((offered) => offered.key === key);
+    if (!choice) {
+      this.showSelection();
+      this.update({
+        selectionRefusal:
+          "Can't put it back: the models changed. Select the piece or the set again.",
+      });
+      return false;
+    }
+    const { world } = this;
+    const before = [choice.set, ...(choice.piece ? [choice.piece] : [])].map((model) => ({
+      id: model.id,
+      pose: JSON.stringify(poseOf(model)),
+    }));
+    const setName = choice.set.handle.name ?? choice.set.placeable.label;
+    this.update({ takingOut: `Putting a piece back into ${setName}…`, selectionRefusal: null });
+    const refuse = (reason: string): false => {
+      this.update({
+        selectionRefusal: `Can't put it back into ${setName}: ${reason.replace(/\.$/u, "")}.`,
+      });
+      return false;
+    };
+    try {
+      const restored = await this.restoredPiece(choice.set, choice.spec)
+        .then(async (result) => {
+          if (typeof result !== "string") await this.readyToPlace(result.placeable);
+          return result;
+        })
+        .catch(errorText);
+      if (this.world !== world) return false;
+      let committed = false;
+      await this.whenLayoutAnswers(() => {
+        if (this.world !== world) return;
+        const current = this.putBackChoices().find((offered) => offered.key === key);
+        const models = before.flatMap(({ id }) =>
+          this.placed.models().filter((model) => model.id === id && model.handle.live),
+        );
+        if (
+          !current ||
+          JSON.stringify(current.spec) !== JSON.stringify(choice.spec) ||
+          this.state.readOnly ||
+          this.gesture ||
+          models.length !== before.length ||
+          models.some(
+            (model, index) =>
+              this.dragging(model) || JSON.stringify(poseOf(model)) !== before[index]?.pose,
+          )
+        ) {
+          return refuse("the models changed while it was being put back. Try again");
+        }
+        if (typeof restored === "string") return refuse(restored);
+        const { set, piece } = current;
+        for (const model of models) {
+          const locked = this.uneditable(model);
+          if (locked !== null) return refuse(locked);
+        }
+        if (
+          piece !== null &&
+          (piece.handle.colorId !== set.handle.colorId ||
+            piece.placeable.worldColor !== set.placeable.worldColor)
+        ) {
+          return refuse("the piece and the set have different colours");
+        }
+        if (piece !== null && piece.handle.owner !== set.handle.owner) {
+          return refuse("the piece and the set belong to different builders");
+        }
+        const pieceName = piece?.handle.name ?? null;
+        const ownName = set.handle.name;
+        if (pieceName !== null && ownName !== null && pieceName !== ownName) {
+          return refuse(
+            `the piece is named "${pieceName}" and the set is named "${ownName}". Change or clear the piece's name first`,
+          );
+        }
+        const offset: FileOffset = [
+          set.placeable.frameShift[0] - restored.placeable.frameShift[0],
+          set.placeable.frameShift[1] - restored.placeable.frameShift[1],
+          set.placeable.frameShift[2] - restored.placeable.frameShift[2],
+        ];
+        if (
+          offset[0] % STUD_LDU !== 0 ||
+          offset[2] % STUD_LDU !== 0 ||
+          offset[1] % PLATE_LDU !== 0
+        ) {
+          return refuse("the restored model doesn't sit on the same stud grid and plate height");
+        }
+        const pose: TaggedPose = {
+          ...poseInFile(poseOf(set), offset),
+          refId: restored.refId,
+          ...(pieceName === null ? {} : { name: pieceName }),
+        };
+        const exempt = new Set<PlacedModel>(models);
+        const edit: GroupEdit = {
+          action: "replace",
+          models: [
+            { model: set, placeable: restored.placeable, pose, component: WHOLE_GROUP_COMPONENT },
+          ],
+          pieces: NO_PIECES,
+          exempt,
+          placedRoads: this.roadsWithout(exempt),
+          block: this.trainBlock(models, NO_PIECES, "put-back"),
+          trackSkip: this.trackSkip(NO_PIECES, exempt),
+          landing: null,
+          copiedTrains: NO_COPIED_TRAINS,
+          copiedGroups: null,
+          trains: [],
+          riding: NO_RIDING_TRAINS,
+        };
+        const collision = this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] });
+        if (collision !== null) {
+          this.refuse(
+            collision,
+            `Can't put it back into ${setName}. ${collision.reason}`,
+            PUT_BACK,
+          );
+          return false;
+        }
+        const block = this.groupBlock(models, NO_PIECES, "put-back", {
+          placed: [{ placeable: restored.placeable, pose }],
+          subject: setName,
+        });
+        if (block !== null) {
+          this.refuse(block, `Can't put it back into ${setName}. ${block.reason}`, PUT_BACK);
+          return false;
+        }
+        this.requestMeshes(restored.placeable);
+        this.requestFarModel(restored.placeable);
+        const requests: PlacementRequest[] = [
+          { placement: set.placement, to: null },
+          ...(piece === null ? [] : [{ placement: piece.placement, to: null }]),
+          { placement: null, to: pose },
+        ];
+        const view = this.show(this.history.commit("put-back", requests), eventTimeMs);
+        const [added] = view.added;
+        this.select(added ? [{ kind: "model", model: added }] : []);
+        committed = true;
+      });
+      return committed;
+    } finally {
+      this.update({ takingOut: null });
+    }
+  }
+
   private dragging(model: PlacedModel): boolean {
     return this.gesture?.kind === "move" && this.gesture.exempt.has(model);
   }
@@ -21708,6 +22058,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.settleOr("ghost", () => this.placeGhost());
       if (!GROUP_EDITS.has(edit.kind)) {
         this.settleOr("selection", () => this.followSelection(edit.track));
+      } else if (!this.selectionMidEdit()) {
+        this.settleOr("selection", () => this.refreshPutBack());
       }
     }
     const hasTrack = this.trackWorld.drawing() !== null;
@@ -24971,6 +25323,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.addCountedParts(counter, placeables, stockCounts, "a train holds");
     let vehicles = 0;
     for (const count of stockCounts.values()) vehicles += count;
+    const sets = completeSets(this.catalog, placedCounts);
+    const totals = new Map<string, number>();
+    if (sets.transfers.length > 0) {
+      for (const [refId, count] of summedCounts(placedCounts, stockCounts)) {
+        const id = this.placeableAt(refId).id;
+        totals.set(id, (totals.get(id) ?? 0) + count);
+      }
+    }
     return {
       name,
       layout: this.worldName(),
@@ -25002,7 +25362,15 @@ export class Editor implements IEditor, IEditedWorld {
       }),
       unloaded: this.unloadedLines(scope),
       leftOut: this.leftOutLines(scope),
-      shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),
+      shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts, sets),
+      ...(sets.transfers.length > 0
+        ? {
+            shoppingTransfers: sets.transfers.map((transfer) => ({
+              ...transfer,
+              total: totals.get(transfer.from) ?? transfer.count,
+            })),
+          }
+        : {}),
       names: this.partNames(colors),
     };
   }
@@ -25171,6 +25539,7 @@ export class Editor implements IEditor, IEditedWorld {
     placed: ReadonlyMap<number, number>,
     stock: ReadonlyMap<number, number>,
     pieces: ReadonlyMap<string, LaidPieceCount>,
+    sets: CompleteSets,
   ): ShoppingList {
     const shopping = new ShoppingListBuilder(
       this.catalog.parts(),
@@ -25178,7 +25547,8 @@ export class Editor implements IEditor, IEditedWorld {
       colors,
       this.catalogItems,
     );
-    for (const [refId, count] of inKeyOrder(placed))
+    for (const { placeable, count } of sets.complete) shopping.addPlaced(placeable, count);
+    for (const [refId, count] of inKeyOrder(sets.remaining))
       shopping.addPlaced(this.placeableAt(refId), count);
     for (const [refId, count] of inKeyOrder(stock))
       shopping.addRollingStock(this.placeableAt(refId), count);
@@ -25387,7 +25757,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showSelection(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
     this.selectionRevision++;
-    const selection = this.selection.view(this.views);
+    const shown = this.selection.view(this.views);
+    const putBack = shown === null ? [] : this.putBackChoices();
+    const selection =
+      shown !== null && putBack.length > 0
+        ? { ...shown, putBack: putBack.map(({ key, label }) => ({ key, label })) }
+        : shown;
     const members = this.selection.members;
     this.backend.setSelectionBoxes(
       selection?.members.map((member, i) => {
@@ -30405,10 +30780,10 @@ export class Editor implements IEditor, IEditedWorld {
   ): RefusedClick | null {
     return (
       this.supportBlock(models, pieces, action, staged) ??
-      (action === "take-out" || staged !== NOTHING_STAGED
+      (action === "take-out" || action === "put-back" || staged !== NOTHING_STAGED
         ? this.trainBlock(models, pieces, action, staged)
         : this.ridingTrains([], models, pieces, action).block) ??
-      (action === "delete" || action === "take-out"
+      (action === "delete" || action === "take-out" || action === "put-back"
         ? null
         : this.seatsBlock(pieces, new Set(models)))
     );
@@ -30916,7 +31291,31 @@ export class Editor implements IEditor, IEditedWorld {
 
   private followSelection(track: TrackChange): void {
     const dropped = this.selection.dropRemoved();
-    if (this.selection.followTrackChange(track) || dropped) this.showSelection();
+    if (this.selection.followTrackChange(track) || dropped) {
+      this.showSelection();
+      return;
+    }
+    this.refreshPutBack();
+  }
+
+  private refreshPutBack(): void {
+    const selection = this.state.selection;
+    if (selection === null) return;
+    const next = this.putBackChoices().map(({ key, label }) => ({ key, label }));
+    const { putBack: stored, ...rest } = selection;
+    const previous = stored ?? [];
+    if (
+      next.length === previous.length &&
+      next.every((choice, index) => {
+        const before = previous[index];
+        return choice.key === before?.key && choice.label === before.label;
+      })
+    ) {
+      return;
+    }
+    this.update({
+      selection: next.length > 0 ? { ...rest, putBack: next } : rest,
+    });
   }
 
   goTo(x: number, z: number): void {

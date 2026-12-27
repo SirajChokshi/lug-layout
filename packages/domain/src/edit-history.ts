@@ -41,6 +41,7 @@ const QUARTER_TURNS = 4;
 export type EditKind =
   | "place"
   | "take-out"
+  | "put-back"
   | "fill"
   | "replace"
   | "rotate"
@@ -128,6 +129,7 @@ export type EditSummary =
       readonly kind:
         | "place"
         | "take-out"
+        | "put-back"
         | "rotate"
         | "move"
         | "remove"
@@ -348,6 +350,7 @@ function summary(edit: Edit): EditSummary {
   switch (edit.kind) {
     case "place":
     case "take-out":
+    case "put-back":
     case "rotate":
     case "move":
     case "remove":

@@ -10,6 +10,7 @@ export interface OutcomeAction {
   readonly refused?: string;
   readonly object?: string;
   readonly held?: string;
+  readonly primaryOnly?: true;
 }
 
 export type OutcomeTone = "done" | "partial" | "refused" | "unchanged";
@@ -157,7 +158,7 @@ function consequences(changes: ReadonlyArray<Change>): string[] {
 function doneText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {
   const head = joined(action.done, objectText(action, changes));
   const after = consequences(changes);
-  if (action.object === undefined) {
+  if (action.object === undefined && !action.primaryOnly) {
     const { primary, removed } = changedSubjects(changes);
     if (primary.length > 0 && removed.length > 0) after.unshift(`removed ${subjectsText(removed)}`);
   }

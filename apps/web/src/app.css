@@ -2004,6 +2004,15 @@ button.plan-issue:hover {
   gap: var(--space-3);
 }
 
+.selection-actions.selection-put-back {
+  flex-wrap: wrap;
+}
+
+.selection-actions.selection-put-back button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .selection-actions .selection-delete {
   margin-left: auto;
 }
