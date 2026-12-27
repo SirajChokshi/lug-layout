@@ -772,6 +772,7 @@ fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Placement {
         return Placement::OffLattice;
     }
     let mut placed: Vec<[f64; 12]> = Vec::new();
+    let mut origins: Vec<Cyclotomic> = Vec::new();
     for (from_index, to_index, from_heading) in [(0, 1, pair_entry_h), (1, 0, pair_exit_h)] {
         let turn = (from_heading - carrier_entry_h).rem_euclid(32);
         let rotation = Cyclotomic::zeta(turn);
@@ -800,6 +801,7 @@ fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Placement {
                     ];
                     if !placed.contains(&matrix) {
                         placed.push(matrix);
+                        origins.push(origin.clone());
                     }
                 }
             }
@@ -808,12 +810,50 @@ fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Placement {
     let Some(first) = placed.first().copied() else {
         return Placement::OffLattice;
     };
-    let same_origin = placed.iter().all(|matrix| {
-        (matrix[3] - first[3]).abs() <= IDENTIFY_ACCEPTED_LDU
-            && (matrix[11] - first[11]).abs() <= IDENTIFY_ACCEPTED_LDU
-    });
+    let same_origin = placed
+        .iter()
+        .all(|matrix| matrix[3] == first[3] && matrix[11] == first[11]);
     if same_origin {
-        Placement::Placed(first)
+        return Placement::Placed(first);
+    }
+    let complexity = |origin: &Cyclotomic| {
+        let coefficients = origin.coefficients();
+        let terms = coefficients
+            .iter()
+            .filter(|coefficient| coefficient.sign() != std::cmp::Ordering::Equal)
+            .count();
+        let norm: BigInt = coefficients
+            .iter()
+            .map(|coefficient| {
+                let numerator = coefficient.numerator();
+                if numerator.sign() == num_bigint::Sign::Minus {
+                    -numerator
+                } else {
+                    numerator.clone()
+                }
+            })
+            .sum();
+        (terms, norm)
+    };
+    let Some(least) = origins.iter().map(complexity).min() else {
+        return Placement::OffLattice;
+    };
+    let mut simplest = placed
+        .iter()
+        .zip(&origins)
+        .filter(|(_, origin)| complexity(origin) == least);
+    let Some((&chosen, origin)) = simplest.next() else {
+        return Placement::OffLattice;
+    };
+    if simplest.any(|(_, other)| other != origin) {
+        return Placement::OffLattice;
+    }
+    let nearby = placed.iter().all(|matrix| {
+        (matrix[3] - chosen[3]).abs() <= IDENTIFY_ACCEPTED_LDU
+            && (matrix[11] - chosen[11]).abs() <= IDENTIFY_ACCEPTED_LDU
+    });
+    if nearby {
+        Placement::Placed(chosen)
     } else {
         Placement::OffLattice
     }
