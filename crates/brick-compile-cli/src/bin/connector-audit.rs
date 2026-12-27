@@ -347,7 +347,7 @@ fn uninferred_key(reason: &Uninferred) -> &'static str {
             "probe free, blocked along the four lattice axes, touching nothing"
         }
         Uninferred::EntranceInsideCavity => {
-            "gripped entrance inside a column that opens further out (recessed receptor)"
+            "gripped entrance reached through another hole, or away from where its own walls start"
         }
         Uninferred::SleeveOfReceptor => "outward wall that is the sleeve of a stud receptor",
         Uninferred::SlidingCavity => {

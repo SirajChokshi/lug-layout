@@ -382,8 +382,55 @@ fn column_of(probe: &Probe) -> Column {
     )
 }
 
+type EntranceLine = (usize, i8, i64, i64);
+
+fn line_of(probe: &Probe) -> EntranceLine {
+    let (axis, inward, x, y, _) = column_of(probe);
+    (axis, inward, x, y)
+}
+
 fn depth_along(probe: &Probe) -> f64 {
     probe.entrance[probe.axis] * probe.inward
+}
+
+fn reached_through(solid: &Solid, inner: &Probe, outer: &Probe) -> bool {
+    let separation = depth_along(inner) - depth_along(outer);
+    if separation <= IDENTIFY_LDU {
+        return false;
+    }
+    let plug = Probe {
+        radius: inner.radius,
+        ..*outer
+    };
+    solid
+        .floor_beyond(&plug, plug.radius, separation - IDENTIFY_LDU)
+        .is_some_and(|floor| floor.faces_probe != Some(false))
+}
+
+fn walls_start_at(solid: &Solid, mouth: &Probe) -> bool {
+    let slice = (IDENTIFY_LDU, 2.0 * IDENTIFY_LDU);
+    let mut outside = *mouth;
+    outside.entrance[mouth.axis] -= 4.0 * IDENTIFY_LDU * mouth.inward;
+    let touched = |plug: &Probe| {
+        solid.nearest(plug, slice, plan_reach(plug.radius)) <= plug.radius + IDENTIFY_LDU
+    };
+    let blocked =
+        |plug: &Probe, steps: &[[f64; 2]]| solid.confined_travel(plug, slice, steps).is_some();
+    if !touched(mouth) {
+        return false;
+    }
+    let mut opposite_walls = LATTICE_STEPS[..4].chunks(2);
+    if touched(&outside) {
+        let held_between_two = opposite_walls.any(|both_ways| {
+            solid
+                .confined_travel(&outside, slice, both_ways)
+                .is_some_and(|travel| travel.into_iter().all(identifies))
+        });
+        return !held_between_two
+            && blocked(mouth, &LATTICE_STEPS)
+            && !blocked(&outside, &LATTICE_STEPS);
+    }
+    opposite_walls.any(|both_ways| blocked(mouth, both_ways))
 }
 
 struct Borrowed<'a, L: Library + ?Sized>(&'a L);
@@ -1012,6 +1059,10 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     }
 
     pub fn infer(&mut self, path: &str) -> Inference {
+        self.infer_beside(path, &[])
+    }
+
+    pub(super) fn infer_beside(&mut self, path: &str, receptors: &[MatingFace]) -> Inference {
         let prepared = self.prepare(path);
         let mut inference = Inference {
             issues: prepared.issues.clone(),
@@ -1033,7 +1084,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         for flank in flank_keys {
             report_unanchored(&flanks[flank], &mut inference);
         }
-        let mouths = self.cavities(solid, &prepared.runs, &mut inference);
+        let mouths = self.cavities(solid, &prepared.runs, receptors, &mut inference);
         self.axles(solid, &mut inference);
         for male in males {
             if mouths.contains(&male.tip) {
@@ -1806,6 +1857,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         &self,
         solid: &Solid,
         runs: &[Run],
+        receptors: &[MatingFace],
         inference: &mut Inference,
     ) -> HashSet<(usize, i8, i64, i64, i64)> {
         let mut through: Vec<(Probe, Option<ExactPoint>)> = Vec::new();
@@ -1888,18 +1940,35 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 )),
             }
         }
+        let outermost = |probe: &Probe| {
+            !columns[&column_of(probe)]
+                .iter()
+                .any(|&other| reached_through(solid, probe, &candidates[other]))
+        };
+        let mut entrances: HashMap<EntranceLine, Vec<Probe>> = HashMap::new();
+        for entrance in receptors
+            .iter()
+            .filter_map(face_probe)
+            .chain(through.iter().map(|(probe, _)| *probe))
+            .chain(
+                blind
+                    .iter()
+                    .map(|(probe, ..)| *probe)
+                    .filter(|probe| outermost(probe) || walls_start_at(solid, probe)),
+            )
+        {
+            entrances
+                .entry(line_of(&entrance))
+                .or_default()
+                .push(entrance);
+        }
         let mut mouths = HashSet::new();
         for (probe, depth, piece_depth, exact_anchor) in blind {
-            let opens_further_out = columns[&column_of(&probe)].iter().any(|&other| {
-                let outer = &candidates[other];
-                let separation = depth_along(&probe) - depth_along(outer);
-                if separation <= IDENTIFY_LDU {
-                    return false;
-                }
-                solid
-                    .floor_beyond(outer, outer.radius, separation - IDENTIFY_LDU)
-                    .is_some_and(|floor| floor.faces_probe != Some(false))
-            });
+            let inside_another_hole = !outermost(&probe)
+                && (!walls_start_at(solid, &probe)
+                    || entrances[&line_of(&probe)]
+                        .iter()
+                        .any(|outer| reached_through(solid, &probe, outer)));
             if probe.radius == self.probe.radius {
                 let (i, j) = plan_axes(probe.axis);
                 mouths.insert((
@@ -1910,7 +1979,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     key(probe.entrance[probe.axis]),
                 ));
             }
-            if opens_further_out {
+            if inside_another_hole {
                 inference.issues.push(Issue::Uninferred {
                     origin: probe.entrance,
                     reason: Uninferred::EntranceInsideCavity,

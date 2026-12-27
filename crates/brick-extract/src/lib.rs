@@ -610,7 +610,14 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         extraction.off_lattice.extend(split.off_lattice);
         let holes = covered::drop_inferred_holes_in_pins(&extraction, split.connectors);
         merge(&mut extraction, holes, anchor_and_face_keys);
-        let inferred = self.inferred.infer(path);
+        let receptors: Vec<MatingFace> = extraction
+            .connectors
+            .iter()
+            .filter_map(|connector| mating_faces(connector).ok())
+            .flatten()
+            .filter(|face| face.gender == Gender::Female)
+            .collect();
+        let inferred = self.inferred.infer_beside(path, &receptors);
         let held: HashSet<Slot> = extraction
             .connectors
             .iter()

@@ -5,7 +5,7 @@ Reads a part's connectors from its own LDraw geometry, built on `brick-math`, `b
 - **Three tiers.** `ConnectorExtractor::extract` runs them in order and returns an `Extraction`:
   1. `ShadowSnaps` reads LDCad `!LDCAD SNAP_*` metadata from the shadow library and from project patches (`ShadowPatches`). `parse_metas` is its parser.
   2. `PrimitiveConnectors` reads the LDraw primitives a part references (`stud*`, `peghole`, `axlehole`, `connect*` and the like) through a `PrimitiveTable`.
-  3. `InferredFeatures` measures the part's own geometry and identifies each opening to the `SectionVocabulary`, or reports it.
+  3. `InferredFeatures` measures the part's own geometry and identifies each opening to the `SectionVocabulary`, or reports it. An opening set back from the part's outermost surface is read where its own walls start, unless another hole already leads into it. At a bevelled rim, where no wall grips yet, it is not read.
 
   A lower tier fills only slots no higher tier holds, and only `SNAP_CLEAR` removes a connector. Two receptors at one face slot are one hole unless one is a bore inside a socket at least twice as wide (`brick_connect::separate_receptors`), such as the stud tube inside the square socket under a 2 × 2 plate; then the lower tier's bore stays as a second receptor. The `Extraction` keeps the connectors, the ones suppressed or off the lattice, the faces it withheld and why, and every `Issue`. Nothing is guessed: a connector no tier can read is reported.
 - **Stretched studs.** A stud primitive stretched along its own axis is rooted at the body's face it stands on, not at the primitive's origin, which often lies in a recess (`stretched`).

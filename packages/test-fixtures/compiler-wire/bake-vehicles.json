@@ -277,8 +277,8 @@
         "parts/8/4-4ring2.dat"
       ],
       "files": [
-        {"bytes":[27335,333],"path":"p/8/1-4chrd.dat"},
-        {"bytes":[27668,598],"path":"p/8/4-4ndis.dat"}
+        {"bytes":[30317,333],"path":"p/8/1-4chrd.dat"},
+        {"bytes":[30650,598],"path":"p/8/4-4ndis.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -305,18 +305,18 @@
     },
     "segments": {
       "drawn": [5045,111],
-      "faceCaps": [12588,496],
-      "faceDirections": [11596,496],
-      "faceGenders": [12092,496],
-      "faceGroups": [13580,1561],
+      "faceCaps": [13582,567],
+      "faceDirections": [12448,567],
+      "faceGenders": [13015,567],
+      "faceGroups": [14716,1774],
       "faceParts": [5156,444],
-      "facePieces": [26343,992],
-      "faceSectionCodes": [17129,542],
-      "faceSectionLengths": [22007,4336],
-      "faceSectionSizes": [17671,4336],
-      "faceSectionStarts": [15141,1988],
-      "faceSixteenths": [5644,5952],
-      "faceSlides": [13084,496],
+      "facePieces": [29183,1134],
+      "faceSectionCodes": [18762,613],
+      "faceSectionLengths": [24279,4904],
+      "faceSectionSizes": [19375,4904],
+      "faceSectionStarts": [16490,2272],
+      "faceSixteenths": [5644,6804],
+      "faceSlides": [14149,567],
       "faceStarts": [5600,44],
       "source": [0,5045]
     }

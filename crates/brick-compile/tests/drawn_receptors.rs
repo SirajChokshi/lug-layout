@@ -334,6 +334,67 @@ fn a_drawn_bore_stacked_from_two_walls_is_measured_to_its_whole_depth() {
     assert_eq!(measured, [12.0]);
 }
 
+#[test]
+fn a_hollow_studs_hole_that_narrows_inside_the_brick_stays_one_hole() {
+    let part = [
+        "0 A user's round plate with a bar hole that narrows",
+        "0 BFC CERTIFY CCW",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud2.dat",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 4-4ring3.dat",
+        "1 16 0 0 0 2 0 0 0 1 0 0 0 2 4-4ring3.dat",
+        "1 16 0 0 0 8 0 0 0 8 0 0 0 8 4-4cyli.dat",
+        "1 16 0 8 0 8 0 0 0 -1 0 0 0 8 4-4disc.dat",
+        "0 BFC INVERTNEXT",
+        "1 16 0 0 0 3 0 0 0 6 0 0 0 3 4-4cyli.dat",
+        "1 16 0 6 0 3 0 0 0 1 0 0 0 3 4-4disc.dat",
+    ]
+    .join("\n");
+    let mut inputs = Inputs::upstream();
+    inputs
+        .library
+        .0
+        .insert("parts/my-round-plate.dat".to_string(), part);
+    let holes: Vec<([f64; 3], f64)> = inputs
+        .faces("parts/my-round-plate.dat")
+        .iter()
+        .filter(|face| face.gender == Gender::Female)
+        .map(|face| (face.origin, face.sections[0].size))
+        .collect();
+    assert_eq!(holes, [([0.0, 4.0, 0.0], 4.0)]);
+}
+
+#[test]
+fn a_hollow_peg_whose_tip_is_slotted_has_no_hole_starting_at_the_foot_of_the_slots() {
+    let mut part = [
+        "0 A user's post with a slotted hollow peg on it",
+        "0 BFC CERTIFY CCW",
+        "1 16 0 0 0 6 0 0 0 20 0 0 0 6 box5.dat",
+        "1 16 0 0 0 6 0 0 0 1 0 0 0 6 4-4ndis.dat",
+        "1 16 0 0 0 2 0 0 0 1 0 0 0 2 4-4ring2.dat",
+        "0 BFC INVERTNEXT",
+        "1 16 0 0 0 4 0 0 0 16 0 0 0 4 4-4cyli.dat",
+        "1 16 0 16 0 4 0 0 0 1 0 0 0 4 4-4disc.dat",
+    ]
+    .join("\n");
+    for side in [-1, 1] {
+        let (rim, outer, inner) = (2 * side, 6 * side, 4 * side);
+        part += &format!(
+            "\n1 16 0 -10 0 {rim} 0 0 0 1 0 0 0 {rim} 1-4ring2.dat\n\
+             1 16 0 -10 0 {outer} 0 0 0 10 0 0 0 {outer} 1-4cyli.dat\n\
+             0 BFC INVERTNEXT\n\
+             1 16 0 -10 0 {inner} 0 0 0 10 0 0 0 {inner} 1-4cyli.dat\n\
+             4 16 {inner} -10 0 {outer} -10 0 {outer} 0 0 {inner} 0 0\n\
+             4 16 0 -10 {inner} 0 0 {inner} 0 0 {outer} 0 -10 {outer}"
+        );
+    }
+    let mut inputs = Inputs::upstream();
+    inputs
+        .library
+        .0
+        .insert("parts/my-peg.dat".to_string(), part);
+    assert_eq!(inputs.faces("parts/my-peg.dat"), []);
+}
+
 fn embedded_rock(inputs: &mut Inputs, placement: &str) -> String {
     let rock = inputs.library.0[ROCK]
         .lines()

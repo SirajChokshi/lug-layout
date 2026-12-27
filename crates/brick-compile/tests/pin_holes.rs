@@ -507,6 +507,36 @@ fn ends_only() -> String {
 }
 
 #[test]
+fn a_pin_hole_between_two_lugs_that_stand_proud_opens_only_at_its_own_rim() {
+    let mut part = "0 A user's pin joiner with a lug on each side, between two longer rails\n\
+                    0 BFC CERTIFY CCW\n\
+                    1 16 0 20 0 20 0 0 0 4 0 0 0 30 box.dat\n\
+                    1 16 0 -20 0 20 0 0 0 4 0 0 0 30 box.dat\n"
+        .to_string();
+    for side in [-1, 1] {
+        let (mouth, turned) = (10 * side, -side);
+        part += &format!(
+            "1 16 0 0 {mouth} 1 0 0 0 0 {side} 0 {turned} 0 peghole.dat\n\
+             1 16 0 0 {mouth} 2 0 0 0 0 {} 0 {turned} 0 4-4ring4.dat\n\
+             1 16 {} 0 0 6 0 0 0 10 0 0 0 12 box.dat\n",
+            2 * side,
+            16 * side
+        );
+    }
+    part += "0 BFC INVERTNEXT\n1 16 0 0 -8 6 0 0 0 0 -6 0 16 0 4-4cyli.dat\n\
+         1 16 0 0 -10 10 0 0 0 0 -10 0 20 0 4-4cyli.dat\n";
+    let mouths: Vec<([f64; 3], f64)> = extract(part)
+        .connectors
+        .iter()
+        .filter_map(|connector| mating_faces(connector).ok())
+        .flatten()
+        .filter(|face| face.gender == Gender::Female)
+        .map(|face| (face.origin, face.sections[0].size))
+        .collect();
+    assert_eq!(mouths, [([0.0, 0.0, 10.0], 8.0), ([0.0, 0.0, -10.0], 8.0)]);
+}
+
+#[test]
 fn a_floor_at_the_far_counterbore_ends_the_hole_blind() {
     let floor = format!("1 16 0 0 16 {SIX_ALONG_PLUS_Z} 4-4disc.dat\n");
     let extraction = extract(ends_only() + "4 16 6 0 -16 6 0 16 5.5434 2.2962 16 5.5434 2.2962 -16\n4 16 5.5434 2.2962 -16 5.5434 2.2962 16 4.2426 4.2426 16 4.2426 4.2426 -16\n4 16 4.2426 4.2426 -16 4.2426 4.2426 16 2.2962 5.5434 16 2.2962 5.5434 -16\n4 16 2.2962 5.5434 -16 2.2962 5.5434 16 0 6 16 0 6 -16\n4 16 0 6 -16 0 6 16 -2.2962 5.5434 16 -2.2962 5.5434 -16\n4 16 -2.2962 5.5434 -16 -2.2962 5.5434 16 -4.2426 4.2426 16 -4.2426 4.2426 -16\n4 16 -4.2426 4.2426 -16 -4.2426 4.2426 16 -5.5434 2.2962 16 -5.5434 2.2962 -16\n4 16 -5.5434 2.2962 -16 -5.5434 2.2962 16 -6 0 16 -6 0 -16\n4 16 -6 0 -16 -6 0 16 -5.5434 -2.2962 16 -5.5434 -2.2962 -16\n4 16 -5.5434 -2.2962 -16 -5.5434 -2.2962 16 -4.2426 -4.2426 16 -4.2426 -4.2426 -16\n4 16 -4.2426 -4.2426 -16 -4.2426 -4.2426 16 -2.2962 -5.5434 16 -2.2962 -5.5434 -16\n4 16 -2.2962 -5.5434 -16 -2.2962 -5.5434 16 0 -6 16 0 -6 -16\n4 16 0 -6 -16 0 -6 16 2.2962 -5.5434 16 2.2962 -5.5434 -16\n4 16 2.2962 -5.5434 -16 2.2962 -5.5434 16 4.2426 -4.2426 16 4.2426 -4.2426 -16\n4 16 4.2426 -4.2426 -16 4.2426 -4.2426 16 5.5434 -2.2962 16 5.5434 -2.2962 -16\n4 16 5.5434 -2.2962 -16 5.5434 -2.2962 16 6 0 16 6 0 -16\n" + &floor);
