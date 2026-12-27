@@ -693,13 +693,14 @@ describe("the plan scene", () => {
     const near = { box: markerBox(0), kind: "joined" } as const;
     const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
     backend.setMarkers([near, far]);
-    backend.plan.prepare(planScale(1, 20));
     const [overlays] = backend.plan.root.children;
-    const world = () =>
-      (overlays?.children ?? [])
+    const world = () => {
+      backend.plan.prepare(planScale(1, 20));
+      return (overlays?.children ?? [])
         .filter((group) => group.visible)
         .flatMap((group) => group.children)
         .filter((mesh) => (mesh as Mesh).geometry.hasAttribute("markerBox")) as Mesh[];
+    };
     const [first] = world();
     backend.setMarkers([
       { ...near, box: { ...near.box } },

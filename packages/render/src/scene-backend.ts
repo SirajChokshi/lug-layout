@@ -438,6 +438,7 @@ export interface ISceneBackend {
   resize(width: number, height: number, pixelRatio?: number): void;
   renderFrame(out: FrameStats): void;
   needsFrame(): boolean;
+  prepareAtRest?(): void;
   waitForGpu(): Promise<void>;
   bufferMemory(): BufferMemory;
   rebaseLog(): ReadonlyArray<RebaseEvent>;
