@@ -286,33 +286,46 @@ fn curves_whose_rails_end_on_their_own_joints_take_the_exact_r40_ends_and_other_
         serde_json::json!(["0", "0", "-1", "170", "0", "1", "0", "0", "1", "0", "0", "40"])
     );
     assert!(within.get("refusal").is_none());
-    library.0.insert(
-        "parts/brr-model-track-1.dat".to_string(),
-        [
-            "0 Imported instances",
+    for (first, second, expected) in [
+        (
             "1 16 470 -8 -380 0 0 1 0 1 0 -1 0 0 3228b.dat",
             "1 16 370 -8 -380 0 0 1 0 1 0 -1 0 0 3228b.dat",
-            "",
-        ]
-        .join("\n"),
-    );
-    let straights = brick_track::joint_replies::complete(
-        &serde_json::json!({ "op": "import-pieces", "parts": ["brr-model-track-1"], "catalogParts": ["3229bc01", "3228bc01"], "catalogCarriers": [
-            { "part": "3229bc01", "kind": "curve", "radiusStuds": 40, "turnSteps": 1, "straightStuds": null, "railColors": [16, 16], "railJoint": true },
-            { "part": "3228bc01", "kind": "straight", "radiusStuds": null, "turnSteps": 0, "straightStuds": 16, "railColors": [16, 16], "railJoint": true }
-        ], "rails": rails }),
-        serde_json::json!([]),
-        None,
-        &library,
-        &|_| Ok(serde_json::json!({ "wheelsets": [] })),
-    );
-    let straight_pairs = straights
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["part"] == "brr-model-track-1"))
-        .and_then(|row| row["placed"].as_array())
-        .expect("loose straight pairs");
-    assert_eq!(straight_pairs.len(), 1);
-    assert_eq!(straight_pairs[0]["part"], "3228bc01");
+            serde_json::json!(["0", "0", "-1", "420", "0", "1", "0", "8", "1", "0", "0", "380"]),
+        ),
+        (
+            "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+            "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+            serde_json::json!(["1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "1", "0"]),
+        ),
+        (
+            "1 16 0 0 -50 -1 0 0 0 1 0 0 0 -1 3228b.dat",
+            "1 16 0 0 50 -1 0 0 0 1 0 0 0 -1 3228b.dat",
+            serde_json::json!(["-1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "-1", "0"]),
+        ),
+    ] {
+        library.0.insert(
+            "parts/brr-model-track-1.dat".to_string(),
+            ["0 Imported instances", first, second, ""].join("\n"),
+        );
+        let straights = brick_track::joint_replies::complete(
+            &serde_json::json!({ "op": "import-pieces", "parts": ["brr-model-track-1"], "catalogParts": ["3229bc01", "3228bc01"], "catalogCarriers": [
+                { "part": "3229bc01", "kind": "curve", "radiusStuds": 40, "turnSteps": 1, "straightStuds": null, "railColors": [16, 16], "railJoint": true },
+                { "part": "3228bc01", "kind": "straight", "radiusStuds": null, "turnSteps": 0, "straightStuds": 16, "railColors": [16, 16], "railJoint": true }
+            ], "rails": rails }),
+            serde_json::json!([]),
+            None,
+            &library,
+            &|_| Ok(serde_json::json!({ "wheelsets": [] })),
+        );
+        let straight_pairs = straights
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["part"] == "brr-model-track-1"))
+            .and_then(|row| row["placed"].as_array())
+            .expect("loose straight pairs");
+        assert_eq!(straight_pairs.len(), 1);
+        assert_eq!(straight_pairs[0]["part"], "3228bc01");
+        assert_eq!(straight_pairs[0]["matrix"], expected);
+    }
     let official = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.cache/ldraw/parts");
     for part in ["3229bc04", "3241ac04"] {
         library.0.insert(

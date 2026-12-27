@@ -673,6 +673,7 @@ export class TrackWorld implements ITrackWorld {
       else if (inner !== undefined) for (const each of inner) add(each);
       else if (unknown.has(id)) add("unknown");
     }
+    for (const pair of imported?.paired ?? []) add(kindOf.get(pair.catalogPart) ?? "unknown");
     return [...counts];
   }
 
