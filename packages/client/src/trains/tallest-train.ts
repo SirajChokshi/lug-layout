@@ -6,20 +6,44 @@ import { PLACEABLE_CATALOG } from "../tokens.ts";
 export interface TallestTrain {
   readonly heightLdu: number;
   readonly model: string;
+  readonly label?: string;
+  readonly unverified?: ReadonlyArray<string>;
+  readonly heightUnavailable?: boolean;
 }
 
 function tallestTrain(models: ReadonlyArray<PlayModel>, railPart: string): TallestTrain | null {
   let tallest: TallestTrain | null = null;
-  for (const { name, model, vehicleTops } of models) {
-    model.vehicles.forEach((vehicle, v) => {
+  const unverified = new Set<string>();
+  let heightUnavailable = false;
+  for (const { name, label, model, vehicleTops, catalog, catalogWarning } of models) {
+    const shown = label || name;
+    for (const [v, vehicle] of model.vehicles.entries()) {
       const contact = vehicle.railContacts.find((c) => c.railPart === railPart);
+      const contacts = contact ? [contact] : vehicle.railContacts;
       const top = vehicleTops[v] ?? Number.NEGATIVE_INFINITY;
-      if (!contact || !Number.isFinite(top)) return;
-      const heightLdu = top - contact.railTopY;
-      if (!tallest || heightLdu > tallest.heightLdu) tallest = { heightLdu, model: name };
-    });
+      if (contacts.length === 0 || !Number.isFinite(top)) {
+        heightUnavailable = true;
+        unverified.add(`${shown} (height unavailable)`);
+        continue;
+      }
+      for (const { railTopY } of contacts) {
+        const heightLdu = top - railTopY;
+        if (!Number.isFinite(heightLdu)) {
+          heightUnavailable = true;
+          unverified.add(`${shown} (height unavailable)`);
+          continue;
+        }
+        if (catalog !== true) unverified.add(`${shown} (${catalogWarning ?? "imported model"})`);
+        else if (!contact) unverified.add(`${shown} (not measured on this track)`);
+        if (!tallest || heightLdu > tallest.heightLdu) {
+          tallest = { heightLdu, model: name, label: shown };
+        }
+      }
+    }
   }
-  return tallest;
+  return tallest && unverified.size > 0
+    ? { ...tallest, unverified: [...unverified], heightUnavailable }
+    : tallest;
 }
 
 export interface ITallestTrain {

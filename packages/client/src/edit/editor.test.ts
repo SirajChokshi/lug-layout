@@ -421,6 +421,7 @@ import {
   planTally,
   planVerdict as coverageVerdict,
   planVerdictText,
+  uncheckedPlanRules,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader, WithFixtureModels } from "./fixture-model.test-support.ts";
@@ -28145,7 +28146,7 @@ it("checks headroom over the track a user's module raises on its own piers, coun
     raisedNoTrain: {
       kind: "notChecked",
       notChecked: { count: 2, text: "2 raised track pieces" },
-      why: "until a train is measured",
+      why: "until the catalog's trains and the space under raised track are measured",
     },
     measured: { kind: "ok", checked: { count: 2, text: "2 raised track pieces" } },
   });
@@ -48250,6 +48251,56 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
 }, 180_000);
 
+it("shows headroom over a user's own lower track and road before any train is placed, and labels an imported train's height unverified", async () => {
+  const { editor, backend, container } = await raisedEditor([TALLEST_TRAIN]);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  const place = placer(editor, backend);
+  const lower = await importUserFile(
+    editor,
+    "my-lower-line.ldr",
+    userRoadFile("my-lower-line.ldr", ["1 16 0 0 0 0 0 1 0 1 0 -1 0 0 74746.dat"]),
+  );
+  await place(lower, -480, 0);
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await place(road, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(BRIDGE_PLATES - 1);
+  await layRaised(editor, backend, [-640, 0], [320, 0]);
+
+  const crossings = () => plans.headroom(planId)?.rows.filter((row) => row.crossing) ?? [];
+  await vi.waitFor(
+    () => {
+      const texts = crossings().map((row) => row.text);
+      expect(texts.some((text) => text.includes("my-lower-line.ldr"))).toBe(true);
+      expect(texts.some((text) => text.includes("my-road.ldr"))).toBe(true);
+      expect(plans.headroom(planId)?.summary).toContain("Caboose");
+    },
+    { timeout: 60_000 },
+  );
+  expect(trainsOf(editor)).toEqual([]);
+  expect(crossings().every((row) => row.placements.length === 2)).toBe(true);
+  expect(crossings().find((row) => row.text.includes("my-lower-line.ldr"))?.low).toBe(true);
+  expect(uncheckedPlanRules(plans.contents(planId)).map((rule) => rule.id)).not.toContain(
+    "headroom",
+  );
+
+  await editor.importModelFile({ name: "my-tall-caboose.mpd", bytes: await myTallCaboose() });
+  await vi.waitFor(
+    () => {
+      expect(plans.headroom(planId)?.summary).toContain("my-tall-caboose.mpd");
+      expect(plans.headroom(planId)?.notes.join(" ")).toContain(
+        "Unverified train data: my-tall-caboose.mpd",
+      );
+    },
+    { timeout: 60_000 },
+  );
+}, 180_000);
+
 function gantry(name: string): Uint8Array {
   const column = [0, 1, 2, 3].map((k) => `1 4 0 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3005.dat`);
   const arm = "1 4 0 -80 -70 0 0 -1 0 1 0 1 0 0 3460.dat";
@@ -48810,7 +48861,7 @@ it("prepares no pier in the background while the builder has turned Build piers 
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
-  const { editor, backend } = await raisedEditor([]);
+  const { editor, backend, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [32 * STUD, 0], [48 * STUD, 0]);
   editor.raiseTrack(PIER_PLATES);
@@ -48823,6 +48874,15 @@ it("ramps a run from a raised end toward the drawing height one plate per straig
   const ramp = laidHeights(editor).slice(2);
   const rampPiers = placedImports(editor).filter((pier) => !levelPiers.has(`${pier.x},${pier.z}`));
   const rested = editor.snapshot().track?.unsupported;
+  const rampPlans = container.get(PLAN_SERVICE);
+  await vi.waitFor(
+    () => {
+      const view = rampPlans.headroom(null);
+      expect(view?.rows.length ?? 0).toBeGreaterThan(0);
+      expect(view?.rows.filter((row) => row.crossing)).toEqual([]);
+    },
+    { timeout: 60_000 },
+  );
   const joint = rampPiers.find((pier) => pier.x === 0);
   selectFromSide(editor, backend, joint?.x ?? 0, joint?.z ?? 0);
   editor.deleteSelection(0);

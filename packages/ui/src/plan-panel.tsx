@@ -1,3 +1,4 @@
+import { BridgeHeadroom } from "./bridge-headroom.tsx";
 import {
   fillGridText,
   freeFloorSpot,
@@ -1848,6 +1849,9 @@ function RuleRow({
       <span className={coverageClass(coverage)}>{coverageStatus(coverage)}</span>{" "}
       {row.issues.length === 0 ? row.label : row.failingLabel}
       {note !== null && <p className="plan-note plan-coverage-note">{note}</p>}
+      {row.rule === "clearance" && (
+        <BridgeHeadroom view={plans.headroom(plan.id)} onShow={onShow} />
+      )}
       {row.rule === "seam" && <SeamsMet tally={seams} />}
       {row.rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
       {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
@@ -1911,6 +1915,7 @@ function quiet(coverage: RuleCoverage): boolean {
 }
 
 function holdsMarks(row: PlanRuleRow, plan: PlanRegion, plans: IPlanService): boolean {
+  if (row.rule === "clearance") return plans.headroom(plan.id) !== null;
   if (row.rule === "trackOpenEnd") return plans.markedEnds(plan.id).length > 0;
   if (row.rule === "trackReversing") {
     return plans.isolatedLoops(plan.id).some((loop) => loop.stale);
