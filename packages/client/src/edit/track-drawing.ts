@@ -10323,6 +10323,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   writeIssues(delta: PlanDelta): void {
+    if (this.graphPending) {
+      this.writeRuns(delta);
+      return;
+    }
     const rows = delta.writeTrackIssues();
     const graph = this.graph;
     const failed = this.markFailedEnds();
