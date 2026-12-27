@@ -7,6 +7,8 @@ import { layoutModuleError } from "./layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
+let compiledLayout: Promise<WebAssembly.Module> | undefined;
+
 export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
   return engineModuleBytes("layout");
 }
@@ -16,7 +18,8 @@ export async function layoutEngine(): Promise<EngineModuleSources> {
 }
 
 export async function layoutKernelForTests(): Promise<LayoutKernel> {
-  return layoutKernelOf(new WebAssembly.Module(await layoutModuleBytes()));
+  compiledLayout ??= layoutModuleBytes().then((bytes) => new WebAssembly.Module(bytes));
+  return layoutKernelOf(await compiledLayout);
 }
 
 export class TestLayoutKernelLoader implements ILayoutKernelLoader {

@@ -1,7 +1,8 @@
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { allocationWindows } from "@brr/config/allocation";
 import type { PlacementHandle } from "@brr/domain";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { PLACEABLE_CATALOG } from "../tokens.ts";
 import { startBundleEditor } from "./bundle-editor.test-support.ts";
@@ -50,7 +51,7 @@ it("picks the part of a user's own set under a ray, as a click on the set does, 
   const catalog = container.get(PLACEABLE_CATALOG);
   const bytes = new TextEncoder().encode(MY_SIGNAL_BOX_TEXT);
   expect(await editor.importModelFile({ name: MY_SIGNAL_BOX, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item ?? null;
   const set = catalog.placeables().find((candidate) => candidate?.id === item);
   const refId = item === null ? null : catalog.itemRefId(item);
