@@ -375,6 +375,7 @@ fn settle(
     before: (Vec<bool>, Vec<bool>),
 ) {
     let mut votes: Vec<(Zeta16, u32, bool)> = Vec::new();
+    let mut heard: Vec<(Zeta16, Zeta16)> = Vec::new();
     for &i in group {
         let (Some((anchor, seated)), Some(placed)) = (anchors[i], state.placements[i]) else {
             continue;
@@ -383,6 +384,13 @@ fn settle(
             continue;
         }
         let shift = subtract(&anchor.position, &placed.position);
+        let mut spot = anchor.position;
+        spot[0] = 0;
+        spot[QUARTER_AXIS] = 0;
+        if !seated && heard.contains(&(shift, spot)) {
+            continue;
+        }
+        heard.push((shift, spot));
         match votes.iter_mut().find(|v| v.0 == shift) {
             Some(vote) => {
                 vote.1 += 1;
@@ -941,6 +949,18 @@ mod tests {
         let (ends, _) = laid_from(1, &run, 12);
         assert_eq!(ends.uncertified, vec![]);
         assert_eq!(ends.runs.len(), 1);
+        assert_eq!(ends.runs[0].pieces.len(), run.len());
+    }
+
+    #[test]
+    fn straights_in_line_do_not_vouch_for_one_anothers_chance_place() {
+        let mut run = [STRAIGHT; 9];
+        run[3] = RIGHT;
+        run[4] = LEFT;
+        run[6] = RIGHT;
+        let (ends, _) = laid_from(1, &run, 3);
+        assert_eq!(ends.pieces, vec![]);
+        assert_eq!(ends.uncertified, vec![]);
         assert_eq!(ends.runs[0].pieces.len(), run.len());
     }
 }
