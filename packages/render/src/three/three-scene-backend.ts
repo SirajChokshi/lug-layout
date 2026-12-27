@@ -237,6 +237,7 @@ import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
 import { setQuarterTurns } from "./quarter-turn.ts";
 import { RetiredRows } from "./retired-rows.ts";
+import { RowsInView } from "./rows-in-view.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
   FIT_CENTRE_X,
@@ -1867,6 +1868,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.liveRoot,
     () => this.ghost?.visible === true && this.ghostBodyShown,
   );
+  private readonly rowsInView = new RowsInView(this.perspective);
   private aspect = 1;
   private viewHeightPx = 1;
   private ghost: Group | undefined;
@@ -2556,7 +2558,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.info.autoReset = false;
     this.setPixelRatio(renderer, config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
-    renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
+    const culling = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
+    culling.drawOnlyInView(this.rowsInView);
+    renderer.drawingPipeline = culling;
     this.renderer = renderer;
     this.ground.limitUnderlay(gpuTextureLimit(renderer));
     config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
