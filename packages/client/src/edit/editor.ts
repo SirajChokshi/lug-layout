@@ -7132,8 +7132,8 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
-      const removed = this.removedItems.has(id);
-      if (notice !== "offer") this.keepOffered(id);
+      const unlisted = this.offeredItems.has(id);
+      if (notice !== "offer") this.keepOffered(id, notice !== "list");
       const pending =
         this.pendingChecks.get(id) ??
         (announced ? this.recheckFailedStuds(id, forPlacement) : undefined);
@@ -7144,7 +7144,7 @@ export class Editor implements IEditor, IEditedWorld {
           : { kind: "added", item: id, skips: pending.skips };
       }
       if (announced) this.showAlreadyImported(file, id);
-      return { kind: "added", item: id, ...(removed ? {} : { already: true }) };
+      return { kind: "added", item: id, ...(unlisted ? {} : { already: true }) };
     }
     const importing = {
       file: file.name,
@@ -7159,7 +7159,7 @@ export class Editor implements IEditor, IEditedWorld {
     const inFlight = this.importsInFlight.get(id);
     if (inFlight) {
       const outcome = await inFlight;
-      if (notice !== "offer") this.keepOffered(id);
+      if (notice !== "offer") this.keepOffered(id, notice !== "list");
       const recorded = this.state.importReports.get(id);
       if (announced && recorded) this.update({ modelImport: recorded });
       return outcome;
@@ -8212,13 +8212,13 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private keepOffered(item: string): void {
+  private keepOffered(item: string, inOpenWorld = true): void {
     const offered = this.offeredItems.get(item);
     if (!offered) return;
     this.offeredItems.delete(item);
     this.removedItems.delete(item);
     this.showImportedItem(offered.item, offered.credit, null);
-    this.session.keepModelFile(item);
+    this.session.keepModelFile(item, inOpenWorld);
   }
 
   private listedFamily(item: string): ReadonlyArray<CatalogItemView> {
@@ -27962,7 +27962,10 @@ export class Editor implements IEditor, IEditedWorld {
     const placeables = loaded.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     );
-    for (const placeable of placeables) this.requestMeshes(placeable);
+    for (const placeable of placeables) {
+      if (this.offeredItems.has(placeable.id)) this.removedItems.add(placeable.id);
+      this.requestMeshes(placeable);
+    }
     await Promise.allSettled(placeables.map((placeable) => this.readyToPlace(placeable)));
   }
 
