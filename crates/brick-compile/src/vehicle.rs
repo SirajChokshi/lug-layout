@@ -2282,7 +2282,6 @@ pub fn measured_members<L: Library>(
     known: KnownParts,
 ) -> Result<Vec<usize>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let joined = contact_graph(instances, faces);
     let mut lines = Vec::with_capacity(instances.len());
     for placed in instances {
         let local = geometry.bounds(&placed.part)?;
@@ -2292,7 +2291,7 @@ pub fn measured_members<L: Library>(
     if lines.iter().all(Vec::is_empty) {
         return Ok(Vec::new());
     }
-    let mut neighbours = joined;
+    let mut neighbours = contact_graph(instances, faces);
     brick_solid::contact::link_assemblies(&mut neighbours, &assemblies);
     let couplers = coupler_instances(instances, faces);
     let mut measured: Vec<usize> =
