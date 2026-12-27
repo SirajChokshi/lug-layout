@@ -372,7 +372,7 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
-  prepareImportedModel(): void {}
+  prepareImportedModel(_file: ImportedFile): void {}
 
   async frameSource(): Promise<FrameSource> {
     throw new Error("this test builds no frame variants");
@@ -4749,6 +4749,44 @@ it("holds a model file an earlier version stored as a view into its whole archiv
     opened: true,
     heldBufferBytes: shed.bytes.byteLength,
   });
+});
+
+class OrderRecordingWorld extends StoredModelWorld {
+  readonly asked: string[] = [];
+
+  override prepareImportedModel(file: ImportedFile): void {
+    this.asked.push(`start ${file.name}`);
+  }
+
+  override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.asked.push(`add ${file.name}`);
+    return super.addImportedModel(file);
+  }
+}
+
+it("starts a world's next model file while it adds the one before it", async () => {
+  const edited = new OrderRecordingWorld();
+  const { session, repository } = await sessionOnIndexedDb({ edited });
+  const files = [
+    { ...(await customModel("my-shed.ldr", 2)), number: 1 },
+    { ...(await customModel("my-wall.ldr", 3)), number: 1 },
+    { ...(await customModel("my-yard.ldr", 4)), number: 1 },
+  ];
+  await repository.putImportedFiles(files);
+  const placing = files.map(({ sha256 }) => ({ ...PLATE, ref: importRef(sha256) }));
+  const world = await repository.create(SHOW, worldShards(placing, []), []);
+  const [first, second, third] = files
+    .toSorted((a, b) => (a.sha256 < b.sha256 ? -1 : 1))
+    .map((file) => file.name);
+
+  expect(await session.openWorld(world.id)).toBe(true);
+  expect(edited.asked).toEqual([
+    `add ${first}`,
+    `start ${second}`,
+    `add ${second}`,
+    `start ${third}`,
+    `add ${third}`,
+  ]);
 });
 
 it("numbers a kept, unplaced model an opened world archive carries after the stored model file of its name", async () => {

@@ -3969,9 +3969,14 @@ export class WorldSession implements IWorldSession {
       ...unplaced.map((file) => ({ file, forPlacement: false })),
     ]);
     if (queue.length > 1) this.editedWorld().prefetchImportedModels(queue.map(({ file }) => file));
-    for (const { file: each, forPlacement } of queue) {
+    for (const [at, { file: each, forPlacement }] of queue.entries()) {
       const file = this.numberedImport(each, storedNumbers);
-      const refusal = await this.addWorldModel(file, forPlacement).then(
+      const adding = this.addWorldModel(file, forPlacement);
+      const next = queue[at + 1];
+      if (next !== undefined) {
+        this.editedWorld().prepareImportedModel(this.numberedImport(next.file, storedNumbers));
+      }
+      const refusal = await adding.then(
         ({ kind }) =>
           kind === "refused" ? `the imported file ${file.name} can't be placed any more` : null,
         (error: unknown) => {
