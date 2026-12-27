@@ -3408,7 +3408,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     body.applyTier(tier, studs);
     if (!retiered) return;
-    this.staleShadows();
+    if (record.group.moves) this.movingShadowsStale = true;
+    else this.restShadowsStale = true;
     this.mergeOnceRested(body);
     this.retryOutOfRoom(body.merging);
   }
