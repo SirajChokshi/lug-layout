@@ -28595,6 +28595,10 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  contentsLoaded(): number {
+    return this.worldsLoaded;
+  }
+
   private async loadContents(
     stored: StoredContents,
     opening: "opened" | "reloaded",
