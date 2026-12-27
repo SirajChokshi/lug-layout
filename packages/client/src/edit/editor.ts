@@ -2804,6 +2804,7 @@ interface TrackSkip {
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
 const NO_RIDING_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const MOST_TRAINS_NAMED = 4;
+const RAIL_WORK = ["rails", "model track", "track graph"];
 const NOTHING_RIDES: RidingTrains = { trains: [], block: null };
 const HALF_TURN_RADIANS = Math.PI;
 
@@ -3702,6 +3703,7 @@ const NO_SELECTION_NOTES = {
   selectionOpensJoins: 0,
   selectionLeaves: NO_LEFT_JOINS,
 } as const;
+const NO_NOTES_CHANGED = {} as const;
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";
 const SEATS_PENDING =
@@ -20867,6 +20869,22 @@ export class Editor implements IEditor, IEditedWorld {
     return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on ${state} layer "${layer?.name ?? ""}"`;
   }
 
+  private trainKept(train: ConsistHandle): boolean {
+    if (this.trainView(train) !== null) return true;
+    if (!train.live || !this.railsOwed()) return false;
+    this.trainBoxOwed = true;
+    return true;
+  }
+
+  private railsOwed(): boolean {
+    return (
+      this.trackWorld.drawing()?.graphSettling === true ||
+      RAIL_WORK.some((key) => this.deferredWork.has(key))
+    );
+  }
+
+  private trainBoxOwed = false;
+
   private selectableWhole(chosen: ReadonlyArray<SelectionMember>): ReadonlyArray<SelectionMember> {
     const whole = this.grouping.withGroups(chosen);
     const blocked = new Set<number>();
@@ -20876,7 +20894,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     return whole.filter((member) => {
       if (member.kind === "train") {
-        return this.trainView(member.train) !== null && this.selectable(member);
+        return this.trainKept(member.train) && this.selectable(member);
       }
       const group = this.grouping.outermostOf(member);
       return this.selectable(member) && (group === null || !blocked.has(group));
@@ -21482,9 +21500,13 @@ export class Editor implements IEditor, IEditedWorld {
     const members = this.selection.members;
     if (members.every((member) => member.kind === "train")) {
       const standing = members.filter(
-        (member) => member.kind === "train" && this.trainView(member.train) !== null,
+        (member) => member.kind === "train" && this.trainKept(member.train),
       );
       if (standing.length !== members.length) this.select(standing);
+    }
+    if (this.trainBoxOwed && !this.selectionMidEdit()) {
+      this.trainBoxOwed = false;
+      this.reselectShown(NO_NOTES_CHANGED);
     }
     const onRails = new Set(this.railYard.trains().map((train) => train.handle));
     this.update({
@@ -24700,20 +24722,20 @@ export class Editor implements IEditor, IEditedWorld {
     this.showSelection();
   }
 
-  private reselectShown(): void {
+  private reselectShown(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
     const members = this.selection.members;
     if (members.length === 0 || this.selectionMidEdit()) return;
     const kept = this.selectableWhole(members);
     if (kept.length !== members.length) this.selection.replace(kept, null);
-    this.showSelection();
+    this.showSelection(notes);
   }
 
-  private showSelection(): void {
+  private showSelection(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
     this.selectionRevision++;
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
-    this.update({ selection, ...NO_SELECTION_NOTES });
+    this.update({ selection, ...notes });
   }
 
   private selectionMidEdit(): boolean {
@@ -28099,6 +28121,7 @@ export class Editor implements IEditor, IEditedWorld {
     const picked = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
     const laid = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
     const trains = chosen.flatMap((member) => (member.kind === "train" ? [member.train] : []));
+    if (this.railsOwed() && this.consists.consists().length > 0) throw LAYOUT_PENDING;
     const riders =
       alone || action === "delete" ? NO_RIDERS : this.carriedWith(picked, laid, trains);
     const models = [...picked, ...riders.models];
