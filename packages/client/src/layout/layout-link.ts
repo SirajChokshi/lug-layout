@@ -258,6 +258,14 @@ function stagedKey(staged: StagedModelTable): string {
   ].join(";");
 }
 
+export const LAYOUT_ENGINE_STOPPED = "the layout engine stopped";
+
+export function raiseLater(error: unknown): void {
+  queueMicrotask(() => {
+    throw error;
+  });
+}
+
 export function isLayoutPending(error: unknown): boolean {
   return error === LAYOUT_PENDING;
 }
@@ -814,7 +822,7 @@ export class LayoutLink {
       settle(failed);
       return;
     }
-    if (reason === "the layout engine stopped") {
+    if (reason === LAYOUT_ENGINE_STOPPED) {
       this.crashed = true;
       this.current = { state: "failed", reason };
       this.batchWords.reset();
