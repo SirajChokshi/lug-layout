@@ -8237,7 +8237,8 @@ class DownloadingYard extends ModelYard {
         laysThirdParty: false,
         trainImports: [],
         missing: null,
-        labelsLeft: { names: 0, builders: 0, groups: 0 },
+        labelsLeft: { names: 0, builders: 0, trackBuilders: 0, groups: 0, layers: 0 },
+        annotationsLeft: { notes: [], stations: 0 },
       },
     };
   }

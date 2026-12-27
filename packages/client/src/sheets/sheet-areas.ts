@@ -240,11 +240,13 @@ function notesOnTable(
   });
 }
 
+export function noteLiesOver(note: SheetNote, rect: LduRect): boolean {
+  return overlapsInside(note, rect) || whollyOn(noteBounds(note), rect);
+}
+
 function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   if (crop === null) return sheet.notes;
-  return sheet.notes.filter(
-    (note) => overlapsInside(note, crop) || whollyOn(noteBounds(note), crop),
-  );
+  return sheet.notes.filter((note) => noteLiesOver(note, crop));
 }
 
 function notesInRoom(sheet: PlanSheet): PlanSheet["notes"] {
