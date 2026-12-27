@@ -1,5 +1,5 @@
 use brick_math::trig::{atan2, cos, sin, sincos};
-use brick_math::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
+use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::clearance::{Clearance, NO_OBSTACLE};
@@ -17,9 +17,7 @@ const STUD_CENTRE_SIXTEENTHS: f64 = STUD_SIXTEENTHS / 2.0;
 const ROW_SIXTEENTHS: f64 = STUD_SIXTEENTHS / 2.0;
 const STUD: f64 = STUD_LDU as f64;
 const HALF_STUD: f64 = STUD / 2.0;
-const CHUNK: f64 = CHUNK_LDU as f64;
 const ON_LATTICE: u32 = 1;
-const NO_SEAT_OWNER: i32 = -1;
 const SEAT_MODEL_FLOATS: usize = 7;
 const SEAT_STUD_WORDS: usize = 4;
 
@@ -429,92 +427,15 @@ pub fn piece_heights(
     }
 }
 
-struct SeatingModel {
-    owner: i32,
-    min_x: f64,
-    min_z: f64,
-    max_x: f64,
-    max_z: f64,
-    x: f64,
-    z: f64,
-    cos: f64,
-    sin: f64,
-    studs: FxHashSet<(i32, i32)>,
-}
-
-impl SeatingModel {
-    fn seats_at(&self, cell_x: i32, cell_z: i32) -> bool {
-        let dx = f64::from(cell_x) * STUD + HALF_STUD - self.x;
-        let dz = f64::from(cell_z) * STUD + HALF_STUD - self.z;
-        let local_x = ((self.cos * dx - self.sin * dz) / STUD).floor() as i32;
-        let local_z = ((self.sin * dx + self.cos * dz) / STUD).floor() as i32;
-        self.studs.contains(&(local_x, local_z))
-    }
-}
-
-fn chunk_of(ldu: f64) -> i32 {
-    (ldu / CHUNK).floor() as i32
-}
-
-struct SeatIndex {
-    models: Vec<SeatingModel>,
-    chunks: Vec<Vec<usize>>,
-    chunk_at: FxHashMap<(i32, i32), usize>,
-}
-
-impl SeatIndex {
-    fn owner_at(&self, cell_x: i32, cell_z: i32) -> i32 {
-        let chunk = (
-            chunk_of(f64::from(cell_x) * STUD + HALF_STUD),
-            chunk_of(f64::from(cell_z) * STUD + HALF_STUD),
-        );
-        let Some(&at) = self.chunk_at.get(&chunk) else {
-            return NO_SEAT_OWNER;
-        };
-        for &model in &self.chunks[at] {
-            let model = &self.models[model];
-            if model.seats_at(cell_x, cell_z) {
-                return model.owner;
-            }
-        }
-        NO_SEAT_OWNER
-    }
-
-    fn enumerate(&self) -> FxHashMap<(i32, i32), i32> {
-        let mut seats = FxHashMap::default();
-        for chunk in &self.chunks {
-            for &model in chunk {
-                let model = &self.models[model];
-                let z0 = (model.min_z / STUD).floor() as i32;
-                let z1 = (model.max_z / STUD).ceil() as i32;
-                let x0 = (model.min_x / STUD).floor() as i32;
-                let x1 = (model.max_x / STUD).ceil() as i32;
-                for z in z0..z1 {
-                    for x in x0..x1 {
-                        if self.owner_at(x, z) == model.owner {
-                            seats.insert((x, z), model.owner);
-                        }
-                    }
-                }
-            }
-        }
-        seats
-    }
-}
-
 pub fn layout_seats(words: &[u32], floats: &[f64]) -> Option<FxHashMap<(i32, i32), i32>> {
     let model_count = *words.first()? as usize;
     let base = *floats.first()?;
     let mut at = 1;
     let mut float_at = 1;
-    let mut index = SeatIndex {
-        models: Vec::with_capacity(model_count),
-        chunks: Vec::new(),
-        chunk_at: FxHashMap::default(),
-    };
+    let mut seats = FxHashMap::default();
     for _ in 0..model_count {
         let owner = *words.get(at)? as i32;
-        let rot = *words.get(at + 1)? as usize;
+        let turn = *words.get(at + 1)? as usize % 4;
         let stud_count = *words.get(at + 2)? as usize;
         at += 3;
         let stud_words =
@@ -522,43 +443,36 @@ pub fn layout_seats(words: &[u32], floats: &[f64]) -> Option<FxHashMap<(i32, i32
         at += stud_words.len();
         let frame = floats.get(float_at..float_at + SEAT_MODEL_FLOATS)?;
         float_at += SEAT_MODEL_FLOATS;
-        let local_base = base - frame[6];
-        let mut studs = FxHashSet::default();
-        for stud in stud_words.as_chunks::<SEAT_STUD_WORDS>().0 {
-            if stud[0] == ON_LATTICE && f64::from(stud[3] as i32) == local_base {
-                studs.insert((stud[1] as i32, stud[2] as i32));
-            }
-        }
-        let turn = rot % 4;
-        let model = SeatingModel {
-            owner,
-            min_x: frame[0],
-            min_z: frame[1],
-            max_x: frame[2],
-            max_z: frame[3],
-            x: frame[4],
-            z: frame[5],
-            cos: QUARTER_COS[turn],
-            sin: QUARTER_SIN[turn],
-            studs,
+        let &[min_x, min_z, max_x, max_z, x, z, height] = frame else {
+            return None;
         };
-        let id = index.models.len();
-        let cz0 = chunk_of(model.min_z);
-        let cz1 = chunk_of(model.max_z);
-        let cx0 = chunk_of(model.min_x);
-        let cx1 = chunk_of(model.max_x);
-        for cz in cz0..=cz1 {
-            for cx in cx0..=cx1 {
-                let slot = *index.chunk_at.entry((cx, cz)).or_insert_with(|| {
-                    index.chunks.push(Vec::new());
-                    index.chunks.len() - 1
-                });
-                index.chunks[slot].push(id);
+        let studs: FxHashSet<(i32, i32)> = stud_words
+            .as_chunks::<SEAT_STUD_WORDS>()
+            .0
+            .iter()
+            .filter(|stud| stud[0] == ON_LATTICE && f64::from(stud[3] as i32) == base - height)
+            .map(|stud| (stud[1] as i32, stud[2] as i32))
+            .collect();
+        if studs.is_empty() {
+            continue;
+        }
+        let (cos, sin) = (QUARTER_COS[turn], QUARTER_SIN[turn]);
+        let cells = |low: f64, high: f64| (low / STUD).floor() as i32..(high / STUD).ceil() as i32;
+        for cell_z in cells(min_z, max_z) {
+            for cell_x in cells(min_x, max_x) {
+                let dx = f64::from(cell_x) * STUD + HALF_STUD - x;
+                let dz = f64::from(cell_z) * STUD + HALF_STUD - z;
+                let local = (
+                    ((cos * dx - sin * dz) / STUD).floor() as i32,
+                    ((sin * dx + cos * dz) / STUD).floor() as i32,
+                );
+                if studs.contains(&local) {
+                    seats.entry((cell_x, cell_z)).or_insert(owner);
+                }
             }
         }
-        index.models.push(model);
     }
-    Some(index.enumerate())
+    Some(seats)
 }
 
 #[cfg(test)]
@@ -661,5 +575,27 @@ mod tests {
         assert_eq!(seats.get(&(0, -1)), Some(&1));
         assert_eq!(seats.get(&(0, -2)), Some(&1));
         assert_eq!(seats.len(), 2);
+    }
+
+    #[test]
+    fn layout_seats_reach_every_corner_of_a_whole_show_imported_as_one_model() {
+        let side = 2048;
+        let far = f64::from(side) * STUD;
+        let last = side - 1;
+        let mut staged = StagedSeats::new(0.0);
+        staged.model(
+            4,
+            [0.0, 0.0, far, far],
+            [0.0; 4],
+            &[
+                [1, 0, 0, 0],
+                [1, last, 0, 0],
+                [1, 0, last, 0],
+                [1, last, last, 0],
+            ],
+        );
+        let seats = layout_seats(&staged.words, &staged.floats).unwrap();
+        let corners = [(0, 0), (last, 0), (0, last), (last, last)];
+        assert_eq!(seats, corners.map(|cell| (cell, 4)).into_iter().collect());
     }
 }

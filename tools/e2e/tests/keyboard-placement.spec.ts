@@ -277,7 +277,7 @@ test("official sets picked with Enter stay aimed once they finish loading", asyn
     await expect(page.locator("#edit-state")).toHaveAttribute("data-held-tables", "ready", {
       timeout: 120_000,
     });
-    await page.waitForTimeout(500);
+    await editor.waitForFarTierAndMeshesSettled();
     await expectCursorAimed(page);
     await page.unroute(model);
     await dropHeld(page);

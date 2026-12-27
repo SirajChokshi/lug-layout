@@ -3,6 +3,7 @@ import { pose16, zeta16, type Pose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, TRACK_WORLD } from "../tokens.ts";
@@ -91,7 +92,7 @@ async function placedSiding(plateBeside: boolean, model?: ModelFile): Promise<Pl
   expect(
     await editor.importModelFile({ name, bytes: model?.bytes ?? gantrySiding(name, plateBeside) }),
   ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   await chosen(editor, item);

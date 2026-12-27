@@ -75,6 +75,7 @@ function partsNamedBy(step: Step): ReadonlyArray<string> {
 }
 
 function isSetup(step: Step): boolean {
+  if (step.work === "./.github/actions/rust-workspace-cache") return true;
   return (
     step.kind === "uses" && SETUP_ACTIONS.includes(step.work) && partsNamedBy(step).length === 0
   );
@@ -116,7 +117,10 @@ describe("verify's parts", () => {
   });
 
   it("runs each command once", () => {
-    const commands = work.map((step) => step.work);
+    const commands = work.map((step) => {
+      const mode = /^\s+mode:\s*(\S+)\s*$/m.exec(step.text)?.[1];
+      return mode === undefined ? step.work : `${step.work} ${mode}`;
+    });
 
     expect(commands.filter((command, at) => commands.indexOf(command) !== at)).toEqual([]);
   });
@@ -161,6 +165,7 @@ describe("the rust-cache job", () => {
       some: builds.length > 0,
       unguarded: steps
         .filter((step) => steps.indexOf(step) > steps.indexOf(cache[0] ?? step))
+        .filter((step) => step.work !== "./.github/actions/rust-workspace-cache")
         .filter((step) => !step.condition?.includes(MISSED))
         .map((step) => step.work),
       stopped: builds
@@ -185,6 +190,18 @@ describe("the rust-cache job", () => {
         (binary) => !releaseBuilds.some((command) => command.includes(`--bin ${binary}`)),
       ),
     }).toEqual({ some: true, notRun: [], engineModules: true, binaries: [] });
+  });
+
+  it("saves compiled workspace crates only after every check succeeds", () => {
+    const workspace = steps.filter(
+      (step) => step.work === "./.github/actions/rust-workspace-cache",
+    );
+    expect(workspace.map((step) => step.condition)).toEqual([
+      undefined,
+      "${{ success() && steps.workspace-cache.outputs.cache-hit != 'true' }}",
+    ]);
+    expect(workspace[0]?.text).toContain("mode: restore-for-save");
+    expect(workspace[1]?.text).toContain("mode: save");
   });
 
   it("never gates the required check", () => {

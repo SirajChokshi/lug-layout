@@ -21,6 +21,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterAll, expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   InThreadModelImporter,
@@ -223,7 +224,7 @@ async function startEditor(copy: CopyImport) {
 async function importedSuitcase(editor: IEditor): Promise<string> {
   const bytes = new TextEncoder().encode(SUITCASE_LINE);
   expect(await editor.importModelFile({ name: SUITCASE_FILE, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${SUITCASE_FILE} didn't import`);
   return item;

@@ -15,7 +15,9 @@ import {
 
 const DATABASE_PREFIX = "brr-";
 const SETTING_PREFIX = "brr.";
+export const SAVED_COVERAGE_DATABASE = "brr-saved-coverage";
 const UNMOVED_DATABASES: ReadonlyArray<string> = [
+  SAVED_COVERAGE_DATABASE,
   DELETED_WORLDS_DATABASE,
   ASSET_CACHE_DATABASE_NAME,
   BAKE_CACHE_DATABASE_NAME,
