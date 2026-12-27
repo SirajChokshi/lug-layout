@@ -3117,7 +3117,7 @@ function foundBefore(found: ReadonlyArray<number>, count: number, value: number)
 
 type SeatsAfter =
   | { readonly kind: "kept" }
-  | { readonly kind: "lost"; readonly model: PlacedModel }
+  | { readonly kind: "lost"; readonly model: PlacedModel; readonly plate: PlacedModel }
   | { readonly kind: "pending" };
 
 const SEATS_KEPT: SeatsAfter = { kind: "kept" };
@@ -4817,6 +4817,11 @@ export class Editor implements IEditor, IEditedWorld {
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
   private readonly liftPieces: number[] = [];
+  private readonly liftPiecePlates: PlacedModel[] = [];
+  private keptGroupPlacement: {
+    readonly source: PlacementHover;
+    readonly view: PlacementHover;
+  } | null = null;
   private readonly cursorLift = new LiftUnderScratch();
   private readonly stepLift = new LiftUnderScratch();
   private readonly fillLifted = new LiftedModels();
@@ -4878,6 +4883,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private fillReplaces = false;
   private readonly liftStrandIds = new LiftedModels();
+  private readonly liftStrandOne = new LiftedModels();
   private readonly liftStepPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly liftQueryBox: MutableWorldBox = {
     minX: 0,
@@ -11451,7 +11457,10 @@ export class Editor implements IEditor, IEditedWorld {
     const seats = this.seatsAfterLift(held, lifted, alsoHeld, earlier);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
-      return withheldLift(liftStrandsReason(modelSubject(seats.model)), true);
+      return withheldLift(
+        liftStrandsReason(modelSubject(seats.model), this.plateSubject(seats.plate)),
+        true,
+      );
     }
     const stranded = this.liftBlocked(lifted, earlier);
     if (stranded !== null) return withheldLift(stranded);
@@ -11462,7 +11471,12 @@ export class Editor implements IEditor, IEditedWorld {
       case "pending":
         return NO_LIFT;
       case "lost":
-        return withheldLift(liftStrandsReason(this.pieceSubject(track.piece)), true);
+        return withheldLift(
+          "plate" in track
+            ? liftStrandsReason(this.pieceSubject(track.piece), this.plateSubject(track.plate))
+            : liftStrandsReason(this.pieceSubject(track.piece)),
+          true,
+        );
       default: {
         const exhaustive: never = track;
         throw new Error(`unhandled support verdict ${String(exhaustive)}`);
@@ -11530,7 +11544,23 @@ export class Editor implements IEditor, IEditedWorld {
     if (ids.size > 0) {
       const stranding = this.search.strandedByRemoval(ids.owners, this.restsOnTable);
       if (stranding.kind === "stranded") {
-        return liftStrandsReason(modelSubject(this.searchModel(stranding.placement)));
+        const rider = modelSubject(this.searchModel(stranding.placement));
+        let plate: PlacedModel | undefined;
+        for (let i = 0; i < lifted.size; i++) {
+          const model = lifted.modelAt(i);
+          const id = model && this.searchIds.get(model.id);
+          if (!model || id === undefined) continue;
+          this.liftStrandOne.clear();
+          this.liftStrandOne.add(id, model);
+          const alone = this.search.strandedByRemoval(this.liftStrandOne.owners, this.restsOnTable);
+          if (alone.kind === "stranded" && alone.placement === stranding.placement) {
+            plate = model;
+            break;
+          }
+        }
+        return plate
+          ? liftStrandsReason(rider, this.plateSubject(plate))
+          : liftStrandsReason(rider);
       }
     }
     for (let i = 0; i < lifted.size; i++) {
@@ -11594,7 +11624,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (!restsOnTopOf(parts, b, plateBoxes)) continue;
           const seat = this.seatAfter(parts, b, held, lifted, alsoHeld, earlier);
           if (seat === "pending") return SEATS_UNKNOWN;
-          if (seat === "lost") return { kind: "lost", model };
+          if (seat === "lost") return { kind: "lost", model, plate };
         }
       }
     }
@@ -11671,10 +11701,11 @@ export class Editor implements IEditor, IEditedWorld {
     lifted: LiftedModels,
     alsoHeld: ReadonlyArray<SupportModel> = NO_HELD_SUPPORTS,
     earlier: LiftedModels | null = null,
-  ): SupportAfter {
+  ): SupportAfter | { readonly kind: "lost"; readonly piece: number; readonly plate: PlacedModel } {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
     const found = this.liftPieces;
+    const holders = this.liftPiecePlates;
     let count = 0;
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
@@ -11684,7 +11715,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.liftPlanModel = null;
       for (let w = 0; w < within; w++) {
         const piece = this.liftTrack[w] ?? 0;
-        if (!foundBefore(found, count, piece)) found[count++] = piece;
+        if (!foundBefore(found, count, piece)) {
+          holders[count] = model;
+          found[count++] = piece;
+        }
       }
     }
     if (count === 0) return TRACK_KEPT;
@@ -11695,7 +11729,7 @@ export class Editor implements IEditor, IEditedWorld {
     const vacated = earlier ? this.vacatedNear(lifted, earlier) : [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
       this.trackWorld.carriedParts(model.placeable);
-    return track.supportAfter(pieces, (range, reach) => {
+    const after = track.supportAfter(pieces, (range, reach) => {
       const within = PlanReach.of(reach);
       const models: SupportModel[] = staying.filter((model) => within.reaches(model.box));
       if (within.reaches(held.box)) models.push(held);
@@ -11709,6 +11743,22 @@ export class Editor implements IEditor, IEditedWorld {
         pending: seatsPending(models, range),
       };
     });
+    if (after.kind !== "lost") return after;
+    const plate = holders[pieces.indexOf(after.piece)];
+    return plate ? { kind: "lost", piece: after.piece, plate } : after;
+  }
+
+  private plateSubject(plate: PlacedModel): Subject {
+    const subject = modelSubject(plate);
+    const { x, z, yPlates } = plate.handle;
+    return {
+      ...subject,
+      at: {
+        x: x * SIXTEENTHS_PER_LDU,
+        y: yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU,
+        z: z * SIXTEENTHS_PER_LDU,
+      },
+    };
   }
 
   private assistReachLdu(): number {
@@ -20584,6 +20634,8 @@ export class Editor implements IEditor, IEditedWorld {
     trackJoins: number,
   ): GestureView {
     const queried = placement !== null && placement === this.query.group;
+    const shown = queried ? this.query.placement : null;
+    const trackEnds = this.groupTrack?.ends.length ?? 0;
     return {
       kind: held.kind,
       models: held.models.length,
@@ -20595,10 +20647,32 @@ export class Editor implements IEditor, IEditedWorld {
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
       mixedRails: placement === null ? null : this.groupMixedRails(held, placement),
-      placement: queried ? this.query.placement : null,
+      placement: shown && this.groupPlacementView(shown, trackEnds, trackJoins),
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private groupPlacementView(
+    shown: PlacementHover,
+    trackEnds: number,
+    trackJoins: number,
+  ): PlacementHover {
+    const kept = this.keptGroupPlacement;
+    if (
+      kept !== null &&
+      kept.source === shown &&
+      kept.view.trackEnds === trackEnds &&
+      kept.view.trackJoins === trackJoins
+    ) {
+      return kept.view;
+    }
+    const view =
+      shown.trackEnds === trackEnds && shown.trackJoins === trackJoins
+        ? shown
+        : { ...shown, trackEnds, trackJoins };
+    this.keptGroupPlacement = { source: shown, view };
+    return view;
   }
 
   private groupPlanHints(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<HeldPlanHint> {
