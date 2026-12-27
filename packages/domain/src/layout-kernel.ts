@@ -48,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 87;
+export const LAYOUT_PROTOCOL = 88;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -307,6 +307,16 @@ export interface RoadKernelPose {
   readonly z: number;
   readonly yLdu: number;
   readonly rot: number;
+}
+
+export interface RoadHeldColumns {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly start: ArrayLike<number>;
+  readonly heights: ArrayLike<number>;
+  readonly upSixteenths: number;
 }
 
 export interface RoadPlacedBox {
@@ -1087,6 +1097,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_overlap: Call;
   readonly brr_layout_roads_describe: Call;
   readonly brr_layout_roads_snaps: Call;
+  readonly brr_layout_roads_crossing: Call;
   readonly brr_layout_roads_resting: Call;
   readonly brr_layout_roads_lift: Call;
   readonly brr_layout_roads_refill: Call;
@@ -1293,6 +1304,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_overlap",
   "brr_layout_roads_describe",
   "brr_layout_roads_snaps",
+  "brr_layout_roads_crossing",
   "brr_layout_roads_resting",
   "brr_layout_roads_lift",
   "brr_layout_roads_refill",
@@ -1523,6 +1535,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_overlap: take("brr_layout_roads_overlap"),
     brr_layout_roads_describe: take("brr_layout_roads_describe"),
     brr_layout_roads_snaps: take("brr_layout_roads_snaps"),
+    brr_layout_roads_crossing: take("brr_layout_roads_crossing"),
     brr_layout_roads_resting: take("brr_layout_roads_resting"),
     brr_layout_roads_lift: take("brr_layout_roads_lift"),
     brr_layout_roads_refill: take("brr_layout_roads_refill"),
@@ -2016,6 +2029,7 @@ export type Placing = "placed" | "unknown-part" | "placed-twice";
 export type SolverFamily = "studs" | "sparse";
 
 export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
+export const TRACK_FAMILY = SOLVER_FAMILIES.length;
 
 export interface KernelProposalProgress {
   finder: number;
@@ -6903,6 +6917,42 @@ export class LayoutKernel {
         turn.turns,
         fixedYLdu === null ? ROAD_RESTING_HEIGHT : ROAD_FIXED_HEIGHT,
         fixedYLdu ?? tablePlates,
+      ),
+    );
+  }
+
+  roadsCrossing(
+    world: number,
+    view: number,
+    key: number,
+    cursor: RoadKernelPose,
+    columns: RoadHeldColumns | null,
+  ): number {
+    let count = 0;
+    if (columns !== null) {
+      count = 5 + columns.start.length + columns.heights.length;
+      const at = this.reserveWords(count);
+      const words = this.wordView;
+      words[at] = columns.minX;
+      words[at + 1] = columns.minZ;
+      words[at + 2] = columns.columns;
+      words[at + 3] = columns.rows;
+      words[at + 4] = columns.upSixteenths;
+      let w = at + 5;
+      for (let i = 0; i < columns.start.length; i++) words[w++] = columns.start[i] ?? 0;
+      for (let i = 0; i < columns.heights.length; i++) words[w++] = columns.heights[i] ?? 0;
+    }
+    return this.roads(
+      this.exports.brr_layout_roads_crossing(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        cursor.x,
+        cursor.z,
+        cursor.yLdu,
+        cursor.rot,
+        count,
       ),
     );
   }

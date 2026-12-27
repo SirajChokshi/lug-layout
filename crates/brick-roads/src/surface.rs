@@ -135,6 +135,15 @@ impl RoadSurface {
         self.patches = patches;
     }
 
+    pub fn reach_ldu(&self) -> usize {
+        let side = self
+            .min_x
+            .unsigned_abs()
+            .max(self.min_z.unsigned_abs())
+            .saturating_add((self.columns.max(self.rows) as u64).saturating_mul(STUD as u64));
+        usize::try_from(side.saturating_mul(3)).unwrap_or(usize::MAX)
+    }
+
     pub(crate) fn stamp(&self, rot: u8) -> &Stamp {
         &self.stamps[usize::from(rot % QUARTER_TURNS)]
     }
