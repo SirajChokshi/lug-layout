@@ -228,7 +228,7 @@ import {
 } from "../sheets/sheet-sets.ts";
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LayoutTrackEngine } from "../layout/layout-link.ts";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
@@ -48656,6 +48656,35 @@ it("marks every open end, a user's own track file's among them, while a straight
       joins: twoJoins,
     },
   });
+}, 120_000);
+
+const FAR_FROM_THE_TRACK_LDU = 6400;
+
+it("asks the layout engine about a held straight's anti-studs once a move, not again for each open end it could join", async () => {
+  const { editor, backend } = await startImportingEditor();
+  await placer(editor, backend)(ROAD_PLATE, FAR_FROM_THE_TRACK_LDU, 0);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  const hover = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+  };
+  for (const row of [0, 2, 4]) {
+    hover(0, row * ONE_STRAIGHT_LDU);
+    editor.click(0, 0, 0);
+  }
+  const asked = vi.spyOn(LayoutKernel.prototype, "trackDragQuery");
+  onTestFinished(() => asked.mockRestore());
+  const questions = [0, 1].map((step) => {
+    asked.mockClear();
+    hover(3 * ONE_STRAIGHT_LDU, (1 + step) * ONE_STRAIGHT_LDU);
+    return asked.mock.calls.length;
+  });
+
+  expect({
+    openEnds: editor.dump().trackEnds.length,
+    joinable: backend.trackEnds.filter(({ kind }) => kind === "joinable").length,
+    questions,
+  }).toEqual({ openEnds: 6, joinable: 1, questions: [1, 1] });
 }, 120_000);
 
 const MY_REPEATED_STRAIGHT = new URL(

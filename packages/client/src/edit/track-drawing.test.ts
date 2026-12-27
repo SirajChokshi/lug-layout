@@ -21,6 +21,7 @@ import {
   EditHistory,
   KernelClearClosure,
   KitOutlines,
+  LayoutKernel,
   LayerTable,
   PlanDelta,
   NO_OBSTACLE,
@@ -1865,6 +1866,35 @@ it("seats a closure on the studs of a road plate's sidewalk and the baseplate be
   expect(closureVerdict(roadway, [roadCentre, -reach, NORTH], [roadCentre, reach, SOUTH])).toBe(
     "blocked",
   );
+});
+
+it("counts the pieces of a held layout that would hang off a baseplate and the road plate beside it, and asks the layout engine once for all their anti-studs", async () => {
+  const { ground, reach } = await roadBesideBaseplate();
+  const layout = await trackOver(ground);
+  layout.setSupport(await kitSupport(layout));
+  const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
+  const half = Number(layout.kit.straightStuds) / 2;
+  const row = {
+    pieces: [-1, 1, 3, 5, 7, 9].map((halves) => ({
+      piece: straight,
+      placement: studPose(halves * half, 0, 0),
+    })),
+    ends: [],
+  };
+  const asked = vi.spyOn(LayoutKernel.prototype, "trackDragQuery");
+  onTestFinished(() => asked.mockRestore());
+  const held = [0, half, -reach, 4 * reach].map((studs) => {
+    asked.mockClear();
+    const { hangs } = layout.snapArrangement(row, 0, null, studs * STUD_LDU, 0, 0);
+    return { hangs, questions: asked.mock.calls.length };
+  });
+
+  expect(held).toEqual([
+    { hangs: 3, questions: 1 },
+    { hangs: 3, questions: 1 },
+    { hangs: 4, questions: 1 },
+    { hangs: 0, questions: 1 },
+  ]);
 });
 
 async function acrossTheRow(
