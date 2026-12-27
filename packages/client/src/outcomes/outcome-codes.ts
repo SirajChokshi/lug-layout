@@ -23,6 +23,9 @@ export const SUBJECT = {
   studioLine: "lug:studio-line",
   modelLine: "lug:model-line",
   table: "lug:table",
+  room: "lug:room",
+  obstacle: "lug:obstacle",
+  aisle: "lug:aisle",
   plan: "lug:plan",
 } as const;
 
@@ -130,6 +133,7 @@ export const REASON = {
   libraryUnserved: "lug:library-unserved",
   libraryBusy: "lug:library-busy",
   planClosed: "lug:plan-closed",
+  noPlan: "lug:no-plan",
   unsavedEdits: "lug:unsaved-edits",
   importsNotStored: "lug:imports-not-stored",
   belowTable: "lug:below-table",

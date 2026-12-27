@@ -23,7 +23,9 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
   const crossroads = page.locator(`.palette [data-item="${CROSSROADS}"]`);
 
   await search.fill("3811 green");
-  const swatch = page.locator(`.palette-results [data-item="${GREEN_BASEPLATE}"]`);
+  const swatch = page.locator(
+    `.palette-results [data-group="${GREEN_BASEPLATE.split("@")[0]}"] .palette-result-main`,
+  );
   await editor.dragOnto(swatch, drop);
   expect(await editor.poses()).toEqual([{ item: GREEN_BASEPLATE, ...target, yPlates: 0, rot: 0 }]);
 
@@ -32,10 +34,54 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
 
   await search.fill("");
   await expect(crossroads).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(`.palette [data-item="${GREEN_BASEPLATE}"]`)).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  await expect(
+    page.locator(`.palette [data-group="${GREEN_BASEPLATE.split("@")[0]}"] [aria-pressed="true"]`),
+  ).toHaveCount(0);
+});
+
+test("clearing the library search hands keyboard focus back to the layout, so the next P switches the view instead of typing into the search, and keeps it in the search while the narrow library drawer is open", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const search = page.locator(".palette-search");
+  const plan = page.locator('[data-action="view-plan"]');
+  const planShown = async (): Promise<boolean> =>
+    (await plan.getAttribute("aria-pressed")) === "true";
+  const clearActions = [
+    () => page.keyboard.press("Escape"),
+    () => page.getByRole("button", { name: "Clear the search" }).click(),
+  ];
+
+  for (const clear of clearActions) {
+    await search.fill("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await expect(page.locator("#layout")).toBeFocused();
+    await page.keyboard.press("p");
+    await expect.poll(planShown).toBe(!before);
+    await expect(search).toHaveValue("");
+  }
+
+  await search.fill("b");
+  await page.keyboard.press("Backspace");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");
+  await page.locator('[data-action="toggle-library"]').click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-drawer", "library");
+  for (const clear of clearActions) {
+    await search.fill("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("p");
+    await expect(search).toHaveValue("p");
+    expect(await planShown()).toBe(before);
+  }
 });
 
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({
@@ -97,6 +143,7 @@ test("a baseplate row's name says the colour it places, on Any and with a colour
   await expect(row).toHaveAttribute("data-item", GREEN_BASEPLATE);
   await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 x 32, Green, 12 colours");
 
+  await shelf.locator(".section-color .color-choice-button").click();
   await shelf.locator('.palette-color[data-color="19"]').click();
   await expect(row).toHaveAttribute("data-item", TAN_BASEPLATE);
   await expect(row).toHaveAccessibleName("32×32 3811 Baseplate 32 x 32, Tan");
@@ -224,18 +271,25 @@ test("the library's tab, search and colour come back after a reload", async ({ p
   const palette = page.locator(".palette");
   const search = palette.locator(".palette-search");
   const baseplates = palette.locator('[role="tab"][data-filter="baseplates"]');
-  const tanSwatch = palette.locator(`.palette-results [data-item="${TAN_BASEPLATE}"]`);
+  const tanRow = palette.locator(
+    `.palette-results .color-choice-button[aria-label$="colours, Tan"]`,
+  );
+  const sectionColor = palette.locator(".palette-ranked .section-color [data-color-name]");
   const baseplateSearch = '"32 x 32"';
+  const baseplateColor = palette.locator(`[data-section="baseplates"] .section-color`);
 
   await baseplates.click();
-  await palette.locator(`[data-section="baseplates"] .palette-color[data-color="${TAN}"]`).click();
+  await baseplateColor.locator(".color-choice-button").click();
+  await baseplateColor.locator(`.palette-color[data-color="${TAN}"]`).click();
   await search.fill(baseplateSearch);
-  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
+  await expect(sectionColor).toHaveAttribute("data-color-name", String(TAN));
+  await expect(tanRow).toBeVisible();
 
   await editor.reload();
   await expect(baseplates).toHaveAttribute("aria-selected", "true");
   await expect(search).toHaveValue(baseplateSearch);
-  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
+  await expect(sectionColor).toHaveAttribute("data-color-name", String(TAN));
+  await expect(tanRow).toBeVisible();
 });
 
 const MY_TERRAIN_MODULE = fileURLToPath(

@@ -2,7 +2,7 @@ import type { CrossingRamp, CrossingTrackSystem, Palette, TrackPiece } from "@br
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { walkPart, type PlacedPolygon } from "../ldraw/walk.ts";
 import { measureRailProfile } from "../track/rail-profile.ts";
-import { planOutline, type BakedOutline } from "./plan-outline.ts";
+import { batchedPlanOutlines, type BakedOutline } from "./plan-outline.ts";
 import { measureStud, rampFacts } from "./ramp-facts.ts";
 
 export const LEVEL_CROSSING_FILE = "level-crossing.json";
@@ -97,10 +97,21 @@ export function planOutlines(
   libraries: OutlineLibraries,
   parts: ReadonlyArray<string>,
 ): ReadonlyMap<string, BakedOutline> {
+  const inputs: PlacedPolygon[][] = [];
+  for (const part of parts) {
+    try {
+      inputs.push(polygonsOf(libraries.library(part), libraries.file(part)));
+    } catch (error) {
+      batchedPlanOutlines(inputs);
+      throw error;
+    }
+  }
+  const outlines = batchedPlanOutlines(inputs);
   return new Map(
-    parts.map((part) => [
-      part,
-      planOutline(polygonsOf(libraries.library(part), libraries.file(part))),
-    ]),
+    parts.map((part, index) => {
+      const outline = outlines[index];
+      if (!outline) throw new Error(`track-geometry plan-outlines returned no outline for ${part}`);
+      return [part, outline] as const;
+    }),
   );
 }

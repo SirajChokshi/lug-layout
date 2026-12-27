@@ -4,6 +4,10 @@ use crate::technic_fit::{
 use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use crate::volume::{VolumePose, ZoneCover};
 
+mod line_tree;
+
+use line_tree::{LineTree, INDEXED_PARTS, INDEXED_QUERIES};
+
 const AXES: usize = 3;
 const X: usize = 0;
 const Y: usize = 1;
@@ -239,9 +243,12 @@ fn rising_of(row: &MateRow) -> Rising {
 pub struct MateZones {
     zones: Vec<Zone>,
     zone_of_joint: Vec<i32>,
+    placed_boxes: Vec<[f64; BOX_INTS]>,
     waivers: Vec<Waiver>,
     solid_verdicts: Vec<(i32, i32, i32, bool)>,
     solid_scene: Option<crate::slanted_solids::SolidScene>,
+    line_trees: Vec<LineTree>,
+    line_matches: Vec<usize>,
 }
 
 fn padded(region: &mut [f64; BOX_INTS]) {
@@ -264,7 +271,8 @@ impl MateZones {
         self.zone_of_joint.clear();
         self.zone_of_joint.resize(joints, NO_ZONE);
         let mut region = [0.0; BOX_INTS];
-        for row in rows {
+        let mut trees = 0;
+        for (index, row) in rows.iter().enumerate() {
             if row.instance == NO_INSTANCE || row.partner_instance == NO_INSTANCE {
                 continue;
             }
@@ -275,15 +283,61 @@ impl MateZones {
                 let Some(engaged) = &row.engaged else {
                     continue;
                 };
-                for theirs in 0..other.boxes.len() {
+                let mut matches = std::mem::take(&mut self.line_matches);
+                matches.clear();
+                let at = if other.boxes.len() >= INDEXED_PARTS {
+                    Some(
+                        match self.line_trees[..trees]
+                            .iter()
+                            .position(|tree| tree.partner == row.partner)
+                        {
+                            Some(at) => at,
+                            None => {
+                                if trees == self.line_trees.len() {
+                                    self.line_trees.push(LineTree::default());
+                                }
+                                let queries = rows[index..]
+                                    .iter()
+                                    .filter(|next| {
+                                        next.partner == row.partner
+                                            && next.instance != NO_INSTANCE
+                                            && next.partner_instance == ANY_INSTANCE
+                                            && next.engaged.is_some()
+                                    })
+                                    .take(INDEXED_QUERIES)
+                                    .count();
+                                let tree = &mut self.line_trees[trees];
+                                tree.partner = row.partner;
+                                tree.built = false;
+                                if queries >= INDEXED_QUERIES {
+                                    tree.build(other);
+                                }
+                                trees += 1;
+                                trees - 1
+                            }
+                        },
+                    )
+                } else {
+                    None
+                };
+                match at {
+                    Some(at) if self.line_trees[at].built => {
+                        self.line_trees[at].find(engaged, &mut matches);
+                    }
+                    _ => {
+                        matches.extend((0..other.boxes.len()).filter(|&theirs| {
+                            holds_the_line(&other.posed_box(theirs as i32), engaged)
+                        }));
+                    }
+                }
+                for &theirs in &matches {
                     let named = MateRow {
                         partner_instance: theirs as i32,
                         ..*row
                     };
-                    if holds_the_line(&other.posed_box(named.partner_instance), engaged) {
-                        self.zone_of(&named, held, other, &mut region);
-                    }
+                    self.zone_of(&named, held, other, &mut region);
                 }
+                self.line_matches = matches;
             } else {
                 self.zone_of(row, held, other, &mut region);
             }
@@ -318,15 +372,26 @@ impl MateZones {
         }
         if row.slanted.is_some() {
             padded(region);
-            for mine in 0..held.boxes.len() as i32 {
+            let measured = self
+                .zones
+                .iter()
+                .any(|zone| zone.slanted && zone.partner == row.partner);
+            let (held_parts, placed_parts) = if measured {
+                (0, 0)
+            } else {
+                (held.boxes.len() as i32, other.boxes.len() as i32)
+            };
+            let mut placed_boxes = std::mem::take(&mut self.placed_boxes);
+            placed_boxes.clear();
+            placed_boxes.extend((0..placed_parts).map(|theirs| other.posed_box(theirs)));
+            for mine in 0..held_parts {
                 let mine_box = held.posed_box(mine);
-                for theirs in 0..other.boxes.len() as i32 {
+                for (theirs, theirs_box) in (0..placed_parts).zip(&placed_boxes) {
                     if mine == row.instance && theirs == row.partner_instance {
                         continue;
                     }
-                    let theirs_box = other.posed_box(theirs);
                     let mut shared = [0.0; BOX_INTS];
-                    if !intersect(&mine_box, &theirs_box, &mut shared) {
+                    if !intersect(&mine_box, theirs_box, &mut shared) {
                         continue;
                     }
                     padded(&mut shared);
@@ -340,6 +405,7 @@ impl MateZones {
                     );
                 }
             }
+            self.placed_boxes = placed_boxes;
         }
         if let Some(engaged) = row.engaged.as_ref().filter(|engaged| !engaged.whole_parts) {
             if !cut_to_engagement(engaged, region) {
@@ -523,6 +589,147 @@ mod tests {
             }),
             whole: false,
             slanted: None,
+        }
+    }
+
+    fn tilted_peg(partner: i32, joint: u32, instance: i32) -> MateRow {
+        MateRow {
+            instance,
+            partner_instance: instance,
+            engaged: None,
+            slanted: Some(SlantedJoint {
+                at: [0.0; AXES],
+                axis: [0.6, 0.8, 0.0],
+                held_shape: 0,
+                held_gender: 0,
+                shape: 1,
+                gender: 1,
+                radius: 6.0,
+                reach: 8.0,
+                held_local: [0.0; AXES],
+                placed_local: [0.0; AXES],
+            }),
+            ..stud_row(partner, joint, 10, true)
+        }
+    }
+
+    #[test]
+    fn more_tilted_pegs_between_two_halves_of_my_crane_measure_their_overlapping_bricks_once() {
+        let bricks = [0, 40, 80].map(|x| {
+            let [x0, y0, z0, x1, y1, z1] = brick();
+            [x0 + x * LDU, y0, z0, x1 + x * LDU, y1, z1]
+        });
+        let left = PosedParts {
+            boxes: &bricks,
+            technic: &NONE,
+            pose: at(0, 0, 0),
+        };
+        let right = PosedParts {
+            pose: at(20, 0, 0),
+            ..left
+        };
+        let mut zones = MateZones::default();
+        let mut zones_joined_by = |pegs: i32| {
+            let rows: Vec<MateRow> = (0..pegs)
+                .map(|peg| tilted_peg(7, peg as u32, peg))
+                .collect();
+            zones.collect(&rows, rows.len(), left, |_| Some(right))
+        };
+        let overlapping_pairs = 5;
+        assert_eq!(zones_joined_by(1), overlapping_pairs);
+        assert_eq!(zones_joined_by(3), overlapping_pairs + 2);
+        assert!((0..7).all(|cell| zones.covers(7, cell, 0)));
+    }
+
+    #[test]
+    fn indexed_models_excuse_every_part_on_a_peg_in_original_order_at_every_turn() {
+        let mut placed_boxes = Vec::new();
+        for i in 0..80 {
+            let x = (i % 10) * 40 * LDU;
+            let z = (i / 10) * 40 * LDU;
+            placed_boxes.push([x, 0, z, x + 40 * LDU, 24 * LDU, z + 40 * LDU]);
+        }
+        placed_boxes.insert(
+            3,
+            [
+                -400 * LDU,
+                -8 * LDU,
+                -400 * LDU,
+                400 * LDU,
+                48 * LDU,
+                400 * LDU,
+            ],
+        );
+        let held_boxes = [[
+            -800 * LDU,
+            -800 * LDU,
+            -800 * LDU,
+            800 * LDU,
+            800 * LDU,
+            800 * LDU,
+        ]];
+        let held = PosedParts {
+            boxes: &held_boxes,
+            technic: &NONE,
+            pose: at(0, 0, 0),
+        };
+        let mut zones = MateZones::default();
+        for rot in 0..4 {
+            let below = PosedParts {
+                boxes: &placed_boxes,
+                technic: &NONE,
+                pose: VolumePose {
+                    x: -60,
+                    z: 80,
+                    y_plates: 3,
+                    rot,
+                },
+            };
+            let mut rows = Vec::new();
+            let mut expected = Vec::new();
+            for (joint, along) in [Y, X, Z, Y].into_iter().enumerate() {
+                let point = [
+                    f64::from((-60 + 40 * joint as i32) * LDU),
+                    f64::from(3 * PLATE_LDU * LDU + 12 * LDU),
+                    f64::from((80 - 40 * joint as i32) * LDU),
+                ];
+                let engaged = Engagement {
+                    along,
+                    u: point[first_other_axis(along)],
+                    v: point[second_other_axis(along)],
+                    from: point[along] - f64::from(LDU),
+                    to: point[along] + f64::from(LDU),
+                    radius: f64::from(6 * LDU),
+                    whole_parts: true,
+                };
+                rows.push(MateRow {
+                    partner_instance: ANY_INSTANCE,
+                    engaged: Some(engaged),
+                    ..stud_row(7, joint as u32, 10, true)
+                });
+                for theirs in 0..placed_boxes.len() {
+                    if holds_the_line(&below.posed_box(theirs as i32), &engaged) {
+                        expected.push(theirs as i32);
+                    }
+                }
+            }
+            for repeats in [1, INDEXED_QUERIES] {
+                let mut repeated = Vec::new();
+                let mut wanted = Vec::new();
+                for repeat in 0..repeats {
+                    for row in &rows {
+                        repeated.push(MateRow {
+                            joint: row.joint + (repeat * rows.len()) as u32,
+                            ..*row
+                        });
+                    }
+                    wanted.extend(expected.iter().copied());
+                }
+                zones.collect(&repeated, repeated.len(), held, |_| Some(below));
+                let actual: Vec<i32> = zones.zones.iter().map(|zone| zone.theirs).collect();
+                assert!(!wanted.is_empty());
+                assert_eq!(actual, wanted, "turn {rot}, {repeats} repeats");
+            }
         }
     }
 

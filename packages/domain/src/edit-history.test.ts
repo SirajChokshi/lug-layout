@@ -869,4 +869,43 @@ describe("kept history", () => {
     expect(reopened.undoDepth + reopened.redoDepth).toBe(KEPT_HISTORY_STEPS);
     expect(reopened.redoDepth).toBe(2);
   });
+
+  it("finds a named train again after another one was coupled to its front, also in steps an older version kept", () => {
+    const anchor = {
+      track: { kind: "laid" as const, piece: 0, placement: POSE16_IDENTITY, yPlates: 0 },
+      route: 0,
+      reversed: false,
+      offsetLdu: 40,
+    };
+    const wagon = { refId: 4, colorId: 0, reversed: false };
+    const named = { refId: 4, colorId: 0, leadReversed: false, name: "Night Mail", anchor };
+    const world = new World();
+    const trains = new ConsistLayout();
+    const history = new EditHistory(world, trains);
+    const train = history.placeConsist({ ...named, coupled: [] }).consists[0]?.consist;
+    if (!train) throw new Error("the train wasn't placed");
+    history.replaceConsist(train, {
+      refId: 3,
+      colorId: 1,
+      name: "Night Mail",
+      leadReversed: true,
+      anchor,
+      coupled: [wagon],
+    });
+    const kept = history.stored(names, bindingOf([], trains, history));
+    if (!kept) throw new Error("the steps weren't kept");
+    const olderVersion =
+      '{"colorId":1,"name":"Night Mail","leadReversed":true,"ref":"ref-3","anchor":{"track":{"kind":"laid","piece":0,"placement":{"position":["0n","0n","0n","0n","0n","0n","0n","0n"],"heading":0},"yPlates":0},"route":0,"reversed":false,"offsetLdu":40},"coupled":[{"colorId":0,"reversed":false,"ref":"ref-4"}]}#0';
+
+    const reopened = [kept, { ...kept, consists: [olderVersion] }].map((stored) => {
+      const loaded = new ConsistLayout();
+      loaded.add({ ...named, refId: 3, colorId: 1, leadReversed: true, coupled: [wagon] });
+      const restoredTo = new EditHistory(world, loaded);
+      const restored = restoredTo.restoreStored(stored, names, bindingOf([], loaded, restoredTo));
+      restoredTo.undo();
+      return { restored, uncoupled: loaded.consists().map(({ pose }) => pose) };
+    });
+    const undone = { restored: true, uncoupled: [{ ...named, coupled: [] }] };
+    expect(reopened).toEqual([undone, undone]);
+  });
 });

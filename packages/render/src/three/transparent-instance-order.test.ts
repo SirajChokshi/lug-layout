@@ -2,6 +2,9 @@ import {
   BoxGeometry,
   InstancedMesh,
   Matrix4,
+  OrthographicCamera,
+  Sphere,
+  Vector3,
   MeshStandardNodeMaterial,
   PerspectiveCamera,
 } from "three/webgpu";
@@ -101,4 +104,63 @@ it("re-uploads a transparent batch when the camera's move changes its back-to-fr
       ],
     },
   });
+});
+
+it("keeps transparent instances back to front as the camera moves after their instances, render origin, geometry or count change", () => {
+  const camera = new OrthographicCamera(-100, 100, 100, -100, 1, 1000);
+  const look = (height: number): void => {
+    camera.position.set(0, height, 500);
+    camera.lookAt(0, height, 0);
+    camera.updateMatrixWorld();
+  };
+  const source = new Float32Array(4 * MATRIX4_FLOATS);
+  const matrix = new Matrix4();
+  const write = (item: number, z: number, turned = false): void => {
+    matrix.makeRotationY(turned ? Math.PI : 0);
+    matrix.setPosition(0, 0, z);
+    source.set(matrix.elements, (item + 1) * MATRIX4_FLOATS);
+  };
+  write(0, -20);
+  write(1, 20);
+  write(2, 0, true);
+  const indices = Uint32Array.from([99, 1, 2, 3]);
+  const order = new TransparentInstanceOrder(3, false);
+  order.bind(source, undefined, indices, 1, 3);
+  const geometry = new BoxGeometry(20, 20, 20);
+  geometry.computeBoundingSphere();
+  const mesh = new InstancedMesh(
+    geometry,
+    new MeshStandardNodeMaterial({ transparent: true, opacity: 0.5 }),
+    3,
+  );
+  mesh.updateMatrixWorld();
+  let height = 0;
+  const drawn = (): number[] => {
+    look((height += 1));
+    order.order(camera, mesh);
+    return Array.from(order.colorIndices.array.subarray(0, mesh.count));
+  };
+
+  expect(drawn()).toEqual([1, 3, 2]);
+  expect(drawn()).toEqual([1, 3, 2]);
+
+  write(0, 40);
+  order.bind(source, undefined, indices, 1, 3);
+  expect(drawn()).toEqual([3, 2, 1]);
+
+  mesh.matrixWorld.makeRotationY(Math.PI);
+  expect(drawn()).toEqual([1, 2, 3]);
+
+  const shifted = geometry.clone();
+  shifted.boundingSphere = new Sphere(new Vector3(0, 0, -100), 40);
+  mesh.geometry = shifted;
+  expect(drawn()).toEqual([3, 1, 2]);
+
+  mesh.count = 2;
+  expect(drawn()).toEqual([1, 2]);
+  mesh.count = 3;
+  expect(drawn()).toEqual([3, 1, 2]);
+
+  mesh.matrixWorld.identity();
+  expect(drawn()).toEqual([2, 1, 3]);
 });

@@ -294,6 +294,14 @@ export class LibraryPartIndex {
     return this.parts.length;
   }
 
+  hasWord(word: string): boolean {
+    if (this.words.has(word)) return true;
+    for (const { words } of this.colorText.values()) {
+      if (words.includes(spaced([word]))) return true;
+    }
+    return false;
+  }
+
   part(id: string): LibraryPartView | undefined {
     const index = this.byId.get(id);
     return index === undefined ? undefined : this.parts[index];

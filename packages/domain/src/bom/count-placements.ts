@@ -4,6 +4,7 @@ import type { BomCounter } from "./bom-counter.ts";
 
 export interface PlacementContents {
   addTo(counter: BomCounter, refId: number, colorId: number): void;
+  locate?(chunkKey: number, slot: number): void;
 }
 
 export interface PlacementRegion {
@@ -41,6 +42,7 @@ export function countPlacements(
         continue;
       }
       contents.addTo(counter, chunk.refId[slot] ?? 0, chunk.colorId[slot] ?? 0);
+      contents.locate?.(chunk.key, slot);
       placements++;
     }
   }
