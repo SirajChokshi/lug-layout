@@ -1,4 +1,5 @@
 mod cells;
+mod crossing;
 mod fit;
 mod grid;
 mod lift;
@@ -18,6 +19,7 @@ pub use cells::{
     surface_of_parts, CellGrid, PartInstance, PartTop, PartsSurface, StagedParts, TopCells,
     CELL_FLAT, CELL_NONE, CELL_POCKET,
 };
+pub use crossing::{CrossingEdges, CrossingQuery, CrossingSnap, HeldColumns};
 pub use fit::RoadFit;
 pub use lift::{LiftCover, LiftVerdict, RefillTile};
 pub use meeting::{RoadMeeting, Surroundings, NAMED_PARTNERS, UNNAMED_PARTNER};

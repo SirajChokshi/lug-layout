@@ -38,7 +38,7 @@
     "packages/client/src/edit/pier-ground.ts": 112,
     "packages/client/src/edit/pier-kit.ts": 219,
     "packages/client/src/edit/pier-sites.ts": 383,
-    "packages/client/src/edit/placeable.ts": 881,
+    "packages/client/src/edit/placeable.ts": 880,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 396,
     "packages/client/src/edit/track-piers.ts": 391,

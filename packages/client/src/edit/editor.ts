@@ -10,6 +10,7 @@ import {
   type LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
 import {
+  EMPTY_COLUMN,
   INHERIT_COLOR,
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
@@ -166,7 +167,7 @@ import {
   RefillTiles,
   type KernelConnectorModel,
 } from "@brr/domain";
-import { FootprintColumns, KernelChanges } from "@brr/domain";
+import { FootprintColumns, KernelChanges, TRACK_FAMILY } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import {
   NO_RINGS,
@@ -2685,6 +2686,7 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
+const NO_CROSSING_PARTNERS: ReadonlySet<number> = new Set();
 const CURSOR_LIFT_STEP = 0;
 const NO_HELD_SUPPORTS: ReadonlyArray<HeldSupport> = [];
 const LIFT_TRACK_REACH_LDU = 4 * 640;
@@ -12381,6 +12383,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!shown || !shown.settled) return null;
     const cursorX = nearestStud(this.hitX);
     const cursorZ = nearestStud(this.hitZ);
+    const crossing = this.crossingSnap(placeable, surface, shown, cursorX, cursorZ);
+    if (crossing !== null) return crossing;
     const snaps = this.snapsNear(surface, cursorX, cursorZ, turns);
     const s = this.acceptedRoadSnap(placeable, shown, snaps);
     if (s === NO_ROAD_SNAP) return null;
@@ -12419,11 +12423,145 @@ export class Editor implements IEditor, IEditedWorld {
     return view;
   }
 
+  private crossingSnap(
+    placeable: Placeable,
+    surface: RoadSurface,
+    shown: PlacementHover,
+    cursorX: number,
+    cursorZ: number,
+  ): RoadSnapView | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried || carried.openEnds.length === 0) return null;
+    if (shown.replacesTrack !== undefined || this.activeTrain !== null) return null;
+    if (this.connectorSnap.synced(drawing, this.carriedConnectorsOf(carried)) === null) return null;
+    const candidates = this.placedRoads.crossing(placeable, {
+      x: cursorX,
+      z: cursorZ,
+      yPlates: this.restingYPlatesAt(cursorX, cursorZ),
+      rot: this.ghostRot,
+    });
+    const connected = this.connectedOf(placeable);
+    const keptTracks = shown.accepted ? shown.trackJoins : 0;
+    const keptPartners =
+      candidates.length > 0 ? this.crossingPartners(placeable, shown) : NO_CROSSING_PARTNERS;
+    for (const candidate of candidates) {
+      const pose: LatticePose = {
+        x: candidate.x,
+        z: candidate.z,
+        yPlates: candidate.yPlates,
+        rot: candidate.rot,
+      };
+      if (candidate.trackJoins < keptTracks) continue;
+      if (
+        candidate.trackJoins === 0 &&
+        candidate.rot !== this.ghostRot &&
+        this.pendingTurns === HELD_TURN
+      ) {
+        continue;
+      }
+      if (!sameLatticePose(shown.pose, pose) || !shown.accepted) {
+        if (
+          !this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.tileChoice.overlap)
+        ) {
+          continue;
+        }
+        const shapesWait = this.heldShapesWait;
+        const refused = this.heldPoseRefusal(placeable, pose) !== null;
+        this.heldShapesWait = shapesWait;
+        if (refused) continue;
+        if (!this.keepsCrossingPartners(placeable, pose, keptPartners)) continue;
+        this.hoverX = pose.x;
+        this.hoverZ = pose.z;
+        this.placeRot = pose.rot;
+        this.aimRoadSnap(placeable, pose);
+      }
+      const view: RoadSnapView = {
+        state: "snapped",
+        metCells: candidate.roadCells,
+        joinedCells: candidate.roadCells,
+        joinedRoadCells: candidate.roadCells,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+        partners: this.roadPartnersAt(surface, pose),
+      };
+      this.keptRoadSnap = {
+        item: placeable.id,
+        cursorX,
+        cursorZ,
+        ghostRot: this.ghostRot,
+        revision: this.search.revision(),
+        placedRoads: this.placedRoads,
+        pose,
+        view,
+      };
+      return view;
+    }
+    return null;
+  }
+
+  private readonly flatSupportTops = new WeakMap<Placeable, number | null>();
+
+  private crossingPartners(placeable: Placeable, shown: PlacementHover): Set<number> {
+    const partners = new Set<number>();
+    if (!shown.accepted) return partners;
+    this.search.evaluate(this.connectedOf(placeable).model, shown.pose, this.snapMates);
+    const report = this.snapMates;
+    const checked = new Set<number>();
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? -1;
+      if (partner < 0 || report.family[k] === TRACK_FAMILY || checked.has(partner)) continue;
+      checked.add(partner);
+      const model = this.searchModels.get(partner);
+      if (model && model.carried === null) {
+        let top = this.flatSupportTops.get(model.placeable);
+        if (top === undefined) {
+          top = null;
+          for (const column of model.placeable.cells.columnTop) {
+            if (column === EMPTY_COLUMN) continue;
+            if (top === null) top = column;
+            else if (column !== top) {
+              top = null;
+              break;
+            }
+          }
+          this.flatSupportTops.set(model.placeable, top);
+        }
+        if (top !== null && model.handle.yPlates + top <= shown.pose.yPlates) continue;
+      }
+      partners.add(partner);
+    }
+    return partners;
+  }
+
+  private keepsCrossingPartners(
+    placeable: Placeable,
+    pose: LatticePose,
+    partners: ReadonlySet<number>,
+  ): boolean {
+    if (partners.size === 0) return true;
+    this.search.evaluate(this.connectedOf(placeable).model, pose, this.snapMates);
+    const remaining = new Set(partners);
+    for (let k = 0; k < this.snapMates.count; k++) {
+      if (this.snapMates.family[k] !== TRACK_FAMILY) {
+        remaining.delete(this.snapMates.partner[k] ?? -1);
+      }
+    }
+    return remaining.size === 0;
+  }
+
   private acceptedRoadSnap(placeable: Placeable, shown: PlacementHover, snaps: RoadSnaps): number {
     const joints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
+    const carried = this.trackWorld.modelTrack(placeable);
+    const partners =
+      snaps.count > 0 && carried && carried.openEnds.length > 0
+        ? this.crossingPartners(placeable, shown)
+        : NO_CROSSING_PARTNERS;
     for (let s = 0; s < snaps.count; s++) {
       if (shown.accepted && atSnap(shown.pose, snaps, s)) return s;
-      if (this.roadSnapAccepted(placeable, snaps, s, joints)) return s;
+      if (this.roadSnapAccepted(placeable, snaps, s, joints)) {
+        if (this.keepsCrossingPartners(placeable, this.tilePose, partners)) return s;
+      }
     }
     return NO_ROAD_SNAP;
   }
