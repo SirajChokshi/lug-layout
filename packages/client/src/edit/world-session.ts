@@ -521,6 +521,7 @@ export interface WorldSessionView {
   readonly savedElsewhere: boolean;
   readonly unsavedEdits: boolean;
   readonly openingFile: WorldFileOpeningView | null;
+  readonly creditsAwaited: boolean;
   readonly worldRetry: WorldRetryView | null;
   readonly storageKept: StorageKept;
   readonly importCompaction: ImportCompactionView;
@@ -1133,6 +1134,7 @@ function listedNames(names: ReadonlyArray<string>): string {
 
 type WorldOpening = "opened" | "reloaded";
 
+const CREDITS_AWAITED_NOTICE_MS = 1_000;
 const CAMERA_SAVE_DELAY_MS = 500;
 const SAVE_RETRY_FIRST_MS = 5_000;
 const SAVE_RETRY_LONGEST_MS = 300_000;
@@ -1756,6 +1758,7 @@ export class WorldSession implements IWorldSession {
     savedElsewhere: false,
     unsavedEdits: false,
     openingFile: null,
+    creditsAwaited: false,
     worldRetry: null,
     storageKept: "unknown",
     importCompaction: { status: "waiting" },
@@ -6760,12 +6763,31 @@ export class WorldSession implements IWorldSession {
   }
 
   private loadCredits(): Promise<CreditsView> {
-    this.creditsView ??= this.credits.load().catch(() => {
-      this.creditsView = null;
-      return this.credits.loadReachable();
-    });
+    this.creditsView ??= this.credits.loadReachable();
     const loading = this.creditsView;
-    return this.savingMeanwhile(() => loading);
+    return this.savingMeanwhile(() => this.creditsReached(loading));
+  }
+
+  private async creditsReached(loading: Promise<CreditsView>): Promise<CreditsView> {
+    const telling = setTimeout(
+      () => this.update({ creditsAwaited: true }),
+      CREDITS_AWAITED_NOTICE_MS,
+    );
+    try {
+      const view = await loading;
+      if (view.missing.length > 0) this.forgetCredits(loading);
+      return view;
+    } catch (error) {
+      this.forgetCredits(loading);
+      throw error;
+    } finally {
+      clearTimeout(telling);
+      if (this.state.creditsAwaited) this.update({ creditsAwaited: false });
+    }
+  }
+
+  private forgetCredits(loading: Promise<CreditsView>): void {
+    if (this.creditsView === loading) this.creditsView = null;
   }
 
   private async importArchive(

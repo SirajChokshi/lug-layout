@@ -5730,6 +5730,7 @@ export class Editor implements IEditor, IEditedWorld {
     importRetry: null,
     importRetryOutcome: null,
     openingFile: null,
+    creditsAwaited: false,
     worldRetry: null,
     ghostRot: 0,
     hover: null,
