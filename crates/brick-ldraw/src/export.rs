@@ -6,6 +6,7 @@ use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16;
 
 use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
+use crate::ldcad_path::{cap_places, donor_key, same_place, CapPlace};
 use crate::ldraw::{normalize_file_name, parse, parse_color, rereferenced_subfile_line, Line};
 use crate::model::declared_as_model;
 
@@ -818,6 +819,65 @@ fn line_colour(line: &str) -> Option<u32> {
         .flatten()
 }
 
+fn without_redrawn_caps(mut parts: Vec<DrawnPart>, carried: &[Section]) -> Vec<DrawnPart> {
+    let capped: HashMap<String, Vec<Vec<CapPlace>>> = carried
+        .iter()
+        .map(|section| {
+            let places = cap_places(&section.lines.join(PIECE_LINE_END));
+            (normalize_file_name(&section.name), places)
+        })
+        .filter(|(_, places)| !places.is_empty())
+        .collect();
+    if capped.is_empty() {
+        return parts;
+    }
+    let poses: Vec<Affine> = parts
+        .iter()
+        .map(|part| part.matrix.ldraw_to_y_up())
+        .collect();
+    let mut keyed: HashMap<String, Vec<usize>> = HashMap::new();
+    for (at, part) in parts.iter().enumerate() {
+        keyed
+            .entry(donor_key(&part.reference))
+            .or_default()
+            .push(at);
+    }
+    let mut redrawn: HashSet<usize> = HashSet::new();
+    for path in 0..parts.len() {
+        let Some(caps) = capped.get(&normalize_file_name(&parts[path].reference)) else {
+            continue;
+        };
+        for places in caps {
+            let drawn = places.iter().find_map(|place| {
+                let pose = poses[path].then(&place.matrix);
+                place
+                    .keys
+                    .iter()
+                    .filter_map(|key| keyed.get(key))
+                    .flat_map(|at| {
+                        let (before, after) = at.split_at(at.partition_point(|&at| at < path));
+                        after.iter().chain(before)
+                    })
+                    .find(|&at| same_place(&pose, &poses[*at]) && !redrawn.contains(at))
+                    .map(|&at| (at, place.color))
+            });
+            let Some((at, color)) = drawn else {
+                continue;
+            };
+            redrawn.insert(at);
+            if color == INHERITED_COLOR {
+                parts[path].color = parts[at].color;
+            }
+        }
+    }
+    parts
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !redrawn.contains(at))
+        .map(|(_, part)| part)
+        .collect()
+}
+
 fn embedded_drawn(
     model: &Model,
     notes: &[String],
@@ -838,11 +898,15 @@ fn embedded_drawn(
     }
     let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
     lines.extend(colours.definitions_for(parts.iter().map(|part| part.color)));
-    for part in parts {
+    let mut parts = parts.to_vec();
+    for part in &mut parts {
+        part.reference = ids.reference(&part.reference);
+    }
+    for part in without_redrawn_caps(parts, &carried) {
         lines.push(part_line(
             colours.code(part.color)?,
             &part.matrix,
-            &ids.reference(&part.reference),
+            &part.reference,
         )?);
     }
     let mut sections = vec![Section {
@@ -1294,6 +1358,9 @@ mod tests {
     const BRICK: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat";
     const PLATE: &str = "1 2 0 -8 0 1 0 0 0 1 0 0 0 1 3022.dat";
     const TILE: &str = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10";
+    const HOSE: &str = "0 !LDCAD CONTENT [type=path] [looped=false]
+0 !LDCAD PATH_POINT [type=normal] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]
+0 !LDCAD PATH_POINT [type=normal] [posOri=0 60 0 1 0 0 0 1 0 0 0 1]";
 
     fn original(name: &str, text: &str) -> Model {
         Model {
@@ -1452,6 +1519,24 @@ mod tests {
         let office = format!("0 FILE office.ldr\n{BRICK}\n{PLATE}\n");
         for label in ["File cabinet (Office).ldr", "NoFile box (Office).ldr"] {
             assert_reopens(vec![(cut_from(label, &office), &office)]);
+        }
+    }
+
+    #[test]
+    fn a_cut_piece_draws_the_end_cap_of_a_hose_once() {
+        let caps = "0 !LDCAD PATH_CAP [group=start] [color=16] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [part=3005.dat]
+0 !LDCAD PATH_CAP [group=end] [color=14] [posOri=0 60 0 1 0 0 0 1 0 0 0 1] [part=3005.dat]";
+        let generated = "0 !LDCAD GENERATED [generator=LDCad 1.6c]
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat";
+        let crane = format!(
+            "0 FILE crane.ldr\n{BRICK}\n1 1 40 0 0 0 0 1 0 1 0 -1 0 0 hose.ldr\n1 7 40 0 0 0 0 1 0 1 0 -1 0 0 3005.dat
+0 FILE hose.ldr\n{HOSE}\n0 !LDCAD PATH_SKIN [donCol=2] [donPart=seg.dat]\n{caps}\n{generated}\n{TILE}"
+        );
+        let own_brick_first = crane.replacen(BRICK, "1 7 40 0 0 0 0 1 0 1 0 -1 0 0 3005.dat", 1);
+        let other_part_at_the_cap = crane.replacen(generated, BRICK, 1);
+        for crane in [crane, own_brick_first, other_part_at_the_cap] {
+            assert_eq!(drawn_by(&crane).len(), 5);
+            assert_reopens(vec![(cut_from("crane.ldr", &crane), &crane)]);
         }
     }
 
