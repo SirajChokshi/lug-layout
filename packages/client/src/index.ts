@@ -626,6 +626,7 @@ export { noFitText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
+  noExactJoinText,
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
@@ -733,6 +734,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,

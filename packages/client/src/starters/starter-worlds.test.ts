@@ -86,6 +86,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
+import { StarterWorlds } from "./starter-worlds.ts";
 import {
   declareStarterImports,
   declareStarterOutsideParts,
@@ -799,7 +800,7 @@ it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
   120_000,
 );
 
-it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
+it("offers the starters on the fresh profile's empty world, not again after Start empty, on a new empty world or for a world with models, and whenever asked", async () => {
   const { editor, starters } = await startEditor(starterFiles);
   const states: Array<readonly [string, boolean]> = [["fresh profile", starters.view().open]];
   starters.dismiss();
@@ -820,7 +821,7 @@ it("offers the starters for each world that opens empty, not again after Start e
     ["fresh profile", true],
     ["start empty", false],
     ["starter opened", false],
-    ["new world", true],
+    ["new world", false],
     ["world with models", false],
     ["asked", true],
   ]);
@@ -852,6 +853,8 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
 
   const opened = await container.get(WORLD_SESSION).importWorldFiles(files);
   const { placements, readOnly, unloaded } = editor.snapshot();
+  container.rebind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
+  const restarted = container.get(STARTER_WORLDS);
 
   expect({
     opened,
@@ -859,12 +862,14 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
     readOnly,
     notLoaded: unloaded.length,
     offered: starters.view().open,
+    offeredOnRestart: restarted.view().open,
   }).toEqual({
     opened: "done",
     placements: 0,
     readOnly: false,
     notLoaded: 1,
     offered: false,
+    offeredOnRestart: false,
   });
 }, 120_000);
 
