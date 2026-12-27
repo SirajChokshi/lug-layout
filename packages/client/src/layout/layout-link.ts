@@ -19,6 +19,7 @@ import {
   TRACK_DRAG_RAMP_KIT,
   TRACK_DRAG_RAMP_BAND,
   TRACK_DRAG_RAMP_DRAG,
+  keepsDragJob,
   bindShapeMates,
   useSeamEngine,
   PLAN_ASK_RECTS_SEAM,
@@ -3019,8 +3020,6 @@ export class LayoutLink {
   }
 }
 
-const DRAG_FOLLOW = 0;
-const DRAG_STUDLESS = 1;
 const PARKED_DRAGS = 8;
 const KIT_HEADINGS = 16;
 
@@ -3840,7 +3839,7 @@ export class LayoutTrackEngine {
       scratch.floatCount = floatCount;
     }
     this.sync();
-    if (op === DRAG_FOLLOW || op === DRAG_STUDLESS) {
+    if (keepsDragJob(op)) {
       const parked = this.reuseParked(call);
       if (parked !== 0) return parked;
       if (this.parkedJobs.length >= PARKED_DRAGS) this.releaseParked();

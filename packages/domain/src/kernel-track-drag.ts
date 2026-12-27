@@ -1,4 +1,5 @@
 import type {
+  ClearsModel,
   ClosureKernel,
   KernelDescent,
   KernelDescentPlan,
@@ -8,6 +9,7 @@ import type {
 
 export const TRACK_DRAG_FOLLOW = 0;
 export const TRACK_DRAG_STUDLESS = 1;
+export const TRACK_DRAG_JOIN = 2;
 export const TRACK_DRAG_BLOCKER = 3;
 export const TRACK_DRAG_COVERING = 4;
 export const TRACK_DRAG_PROJECT = 5;
@@ -26,10 +28,20 @@ export const TRACK_DRAG_DONE = 16;
 export const TRACK_DRAG_SUPPORT = 17;
 export const TRACK_DRAG_CLEAR = 18;
 
+export function keepsDragJob(op: number): boolean {
+  return op === TRACK_DRAG_FOLLOW || op === TRACK_DRAG_STUDLESS || op === TRACK_DRAG_JOIN;
+}
+
 export function askedFrame<Frame>(frames: ReadonlyArray<Frame>, index: number): Frame {
   const frame = frames[index];
   if (frame === undefined) throw new Error(`the layout module asked about frame ${index}`);
   return frame;
+}
+
+interface DragSkips {
+  readonly ids: Int32Array;
+  readonly length: number;
+  clear(): void;
 }
 
 const INITIAL_WORDS = 256;
@@ -172,6 +184,29 @@ export class TrackDrag {
 
   drop(handle: number): void {
     this.kernel.closureDrop(handle);
+  }
+
+  stepPastClears<Frame, Skips extends DragSkips>(
+    handle: number,
+    frames: ReadonlyArray<Frame>,
+    clears: ClearsModel<Frame, Skips> | null | undefined,
+    skips: Skips,
+  ): number {
+    for (;;) {
+      const status = this.step(handle);
+      if (status !== TRACK_DRAG_CLEAR || !clears) return status;
+      const out = this.out();
+      skips.clear();
+      const yes = clears(
+        out[0] ?? NO_OBSTACLE,
+        askedFrame(frames, out[1] ?? 0),
+        this.floatAt(out, 3),
+        this.floatAt(out, 5),
+        out[2] ?? 0,
+        skips,
+      );
+      this.kernel.closureAnswer(handle, yes, skips);
+    }
   }
 
   query(

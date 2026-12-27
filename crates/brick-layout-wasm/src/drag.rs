@@ -1,10 +1,11 @@
+use lug_engine::track::drawn_join::DrawnJoin;
 use lug_engine::track::polygon::{edge_normals, outline_box, rotated, Polygon};
 use lug_engine::track::ramp_rest::{
     layout_seats, RampBand, RampBands, RampDrag, RampEnd, RampPiece, RampPose,
 };
 use lug_engine::track::stroke::{
-    Asked, Entry, Follow, FollowStart, Goal, RampSite, SeamScene, StrokeError, StrokePath,
-    StrokeSite, StudlessScan,
+    Asked, Entry, Follow, FollowStart, Followed, Goal, RampSite, SeamScene, StrokeError,
+    StrokePath, StrokeSite, StudlessScan,
 };
 use lug_engine::track::{KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
 
@@ -18,6 +19,7 @@ use brick_math::zeta16::Pose16;
 pub const DRAG_CHANNEL: u32 = u32::MAX - 1;
 const OP_FOLLOW: u32 = 0;
 const OP_STUDLESS: u32 = 1;
+const OP_JOIN: u32 = 2;
 const OP_BLOCKER: u32 = 3;
 const OP_COVERING: u32 = 4;
 const OP_PROJECT: u32 = 5;
@@ -59,6 +61,7 @@ pub(crate) struct QueryScratch {
 pub enum Drag {
     Follow(Box<Follow>),
     Studless(StudlessScan),
+    Join(Box<DrawnJoin>),
 }
 
 impl QueryScratch {
@@ -74,10 +77,19 @@ impl QueryScratch {
 }
 
 impl Drag {
+    fn followed(&self) -> Option<&Followed> {
+        match self {
+            Drag::Follow(follow) => follow.followed(),
+            Drag::Join(join) => join.followed(),
+            Drag::Studless(_) => None,
+        }
+    }
+
     fn mark(&self) -> usize {
         match self {
             Drag::Follow(follow) => follow.mark(),
             Drag::Studless(scan) => scan.mark(),
+            Drag::Join(join) => join.mark(),
         }
     }
 }
@@ -218,7 +230,7 @@ impl State {
             None => return BAD_TRACK_STAGING,
         };
         match op {
-            OP_FOLLOW => self.follow_begin(begin),
+            OP_FOLLOW | OP_JOIN => self.follow_begin(begin, op),
             OP_STUDLESS => self.studless_begin(begin),
             OP_BLOCKER => self.blocker_query(begin),
             OP_COVERING => self.covering_query(begin),
@@ -242,7 +254,7 @@ impl State {
         Some((staged.to_vec(), floats.to_vec()))
     }
 
-    fn follow_begin(&mut self, begin: Begin) -> i32 {
+    fn follow_begin(&mut self, begin: Begin, op: u32) -> i32 {
         let Some((words, floats)) = self.staged(begin.words) else {
             return BAD_TRACK_STAGING;
         };
@@ -297,10 +309,17 @@ impl State {
             .index
             .drag_off_diverging_leg(&start, from.stroke.origin());
         let handles = [begin.kit, begin.clearance, begin.studless_tops];
-        match with_site(&mut self.tracks, handles, |site| Follow::new(site, from)) {
+        let made = with_site(&mut self.tracks, handles, |site| {
+            if op == OP_JOIN {
+                DrawnJoin::new(site, from).map(|join| Drag::Join(Box::new(join)))
+            } else {
+                Follow::new(site, from).map(|follow| Drag::Follow(Box::new(follow)))
+            }
+        });
+        match made {
             Err(code) => code,
             Ok(Err(error)) => failure(error),
-            Ok(Ok(follow)) => self.keep(begin, Drag::Follow(Box::new(follow))),
+            Ok(Ok(drag)) => self.keep(begin, drag),
         }
     }
 
@@ -872,6 +891,7 @@ impl State {
                 Ok(()) => match drag {
                     Drag::Follow(follow) => follow.advance(&mut site),
                     Drag::Studless(scan) => scan.advance(&mut site),
+                    Drag::Join(join) => join.advance(&site),
                 },
             };
             match asked {
@@ -898,28 +918,25 @@ impl State {
                     DRAG_NEEDS_SUPPORT
                 }
                 Ok(None) => {
-                    match drag {
-                        Drag::Follow(follow) => {
-                            let Some(followed) = follow.followed() else {
-                                break 'site NOTHING_ASKED;
-                            };
-                            out.extend([
-                                followed.frames.len() as u32,
-                                followed.blocked as u32,
-                                followed.blocker as u32,
-                                u32::from(followed.joined),
-                            ]);
-                            out.extend(followed.frames.iter().map(|&frame| frame as u32));
-                            for &progress in &followed.progress {
-                                push_float(out, progress);
-                            }
-                        }
-                        Drag::Studless(scan) => {
-                            let Some(scanned) = scan.scanned() else {
-                                break 'site NOTHING_ASKED;
-                            };
-                            out.extend([scanned.supported as u32, scanned.blocker as u32]);
-                        }
+                    if let Drag::Studless(scan) = drag {
+                        let Some(scanned) = scan.scanned() else {
+                            break 'site NOTHING_ASKED;
+                        };
+                        out.extend([scanned.supported as u32, scanned.blocker as u32]);
+                        break 'site DRAG_DONE;
+                    }
+                    let Some(followed) = drag.followed() else {
+                        break 'site NOTHING_ASKED;
+                    };
+                    out.extend([
+                        followed.frames.len() as u32,
+                        followed.blocked as u32,
+                        followed.blocker as u32,
+                        u32::from(followed.joined),
+                    ]);
+                    out.extend(followed.frames.iter().map(|&frame| frame as u32));
+                    for &progress in &followed.progress {
+                        push_float(out, progress);
                     }
                     DRAG_DONE
                 }
@@ -974,6 +991,7 @@ impl State {
             Err(error) => Err(error.into()),
             Ok(()) => match drag {
                 Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
+                Drag::Join(join) => Ok(join.answer(yes, skips)),
                 Drag::Studless(scan) => scan
                     .top(&site)
                     .and_then(|top| scan.answer(&mut site, yes, top)),
