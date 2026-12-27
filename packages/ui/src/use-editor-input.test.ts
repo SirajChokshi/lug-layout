@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { BuildersPanel } from "./builders.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
+import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { Menu } from "./menu.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
@@ -186,6 +187,19 @@ describe("editor keys and focused controls", () => {
     expect(press(document.body, " ")).toBe(true);
     summary.focus();
     expect(press(summary, " ")).toBe(false);
+  });
+
+  it("leaves the keys that scroll to the open shortcuts sheet, and still keeps Ctrl+A from selecting the page behind it", () => {
+    const made = services();
+    render(createElement(Layout, { made }, createElement(ShortcutSheet, { onClose: () => {} })));
+    made.input.setShell({ ...shellFor(() => {}), overlayOpen: () => true });
+    const close = byRole("button", "Close Esc");
+    const scrolling = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"];
+
+    expect({
+      keptFromSheet: scrolling.filter((key) => taken(close, key)),
+      selectAll: press(close, "a", { ctrlKey: true }),
+    }).toEqual({ keptFromSheet: [], selectAll: true });
   });
 
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
