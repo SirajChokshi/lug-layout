@@ -48,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 74;
+export const LAYOUT_PROTOCOL = 138;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -947,6 +947,7 @@ export interface LayoutExports {
   readonly brr_layout_closure_drop: Call;
   readonly brr_layout_out_floats: Call;
   readonly brr_layout_bounds_grow: Call;
+  readonly brr_layout_vertical_gaps: Call;
   readonly brr_layout_routes_new: Call;
   readonly brr_layout_routes_drop: Call;
   readonly brr_layout_routes_find: Call;
@@ -1149,6 +1150,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_closure_drop",
   "brr_layout_out_floats",
   "brr_layout_bounds_grow",
+  "brr_layout_vertical_gaps",
   "brr_layout_routes_new",
   "brr_layout_routes_drop",
   "brr_layout_routes_find",
@@ -1375,6 +1377,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_closure_drop: take("brr_layout_closure_drop"),
     brr_layout_out_floats: take("brr_layout_out_floats"),
     brr_layout_bounds_grow: take("brr_layout_bounds_grow"),
+    brr_layout_vertical_gaps: take("brr_layout_vertical_gaps"),
     brr_layout_routes_new: take("brr_layout_routes_new"),
     brr_layout_routes_drop: take("brr_layout_routes_drop"),
     brr_layout_routes_find: take("brr_layout_routes_find"),
@@ -6467,6 +6470,15 @@ export class LayoutKernel {
       lowStepsZ: out[at + 2] ?? 0,
       farPastZ: out[at + 3] === 1,
     };
+  }
+
+  verticalGaps(input: Float64Array): Float64Array {
+    const at = this.stageFloats(input.length);
+    this.floatView.set(input, at);
+    const status = this.exports.brr_layout_vertical_gaps(input.length);
+    if (status < 0) throw this.failure(status);
+    const start = this.stageFloats(status);
+    return this.floatView.slice(start, start + status);
   }
 
   private stageFloats(length: number): number {
