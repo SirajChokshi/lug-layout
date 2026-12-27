@@ -21800,10 +21800,11 @@ it.each([-640, -400, -300])(
 );
 
 it("road-snaps a road plate dragged into the level-crossing set out to the flush join at the set's road end", async () => {
-  const { editor, backend } = await besideTheLevelCrossing();
+  const { editor, backend, frame } = await besideTheLevelCrossing();
   backend.aim(-1600, 300);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
+  expect(await workerAnswers({ editor, frame })).toBe(true);
   editor.chooseItem(null);
   expect(selectAt(editor, backend, -1600, 300)?.item).toBe("ldraw:44336p04@72");
   const dragged = dragGroup(editor, backend, [-1600, 300], [-400, 300]);
