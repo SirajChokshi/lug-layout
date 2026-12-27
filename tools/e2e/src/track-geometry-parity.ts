@@ -1,6 +1,6 @@
 import { BrickCompiler } from "@brr/import";
 import { TrackInterlock, type TrackGeometryQuery } from "@brr/schema/bundle";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -74,6 +74,7 @@ type PartRow = v.InferOutput<typeof PartRows>[number];
 interface WasmTask {
   readonly query: TrackGeometryQuery;
   readonly root: string;
+  readonly isolated?: boolean;
 }
 
 async function libraryPaths(root: string): Promise<Map<string, string>> {
@@ -300,8 +301,17 @@ async function runWasm(
       });
       active.add(worker);
       let current = -1;
+      let replace = false;
       worker.on("message", (message: { readonly result: unknown }) => {
-        if (current >= 0) results[current] = message.result;
+        if (current >= 0) {
+          results[current] = message.result;
+          if (tasks[current]?.isolated === true) {
+            current = -1;
+            replace = next < tasks.length;
+            worker.postMessage(null, []);
+            return;
+          }
+        }
         const index = next++;
         const task = tasks[index];
         if (task === undefined) {
@@ -317,6 +327,7 @@ async function runWasm(
         active.delete(worker);
         if (code !== 0) reject(new Error(`parity worker exited with ${code}`));
         else if (current >= 0) reject(new Error("parity worker exited before answering"));
+        else if (replace) run().then(resolve, reject);
         else resolve();
       });
     });
@@ -421,6 +432,22 @@ class Dependencies {
   }
 }
 
+const CACHE_SOURCE_INPUTS = [
+  "package.json",
+  "packages/catalog",
+  "packages/domain",
+  "packages/engine-wasm",
+  "packages/import",
+  "packages/math",
+  "packages/schema",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tools/e2e/package.json",
+  "tools/e2e/src/library-bake-rolling.ts",
+  "tools/e2e/src/sweep-shard.ts",
+  "tools/e2e/src/track-geometry-parity.ts",
+] as const;
+
 const CacheFile = v.object({
   identity: v.string(),
   entries: v.array(v.tuple([v.string(), v.unknown()])),
@@ -443,13 +470,26 @@ class VerifiedCache {
     wasm: string,
   ): Promise<VerifiedCache | null> {
     if (path === undefined || path === "") return null;
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const sources = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", ...CACHE_SOURCE_INPUTS.map((input) => `:(top,literal)${input}`)],
+      { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    )
+      .split("\0")
+      .filter((source) => source !== "")
+      .toSorted();
+    const sourceHash = createHash("sha256");
+    for (const source of sources) {
+      sourceHash.update(`${source}\0${digest(readFileSync(join(root, source)))}\n`);
+    }
     const identity = digest(
       [
-        "track-geometry-parity-v1",
+        "track-geometry-parity-v2",
         process.version,
         digest(await readFile(nativeBinary)),
         digest(await readFile(wasm)),
-        digest(await readFile(fileURLToPath(import.meta.url))),
+        sourceHash.digest("hex"),
       ].join("\0"),
     );
     let previous = new Map<string, unknown>();
@@ -723,13 +763,18 @@ async function main(): Promise<void> {
 
   const wasmStarted = performance.now();
   const tasks: WasmTask[] = [];
-  const addTask = (query: TrackGeometryQuery, root: string = values.ldraw): number => {
-    tasks.push({ query, root });
+  const addTask = (
+    query: TrackGeometryQuery,
+    root: string = values.ldraw,
+    isolated = false,
+  ): number => {
+    tasks.push({ query, root, isolated });
     return tasks.length - 1;
   };
-  const catalogTask = wholeLibrary && cachedCatalog === null ? addTask(catalogQuery) : -1;
+  const catalogTask =
+    wholeLibrary && cachedCatalog === null ? addTask(catalogQuery, values.ldraw, true) : -1;
   const thirdPartyTasks = thirdPartyQueries.map(({ query, root, hit }) =>
-    hit === null ? addTask(query, root) : -1,
+    hit === null ? addTask(query, root, true) : -1,
   );
   const importTasks = importBatches.map((batch, index) =>
     (cachedImports[index] ?? null) === null ? addTask(importQuery(request, batch)) : -1,
