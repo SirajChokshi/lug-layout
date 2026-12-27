@@ -325,3 +325,36 @@ it("asks the layout worker each question once and reads at most one unanswered q
     after: before,
   });
 }, 240_000);
+
+it("moves a model to where the track it moves with stood in a few round trips, however many of that track's studs it meets there", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend } = opened;
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-800, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, 0);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  await put(opened, wires, "omr:2150-1", [[0, 30 * STUD_LDU]]);
+  const before = standing(opened);
+  const target = shifted(before, -30 * STUD_LDU).join();
+  editor.selectAll();
+  await settle(wires);
+  const trips = await tripsUntil(
+    wires,
+    () => standing(opened).join() === target,
+    () => editor.moveSelectionBy(0, -30 * STUD_LDU, 0),
+  );
+
+  expect({
+    before,
+    pieces: editor.dump().laidTrack.length,
+    after: standing(opened),
+    trips: trips <= MOST_TRIPS_PER_MOVE ? "few" : trips,
+  }).toEqual({ before: ["0 600"], pieces: 5, after: ["0 0"], trips: "few" });
+}, 240_000);

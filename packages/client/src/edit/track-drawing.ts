@@ -294,6 +294,7 @@ import {
   type TrackSupport,
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
+import { BoxCells, IdMarks } from "./box-cells.ts";
 import { rayRingLayerHit, type LevelHold } from "./placed-chunks.ts";
 import { PlanReach, writeChunkSquares } from "./plan-reach.ts";
 import {
@@ -838,6 +839,7 @@ interface StudLayer {
   readonly shape: number[];
   readonly code: number[];
   readonly size: number[];
+  cells: BoxCells | null;
 }
 
 interface StudLayerBand {
@@ -890,6 +892,22 @@ function writeRectOutline(out: Float64Array, rects: Float64Array, at: number): v
   out[5] = maxZ;
   out[6] = minX;
   out[7] = maxZ;
+}
+
+function studCells(layer: StudLayer): BoxCells {
+  const count = layer.placement.length;
+  const boxes = new Float64Array(count * OUTLINE_BOX_FLOATS);
+  for (let s = 0; s < count; s++) {
+    const x = (layer.x16[s] ?? 0) / SIXTEENTHS_PER_LDU;
+    const z = (layer.z16[s] ?? 0) / SIXTEENTHS_PER_LDU;
+    const size = layer.size[s] ?? 0;
+    const at = s * OUTLINE_BOX_FLOATS;
+    boxes[at] = x - size;
+    boxes[at + 1] = z - size;
+    boxes[at + 2] = x + size;
+    boxes[at + 3] = z + size;
+  }
+  return new BoxCells(boxes);
 }
 
 class OwnerList {
@@ -2382,7 +2400,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly studLayerBands = new BandTable<StudLayerBand>();
   private studPoints = new Float64Array(0);
   private readonly studExcused = new OwnerList();
-  private readonly studSkipped = new OwnerList();
+  private readonly nearStuds = new ObstacleSkips();
+  private readonly studSkips = new ObstacleSkips();
+  private readonly studsPassed = new IdMarks();
   private readonly studJoinOwners = new OwnerList();
   private heightPlates = GROUND_PLATES;
   private heightChosen = false;
@@ -6056,6 +6076,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       layer.shape.length = studs;
       layer.code.length = studs;
       layer.size.length = studs;
+      layer.cells = null;
     }
     const spanBottomLdu = this.bands.bandBottomLdu(lowPlates);
     const spanTopLdu = this.bands.bandTopLdu(highPlates);
@@ -6104,6 +6125,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
               shape: [],
               code: [],
               size: [],
+              cells: null,
             };
             groups.set(group, layer);
           }
@@ -6116,6 +6138,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           layer.shape.push(exact ? (studs.shape[s] ?? NO_STUD_SHAPE) : NO_STUD_SHAPE);
           layer.code.push(studs.sections[o + STUD_SECTION_CODE] ?? 0);
           layer.size.push(size);
+          layer.cells = null;
         }
       }
     }
@@ -6141,6 +6164,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return kept;
   }
 
+  private studsToAsk(
+    layer: StudLayer,
+    box: Float64Array,
+    moving: ReadonlySet<number>,
+    joined: OwnerList,
+  ): boolean {
+    const near = this.nearStuds;
+    const skipped = this.studSkips;
+    const passed = this.studsPassed;
+    layer.cells ??= studCells(layer);
+    layer.cells.near(box, near);
+    skipped.clear();
+    for (let k = 0; k < near.length; k++) {
+      const stud = near.ids[k] ?? NO_OBSTACLE;
+      const placement = layer.placement[stud] ?? NO_OBSTACLE;
+      if (!passed.known(placement)) {
+        passed.mark(placement, moving.has(placement) || joined.has(placement));
+      }
+      if (passed.has(placement)) skipped.push(stud);
+    }
+    return skipped.length < near.length;
+  }
+
   private studBlocks(
     rectsIn: SolidRects,
     lowPlates: number,
@@ -6159,25 +6205,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const box = this.collisionBox;
     const rect = this.rectOutline;
     const excused = this.studExcused;
-    const skipped = this.studSkipped;
+    const skipped = this.studSkips;
+    this.studsPassed.begin(this.combined.count);
     for (let l = 0; l < layers.length; l++) {
       const layer = layers[l];
       if (!layer) continue;
       const { rects, floats } = rectsIn(layer.bottomLdu, layer.topLdu);
       if (floats === 0) continue;
-      skipped.clear();
       for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
+        if (!this.studsToAsk(layer, box, moving, joined)) continue;
         excused.clear();
         for (;;) {
-          const hit = layer.clearance.blockerExcept(rect, box, 0, 0, excused.ids, skipped.ids);
+          const hit = layer.clearance.blockerExcept(
+            rect,
+            box,
+            0,
+            0,
+            excused.ids,
+            skipped.ids,
+            skipped.length,
+          );
           if (hit === NO_OBSTACLE) break;
-          const placement = layer.placement[hit] ?? NO_OBSTACLE;
-          if (moving.has(placement) || joined.has(placement)) {
-            skipped.add(hit);
-            continue;
-          }
           excused.add(hit);
           const x16 = layer.x16[hit] ?? 0;
           const z16 = layer.z16[hit] ?? 0;
