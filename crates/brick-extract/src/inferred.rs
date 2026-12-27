@@ -26,7 +26,7 @@ use super::bore::{
 };
 use super::faceted::{faceted_rounds, FacetedRound};
 use super::meta::{parse_metas, Meta};
-use super::primitive::{HolePair, InnerEnd, SplitHole};
+use super::primitive::{HoleEnd, HolePair, InnerEnd, PrimitiveTable, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
 use super::technic::is_circular_primitive;
@@ -654,6 +654,7 @@ pub struct InferredFeatures<'a, L: Library + ?Sized> {
     probe: StudProbe,
     axle: Option<AxleSizes>,
     axle_outline: Vec<[f64; 2]>,
+    hole_ends: Vec<HoleEnd>,
     units: HashMap<String, Option<Rc<UnitRound>>>,
     rounds: HashMap<String, Rc<Vec<RoundRef>>>,
     prepared: Option<(String, Rc<Prepared>)>,
@@ -675,6 +676,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             },
             axle: None,
             axle_outline: Vec::new(),
+            hole_ends: Vec::new(),
             units: HashMap::new(),
             rounds: HashMap::new(),
             prepared: None,
@@ -730,6 +732,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             male,
         });
         Ok(self)
+    }
+
+    pub fn with_hole_ends(mut self, table: &PrimitiveTable) -> Self {
+        self.hole_ends = table.hole_ends();
+        self
     }
 
     fn prepare(&mut self, path: &str) -> Rc<Prepared> {
@@ -1954,7 +1961,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 blind
                     .iter()
                     .map(|(probe, ..)| *probe)
-                    .filter(|probe| outermost(probe) || walls_start_at(solid, probe)),
+                    .filter(|probe| outermost(probe) || self.walls_start_at(solid, runs, probe)),
             )
         {
             entrances
@@ -1965,7 +1972,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         let mut mouths = HashSet::new();
         for (probe, depth, piece_depth, exact_anchor) in blind {
             let inside_another_hole = !outermost(&probe)
-                && (!walls_start_at(solid, &probe)
+                && (!self.walls_start_at(solid, runs, &probe)
                     || entrances[&line_of(&probe)]
                         .iter()
                         .any(|outer| reached_through(solid, &probe, outer)));
@@ -1991,21 +1998,26 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 .length(SectionShape::Round, depth)
                 .unwrap_or(self.probe.reach);
             let pieces = solid.contributors(&probe, range, Some(piece_depth));
+            let sections = self.hole_sections(
+                runs,
+                [Some(&probe), None],
+                round_section(probe.radius, length),
+            );
+            let slide = sections.len() > 1;
             self.keep(
-                cylinder(
+                sectioned(
                     Gender::Female,
                     Caps::One,
-                    probe.radius,
-                    length,
+                    sections,
                     ldraw_frame(probe.entrance, unit_axis(probe.axis, -probe.inward)),
-                    false,
+                    [false, slide],
                     &pieces,
                 ),
                 exact_anchor,
                 inference,
             );
         }
-        self.through_holes(solid, range, &through, inference);
+        self.through_holes(solid, runs, range, &through, inference);
         mouths
     }
 
@@ -2156,9 +2168,73 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
     }
 
+    fn counterbore(&self, runs: &[Run], mouth: &Probe) -> Option<Section> {
+        let (i, j) = plan_axes(mouth.axis);
+        let inward_walls = |radius: f64| {
+            runs.iter()
+                .filter(move |run| {
+                    run.facing < 0.0
+                        && run.axis == mouth.axis
+                        && identifies(run.radius - radius)
+                        && identifies(run.center[0] - mouth.entrance[i])
+                        && identifies(run.center[1] - mouth.entrance[j])
+                })
+                .map(|run| {
+                    let depths = [run.from, run.to]
+                        .map(|at| (at - mouth.entrance[mouth.axis]) * mouth.inward);
+                    (depths[0].min(depths[1]), depths[0].max(depths[1]))
+                })
+        };
+        self.hole_ends
+            .iter()
+            .filter(|end| identifies(end.bore_radius - mouth.radius))
+            .find_map(|end| {
+                let (_, length) = inward_walls(end.counterbore_radius).find(|&(from, to)| {
+                    identifies(from)
+                        && inward_walls(end.bore_radius)
+                            .any(|(bore_from, _)| identifies(bore_from - to))
+                })?;
+                Some(round_section(
+                    end.counterbore_radius,
+                    self.vocabulary.length(SectionShape::Round, length)?,
+                ))
+            })
+    }
+
+    fn walls_start_at(&self, solid: &Solid, runs: &[Run], mouth: &Probe) -> bool {
+        let radius = self
+            .counterbore(runs, mouth)
+            .map_or(mouth.radius, |counterbore| counterbore.radius);
+        walls_start_at(solid, &Probe { radius, ..*mouth })
+    }
+
+    fn hole_sections(
+        &self,
+        runs: &[Run],
+        [first, last]: [Option<&Probe>; 2],
+        bore: Section,
+    ) -> Vec<Section> {
+        let counterbores =
+            [first, last].map(|mouth| mouth.and_then(|mouth| self.counterbore(runs, mouth)));
+        let widened: f64 = counterbores.iter().flatten().map(|s| s.length).sum();
+        let Some(length) = self
+            .vocabulary
+            .length(SectionShape::Round, bore.length - widened)
+        else {
+            return vec![bore];
+        };
+        let [front, back] = counterbores;
+        front
+            .into_iter()
+            .chain([Section { length, ..bore }])
+            .chain(back)
+            .collect()
+    }
+
     fn through_holes(
         &self,
         solid: &Solid,
+        runs: &[Run],
         range: (f64, f64),
         through: &[(Probe, Option<ExactPoint>)],
         inference: &mut Inference,
@@ -2233,19 +2309,26 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 .zip(exact_of(&falling))
                 .map(|(a, b)| exact_midpoint(&a, &b));
             match self.vocabulary.length(SectionShape::Round, span) {
-                Some(length) => self.keep(
-                    cylinder(
-                        Gender::Female,
-                        Caps::None,
-                        rising.radius,
-                        length,
-                        frame,
-                        true,
-                        &pieces,
-                    ),
-                    exact_middle,
-                    inference,
-                ),
+                Some(length) => {
+                    let sections = self.hole_sections(
+                        runs,
+                        [Some(&falling), Some(&rising)],
+                        round_section(rising.radius, length),
+                    );
+                    let slide = sections.len() > 1;
+                    self.keep(
+                        sectioned(
+                            Gender::Female,
+                            Caps::None,
+                            sections,
+                            frame,
+                            [true, slide],
+                            &pieces,
+                        ),
+                        exact_middle,
+                        inference,
+                    )
+                }
                 None => self.unidentified(
                     cylinder(
                         Gender::Female,
@@ -2728,6 +2811,14 @@ fn off_centre(travel: &[f64]) -> Option<f64> {
     (!identifies(worst)).then_some(worst)
 }
 
+fn round_section(radius: f64, length: f64) -> Section {
+    Section {
+        shape: SectionShape::Round,
+        radius,
+        length,
+    }
+}
+
 fn cylinder(
     gender: Gender,
     caps: Caps,
@@ -2740,11 +2831,7 @@ fn cylinder(
     sectioned(
         gender,
         caps,
-        Section {
-            shape: SectionShape::Round,
-            radius,
-            length,
-        },
+        vec![round_section(radius, length)],
         placement,
         [center, false],
         pieces,
@@ -2762,11 +2849,11 @@ fn axle_cylinder(
     sectioned(
         gender,
         caps,
-        Section {
+        vec![Section {
             shape: SectionShape::Axle,
             radius,
             length,
-        },
+        }],
         placement,
         [center, true],
         pieces,
@@ -2776,7 +2863,7 @@ fn axle_cylinder(
 fn sectioned(
     gender: Gender,
     caps: Caps,
-    section: Section,
+    sections: Vec<Section>,
     placement: Affine,
     [center, slide]: [bool; 2],
     pieces: &[u16],
@@ -2788,7 +2875,7 @@ fn sectioned(
         group: None,
         shape: Shape::Cylinder {
             gender,
-            sections: vec![section],
+            sections,
             caps,
             center,
             slide,

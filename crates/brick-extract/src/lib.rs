@@ -563,6 +563,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         primitives: PrimitiveConnectors<'a, L>,
         inferred: InferredFeatures<'a, L>,
     ) -> Self {
+        let inferred = inferred.with_hole_ends(primitives.table());
         ConnectorExtractor {
             shadow,
             primitives,

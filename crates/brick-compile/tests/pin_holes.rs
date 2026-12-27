@@ -476,6 +476,130 @@ fn a_users_own_housing_seats_a_pin_in_each_side_hole_past_whose_bore_a_relief_op
     );
 }
 
+const PLAIN_BEAM: &str = "0 A user's beam drawn from plain cylinders\n0 BFC CERTIFY CCW\n";
+const LONGER_RAILS: &str = "1 16 0 20 0 20 0 0 0 4 0 0 0 30 box.dat\n\
+                            1 16 0 -20 0 20 0 0 0 4 0 0 0 30 box.dat\n";
+const PIN_ALONG_Z: &str = "0 0 1 0 1 0 -1 0 0";
+
+fn plain_counterbore(mouth: i32, inward: i32) -> String {
+    let (narrow, wide, shoulder) = (-2 * inward, -8 * inward, mouth + 2 * inward);
+    format!(
+        "1 16 0 0 {mouth} 8 0 0 0 0 {wide} 0 {inward} 0 4-4ndis.dat\n\
+         1 16 0 0 {shoulder} 2 0 0 0 0 {narrow} 0 {inward} 0 4-4ring3.dat\n\
+         0 BFC INVERTNEXT\n\
+         1 16 0 0 {mouth} 8 0 0 0 0 {wide} 0 {} 0 4-4cyli.dat\n",
+        2 * inward
+    )
+}
+
+fn plain_mouth(at: i32, inward: i32) -> String {
+    format!(
+        "1 16 0 0 {at} 6 0 0 0 0 {} 0 {inward} 0 4-4ndis.dat\n",
+        -6 * inward
+    )
+}
+
+fn plain_bore(from: i32, to: i32) -> String {
+    format!(
+        "0 BFC INVERTNEXT\n1 16 0 0 {from} 6 0 0 0 0 -6 0 {} 0 4-4cyli.dat\n",
+        to - from
+    )
+}
+
+fn mouth_on_the_axis(z: i64, facing: i64, sections: &[(i64, i64)], caps: u8) -> FaceKey {
+    (
+        [Some(0), Some(0), Some(-16 * z)],
+        [0, 0, -facing],
+        sections.iter().map(|&(r, l)| (16 * r, 16 * l)).collect(),
+        caps,
+    )
+}
+
+#[test]
+fn a_pin_hole_keeps_the_counterbores_drawn_from_plain_cylinders() {
+    let shoulders_both_sides = PLAIN_BEAM.to_string()
+        + &plain_counterbore(-10, 1)
+        + &plain_counterbore(10, -1)
+        + &plain_bore(-8, 8);
+    let one_shoulder = PLAIN_BEAM.to_string() + &plain_counterbore(-10, 1) + &plain_bore(-8, 10);
+    let floor = format!("1 16 0 0 10 {SIX_ALONG_PLUS_Z} 4-4disc.dat\n");
+    let cases = [
+        (
+            "both sides",
+            shoulders_both_sides,
+            vec![
+                mouth_on_the_axis(10, 1, &[(8, 2), (6, 16), (8, 2)], 0),
+                mouth_on_the_axis(-10, -1, &[(8, 2), (6, 16), (8, 2)], 0),
+            ],
+        ),
+        (
+            "one side",
+            one_shoulder.clone() + &plain_mouth(10, -1),
+            vec![
+                mouth_on_the_axis(10, 1, &[(6, 18), (8, 2)], 0),
+                mouth_on_the_axis(-10, -1, &[(8, 2), (6, 18)], 0),
+            ],
+        ),
+        (
+            "closed at the far side",
+            one_shoulder.clone() + &floor,
+            vec![mouth_on_the_axis(-10, -1, &[(8, 2), (6, 18)], 2)],
+        ),
+        (
+            "closed at the far side, between longer rails",
+            one_shoulder + &floor + LONGER_RAILS,
+            vec![mouth_on_the_axis(-10, -1, &[(8, 2), (6, 18)], 2)],
+        ),
+    ];
+    for (name, part, mouths) in cases {
+        assert_eq!(face_keys(&extract(part).connectors), mouths, "{name}");
+    }
+}
+
+#[test]
+fn a_hole_read_without_the_other_tiers_keeps_its_counterbores() {
+    let beam = PLAIN_BEAM.to_string()
+        + &plain_counterbore(-10, 1)
+        + &plain_counterbore(10, -1)
+        + &plain_bore(-8, 8);
+    let mut files = fixture_library().0;
+    files.insert("parts/beam.dat".to_string(), beam);
+    let library = MemoryLibrary(files);
+    let table = PrimitiveTable::from_json(&pipeline_json("primitive-connectors.json"))
+        .expect("the primitive table parses");
+    let alone = inferred(&library)
+        .with_hole_ends(&table)
+        .infer("parts/beam.dat");
+    assert_eq!(
+        face_keys(&alone.connectors),
+        [(10, 1), (-10, -1)].map(|(z, facing)| mouth_on_the_axis(
+            z,
+            facing,
+            &[(8, 2), (6, 16), (8, 2)],
+            0
+        ))
+    );
+}
+
+#[test]
+fn a_pin_pushed_home_between_two_plain_beams_seats_in_both() {
+    let beam = PLAIN_BEAM.to_string()
+        + &plain_counterbore(-10, 1)
+        + &plain_counterbore(10, -1)
+        + &plain_bore(-8, 8);
+    let mut files = fixture_library().0;
+    files.insert("parts/beam.dat".to_string(), beam);
+    let model = format!(
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 beam.dat\n\
+         1 4 0 0 20 1 0 0 0 1 0 0 0 1 beam.dat\n\
+         1 0 0 0 10 {PIN_ALONG_Z} 2780.dat\n"
+    );
+    assert_eq!(
+        seated_pairs_with(MemoryLibrary(files), &model),
+        [(2, 0), (2, 1)].into()
+    );
+}
+
 #[test]
 fn a_users_bore_drawn_as_raw_quads_is_a_round_pin_hole() {
     let part = format!(
