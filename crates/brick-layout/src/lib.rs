@@ -45,6 +45,7 @@ pub mod tip;
 pub mod turn;
 pub mod units;
 pub mod unseatable;
+pub mod upper_parts;
 pub mod vertical_gaps;
 pub mod volume;
 pub mod walk;
