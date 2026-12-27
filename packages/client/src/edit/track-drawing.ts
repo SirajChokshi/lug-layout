@@ -179,6 +179,7 @@ import {
   type ResumableClearClosure,
   type SupportSite,
   LAID_TRACK_OWNER,
+  type NetworkAmongEnd,
   NO_TRACK_INSTANCE,
   ObstacleSkips,
   type NetworkMember,
@@ -2211,6 +2212,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private world: WorldTrackNetwork | null = null;
   private carrierSkips: Array<SmartSkip | undefined> = [];
   private combined: TrackLayout;
+  private runEndPlacements: ReadonlyMap<string, ReadonlyArray<number>> | null = null;
   private readonly placements = new TrackPlacements();
   private readonly placementEnds = new PlacementEnds();
   private readonly restoredFrames = new Map<string, TrackFrame>();
@@ -5925,14 +5927,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         : this.bands.reaching(yPlates, yPlates, writeChunkSquares(box, this.chunkSquareScratch))
             .field;
       const skipped = this.skippedIds(field, moving, movingOwners);
-      let joined: ArrayLike<number> = NO_JOINS;
-      if (turn.frameId[p] === WORLD_TRACK_FRAME.id) {
-        const owners = this.heldPieceOwners;
-        owners.clear();
-        this.addHeldJoins(field, turn, p, p + 1, held, moving, owners);
-        joined = owners.ids;
-      }
-      const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
+      const joined = this.heldPieceOwners;
+      joined.clear();
+      this.addHeldJoins(field, turn, p, p + 1, held, moving, joined);
+      const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined.ids, skipped);
       if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
     return studBlocked ? this.studBlock() : block;
@@ -6430,6 +6428,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const last = ends.firstEnd[toPiece] ?? 0;
     for (let piece = fromPiece; piece < toPiece; piece++) {
       const plates = held.yPlates + (turn.yPlates[piece] ?? 0);
+      if (turn.frameId[piece] !== WORLD_TRACK_FRAME.id) {
+        this.addRunJoins(field, turn, piece, plates, held, moving, owners);
+        continue;
+      }
       const pieceLast = ends.firstEnd[piece + 1] ?? last;
       for (let end = ends.firstEnd[piece] ?? last; end < pieceLast; end++) {
         const heading = ends.heading[end] ?? 0;
@@ -6479,6 +6481,46 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         }
       }
     }
+  }
+
+  private addRunJoins(
+    field: Pick<DragField, "pieceOwner">,
+    turn: HeldTrackTurn,
+    piece: number,
+    plates: number,
+    held: Readonly<HeldTrackPose>,
+    moving: ReadonlySet<number>,
+    owners: OwnerList,
+  ): void {
+    const placed = this.placementsAtRunEnds();
+    const at = turn.placements[piece];
+    if (placed.size === 0 || !at) return;
+    const frame = {
+      id: turn.frameId[piece] ?? WORLD_TRACK_FRAME.id,
+      xLdu: turn.frameXLdu[piece] ?? 0,
+      zLdu: turn.frameZLdu[piece] ?? 0,
+    };
+    const pose = pose16(shiftedPosition(at.position, held), at.heading);
+    const catalogIndex = turn.catalogIndex[piece] ?? NO_PIECE;
+    for (const { faces } of this.runEnds(frame, catalogIndex, pose, plates, 0)) {
+      for (const placement of placed.get(faces) ?? []) {
+        if (!moving.has(placement)) owners.add(field.pieceOwner(placement));
+      }
+    }
+  }
+
+  private placementsAtRunEnds(): ReadonlyMap<string, ReadonlyArray<number>> {
+    if (this.runEndPlacements) return this.runEndPlacements;
+    const placements = new Map<string, number[]>();
+    for (let p = 0; p < this.combined.count; p++) {
+      const { piece, pose, yPlates, rise, frame } = this.placements.at(p);
+      if (frame.id === WORLD_TRACK_FRAME.id) continue;
+      for (const { key } of this.runEnds(frame, piece, pose, yPlates, rise)) {
+        placements.set(key, [...(placements.get(key) ?? []), p]);
+      }
+    }
+    this.runEndPlacements = placements;
+    return placements;
   }
 
   private heldEndMeets(
@@ -9552,10 +9594,54 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const members = world ? this.worldMembers(world) : null;
     if (!world || !members) return TrackGraph.fromEnds(this.combined, ends, this.kernel);
     world.syncLaid(this.laidMembers());
+    const network = world.refs(members.refs);
     return TrackGraph.fromNetwork(this.combined, ends, {
       ...members,
-      network: world.refs(members.refs),
+      network: this.laidInRuns() ? this.withRunsJoined(ends, members, network) : network,
     });
+  }
+
+  private laidInRuns(): boolean {
+    for (let p = 0; p < this.layout.count; p++) {
+      if (this.layout.frame(p).id !== WORLD_TRACK_FRAME.id) return true;
+    }
+    return false;
+  }
+
+  private withRunsJoined(
+    ends: ReadonlyArray<PieceEnds>,
+    { member, placementOf }: Pick<GraphMembers, "member" | "placementOf">,
+    network: GraphMembers["network"],
+  ): GraphMembers["network"] {
+    const firstSlot = new Map<number, number>();
+    const asked: NetworkAmongEnd[] = [];
+    const refs: NetworkEndRef[] = [];
+    ends.forEach((piece, p) => {
+      const { frame } = piece.placement;
+      if (frame.id === WORLD_TRACK_FRAME.id) return;
+      firstSlot.set(p, asked.length);
+      piece.ends.forEach(({ pose, yPlates }, end) => {
+        asked.push({ pose, yPlates, frame: frame.id });
+        refs.push({ ...member(p), end });
+      });
+    });
+    const { partner, point } = this.kernel.networkAmong(asked);
+    const slotOf = (owner: number, piece: number, end: number): number => {
+      const first = firstSlot.get(placementOf(owner, piece));
+      return first === undefined ? NO_END : first + end;
+    };
+    return {
+      partner: (owner, piece, end) => {
+        const slot = slotOf(owner, piece, end);
+        if (slot === NO_END) return network.partner(owner, piece, end);
+        return refs[partner[slot] ?? refs.length] ?? null;
+      },
+      pointHolders: (owner, piece, end) => {
+        const slot = slotOf(owner, piece, end);
+        if (slot === NO_END) return network.pointHolders(owner, piece, end);
+        return refs.filter((_, other) => point[other] === point[slot]);
+      },
+    };
   }
 
   private worldMembers(
@@ -9674,6 +9760,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.endJoinable = joinable;
     this.endsAtPoint = endsAtPointOf(world);
     this.openEndCoefficients = null;
+    this.runEndPlacements = null;
     this.openList = [...world, ...inRunFrames];
     this.openEndWidthList = [...worldWidths, ...inRunFrameWidths];
     this.gapList = endGaps(this.openList);

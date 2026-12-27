@@ -12179,6 +12179,35 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(await saidOpening(saved.bytes)).toContain("my-off-grid-siding: overlaps another");
   }, 240_000);
 
+  it("joins the siding, so the plan lists only the ends that are really open and no overlap", async () => {
+    const { editor, container } = await mySidingCrossed();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1600, minZ: -1600, maxX: 1600, maxZ: 1600 });
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+    expect(plans.issues(planId).map(({ message }) => message)).toEqual([
+      "Open end at stud 44.5, 18.6 on Train Track 9V Crossing #1",
+      "Open end at stud 34.1, 22.9 on Train Track 9V Crossing #1",
+      "Open end at stud 19.8, -63.8 on Train Track 9V Curved #6",
+      "Open end at stud -29.4, -12.1 on my-off-grid-siding.ldr at stud 0, 0",
+    ]);
+    expect(editor.snapshot().track?.joins).toBe(9);
+  }, 240_000);
+
+  it("lets the siding be moved away on its own and put back where it joins the track", async () => {
+    const { editor, backend } = await mySidingCrossed();
+    const before = { poses: turnedPoses(editor), ends: trackEndsOf(editor) };
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "models" });
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.moveSelectionBy(0, 1280, 0);
+    const away = { poses: turnedPoses(editor), ends: trackEndsOf(editor).length };
+    editor.moveSelectionBy(0, -1280, 0);
+
+    expect(away).toEqual({ poses: [expect.stringContaining(" 0,1280 y0 r0")], ends: 6 });
+    expect(editor.snapshot().selectionRefusal).toBeNull();
+    expect({ poses: turnedPoses(editor), ends: trackEndsOf(editor) }).toEqual(before);
+  }, 240_000);
+
   it("goes back to where it was drawn when turning it with the siding is undone, and turns again when that's redone", async () => {
     const { editor, backend } = await mySidingCrossed();
     const drawn = trackByMySiding(editor, backend);
