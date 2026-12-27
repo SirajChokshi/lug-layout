@@ -16,7 +16,13 @@ import {
   type LayoutModuleStatus,
 } from "../layout/layout-module-installer.ts";
 import type { EnvelopeKernel } from "../layout/layout-envelope-kernel.ts";
-import { LAYOUT_PENDING, isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
+import {
+  LAYOUT_ENGINE_STOPPED,
+  LAYOUT_PENDING,
+  isLayoutPending,
+  raiseLater,
+  type LayoutLink,
+} from "../layout/layout-link.ts";
 import {
   INHERIT_COLOR,
   LINK_PROGRESS,
@@ -3470,6 +3476,11 @@ class MemberHit {
   }
 }
 const NOTHING_DRAWN = "nothing in the file is drawn";
+function engineGone(reason: string): string {
+  const why = reason === LAYOUT_ENGINE_STOPPED ? "" : `: ${reason}`;
+  return `The layout engine stopped${why}. Reload the page to keep building.`;
+}
+
 const ANOTHER_WORLD_OPENED =
   "another world was opened while its parts were loading, so none of it was placed: import it again";
 const FOLDER_DROPPED =
@@ -8844,7 +8855,7 @@ export class Editor implements IEditor, IEditedWorld {
     track: TrackDrawing,
     raised: ReadonlyArray<RaisedPiece>,
     change: TrackChange,
-  ): Promise<ReadonlyArray<PlacementPose>> {
+  ): Promise<ReadonlyArray<PlacementPose> | null> {
     const support = await this.loadedSupport();
     if (!support) return NO_PLACEMENT_POSES;
     const asked: {
@@ -8854,10 +8865,11 @@ export class Editor implements IEditor, IEditedWorld {
     for (;;) {
       asked.request = null;
       asked.piers = null;
-      await this.whenLayoutAnswers(() => {
+      const dropped = await this.whenLayoutAnswers(() => {
         asked.request = this.pierRequest(track, support, raised, change);
         asked.piers = asked.request && this.piers.chosen(asked.request);
       });
+      if (dropped !== null) return null;
       if (!asked.request) return NO_PLACEMENT_POSES;
       if (asked.piers) return asked.piers;
       try {
@@ -9566,7 +9578,10 @@ export class Editor implements IEditor, IEditedWorld {
       "document",
     );
     this.update({ modelImport: { ...reported, status: "held", reason, outcome: told } });
-    await this.whenLayoutAnswers(() => this.holdLayout(file.name, members, frame, omitted));
+    const dropped = await this.whenLayoutAnswers(() =>
+      this.holdLayout(file.name, members, frame, omitted),
+    );
+    if (dropped !== null) throw new Error(dropped);
     return true;
   }
 
@@ -9759,7 +9774,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (batch.cancelled) throw new ImportCancelled();
     if (this.worldsLoaded !== madeWorld) throw new Error(ANOTHER_WORLD_OPENED);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
-    await this.whenLayoutAnswers(() => {
+    const dropped = await this.whenLayoutAnswers(() => {
       const placement = this.placeGroup(
         group,
         {
@@ -9781,6 +9796,7 @@ export class Editor implements IEditor, IEditedWorld {
       );
       this.select([]);
     });
+    if (dropped !== null) throw new Error(dropped);
     this.camera.fitAll();
     return { reason };
   }
@@ -10666,8 +10682,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.catalogRecovered("piers");
     this.update(this.tracks.view());
     this.piersFor(track, raised, change).then(
-      (piers) =>
-        this.whenLayoutAnswers(() => {
+      (piers) => {
+        if (piers === null) {
+          if (this.trackWorld.drawing() !== track) return null;
+          this.tracks.setPiering(false);
+          this.tracks.abandonLay();
+          this.update(this.tracks.view());
+          return null;
+        }
+        return this.whenLayoutAnswers(() => {
           this.tracks.setPiering(false);
           const unchanged =
             this.trackWorld.drawing() === track &&
@@ -10681,7 +10704,8 @@ export class Editor implements IEditor, IEditedWorld {
           this.layOnPiers(piers, layer, change, lay, eventTimeMs, used);
           this.update(this.tracks.view());
           this.repaintTrackPreview();
-        }),
+        });
+      },
       (error: unknown) => {
         this.tracks.setPiering(false);
         this.tracks.refuseWithoutPiers();
@@ -12515,20 +12539,33 @@ export class Editor implements IEditor, IEditedWorld {
   private waitingNow = false;
   private readonly waitingListeners = new Set<() => void>();
 
-  private whenLayoutAnswers(run: () => void): Promise<void> {
+  private readonly unansweredWaits = new Map<() => void, (dropped: string) => void>();
+
+  private whenLayoutAnswers(run: () => void): Promise<string | null> {
     return new Promise((resolve, reject) => {
-      this.settleEdit(() => {
+      const edit = (): void => {
         const shown = this.shownEdits;
         try {
           run();
-          resolve();
+          resolve(null);
         } catch (error) {
           if (!isLayoutPending(error)) reject(error);
-          else if (this.shownEdits !== shown) resolve();
+          else if (this.shownEdits !== shown) resolve(null);
           else throw error;
         }
-      });
+        this.unansweredWaits.delete(edit);
+      };
+      this.unansweredWaits.set(edit, resolve);
+      this.settleEdit(edit);
+      const { status } = this.layoutLink;
+      if (status.state === "failed") this.dropWaits(engineGone(status.reason));
     });
+  }
+
+  private dropWaits(reason: string): void {
+    const waits = [...this.unansweredWaits.values()];
+    this.unansweredWaits.clear();
+    for (const drop of waits) drop(reason);
   }
 
   private editSettled(run: () => void): boolean {
@@ -12552,7 +12589,11 @@ export class Editor implements IEditor, IEditedWorld {
   private drainEdits(): void {
     try {
       for (let next = this.queuedEdits[0]; next; next = this.queuedEdits[0]) {
-        if (!this.editSettled(next)) return;
+        try {
+          if (!this.editSettled(next)) return;
+        } catch (error) {
+          raiseLater(error);
+        }
         this.queuedEdits.shift();
       }
     } finally {
@@ -12575,14 +12616,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly layoutFailed = (reason: string): void => {
     this.query.leave();
+    this.dropWaits(engineGone(reason));
     this.noteQueuedEdits();
-    if (reason === "the layout engine stopped" && this.state.status === "ready") {
+    if (reason === LAYOUT_ENGINE_STOPPED && this.state.status === "ready") {
       this.update({ status: "stopped", error: String(new Error(reason)) });
       return;
     }
     this.update({
       status: "error",
-      error: `The layout engine stopped: ${reason}. Reload the page to keep building.`,
+      error: engineGone(reason),
       startNotice: "engine",
       hover: null,
     });
@@ -22536,10 +22578,10 @@ export class Editor implements IEditor, IEditedWorld {
     holdsNothing = HOLDS_NOTHING,
   ): Promise<ReadonlyArray<Issue>> {
     let issues: ReadonlyArray<Issue> = [];
-    await this.whenLayoutAnswers(() => {
+    const dropped = await this.whenLayoutAnswers(() => {
       issues = this.holdStored(name, stored, builders, holdsNothing);
     });
-    return issues;
+    return dropped === null ? issues : [{ path: name, message: dropped }];
   }
 
   private holdStored(
@@ -26308,10 +26350,10 @@ export class Editor implements IEditor, IEditedWorld {
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return { kind: "refused", issues: stored.issues };
     let opening: PlanOpening = { kind: "opened" };
-    await this.whenLayoutAnswers(() => {
+    const dropped = await this.whenLayoutAnswers(() => {
       opening = this.openStoredPlan(plan, shards, stored.value, missing);
     });
-    return opening;
+    return dropped === null ? opening : { kind: "blocked", reason: dropped };
   }
 
   private openStoredPlan(
@@ -27667,6 +27709,7 @@ export class Editor implements IEditor, IEditedWorld {
       }),
     );
     this.queuedEdits.length = 0;
+    this.dropWaits(ANOTHER_WORLD_OPENED);
     this.noteQueuedEdits();
     this.deferredWork.clear();
     this.trackJoinSoundBefore = null;
