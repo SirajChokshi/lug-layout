@@ -1199,7 +1199,8 @@ function worldBlocker(
         ? REASON.editorStopped
         : REASON.editorLoading,
     );
-  if (id === "export-world" && snapshot.status === "stopped") return null;
+  if (id === "export-world" && (snapshot.status === "stopped" || snapshot.status === "error"))
+    return null;
   if (snapshot.status !== "ready") return notReady(snapshot);
   if (id === "export-world" || id === "export-ldraw") return null;
   if (id === "save-plan") return snapshot.activePlan === null ? refused(REASON.noPlan) : null;
