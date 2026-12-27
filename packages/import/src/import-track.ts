@@ -1,4 +1,9 @@
-import { TrackPiece, type ImportedTrackPart, type RollingSurface } from "@brr/schema/bundle";
+import {
+  CUSTOM_PART_NAMESPACE,
+  TrackPiece,
+  type ImportedTrackPart,
+  type RollingSurface,
+} from "@brr/schema/bundle";
 import type { ImportTrackContext } from "@brr/catalog";
 import { TrackGeometryResults } from "@brr/schema/compiler-replies";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -36,6 +41,7 @@ export type TrackPartOutcome = "derived" | "placed" | "none";
 
 export interface TrackPartReport {
   readonly partId: string;
+  readonly name: string;
   readonly outcome: TrackPartOutcome;
   readonly kind: string | null;
   readonly system: string | null;
@@ -46,6 +52,7 @@ export interface TrackPartReport {
 }
 
 const LDRAW_NAMESPACE = "ldraw:";
+const CUSTOM_ID_PREFIX = new RegExp(`${CUSTOM_PART_NAMESPACE}[0-9a-f]+/`, "gu");
 const PART_EXTENSION = ".dat";
 const JOIN_CLASS = "lego-train";
 
@@ -151,6 +158,7 @@ export function placedLibraryReport(
     .filter(({ part }) => used.has(part))
     .map(({ part, pieces }) => ({
       partId: part,
+      name: part,
       outcome: "placed",
       kind: null,
       system: null,
@@ -161,7 +169,16 @@ export function placedLibraryReport(
     }));
 }
 
-export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport> {
+export function trackReport(
+  track: ImportedTrack,
+  withoutReservedPaths: (text: string) => string,
+): ReadonlyArray<TrackPartReport> {
+  const ownFileNames = (text: string) =>
+    withoutReservedPaths(text).replaceAll(CUSTOM_ID_PREFIX, "");
+  const placedName = (part: string) => {
+    const own = ownFileNames(part);
+    return own === part ? `${LDRAW_NAMESPACE}${part}` : own;
+  };
   return track.parts
     .filter(
       (row) =>
@@ -175,12 +192,13 @@ export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport
       const piece = track.pieces.find((derived) => derived.part === row.partId);
       return {
         partId: row.partId,
+        name: ownFileNames(row.partId),
         outcome: outcomeOf(row, track),
         kind: row.piece?.kind ?? null,
-        system: piece?.system ?? null,
-        placed: (row.placed ?? []).map((sub) => `${LDRAW_NAMESPACE}${sub.part}`),
-        unreadable: row.unreadable ?? null,
-        refusal: row.refusal ?? null,
+        system: piece ? ownFileNames(piece.system) : null,
+        placed: (row.placed ?? []).map((sub) => placedName(sub.part)),
+        unreadable: row.unreadable === undefined ? null : ownFileNames(row.unreadable),
+        refusal: row.refusal === undefined ? null : ownFileNames(row.refusal),
         gate: (row.gate ?? []).map((end) => end.reason),
       };
     });

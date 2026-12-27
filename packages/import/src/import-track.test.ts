@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { pieceRails, RAILS_POWERED, RAILS_UNKNOWN, RAILS_UNPOWERED } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
-import { importedTrack } from "./import-track.ts";
+import { withoutReservedPaths } from "./custom-parts.ts";
+import { importedTrack, trackReport } from "./import-track.ts";
 
 const IMPORT_PIECES = new URL(
   "../../test-fixtures/compiler-wire/track-geometry-import-pieces.json",
@@ -159,6 +160,76 @@ describe("a user's own track through the compiler's import-pieces reply", () => 
       new Map([...candidatesOf(rows), [VENDOR_CURVE, spaced]]),
     );
     expect(pieces.find(({ part }) => part === spaced)?.system).toBe(spaced);
+  });
+
+  it("reports a user's own track by the names of the user's files, in its row, its system, its reasons and the track it places", () => {
+    const hash = "0123456789ab";
+    const identity = ["1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "1", "0"];
+    const path = (file: string) => `brr-custom/${hash}/${file}`;
+    const id = (file: string) => customId(`${hash}/${file}.dat`);
+    const curve = compilerRows().find(({ part }) => part === VENDOR_CURVE);
+    const rows: ReadonlyArray<Row> = [
+      { ...curve, part: path("my-curve"), system: { own: path("my-curve") } },
+      {
+        part: path("my-buffer"),
+        refusal: `${path("my-buffer")}: no rail pair at the reference end`,
+      },
+      {
+        part: path("my-damaged"),
+        unreadable: `${path("my-damaged")} places a file it doesn't have`,
+      },
+      {
+        part: path("my-assembly"),
+        faceEnds: 0,
+        gate: [],
+        placed: [
+          { part: "3228bc01", matrix: identity },
+          { part: path("my-curve"), matrix: identity },
+        ],
+      },
+    ];
+    const files = ["my-curve", "my-buffer", "my-damaged", "my-assembly"];
+    const track = importedTrack(rows, new Map(files.map((file) => [path(file), id(file)])));
+    expect(
+      trackReport(track, withoutReservedPaths).map(
+        ({ name, outcome, system, placed, unreadable, refusal }) => ({
+          name,
+          outcome,
+          system,
+          placed,
+          reason: unreadable ?? refusal,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "my-curve.dat",
+        outcome: "derived",
+        system: "my-curve.dat",
+        placed: [],
+        reason: null,
+      },
+      {
+        name: "my-buffer.dat",
+        outcome: "none",
+        system: null,
+        placed: [],
+        reason: "my-buffer: no rail pair at the reference end",
+      },
+      {
+        name: "my-damaged.dat",
+        outcome: "none",
+        system: null,
+        placed: [],
+        reason: "my-damaged places a file it doesn't have",
+      },
+      {
+        name: "my-assembly.dat",
+        outcome: "placed",
+        system: null,
+        placed: ["ldraw:3228bc01", "my-curve"],
+        reason: null,
+      },
+    ]);
   });
 
   it("refuse a reply whose connectors carry no rail colour, which the protocol requires as a colour or null", () => {
