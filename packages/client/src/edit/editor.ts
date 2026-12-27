@@ -4449,6 +4449,8 @@ function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
 }
 
+const NOTHING_ON_TABLE = explained(nothingOnLevel("the table"));
+
 interface SettledFill {
   readonly text: string | null;
   readonly cause: Reason | null;
@@ -6839,7 +6841,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly levelOwners: number[] = [];
   private aimedOnLevel = false;
   private raisedLevel: RaisedChoice | null = null;
-  private tableLevel: RaisedChoice | null = null;
   private levelVersion = -1;
   private levelOrigins: ReadonlyArray<number> = [];
 
@@ -18499,8 +18500,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     exempt: ReadonlySet<PlacedModel> = NO_MODELS,
   ): Reason | null {
-    const view = this.levels.levels();
-    if (view === null || view.chosen === null) return null;
+    if (this.levelHold() === null || lowestOnTable(placeable, pose.yPlates)) return null;
     const volumes = this.connectedOf(placeable).volumes;
     const owners = this.levelOwners;
     const count = this.search.restingOnInto(volumes, pose, null, owners);
@@ -18512,13 +18512,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, Number.NaN)) return null;
       restsOnAnother = true;
     }
-    if (!restsOnAnother) return null;
-    const known = this.tableLevel;
-    if (known?.view === view) return known.refusal;
-    const row = view.rows.find((each) => each.plates === view.chosen);
-    const next = { view, plates: 0, refusal: explained(nothingOnLevel(row?.text ?? "")) };
-    this.tableLevel = next;
-    return next.refusal;
+    return restsOnAnother ? NOTHING_ON_TABLE : null;
   }
 
   private heldUnderside(placeable: Placeable, pose: LatticePose): number {

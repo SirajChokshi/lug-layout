@@ -57526,6 +57526,47 @@ it("moves a user's own smooth step one stud along the table with the table chose
   expect(posesOf(editor)).toContain(`${step} ${STUD},0 y0`);
 }, 180_000);
 
+it("takes a user's own step that stands on the table with its upper tile on a neighbour's flat top, dragged there or held from the library with the table chosen in the plan, and refuses it on a tower that reaches another level", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const tile = "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat";
+  const own = (file: string, bricks: ReadonlyArray<string>) =>
+    importUserFile(editor, file, usersBricks(file, bricks));
+  const step = await own("my-smooth-step.ldr", [tile, "1 4 20 -16 0 1 0 0 0 1 0 0 0 1 87079.dat"]);
+  const slab = await own("my-smooth-slab.ldr", [tile]);
+  const tower = await importUserFile(editor, "my-tower.ldr", brickStackFile("my-tower.ldr", 4));
+  await place(slab, 3 * STUD, 0);
+  await place(step, 0, 20 * STUD);
+  await place(tower, 20 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(0);
+  const draggedTo = async (x: number, z: number) => {
+    selectAt(editor, backend, 0, 20 * STUD);
+    editor.selectDragStart(0, 0, false);
+    const gesture = await settledDragTo(editor, backend, frame, x, z);
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+    if (gesture?.kind !== "move") throw new Error("the step isn't being moved");
+    return gesture;
+  };
+  const besideTheSlab = await draggedTo(0, 0);
+  const onTheTower = await draggedTo(20 * STUD, 0);
+  await chosen(editor, step);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await queueSettled(editor);
+  const held = editor.snapshot().hover;
+
+  const onTheTableAndTheSlab = { pose: { yPlates: 0 }, restsOn: [{ item: slab }] };
+  expect(besideTheSlab).toMatchObject({ refusal: null, placement: onTheTableAndTheSlab });
+  expect(held).toMatchObject({ refusal: null, placement: onTheTableAndTheSlab });
+  expect(onTheTower.refusal).toBe("Nothing on the table under the pointer");
+}, 180_000);
+
 it("refuses a group moved onto the top of a user's own part on another level, and moves it onto the table", async () => {
   const { editor, backend, container, frame } = await levelEditor();
   const place = settledPlacer(editor, backend);
@@ -57556,12 +57597,11 @@ it("refuses a group moved onto the top of a user's own part on another level, an
   };
   const ontoTower = await moveTo(20 * STUD, 0);
   const ontoTable = await moveTo(-20 * STUD, 0);
-  const table = heights.levels()?.rows.find((row) => row.plates === 0)?.text;
 
   expect(ontoTower).toMatchObject({
     kind: "move",
     models: 2,
-    refusal: `Nothing on ${table} under the pointer`,
+    refusal: "Nothing on the table under the pointer",
   });
   expect(ontoTable).toMatchObject({ kind: "move", models: 2, refusal: null });
 }, 180_000);
