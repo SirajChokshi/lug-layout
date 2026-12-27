@@ -77,13 +77,13 @@ export interface IEditorFrameLoop {
   timeNextFrame(onPresented: (frame: FrameTimes) => void): void;
   setFrameWork(work: FrameWork | null): void;
   setBeforeRender(work: (() => void) | null): void;
-  holdRender(hold: (() => boolean) | null): void;
+  holdRender(hold: (() => boolean) | null, holdTimed?: () => boolean): void;
 }
 
 export type FrameWork = (startMs: number) => void;
 
 const STATS_INTERVAL_MS = 500;
-const RENDER_HOLD_MS = 120;
+export const RENDER_HOLD_MS = 120;
 const MEASURE_WARMUP_FRAMES = 5;
 const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
@@ -278,10 +278,12 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   }
 
   private renderHold: (() => boolean) | null = null;
+  private timedRenderHold: (() => boolean) | null = null;
   private heldSince = -1;
 
-  holdRender(hold: (() => boolean) | null): void {
+  holdRender(hold: (() => boolean) | null, holdTimed?: () => boolean): void {
     this.renderHold = hold;
+    this.timedRenderHold = holdTimed ?? null;
   }
 
   private holdingRender(now: number): boolean {
@@ -320,8 +322,10 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.session.pollCamera();
       this.runBeforeRender();
       const onPresented = this.onPresented;
-      const awaitsGpu = this.awaitsGpu();
-      if (awaitsGpu || (this.needsFrame() && !this.holdingRender(startMs))) {
+      const heldTimed =
+        !this.firstFrame && this.measureIndex < 0 && this.timedRenderHold?.() === true;
+      const awaitsGpu = !heldTimed && this.awaitsGpu();
+      if (awaitsGpu || (!heldTimed && this.needsFrame() && !this.holdingRender(startMs))) {
         this.backend.renderFrame(this.frameStats);
         this.rendered++;
       }

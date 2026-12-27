@@ -1,4 +1,5 @@
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { RENDER_HOLD_MS } from "./editor-frame-loop.ts";
 import { NO_OVERRIDES, type IPlacementSearch } from "../layout/layout-placement-search.ts";
 import {
   decodePlanGlyph,
@@ -6813,7 +6814,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
     });
     frames.setFrameWork(this.frameWork);
-    frames.holdRender(() => this.query.unanswered && !this.ghostMoved);
+    frames.holdRender(() => this.query.unanswered && !this.ghostMoved, this.holdingDropRender);
     frames.setBeforeRender(this.flushLayoutEdits);
     layoutLink.onAnswers(this.layoutAnswered);
     layoutLink.onFailure(this.layoutFailed);
@@ -27227,6 +27228,26 @@ export class Editor implements IEditor, IEditedWorld {
     }
   };
 
+  private dropRenderSince = -1;
+
+  private readonly holdingDropRender = (): boolean => {
+    if (this.dropRenderSince < 0) return false;
+    if (
+      performance.now() - this.dropRenderSince < RENDER_HOLD_MS &&
+      !this.layoutStopped() &&
+      (this.queuedEdits.length > 0 ||
+        this.queuedGroup !== null ||
+        this.pinDrop !== null ||
+        this.trackWorld.drawing()?.graphSettling === true ||
+        this.deferredWork.has("track graph") ||
+        this.deferredWork.has("model track"))
+    ) {
+      return true;
+    }
+    this.dropRenderSince = -1;
+    return false;
+  };
+
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
     const deferred = this.deferSelectDragEvent(ndcX, ndcY, false, eventTimeMs);
     if (!this.replayingSelectDrag) this.selectDragBehindGroup = null;
@@ -27249,9 +27270,15 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       this.keptAim = false;
     }
+    const releasedMs = performance.now();
+    let holdStarted = false;
     this.settleEdit(() => {
       const gesture = this.gesture;
       const shown = this.shownEdits;
+      if (!holdStarted && gesture?.kind === "move") {
+        holdStarted = true;
+        this.dropRenderSince = releasedMs;
+      }
       try {
         this.dropGesture(ndcX, ndcY, eventTimeMs);
       } catch (error) {
