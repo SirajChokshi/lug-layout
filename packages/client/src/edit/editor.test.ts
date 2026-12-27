@@ -59883,6 +59883,62 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   expect(Math.abs(throughTall?.xLdu ?? 0)).toBeGreaterThan(TUNNEL_ALONG_LDU);
 }, 240_000);
 
+const ON_AUTOPILOT_TICKS = 60;
+const BRAKED_TO_A_STAND_TICKS = 120;
+
+it("stops an autopiloted train when Space is pressed or autopilot is turned off, and turns autopilot off where the user's own low tunnel stops it", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, frame, container, catalog } = await startEditor(
+    [CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(CABOOSE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const after = async (act: () => void, ticks: number) => {
+    act();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sim.advance(ticks);
+    play.chooseDriven(0);
+    const { autopilot, speedLduPerS, trains } = play.snapshot();
+    return { autopilot, moving: speedLduPerS > 0, blockedBy: trains[0]?.blockedBy };
+  };
+  const selfDriving = { autopilot: "running", moving: true, blockedBy: null };
+  const stopped = { autopilot: "off", moving: false, blockedBy: null };
+
+  await play.start();
+  const runs = [
+    await after(() => play.setAutopilot(true), ON_AUTOPILOT_TICKS),
+    await after(() => play.toggleRun(), BRAKED_TO_A_STAND_TICKS),
+    await after(() => play.setAutopilot(true), ON_AUTOPILOT_TICKS),
+    await after(() => play.setAutopilot(false), BRAKED_TO_A_STAND_TICKS),
+  ];
+  play.stop();
+  for (const x of [-TUNNEL_ALONG_LDU, TUNNEL_ALONG_LDU]) {
+    await heldAlongTrack(editor, backend, frame, low, x, 0);
+    editor.click(0, 0, 0);
+  }
+  editor.chooseItem(null);
+  await play.start();
+  const atTheTunnel = await after(() => play.setAutopilot(true), THROUGH_TUNNEL_TICKS);
+  play.stop();
+
+  expect(runs).toEqual([selfDriving, stopped, selfDriving, stopped]);
+  expect(atTheTunnel).toEqual({ ...stopped, blockedBy: "my-low-tunnel.ldr" });
+}, 240_000);
+
 it("stops a train driven again into the user's own low tunnel it already stands at, naming the tunnel and closing the throttle each time, and lets it back away", async () => {
   const sim = new InThreadSim();
   const { editor, backend, frame, container, catalog } = await startEditor(
