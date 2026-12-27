@@ -5518,6 +5518,7 @@ export class Editor implements IEditor, IEditedWorld {
   private modelTrackOwed = false;
   private editing = 0;
   private activeEdit: (() => void) | null = null;
+  private replayedEdit: (() => void) | null = null;
   private pendingTrackRaise: {
     owner: (() => void) | null;
     raised: number | null;
@@ -13803,6 +13804,7 @@ export class Editor implements IEditor, IEditedWorld {
   private drainEdits(): void {
     try {
       for (let next = this.queuedEdits[0]; next; next = this.queuedEdits[0]) {
+        this.replayedEdit = next;
         try {
           if (!this.editSettled(next)) return;
         } catch (error) {
@@ -13811,6 +13813,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.queuedEdits.shift();
       }
     } finally {
+      this.replayedEdit = null;
       this.noteQueuedEdits();
     }
   }
@@ -17208,7 +17211,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const shown = this.shownEdits;
     if (this.unlessLayoutWaits(place) || this.shownEdits !== shown) return;
-    const next = this.activeEdit !== null && this.queuedEdits[0] === this.activeEdit ? 1 : 0;
+    const next = this.replayedEdit !== null && this.queuedEdits[0] === this.replayedEdit ? 1 : 0;
     this.rememberActionInput(place);
     this.queuedEdits.splice(next, 0, place);
     this.noteLayoutWaiting();
