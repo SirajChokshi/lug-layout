@@ -132,8 +132,9 @@ impl<'a> GlyphBaker<'a> {
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
         let mut triangles = PlanTriangles::new(self.colours);
         for (owner, instance) in (0u64..).zip(instances) {
-            let body = |order| (owner << 40) | (2 * u64::from(order) + 1);
-            triangles.add(instance.mesh, instance.matrix, instance.color, body)?;
+            let body_key = |order| (owner << 40) | (2 * u64::from(order) + 1);
+            let body = triangles.place(instance.mesh, instance.matrix, instance.color)?;
+            let mut added = 0;
             for stud in instance.studs {
                 let mesh =
                     self.studs
@@ -141,13 +142,19 @@ impl<'a> GlyphBaker<'a> {
                         .ok_or_else(|| GlyphError::UnknownStud {
                             primitive: stud.primitive.clone(),
                         })?;
-                triangles.add(
+                let before = body.faces_before(stud.file_order).max(added);
+                triangles.add(&body, added..before, body_key);
+                added = before;
+                let placed = triangles.place(
                     mesh,
                     &instance.matrix.then(&stud.matrix),
                     resolve_color(stud.color, instance.color),
-                    |_| (owner << 40) | (2 * u64::from(stud.file_order)),
                 )?;
+                triangles.add(&placed, 0..placed.faces(), |_| {
+                    (owner << 40) | (2 * u64::from(stud.file_order))
+                });
             }
+            triangles.add(&body, added..body.faces(), body_key);
         }
         rasterize(triangles)
     }

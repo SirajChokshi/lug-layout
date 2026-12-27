@@ -115,6 +115,7 @@ dependencies = [
 name = "brick-glyph"
 version = "0.1.0"
 dependencies = [
+ "brick-geom",
  "brick-ldraw",
  "brick-math",
  "brick-solid",
