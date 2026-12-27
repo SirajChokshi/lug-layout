@@ -123,6 +123,7 @@ const STRETCH_LO = 1;
 const STRETCH_HI = 2;
 const STRETCH_FLOATS = 3;
 const COUPLED_HEAD_TRIES = 4;
+const ROUNDED_HEADS_LDU = 2;
 const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const RIGID_BODIES = 3;
 const RIGID_POSE_FLOATS = 3;
@@ -920,7 +921,9 @@ export class RailYard implements IRailYard {
     let head = this.headAhead(standing.head, heldLdu);
     for (let tries = 0; head && tries < COUPLED_HEAD_TRIES; tries++) {
       const coupled = this.stand(label, prepared, rails, head);
-      if (typeof coupled === "string") return coupled;
+      if (typeof coupled === "string") {
+        return this.standFurtherAhead(label, prepared, rails, head) ?? coupled;
+      }
       const settled = this.headAhead(standing.head, coupled.leadArcs[standingFirst] ?? heldLdu);
       if (settled && settled.edge === head.edge && settled.offsetLdu === head.offsetLdu) {
         return coupled;
@@ -928,6 +931,20 @@ export class RailYard implements IRailYard {
       head = settled;
     }
     return head && this.stand(label, prepared, rails, head);
+  }
+
+  private standFurtherAhead(
+    label: string,
+    prepared: Prepared,
+    rails: RailTrack,
+    refused: RailHead,
+  ): RailSeat | null {
+    for (let further = 1; further <= ROUNDED_HEADS_LDU; further++) {
+      const head = this.headAhead(refused, further);
+      const stood = head && this.stand(label, prepared, rails, head);
+      if (stood && typeof stood !== "string") return stood;
+    }
+    return null;
   }
 
   private headAhead(head: RailHead, distanceLdu: number): RailHead | null {
@@ -1182,7 +1199,7 @@ export class RailYard implements IRailYard {
   ): RailHead {
     switch (head) {
       case "turned":
-        return { edge: reached, offsetLdu: Math.floor(at) };
+        return this.wholeAhead(network, reached, at);
       case "vacated":
         return this.wholeAhead(network, reached ^ 1, length - at);
       case "joint":
