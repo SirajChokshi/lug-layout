@@ -1150,7 +1150,13 @@ export class LayoutSession {
     walked.walk = finished;
     walked.answer = words.words;
     walked.answerCount = words.count;
-    if (this.collected === null) this.reply(walked);
+    if (this.collected === null) {
+      if (this.transferring) {
+        const sent = new Float64Array(words.words.subarray(0, words.count));
+        walked.answer = sent;
+        this.reply(walked, [sent.buffer]);
+      } else this.reply(walked);
+    }
     return false;
   }
 
@@ -1461,6 +1467,14 @@ export class LayoutSession {
     const collected = this.collected;
     if (collected) {
       this.collect(collected, op, args, count, error);
+      return;
+    }
+    if (this.transferring) {
+      const sentArgs = new Float64Array(args.subarray(0, count));
+      const sentAnswer = new Float64Array(this.words.words.subarray(0, this.words.count));
+      answered.args = sentArgs;
+      answered.answer = sentAnswer;
+      this.reply(answered, [sentArgs.buffer, sentAnswer.buffer]);
       return;
     }
     this.reply(answered);
