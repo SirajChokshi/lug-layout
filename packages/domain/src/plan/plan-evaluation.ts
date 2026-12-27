@@ -283,6 +283,12 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
+  currentIssues(): ReadonlyArray<PlanIssue> | null {
+    return this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion
+      ? this.cached
+      : null;
+  }
+
   issueList(
     rows: PlanRows,
     track: TrackIssueRows,
@@ -762,7 +768,10 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(
+    const state = this.state(region);
+    const current = state.currentIssues();
+    if (current !== null) return current;
+    return state.issueList(
       this.rows,
       this.trackIssues,
       this.runOf,
