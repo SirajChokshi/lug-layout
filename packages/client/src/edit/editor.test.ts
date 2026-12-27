@@ -45889,6 +45889,7 @@ it("couples a user's own wagons in front of a user's own caboose where the coupl
 const LINE_ENDS_IN_CURVES = ["straight", "straight", "straight", "left", "left"] as const;
 const AHEAD_OF_THE_LAST_TRAIN_X = 47 * STUD;
 const ROUNDED_HEADS_LDU = 2;
+const TURNED_CENTRE_SHIFT_LDU = 0.5;
 
 it("turns a train round, either way, where it stands at the end of a line that ends in curves, and couples a caboose in front of it there, never saying it would run past the end while the line is free ahead", async () => {
   const { editor, backend, container, catalog } = await startEditor([
@@ -45908,13 +45909,29 @@ it("turns a train round, either way, where it stands at the end of a line that e
   const outline = () => Float64Array.from(yard.standingFootprints()[0]?.outline ?? []);
   const placed = outline();
   selectAt(editor, backend, end.xLdu, end.zLdu);
+  const pose = () => {
+    const train = yard.trains()[0];
+    const poses = train ? yard.seatOf(train.handle)?.poses : undefined;
+    return {
+      x: poses?.[0] ?? Number.NaN,
+      z: poses?.[1] ?? Number.NaN,
+      yaw: poses?.[2] ?? Number.NaN,
+    };
+  };
+  const initial = pose();
+  const turnShifts: number[] = [];
+  const reversals: number[] = [];
   const turnRound = () => {
+    const before = pose();
     editor.rotate(0);
+    const after = pose();
+    turnShifts.push(Math.hypot(after.x - initial.x, after.z - initial.z));
+    reversals.push(Math.round(Math.cos(after.yaw - before.yaw)));
     return editor.snapshot().selectionRefusal;
   };
   const turned = [turnRound(), turnRound()];
   const turnedBack = cornerShift(placed, outline());
-  turned.push(turnRound());
+  turned.push(turnRound(), turnRound());
   const frontFree = outline();
   await chosen(editor, CABOOSE);
   backend.aim(AHEAD_OF_THE_LAST_TRAIN_X, 0);
@@ -45924,8 +45941,10 @@ it("turns a train round, either way, where it stands at the end of a line that e
   editor.chooseItem(null);
   const last = Float64Array.from(yard.standingFootprints().at(-1)?.outline ?? []);
 
-  expect(turned).toEqual([null, null, null]);
+  expect(turned).toEqual([null, null, null, null]);
   expect(turnedBack).toBeLessThan(ROUNDED_HEADS_LDU);
+  expect(reversals).toEqual([-1, -1, -1, -1]);
+  expect(Math.max(...turnShifts)).toBeLessThan(TURNED_CENTRE_SHIFT_LDU);
   expect({ couples: hover?.couples?.end, refusal: hover?.refusal }).toEqual({
     couples: "front",
     refusal: null,
