@@ -255,6 +255,5 @@ fn a_models_studs_are_the_same_wherever_its_parts_are_listed_in_the_catalogue() 
         lines += expected[1];
         shuffled += usize::from(!listed.is_sorted_by_key(|&p| model.slots[p]));
     }
-    println!("solids {solids} lines {lines} shuffled {shuffled}");
     assert!(solids > 2_000 && lines > 2_000 && shuffled > 500);
 }
