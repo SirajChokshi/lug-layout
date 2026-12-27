@@ -241,7 +241,7 @@ export function bakeTransferables(bake: ModelBake): Transferable[] {
             : []),
         ]
       : []),
-    ...bake.vehicles.flatMap((vehicle) => [
+    ...[...bake.vehicles, ...(bake.savedVehicles ?? [])].flatMap((vehicle) => [
       vehicle.body.buffer,
       ...vehicle.bogies.map((bogie) => bogie.instances.buffer),
     ]),

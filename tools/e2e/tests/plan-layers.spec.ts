@@ -52,19 +52,25 @@ async function shoot(page: Page): Promise<Shot> {
     const context = surface.getContext("2d");
     if (!context) throw new Error("no 2D context to read the shot");
     context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    let binary = "";
+    for (let offset = 0; offset < data.length; offset += 32_768) {
+      binary += String.fromCharCode(...data.subarray(offset, offset + 32_768));
+    }
     return {
       width: image.width,
       height: image.height,
-      rgba: Array.from(context.getImageData(0, 0, image.width, image.height).data),
+      rgba: btoa(binary),
     };
   }, png.toString("base64"));
+  const rgba = Buffer.from(decoded.rgba, "base64");
   const scale = decoded.width / box.width;
   return {
     at: ({ sx, sy }) => {
       const x = Math.round((sx - box.x) * scale);
       const y = Math.round((sy - box.y) * scale);
       const i = (y * decoded.width + x) * 4;
-      return [decoded.rgba[i] ?? 0, decoded.rgba[i + 1] ?? 0, decoded.rgba[i + 2] ?? 0];
+      return [rgba[i] ?? 0, rgba[i + 1] ?? 0, rgba[i + 2] ?? 0];
     },
   };
 }

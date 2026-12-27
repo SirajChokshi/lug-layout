@@ -260,7 +260,7 @@ export function EditorCanvas({
       input.doubleClick(readPointer(pointer, event));
     };
     const onContextMenu = (event: Event): void => event.preventDefault();
-    const onLeave = (): void => input.pointerLeave();
+    const onLeave = (event: PointerEvent): void => input.pointerLeave(event.pointerType === TOUCH);
     const onFileDragOver = (event: DragEvent): void => {
       if (!carriesFiles(event)) return;
       event.preventDefault();

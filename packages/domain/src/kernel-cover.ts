@@ -1,4 +1,7 @@
 import {
+  COVER_LOAD_SEAMS,
+  COVER_SEAM_MOVES,
+  COVER_SEAMS,
   UNKNOWN_COVER_SET,
   type KernelPlanOutline,
   type KernelPlanRegion,
@@ -174,10 +177,10 @@ function remoteCall(
   op: number,
   count: number,
   by: number,
+  length = count * (op === BOXES ? BOX_FLOATS : RECT_FLOATS),
 ): number {
   const { remote, staging, id } = bound;
   if (!remote.installed) throw new CoverageEngineMissing();
-  const length = count * (op === BOXES ? BOX_FLOATS : RECT_FLOATS);
   reserveRemote(staging, Math.max(length, ROOM_FLOATS));
   const out = remote.cover(
     id,
@@ -274,12 +277,18 @@ function boundOf(set: CoverSet): BoundCover {
   return made;
 }
 
-function load(kernel: LayoutKernel, state: CoverKernelState, set: CoverSet, id: number): void {
+function load(
+  kernel: LayoutKernel,
+  state: CoverKernelState,
+  set: CoverSet,
+  id: number,
+  op = LOAD,
+): void {
   const edges = set.surfaceEdges;
   const at = kernel.coverStage(edges.length);
   const floats = kernel.coverFloats();
   for (let i = 0; i < edges.length; i++) floats[at + i] = edges[i] ?? Number.NaN;
-  kernel.cover(LOAD, id, edges.length / RECT_FLOATS, 0, true);
+  kernel.cover(op, id, edges.length / RECT_FLOATS, 0, true);
   if (state.loaded.size >= LOADED_LIMIT) state.loaded.clear();
   state.loaded.add(id);
 }
@@ -401,6 +410,68 @@ export function coverReport(
   growAllowed: boolean,
 ): boolean {
   return call(set, growAllowed ? REPORT : REPORT_UNGROWN, count, by, false) === 1;
+}
+
+function askSeams(
+  seams: CoverSet,
+  op: number,
+  head: ArrayLike<number>,
+  rects: Float64Array,
+  count: number,
+  slackLdu: number,
+): number {
+  const length = head.length + count * RECT_FLOATS;
+  const remote = remoteOf(seams);
+  if (remote !== null) {
+    reserveRemote(remote.staging, Math.max(length, ROOM_FLOATS));
+    stageSeams(remote.staging.floats, 0, head, rects, length);
+    return remoteCall(remote, seams, op, count, slackLdu, length);
+  }
+  const { kernel, state, id } = boundOf(seams);
+  if (!state.loaded.has(id)) load(kernel, state, seams, id, COVER_LOAD_SEAMS);
+  let at = kernel.coverStage(Math.max(length, ROOM_FLOATS));
+  stageSeams(kernel.coverFloats(), at, head, rects, length);
+  let status = kernel.cover(op, id, count, slackLdu, false);
+  if (status === UNKNOWN_COVER_SET) {
+    load(kernel, state, seams, id, COVER_LOAD_SEAMS);
+    at = kernel.coverStage(Math.max(length, ROOM_FLOATS));
+    stageSeams(kernel.coverFloats(), at, head, rects, length);
+    status = kernel.cover(op, id, count, slackLdu, false);
+  }
+  return status;
+}
+
+function stageSeams(
+  floats: Float64Array,
+  at: number,
+  head: ArrayLike<number>,
+  rects: Float64Array,
+  length: number,
+): void {
+  for (let i = 0; i < head.length; i++) floats[at + i] = head[i] ?? Number.NaN;
+  for (let i = head.length; i < length; i++) floats[at + i] = rects[i - head.length] ?? Number.NaN;
+}
+
+const NO_HEAD: ArrayLike<number> = [];
+
+export function coverSeams(
+  seams: CoverSet,
+  rects: Float64Array,
+  count: number,
+  slackLdu: number,
+): number {
+  return askSeams(seams, COVER_SEAMS, NO_HEAD, rects, count, slackLdu);
+}
+
+export function coverSeamMoves(
+  seams: CoverSet,
+  axis: number,
+  steps: ReadonlyArray<number>,
+  rects: Float64Array,
+  count: number,
+  slackLdu: number,
+): void {
+  askSeams(seams, COVER_SEAM_MOVES, [axis, steps.length, ...steps], rects, count, slackLdu);
 }
 
 interface EditWrites {

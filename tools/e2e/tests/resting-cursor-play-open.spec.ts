@@ -47,7 +47,15 @@ test("Play pairs a builder's switch lever already under a resting cursor when Pl
   const base = page.locator(".switch-lever .switch-lever-base");
   await chooseShellMode(page, "play");
   await expect(panel).toHaveAttribute("data-play-status", "running");
-  await page.waitForTimeout(2_000);
+  await expect(page.locator(".switch-lever")).toHaveAttribute("visibility", "visible");
+  await editor.waitForFarTierAndMeshesSettled();
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   const box = await base.boundingBox();
   if (!box) throw new Error("the lever has no box");
   await chooseShellMode(page, "build");

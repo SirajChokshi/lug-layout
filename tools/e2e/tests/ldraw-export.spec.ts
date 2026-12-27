@@ -1,13 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import {
-  EditorPage,
-  TRACK_ITEM,
-  chooseFromFileMenu,
-  newWorldFromFileMenu,
-  startEmpty,
-} from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, chooseFromFileMenu, newWorldFromFileMenu } from "./editor-page.ts";
 
 const CUSTOM_PILE = fileURLToPath(
   new URL("../../../packages/import/test-data/custom-pile.ldr", import.meta.url),
@@ -125,7 +119,7 @@ test("exports the whole layout as one LDraw .mpd, and reopening that file lays e
   );
 
   await newWorldFromFileMenu(page, "Reopened");
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   const held = await editor.importLayout(exported.file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).not.toContain("Left out");

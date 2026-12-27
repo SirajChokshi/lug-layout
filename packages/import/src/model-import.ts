@@ -93,7 +93,7 @@ import {
   type PoolWheelset,
   type TrackPartReport,
 } from "./import-track.ts";
-import type { RecordStats } from "./verified-files.ts";
+import { sha256Hex, type RecordStats } from "./verified-files.ts";
 import {
   importedPierCourses,
   libraryPartReference,
@@ -511,8 +511,14 @@ function joinedShards(
 }
 
 function withPartsByFileName(outcome: BakeOutcome): BakeOutcome {
-  if (outcome.status !== "baked" || outcome.vehicleIssue === null) return outcome;
-  return { ...outcome, vehicleIssue: withoutReservedPaths(outcome.vehicleIssue) };
+  if (outcome.status !== "baked") return outcome;
+  return {
+    ...outcome,
+    vehicleIssue: outcome.vehicleIssue === null ? null : withoutReservedPaths(outcome.vehicleIssue),
+    ...(outcome.savedVehicleIssue == null
+      ? {}
+      : { savedVehicleIssue: withoutReservedPaths(outcome.savedVehicleIssue) }),
+  };
 }
 
 function placementBake(baked: BakedModel): PlacementBake {
@@ -526,6 +532,12 @@ function placementBake(baked: BakedModel): PlacementBake {
     cells: baked.cells,
     vehicles: baked.vehicles,
     vehicleIssue: baked.vehicleIssue,
+    ...(baked.savedVehicles === undefined
+      ? {}
+      : {
+          savedVehicles: baked.savedVehicles,
+          savedVehicleIssue: baked.savedVehicleIssue ?? null,
+        }),
   };
 }
 
@@ -920,7 +932,6 @@ export class CompiledWheelsets {
 }
 
 export class ModelImportEngine {
-  private modelTrackSerial = 0;
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -1276,10 +1287,11 @@ export class ModelImportEngine {
     const inputs = job.track;
     if (inputs === null || model.instanceCount === 0) return [];
     if (!holdsLooseRail(inputs, custom, track, model)) return [];
-    this.modelTrackSerial += 1;
-    const name = `brr-model-track-${this.modelTrackSerial}`;
+    const instances = importedInstances(model, custom, seat);
+    const digest = await sha256Hex(new TextEncoder().encode(instances));
+    const name = `brr-model-track-${digest}`;
     const modelPath = `parts/${name}${PART_EXTENSION}`;
-    library.files.set(modelPath, importedInstances(model, custom, seat));
+    library.files.set(modelPath, instances);
     const query = {
       op: "import-pieces" as const,
       parts: [name],
@@ -1372,7 +1384,8 @@ export class ModelImportEngine {
     library: ImportLibrary,
     needed: ReadonlySet<string>,
     spent: TimeSpent,
-  ): Promise<void> {
+    optional: ReadonlySet<string> = new Set(),
+  ): Promise<ReadonlyArray<string>> {
     const unknown = [...needed].filter(
       (path) => !library.files.has(path) && !library.absent.has(path),
     );
@@ -1382,7 +1395,9 @@ export class ModelImportEngine {
     const shadowPaths = unknown.filter(isShadowLibraryPath);
     const ldrawPaths = unknown.filter((path) => !isShadowLibraryPath(path));
     const probes = await Promise.all([
-      spent.during("ldrawFetchMs", () => this.mirror.probe(ldrawPaths, FETCH_CONCURRENCY)),
+      spent.during("ldrawFetchMs", () =>
+        this.mirror.probe(ldrawPaths, FETCH_CONCURRENCY, optional),
+      ),
       shadowPaths.length === 0
         ? NOTHING_PROBED
         : spent.during("shadowFetchMs", () =>
@@ -1393,6 +1408,7 @@ export class ModelImportEngine {
       for (const [path, text] of probe.found) library.files.set(path, text);
       for (const path of probe.absent) library.absent.add(path);
     }
+    return probes.flatMap((probe) => probe.failed ?? []);
   }
 
   private async settleNestedPaths(library: ImportLibrary): Promise<void> {
@@ -1717,11 +1733,20 @@ export class ModelImportEngine {
     }));
     let helpersFailed = 0;
     const faces = await drawn.faces;
+    const deferred = new Set<string>();
     for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
       const needs = this.compiler.bakeNeeds({ ...inputs, faces }, library, records);
       if (needs.status === "need") {
-        await this.fetchNeeded(library, new Set(needs.paths), spent);
-        continue;
+        const optional = new Set(needs.optional);
+        const paths = new Set(
+          needs.paths.filter((path) => !deferred.has(path) || !optional.has(path)),
+        );
+        if (paths.size > 0 || needs.paths.length === 0) {
+          for (const path of await this.fetchNeeded(library, paths, spent, optional)) {
+            deferred.add(path);
+          }
+          continue;
+        }
       }
       await this.settleNestedPaths(library);
       const placementRequest: PlacementBakeRequest = {

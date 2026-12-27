@@ -1,5 +1,8 @@
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
+  BOM_SERVICE,
+  BUILDER_COLOURS,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   INPUT_CONTROLLER,
@@ -10,6 +13,7 @@ import {
   PLAN_SERVICE,
   CLUB_LIBRARY,
   SHOWCASE,
+  TRAIN_PLAY,
   type EditorOptions,
   type InputShell,
   type IOutcomes,
@@ -20,8 +24,11 @@ import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { BuildersPanel } from "./builders.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
+import { ShellModeSwitch } from "./shell-mode.tsx";
+import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { Menu } from "./menu.tsx";
 import { LAYOUT_ID } from "./skip-links.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
@@ -49,6 +56,10 @@ function services() {
   );
   useTestEngine(container);
   return {
+    bom: container.get(BOM_SERVICE),
+    colours: container.get(BUILDER_COLOURS),
+    roster: container.get(CONTRIBUTOR_ROSTER),
+    play: container.get(TRAIN_PLAY),
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),
     input: container.get(INPUT_CONTROLLER),
@@ -224,6 +235,19 @@ describe("editor keys and focused controls", () => {
     }).toEqual({ stayed: "X studs", enter: null, escape: null });
   });
 
+  it("leaves the keys that scroll to the open shortcuts sheet, and still keeps Ctrl+A from selecting the page behind it", () => {
+    const made = services();
+    render(createElement(Layout, { made }, createElement(ShortcutSheet, { onClose: () => {} })));
+    made.input.setShell({ ...shellFor(() => {}), overlayOpen: () => true });
+    const close = byRole("button", "Close Esc");
+    const scrolling = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"];
+
+    expect({
+      keptFromSheet: scrolling.filter((key) => taken(close, key)),
+      selectAll: press(close, "a", { ctrlKey: true }),
+    }).toEqual({ keptFromSheet: [], selectAll: true });
+  });
+
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
     const opened: ShellCommandId[] = [];
     render(createElement(Layout, { onShellCommand: (id) => opened.push(id) }));
@@ -352,6 +376,27 @@ describe("editor keys and focused controls", () => {
       spaceToLayout: press(zoom, " "),
       enterRefusals: refusalsFrom(made.outcomes, zoom, "Enter"),
     }).toEqual({ picked: ["zoom-in"], focusBack: true, spaceToLayout: true, enterRefusals: 1 });
+  });
+
+  it("gives Space to the layout after Play is pressed from the keyboard", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    render(
+      createElement(
+        Layout,
+        { made },
+        createElement(ShellModeSwitch, {
+          mode: "build",
+          play: made.play.snapshot(),
+          onChoose: () => {},
+        }),
+      ),
+    );
+    byRole("button", "Play").focus();
+    await user.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(press(document.activeElement ?? document.body, " ")).toBe(true);
   });
 
   it("gives Space, Enter and arrows back to the layout after a control is clicked, so the clicked button never fires again", async () => {
@@ -560,6 +605,22 @@ describe("editor keys and focused controls", () => {
       escape: await focusAfter(field, "{Escape}"),
       inDialog: await focusAfter(find, "4{Enter}"),
     }).toEqual({ enter: canvas(), escape: canvas(), inDialog: find });
+  });
+
+  it("adds two builders typed one after the other, each with Enter", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    const { roster, colours, editor, bom } = made;
+    const shown = { roster, colours, editor, bom, readOnly: false };
+    render(createElement(Layout, { made }, createElement(BuildersPanel, shown)));
+    await user.click(screen.getByText("Builders"));
+    await user.click(await screen.findByRole("textbox", { name: "New builder's name" }));
+    for (const typed of ["Ada{Enter}", "Ben{Enter}"]) {
+      await user.keyboard(typed);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    expect(roster.contributors().map((builder) => builder.name)).toEqual(["Ada", "Ben"]);
   });
 });
 

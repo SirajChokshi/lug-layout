@@ -64,7 +64,7 @@ it.each<[Reason, string]>([
   ],
   [
     reason(REASON.replaceStrands, [curve]),
-    "Can't replace the plates under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
+    "Can't replace the plates under it: they hold up the Train Track 9V Curved laid there. To place this, move that track off them first",
   ],
   [
     reason(REASON.replaceStrands, [curve, garage]),
