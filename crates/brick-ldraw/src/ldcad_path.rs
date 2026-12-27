@@ -11,6 +11,8 @@ const PATH_SKIN: &str = "PATH_SKIN";
 const PATH_CAP: &str = "PATH_CAP";
 const GENERATED: &str = "GENERATED";
 const TYPE_PATH: &str = "path";
+const DONOR_PART: &str = "donPart";
+const CAP_PART: &str = "part";
 const CIRCLE: &str = "circle";
 const NO_SCALE: &str = "none";
 const PART_CENTRE: &str = "partCen";
@@ -437,6 +439,24 @@ fn declares_path(body: &str) -> bool {
     })
 }
 
+pub fn holds_path(body: &str) -> bool {
+    declares_path(body)
+        && body
+            .lines()
+            .filter_map(meta_words)
+            .any(|(word, _)| word.eq_ignore_ascii_case(PATH_POINT))
+}
+
+pub fn path_part_names(body: &str) -> impl Iterator<Item = String> + '_ {
+    body.lines().filter_map(meta_words).flat_map(|(_, tail)| {
+        let attributes = Attributes::parse(tail);
+        [DONOR_PART, CAP_PART]
+            .into_iter()
+            .filter_map(|key| attributes.get(key).map(crate::ldraw::normalize_reference))
+            .collect::<Vec<_>>()
+    })
+}
+
 impl LdcadPath {
     pub fn read(
         body: &str,
@@ -494,7 +514,7 @@ impl LdcadPath {
                     });
                 }
                 PATH_SKIN => {
-                    let part = attributes.get("donPart")?.to_string();
+                    let part = attributes.get(DONOR_PART)?.to_string();
                     skin_sizes.push((
                         attributes.get("donYSize").map(str::to_string),
                         attributes.get("segSize").map(str::to_string),
@@ -517,7 +537,7 @@ impl LdcadPath {
                 }
                 PATH_CAP => {
                     caps.push(Cap {
-                        part: attributes.get("part")?.to_string(),
+                        part: attributes.get(CAP_PART)?.to_string(),
                         color: color_of(attributes.get("color")),
                         pose: attributes.frame("posOri", true)?,
                         end: attributes.get("group") == Some(END_GROUP),
