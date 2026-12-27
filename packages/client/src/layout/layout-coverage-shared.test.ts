@@ -2,6 +2,7 @@ import {
   NETWORK_POSE_WORDS,
   PLAN_ASK_SEAMS,
   PLAN_PIECE_WORDS,
+  TrackQuestionReader,
   type EditorAnswer,
   type EngineCall,
   type RequiredTrackPlan,
@@ -28,13 +29,17 @@ function question(surface: number, position: number, unique: number | null = nul
   return { words, floats };
 }
 
+function bitsOf(floats: Float64Array): Uint32Array {
+  return new Uint32Array(floats.slice().buffer);
+}
+
 class Worker {
   readonly calls: CoverageCall[] = [];
   asked = 0;
   readonly coverage = new LayoutCoverage({
     sendCoverage: (call) => {
       this.calls.push(call);
-      this.asked += call.trackWordStarts.length - 1;
+      this.asked += call.tracks.count;
     },
     coverageState: () => "ready",
     coverageAnswersNow: () => false,
@@ -49,16 +54,16 @@ class Worker {
   }
 
   answer(): void {
+    const reader = new TrackQuestionReader();
     this.coverage.settle();
     for (let call = this.calls.shift(); call !== undefined; call = this.calls.shift()) {
-      const count = call.trackWordStarts.length - 1;
+      const count = call.tracks.count;
       const tracks = new Int32Array(count);
       const trackStarts = new Uint32Array(count + 1);
       for (let k = 0; k < count; k++) {
-        const from = call.trackFloatStarts[k] ?? 0;
-        const to = call.trackFloatStarts[k + 1] ?? from;
+        reader.read(call.tracks, k);
         let hash = 2166136261;
-        const bits = new Uint32Array(call.trackFloats.slice(from, to).buffer);
+        const bits = bitsOf(reader.floats);
         for (let i = 0; i < bits.length; i++) hash = Math.imul(hash ^ (bits[i] ?? 0), 16777619);
         tracks[k] = (hash >>> 1) + 1;
         trackStarts[k + 1] = k + 1;
@@ -125,4 +130,37 @@ it("keeps exact answers when unused shared track data is released", () => {
   expect(otherAnswer).not.toBe(nextAnswer);
   expect(worker.ask(other)).toBe(otherAnswer);
   expect(worker.ask(kept)).toBe(keptAnswer);
+});
+
+it("sends every outline and table list once, and the worker reads back exactly what was asked", () => {
+  const worker = new Worker();
+  const questions = [
+    question(0, 0),
+    question(0, -0),
+    question(0, 20),
+    question(20, Number.NaN),
+    question(20, 0, 400),
+    { words: Uint32Array.of(7, 8), floats: Float64Array.of(-0, 0.1, Number.NaN) },
+    { words: Uint32Array.of(9), floats: new Float64Array(0) },
+  ];
+  for (const q of questions) worker.ask(q);
+  worker.coverage.settle();
+  const [call] = worker.calls;
+  if (!call) throw new Error("nothing was sent");
+  const reader = new TrackQuestionReader();
+  const read = questions.map((_, k) => {
+    reader.read(call.tracks, k);
+    return { words: reader.words.slice(), floats: reader.floats.slice() };
+  });
+  expect(read.map(({ words }) => words)).toEqual(questions.map(({ words }) => words));
+  expect(read.map(({ floats }) => bitsOf(floats))).toEqual(questions.map((q) => bitsOf(q.floats)));
+  expect(call.tracks.count).toBe(questions.length);
+
+  const blocks = Array.from(call.tracks.blockStarts.subarray(1), (end, b) =>
+    bitsOf(call.tracks.blocks.slice(call.tracks.blockStarts[b], end)).join(),
+  );
+  expect(new Set(blocks).size).toBe(blocks.length);
+  const sent = call.tracks.blocks.length + call.tracks.runs.length;
+  const asked = questions.reduce((sum, q) => sum + q.words.length + q.floats.length, 0);
+  expect(sent).toBeLessThan(asked * 0.75);
 });

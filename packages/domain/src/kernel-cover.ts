@@ -71,7 +71,11 @@ export interface CoverageRemote {
     floatCount: number,
   ): Int32Array;
   readonly unsettled: boolean;
+  readonly unanswered: number;
+  readonly answersIn: number;
+  stillWaits(): void;
   readonly revision: number;
+  aside: boolean;
   settle(): void;
   onSettled(listener: () => void): void;
 }

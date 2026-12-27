@@ -8,6 +8,7 @@ import {
   type EngineCall,
   type EditorAnswer,
   type RequiredTrackPlan,
+  type TrackQuestions,
 } from "@brr/domain";
 import { SavedCoverage } from "./saved-coverage.ts";
 
@@ -25,7 +26,9 @@ const COVER_HEADER = 5;
 const KIND_COVER = 0;
 const KIND_TRACK = 1;
 const KIND_SHARED_TRACK = 2;
+const TRACK_HEADER = 3;
 const SHARED_SEGMENT = 8;
+const REGION_LISTS = [3, 0, 1, 2, 5];
 const KEPT_BATCH_WORDS = 1 << 16;
 const PENDING = 0;
 const READY = 1;
@@ -172,6 +175,11 @@ class SharedInputs {
     return block;
   }
 
+  at(block: number): Float64Array {
+    const from = this.starts[block] ?? 0;
+    return this.values.subarray(from, from + (this.lengths[block] ?? 0));
+  }
+
   private link(block: number): void {
     const slot = (this.hashes[block] ?? 0) & (this.heads.length - 1);
     this.next[block] = this.heads[slot] ?? -1;
@@ -190,7 +198,7 @@ class SharedInputs {
     const mapping = new Int32Array(this.count).fill(-1);
     const mark = (array: Float64Array, at: number, length: number): void => {
       if (length === 0 || array[at] !== KIND_SHARED_TRACK) return;
-      for (let i = at + 2; i < at + length;) {
+      for (let i = at + TRACK_HEADER; i < at + length;) {
         const token = array[i] ?? 0;
         if (token < 0) {
           mapping[-token - 1] = 0;
@@ -224,7 +232,7 @@ class SharedInputs {
     for (let b = 0; b < count; b++) this.link(b);
     const remap = (array: Float64Array, at: number, length: number): void => {
       if (length === 0 || array[at] !== KIND_SHARED_TRACK) return;
-      for (let i = at + 2; i < at + length;) {
+      for (let i = at + TRACK_HEADER; i < at + length;) {
         const token = array[i] ?? 0;
         if (token < 0) {
           array[i] = -(mapping[-token - 1] ?? 0) - 1;
@@ -251,6 +259,7 @@ export class LayoutCoverage implements CoverageRemote {
   private nextEntry = new Int32Array(INITIAL_SLOTS);
   private entryHash = new Int32Array(INITIAL_SLOTS);
   private entryState = new Uint8Array(INITIAL_SLOTS);
+  private entryAwaited = new Uint8Array(INITIAL_SLOTS);
   private entryStatus = new Int32Array(INITIAL_SLOTS);
   private entryInput = new Int32Array(INITIAL_SLOTS);
   private entryInputLength = new Int32Array(INITIAL_SLOTS);
@@ -277,12 +286,6 @@ export class LayoutCoverage implements CoverageRemote {
   private batchCovers = new Float64Array(512);
   private batchCoverTop = 0;
   private readonly batchCoverEntries: number[] = [];
-  private batchTrackWords = new Uint32Array(256);
-  private batchTrackWordTop = 0;
-  private batchTrackFloats = new Float64Array(256);
-  private batchTrackFloatTop = 0;
-  private batchTrackWordStarts = new Uint32Array(16);
-  private batchTrackFloatStarts = new Uint32Array(16);
   private readonly batchTrackEntries: number[] = [];
   private readonly setEdges = new Map<number, Float64Array>();
   private readonly sentSets = new Set<number>();
@@ -294,6 +297,10 @@ export class LayoutCoverage implements CoverageRemote {
   private landings = 0;
   private settledRevision = 0;
   private readonly listeners: Array<() => void> = [];
+  private readonly answerListeners: Array<() => void> = [];
+  private awaited = 0;
+  private notKnown = 0;
+  aside = false;
   private epoch = 0;
 
   private bulkSlots = new Int32Array(0);
@@ -316,6 +323,22 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   get unsettled(): boolean {
+    return this.awaited > 0;
+  }
+
+  get unanswered(): number {
+    return this.notKnown;
+  }
+
+  get answersIn(): number {
+    return this.landings + this.epoch;
+  }
+
+  stillWaits(): void {
+    this.notKnown++;
+  }
+
+  private get owing(): boolean {
     return (
       this.waitingAnswers > 0 ||
       this.batchCoverEntries.length > 0 ||
@@ -331,16 +354,32 @@ export class LayoutCoverage implements CoverageRemote {
     this.listeners.push(listener);
   }
 
+  onAnswered(listener: () => void): void {
+    this.answerListeners.push(listener);
+  }
+
   settle(): void {
     this.flush();
+  }
+
+  private noteWaits(entry: number): void {
+    this.notKnown++;
+    if (this.aside || this.entryAwaited[entry] === 1) return;
+    this.entryAwaited[entry] = 1;
+    this.awaited++;
+  }
+
+  private announce(settled: boolean): void {
+    this.settledRevision++;
+    if (settled) for (const listener of this.listeners) listener();
+    for (const listener of this.answerListeners) listener();
   }
 
   forget(): void {
     this.invalidations++;
     this.resetStorage();
     this.saved.clear();
-    this.settledRevision++;
-    for (const listener of this.listeners) listener();
+    this.announce(true);
   }
 
   private resetStorage(): void {
@@ -372,18 +411,14 @@ export class LayoutCoverage implements CoverageRemote {
     this.batchCovers = new Float64Array(512);
     this.batchCoverTop = 0;
     this.batchCoverEntries.length = 0;
-    this.batchTrackWords = new Uint32Array(256);
-    this.batchTrackWordTop = 0;
-    this.batchTrackFloats = new Float64Array(256);
-    this.batchTrackFloatTop = 0;
-    this.batchTrackWordStarts = new Uint32Array(16);
-    this.batchTrackFloatStarts = new Uint32Array(16);
     this.batchTrackEntries.length = 0;
     this.setEdges.clear();
     this.sentSets.clear();
     this.owedSets.length = 0;
     this.flights.clear();
     this.waitingAnswers = 0;
+    this.entryAwaited = new Uint8Array(INITIAL_SLOTS);
+    this.awaited = 0;
     this.bulkSlots = new Int32Array(0);
     this.bulkKeys = new Float64Array(0);
     this.bulkKeyStoreBits = new Uint32Array(this.bulkKeys.buffer);
@@ -472,6 +507,7 @@ export class LayoutCoverage implements CoverageRemote {
     this.nextEntry = data.nextEntry;
     this.entryHash = data.entryHash;
     this.entryState = data.entryState;
+    this.entryAwaited = new Uint8Array(data.entries);
     this.entryStatus = data.entryStatus;
     this.entryInput = data.entryInput;
     this.entryInputLength = data.entryInputLength;
@@ -523,8 +559,7 @@ export class LayoutCoverage implements CoverageRemote {
     }
     this.resetStorage();
     if (next !== null) this.restore(next);
-    this.settledRevision++;
-    for (const listener of this.listeners) listener();
+    this.announce(true);
   }
 
   cover(
@@ -574,6 +609,7 @@ export class LayoutCoverage implements CoverageRemote {
       else this.queueFlush();
     }
     if (this.entryState[entry] !== READY) {
+      this.noteWaits(entry);
       answer.status = 0;
       answer.pending = true;
       out.fill(0, 0, Math.min(out.length, Math.max(length, 8)));
@@ -594,14 +630,15 @@ export class LayoutCoverage implements CoverageRemote {
     floats: Float64Array,
     floatCount: number,
   ): Int32Array {
-    const size = 3 + wordCount + floatCount;
+    const size = TRACK_HEADER + wordCount + floatCount;
     this.roomProbe(size);
     const probe = this.probe;
     probe[0] = KIND_TRACK;
     probe[1] = wordCount;
     probe[2] = floatCount;
-    for (let i = 0; i < wordCount; i++) probe[3 + i] = words[i] ?? 0;
-    for (let i = 0; i < floatCount; i++) probe[3 + wordCount + i] = floats[i] ?? Number.NaN;
+    for (let i = 0; i < wordCount; i++) probe[TRACK_HEADER + i] = words[i] ?? 0;
+    for (let i = 0; i < floatCount; i++)
+      probe[TRACK_HEADER + wordCount + i] = floats[i] ?? Number.NaN;
     const packed = this.packTrack(size);
     const keySize = packed > 0 ? packed : size;
     if (packed > 0) this.swapProbe();
@@ -610,11 +647,14 @@ export class LayoutCoverage implements CoverageRemote {
     if (added) entry = this.insert(keySize);
     if (packed > 0) this.swapProbe();
     if (added) {
-      this.queueTrack(entry, words, wordCount, floats, floatCount);
+      this.batchTrackEntries.push(entry);
       if (this.link.coverageAnswersNow()) this.flush();
       else this.queueFlush();
     }
-    if (this.entryState[entry] !== READY) return NO_TRACK;
+    if (this.entryState[entry] !== READY) {
+      this.noteWaits(entry);
+      return NO_TRACK;
+    }
     const from = this.entryOut[entry] ?? 0;
     const span = this.entryOutLength[entry] ?? 0;
     if (this.trackAnswer.words.length < span) this.trackAnswer.words = new Int32Array(span * 2);
@@ -643,10 +683,15 @@ export class LayoutCoverage implements CoverageRemote {
     }
     this.waitingAnswers -= flight.covers.length + flight.tracks.length;
     this.landings++;
-    if (!flight.immediate) {
-      this.settledRevision++;
-      for (const listener of this.listeners) listener();
-    }
+    const before = this.awaited;
+    for (const entry of flight.covers) this.noteAnswered(entry);
+    for (const entry of flight.tracks) this.noteAnswered(entry);
+    if (!flight.immediate) this.announce(this.awaited !== before);
+  }
+
+  private noteAnswered(entry: number): void {
+    this.awaited -= this.entryAwaited[entry] ?? 0;
+    this.entryAwaited[entry] = 0;
   }
 
   private store(
@@ -684,10 +729,9 @@ export class LayoutCoverage implements CoverageRemote {
   private packTrack(size: number): number {
     const source = this.probe;
     const wordCount = source[1] ?? 0;
-    const floatCount = source[2] ?? 0;
     if (size < 64 || wordCount < 4) return 0;
-    const words = 3;
-    const floats = 3 + wordCount;
+    const words = TRACK_HEADER;
+    const floats = words + wordCount;
     const outlines = source[words] ?? 0;
     const pieces = source[words + 1] ?? 0;
     const regions = source[words + 2] ?? 0;
@@ -699,69 +743,49 @@ export class LayoutCoverage implements CoverageRemote {
       this.packedBits = new Uint32Array(this.packed.buffer);
     }
     this.packed[0] = KIND_SHARED_TRACK;
-    this.packed[1] = size;
-    this.packedTop = 2;
+    this.packed[1] = wordCount;
+    this.packed[2] = size - floats;
+    this.packedTop = TRACK_HEADER;
     this.literalAt = -1;
     this.packing = true;
 
-    this.packSegment(words, words + 4, words + wordCount);
+    this.packSegment(words, words + 4, floats);
     let w = words + 4;
-    let f = floats;
     for (let i = 0; i < outlines && this.packing; i++) {
-      if (w + 3 > words + wordCount) {
-        this.packing = false;
-        break;
-      }
-      const points = source[w] ?? 0;
       const edges = source[w + 1] ?? 0;
       const ends = source[w + 2] ?? 0;
-      const nextW = w + 3 + edges * 3 + ends * NETWORK_POSE_WORDS;
-      const nextF = f + 1 + points * 2;
-      this.packSegment(w, nextW, words + wordCount);
-      this.packSegment(f, nextF, size);
-      w = nextW;
-      f = nextF;
+      const next = w + 3 + edges * 3 + ends * NETWORK_POSE_WORDS;
+      this.packSegment(w, next, floats);
+      w = next;
     }
-    if (this.packing) {
-      const nextW = w + pieces * PLAN_PIECE_WORDS;
-      const nextF = f + pieces * PLAN_PIECE_FLOATS;
-      this.packSegment(w, nextW, words + wordCount);
-      this.packSegment(f, nextF, size);
-      w = nextW;
-      f = nextF;
+    const regionsAt = w + pieces * PLAN_PIECE_WORDS;
+    this.packSegment(w, regionsAt, floats);
+    w = regionsAt;
+    for (let r = 0; r < regions && this.packing; r++, w += 6) this.packSegment(w, w + 6, floats);
+    this.packSegment(w, floats, floats);
+
+    w = words + 4;
+    let f = floats;
+    for (let i = 0; i < outlines && this.packing; i++) {
+      const next = f + 1 + (source[w] ?? 0) * 2;
+      this.packSegment(f, next, size);
+      f = next;
+      w += 3 + (source[w + 1] ?? 0) * 3 + (source[w + 2] ?? 0) * NETWORK_POSE_WORDS;
     }
-    for (let r = 0; r < regions && this.packing; r++) {
-      if (w + 6 > words + wordCount) {
-        this.packing = false;
-        break;
-      }
-      this.packSegment(w, w + 6, words + wordCount);
+    this.packSegment(f, f + pieces * PLAN_PIECE_FLOATS, size);
+    f += pieces * PLAN_PIECE_FLOATS;
+    w = regionsAt;
+    for (let r = 0; r < regions && this.packing; r++, w += 6) {
       this.packSegment(f, f + 6, size);
       f += 6;
-      const surfaces = (source[w] ?? 0) * 4;
-      const obstacles = (source[w + 1] ?? 0) * 4;
-      const seams = (source[w + 2] ?? 0) * 4;
-      const free = (source[w + 3] ?? 0) * 4;
-      const walls = (source[w + 5] ?? 0) * 4;
-      this.packSegment(f, f + free, size);
-      f += free;
-      this.packSegment(f, f + surfaces, size);
-      f += surfaces;
-      this.packSegment(f, f + obstacles, size);
-      f += obstacles;
-      this.packSegment(f, f + seams, size);
-      f += seams;
-      this.packSegment(f, f + walls, size);
-      f += walls;
-      w += 6;
+      for (const list of REGION_LISTS) {
+        const next = f + (source[w + list] ?? 0) * 4;
+        this.packSegment(f, next, size);
+        f = next;
+      }
     }
-    if (this.packing) {
-      this.packSegment(w, words + wordCount, words + wordCount);
-      this.packSegment(f, size, size);
-    }
-    return this.packing && floatCount === size - floats && this.packedTop < size
-      ? this.packedTop
-      : 0;
+    this.packSegment(f, size, size);
+    return this.packing && this.packedTop < size ? this.packedTop : 0;
   }
 
   private packSegment(from: number, to: number, end: number): void {
@@ -933,7 +957,7 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   private insert(size: number): number {
-    if (this.entries >= this.entryLimit && !this.unsettled) {
+    if (this.entries >= this.entryLimit && !this.owing) {
       this.dropUnasked();
       if (
         this.shared.compact(
@@ -972,6 +996,7 @@ export class LayoutCoverage implements CoverageRemote {
     this.entryInput[entry] = this.inputTop;
     this.entryInputLength[entry] = size;
     this.entryState[entry] = PENDING;
+    this.entryAwaited[entry] = 0;
     this.entryHash[entry] = hash;
     this.entryAskedAt[entry] = this.landings;
     this.inputTop += size;
@@ -1038,6 +1063,9 @@ export class LayoutCoverage implements CoverageRemote {
     const state = new Uint8Array(size);
     state.set(this.entryState);
     this.entryState = state;
+    const awaited = new Uint8Array(size);
+    awaited.set(this.entryAwaited);
+    this.entryAwaited = awaited;
   }
 
   private growSlots(): void {
@@ -1077,45 +1105,42 @@ export class LayoutCoverage implements CoverageRemote {
     this.batchCoverEntries.push(entry);
   }
 
-  private queueTrack(
-    entry: number,
-    words: Uint32Array,
-    wordCount: number,
-    floats: Float64Array,
-    floatCount: number,
-  ): void {
-    const t = this.batchTrackEntries.length;
-    if (this.batchTrackWordStarts.length < t + 2) {
-      const wordStarts = new Uint32Array(this.batchTrackWordStarts.length * 2);
-      const floatStarts = new Uint32Array(this.batchTrackFloatStarts.length * 2);
-      wordStarts.set(this.batchTrackWordStarts);
-      floatStarts.set(this.batchTrackFloatStarts);
-      this.batchTrackWordStarts = wordStarts;
-      this.batchTrackFloatStarts = floatStarts;
-    }
-    if (this.batchTrackWords.length < this.batchTrackWordTop + wordCount) {
-      const grown = new Uint32Array(
-        Math.max(this.batchTrackWords.length * 2, this.batchTrackWordTop + wordCount),
-      );
-      grown.set(this.batchTrackWords);
-      this.batchTrackWords = grown;
-    }
-    if (this.batchTrackFloats.length < this.batchTrackFloatTop + floatCount) {
-      const grown = new Float64Array(
-        Math.max(this.batchTrackFloats.length * 2, this.batchTrackFloatTop + floatCount),
-      );
-      grown.set(this.batchTrackFloats);
-      this.batchTrackFloats = grown;
-    }
-    this.batchTrackWordStarts[t] = this.batchTrackWordTop;
-    this.batchTrackFloatStarts[t] = this.batchTrackFloatTop;
-    for (let i = 0; i < wordCount; i++)
-      this.batchTrackWords[this.batchTrackWordTop++] = words[i] ?? 0;
-    for (let i = 0; i < floatCount; i++)
-      this.batchTrackFloats[this.batchTrackFloatTop++] = floats[i] ?? Number.NaN;
-    this.batchTrackWordStarts[t + 1] = this.batchTrackWordTop;
-    this.batchTrackFloatStarts[t + 1] = this.batchTrackFloatTop;
-    this.batchTrackEntries.push(entry);
+  private trackQuestions(): TrackQuestions {
+    const { inputs, shared } = this;
+    const count = this.batchTrackEntries.length;
+    const starts = new Uint32Array(count + 1);
+    this.batchTrackEntries.forEach((entry, t) => {
+      const alone = inputs[this.entryInput[entry] ?? 0] === KIND_TRACK ? 1 : 0;
+      starts[t + 1] = (starts[t] ?? 0) + (this.entryInputLength[entry] ?? 0) - 1 + alone;
+    });
+    const runs = new Float64Array(starts[count] ?? 0);
+    const sent = new Map<number, number>();
+    this.batchTrackEntries.forEach((entry, t) => {
+      const from = this.entryInput[entry] ?? 0;
+      const key = inputs.subarray(from, from + (this.entryInputLength[entry] ?? 0));
+      const end = starts[t + 1] ?? 0;
+      let at = starts[t] ?? 0;
+      runs.set(key.subarray(1, TRACK_HEADER), at);
+      at += TRACK_HEADER - 1;
+      if (key[0] === KIND_TRACK) runs[at++] = key.length - TRACK_HEADER;
+      runs.set(key.subarray(TRACK_HEADER), at);
+      if (key[0] === KIND_TRACK) return;
+      while (at < end) {
+        const run = runs[at] ?? 0;
+        if (run < 0) {
+          const block = sent.get(-run - 1) ?? sent.size;
+          sent.set(-run - 1, block);
+          runs[at++] = -block - 1;
+        } else at += 1 + run;
+      }
+    });
+    const blockStarts = new Uint32Array(sent.size + 1);
+    for (const [block, at] of sent) blockStarts[at + 1] = shared.at(block).length;
+    for (let b = 0; b < sent.size; b++)
+      blockStarts[b + 1] = (blockStarts[b + 1] ?? 0) + (blockStarts[b] ?? 0);
+    const blocks = new Float64Array(blockStarts[sent.size] ?? 0);
+    for (const [block, at] of sent) blocks.set(shared.at(block), blockStarts[at] ?? 0);
+    return { count, starts, runs, blockStarts, blocks };
   }
 
   private queueFlush(): void {
@@ -1131,7 +1156,7 @@ export class LayoutCoverage implements CoverageRemote {
     const covers = this.batchCoverEntries.length;
     const tracks = this.batchTrackEntries.length;
     if (this.link.coverageState() === "missing") {
-      if (this.unsettled) this.forget();
+      if (this.owing) this.forget();
       return;
     }
     if (covers === 0 && tracks === 0) return;
@@ -1167,25 +1192,13 @@ export class LayoutCoverage implements CoverageRemote {
       setEdges,
       setStarts,
       covers: this.batchCovers.slice(0, this.batchCoverTop),
-      trackWords: this.batchTrackWords.slice(0, this.batchTrackWordTop),
-      trackWordStarts: this.batchTrackWordStarts.slice(0, tracks + 1),
-      trackFloats: this.batchTrackFloats.slice(0, this.batchTrackFloatTop),
-      trackFloatStarts: this.batchTrackFloatStarts.slice(0, tracks + 1),
+      tracks: this.trackQuestions(),
     };
     this.owedSets.length = 0;
     this.batchCoverTop = 0;
     this.batchCoverEntries.length = 0;
-    this.batchTrackWordTop = 0;
-    this.batchTrackFloatTop = 0;
     this.batchTrackEntries.length = 0;
     if (this.batchCovers.length > KEPT_BATCH_WORDS) this.batchCovers = new Float64Array(512);
-    if (this.batchTrackWords.length > KEPT_BATCH_WORDS) this.batchTrackWords = new Uint32Array(256);
-    if (this.batchTrackFloats.length > KEPT_BATCH_WORDS)
-      this.batchTrackFloats = new Float64Array(256);
-    if (this.batchTrackWordStarts.length > KEPT_BATCH_WORDS) {
-      this.batchTrackWordStarts = new Uint32Array(16);
-      this.batchTrackFloatStarts = new Uint32Array(16);
-    }
     this.link.sendCoverage(call);
     if (flight.immediate && this.flights.has(ticket)) flight.immediate = false;
   }

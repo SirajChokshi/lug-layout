@@ -1081,6 +1081,11 @@ export {
 export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
 export type { PackedSlanted } from "./layout/slanted-data.ts";
 export {
+  NO_TRACK_QUESTIONS,
+  TrackQuestionReader,
+  type TrackQuestions,
+} from "./layout/track-questions.ts";
+export {
   KernelMates,
   KernelPoses,
   KernelSearchWorld,

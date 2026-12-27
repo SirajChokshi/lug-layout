@@ -202,7 +202,7 @@ const INTERRUPTIONS = {
   },
 };
 
-it("puts a waiting group down before Escape or undo, and drops it when the builder starts a drag or the world turns read-only before the answer", async () => {
+it("lands a group whose put-down waits for the layout worker before Escape, undo or a new drag, and drops it when the world turns read-only before the answer", async () => {
   const seen: unknown[] = [];
   const expected: unknown[] = [];
   for (const action of PUT_DOWN) {
@@ -247,8 +247,8 @@ it("puts a waiting group down before Escape or undo, and drops it when the build
         action,
         name,
         waited: true,
-        standing: name === "escape" ? placed : before,
-        steps: name === "escape" ? 1 : 0,
+        standing: name === "escape" || name === "drag" ? placed : before,
+        steps: name === "escape" || name === "drag" ? 1 : 0,
         gesture: null,
         redone: name === "undo" ? placed : null,
       });
@@ -257,3 +257,44 @@ it("puts a waiting group down before Escape or undo, and drops it when the build
 
   expect(seen).toEqual(expected);
 }, 240_000);
+
+it.each(PUT_DOWN)(
+  "lands a waiting %s once where it was put down, then completes the drag the builder started meanwhile",
+  async (action) => {
+    const { editor, backend, wires, gate, standing, before, undoDepth } =
+      await sidingWaitingBesideTrack(action);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    const kind = editor.selectDragStart(0, 0, false);
+    backend.aim(AWAY_LDU, 0);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    editor.selectDragEnd(0, 0, 0);
+    const meanwhile = standing();
+
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth >= undoDepth + 2);
+    await settle(wires);
+    const landed = standing();
+    const steps = editor.snapshot().history.undoDepth - undoDepth;
+    editor.undo(0);
+    await settle(wires);
+
+    expect({
+      started: kind !== null,
+      meanwhile,
+      landed: landed.toSorted(),
+      steps,
+      undone: standing().toSorted(),
+      gesture: editor.snapshot().gesture,
+    }).toEqual({
+      started: true,
+      meanwhile: before,
+      landed: action === "move" ? [`${AWAY_LDU} 0`] : [`${AWAY_LDU} 0`, `0 ${FAR_LDU}`].toSorted(),
+      steps: 2,
+      undone: action === "move" ? ["0 0"] : [`0 ${FAR_LDU}`, "0 0"].toSorted(),
+      gesture: null,
+    });
+  },
+  240_000,
+);

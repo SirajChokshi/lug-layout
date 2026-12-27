@@ -120,12 +120,8 @@ function samePaletteInputs(before: PalettePanelProps, after: PalettePanelProps):
   );
 }
 
-function choosePaletteItem(
-  editor: IEditor,
-  snapshot: PaletteSnapshot,
-  item: CatalogItemView,
-): void {
-  editor.chooseItem(snapshot.activeItem === item.id && item.toggleable ? null : item.id);
+function choosePaletteItem(editor: IEditor, item: CatalogItemView): void {
+  editor.chooseItem(item.id, item.toggleable);
 }
 
 function prefetchProps(prefetch: IPalettePrefetch, id: string) {
@@ -228,7 +224,7 @@ function Swatches({
             disabled={snapshot.readOnly}
             popoverTarget={menu}
             popoverTargetAction="hide"
-            onClick={() => choosePaletteItem(editor, snapshot, item)}
+            onClick={() => choosePaletteItem(editor, item)}
             {...paletteDragProps(drag, item)}
           >
             <PaletteDragSurface draggable={item.draggable} />
@@ -284,7 +280,7 @@ function PaintedRow({
           aria-pressed={chosen !== undefined && snapshot.activeItem === chosen.id}
           aria-busy={chosen !== undefined && snapshot.pendingItem === chosen.id}
           title={chosen ? `Place ${chosen.label}` : entry.title}
-          onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
+          onClick={() => chosen && choosePaletteItem(editor, chosen)}
           {...(chosen ? paletteDragProps(drag, chosen) : {})}
         >
           <PaletteDragSurface draggable={chosen?.draggable} />
@@ -363,7 +359,7 @@ function ItemButton({
         aria-pressed={snapshot.activeItem === item.id}
         aria-busy={snapshot.pendingItem === item.id}
         disabled={snapshot.readOnly}
-        onClick={() => choosePaletteItem(editor, snapshot, item)}
+        onClick={() => choosePaletteItem(editor, item)}
         {...prefetchProps(prefetch, item.id)}
         {...paletteDragProps(drag, item)}
       >
@@ -517,7 +513,7 @@ function TrackSection({
             aria-pressed={drawing}
             disabled={snapshot.readOnly}
             title={tool.label}
-            onClick={() => choosePaletteItem(editor, snapshot, tool)}
+            onClick={() => choosePaletteItem(editor, tool)}
           >
             {tool.shortLabel} {state?.active === true && <FirstChord id="draw-track" />}
           </button>
@@ -539,7 +535,7 @@ function TrackSection({
                   aria-pressed={snapshot.activeItem === item.id}
                   disabled={snapshot.readOnly}
                   title={item.label}
-                  onClick={() => choosePaletteItem(editor, snapshot, item)}
+                  onClick={() => choosePaletteItem(editor, item)}
                 >
                   <Thumbnail item={item} />
                   <span className="catalog-name">{item.shortLabel}</span>
@@ -568,7 +564,7 @@ function TrackSection({
                   className="catalog-item"
                   data-item={item.id}
                   aria-pressed={snapshot.activeItem === item.id}
-                  onClick={() => choosePaletteItem(editor, snapshot, item)}
+                  onClick={() => choosePaletteItem(editor, item)}
                 >
                   <span className="catalog-name">
                     {item.label} <ThirdPartyBadge item={item} />
@@ -837,7 +833,7 @@ function ResultRow({
         {...(chosen ? prefetchProps(prefetch, chosen.id) : {})}
         aria-pressed={row.items.some((item) => item.id === snapshot.activeItem)}
         title={entry.title}
-        onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
+        onClick={() => chosen && choosePaletteItem(editor, chosen)}
         {...(chosen ? paletteDragProps(drag, chosen) : {})}
       >
         <PaletteDragSurface draggable={chosen?.draggable} />
@@ -1081,7 +1077,7 @@ function RecentStrip({
           data-recent={item.id}
           aria-pressed={held === catalogItemOf(item)}
           title={item.label}
-          onClick={() => choosePaletteItem(editor, snapshot, item)}
+          onClick={() => choosePaletteItem(editor, item)}
           {...paletteDragProps(drag, item)}
         >
           <PaletteDragSurface draggable={item?.draggable} />
@@ -1199,7 +1195,7 @@ export const PalettePanel = memo(function PalettePanel({
       case "item": {
         const item = row.row.chosen;
         if (!item) return false;
-        choosePaletteItem(editor, snapshot, item);
+        choosePaletteItem(editor, item);
         return true;
       }
       case "part": {

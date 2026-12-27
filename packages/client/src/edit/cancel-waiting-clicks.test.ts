@@ -1,3 +1,4 @@
+import { PROJECTED_NDC_X, PROJECTED_NDC_Y } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import type { Container } from "inversify";
 import { IDBFactory } from "fake-indexeddb";
@@ -241,6 +242,50 @@ it("keeps waiting clicks in order when another model is picked", async () => {
   await s.settled();
   expect(poses(s.editor).map(([x]) => x)).toEqual([0, 320]);
 }, 120_000);
+
+const NDC_PER_LDU = 1 / 4000;
+
+function projectFlat(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
+  out[offset + PROJECTED_NDC_X] = x * NDC_PER_LDU;
+  out[offset + PROJECTED_NDC_Y] = -z * NDC_PER_LDU;
+}
+
+it.each([
+  ["right after Escape, while the clicks before it still wait", true, 3],
+  ["to put it down", false, 2],
+] as const)(
+  "takes a second click on a track piece in the library %s, as when I wait for each step",
+  async (_when, escapes, pieces) => {
+    const piece = "track-piece:ldraw:74747";
+    const laid: unknown[] = [];
+    for (const waits of [true, false]) {
+      const s = await start();
+      Object.assign(s.backend, { projectToNdc: projectFlat });
+      const step = async (run: () => void): Promise<void> => {
+        run();
+        if (waits) await s.settled();
+      };
+      await chosen(s.editor, piece);
+      s.aim(0, 0);
+      await s.settled();
+      if (!waits) s.hold();
+      await step(() => s.click(160, 320));
+      await step(() => s.click(-160, 0));
+      const putDown = (): void => s.editor.chooseItem(null);
+      if (escapes) await step(() => s.editor.inOrder(putDown, false, "cancel"));
+      await step(() => s.editor.chooseItem(piece, true));
+      await step(() => s.click(960, 0));
+      s.release();
+      await s.settled();
+      laid.push(s.editor.dump().laidTrack);
+    }
+
+    const [waited, quick] = laid;
+    expect(waited).toHaveLength(pieces);
+    expect(quick).toEqual(waited);
+  },
+  120_000,
+);
 
 it("opens a new world with nothing held after a delayed turn and click", async () => {
   const s = await prepared();

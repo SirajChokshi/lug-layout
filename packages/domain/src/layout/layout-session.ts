@@ -126,6 +126,7 @@ import {
 } from "./layout-protocol.ts";
 import { OutlineLists, KNOWN_OUTLINE, type SharedOutline } from "./shared-outlines.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
+import { TrackQuestionReader } from "./track-questions.ts";
 
 export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
 
@@ -3291,6 +3292,8 @@ export class LayoutSession {
     this.loadedCovers.add(id);
   }
 
+  private readonly trackQuestion = new TrackQuestionReader();
+
   private planCoverage(
     call: Extract<EngineCall, { op: "planCoverage" }>,
   ): Extract<EditorAnswer, { op: "planCoverage" }> {
@@ -3342,16 +3345,10 @@ export class LayoutSession {
     }
     const tracks: number[] = [];
     const trackStarts: number[] = [0];
-    for (let t = 0; t + 1 < call.trackWordStarts.length; t++) {
-      const words = call.trackWords.subarray(
-        call.trackWordStarts[t] ?? 0,
-        call.trackWordStarts[t + 1] ?? 0,
-      );
-      const floats = call.trackFloats.subarray(
-        call.trackFloatStarts[t] ?? 0,
-        call.trackFloatStarts[t + 1] ?? 0,
-      );
-      const found = kernel.trackPlanStaged(words, floats);
+    const question = this.trackQuestion;
+    for (let t = 0; t < call.tracks.count; t++) {
+      question.read(call.tracks, t);
+      const found = kernel.trackPlanStaged(question.words, question.floats);
       for (let k = 0; k < found.length; k++) tracks.push(found[k] ?? 0);
       trackStarts.push(tracks.length);
     }
