@@ -33679,6 +33679,52 @@ it("gives my suitcase the turn from an R pressed before its click, while the cli
   }).toEqual({ waitBothWays: true, last: ["3840,0 y0 r1"], held: 1 });
 }, 120_000);
 
+it("runs my clicks when the turned copy that the first one waits for can't be made: it is refused on my torso's angled shoulder, and the one after it places my arm", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  vi.spyOn(container.get(WORLD_SESSION), "addTurnedFrameVariant").mockResolvedValue({
+    kind: "refused",
+    reason: "no turned copy could be made",
+  });
+  const encoder = new TextEncoder();
+  const torso = await importUserFile(
+    editor,
+    "my-standing-torso.ldr",
+    encoder.encode(MY_STANDING_TORSO),
+  );
+  const arm = await importUserFile(editor, "my-arm.ldr", encoder.encode(MY_ARM));
+  await settledPlacer(editor, backend)(torso, 0, 0);
+  await chosen(editor, arm);
+  backend.aim(SHOULDER_X, 0);
+  editor.click(0, 0, 0);
+  const waited = editor.snapshot().queuedPlacement !== null;
+  backend.aim(OFF_MY_BRICK, OFF_MY_BRICK);
+  editor.click(0, 0, 0);
+  const placedAtOnce = editor.snapshot().placements;
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
+    timeout: 30_000,
+  });
+  await queueSettled(editor);
+  editor.pointerLeave();
+  await turnedCopiesSettled(editor);
+
+  expect({
+    waited,
+    placedAtOnce,
+    placed: editor.snapshot().placements,
+    refusedClicks: editor.refusedClicks,
+  }).toEqual({ waited: true, placedAtOnce: 1, placed: 2, refusedClicks: 1 });
+}, 120_000);
+
 it("holds my arm at the turn I gave it with R after I clicked it onto my torso's angled shoulder and moved away, before its copy for the shoulder was ready", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);

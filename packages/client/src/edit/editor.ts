@@ -6208,6 +6208,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.holdTurned(variant, this.turnOnCopy(heldRot, active, variant));
       if (queued === null) this.rehover();
     },
+    refused: (held) => {
+      const active = this.active?.id;
+      if (active === undefined || !this.sameModel(active, held)) return;
+      const queued = this.queuedClick?.item === active ? this.queuedClick : null;
+      if (queued !== null) this.replayQueued(queued);
+      else this.rehover();
+    },
   });
   private readonly slantedSources = new WeakMap<object, Float64Array>();
   private readonly slantedBodies = new WeakMap<object, Connected>();
