@@ -49722,11 +49722,8 @@ it("checks the loose parts of a builder's own train against models and other tra
   const oneEndSeat = standing ? yard.seatOf(standing) : null;
   if (!oneEndSeat) throw new Error("the train with loose bricks is missing");
   const looseX =
-    ((oneEndSeat.remainderSolids.bounds[0] ?? 0) +
-      (oneEndSeat.remainderSolids.bounds[3] ?? 0)) /
-    2;
-  const vehicleX =
-    ((oneEndSeat.solids.bounds[0] ?? 0) + (oneEndSeat.solids.bounds[3] ?? 0)) / 2;
+    ((oneEndSeat.remainderSolids.bounds[0] ?? 0) + (oneEndSeat.remainderSolids.bounds[3] ?? 0)) / 2;
+  const vehicleX = ((oneEndSeat.solids.bounds[0] ?? 0) + (oneEndSeat.solids.bounds[3] ?? 0)) / 2;
   await place(plain, vehicleX + Math.sign(vehicleX - looseX) * 200, turningTrack);
   const joined = yard.trains()[3]?.handle;
   const beforeTurn = joined ? yard.seatOf(joined) : null;
