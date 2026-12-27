@@ -1,13 +1,15 @@
+use brick_geom::cover::{Cover, Rect as CoverRect};
 use brick_layout::carry::{tables_holding, TableSubject};
+use brick_layout::table_seam::rects_cross_seam;
 use brick_math::zeta16::Pose16;
 use lug_engine::track::branch_side::{
     same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
 };
 use lug_engine::track::plan_room::{laid_room, on_one_table};
 use lug_engine::track::plan_track::{
-    laid_findings, laid_outline_reach, laid_place, laid_reach, laid_seams, Axis as PlanAxis,
-    Edge as PlanEdge, LaidPiece, Outline as PlanOutline, OutlineEdge as PlanOutlineEdge,
-    PlanRegion, Reach as PlanReach, Rect as PlanRect,
+    laid_findings, laid_outline_reach, laid_place, laid_reach, laid_run_moves, laid_seams,
+    Axis as PlanAxis, Edge as PlanEdge, LaidPiece, MoveFinding, Outline as PlanOutline,
+    OutlineEdge as PlanOutlineEdge, PlanRegion, Reach as PlanReach, Rect as PlanRect, RunMoves,
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::table_drag::{moved_marks, EndPiece};
@@ -737,6 +739,7 @@ const PLAN_ONE_TABLE: usize = 3;
 const PLAN_PLACE: usize = 4;
 const PLAN_TABLES: usize = 5;
 const PLAN_MARKS: usize = 6;
+const PLAN_RUN_MOVES: usize = 11;
 
 struct PlanInput {
     asks: usize,
@@ -889,6 +892,63 @@ fn plan_tables(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u
         &subjects,
         carrying,
     ))
+}
+
+fn plan_run_moves(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let [region] = input.regions.as_slice() else {
+        return None;
+    };
+    let &[along, nearest_only, rects] = words.get(input.words_read..)? else {
+        return None;
+    };
+    let along = match along {
+        0 => PlanAxis::X,
+        1 => PlanAxis::Z,
+        _ => return None,
+    };
+    let (&slack, tail) = floats.get(input.floats_read..)?.split_first()?;
+    let (footing, moves) = tail.split_at_checked((rects as usize).checked_mul(4)?)?;
+    let subjects: Vec<CoverRect> = footing
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[min_x, min_z, max_x, max_z]| CoverRect {
+            min_x,
+            min_z,
+            max_x,
+            max_z,
+        })
+        .collect();
+    let stands_off = |tables: &[PlanRect]| {
+        let tables = tables.iter().map(|table| CoverRect {
+            min_x: table.min_x,
+            min_z: table.min_z,
+            max_x: table.max_x,
+            max_z: table.max_z,
+        });
+        Cover::new(tables.collect()).overhangs(&subjects, region.overhang_ldu)
+    };
+    let off_now = !subjects.is_empty() && stands_off(&region.tables);
+    let judge = |moved: &PlanRegion| {
+        let across = moved.seams.iter().any(|seam| {
+            let axis = f64::from(u8::from(seam.along == PlanAxis::Z));
+            rects_cross_seam(&[axis, seam.line, seam.from, seam.to], slack, footing)
+        });
+        if across {
+            MoveFinding::CrossesSeam
+        } else if !off_now && !subjects.is_empty() && stands_off(&moved.tables) {
+            MoveFinding::OffTables
+        } else {
+            MoveFinding::Fits
+        }
+    };
+    let asked = RunMoves {
+        along,
+        nearest_only: nearest_only != 0,
+        moves,
+    };
+    laid_run_moves(region, &input.outlines, &input.pieces, asked, judge)
+        .map(|found| found.into_iter().map(|finding| finding as u32).collect())
 }
 
 fn plan_marks(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
@@ -1171,6 +1231,7 @@ impl State {
             PLAN_PLACE => laid_place(&input.regions, &input.outlines, &input.pieces),
             PLAN_TABLES => plan_tables(&input, words, floats),
             PLAN_MARKS => plan_marks(&input, words, floats),
+            PLAN_RUN_MOVES => plan_run_moves(&input, words, floats),
             _ => None,
         };
         let Some(found) = found else {

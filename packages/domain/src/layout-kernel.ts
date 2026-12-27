@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 88;
+export const LAYOUT_PROTOCOL = 98;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -873,6 +873,8 @@ export interface TrackPlanStaging {
   readonly cursor: Int32Array;
   pieceWord: number;
   pieceFloat: number;
+  tailWord: number;
+  tailFloat: number;
   wordCount: number;
   floatCount: number;
   reserve(words: number, floats: number): void;
@@ -885,9 +887,11 @@ export function packTrackPlan(
   pieceCount: number,
   regions: ReadonlyArray<KernelPlanRegion>,
   ask: number,
+  extraWords = 0,
+  extraFloats = 0,
 ): void {
-  let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS;
-  let floats = pieceCount * PLAN_PIECE_FLOATS;
+  let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS + extraWords;
+  let floats = pieceCount * PLAN_PIECE_FLOATS + extraFloats;
   for (let i = 0; i < outlineCount; i++) {
     const outline = outlines[i];
     if (outline === undefined) continue;
@@ -981,6 +985,8 @@ export function packTrackPlan(
     }
     for (let k = 0; k < walls.length; k++) planes[cursor[1]++] = walls[k] ?? 0;
   }
+  target.tailWord = cursor[0];
+  target.tailFloat = cursor[1];
   target.wordCount = words;
   target.floatCount = floats;
 }
@@ -1022,6 +1028,9 @@ export const PLAN_ASK_MARKS = 6;
 export const PLAN_ASK_CURVE_SEAM = 8;
 export const PLAN_ASK_RECTS_SEAM = 9;
 export const PLAN_ASK_BOUNDS_SEAM = 10;
+export const PLAN_ASK_RUN_MOVES = 11;
+export const PLAN_MOVE_FITS = 1;
+export const PLAN_MOVE_OFF_TABLES = 3;
 export const PLAN_PLACE_ON_TABLE = 1;
 export const PLAN_PLACE_OVER_OBSTACLE = 2;
 export const PLAN_MEETS_TABLE = 64;
