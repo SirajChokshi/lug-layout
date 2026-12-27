@@ -23,6 +23,7 @@ import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
+const CABOOSE = "omr:10014-1";
 const CROSSING = "ldraw:32087";
 const disposals: Array<() => void> = [];
 
@@ -387,6 +388,54 @@ it.each<{
     await answered(editor);
 
     expect(editor.dump().laidTrack.length).toBe(laid);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "selects a train again with its track once undo brings both back, so Delete takes both",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const started = await editorAnsweredByMessage(frames);
+    const { editor, backend } = started;
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const state = () => {
+      const { selection, track, trains, selectionRefusal } = editor.snapshot();
+      return {
+        trains: trains.length,
+        pieces: track?.pieces ?? 0,
+        selected: { trains: selection?.tally.trains ?? 0, pieces: selection?.tally.pieces ?? 0 },
+        refused: selectionRefusal,
+      };
+    };
+    await layStraights(started);
+    editor.chooseItem(null);
+    await placeAt(editor, backend, CABOOSE, -320, 0);
+    await settled();
+    editor.chooseItem(null);
+    editor.selectAll();
+    await settled();
+    backend.aim(-320, 0);
+    editor.toggleSelected(0, 0);
+    await settled();
+    const chosenBoth = state();
+    editor.deleteSelection(0);
+    await settled();
+    const deleted = state();
+    editor.undo(0);
+    await settled();
+    const undone = state();
+    editor.deleteSelection(0);
+    await settled();
+
+    const both = { trains: 1, pieces: 4, selected: { trains: 1, pieces: 4 }, refused: null };
+    const neither = { trains: 0, pieces: 0, selected: { trains: 0, pieces: 0 }, refused: null };
+    expect({ chosenBoth, deleted, undone, again: state() }).toEqual({
+      chosenBoth: both,
+      deleted: neither,
+      undone: both,
+      again: neither,
+    });
   },
   TIMEOUT_MS,
 );
