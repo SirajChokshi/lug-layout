@@ -28139,13 +28139,13 @@ export class Editor implements IEditor, IEditedWorld {
     const primitives = this.catalog.studPrimitiveBoxes();
     let studs = -1;
     if (!known?.studs) {
-      studs = jobs.jobs.length;
       stageStudSolids(jobs, {
         instances: placeable.partTransforms,
         parts,
         tables,
         primitiveBoxes: primitives,
       });
+      studs = jobs.jobs.length - 1;
     }
     const measured = placeable.partBoxes;
     const boxCount = Math.floor(measured.length / PART_BOX_INTS);
