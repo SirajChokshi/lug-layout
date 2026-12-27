@@ -795,8 +795,9 @@ export class InputController implements IInputController {
       return;
     }
     if (this.viewing()) return;
-    if (finished.kind === "extend") this.editor.toggleSelected(ndcX, ndcY);
-    else this.editor.click(ndcX, ndcY, timeStampMs);
+    if (finished.kind === "extend") {
+      this.editor.inOrder(() => this.editor.toggleSelected(ndcX, ndcY));
+    } else this.editor.click(ndcX, ndcY, timeStampMs);
   }
 
   private abandonDrag(kind: DragKind): void {
@@ -830,7 +831,9 @@ export class InputController implements IInputController {
   doubleClick(pointer: PointerInput): void {
     if (this.playing() || this.viewing()) return;
     const { ndcX, ndcY, shiftKey } = pointer;
-    const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
-    if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
+    this.editor.inOrder(() => {
+      const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
+      if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
+    });
   }
 }
