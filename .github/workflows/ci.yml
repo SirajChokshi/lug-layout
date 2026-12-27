@@ -911,6 +911,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - env:
+          MAIN_TURN: ${{ needs.main-turn.result }}
+          MAIN_TURN_RUN: ${{ needs.main-turn.outputs.run }}
           BUNDLE: ${{ needs.bundle.result }}
           LIBRARY_PREBUILD: ${{ needs.library-prebuild.result }}
           VERIFY: ${{ needs.verify.result }}
@@ -922,6 +924,10 @@ jobs:
           COMPILE_PARITY: ${{ needs.compile-parity.result }}
           TRACK_GEOMETRY_PARITY: ${{ needs.track-geometry-parity.result }}
         run: |
+          if [ "$MAIN_TURN" != "skipped" ] && { [ "$MAIN_TURN" != "success" ] || [ "$MAIN_TURN_RUN" != "true" ]; }; then
+            echo "::error::Main CI admission did not allow this run: $MAIN_TURN $MAIN_TURN_RUN"
+            exit 1
+          fi
           echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, compile parity: $COMPILE_PARITY, track geometry parity: $TRACK_GEOMETRY_PARITY"
           case " $MAIN_TURN $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE $COMPILE_PARITY $TRACK_GEOMETRY_PARITY " in
             *" failure "* | *" cancelled "*) exit 1 ;;
@@ -959,3 +965,31 @@ jobs:
         with:
           path: .cache/e2e-test-seconds.json
           key: ${{ steps.timings.outputs.key }}
+
+  main-continue:
+    name: Deploy and continue main CI
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.follow_up && !(needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'false') }}
+    needs: [main-turn, bundle, library-prebuild, verify, rust-cache, client-tests, e2e, held-out, library-connectors, library-bake, compile-parity, track-geometry-parity, production, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/main-ci.py
+          sparse-checkout-cone-mode: false
+      - name: Deploy tested main commit
+        if: ${{ needs.check.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/main-ci.py deploy
+      - name: Release main CI turn
+        if: ${{ !cancelled() }}
+        run: echo "Main CI finished for $GITHUB_SHA."
+      - name: Test latest main commit
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/main-ci.py follow

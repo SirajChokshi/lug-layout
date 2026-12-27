@@ -7,6 +7,8 @@ import urllib.parse
 
 TURN = "Choose main CI run"
 RUN_STEP = "Run full CI for this main commit"
+CONTINUE = "Deploy and continue main CI"
+RELEASE_STEP = "Release main CI turn"
 DEFER_STEP = "Defer this main commit to the next CI run"
 ACTIVE = ("queued", "in_progress", "pending", "waiting", "requested")
 
@@ -72,6 +74,11 @@ def state(run):
     if steps.get(DEFER_STEP) == "success":
         return "deferred"
     if steps.get(RUN_STEP) == "success":
+        for job in jobs:
+            if job.get("name") == CONTINUE:
+                for step in job.get("steps") or []:
+                    if step.get("name") == RELEASE_STEP and step.get("conclusion") == "success":
+                        return "released"
         return "full"
     if turn.get("status") == "completed" or run.get("status") == "completed":
         return "failed"
@@ -93,6 +100,8 @@ def admit():
 def follow():
     tip = api("git/ref/heads/main")["object"]["sha"]
     for run in active_runs():
+        if os.environ.get("GITHUB_JOB") == "main-continue" and str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
+            continue
         if state(run) in {"full", "undecided"}:
             print(f"Main CI run {run['id']} is active; it will continue to the latest main commit when it finishes.")
             return
@@ -105,10 +114,18 @@ def follow():
     print(f"Started CI for latest main commit {tip}.")
 
 
+def deploy():
+    commit = os.environ["GITHUB_SHA"]
+    api("actions/workflows/deploy.yml/dispatches", "POST", {"ref": "main", "inputs": {"commit": commit}})
+    print(f"Started deployment for tested main commit {commit}.")
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in {"admit", "follow"}:
-        raise SystemExit("usage: main-ci.py admit|follow")
-    if sys.argv[1] == "admit":
+    if len(sys.argv) != 2 or sys.argv[1] not in {"admit", "follow", "deploy"}:
+        raise SystemExit("usage: main-ci.py admit|follow|deploy")
+    if sys.argv[1] == "deploy":
+        deploy()
+    elif sys.argv[1] == "admit":
         run = admit()
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
             file.write(f"run={'true' if run else 'false'}\n")
