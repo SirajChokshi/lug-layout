@@ -251,6 +251,7 @@ export class LayoutCoverage implements CoverageRemote {
   private nextEntry = new Int32Array(INITIAL_SLOTS);
   private entryHash = new Int32Array(INITIAL_SLOTS);
   private entryState = new Uint8Array(INITIAL_SLOTS);
+  private entryAwaited = new Uint8Array(INITIAL_SLOTS);
   private entryStatus = new Int32Array(INITIAL_SLOTS);
   private entryInput = new Int32Array(INITIAL_SLOTS);
   private entryInputLength = new Int32Array(INITIAL_SLOTS);
@@ -294,6 +295,10 @@ export class LayoutCoverage implements CoverageRemote {
   private landings = 0;
   private settledRevision = 0;
   private readonly listeners: Array<() => void> = [];
+  private readonly answerListeners: Array<() => void> = [];
+  private awaited = 0;
+  private notKnown = 0;
+  aside = false;
   private epoch = 0;
 
   private bulkSlots = new Int32Array(0);
@@ -316,6 +321,22 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   get unsettled(): boolean {
+    return this.awaited > 0;
+  }
+
+  get unanswered(): number {
+    return this.notKnown;
+  }
+
+  get answersIn(): number {
+    return this.landings + this.epoch;
+  }
+
+  stillWaits(): void {
+    this.notKnown++;
+  }
+
+  private get owing(): boolean {
     return (
       this.waitingAnswers > 0 ||
       this.batchCoverEntries.length > 0 ||
@@ -331,16 +352,32 @@ export class LayoutCoverage implements CoverageRemote {
     this.listeners.push(listener);
   }
 
+  onAnswered(listener: () => void): void {
+    this.answerListeners.push(listener);
+  }
+
   settle(): void {
     this.flush();
+  }
+
+  private noteWaits(entry: number): void {
+    this.notKnown++;
+    if (this.aside || this.entryAwaited[entry] === 1) return;
+    this.entryAwaited[entry] = 1;
+    this.awaited++;
+  }
+
+  private announce(settled: boolean): void {
+    this.settledRevision++;
+    if (settled) for (const listener of this.listeners) listener();
+    for (const listener of this.answerListeners) listener();
   }
 
   forget(): void {
     this.invalidations++;
     this.resetStorage();
     this.saved.clear();
-    this.settledRevision++;
-    for (const listener of this.listeners) listener();
+    this.announce(true);
   }
 
   private resetStorage(): void {
@@ -384,6 +421,8 @@ export class LayoutCoverage implements CoverageRemote {
     this.owedSets.length = 0;
     this.flights.clear();
     this.waitingAnswers = 0;
+    this.entryAwaited = new Uint8Array(INITIAL_SLOTS);
+    this.awaited = 0;
     this.bulkSlots = new Int32Array(0);
     this.bulkKeys = new Float64Array(0);
     this.bulkKeyStoreBits = new Uint32Array(this.bulkKeys.buffer);
@@ -472,6 +511,7 @@ export class LayoutCoverage implements CoverageRemote {
     this.nextEntry = data.nextEntry;
     this.entryHash = data.entryHash;
     this.entryState = data.entryState;
+    this.entryAwaited = new Uint8Array(Math.max(INITIAL_SLOTS, data.entries));
     this.entryStatus = data.entryStatus;
     this.entryInput = data.entryInput;
     this.entryInputLength = data.entryInputLength;
@@ -523,8 +563,7 @@ export class LayoutCoverage implements CoverageRemote {
     }
     this.resetStorage();
     if (next !== null) this.restore(next);
-    this.settledRevision++;
-    for (const listener of this.listeners) listener();
+    this.announce(true);
   }
 
   cover(
@@ -574,6 +613,7 @@ export class LayoutCoverage implements CoverageRemote {
       else this.queueFlush();
     }
     if (this.entryState[entry] !== READY) {
+      this.noteWaits(entry);
       answer.status = 0;
       answer.pending = true;
       out.fill(0, 0, Math.min(out.length, Math.max(length, 8)));
@@ -614,7 +654,10 @@ export class LayoutCoverage implements CoverageRemote {
       if (this.link.coverageAnswersNow()) this.flush();
       else this.queueFlush();
     }
-    if (this.entryState[entry] !== READY) return NO_TRACK;
+    if (this.entryState[entry] !== READY) {
+      this.noteWaits(entry);
+      return NO_TRACK;
+    }
     const from = this.entryOut[entry] ?? 0;
     const span = this.entryOutLength[entry] ?? 0;
     if (this.trackAnswer.words.length < span) this.trackAnswer.words = new Int32Array(span * 2);
@@ -643,10 +686,15 @@ export class LayoutCoverage implements CoverageRemote {
     }
     this.waitingAnswers -= flight.covers.length + flight.tracks.length;
     this.landings++;
-    if (!flight.immediate) {
-      this.settledRevision++;
-      for (const listener of this.listeners) listener();
-    }
+    const before = this.awaited;
+    for (const entry of flight.covers) this.noteAnswered(entry);
+    for (const entry of flight.tracks) this.noteAnswered(entry);
+    if (!flight.immediate) this.announce(this.awaited !== before);
+  }
+
+  private noteAnswered(entry: number): void {
+    this.awaited -= this.entryAwaited[entry] ?? 0;
+    this.entryAwaited[entry] = 0;
   }
 
   private store(
@@ -933,7 +981,7 @@ export class LayoutCoverage implements CoverageRemote {
   }
 
   private insert(size: number): number {
-    if (this.entries >= this.entryLimit && !this.unsettled) {
+    if (this.entries >= this.entryLimit && !this.owing) {
       this.dropUnasked();
       if (
         this.shared.compact(
@@ -972,6 +1020,7 @@ export class LayoutCoverage implements CoverageRemote {
     this.entryInput[entry] = this.inputTop;
     this.entryInputLength[entry] = size;
     this.entryState[entry] = PENDING;
+    this.entryAwaited[entry] = 0;
     this.entryHash[entry] = hash;
     this.entryAskedAt[entry] = this.landings;
     this.inputTop += size;
@@ -1038,6 +1087,9 @@ export class LayoutCoverage implements CoverageRemote {
     const state = new Uint8Array(size);
     state.set(this.entryState);
     this.entryState = state;
+    const awaited = new Uint8Array(size);
+    awaited.set(this.entryAwaited);
+    this.entryAwaited = awaited;
   }
 
   private growSlots(): void {
@@ -1131,7 +1183,7 @@ export class LayoutCoverage implements CoverageRemote {
     const covers = this.batchCoverEntries.length;
     const tracks = this.batchTrackEntries.length;
     if (this.link.coverageState() === "missing") {
-      if (this.unsettled) this.forget();
+      if (this.owing) this.forget();
       return;
     }
     if (covers === 0 && tracks === 0) return;
