@@ -1,7 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { readZip } from "@brr/storage/zip";
-import { EditorPage, TRACK_ITEM, byPosition, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  byPosition,
+  chooseFromFileMenu,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const GROCER = "omr:10185-1";
 const BASEPLATE = "ldraw:3811@2";
@@ -126,7 +132,11 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await expect(wholeList).toBeVisible();
   const event = page.locator("details.event-panel");
   await event.locator("summary").click();
-  await event.getByLabel("Title").fill("Spring Train Show");
+  const editEvent = event.locator('[data-action="edit-event"]');
+  const eventTitle = event.getByLabel("Title");
+  await editEvent.or(eventTitle).waitFor({ state: "visible" });
+  if (await editEvent.isVisible()) await editEvent.click();
+  await eventTitle.fill("Spring Train Show");
   await event.getByRole("button", { name: "Apply" }).click();
   await editor.saved();
   await expect(partsList).toHaveAttribute("data-parts-list", "current");
@@ -148,7 +158,9 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
     "Spring-Train-Show.parts.csv",
   ]);
   const titled = page.waitForEvent("download");
-  await page.locator('[data-action="save-plan"]').click();
+  const savePlan = page.locator('[data-action="save-plan"]');
+  if ((await savePlan.count()) > 0) await savePlan.click();
+  else await chooseFromFileMenu(page, "save-plan");
   expect((await titled).suggestedFilename()).toBe("Spring-Train-Show.plan-1.brrplan.zip");
   const planFile = test.info().outputPath(file.suggestedFilename());
   await file.saveAs(planFile);
