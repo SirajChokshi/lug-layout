@@ -5497,6 +5497,7 @@ export class Editor implements IEditor, IEditedWorld {
     ghostRot: 0,
     hover: null,
     selection: null,
+    pendingTrains: NO_PENDING_TRAINS,
     selectionRefusal: null,
     takingOut: null,
     insideView: "off",
