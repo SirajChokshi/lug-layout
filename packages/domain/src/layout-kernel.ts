@@ -6406,7 +6406,8 @@ export class LayoutKernel {
 
   cover(op: number, set: number, count: number, by: number, regrow: boolean): number {
     const status = this.exports.brr_layout_cover(op, set, count, by);
-    if (regrow) this.coverBase = this.stageFloats(0);
+    if (regrow || op === COVER_SEAMS || op === COVER_SEAM_MOVES)
+      this.coverBase = this.stageFloats(0);
     else if (this.floatView.buffer !== this.exports.memory.buffer)
       this.coverBase = this.stageFloats(0);
     else this.viewMemory();

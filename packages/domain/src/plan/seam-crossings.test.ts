@@ -1,6 +1,10 @@
 import { expect, it, vi } from "vitest";
 import type { CoverageKernel } from "../kernel-cover.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { COVER_SEAMS, stageModelTable } from "../layout-kernel.ts";
+import { KernelShapesTable } from "../layout/kernel-search-world.ts";
+import type { LayoutReply } from "../layout/layout-protocol.ts";
+import { LayoutSession } from "../layout/layout-session.ts";
 import {
   ALONG_X,
   ALONG_Z,
@@ -122,3 +126,67 @@ it("asks nothing about a model without a footprint or a plan without seams", () 
   expect(movesClearOfSeams(none, ALONG_Z, [20], footprint)(20)).toBe(true);
   expect(asked).not.toHaveBeenCalled();
 });
+it.each(["direct", "worker"] as const)(
+  "returns every crossed seam after the staging buffer was cleared: %s",
+  (reader) => {
+    const local = freshLayoutKernel();
+    const seams = askedSeams(hall, { kernel: local });
+    const edges = seams.lines.surfaceEdges;
+    const footprint = Float64Array.of(
+      TABLE_LDU / 2,
+      TABLE_LDU / 2,
+      (COLUMNS - 0.5) * TABLE_LDU,
+      (ROWS - 0.5) * TABLE_LDU,
+    );
+    const expected = Array.from(
+      { length: seams.edges.length / SEAM_FLOATS },
+      (_, seam) => seam * SEAM_FLOATS,
+    );
+    const replies: LayoutReply[] = [];
+    const session = new LayoutSession(
+      local,
+      (reply) => replies.push(reply),
+      () => 0,
+    );
+    let loaded = false;
+    const ask = (rects: Float64Array): number[] => {
+      if (reader === "direct") return [...crossedSeams(seams, rects)];
+      session.handle({
+        kind: "engine",
+        call: {
+          op: "planCoverage",
+          ticket: 1,
+          setIds: loaded ? new Uint32Array(0) : Uint32Array.of(1),
+          setEdges: loaded ? new Float64Array(0) : edges,
+          setStarts: loaded ? Uint32Array.of(0) : Uint32Array.of(0, edges.length),
+          covers: Float64Array.of(1, COVER_SEAMS, 1, 0, rects.length, ...rects),
+          trackWords: new Uint32Array(0),
+          trackWordStarts: Uint32Array.of(0),
+          trackFloats: new Float64Array(0),
+          trackFloatStarts: Uint32Array.of(0),
+        },
+      });
+      loaded = true;
+      const reply = replies.find(
+        (candidate) => candidate.kind === "editor" && candidate.answer.op === "planCoverage",
+      );
+      replies.length = 0;
+      if (reply?.kind !== "editor" || reply.answer.op !== "planCoverage")
+        throw new Error("the layout worker didn't answer the seam question");
+      return Array.from(
+        reply.answer.out.slice(0, reply.answer.status[0] ?? 0),
+        (seam) => seam * SEAM_FLOATS,
+      );
+    };
+
+    expect(ask(Float64Array.of(100, 100, 200, 200))).toEqual([]);
+    local.modelTable(
+      stageModelTable(
+        [],
+        { count: 0, partIndex: new Int32Array(0), matrices: new Float64Array(0) },
+        new KernelShapesTable(),
+      ),
+    );
+    expect(ask(footprint)).toEqual(expected);
+  },
+);
