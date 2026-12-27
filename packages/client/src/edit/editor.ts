@@ -24389,7 +24389,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.copied = {
         models: this.modelMembers(models).map((member) => ({
           ...member,
-          pose: this.poseWithBuilder(member.pose),
           model: null,
         })),
         pieces: pieces.map((piece) => ({ ...piece, index: null })),
@@ -26967,11 +26966,6 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled clash ${String(unhandled)}`);
       }
     }
-  }
-
-  private poseWithBuilder(pose: TaggedPose): TaggedPose {
-    const owner = builderOf(pose.owner, pose.group, this.groupTable);
-    return owner === null ? pose : { ...pose, owner };
   }
 
   private modelMembers(
