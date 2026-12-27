@@ -5,7 +5,7 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
+import { LAYOUT_DRIVE, LAYOUT_LINK, LAYOUT_WORKER } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -276,3 +276,34 @@ it.each<{
   },
   TIMEOUT_MS,
 );
+
+it("tells the search for track ends only about the pieces an edit changed", async () => {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend, container } = started;
+  await layStraights(started);
+  const connectors = vi.spyOn(container.get(LAYOUT_LINK), "connectors");
+  const hoverAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await answered(editor);
+  };
+  const told = async (act: () => void) => {
+    connectors.mockClear();
+    act();
+    await answered(editor);
+    await hoverAt(500, 0);
+    return connectors.mock.calls.flatMap(([call]) => {
+      if (call.op === "hold") return [];
+      if (call.op === "clear") return ["clear"];
+      return [`${call.words.length === 0 ? "lift" : "place"} ${call.placement}`];
+    });
+  };
+  editor.chooseItem(null);
+  await chosen(editor, "track-piece:ldraw:74746");
+  const pieces = editor.dump().laidTrack.length;
+  await hoverAt(500, 0);
+  const laid = await told(() => editor.click(0, 0, 0));
+  const undone = await told(() => editor.undo(0));
+
+  expect({ pieces, laid, undone }).toEqual({ pieces: 4, laid: ["place 4"], undone: ["lift 4"] });
+}, 120_000);
