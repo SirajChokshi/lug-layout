@@ -31,7 +31,11 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const MIRRORED = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const COLORS = [0, 1, 2];
 const IDLE_LIMIT_MS = 10_000;
-const BROWSER_WINDOW = { addEventListener: () => undefined };
+class ContrastObserver {
+  observe(): void {}
+  disconnect(): void {}
+}
+const BROWSER_WINDOW = { addEventListener: () => undefined, MutationObserver: ContrastObserver };
 
 function printedPart(): PartAsset {
   const mesh = triangle(PART_LDU);

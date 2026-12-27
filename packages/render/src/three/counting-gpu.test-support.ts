@@ -147,7 +147,7 @@ function gpuCanvas(view: unknown = null) {
     clientWidth: CANVAS_WIDTH_PX,
     clientHeight: CANVAS_HEIGHT_PX,
     style: {},
-    ownerDocument: { defaultView: view },
+    ownerDocument: { defaultView: view, documentElement: { getAttribute: () => null } },
     addEventListener: () => {},
     removeEventListener: () => {},
     getContext: () => context,
