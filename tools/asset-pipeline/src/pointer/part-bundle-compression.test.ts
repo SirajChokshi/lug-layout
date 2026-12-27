@@ -112,6 +112,13 @@ it("resumes a partial compression of every detail level, preserves content and m
       requests.length = 0;
       await compressPublishedPartBundle(pointer, store, MANIFEST, publicUrl);
       expect(requests).toEqual([`HEAD ${MARKER}`]);
+
+      objects.delete(MARKER);
+      requests.length = 0;
+      writes.length = 0;
+      await compressPublishedPartBundle(pointer, store, MANIFEST, publicUrl);
+      expect(writes).toEqual([MARKER]);
+      expect(requests.filter((request) => /^GET .*3001\..*glb$/u.test(request))).toEqual([]);
     },
   );
 });
