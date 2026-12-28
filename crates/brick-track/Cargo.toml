@@ -36,6 +36,10 @@ num-bigint.workspace = true
 serde_json.workspace = true
 
 [[test]]
+name = "piece_outline"
+required-features = ["joints"]
+
+[[test]]
 name = "rail_joints"
 required-features = ["joints"]
 

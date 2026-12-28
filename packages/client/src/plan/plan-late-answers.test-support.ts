@@ -98,6 +98,7 @@ function holdOver(service: PlanService, box: Float64Array): void {
     obstacle: false,
     offTables: false,
     overhangShownMm: 0,
+    trackOverhang: false,
     seam: false,
     reach: false,
   };

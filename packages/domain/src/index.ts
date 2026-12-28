@@ -346,7 +346,6 @@ export {
   BOX_MIN_Y,
   BOX_MIN_Z,
   BOX_STRIDE,
-  boundsMeetSeam,
   checkPlan,
   CoverageScratch,
   placementInside,

@@ -23,6 +23,12 @@ import { layoutConfig } from "../layout/layout-module.test-support.ts";
 const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const WINDOW_MOVES = 10_000;
+const OWN_TRACK_WINDOW_MOVES = 1_000;
+const JOINT_ON_THE_SEAM = 0;
+const ACROSS_THE_SEAM = 40;
+const END_ON_THE_EDGE = 960;
+const OVER_THE_EDGE = 1000;
+const OFF_THE_TABLES = 1760;
 const WARM_WINDOWS = 20;
 const WINDOWS = 5;
 const MAX_WINDOWS = 60;
@@ -60,6 +66,25 @@ const MY_SIDING = [
   "1 15 -200 -24 -200 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
   "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "",
+].join("\n");
+const MY_OWN_STRAIGHTS = [
+  "0 FILE my-own-straights.mpd",
+  "0 my-own-straights.mpd, two of a user's own 9V straights, end to end",
+  "0 Name: my-own-straights.mpd",
+  "0 Author: lug-layout tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+  "0 FILE my-straight.dat",
+  "0 my-straight.dat, the user's own part",
+  "0 Name: my-straight.dat",
+  "0 Author: lug-layout tests",
+  "0 !LDRAW_ORG Unofficial_Part",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat",
+  "1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+  "1 494 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
   "",
 ].join("\n");
 const STARTED: BackendInfo = {
@@ -138,6 +163,7 @@ async function started(): Promise<Started> {
   for (const [name, text] of [
     ["my-cottage.ldr", MY_COTTAGE],
     ["my-siding.ldr", MY_SIDING],
+    ["my-own-straights.mpd", MY_OWN_STRAIGHTS],
     ["my-two-feet.ldr", MY_TWO_FEET],
     ["my-narrow-foot.ldr", MY_NARROW_FOOT],
   ] as const) {
@@ -226,6 +252,56 @@ it("checks a user's own cottage held across a table's edge and in its middle, mo
     withThePlan: { middle: ALLOCATES_NOTHING, edge: ALLOCATES_NOTHING },
     overTheEdge: [{ kind: "overhang", mm: 8 }],
     inTheMiddle: [],
+  });
+}, 240_000);
+
+function heldAt(x: number) {
+  return { x, z: 0, yPlates: 0, rot: 0 };
+}
+
+function same(kind?: string) {
+  const hints = kind === undefined ? [] : [{ kind }];
+  return { alone: hints, together: hints };
+}
+
+it("checks a model of a user's own straights held at a table seam and a table's edge, move after move, allocating nothing in any window, and says the same of it moved with a cottage, with inlining off", async () => {
+  const { check, plans, models } = await started();
+  const straights = model(models, "my-own-straights.mpd");
+  const group = [{ placeable: straights }, { placeable: model(models, "my-cottage.ldr") }];
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 0, maxZ: 640 });
+  plans.drawTable({ minX: 0, minZ: -640, maxX: 1280, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 4096, roomDepthMm: 2048 });
+  const regions = plans.tableRegions();
+  const alone = (x: number) => check.hintsFor(straights, x, 0, 0, 0, regions);
+  const both = (x: number) => ({
+    alone: alone(x),
+    together: check.hintsForGroup(group, [heldAt(x), heldAt(640)], regions),
+  });
+  const windowsBetween = (from: number, to: number) => {
+    let move = 0;
+    return allocationWindows(() => void alone((move++ & 1) === 0 ? from : to), {
+      windowCalls: OWN_TRACK_WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
+      windows: WINDOWS,
+    });
+  };
+
+  expect({
+    windowsAtTheSeam: windowsBetween(JOINT_ON_THE_SEAM, ACROSS_THE_SEAM),
+    windowsAtTheEdge: windowsBetween(END_ON_THE_EDGE, OVER_THE_EDGE),
+    jointOnTheSeam: both(JOINT_ON_THE_SEAM),
+    acrossTheSeam: both(ACROSS_THE_SEAM),
+    endOnTheEdge: both(END_ON_THE_EDGE),
+    overTheEdge: both(OVER_THE_EDGE),
+    offTheTables: both(OFF_THE_TABLES),
+  }).toEqual({
+    windowsAtTheSeam: ALLOCATES_NOTHING,
+    windowsAtTheEdge: ALLOCATES_NOTHING,
+    jointOnTheSeam: same(),
+    acrossTheSeam: same("seam"),
+    endOnTheEdge: same(),
+    overTheEdge: same("trackOverhang"),
+    offTheTables: same("offTables"),
   });
 }, 240_000);
 

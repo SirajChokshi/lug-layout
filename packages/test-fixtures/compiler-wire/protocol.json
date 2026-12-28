@@ -1308,6 +1308,10 @@
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].status: string",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[]: object",
     "trackGeometry import-pieces geometry reply.result[].piece.kind: string",
+    "trackGeometry import-pieces geometry reply.result[].piece.outline: array",
+    "trackGeometry import-pieces geometry reply.result[].piece.outline[]: array",
+    "trackGeometry import-pieces geometry reply.result[].piece.outline[][]: array",
+    "trackGeometry import-pieces geometry reply.result[].piece.outline[][][]: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.headingHalfSteps: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.xLdu: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.zLdu: number",
@@ -1795,5 +1799,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 44
+  "protocol": 45
 }

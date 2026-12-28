@@ -3024,6 +3024,7 @@ const ImportedTrackPiece = v.strictObject({
   size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
   railTopY: ExactDecimalText,
+  outline: v.optional(PlanOutline),
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 

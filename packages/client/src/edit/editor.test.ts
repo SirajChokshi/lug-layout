@@ -63394,6 +63394,84 @@ describe("track read from a part's own geometry at import", () => {
     });
   }, 240_000);
 
+  it("judges each of a model's own straights by itself where two tables meet, held and placed, as it judges a 74746: a joint on the seam stands across nothing, and one straight over the seam stands across it", async () => {
+    const own = "my-straight.dat";
+    const official = "74746.dat";
+    let importer: StudsLandLaterImporter | null = null;
+    const { editor, backend, frame, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        importer = new StudsLandLaterImporter(
+          new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)),
+        );
+        bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      },
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 2560 });
+    plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 2560 });
+    const seams = (name: string) =>
+      plans
+        .issues(planId)
+        .filter(({ rule, message }) => /^(?:seam|trackSeam)$/u.test(rule) && message.includes(name))
+        .map(
+          ({ rule, message }) => `${rule}: ${message.split(";")[0]?.replace(/ \([^)]*\)/u, "")}`,
+        );
+    const judged = async (
+      name: string,
+      parts: ReadonlyArray<string>,
+      firstStraightAt: number,
+      z: number,
+    ) => {
+      const placements = parts.map(
+        (part, i) => `1 16 ${(2 * i + 1 - parts.length) * 160} 0 0 1 0 0 0 1 0 0 0 1 ${part}`,
+      );
+      const bytes = userPartFile(name, placements, [{ name: own, lines: nineVoltStraightBody() }]);
+      (importer as StudsLandLaterImporter | null)?.holdAgain();
+      expect(await editor.importModelFile({ name, bytes })).toBe(true);
+      await chosen(editor, editor.snapshot().modelImport?.item ?? "");
+      backend.aim(firstStraightAt + (parts.length - 1) * 160, z);
+      editor.pointerMove(0, 0);
+      (importer as StudsLandLaterImporter | null)?.release();
+      await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+      editor.pointerMove(0, 0);
+      const held = (await settledHover(editor, frame))?.plan;
+      editor.click(0, 0, 0);
+      return { held, placed: seams(name) };
+    };
+
+    expect({
+      mixedJoint: await judged("my-mixed-run.mpd", [own, official, own], 1120, 960),
+      ownJoint: await judged("my-own-pair.mpd", [own, own], 1120, 320),
+      ownAcross: await judged("my-crossing-pair.mpd", [own, own], 1280, 1600),
+      mixedAcross: await judged("my-crossing-run.mpd", [own, official, own], 1280, 2240),
+      officialAcross: await judged("my-inner-run.mpd", [own, official, own], 960, 1280),
+    }).toEqual({
+      mixedJoint: { held: [], placed: [] },
+      ownJoint: { held: [], placed: [] },
+      ownAcross: {
+        held: [{ kind: "seam" }],
+        placed: [
+          'trackSeam: Track carried by my-crossing-pair.mpd stands across the seam between tables "Table 1" and "Table 2"',
+        ],
+      },
+      mixedAcross: {
+        held: [{ kind: "seam" }],
+        placed: [
+          'trackSeam: Track carried by my-crossing-run.mpd stands across the seam between tables "Table 1" and "Table 2"',
+        ],
+      },
+      officialAcross: {
+        held: [{ kind: "seam" }],
+        placed: [
+          'trackSeam: Track carried by my-inner-run.mpd stands across the seam between tables "Table 1" and "Table 2"',
+        ],
+      },
+    });
+  }, 240_000);
+
   it("derives the library switch 2859c00 and a user's own 9V straight at import, both in system 74746 with unverified connectors, and drawn 9V track joins each exactly", async () => {
     const { editor, backend, report, state } = await importedModelTrack(
       "my-junction.mpd",
@@ -71303,91 +71381,122 @@ it("warns while a moved selection of a user's own run-frame model would cross a 
   expect(detail).toMatch(/would overhang the tables and stand across a table seam$/u);
 }, 240_000);
 
-it("judges a user's own run-frame track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables", async () => {
-  const { editor, backend, container, frame } = await startEditorImportingInThread();
-  const plans = container.get(PLAN_SERVICE);
-  const place = settledPlacer(editor, backend);
-  const file = async (name: string) =>
-    importUserFile(
-      editor,
-      name,
-      await readFile(new URL(`../../../import/test-data/${name}`, import.meta.url)),
+const OWN_TRACK_PARTS = [
+  { name: "my-straight.dat", stands: "74746.dat", lines: nineVoltStraightBody() },
+  {
+    name: "my-curve.dat",
+    stands: "74747.dat",
+    lines: [
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2867a.dat",
+      "1 494 0 0 0 1 0 0 0 1 0 0 0 1 u9610.dat",
+      "1 494 0 0 0 1 0 0 0 1 0 0 0 1 u9621.dat",
+    ],
+  },
+];
+
+function builtOfOwnTrack(name: string, official: Uint8Array): Uint8Array {
+  const placements = new TextDecoder()
+    .decode(official)
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("1 "))
+    .map((line) =>
+      OWN_TRACK_PARTS.reduce((text, part) => text.replace(part.stands, part.name), line),
     );
-  const run = await file("my-turned-r40-run.ldr");
-  const spur = await file("my-seam-run-and-turned-spur.ldr");
-  const plan = (tables: ReadonlyArray<LduRect>) => {
-    const planId = plans.createPlan({
-      name: "Tables",
-      roomWidthMm: 6000,
-      roomDepthMm: 6000,
-      originChunkX: -5,
-      originChunkZ: -5,
+  return userPartFile(name, placements, OWN_TRACK_PARTS);
+}
+
+it.each([
+  { track: "official track", built: (_: string, official: Uint8Array) => official },
+  { track: "track parts of the user's own", built: builtOfOwnTrack },
+])(
+  "judges a user's own run-frame model of $track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables",
+  async ({ built }) => {
+    const { editor, backend, container, frame } = await startEditorImportingInThread();
+    const plans = container.get(PLAN_SERVICE);
+    const place = settledPlacer(editor, backend);
+    const file = async (name: string) =>
+      importUserFile(
+        editor,
+        name,
+        built(name, await readFile(new URL(`../../../import/test-data/${name}`, import.meta.url))),
+      );
+    const run = await file("my-turned-r40-run.ldr");
+    const spur = await file("my-seam-run-and-turned-spur.ldr");
+    const plan = (tables: ReadonlyArray<LduRect>) => {
+      const planId = plans.createPlan({
+        name: "Tables",
+        roomWidthMm: 6000,
+        roomDepthMm: 6000,
+        originChunkX: -5,
+        originChunkZ: -5,
+      });
+      plans.activatePlan(planId);
+      plans.updatePlan(planId, { maxReachMm: 6000 });
+      for (const table of tables) plans.drawTable(table);
+      return planId;
+    };
+    const rows = async (planId: string) => {
+      await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+      return plans
+        .issues(planId)
+        .filter((issue) => ["trackSeam", "trackOffTable", "fit", "seam"].includes(issue.rule))
+        .map((issue) => `${issue.rule}: ${issue.message}`);
+    };
+    const r40Plan = plan([
+      { minX: -2560, minZ: -2240, maxX: 320, maxZ: 640 },
+      { minX: 320, minZ: -2240, maxX: 1600, maxZ: 640 },
+      { minX: -1280, minZ: 1280, maxX: -960, maxZ: 1440 },
+    ]);
+    await place(run, 320, -180);
+    await place(run, -1280, -180);
+    editor.chooseItem(null);
+    const curved = await rows(r40Plan);
+    const curvedPieces = editor.snapshot().track?.runFramePieces;
+    editor.undo(0);
+    editor.undo(0);
+    plans.removePlan(r40Plan);
+
+    const spurPlan = plan([
+      { minX: -800, minZ: -1280, maxX: 960, maxZ: 1120 },
+      { minX: 960, minZ: -1280, maxX: 1440, maxZ: 1120 },
+      { minX: -2880, minZ: 1120, maxX: -2720, maxZ: 1280 },
+    ]);
+    await place(spur, 60, 0);
+    editor.chooseItem(null);
+    const spurred = await rows(spurPlan);
+    editor.undo(0);
+    await chosen(editor, spur);
+    backend.aim(60, 0);
+    editor.pointerMove(0, 0);
+    await queueSettled(editor);
+    const heldChips = async () =>
+      (placementFeedback(editor.snapshot())?.lines ?? [])
+        .filter(({ kind }) => kind === "plan")
+        .map(({ text }) => text);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect((await heldChips()).join(" ")).toMatch(/table seam/);
+      },
+      { timeout: 60_000 },
+    );
+    const held = await heldChips();
+    editor.chooseItem(null);
+
+    expect({ curvedPieces, curved, spurred, held }).toEqual({
+      held: ["would overhang the tables and stand across a table seam"],
+      curvedPieces: 16,
+      curved: [
+        'trackSeam: Track carried by my-turned-r40-run.ldr (on Table 1, 113.5 studs from the left and 58.5 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+      ],
+      spurred: [
+        "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+        'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+      ],
     });
-    plans.activatePlan(planId);
-    plans.updatePlan(planId, { maxReachMm: 6000 });
-    for (const table of tables) plans.drawTable(table);
-    return planId;
-  };
-  const rows = async (planId: string) => {
-    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-    return plans
-      .issues(planId)
-      .filter((issue) => ["trackSeam", "trackOffTable", "fit", "seam"].includes(issue.rule))
-      .map((issue) => `${issue.rule}: ${issue.message}`);
-  };
-  const r40Plan = plan([
-    { minX: -2560, minZ: -2240, maxX: 320, maxZ: 640 },
-    { minX: 320, minZ: -2240, maxX: 1600, maxZ: 640 },
-    { minX: -1280, minZ: 1280, maxX: -960, maxZ: 1440 },
-  ]);
-  await place(run, 320, -180);
-  await place(run, -1280, -180);
-  editor.chooseItem(null);
-  const curved = await rows(r40Plan);
-  const curvedPieces = editor.snapshot().track?.runFramePieces;
-  editor.undo(0);
-  editor.undo(0);
-  plans.removePlan(r40Plan);
-
-  const spurPlan = plan([
-    { minX: -800, minZ: -1280, maxX: 960, maxZ: 1120 },
-    { minX: 960, minZ: -1280, maxX: 1440, maxZ: 1120 },
-    { minX: -2880, minZ: 1120, maxX: -2720, maxZ: 1280 },
-  ]);
-  await place(spur, 60, 0);
-  editor.chooseItem(null);
-  const spurred = await rows(spurPlan);
-  editor.undo(0);
-  await chosen(editor, spur);
-  backend.aim(60, 0);
-  editor.pointerMove(0, 0);
-  await queueSettled(editor);
-  const heldChips = async () =>
-    (placementFeedback(editor.snapshot())?.lines ?? [])
-      .filter(({ kind }) => kind === "plan")
-      .map(({ text }) => text);
-  await vi.waitFor(
-    async () => {
-      await frame();
-      expect((await heldChips()).join(" ")).toMatch(/table seam/);
-    },
-    { timeout: 60_000 },
-  );
-  const held = await heldChips();
-  editor.chooseItem(null);
-
-  expect({ curvedPieces, curved, spurred, held }).toEqual({
-    held: ["would overhang the tables and stand across a table seam"],
-    curvedPieces: 16,
-    curved: [
-      'trackSeam: Track carried by my-turned-r40-run.ldr (on Table 1, 113.5 studs from the left and 58.5 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
-    ],
-    spurred: [
-      "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
-      'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
-    ],
-  });
-}, 240_000);
+  },
+  240_000,
+);
 
 class CountingBroadcastChannel extends EventTarget {
   static opened = 0;

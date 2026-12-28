@@ -53,7 +53,7 @@ import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
   bodyMoveFindings,
-  carriedTrackCrossesSeam,
+  carriedTrackFacts,
   curveOutlineCrossesSeam,
   outlineMeetsObstacle,
   outlineOutOfReach,
@@ -81,7 +81,6 @@ import {
   EDGE_LINE,
   SEAM_FLOATS,
   SEAM_PAIR,
-  engineBoundsMeetSeam,
   freeTableEdges,
   type OpenFloor,
   tableSeams,
@@ -907,10 +906,6 @@ export function trackCrossesSeam(
   );
 }
 
-export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
-  return engineBoundsMeetSeam(seams.edges, bounds, offset);
-}
-
 function anyOutlineOffTable(
   coverage: CoverageContext,
   outlines: ReadonlyArray<TrackOutline>,
@@ -1017,6 +1012,7 @@ export interface HeldPlanFacts {
   obstacle: boolean;
   offTables: boolean;
   overhangShownMm: number;
+  trackOverhang: boolean;
   seam: boolean;
   reach: boolean;
 }
@@ -1144,8 +1140,9 @@ export function heldPlanFacts(
     if (fitBox !== null && !heldOffTable(ctx.coverage, fitBox, 0, scratch, out)) return false;
   }
   if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
-  if (trackAtOrigin !== null && !out.seam) {
-    out.seam = carriedTrackCrossesSeam(trackAtOrigin, ctx.coverage, ctx.seams, anchorX, anchorZ);
+  if (trackAtOrigin !== null) {
+    const measured = arm === FIT_MEASURED;
+    carriedTrackFacts(trackAtOrigin, ctx.coverage, ctx.seams, measured, anchorX, anchorZ, out);
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {

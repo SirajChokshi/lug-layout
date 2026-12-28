@@ -1,4 +1,9 @@
-import { TrackPiece, type ImportedTrackPart, type RollingSurface } from "@brr/schema/bundle";
+import {
+  TrackPiece,
+  type ImportedTrackPart,
+  type PlanOutline,
+  type RollingSurface,
+} from "@brr/schema/bundle";
 import type { ImportTrackContext } from "@brr/catalog";
 import { TrackGeometryResults } from "@brr/schema/compiler-replies";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -24,9 +29,13 @@ export interface PairedRails {
   readonly rails?: readonly [number, number];
 }
 
+export interface DerivedTrackPiece extends TrackPiece {
+  readonly outline?: PlanOutline;
+}
+
 export interface ImportedTrack {
   readonly parts: ReadonlyArray<ImportedTrackRow>;
-  readonly pieces: ReadonlyArray<TrackPiece>;
+  readonly pieces: ReadonlyArray<DerivedTrackPiece>;
   readonly placed: ReadonlyArray<PlacedTrackPart>;
   readonly paired?: ReadonlyArray<PairedRails>;
 }
@@ -75,10 +84,10 @@ function measuredAtImport(partId: string): string {
   return `measured at import from ${partId}, the user's own part, from its own end-face polygons`;
 }
 
-function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null {
+function derivedPiece(row: ImportedTrackRow, system: string): DerivedTrackPiece | null {
   const wire = row.piece;
   if (wire === undefined) return null;
-  return decodedOrThrow(
+  const piece = decodedOrThrow(
     decode(TrackPiece, {
       id: row.partId,
       part: row.partId,
@@ -101,6 +110,8 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
     }),
     `${row.partId} derived at import`,
   );
+  if (wire.outline === undefined) return piece;
+  return { ...piece, outline: wire.outline };
 }
 
 export function importedTrack(
@@ -116,7 +127,7 @@ export function importedTrack(
     if (partId === undefined) throw new Error(`the import asked for no part ${row.part}`);
     return { ...row, partId };
   });
-  const pieces: TrackPiece[] = [];
+  const pieces: DerivedTrackPiece[] = [];
   const placed: PlacedTrackPart[] = [];
   for (const row of parts) {
     const system = systemOf(row, candidates);
