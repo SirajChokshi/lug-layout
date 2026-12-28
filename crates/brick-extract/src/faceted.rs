@@ -468,14 +468,19 @@ fn faces(
         }
     }
     let mut found = Vec::new();
-    for ((_, inner, outer), patch) in patches {
+    for (&(level, inner, outer), patch) in &patches {
         let (hole, rim) = (&circles[inner], &circles[outer]);
         let drawn = if inner == outer {
             rim.area
         } else {
             rim.area - hole.area
         };
-        if (patch.area - drawn).abs() > AREA_TOLERANCE * drawn.max(1.0) {
+        let ears = patches
+            .get(&(level, outer, outer))
+            .filter(|ears| inner != outer && ears.facing == patch.facing)
+            .map_or(0.0, |ears| ears.area);
+        let whole = |area: f64| (area - drawn).abs() <= AREA_TOLERANCE * drawn.max(1.0);
+        if !whole(patch.area) && !whole(patch.area + ears) {
             continue;
         }
         found.push(FacetedRound {
