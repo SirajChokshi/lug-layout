@@ -31,34 +31,32 @@ export function carriedRunInput(
   runs: ReadonlyArray<TrackRun>,
   sourceOf: RunPieceSourceOf,
 ): CarriedRuns | null {
-  const encoded: number[] = [];
+  const encoded: number[] = [0];
   let count = 0;
   for (const run of runs) {
-    const pieces: number[] = [];
+    const { lowX, lowZ, highX, highZ } = run.originStuds;
+    const start = encoded.length;
+    encoded.push(lowX * STUD_LDU, lowZ * STUD_LDU, highX * STUD_LDU, highZ * STUD_LDU, 0);
     let kept = 0;
     for (const piece of run.pieces) {
       const source = sourceOf(piece.catalogIndex);
       if (source === null) continue;
-      pushPiece(pieces, piece, source);
+      pushPiece(encoded, piece, source);
       kept++;
     }
-    if (kept === 0) continue;
-    const { lowX, lowZ, highX, highZ } = run.originStuds;
-    encoded.push(
-      lowX * STUD_LDU,
-      lowZ * STUD_LDU,
-      highX * STUD_LDU,
-      highZ * STUD_LDU,
-      kept,
-      ...pieces,
-    );
+    if (kept === 0) {
+      encoded.length = start;
+      continue;
+    }
+    encoded[start + 4] = kept;
     count++;
   }
   if (count === 0) return null;
+  encoded[0] = count;
   const frameWords: number[] = [];
   pushPose(frameWords, frame);
   return carriedRuns({
     frame: Float64Array.from(frameWords),
-    runs: Float64Array.from([count, ...encoded]),
+    runs: Float64Array.from(encoded),
   });
 }

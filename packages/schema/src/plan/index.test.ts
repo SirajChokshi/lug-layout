@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
+  WORLD_FILE_REASON,
   canonicalJson,
   importRef,
   readWorldArchive,
@@ -195,17 +196,21 @@ describe("plan archive files", () => {
     });
   });
 
-  it("opened as a world, are refused as not a world file instead of as a world from a newer version of the app", () => {
-    expect(readWorldArchive(planFiles())).toEqual({
-      ok: false,
-      issues: [
-        {
-          path: `${MANIFEST_FILE}.format`,
-          message: `is "brr.plan", not "brr.world": this isn't a Brick Railroad world file this app reads`,
-        },
-      ],
-    });
-  });
+  it.each([1, 2, 3, 4, PLAN_SCHEMA_VERSION])(
+    "at schema %i opened as a world, are refused as a plan file",
+    (schemaVersion) => {
+      expect(readWorldArchive(withManifest(planFiles(), { schemaVersion }))).toEqual({
+        ok: false,
+        issues: [
+          {
+            path: `${MANIFEST_FILE}.format`,
+            message: `is "brr.plan", not "brr.world": this isn't a Brick Railroad world file this app reads`,
+            code: WORLD_FILE_REASON.plan,
+          },
+        ],
+      });
+    },
+  );
 
   it("still read a plan file written at schema 4 as it was written, byte for byte but for the schema number", () => {
     const files = withManifest(showPlanFiles([uncoloredPiece]), { schemaVersion: 4 });

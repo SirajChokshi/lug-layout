@@ -191,6 +191,8 @@ export type ImportedFileResult =
 const NOT_A_MODEL_REASON: Readonly<Record<Exclude<ChosenFileKind, "model">, ReasonCode>> = {
   plan: REASON.planFile,
   world: REASON.worldFile,
+  zip: REASON.zipFile,
+  map: REASON.mapFile,
   other: REASON.notAModelFile,
 };
 

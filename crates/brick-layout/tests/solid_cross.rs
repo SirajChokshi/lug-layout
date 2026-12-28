@@ -1,6 +1,9 @@
 use brick_layout::solid_contact::{
-    Bounds, Matrix, PartSolid, SolidTable, StudSolid, Triangle, PROBE_RAYS, TRIANGLE_FLOATS,
+    Bounds, Engagement, Matrix, PartSolid, SolidTable, StudSolid, Triangle, PROBE_RAYS,
+    TRIANGLE_FLOATS,
 };
+use brick_math::trig::{cos, sin};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 type Point = [f64; 3];
 
@@ -93,6 +96,36 @@ fn studded_plate() -> PartSolid {
     }
 }
 
+fn studded_brick() -> PartSolid {
+    let mut brick = solid(
+        [-10.0, -24.0, -10.0],
+        [10.0, 0.0, 10.0],
+        Some(([-6.0, -20.0, -6.0], [6.0, -4.0, 6.0])),
+    );
+    brick.triangles.extend(shell(STUD_LO, STUD_HI, true));
+    brick.bounds[4] = STUD_HI[1];
+    brick.stud_frames.push(IDENTITY);
+    brick.stud_primitive.push(0);
+    brick
+}
+
+fn blocks_in_one_part(blocks: &[(Point, Point)]) -> PartSolid {
+    let triangles: Vec<Triangle> = blocks
+        .iter()
+        .flat_map(|&(lo, hi)| shell(lo, hi, false))
+        .collect();
+    PartSolid {
+        bounds: bounds(
+            [0, 1, 2].map(|k| blocks.iter().map(|b| b.0[k]).fold(f64::INFINITY, f64::min)),
+            [0, 1, 2].map(|k| blocks.iter().map(|b| b.1[k]).fold(-f64::INFINITY, f64::max)),
+        ),
+        body_triangles: triangles.len(),
+        triangles,
+        stud_frames: Vec::new(),
+        stud_primitive: Vec::new(),
+    }
+}
+
 fn table_of(solids: Vec<PartSolid>) -> SolidTable {
     let stud = StudSolid {
         bounds: bounds(STUD_LO, STUD_HI),
@@ -110,6 +143,24 @@ fn cross(table: &mut SolidTable, a: usize, at: &Matrix, b: usize, bt: &Matrix) -
     let back = table.cross(b, bt, a, at).expect("both parts are loaded");
     assert_eq!(there, back, "the verdict depends on which solid is first");
     there
+}
+
+fn refused_beside_a_tilted_joint(
+    table: &mut SolidTable,
+    a: usize,
+    at: &Matrix,
+    b: usize,
+    bt: &Matrix,
+    joint: Option<Engagement>,
+) -> bool {
+    let there = table.cross_waiving(a, at, b, bt, joint.as_ref());
+    let joint_from_b = joint.map(|j| Engagement {
+        held_male: !j.held_male,
+        ..j
+    });
+    let back = table.cross_waiving(b, bt, a, at, joint_from_b.as_ref());
+    assert_eq!(there, back, "the verdict depends on which solid is first");
+    there.expect("both parts are loaded")
 }
 
 #[test]
@@ -137,6 +188,30 @@ fn cubes_cross_only_where_their_insides_meet_along_every_axis_and_in_every_frame
                     &frame(&rows, shifted),
                 );
                 assert_eq!(found, crosses, "offset {offset} on axis {axis} in {rows:?}");
+            }
+        }
+    }
+}
+
+fn yawed(yaw: f64, [x, y, z]: Point) -> Matrix {
+    let (c, s) = (cos(yaw), sin(yaw));
+    let at = [c * x - s * z, y, s * x + c * z];
+    frame(&[c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0], at)
+}
+
+#[test]
+fn a_wagon_is_clear_of_a_wall_flush_with_either_side_of_it_whichever_way_its_track_runs() {
+    let wagon = solid([-190.0, 20.0, -80.0], [190.0, 44.0, 80.0], None);
+    let wall = solid([-40.0, 0.0, -20.0], [40.0, 72.0, 20.0], None);
+    let mut table = table_of(vec![wagon, wall]);
+    for yaw in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
+        for side in [-1.0, 1.0] {
+            for (beside, crosses) in [(100.0, false), (99.99, true)] {
+                let standing = yawed(yaw, [640.0, 1.0, 320.0]);
+                let place = yawed(yaw, [660.0, 0.0, 320.0 + side * beside]);
+                let snapped = place.map(|v| (v * 100.0).round() / 100.0);
+                let found = cross(&mut table, 0, &standing, 1, &snapped);
+                assert_eq!(found, crosses, "{beside} on side {side} at yaw {yaw}");
             }
         }
     }
@@ -194,6 +269,21 @@ fn a_slab_laid_flush_beside_another_of_its_height_crosses_it_only_where_they_ove
         1,
         &frame(&IDENTITY, [40.0, 0.0, 0.0])
     ));
+}
+
+#[test]
+fn a_slanted_beam_slid_along_itself_crosses_the_beam_it_lay_on_until_it_is_past_its_end() {
+    let beam = || solid([-50.0, -9.0, 0.0], [50.0, 9.0, 20.0], None);
+    let mut table = table_of(vec![beam(), beam()]);
+    let slope = [0.8, -0.6, 0.0, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let at = frame(&slope, [640.0, 24.0, 320.0]);
+    for (slid, crosses) in [(0.0, true), (20.0, true), (40.0, true), (100.0, false)] {
+        let past = frame(&slope, [640.0 + 0.8 * slid, 24.0 + 0.6 * slid, 320.0]);
+        for (one, other) in [(&at, &past), (&past, &at)] {
+            let found = table.cross_waiving(0, one, 1, other, None);
+            assert_eq!(found, Some(crosses), "slid {slid}");
+        }
+    }
 }
 
 #[test]
@@ -268,4 +358,76 @@ fn what_sits_in_a_stud_or_in_the_plate_under_it_crosses_and_what_rests_on_its_to
     ]
     .map(|place| cross(&mut table, 0, &at, 1, &frame(&IDENTITY, place)));
     assert_eq!(verdicts, [true, false, false, true]);
+}
+
+#[test]
+fn a_tilted_joint_between_two_models_lets_their_bricks_touch_but_not_share_space() {
+    const BRICK: usize = 0;
+    const TILE_IN_ITS_TOP: usize = 1;
+    const LONG_SLAB: usize = 2;
+    let mut table = table_of(vec![
+        studded_brick(),
+        solid([-10.0, -4.0, -10.0], [10.0, 0.0, 10.0], None),
+        solid([-20.0, -8.0, -10.0], [20.0, 0.0, 10.0], None),
+    ]);
+    let wall = frame(&IDENTITY, [40.0, -16.0, 8.0]);
+    let refused = [
+        ("the same brick", BRICK, BRICK, [0.0, 0.0, 0.0]),
+        ("a tile in its top", BRICK, TILE_IN_ITS_TOP, [0.0, 0.0, 0.0]),
+        (
+            "a slab slid half off",
+            LONG_SLAB,
+            LONG_SLAB,
+            [20.0, 0.0, 0.0],
+        ),
+        ("a brick beside it", BRICK, BRICK, [20.0, 0.0, 0.0]),
+        ("a brick on its stud", BRICK, BRICK, [0.0, 24.0, 0.0]),
+        ("a tile on its top", BRICK, TILE_IN_ITS_TOP, [0.0, 4.0, 0.0]),
+        ("a slab end to end", LONG_SLAB, LONG_SLAB, [40.0, 0.0, 0.0]),
+    ]
+    .map(|(name, mine, theirs, [x, y, z])| {
+        let placed = frame(&IDENTITY, [40.0 + x, y - 16.0, 8.0 + z]);
+        let refused = refused_beside_a_tilted_joint(&mut table, mine, &wall, theirs, &placed, None);
+        (name, refused)
+    });
+    assert_eq!(
+        refused,
+        [
+            ("the same brick", true),
+            ("a tile in its top", true),
+            ("a slab slid half off", true),
+            ("a brick beside it", false),
+            ("a brick on its stud", false),
+            ("a tile on its top", false),
+            ("a slab end to end", false),
+        ]
+    );
+}
+
+#[test]
+fn a_pole_gripped_by_its_clip_is_clear_until_its_foot_lies_inside_the_clip_s_brick() {
+    let pole = ([-4.0, -4.0, -40.0], [4.0, 4.0, 40.0]);
+    let clip_with_a_brick = blocks_in_one_part(&[
+        ([-7.5, -4.0, -4.0], [-3.5, 4.0, 4.0]),
+        ([3.5, -4.0, -4.0], [7.5, 4.0, 4.0]),
+        ([-10.0, -10.0, 20.0], [10.0, -4.0, 40.0]),
+    ]);
+    let mut table = table_of(vec![
+        clip_with_a_brick,
+        blocks_in_one_part(&[pole]),
+        blocks_in_one_part(&[pole, ([-6.0, -8.0, 24.0], [6.0, -4.0, 36.0])]),
+    ]);
+    let at = frame(&IDENTITY, [0.0, 0.0, 0.0]);
+    let grip = Engagement {
+        at: [0.0, 0.0, 0.0],
+        axis: [0.0, 0.0, 1.0],
+        radius: 4.0,
+        reach: 4.0,
+        held_male: false,
+    };
+    let refused = [1, 2].map(|pole| {
+        [None, Some(grip)]
+            .map(|joint| refused_beside_a_tilted_joint(&mut table, 0, &at, pole, &at, joint))
+    });
+    assert_eq!(refused, [[true, false], [true, true]]);
 }

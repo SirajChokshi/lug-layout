@@ -315,6 +315,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
+  [REASON.partUnread]:
+    "part of this world can't be read back in this browser, so it's read-only; open a saved version (File > Versions), or export it and open that file",
   [REASON.otherTabKeptEditing]:
     "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
   [REASON.savedElsewhere]:
@@ -375,6 +377,12 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
   [REASON.planFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a plan file: open it with File > Open a plan file (.brrplan.zip)… or add it with File > Add a world or plan file to this world…`,
+  [REASON.zipFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a zip: unzip it and add the model files inside, or open it with File > Import a world (.brr.zip)… if Brick Railroad saved it`,
+  [REASON.mapFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a BlueBrick map: open it with File > Import a BlueBrick map…`,
+  [REASON.besideMap]: ({ subjects }) =>
+    `${namesOf(subjects)} ${subjects.length === 1 ? "was" : "were"} left out, because a BlueBrick map opens on its own: drop ${subjects.length === 1 ? "it" : "them"} again separately`,
   [REASON.importRunning]: "an import is still running",
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
@@ -674,6 +682,9 @@ const NAMES_ITS_FILE: ReadonlySet<string> = new Set([
   REASON.notAModelFile,
   REASON.worldFile,
   REASON.planFile,
+  REASON.zipFile,
+  REASON.mapFile,
+  REASON.besideMap,
   REASON.importCancelled,
 ]);
 

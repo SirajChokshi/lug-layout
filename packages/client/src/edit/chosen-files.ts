@@ -39,7 +39,7 @@ export async function withFolderModels(
   });
 }
 
-export type ChosenFileKind = "model" | "plan" | "world" | "other";
+export type ChosenFileKind = "model" | "plan" | "world" | "zip" | "map" | "other";
 
 export interface ImportedFiles {
   readonly held: string | null;
@@ -52,11 +52,14 @@ export const LAYOUT_FILE_ACCEPT = ".ldr,.mpd";
 
 const MODEL_FILE = /\.(?:dat|io|ldr|mpd)$/iu;
 const PLAN_FILE = /\.brrplan[^.]*\.zip$/iu;
-const WORLD_FILE = /\.zip$/iu;
+const WORLD_FILE = /\.brr[^.]*\.zip$/iu;
+const ZIP_FILE = /\.zip$/iu;
 export const BLUEBRICK_MAP_FILE = /\.bbm$/iu;
 
 export function chosenFileKind(name: string): ChosenFileKind {
   if (MODEL_FILE.test(name)) return "model";
   if (PLAN_FILE.test(name)) return "plan";
-  return WORLD_FILE.test(name) ? "world" : "other";
+  if (WORLD_FILE.test(name)) return "world";
+  if (ZIP_FILE.test(name)) return "zip";
+  return BLUEBRICK_MAP_FILE.test(name) ? "map" : "other";
 }

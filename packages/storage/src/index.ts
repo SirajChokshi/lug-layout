@@ -27,7 +27,7 @@ export type { IWorldDeletions } from "./world-deletions.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
 export type { IWorldSaves, WorldNotice } from "./world-saves.ts";
 export { openDatabase } from "./indexed-db.ts";
-export { SAVED_COVERAGE_DATABASE } from "./stored-data.ts";
+export { SAVED_COVERAGE_DATABASE, StoredDataSourceGone } from "./stored-data.ts";
 export type {
   BringProgress,
   BroughtLayouts,
@@ -52,6 +52,7 @@ export {
   type StoredImport,
   type StoredName,
   type StoredNames,
+  type PartlyReadWorld,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,

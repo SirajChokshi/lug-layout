@@ -1790,11 +1790,13 @@ export function commandBlocker(
         ? null
         : nothingToDo(REASON.nothingSelected);
     case "undo":
-      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (snapshot.readOnly && snapshot.history.undo !== "ruler")
+        return refused(readOnlyReason(snapshot));
       if (unfinished(snapshot)) return null;
       return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
     case "redo":
-      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (snapshot.readOnly && snapshot.history.redo !== "ruler")
+        return refused(readOnlyReason(snapshot));
       if (unfinished(snapshot)) return null;
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":

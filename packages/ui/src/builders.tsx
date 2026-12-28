@@ -2,6 +2,7 @@ import {
   LAYER_NAME_MAX_LENGTH,
   type BuilderHoldings,
   inventoryViews,
+  unreadFileText,
   type IBomService,
   type IBuilderColours,
   type IContributorRoster,
@@ -382,9 +383,7 @@ function BuilderInventory({
               const csv = await file.text();
               if (unchanged()) keep(roster.setInventory(builder.id, { name: file.name, csv }));
             } catch {
-              setIssue(
-                `${file.name} couldn't be read: check it's still on this device, then try again`,
-              );
+              setIssue(unreadFileText(file.name));
             } finally {
               input.value = "";
             }

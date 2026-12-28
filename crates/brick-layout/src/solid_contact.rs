@@ -1,8 +1,12 @@
+#[cfg(test)]
+mod every_face;
+mod face_planes;
 mod ray_grid;
 mod surface_tree;
 
 use std::cell::OnceCell;
 
+use face_planes::FacePlanes;
 use ray_grid::RayGrid;
 use surface_tree::SurfaceTree;
 
@@ -46,10 +50,13 @@ const NOWHERE: Bounds = [
     f64::NEG_INFINITY,
 ];
 const BOX_SLACK_LDU: f64 = 1e-3;
+const TOUCH_LDU: f64 = brick_math::identify::JOIN_REPRESENTATION_EPSILON_LDU;
 const UNPROBED: f64 = f64::INFINITY;
+const CONTACT_DEPTH_LDU: f64 = 1.0 / crate::units::SIXTEENTHS_PER_LDU as f64;
 const VERDICT_SLOTS: usize = 1024;
 const RELATIVE_FLOATS: usize = 2 * MATRIX_FLOATS;
 const RAY_TERM_FLOATS: usize = 13;
+const BLOCK: usize = 8;
 
 pub type Matrix = [f64; MATRIX_FLOATS];
 pub type Bounds = [f64; BOX_FLOATS];
@@ -77,6 +84,11 @@ impl Engagement {
         let across = [0, 1, 2].map(|k| d[k] - along * self.axis[k] / length);
         let radius = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
         (along, radius)
+    }
+
+    fn holds(&self, p: Point) -> bool {
+        let (along, radius) = self.polar(p);
+        along.abs() <= self.reach && radius <= self.radius
     }
 
     fn collar(mut self, female: &PartSolid, mf: &Matrix, male: &PartSolid, mm: &Matrix) -> Self {
@@ -142,15 +154,26 @@ struct Loaded {
     solid: PartSolid,
     first: Point,
     prepared: OnceCell<Prepared>,
+    stud_blocks: Vec<Bounds>,
     stud_bounds: Bounds,
     surface: OnceCell<SurfaceTree>,
+    face_planes: OnceCell<FacePlanes>,
+    studless: OnceCell<Box<Loaded>>,
 }
 
 impl Loaded {
     fn new(solid: PartSolid, primitives: &[Primitive], first: Point) -> Self {
+        let studs = solid.stud_frames.chunks(BLOCK);
+        let studs = studs.zip(solid.stud_primitive.chunks(BLOCK));
+        let stud_blocks: Vec<Bounds> = studs
+            .map(|(frames, own)| grown(&stud_bounds(frames, own, primitives), BOX_SLACK_LDU))
+            .collect();
         Self {
-            stud_bounds: grown(&stud_bounds(&solid, primitives), BOX_SLACK_LDU),
+            stud_bounds: enclosing(&stud_blocks),
+            stud_blocks,
             surface: OnceCell::new(),
+            face_planes: OnceCell::new(),
+            studless: OnceCell::new(),
             prepared: OnceCell::new(),
             first,
             solid,
@@ -172,6 +195,46 @@ impl Loaded {
     fn surface(&self) -> &SurfaceTree {
         self.surface
             .get_or_init(|| SurfaceTree::new(&self.solid.triangles, self.solid.body_triangles))
+    }
+
+    fn face_planes(&self) -> &FacePlanes {
+        self.face_planes.get_or_init(|| {
+            let bounds = self
+                .prepared()
+                .triangle_boxes
+                .iter()
+                .fold(self.solid.bounds, |a, b| around(&a, b));
+            FacePlanes::new(&self.solid.triangles, &bounds)
+        })
+    }
+
+    fn studless(&self) -> &Loaded {
+        let solid = &self.solid;
+        if solid.body_triangles == solid.triangles.len() && solid.stud_frames.is_empty() {
+            return self;
+        }
+        self.studless.get_or_init(|| {
+            let body = PartSolid {
+                bounds: solid.bounds,
+                triangles: solid.triangles[..solid.body_triangles].to_vec(),
+                body_triangles: solid.body_triangles,
+                stud_frames: Vec::new(),
+                stud_primitive: Vec::new(),
+            };
+            Box::new(Loaded::new(body, &[], self.first))
+        })
+    }
+
+    fn nearest_along(&self, skip: usize, p: Point, d: Point) -> f64 {
+        let triangles = &self.solid.triangles;
+        let planes = self.face_planes();
+        let Some(farthest) = planes.farthest(d) else {
+            return nearest_hit(triangles.iter().enumerate(), skip, f64::INFINITY, p, d);
+        };
+        let edge_on = planes.edge_on(p, d).map(|t| (t, &triangles[t]));
+        let nearest = nearest_hit(edge_on, skip, farthest, p, d);
+        let slack = planes.slack();
+        self.surface().nearest_along(skip, p, d, slack, nearest)
     }
 }
 
@@ -198,6 +261,8 @@ struct Scratch {
     kept: Vec<usize>,
     moved: Vec<Triangle>,
     moved_from: Vec<usize>,
+    moved_boxes: Vec<Bounds>,
+    moved_blocks: Vec<Bounds>,
 }
 
 pub struct SolidTable {
@@ -290,7 +355,7 @@ impl SolidTable {
     }
 
     fn cross_waiving_now(
-        &mut self,
+        &self,
         a: usize,
         ma: &Matrix,
         b: usize,
@@ -308,39 +373,50 @@ impl SolidTable {
                 w.collar(&loaded_a.solid, ma, &loaded_b.solid, mb)
             }
         });
-        let outside = |solid: &PartSolid| PartSolid {
-            bounds: solid.bounds,
-            triangles: solid.triangles[..solid.body_triangles].to_vec(),
-            body_triangles: 0,
-            stud_frames: solid.stud_frames.clone(),
-            stud_primitive: solid.stud_primitive.clone(),
+        let (a, b, waiver) = (loaded_a.studless(), loaded_b.studless(), waiver.as_ref());
+        if Self::surfaces_cross(a, ma, b, mb, waiver)? {
+            return Some(true);
+        }
+        let shared = Shared {
+            rays: &self.rays,
+            primitives: &[],
         };
-        let mut kept_a = outside(&loaded_a.solid);
-        let mut kept_b = outside(&loaded_b.solid);
-        kept_a.body_triangles = kept_a.triangles.len();
-        kept_b.body_triangles = kept_b.triangles.len();
-        let slot_a = self.parts.len();
-        self.load(slot_a, kept_a);
-        self.load(slot_a + 1, kept_b);
-        let crosses = self.surfaces_cross(slot_a, ma, slot_a + 1, mb, waiver.as_ref());
-        self.parts.truncate(slot_a);
-        self.probes.truncate(slot_a);
-        self.verdicts.fill(EMPTY_VERDICT);
-        crosses
+        Some(
+            Self::holds_material_of(&shared, (a, ma), (b, mb), waiver)
+                || Self::holds_material_of(&shared, (b, mb), (a, ma), waiver),
+        )
+    }
+
+    fn holds_material_of(
+        shared: &Shared,
+        (outer, outer_at): (&Loaded, &Matrix),
+        (inner, inner_at): (&Loaded, &Matrix),
+        waiver: Option<&Engagement>,
+    ) -> bool {
+        let Some(to_outer) = invert_affine(outer_at) else {
+            return false;
+        };
+        let inner_to_outer = compose_affine(&to_outer, inner_at);
+        inner.solid.triangles.iter().any(|face| {
+            let centre = centroid(face);
+            facing(face).is_some_and(|across| {
+                [CONTACT_DEPTH_LDU, -CONTACT_DEPTH_LDU].iter().any(|depth| {
+                    let beside = [0, 1, 2].map(|k| centre[k] + across[k] * depth);
+                    place_in(shared, outer, posed_point(&inner_to_outer, beside)) == INSIDE
+                        && place_in(shared, inner, beside) == INSIDE
+                        && !waiver.is_some_and(|w| w.holds(posed_point(inner_at, beside)))
+                })
+            })
+        })
     }
 
     fn surfaces_cross(
-        &self,
-        a: usize,
+        loaded_a: &Loaded,
         ma: &Matrix,
-        b: usize,
+        loaded_b: &Loaded,
         mb: &Matrix,
         waiver: Option<&Engagement>,
     ) -> Option<bool> {
-        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
-        else {
-            return None;
-        };
         let inverse_a = invert_affine(ma)?;
         let b_to_a = compose_affine(&inverse_a, mb);
         let b_box_in_a = posed_box_bounds(&b_to_a, &loaded_b.solid.bounds);
@@ -388,11 +464,9 @@ impl SolidTable {
                 let q = &moved[index];
                 if triangle_bounds_meet(p, q) && triangles_cross(p, q) {
                     if let Some(w) = waiver {
-                        let inside = crossing_points(p, q).into_iter().all(|local| {
-                            let world = transform_point(ma, local[0], local[1], local[2]);
-                            let (along, radius) = w.polar(world);
-                            along.abs() <= w.reach && radius <= w.radius
-                        });
+                        let inside = crossing_points(p, q)
+                            .into_iter()
+                            .all(|local| w.holds(posed_point(ma, local)));
                         if inside {
                             continue;
                         }
@@ -465,6 +539,8 @@ impl SolidTable {
             kept,
             moved,
             moved_from,
+            moved_boxes,
+            moved_blocks,
         } = scratch;
         let boxes_a = &loaded_a.prepared().triangle_boxes;
         let boxes_b = &loaded_b.prepared().triangle_boxes;
@@ -477,6 +553,7 @@ impl SolidTable {
         let a_box_in_b = grown(&posed_box_bounds(a_to_b, &solid_a.bounds), BOX_SLACK_LDU);
         moved.clear();
         moved_from.clear();
+        moved_boxes.clear();
         for (t, triangle) in solid_b.triangles.iter().enumerate() {
             if !bounds_meet(&boxes_b[t], &a_box_in_b) {
                 continue;
@@ -491,18 +568,24 @@ impl SolidTable {
                 );
                 placed[v * AXES..v * AXES + AXES].copy_from_slice(&corner);
             }
-            if triangle_meets_box(&placed, &solid_a.bounds) {
+            let bounds = triangle_bounds(&placed);
+            if bounds_meet(&bounds, &solid_a.bounds) {
                 moved.push(placed);
                 moved_from.push(t);
+                moved_boxes.push(bounds);
             }
         }
-        for &t in kept.iter() {
-            let p = &solid_a.triangles[t];
-            for q in moved.iter() {
-                if triangle_bounds_meet(p, q) && triangles_cross(p, q) {
-                    return true;
-                }
-            }
+        moved_blocks.clear();
+        moved_blocks.extend(moved_boxes.chunks(BLOCK).map(enclosing));
+        if faces_cross(
+            &solid_a.triangles,
+            boxes_a,
+            kept,
+            moved,
+            moved_boxes,
+            moved_blocks,
+        ) {
+            return true;
         }
         for (q, &t) in moved.iter().zip(moved_from.iter()) {
             let centre = centroid(q);
@@ -521,6 +604,19 @@ impl SolidTable {
         }
         false
     }
+}
+
+fn facing(triangle: &Triangle) -> Option<Point> {
+    let [ax, ay, az, bx, by, bz, cx, cy, cz] = *triangle;
+    let along = |x, y, z| [x - ax, y - ay, z - az];
+    brick_math::vec3::unit(brick_math::vec3::cross(
+        along(bx, by, bz),
+        along(cx, cy, cz),
+    ))
+}
+
+fn posed_point(m: &Matrix, [x, y, z]: Point) -> Point {
+    transform_point(m, x, y, z)
 }
 
 fn segment_hits(from: Point, to: Point, t: &Triangle) -> Option<Point> {
@@ -702,8 +798,13 @@ fn outside_unit(u: f64) -> bool {
     u < 0.0 || u > 1.0
 }
 
-fn straddles(a: f64, b: f64, c: f64) -> bool {
-    (a > 0.0 || b > 0.0 || c > 0.0) && (a < 0.0 || b < 0.0 || c < 0.0)
+fn touch_of(normal: Point) -> f64 {
+    TOUCH_LDU * brick_math::vec3::norm(normal)
+}
+
+fn straddles([a, b, c]: Point, normal: Point) -> bool {
+    let touch = touch_of(normal);
+    (a > touch || b > touch || c > touch) && (a < -touch || b < -touch || c < -touch)
 }
 
 fn span_edge(span: &mut (f64, f64), ta: f64, da: f64, tb: f64, db: f64) {
@@ -745,7 +846,7 @@ fn triangles_cross(p: &Triangle, q: &Triangle) -> bool {
     let dp0 = nx * (p0x - q0x) + ny * (p0y - q0y) + nz * (p0z - q0z);
     let dp1 = nx * (p1x - q0x) + ny * (p1y - q0y) + nz * (p1z - q0z);
     let dp2 = nx * (p2x - q0x) + ny * (p2y - q0y) + nz * (p2z - q0z);
-    if !straddles(dp0, dp1, dp2) {
+    if !straddles([dp0, dp1, dp2], [nx, ny, nz]) {
         return false;
     }
     let cx = p1x - p0x;
@@ -760,7 +861,7 @@ fn triangles_cross(p: &Triangle, q: &Triangle) -> bool {
     let dq0 = mx * (q0x - p0x) + my * (q0y - p0y) + mz * (q0z - p0z);
     let dq1 = mx * (q1x - p0x) + my * (q1y - p0y) + mz * (q1z - p0z);
     let dq2 = mx * (q2x - p0x) + my * (q2y - p0y) + mz * (q2z - p0z);
-    if !straddles(dq0, dq1, dq2) {
+    if !straddles([dq0, dq1, dq2], [mx, my, mz]) {
         return false;
     }
     let lx = my * nz - mz * ny;
@@ -782,7 +883,7 @@ fn triangles_cross(p: &Triangle, q: &Triangle) -> bool {
         ],
         [dq0, dq1, dq2],
     );
-    js_max(p_lo, q_lo) < js_min(p_hi, q_hi)
+    js_min(p_hi, q_hi) - js_max(p_lo, q_lo) > touch_of([lx, ly, lz])
 }
 
 fn ray_terms(triangle: &Triangle, d: &Point) -> RayTerms {
@@ -835,10 +936,10 @@ fn crossings(terms: impl Iterator<Item = RayTerms>, p: Point, d: &Point) -> i32 
             continue;
         }
         let along = (e2x * qx + e2y * qy + e2z * qz) / det;
-        if along < 0.0 {
+        if along < -TOUCH_LDU {
             continue;
         }
-        if along == 0.0 {
+        if along <= TOUCH_LDU {
             return ON_SURFACE;
         }
         if u == 0.0 || v == 0.0 || u + v == 1.0 {
@@ -895,7 +996,11 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
     if !within(&loaded.stud_bounds, p) {
         return place;
     }
-    for (frame, &primitive) in solid.stud_frames.iter().zip(&solid.stud_primitive) {
+    let studs = solid.stud_primitive.chunks(BLOCK);
+    let studs = solid.stud_frames.chunks(BLOCK).zip(studs);
+    let near = loaded.stud_blocks.iter().zip(studs);
+    let near = near.filter(|(bounds, _)| within(bounds, p));
+    for (frame, &primitive) in near.flat_map(|(_, (frames, own))| frames.iter().zip(own)) {
         let Some(primitive) = shared.primitives.get(primitive as usize) else {
             continue;
         };
@@ -919,11 +1024,16 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
     place
 }
 
-fn nearest_along(triangles: &[Triangle], skip: usize, p: Point, d: Point) -> f64 {
+fn nearest_hit<'a>(
+    triangles: impl Iterator<Item = (usize, &'a Triangle)>,
+    skip: usize,
+    mut nearest: f64,
+    p: Point,
+    d: Point,
+) -> f64 {
     let [px, py, pz] = p;
     let [dx, dy, dz] = d;
-    let mut nearest = f64::INFINITY;
-    for (t, triangle) in triangles.iter().enumerate() {
+    for (t, triangle) in triangles {
         if t == skip {
             continue;
         }
@@ -989,7 +1099,7 @@ fn probe_inside(shared: &Shared, loaded: &Loaded, t: usize) -> Option<Point> {
             side * (e1z * e2x - e1x * e2z),
             side * (e1x * e2y - e1y * e2x),
         ];
-        let along = nearest_along(&solid.triangles, t, from, direction);
+        let along = loaded.nearest_along(t, from, direction);
         if !along.is_finite() {
             continue;
         }
@@ -1044,9 +1154,9 @@ fn crosses_from_face(
     place_in(shared, other, point) == INSIDE
 }
 
-fn stud_bounds(solid: &PartSolid, primitives: &[Primitive]) -> Bounds {
+fn stud_bounds(frames: &[Matrix], own: &[u32], primitives: &[Primitive]) -> Bounds {
     let mut all = NOWHERE;
-    for (frame, &primitive) in solid.stud_frames.iter().zip(&solid.stud_primitive) {
+    for (frame, &primitive) in frames.iter().zip(own) {
         let Some(primitive) = primitives.get(primitive as usize) else {
             continue;
         };
@@ -1079,6 +1189,12 @@ fn around(a: &Bounds, b: &Bounds) -> Bounds {
     out
 }
 
+fn enclosing<'a>(boxes: impl IntoIterator<Item = &'a Bounds>) -> Bounds {
+    boxes
+        .into_iter()
+        .fold(NOWHERE, |all, one| around(&all, one))
+}
+
 fn grown(bounds: &Bounds, by: f64) -> Bounds {
     let [x0, y0, z0, x1, y1, z1] = *bounds;
     [x0 - by, y0 - by, z0 - by, x1 + by, y1 + by, z1 + by]
@@ -1101,6 +1217,38 @@ fn triangle_meets_box(triangle: &Triangle, bounds: &Bounds) -> bool {
         }
     }
     true
+}
+
+fn bounds_overlap(a: &Bounds, b: &Bounds) -> bool {
+    (0..AXES).all(|axis| !(a[MAX + axis] <= b[axis] || b[MAX + axis] <= a[axis]))
+}
+
+fn faces_cross(
+    triangles: &[Triangle],
+    triangle_boxes: &[Bounds],
+    kept: &[usize],
+    moved: &[Triangle],
+    moved_boxes: &[Bounds],
+    moved_blocks: &[Bounds],
+) -> bool {
+    let blocks = moved.chunks(BLOCK).zip(moved_boxes.chunks(BLOCK));
+    let blocks = moved_blocks.iter().zip(blocks);
+    for own in kept.chunks(BLOCK) {
+        let reach = enclosing(own.iter().map(|&t| &triangle_boxes[t]));
+        let near = blocks
+            .clone()
+            .filter(|(block, _)| bounds_overlap(&reach, block));
+        for (_, (near, boxes)) in near {
+            for &t in own {
+                let (p, p_box) = (&triangles[t], &triangle_boxes[t]);
+                let meets = |(q, q_box)| bounds_overlap(p_box, q_box) && triangles_cross(p, q);
+                if near.iter().zip(boxes).any(meets) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn triangle_bounds_meet(p: &Triangle, q: &Triangle) -> bool {

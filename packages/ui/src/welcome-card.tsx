@@ -1,8 +1,13 @@
-import type { IEditor, IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
+import {
+  replacingUnsavedWorld,
+  type IEditor,
+  type IStarterWorlds,
+  type StarterWorldView,
+  type WelcomeView,
+} from "@brr/client";
 import { useRef, useState } from "react";
 import { AccessibilityControls } from "./accessibility-dialog.tsx";
 import { useConfirmations } from "./confirm-dialog.tsx";
-import { replacingUnsavedWorld } from "./file-menu.tsx";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
@@ -163,10 +168,15 @@ export function WelcomeCard({
           type="button"
           className="overlay-close welcome-empty"
           data-action="start-empty"
-          onClick={() => starters.dismiss()}
+          onClick={() => void starters.startEmpty()}
         >
-          Start with an empty table <kbd>{shortcutText("select-tool")}</kbd>
+          Start with an empty table {view.tableEmpty && <kbd>{shortcutText("select-tool")}</kbd>}
         </button>
+        {!view.tableEmpty && (
+          <button type="button" className="overlay-close" onClick={() => starters.dismiss()}>
+            Close <kbd>{shortcutText("select-tool")}</kbd>
+          </button>
+        )}
         <details
           className="welcome-accessibility"
           onToggle={(event) => setAccessibilityOpen(event.currentTarget.open)}

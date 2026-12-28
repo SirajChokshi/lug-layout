@@ -1,3 +1,5 @@
+import { WORLD_FILE_REASON } from "@brr/schema/world";
+
 export const SUBJECT = {
   placement: "core:placement",
   loosePart: "lug:loose-part",
@@ -35,6 +37,7 @@ export const CHANGE = {
   notesEdited: "lug:notes-edited",
   eventEdited: "lug:event-edited",
   stationsEdited: "lug:stations-edited",
+  rulersEdited: "lug:rulers-edited",
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
@@ -83,6 +86,7 @@ export const REASON = {
   editorLoading: "lug:editor-loading",
   editorStopped: "lug:editor-stopped",
   readOnly: "lug:read-only",
+  partUnread: "lug:part-unread",
   savedElsewhere: "lug:saved-elsewhere",
   otherTabKeptEditing: "lug:other-tab-kept-editing",
   stillOpening: "lug:still-opening",
@@ -128,8 +132,11 @@ export const REASON = {
   alreadyThere: "lug:already-there",
   importRefused: "lug:import-refused",
   notAModelFile: "lug:not-a-model-file",
-  worldFile: "lug:world-file",
-  planFile: "lug:plan-file",
+  worldFile: WORLD_FILE_REASON.world,
+  planFile: WORLD_FILE_REASON.plan,
+  zipFile: "lug:zip-file",
+  mapFile: "lug:map-file",
+  besideMap: "lug:beside-map",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",

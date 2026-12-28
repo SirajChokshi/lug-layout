@@ -266,6 +266,8 @@ class MemoryWorldRepository implements IWorldRepository {
     return UNWATCHED;
   }
 
+  async forgetRead(): Promise<void> {}
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -323,6 +325,10 @@ class MemoryWorldRepository implements IWorldRepository {
         ...(world.stations ? { stations: world.stations } : {}),
       },
     };
+  }
+
+  async readReadablePart(): Promise<null> {
+    return null;
   }
 
   private readonly savedVersions = new Map<

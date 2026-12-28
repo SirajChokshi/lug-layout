@@ -44,6 +44,7 @@ export interface WelcomeView {
   readonly opening: string | null;
   readonly error: string | null;
   readonly blockedByUnsaved: UnsavedBlock | null;
+  readonly tableEmpty: boolean;
 }
 
 export interface IStarterWorlds {
@@ -53,6 +54,7 @@ export interface IStarterWorlds {
   dismiss(): void;
   prepare(): void;
   open(id: string): Promise<boolean>;
+  startEmpty(): Promise<boolean>;
   discardUnsavedAndOpen(): Promise<boolean>;
 }
 
@@ -65,6 +67,7 @@ const UNREAD: WelcomeView = {
   opening: null,
   error: null,
   blockedByUnsaved: null,
+  tableEmpty: true,
 };
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -76,7 +79,8 @@ function sameView(a: WelcomeView, b: WelcomeView): boolean {
     a.starters === b.starters &&
     a.opening === b.opening &&
     a.error === b.error &&
-    a.blockedByUnsaved === b.blockedByUnsaved
+    a.blockedByUnsaved === b.blockedByUnsaved &&
+    a.tableEmpty === b.tableEmpty
   );
 }
 
@@ -89,12 +93,16 @@ export class StarterWorlds implements IStarterWorlds {
   private seenWorld = false;
   private worldId: string | null = null;
   private download: Promise<unknown> | null = null;
+  private makingEmpty = false;
 
   constructor(
     @inject(EDITOR)
     private readonly editor: Pick<IEditor, "snapshot" | "subscribe" | "warmModelImports">,
     @inject(WORLD_SESSION)
-    private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
+    private readonly session: Pick<
+      IWorldSession,
+      "importWorldFiles" | "discardUnsavedEdits" | "newWorld"
+    >,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAllAtOnce">,
@@ -132,7 +140,7 @@ export class StarterWorlds implements IStarterWorlds {
 
   async open(id: string): Promise<boolean> {
     const starter = this.state.starters.find((s) => s.id === id);
-    if (this.state.opening !== null || starter === undefined) return false;
+    if (this.state.opening !== null || this.makingEmpty || starter === undefined) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
     this.prepare();
     let outcome: FileActionOutcome = "failed";
@@ -155,6 +163,23 @@ export class StarterWorlds implements IStarterWorlds {
     const blockedByUnsaved = outcome === "refusedUnsaved" ? { starter: id, world } : null;
     this.publish({ opening: null, error, blockedByUnsaved });
     return outcome === "done";
+  }
+
+  async startEmpty(): Promise<boolean> {
+    if (this.makingEmpty) return false;
+    const importing = this.state.opening !== null && this.download === null;
+    if (importing || this.tableEmpty()) {
+      this.dismiss();
+      return true;
+    }
+    this.publish({ ...this.cancelDownload(), error: null, blockedByUnsaved: null });
+    this.makingEmpty = true;
+    const made = await this.session.newWorld("");
+    this.makingEmpty = false;
+    if (!made) {
+      this.publish({ error: this.editor.snapshot().fileError ?? "a new world can't be made" });
+    }
+    return made;
   }
 
   async discardUnsavedAndOpen(): Promise<boolean> {
@@ -186,15 +211,11 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   private editorChanged(): void {
-    const { status, world, readOnly, placements, track, unloaded } = this.editor.snapshot();
+    const { status, world, readOnly } = this.editor.snapshot();
     this.ready = status === "ready" && world !== null;
     const changed = this.ready && world !== null && (!this.seenWorld || world.id !== this.worldId);
     if (this.ready && world !== null) {
-      const empty =
-        placements === 0 &&
-        unloaded.length === 0 &&
-        (track?.pieces ?? 0) === 0 &&
-        this.plans.plans().length === 0;
+      const empty = this.tableEmpty();
       if (this.state.opening !== null && !empty && (!this.seenWorld || world.id !== this.worldId)) {
         this.camera.fitAllAtOnce();
       }
@@ -215,7 +236,22 @@ export class StarterWorlds implements IStarterWorlds {
         blockedByUnsaved: null,
         shelf: this.state.shelf === "failed" ? "unread" : this.state.shelf,
       });
-    } else if (this.offered() !== this.state.open) this.publish({});
+    } else if (
+      this.offered() !== this.state.open ||
+      (this.state.open && this.tableEmpty() !== this.state.tableEmpty)
+    ) {
+      this.publish({});
+    }
+  }
+
+  private tableEmpty(): boolean {
+    const { placements, track, unloaded } = this.editor.snapshot();
+    return (
+      placements === 0 &&
+      unloaded.length === 0 &&
+      (track?.pieces ?? 0) === 0 &&
+      this.plans.plans().length === 0
+    );
   }
 
   private offered(): boolean {
@@ -223,7 +259,12 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   private publish(patch: Partial<WelcomeView>): void {
-    const next = { ...this.state, ...patch, open: this.offered() };
+    const next = {
+      ...this.state,
+      ...patch,
+      open: this.offered(),
+      tableEmpty: this.tableEmpty(),
+    };
     if (sameView(next, this.state)) return;
     this.state = next;
     for (const listener of this.listeners) listener();

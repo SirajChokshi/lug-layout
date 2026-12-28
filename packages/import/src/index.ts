@@ -157,6 +157,7 @@ export {
 export {
   NO_IMPORTED_TRACK,
   type ImportedTrack,
+  type DerivedTrackPiece,
   type ImportTrackInputs,
   type PlacedTrackPart,
   type TrackPartOutcome,

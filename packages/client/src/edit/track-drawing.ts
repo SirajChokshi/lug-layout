@@ -1,6 +1,7 @@
 import type { RunPieceSource } from "./carried-run-input.ts";
 import { catalogPartTitle, isMovedPartTitle, partDisplayTitle } from "../bom/part-labels.ts";
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
+import type { DerivedTrackPiece } from "@brr/import";
 import type { FootprintItems } from "./version-marks.ts";
 import {
   isCustomPartId,
@@ -3647,8 +3648,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return routes;
   }
 
-  adoptPieces(pieces: ReadonlyArray<TrackPiece>): void {
+  adoptPieces(pieces: ReadonlyArray<DerivedTrackPiece>): void {
     if (pieces.length === 0) return;
+    pieces.forEach(({ outline }, i) => {
+      if (outline) this.planEdges.set(this.pieces.length + i, new OutlineEdges(outline));
+    });
     this.pieces = [...this.pieces, ...pieces];
     this.pieceSpecs = [...this.pieceSpecs, ...pieces.map(pieceSpec)];
     this.faceWidths = [...this.faceWidths, ...pieces.map(connectorFaceWidths)];
@@ -10866,6 +10870,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     this.planBoxes.set(catalogIndex, offsets);
     return offsets;
+  }
+
+  hasOutline(catalogIndex: number): boolean {
+    return this.planEdges.has(catalogIndex);
   }
 
   outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {

@@ -51,6 +51,10 @@ export abstract class MemoryKits {
 
   async relistStored(): Promise<void> {}
 
+  async readReadablePart(): Promise<null> {
+    return null;
+  }
+
   async sheetSets(id: string): Promise<unknown> {
     return this.sets.get(id);
   }

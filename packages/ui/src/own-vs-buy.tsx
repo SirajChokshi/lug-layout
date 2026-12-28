@@ -527,8 +527,16 @@ export const OwnVsBuy = memo(function OwnVsBuy({
           </select>
         </label>
       )}
-      {view.problem && <p className="error">{view.problem}</p>}
-      {comparison?.error && <p className="error">{comparison.error}</p>}
+      {view.problem && (
+        <p className="error" role="alert">
+          {view.problem}
+        </p>
+      )}
+      {comparison?.error && (
+        <p className="error" role="alert">
+          {comparison.error}
+        </p>
+      )}
       {comparison && report && (
         <Report
           report={report}

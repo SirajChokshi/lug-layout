@@ -101,6 +101,7 @@ import {
   tableTypeSize,
   loopKey,
   type PieceBox,
+  type RulerChange,
   TILING_TILE_WORDS,
   MODEL_BOXES,
   ModelJobs,
@@ -833,6 +834,7 @@ import {
   importAction,
   importOutcome,
   importSkips,
+  namedFile,
   NO_SKIPS,
   unreadConnectorParts,
   withReason,
@@ -1946,7 +1948,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(reach: PartReach): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
-  openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
+  openBlueBrickFile(file: ModelFileInput, beside?: ReadonlyArray<string>): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
@@ -4874,6 +4876,10 @@ function editLabel(edit: EditSummary | null): string | null {
       return layerEditLabel(edit.action, edit.name);
     case "group":
       return groupEditLabel(edit.action, edit.names);
+    case "ruler":
+      return edit.removed === 0
+        ? "lay ruler"
+        : `remove ${counted(edit.removed, "ruler", "rulers")}`;
     default: {
       const unhandled: never = edit;
       throw new Error(`unhandled edit ${JSON.stringify(unhandled)}`);
@@ -5469,7 +5475,8 @@ function changesDocumentOnly(edit: AppliedEdit): boolean {
       edit.event !== null ||
       edit.stations !== undefined ||
       edit.layers !== null ||
-      edit.groups !== null) &&
+      edit.groups !== null ||
+      edit.rulers !== undefined) &&
     edit.changes.length === 0 &&
     !changesTrack(edit)
   );
@@ -11346,7 +11353,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  async openBlueBrickFile(file: ModelFileInput): Promise<boolean> {
+  async openBlueBrickFile(
+    file: ModelFileInput,
+    beside: ReadonlyArray<string> = [],
+  ): Promise<boolean> {
     const shown = {
       file: file.name,
       item: null,
@@ -11361,11 +11371,18 @@ export class Editor implements IEditor, IEditedWorld {
     ).catch((error: unknown) => (error instanceof ImportCancelled ? error : errorText(error)));
     const action = blueBrickAction(file.name);
     if (opened instanceof ImportCancelled) return this.layoutCancelled(action);
+    const leftOut = beside.map(namedFile);
+    const leftOutReasons = leftOut.length === 0 ? [] : [reasonFor(REASON.besideMap, leftOut)];
     if (typeof opened === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
-      reportRefused(this.outcomes, action, explained(opened), "document");
+      this.outcomes.report(
+        action,
+        settleOutcome([], [explained(opened), ...leftOutReasons], "refused"),
+        "document",
+      );
       return false;
     }
+    const told = opened.reason === null ? [] : [explained(opened.reason)];
     this.update({ modelImport: { ...shown, status: "opened", reason: opened.reason } });
     this.outcomes.report(
       action,
@@ -11375,8 +11392,14 @@ export class Editor implements IEditor, IEditedWorld {
             kind: "added",
             subject: { kind: SUBJECT.world, id: this.state.world?.id ?? file.name },
           },
+          ...leftOut.map((subject): Change => ({
+            kind: "skipped",
+            subject,
+            count: 1,
+            reason: 0,
+          })),
         ],
-        opened.reason === null ? [] : [explained(opened.reason)],
+        [...leftOutReasons, ...told],
         "refused",
       ),
       "document",
@@ -11414,15 +11437,20 @@ export class Editor implements IEditor, IEditedWorld {
         (await this.session.blank(madeName, batch.mapModels)) &&
         this.state.world?.id === made
       ) {
-        await this.backToWorld(left, made);
+        await this.backToWorld(left, made, madeName, batch.mapModels);
       }
       throw error;
     }
   }
 
-  private async backToWorld(left: string | null, made: string | null): Promise<void> {
+  private async backToWorld(
+    left: string | null,
+    made: string | null,
+    madeName: string,
+    mapModels: ReadonlySet<string>,
+  ): Promise<void> {
     if (left === null || made === null || left === made) return;
-    if (await this.openWorld(left)) await this.deleteWorld(made);
+    if (await this.openWorld(left)) await this.session.deleteBlank(made, madeName, mapModels);
   }
 
   private async refuseBlueBrickAhead(
@@ -12574,8 +12602,7 @@ export class Editor implements IEditor, IEditedWorld {
     const measure = this.measure;
     if (measure?.drafting) {
       if (this.groundHit(ndcX, ndcY)) measure.drag(this.hoverX, this.hoverZ);
-      measure.end();
-      this.showGuides();
+      this.rulersEdited(measure.end(), eventTimeMs);
       return;
     }
     if (this.state.mode === "table") {
@@ -23088,6 +23115,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationRouteList = edit.stations.routesAfter;
       if (edit.stations.signalsAfter !== undefined) this.signalList = edit.stations.signalsAfter;
     }
+    if (edit.rulers) {
+      this.measure?.restore(edit.rulers.after);
+      this.showGuides();
+    }
     const trackChanged = changesTrack(edit);
     const documentOnly = changesDocumentOnly(edit);
     this.tellClosedLoop();
@@ -24020,8 +24051,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   clearRulers(): void {
-    this.measure?.clear();
-    this.showGuides();
+    const measure = this.measure;
+    if (!measure) return;
+    const removal = measure.withoutAny();
+    measure.cancel();
+    this.rulersEdited(removal, performance.now());
+  }
+
+  private rulersEdited(change: RulerChange | null, eventTimeMs: number): void {
+    if (change === null) {
+      this.showGuides();
+      return;
+    }
+    const revision = this.history.revision;
+    this.show(this.history.measure(change), eventTimeMs);
+    if (this.history.revision !== revision) this.session.undoHistoryEdited();
   }
 
   setNoteTool(tool: NoteToolKind | null): void {
@@ -27711,9 +27755,9 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const measure = this.measure;
       if (this.state.mode === "measure" && measure) {
-        if (measure.drafting) measure.cancel();
-        else measure.removeLast();
-        this.showGuides();
+        const removal = measure.drafting ? null : measure.withoutLast();
+        measure.cancel();
+        this.rulersEdited(removal, eventTimeMs);
         return;
       }
       if (this.state.mode === "table") {
@@ -32912,7 +32956,7 @@ export class Editor implements IEditor, IEditedWorld {
     next: EditSummary | null,
     empty: ReasonCode,
   ): boolean {
-    if (this.state.readOnly) {
+    if (this.state.readOnly && next?.kind !== "ruler") {
       reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)));
       return true;
     }
@@ -33727,8 +33771,7 @@ export class Editor implements IEditor, IEditedWorld {
     } catch {
       return false;
     }
-    const merged =
-      merge && history.revision !== 0 && (history.undoDepth > 0 || history.redoDepth > 0);
+    const merged = history.undoDepth > 0 || history.redoDepth > 0;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding(), merge))
       return false;
     if (merged) {
@@ -35176,7 +35219,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();
-    this.clearRulers();
+    this.measure?.clear();
+    this.showGuides();
     this.placed.clear();
     this.insideViewRequest++;
     if (this.state.insideView !== "off") this.update({ insideView: "off" });

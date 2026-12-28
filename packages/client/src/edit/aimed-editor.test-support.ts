@@ -10,7 +10,8 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import { EDITOR, MODEL_IMPORTER, OUTCOMES } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -35,6 +36,7 @@ export async function startAimedEditor(
   editor: IEditor;
   backend: AimedBackend;
   solver: KernelSearchWorld["solver"];
+  outcomes: IOutcomes;
 }> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -65,6 +67,7 @@ export async function startAimedEditor(
     editor,
     backend,
     solver: sessionOf(container).search.solver,
+    outcomes: container.get(OUTCOMES),
   };
 }
 

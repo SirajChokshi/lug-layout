@@ -1,6 +1,7 @@
 import {
   modelImportText,
   modelImportWarns,
+  retryingWorldImport,
   type IEditor,
   type IOutcomes,
   leftOutKey,
@@ -301,7 +302,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
       {latest !== null && !importCurrent && (
         <DocumentOutcome
           reported={latest}
-          onRetry={retriesWorld ? () => void editor.retryWorldImport() : null}
+          onRetry={retriesWorld ? () => retryingWorldImport(editor, confirmations) : null}
         />
       )}
       {!importCurrent && snapshot.importRetry !== null && (

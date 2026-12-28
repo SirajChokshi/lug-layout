@@ -215,6 +215,7 @@ import {
   type StoredWorldCheck,
   type WorldChange,
   worldDatabaseName,
+  storageModule,
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
@@ -12063,6 +12064,91 @@ it("saves a new edit's undo history when leaving a world before its undo history
   }
 }, 240_000);
 
+it("keeps a world's undo history across a reload when rulers were laid, also while that history is still being read", async () => {
+  const { first, open, repository } = await undoRestorationEditors();
+  const layRuler = ({ editor, backend }: typeof first): void => {
+    editor.setMeasuring(true);
+    backend.aim(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(640, 0);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const set = await importUserFile(first.editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(first.editor, first.backend)(set, 1280, 0);
+  first.editor.chooseItem(null);
+  const placed = first.editor.snapshot().history.undoTitle;
+  layRuler(first);
+  await first.editor.saveWorld();
+  const world = first.editor.snapshot().world?.id ?? "";
+  const kept = (await repository.undoHistory(world)) as KeptUndoHistory;
+  expect(kept.history.done.map((edit) => edit.kind)).toEqual(["place"]);
+
+  const sessions = WorldSession.prototype as unknown as {
+    restoreUndoHistory(id: string, ...rest: unknown[]): Promise<void>;
+  };
+  const restore = sessions.restoreUndoHistory;
+  const gate = Promise.withResolvers<void>();
+  let delayed: Promise<void> | undefined;
+  const delay = vi.spyOn(sessions, "restoreUndoHistory").mockImplementation(function (
+    this: typeof sessions,
+    id: string,
+    ...rest: unknown[]
+  ) {
+    delayed = gate.promise.then(() => restore.call(this, id, ...rest));
+    return Promise.resolve();
+  });
+  try {
+    const next = await open();
+    layRuler(next);
+    gate.resolve();
+    await delayed;
+    const seen = () => {
+      const { placements, rulers, history } = next.editor.snapshot();
+      return { placements, rulers, undoes: history.undoTitle };
+    };
+    const restored = seen();
+    next.editor.undo(0);
+    const rulerUndone = seen();
+    next.editor.undo(0);
+    expect({ restored, rulerUndone, modelUndone: seen() }).toEqual({
+      restored: { placements: 1, rulers: 1, undoes: "lay a ruler" },
+      rulerUndone: { placements: 1, rulers: 0, undoes: placed },
+      modelUndone: { placements: 0, rulers: 0, undoes: null },
+    });
+  } finally {
+    gate.resolve();
+    await delayed;
+    delay.mockRestore();
+  }
+}, 240_000);
+
+it("keeps a redo step dropped by laying a ruler dropped across a reload", async () => {
+  const { first, open, repository } = await undoRestorationEditors();
+  const { editor, backend } = first;
+  const set = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(set, 1280, 0);
+  await placer(editor, backend)(BASEPLATE, 0, 1280);
+  editor.chooseItem(null);
+  editor.undo(0);
+  await editor.saveWorld();
+  const world = editor.snapshot().world?.id ?? "";
+  const undone = async () =>
+    ((await repository.undoHistory(world)) as KeptUndoHistory).history.undone;
+  expect(await undone()).toHaveLength(1);
+  editor.setMeasuring(true);
+  backend.aim(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  await vi.waitFor(async () => expect(await undone()).toHaveLength(0), { timeout: 10_000 });
+  const reopened = (await open()).editor;
+  await vi.waitFor(() =>
+    expect(reopened.snapshot().history).toMatchObject({ undoDepth: 1, redoDepth: 0 }),
+  );
+}, 240_000);
+
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
     const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
@@ -20408,6 +20494,74 @@ it("keeps Measure and the ruler tool open in a read-only tab when the tab holdin
   drag.end();
 }, 240_000);
 
+it("takes back a ruler laid in a read-only tab with undo and lays it again with redo, and still refuses to undo anything else there", async () => {
+  const locks = new HeldElsewhereLocks();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    },
+  );
+  const outcomes = container.get(OUTCOMES);
+  await vi.waitFor(() =>
+    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+  );
+  const world = editor.snapshot().world?.id;
+  if (!world) throw new Error("no current world");
+  expect(await editor.newWorld("Second")).toBe(true);
+  locks.held.add(world);
+  expect(await editor.openWorld(world)).toBe(true);
+  const readOnly = editor.snapshot().readOnly;
+  editor.setMeasuring(true);
+  backend.aim(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const laid = editor.snapshot().rulers;
+  const step = (id: "undo" | "redo") => {
+    const offered = commandEnabled(id, editor.snapshot());
+    editor[id](0);
+    return { offered, rulers: editor.snapshot().rulers, said: saidLast(outcomes) };
+  };
+  const undone = step("undo");
+  const redone = step("redo");
+  const undoneAgain = step("undo");
+  const nothingElse = step("undo");
+
+  expect({ readOnly, laid, undone, redone, undoneAgain, nothingElse }).toEqual({
+    readOnly: true,
+    laid: 1,
+    undone: {
+      offered: true,
+      rulers: 0,
+      said: { status: "applied", headline: "Undid lay a ruler", detail: null },
+    },
+    redone: {
+      offered: true,
+      rulers: 1,
+      said: { status: "applied", headline: "Redid lay a ruler", detail: null },
+    },
+    undoneAgain: {
+      offered: true,
+      rulers: 0,
+      said: { status: "applied", headline: "Undid lay a ruler", detail: null },
+    },
+    nothingElse: {
+      offered: false,
+      rulers: 0,
+      said: {
+        status: "refused",
+        headline: "Undo",
+        detail: "another tab is editing this world; edit here to move editing to this tab",
+      },
+    },
+  });
+}, 240_000);
+
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
   const { editor, backend } = await coupledTrainEditor();
   await editor.importModelFile({
@@ -21632,6 +21786,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   watchStored(): () => void {
     return UNWATCHED;
   }
+
+  async forgetRead(): Promise<void> {}
 
   async create(
     header: WorldHeader,
@@ -27643,7 +27799,7 @@ it("imports several files a builder picks at once and reports every one in one o
   expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in Your models");
 }, 120_000);
 
-it("says a plan file dropped or picked as a model is a plan file and names the two places that take one, a second download of it and one dropped with a world file included", async () => {
+it("says what a plan, world, zip or BlueBrick map file dropped or picked as a model is and where it goes, a second download of it and one dropped with a world file included", async () => {
   const { editor, container } = await startEditor();
   const saidOf = async (...names: ReadonlyArray<string>) => {
     const imported = await editor.importModelFiles(names.map((name) => pickedFile(name, "PK")));
@@ -27652,15 +27808,23 @@ it("says a plan file dropped or picked as a model is a plan file and names the t
   };
   const whereItOpens =
     "a plan file: open it with File > Open a plan file (.brrplan.zip)… or add it with File > Add a world or plan file to this world…";
+  const whereAWorldOpens = "a world file: open it with File > Import a world (.brr.zip)…";
 
   expect({
     alone: await saidOf("World-1.plan-1.brrplan.zip"),
     downloadedTwice: await saidOf("World-1.plan-1.brrplan (1).zip"),
     withAWorld: await saidOf("World-1.plan-1.brrplan.zip", "World-1.brr.zip"),
+    worldDownloadedTwice: await saidOf("World-1.brr (1).zip"),
+    zipOfModels: await saidOf("models.zip"),
+    map: await saidOf("club-square.bbm"),
   }).toEqual({
     alone: `it's ${whereItOpens}`,
     downloadedTwice: `it's ${whereItOpens}`,
-    withAWorld: `World-1.plan-1.brrplan.zip is ${whereItOpens}; World-1.brr.zip is a world file: open it with File > Import a world (.brr.zip)…`,
+    withAWorld: `World-1.plan-1.brrplan.zip is ${whereItOpens}; World-1.brr.zip is ${whereAWorldOpens}`,
+    worldDownloadedTwice: `it's ${whereAWorldOpens}`,
+    zipOfModels:
+      "it's a zip: unzip it and add the model files inside, or open it with File > Import a world (.brr.zip)… if Brick Railroad saved it",
+    map: "it's a BlueBrick map: open it with File > Import a BlueBrick map…",
   });
 }, 120_000);
 
@@ -63230,6 +63394,84 @@ describe("track read from a part's own geometry at import", () => {
     });
   }, 240_000);
 
+  it("judges each of a model's own straights by itself where two tables meet, held and placed, as it judges a 74746: a joint on the seam stands across nothing, and one straight over the seam stands across it", async () => {
+    const own = "my-straight.dat";
+    const official = "74746.dat";
+    let importer: StudsLandLaterImporter | null = null;
+    const { editor, backend, frame, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        importer = new StudsLandLaterImporter(
+          new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)),
+        );
+        bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      },
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 2560 });
+    plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 2560 });
+    const seams = (name: string) =>
+      plans
+        .issues(planId)
+        .filter(({ rule, message }) => /^(?:seam|trackSeam)$/u.test(rule) && message.includes(name))
+        .map(
+          ({ rule, message }) => `${rule}: ${message.split(";")[0]?.replace(/ \([^)]*\)/u, "")}`,
+        );
+    const judged = async (
+      name: string,
+      parts: ReadonlyArray<string>,
+      firstStraightAt: number,
+      z: number,
+    ) => {
+      const placements = parts.map(
+        (part, i) => `1 16 ${(2 * i + 1 - parts.length) * 160} 0 0 1 0 0 0 1 0 0 0 1 ${part}`,
+      );
+      const bytes = userPartFile(name, placements, [{ name: own, lines: nineVoltStraightBody() }]);
+      (importer as StudsLandLaterImporter | null)?.holdAgain();
+      expect(await editor.importModelFile({ name, bytes })).toBe(true);
+      await chosen(editor, editor.snapshot().modelImport?.item ?? "");
+      backend.aim(firstStraightAt + (parts.length - 1) * 160, z);
+      editor.pointerMove(0, 0);
+      (importer as StudsLandLaterImporter | null)?.release();
+      await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+      editor.pointerMove(0, 0);
+      const held = (await settledHover(editor, frame))?.plan;
+      editor.click(0, 0, 0);
+      return { held, placed: seams(name) };
+    };
+
+    expect({
+      mixedJoint: await judged("my-mixed-run.mpd", [own, official, own], 1120, 960),
+      ownJoint: await judged("my-own-pair.mpd", [own, own], 1120, 320),
+      ownAcross: await judged("my-crossing-pair.mpd", [own, own], 1280, 1600),
+      mixedAcross: await judged("my-crossing-run.mpd", [own, official, own], 1280, 2240),
+      officialAcross: await judged("my-inner-run.mpd", [own, official, own], 960, 1280),
+    }).toEqual({
+      mixedJoint: { held: [], placed: [] },
+      ownJoint: { held: [], placed: [] },
+      ownAcross: {
+        held: [{ kind: "seam" }],
+        placed: [
+          'trackSeam: Track carried by my-crossing-pair.mpd stands across the seam between tables "Table 1" and "Table 2"',
+        ],
+      },
+      mixedAcross: {
+        held: [{ kind: "seam" }],
+        placed: [
+          'trackSeam: Track carried by my-crossing-run.mpd stands across the seam between tables "Table 1" and "Table 2"',
+        ],
+      },
+      officialAcross: {
+        held: [{ kind: "seam" }],
+        placed: [
+          'trackSeam: Track carried by my-inner-run.mpd stands across the seam between tables "Table 1" and "Table 2"',
+        ],
+      },
+    });
+  }, 240_000);
+
   it("derives the library switch 2859c00 and a user's own 9V straight at import, both in system 74746 with unverified connectors, and drawn 9V track joins each exactly", async () => {
     const { editor, backend, report, state } = await importedModelTrack(
       "my-junction.mpd",
@@ -64096,6 +64338,25 @@ describe("BlueBrick maps", () => {
     );
   }, 240_000);
 
+  it("names the files dropped with a map, which opens on its own, whether the map opens or not", async () => {
+    const { editor, container } = await startImportingEditor();
+    const said = () => saidLast(container.get(OUTCOMES));
+
+    const notAMap = { name: "notes.bbm", bytes: new TextEncoder().encode("not a map") };
+    await editor.openBlueBrickFile(notAMap, ["shed.ldr"]);
+    const refused = said()?.detail;
+    await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"), ["shed.ldr", "yard.bbm"]);
+
+    expect(refused).toMatch(
+      /; shed\.ldr was left out, because a BlueBrick map opens on its own: drop it again separately$/u,
+    );
+    expect(said()).toMatchObject({
+      headline: '"club-square.bbm" opened as a world, skipped 2 files',
+      detail:
+        "shed.ldr and yard.bbm were left out, because a BlueBrick map opens on its own: drop them again separately; Left out: 3811.14 (1): colour not offered (Yellow).",
+    });
+  }, 240_000);
+
   it("places nothing of a map in another world a builder opens while the map's parts are still loading, and says to import it again", async () => {
     const { editor } = await startImportingEditor();
     await editor.newWorld("Club show");
@@ -64282,6 +64543,59 @@ describe("BlueBrick maps", () => {
           worlds: [mine, keptName].toSorted(),
         },
       });
+    },
+    240_000,
+  );
+
+  it.each([
+    ["before the map is refused", "refused"],
+    ["as this tab goes back to the world before it", "leaving"],
+    ["while the world before it opens again", "returning"],
+  ] as const)(
+    "keep their new world when another tab saves it %s",
+    async (_, moment) => {
+      const { editor, container } = await storingEditor(new IDBFactory());
+      const mine = editor.snapshot().world?.id ?? "";
+      const importer = container.get(MODEL_IMPORTER);
+      const original = importer.blueBrickParts.bind(importer);
+      const parts = Promise.withResolvers<never>();
+      let waiting = false;
+      vi.spyOn(importer, "blueBrickParts").mockImplementation((bytes, targets) => {
+        if (editor.snapshot().world?.name !== "club-square") return original(bytes, targets);
+        waiting = true;
+        return parts.promise;
+      });
+      const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+      await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 60_000 });
+      const made = editor.snapshot().world?.id ?? "";
+      const tab = new Container();
+      tab.load(storageModule);
+      tab.rebind(INDEXED_DB).toConstantValue(container.get(INDEXED_DB));
+      const other = tab.get(WORLD_REPOSITORY);
+      const savedByAnotherTab = async (): Promise<void> => {
+        const stored = await other.read(made);
+        if (!stored.ok) throw new Error("the new world couldn't be read");
+        const header = { ...worldHeader(stored.value.manifest), name: "Square for the show" };
+        await other.save(made, { header, put: [], drop: [], putNotes: [], dropNotes: [] });
+      };
+      const repository = container.get(WORLD_REPOSITORY);
+      const read = repository.read.bind(repository);
+      const openWorld = editor.openWorld.bind(editor);
+      if (moment === "refused") await savedByAnotherTab();
+      vi.spyOn(editor, "openWorld").mockImplementation(async (id) => {
+        if (moment === "leaving") await savedByAnotherTab();
+        return openWorld(id);
+      });
+      vi.spyOn(repository, "read").mockImplementation(async (id) => {
+        if (moment === "returning" && id === mine) await savedByAnotherTab();
+        return read(id);
+      });
+      parts.reject(new Error("the parts couldn't be laid"));
+
+      expect(await opening).toBe(false);
+
+      expect((await other.list()).map(({ name }) => name)).toContain("Square for the show");
+      expect(await other.tombstoned(made)).toBe(false);
     },
     240_000,
   );
@@ -68500,7 +68814,7 @@ it("lays, fills, draws, places and picks nothing when the system cancels the poi
     baseplates: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
     roads: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
     table: { ...once, finished: { undo: 1, messages: 1, tables: 1 } },
-    ruler: { ...once, finished: { rulers: 1 } },
+    ruler: { ...once, finished: { undo: 1, messages: 1, rulers: 1 } },
     zone: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
     label: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
     legend: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
@@ -71067,91 +71381,122 @@ it("warns while a moved selection of a user's own run-frame model would cross a 
   expect(detail).toMatch(/would overhang the tables and stand across a table seam$/u);
 }, 240_000);
 
-it("judges a user's own run-frame track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables", async () => {
-  const { editor, backend, container, frame } = await startEditorImportingInThread();
-  const plans = container.get(PLAN_SERVICE);
-  const place = settledPlacer(editor, backend);
-  const file = async (name: string) =>
-    importUserFile(
-      editor,
-      name,
-      await readFile(new URL(`../../../import/test-data/${name}`, import.meta.url)),
+const OWN_TRACK_PARTS = [
+  { name: "my-straight.dat", stands: "74746.dat", lines: nineVoltStraightBody() },
+  {
+    name: "my-curve.dat",
+    stands: "74747.dat",
+    lines: [
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2867a.dat",
+      "1 494 0 0 0 1 0 0 0 1 0 0 0 1 u9610.dat",
+      "1 494 0 0 0 1 0 0 0 1 0 0 0 1 u9621.dat",
+    ],
+  },
+];
+
+function builtOfOwnTrack(name: string, official: Uint8Array): Uint8Array {
+  const placements = new TextDecoder()
+    .decode(official)
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("1 "))
+    .map((line) =>
+      OWN_TRACK_PARTS.reduce((text, part) => text.replace(part.stands, part.name), line),
     );
-  const run = await file("my-turned-r40-run.ldr");
-  const spur = await file("my-seam-run-and-turned-spur.ldr");
-  const plan = (tables: ReadonlyArray<LduRect>) => {
-    const planId = plans.createPlan({
-      name: "Tables",
-      roomWidthMm: 6000,
-      roomDepthMm: 6000,
-      originChunkX: -5,
-      originChunkZ: -5,
+  return userPartFile(name, placements, OWN_TRACK_PARTS);
+}
+
+it.each([
+  { track: "official track", built: (_: string, official: Uint8Array) => official },
+  { track: "track parts of the user's own", built: builtOfOwnTrack },
+])(
+  "judges a user's own run-frame model of $track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables",
+  async ({ built }) => {
+    const { editor, backend, container, frame } = await startEditorImportingInThread();
+    const plans = container.get(PLAN_SERVICE);
+    const place = settledPlacer(editor, backend);
+    const file = async (name: string) =>
+      importUserFile(
+        editor,
+        name,
+        built(name, await readFile(new URL(`../../../import/test-data/${name}`, import.meta.url))),
+      );
+    const run = await file("my-turned-r40-run.ldr");
+    const spur = await file("my-seam-run-and-turned-spur.ldr");
+    const plan = (tables: ReadonlyArray<LduRect>) => {
+      const planId = plans.createPlan({
+        name: "Tables",
+        roomWidthMm: 6000,
+        roomDepthMm: 6000,
+        originChunkX: -5,
+        originChunkZ: -5,
+      });
+      plans.activatePlan(planId);
+      plans.updatePlan(planId, { maxReachMm: 6000 });
+      for (const table of tables) plans.drawTable(table);
+      return planId;
+    };
+    const rows = async (planId: string) => {
+      await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+      return plans
+        .issues(planId)
+        .filter((issue) => ["trackSeam", "trackOffTable", "fit", "seam"].includes(issue.rule))
+        .map((issue) => `${issue.rule}: ${issue.message}`);
+    };
+    const r40Plan = plan([
+      { minX: -2560, minZ: -2240, maxX: 320, maxZ: 640 },
+      { minX: 320, minZ: -2240, maxX: 1600, maxZ: 640 },
+      { minX: -1280, minZ: 1280, maxX: -960, maxZ: 1440 },
+    ]);
+    await place(run, 320, -180);
+    await place(run, -1280, -180);
+    editor.chooseItem(null);
+    const curved = await rows(r40Plan);
+    const curvedPieces = editor.snapshot().track?.runFramePieces;
+    editor.undo(0);
+    editor.undo(0);
+    plans.removePlan(r40Plan);
+
+    const spurPlan = plan([
+      { minX: -800, minZ: -1280, maxX: 960, maxZ: 1120 },
+      { minX: 960, minZ: -1280, maxX: 1440, maxZ: 1120 },
+      { minX: -2880, minZ: 1120, maxX: -2720, maxZ: 1280 },
+    ]);
+    await place(spur, 60, 0);
+    editor.chooseItem(null);
+    const spurred = await rows(spurPlan);
+    editor.undo(0);
+    await chosen(editor, spur);
+    backend.aim(60, 0);
+    editor.pointerMove(0, 0);
+    await queueSettled(editor);
+    const heldChips = async () =>
+      (placementFeedback(editor.snapshot())?.lines ?? [])
+        .filter(({ kind }) => kind === "plan")
+        .map(({ text }) => text);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect((await heldChips()).join(" ")).toMatch(/table seam/);
+      },
+      { timeout: 60_000 },
+    );
+    const held = await heldChips();
+    editor.chooseItem(null);
+
+    expect({ curvedPieces, curved, spurred, held }).toEqual({
+      held: ["would overhang the tables and stand across a table seam"],
+      curvedPieces: 16,
+      curved: [
+        'trackSeam: Track carried by my-turned-r40-run.ldr (on Table 1, 113.5 studs from the left and 58.5 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+      ],
+      spurred: [
+        "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+        'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+      ],
     });
-    plans.activatePlan(planId);
-    plans.updatePlan(planId, { maxReachMm: 6000 });
-    for (const table of tables) plans.drawTable(table);
-    return planId;
-  };
-  const rows = async (planId: string) => {
-    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-    return plans
-      .issues(planId)
-      .filter((issue) => ["trackSeam", "trackOffTable", "fit", "seam"].includes(issue.rule))
-      .map((issue) => `${issue.rule}: ${issue.message}`);
-  };
-  const r40Plan = plan([
-    { minX: -2560, minZ: -2240, maxX: 320, maxZ: 640 },
-    { minX: 320, minZ: -2240, maxX: 1600, maxZ: 640 },
-    { minX: -1280, minZ: 1280, maxX: -960, maxZ: 1440 },
-  ]);
-  await place(run, 320, -180);
-  await place(run, -1280, -180);
-  editor.chooseItem(null);
-  const curved = await rows(r40Plan);
-  const curvedPieces = editor.snapshot().track?.runFramePieces;
-  editor.undo(0);
-  editor.undo(0);
-  plans.removePlan(r40Plan);
-
-  const spurPlan = plan([
-    { minX: -800, minZ: -1280, maxX: 960, maxZ: 1120 },
-    { minX: 960, minZ: -1280, maxX: 1440, maxZ: 1120 },
-    { minX: -2880, minZ: 1120, maxX: -2720, maxZ: 1280 },
-  ]);
-  await place(spur, 60, 0);
-  editor.chooseItem(null);
-  const spurred = await rows(spurPlan);
-  editor.undo(0);
-  await chosen(editor, spur);
-  backend.aim(60, 0);
-  editor.pointerMove(0, 0);
-  await queueSettled(editor);
-  const heldChips = async () =>
-    (placementFeedback(editor.snapshot())?.lines ?? [])
-      .filter(({ kind }) => kind === "plan")
-      .map(({ text }) => text);
-  await vi.waitFor(
-    async () => {
-      await frame();
-      expect((await heldChips()).join(" ")).toMatch(/table seam/);
-    },
-    { timeout: 60_000 },
-  );
-  const held = await heldChips();
-  editor.chooseItem(null);
-
-  expect({ curvedPieces, curved, spurred, held }).toEqual({
-    held: ["would overhang the tables and stand across a table seam"],
-    curvedPieces: 16,
-    curved: [
-      'trackSeam: Track carried by my-turned-r40-run.ldr (on Table 1, 113.5 studs from the left and 58.5 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
-    ],
-    spurred: [
-      "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
-      'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr (outside Table 1, 13 studs past the left edge and 50.7 studs from the back) stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
-    ],
-  });
-}, 240_000);
+  },
+  240_000,
+);
 
 class CountingBroadcastChannel extends EventTarget {
   static opened = 0;

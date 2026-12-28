@@ -84,3 +84,23 @@ it("lists a restored world on a second try after full storage refused its list e
   expect(await worlds.list()).toEqual([restored]);
   expect(read.ok ? read.value.shards : read.issues).toEqual(shardsAt(0));
 });
+
+it("says so when full storage keeps a stored world off the world list, so the caller can make room and try again", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  await worlds.create(HEADER, shardsAt(0), []);
+  await worlds.create(HEADER, shardsAt(0), []);
+  await new Promise((resolve) => {
+    factory.deleteDatabase("brr-worlds").addEventListener("success", resolve);
+  });
+  fullOnce("worlds");
+
+  await expect(worlds.relistStored()).rejects.toThrow("The quota has been exceeded.");
+  const listedMeanwhile = (await worlds.list()).length;
+  await worlds.relistStored();
+
+  expect({ listedMeanwhile, listed: (await worlds.list()).length }).toEqual({
+    listedMeanwhile: 1,
+    listed: 2,
+  });
+});

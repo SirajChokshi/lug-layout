@@ -17,6 +17,7 @@ import { WORLD_FILE_REASON } from "./file-reasons.ts";
 import { decode, type Decoded, type Issue } from "../decode/index.ts";
 
 export const WORLD_FORMAT = "brr.world";
+export const PLAN_FORMAT = "brr.plan";
 export const SHARD_FORMAT = "brr.shard";
 export const NOTE_SHARD_FORMAT = "brr.notes";
 const WORLD_SCHEMA_VERSION = 3;
@@ -89,9 +90,9 @@ export function decodeWorldSchemaVersion(
 
 const StatedFormat = v.looseObject({ format: v.string() });
 
-export function otherFormatStated(manifest: unknown): string | null {
+export function statedFormat(manifest: unknown): string | null {
   const stated = decode(StatedFormat, manifest, MANIFEST_FILE);
-  return stated.ok && stated.value.format !== WORLD_FORMAT ? stated.value.format : null;
+  return stated.ok ? stated.value.format : null;
 }
 
 export const Ldu = v.config(

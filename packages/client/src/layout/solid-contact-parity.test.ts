@@ -420,7 +420,7 @@ function judged(kernel: LayoutKernel, cases: ReadonlyArray<Case>, answers: Reado
   return { mismatches, crossing, clear: cases.length - crossing };
 }
 
-it("judges real part solids against each other at lattice and turned poses, against themselves coincident, against small boxes in their studs and bounds and along rays through their own vertices and edge midpoints, boxes and triangle soups against each other, and rays through a corner, a fan's vertex, shared and lone edges and along a fin's plane, each pair again from its cache and moved rigidly together, exactly as the TypeScript test recorded on main, except the poses it called crossing because a probe ray slipped through a gap in a part's surface", async () => {
+it("judges real part solids against each other at lattice and turned poses, against themselves coincident, against small boxes in their studs and bounds and along rays through their own vertices and edge midpoints, boxes and triangle soups against each other, and rays through a corner, a fan's vertex, shared and lone edges and along a fin's plane, each pair again from its cache and moved rigidly together, exactly as the TypeScript test recorded on main, except the poses it called crossing because a probe ray slipped through a gap in a part's surface, or because rounding put a face lying on the other part inside it", async () => {
   const [solids, kernel] = await Promise.all([
     recordedSolids(),
     engineModuleBytes("layout").then((bytes) => layoutKernelOf(new WebAssembly.Module(bytes))),

@@ -599,6 +599,7 @@ function EditorShell({
   const files = useFileCommands(editor, snapshot, starters, picker, offlinePreparation);
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
+  const dismissWelcome = useCallback(() => starters.dismiss(), [starters]);
   const closeTopOverlay = useCallback(() => {
     if (confirmations.pending() !== null) return;
     if (overlay !== null) setOverlay(null);
@@ -812,6 +813,7 @@ function EditorShell({
         showcase={showcase}
         paletteDrag={palette.drag}
         options={options}
+        onFilesDropped={dismissWelcome}
       >
         <PlanScaleBar scaleBar={scaleBar} />
       </EditorCanvas>
@@ -965,6 +967,7 @@ function EditorShell({
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
+            partUnread={snapshot.world?.partUnread === true}
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
