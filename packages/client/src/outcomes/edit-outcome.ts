@@ -13,6 +13,7 @@ import {
   type TrackPieceAt,
 } from "@brr/domain";
 import type { Change, Subject } from "@brr/schema/outcome";
+import { countedNoun, placedNoun } from "./count-nouns.ts";
 import { CHANGE, SUBJECT, type ChangeCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 
@@ -246,7 +247,31 @@ function quoted(names: ReadonlyArray<string>): string {
   return names.map((name) => `"${name}"`).join(", ");
 }
 
-export function editAction(summary: EditSummary): OutcomeAction {
+function openedPlan(
+  { plan, placements, pieces }: Extract<EditSummary, { readonly kind: "open-plan" }>,
+  looseParts: number,
+): string {
+  const held = [
+    ...(placements === 0 ? [] : [countedNoun(placements, placedNoun(placements, looseParts))]),
+    ...(pieces === 0 ? [] : [counted(pieces, "track piece", "track pieces")]),
+  ];
+  return held.length === 0 ? quoted([plan]) : `${quoted([plan])} with ${held.join(" and ")}`;
+}
+
+function loosePartsIn(edit: AppliedEdit, names: EditSubjectNames): number {
+  let looseParts = 0;
+  for (const { from, to } of edit.changes) {
+    const pose = to ?? from;
+    if (pose !== null && names.isLoosePart(pose.refId)) looseParts++;
+  }
+  return looseParts;
+}
+
+export function editAction(
+  summary: EditSummary,
+  edit: AppliedEdit,
+  names: EditSubjectNames,
+): OutcomeAction {
   switch (summary.kind) {
     case "place":
       return { name: "Place", done: "Placed" };
@@ -299,9 +324,9 @@ export function editAction(summary: EditSummary): OutcomeAction {
         : { name: "Set the name and owner of", done: "Set the name and owner of" };
     case "open-plan":
       return {
-        name: "Open a plan with",
-        done: "Opened a plan with",
-        object: `${counted(summary.placements, "model", "models")} and ${counted(summary.pieces, "track piece", "track pieces")}`,
+        name: "Open plan",
+        done: "Opened plan",
+        object: openedPlan(summary, loosePartsIn(edit, names)),
       };
     case "layer": {
       const [name, done] = LAYER_ACTIONS[summary.action];

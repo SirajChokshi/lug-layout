@@ -446,7 +446,7 @@ import {
 } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
-import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
+import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService, type NewPlan } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile, SheetLayout } from "../sheets/sheet-document.ts";
 import { planCoverage } from "../plan/plan-coverage.ts";
@@ -19023,6 +19023,144 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
 
+const CLUB_HALL: NewPlan = {
+  name: "Club hall",
+  roomWidthMm: 4000,
+  roomDepthMm: 3000,
+  originChunkX: -8,
+  originChunkZ: -6,
+};
+
+const LIES_OVER_CLUB_HALL =
+  'Opened plan file "Plan 1": it lies over "Club hall", so what stands where they overlap is counted and checked in both plans';
+
+const UNDO_AND_ADD =
+  " · undo, then use File > Add a world or plan file to this world to place its models and track elsewhere";
+
+it("names the plans an opened plan file lies over in a warning that stays, says nothing of a plan it only shares a wall with, and undoes the opening by the plan's name", async () => {
+  const member = await startImportingEditor();
+  const cottage = await importUserFile(
+    member.editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  await placer(member.editor, member.backend)(cottage, 0, 0);
+  member.editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(member.editor, member.backend, [-24 * STUD, 40 * STUD], [24 * STUD, 40 * STUD]);
+  member.editor.chooseItem(null);
+  const pieces = member.editor.dump().laidTrack.length;
+  const memberPlans = member.container.get(PLAN_SERVICE);
+  const { planId } = memberPlans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(memberPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await member.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${member.editor.snapshot().fileError}`);
+  const { room } = memberPlans.regionView(planId);
+  const nextDoor: NewPlan = {
+    name: "Annex",
+    roomWidthMm: 1024,
+    roomDepthMm: 1024,
+    originChunkX: room.maxX / CHUNK_LDU,
+    originChunkZ: room.minZ / CHUNK_LDU,
+  };
+  const openedBeside = async (...plans: ReadonlyArray<NewPlan>) => {
+    const { editor, container } = await startImportingEditor();
+    const notices = container.get(NOTICES);
+    const outcomes = container.get(OUTCOMES);
+    const service = container.get(PLAN_SERVICE);
+    for (const plan of plans) service.createPlan(plan);
+    const opened = await editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
+    const said = outcomes.latestOn("canvas")?.text.headline;
+    const undo = editor.snapshot().history.undoTitle;
+    const warned = notices.notices().map(({ tone, text }) => ({ tone, text }));
+    editor.undo(0);
+    const undone = outcomes.latestOn("canvas")?.text.headline;
+    return { opened, said, undo, warned, undone };
+  };
+
+  const what = `"Plan 1" with 1 model and ${pieces} track pieces`;
+  const told = {
+    opened: true,
+    said: `Opened plan ${what}`,
+    undo: `open plan ${what}`,
+    undone: `Undid open plan ${what}`,
+  };
+  const over = (plans: string, counted: string) => ({
+    ...told,
+    warned: [
+      {
+        tone: "warn",
+        text: `Opened plan file "Plan 1": it lies over ${plans}, so what stands where they overlap is counted and checked in ${counted}${UNDO_AND_ADD}`,
+      },
+    ],
+  });
+  expect(pieces).toBeGreaterThan(1);
+  expect(await openedBeside(nextDoor)).toEqual({ ...told, warned: [] });
+  expect(await openedBeside(CLUB_HALL, nextDoor)).toEqual(over('"Club hall"', "both plans"));
+  expect(await openedBeside(CLUB_HALL, { ...CLUB_HALL, name: "Second floor" })).toEqual(
+    over('"Club hall" and "Second floor"', "each of these plans"),
+  );
+}, 240_000);
+
+async function planFileOf(...placed: ReadonlyArray<readonly [string, number, number]>) {
+  const { editor, backend, container } = await startImportingEditor();
+  for (const [item, x, z] of placed) await placer(editor, backend)(item, x, z);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+  return { name: saved.fileName, bytes: saved.bytes };
+}
+
+it("doesn't send the builder to add a plan file with only tables as models and track, when it lies over another plan", async () => {
+  const file = await planFileOf();
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  container.get(PLAN_SERVICE).createPlan(CLUB_HALL);
+
+  expect(await editor.openPlan(file)).toBe(true);
+
+  expect(notices.notices().map(({ tone, text }) => ({ tone, text }))).toEqual([
+    { tone: "warn", text: LIES_OVER_CLUB_HALL },
+  ]);
+  expect(editor.snapshot().history.undoTitle).toBe('open plan "Plan 1"');
+}, 240_000);
+
+it("keeps saying which plan an opened plan file lies over when its model files can't be stored in this browser", async () => {
+  const pile = "custom-pile.ldr";
+  const saving = await startImportingEditor();
+  const item = await importUserFile(saving.editor, pile, await readFile(CUSTOM_PILE));
+  const place = placer(saving.editor, saving.backend);
+  await place(BASEPLATE, 0, 0);
+  await place(item, 0, 0);
+  const plans = saving.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await saving.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+  const { editor, container } = await editorStoringNoModelFiles();
+  const notices = container.get(NOTICES);
+  container.get(PLAN_SERVICE).createPlan(CLUB_HALL);
+
+  expect(await editor.openPlan({ name: saved.fileName, bytes: saved.bytes })).toBe(true);
+
+  expect(notices.notices().map(({ tone, text }) => ({ tone, text }))).toEqual([
+    {
+      tone: "warn",
+      text: `${LIES_OVER_CLUB_HALL}${UNDO_AND_ADD}; its model files couldn't be stored on this device (this browser's storage for the site is full), so it can't reopen with them after a reload · export the world`,
+    },
+  ]);
+}, 240_000);
+
+it("calls the loose parts of an opened plan file parts, as placing them does", async () => {
+  const file = await planFileOf([BASEPLATE, 0, 0], [BASEPLATE, 640, 0]);
+  const { editor } = await startImportingEditor();
+
+  expect(await editor.openPlan(file)).toBe(true);
+
+  expect(editor.snapshot().history.undoTitle).toBe('open plan "Plan 1" with 2 parts');
+}, 240_000);
+
 it("keeps Dark Grey 9V track Dark Grey in a plan file, opened in an empty world or added to a show's world as a member's file, so the parts list there buys it in Dark Grey", async () => {
   const member = await startEditor([]);
   member.editor.chooseItem(TRACK_ITEM_ID);
@@ -19689,7 +19827,7 @@ const YARD_SHEET_SETS = [
   { name: "Yard sheet", layers: ["tables", "models", "notes"], format: "svg" },
 ];
 
-it("saves the event and the print sheets kept beside a user's own world in its plan file, and a fresh world opening it takes both, while a world with its own event keeps it", async () => {
+it("saves the event and the print sheets kept beside a user's own world in its plan file, and a fresh world opening it takes both and gives the event back with the plan in one undo, while a world with its own event keeps it", async () => {
   const saving = await userWorldWithSheetsKeptBeside(new IDBFactory());
   expect(
     saving.container
@@ -19701,20 +19839,49 @@ it("saves the event and the print sheets kept beside a user's own world in its p
 
   const fresh = await startImportingEditor();
   const opened = await fresh.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
+  const event = fresh.container.get(EVENT_DETAILS).event();
+  const sheets = activePlanSheets(fresh.container);
+  const held = () => ({
+    plans: fresh.container
+      .get(PLAN_SERVICE)
+      .plans()
+      .map(({ name }) => name),
+    event: fresh.container.get(EVENT_DETAILS).event()?.title ?? null,
+    tablesLayer: fresh.container
+      .get(LAYER_SERVICE)
+      .table()
+      .layers.some(({ kind }) => kind === "plan"),
+  });
+  fresh.editor.undo(0);
+  const undone = held();
+  fresh.editor.redo(0);
+  const redone = held();
   const keeping = await startImportingEditor();
   keeping.container.get(EVENT_DETAILS).edit({ ...eventDraft(null), title: "Spring Show" });
   await keeping.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
+  const kept = keeping.container.get(EVENT_DETAILS).event();
+  keeping.editor.undo(0);
 
   expect({
     opened,
-    event: fresh.container.get(EVENT_DETAILS).event(),
-    sheets: activePlanSheets(fresh.container),
-    kept: keeping.container.get(EVENT_DETAILS).event(),
+    event,
+    sheets,
+    undone,
+    redone,
+    kept,
+    keptAfterUndo: keeping.container.get(EVENT_DETAILS).event(),
   }).toEqual({
     opened: true,
     event: { title: "Winter Show", club: "Bay Area LUG" },
     sheets: YARD_SHEET_SETS,
+    undone: { plans: [], event: null, tablesLayer: false },
+    redone: {
+      plans: [saving.container.get(PLAN_SERVICE).plans()[0]?.name],
+      event: "Winter Show",
+      tablesLayer: true,
+    },
     kept: { title: "Spring Show" },
+    keptAfterUndo: { title: "Spring Show" },
   });
 }, 240_000);
 
