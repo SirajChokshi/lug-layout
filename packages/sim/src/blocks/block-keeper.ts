@@ -75,6 +75,8 @@ export class BlockKeeper {
   private heldEndS: Float64Array;
   private placed: Uint8Array;
   private mode: Uint8Array;
+  private readonly overhangAheadLdu: Float64Array;
+  private readonly overhangBehindLdu: Float64Array;
   private readonly route: Int32Array;
   private readonly reverseRoute: Int32Array;
   private readonly reverseFromOffset = new Float64Array(1);
@@ -104,6 +106,8 @@ export class BlockKeeper {
     this.ringNext = new Int32Array(trainCapacity);
     this.frontSeq = new Int32Array(trainCapacity);
     this.heldEndS = new Float64Array(trainCapacity);
+    this.overhangAheadLdu = new Float64Array(trainCapacity);
+    this.overhangBehindLdu = new Float64Array(trainCapacity);
     this.placed = new Uint8Array(trainCapacity);
     this.mode = new Uint8Array(trainCapacity);
     this.route = new Int32Array(graph.edgeCount);
@@ -114,7 +118,13 @@ export class BlockKeeper {
     this.occupiedPenaltyLdu = total;
   }
 
-  place(train: number, trains: KeeperTrainBodies, switchStates: Uint8Array): void {
+  place(
+    train: number,
+    trains: KeeperTrainBodies,
+    switchStates: Uint8Array,
+    overhangAheadLdu: number,
+    overhangBehindLdu: number,
+  ): void {
     if (this.placed[train] === 1) throw new Error(`train ${train} is already placed`);
     trains.solveBody(train);
     const lengthLdu = trains.trainBodyLength[train] ?? 0;
@@ -138,8 +148,10 @@ export class BlockKeeper {
       }
     }
     this.mode[train] = MODE_MANUAL;
+    this.overhangAheadLdu[train] = overhangAheadLdu;
+    this.overhangBehindLdu[train] = overhangBehindLdu;
     this.holdBody(train, count, trains);
-    for (let i = 0; i < count; i++) this.checkBodiesApart(train, body[i] ?? 0, trains);
+    for (let i = 0; i < count; i++) this.checkWheelsApart(train, body[i] ?? 0, trains);
   }
 
   private holdBody(train: number, count: number, trains: KeeperTrainBodies): void {
@@ -155,15 +167,15 @@ export class BlockKeeper {
     this.frontSeq[train] = (this.ringNext[train] ?? 1) - 1;
   }
 
-  private checkBodiesApart(train: number, edge: number, trains: KeeperTrainBodies): void {
+  private checkWheelsApart(train: number, edge: number, trains: KeeperTrainBodies): void {
     const placement = this.placementOf(edge);
     if ((this.placementHolders[placement] ?? 0) < 2) return;
-    if (!this.bodyOn(train, edge, trains)) return;
+    if (!this.wheelsOn(train, edge, trains)) return;
     const lo = this.span[SPAN_LO] ?? 0;
     const hi = this.span[SPAN_HI] ?? 0;
     for (let other = 0; other < this.trainCapacity; other++) {
       if (other === train || !this.holds(other, placement)) continue;
-      if (!this.bodyOn(other, edge, trains)) continue;
+      if (!this.wheelsOn(other, edge, trains)) continue;
       const overlap = Math.min(hi, this.span[SPAN_HI] ?? 0) - Math.max(lo, this.span[SPAN_LO] ?? 0);
       if (overlap > UNROUNDED_TOLERANCE_LDU) {
         throw new Error(`train ${train} overlaps track held by train ${other}`);
@@ -435,10 +447,22 @@ export class BlockKeeper {
     return false;
   }
 
-  private bodyOn(train: number, edge: number, trains: KeeperTrainBodies): boolean {
+  private wheelsOn(train: number, edge: number, trains: KeeperTrainBodies): boolean {
+    const ahead = this.overhangAheadLdu[train] ?? 0;
+    return this.bodyOn(train, edge, trains, ahead, this.overhangBehindLdu[train] ?? 0);
+  }
+
+  private bodyOn(
+    train: number,
+    edge: number,
+    trains: KeeperTrainBodies,
+    aheadLdu = 0,
+    behindLdu = 0,
+  ): boolean {
     this.locateFront(train, trains.trainEdge[train] ?? 0);
-    const sFront = (this.ringStartS[this.frontSlot(train)] ?? 0) + (trains.trainOffset[train] ?? 0);
-    const sTail = sFront - (trains.trainBodyLength[train] ?? 0);
+    const sHead = (this.ringStartS[this.frontSlot(train)] ?? 0) + (trains.trainOffset[train] ?? 0);
+    const sFront = sHead - aheadLdu;
+    const sTail = sHead - (trains.trainBodyLength[train] ?? 0) + behindLdu;
     const front = this.frontSeq[train] ?? 0;
     for (let seq = this.ringHead[train] ?? 0; seq <= front; seq++) {
       const at = this.slot(train, seq);

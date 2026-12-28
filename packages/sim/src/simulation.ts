@@ -252,7 +252,13 @@ export class Simulation {
     for (const vehicle of spec.vehicles) {
       this.vehicleEnds.push(...(vehicle.ends ?? (["none", "none"] as const)));
     }
-    this.keeper?.place(train, this, this.switchStates);
+    this.keeper?.place(
+      train,
+      this,
+      this.switchStates,
+      Math.max(0, Math.min(...axles)),
+      Math.max(0, length - Math.max(...axles)),
+    );
     this.trainCount++;
     return train;
   }
