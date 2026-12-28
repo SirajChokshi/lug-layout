@@ -26,6 +26,7 @@ interface Drop {
 interface HeldDrop {
   readonly session: DragSession;
   readonly drop: Drop;
+  readonly inDropView: (place: () => void) => void;
   readonly stop: () => void;
   ended: boolean;
 }
@@ -51,6 +52,7 @@ export class PaletteDrag implements IPaletteDrag {
       | "setNoteTool"
       | "pointerMove"
       | "click"
+      | "savePointerView"
     >,
   ) {
     editor.onWorldClosed(() => this.abandon());
@@ -80,7 +82,7 @@ export class PaletteDrag implements IPaletteDrag {
         queueMicrotask(() => this.landHeld(session));
       }
     });
-    this.held = { session, drop, stop, ended: false };
+    this.held = { session, drop, inDropView: this.editor.savePointerView(), stop, ended: false };
   }
 
   end(): void {
@@ -131,7 +133,7 @@ export class PaletteDrag implements IPaletteDrag {
     this.held = null;
     const { activeItem } = this.editor.snapshot();
     if (session.item === null) return;
-    if (activeItem === session.item) this.place(held.drop);
+    if (activeItem === session.item) held.inDropView(() => this.place(held.drop));
     if (held.ended && (activeItem === session.item || activeItem === null)) this.restore(session);
   }
 
