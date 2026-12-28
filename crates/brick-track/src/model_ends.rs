@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::f64::consts::SQRT_2;
 
 use brick_math::identify::{IDENTIFY_ACCEPTED_LDU, IDENTIFY_LDU, JOIN_REPRESENTATION_EPSILON_LDU};
@@ -266,6 +267,12 @@ impl Scene<'_> {
         })
     }
 
+    fn printed_at(&self, i: usize, position: &Zeta16) -> bool {
+        let (at, printed) = (to_studs(position), self.candidates[i].placement);
+        let near = |a: f64, b: f64| (a - b).abs() * STUD <= UNROUNDED_TOLERANCE_LDU;
+        near(at.x, printed.x) && near(at.z, printed.z)
+    }
+
     fn anchor(&self, i: usize) -> Option<(Pose16, bool)> {
         let candidate = &self.candidates[i];
         let (x, z) = (
@@ -359,6 +366,23 @@ fn spread(scene: &Scene<'_>, state: &mut Certified, from: usize) -> Vec<usize> {
     group
 }
 
+struct Vote {
+    shift: Zeta16,
+    seated: bool,
+    spots: u32,
+    anchors: u32,
+    exact: bool,
+}
+
+impl Vote {
+    fn weight(&self) -> (bool, u32) {
+        (
+            self.seated,
+            if self.exact { self.anchors } else { self.spots },
+        )
+    }
+}
+
 fn settle(
     scene: &Scene<'_>,
     state: &mut Certified,
@@ -367,7 +391,8 @@ fn settle(
     group: &[usize],
     before: (Vec<bool>, Vec<bool>),
 ) {
-    let mut votes: Vec<(Zeta16, u32, bool)> = Vec::new();
+    let mut votes: Vec<Vote> = Vec::new();
+    let mut heard: Vec<(Zeta16, Zeta16)> = Vec::new();
     for &i in group {
         let (Some((anchor, seated)), Some(placed)) = (anchors[i], state.placements[i]) else {
             continue;
@@ -376,19 +401,52 @@ fn settle(
             continue;
         }
         let shift = subtract(&anchor.position, &placed.position);
-        match votes.iter_mut().find(|v| v.0 == shift) {
+        let mut spot = anchor.position;
+        spot[0] = 0;
+        spot[QUARTER_AXIS] = 0;
+        let new_spot = u32::from(seated || !heard.contains(&(shift, spot)));
+        heard.push((shift, spot));
+        match votes.iter_mut().find(|vote| vote.shift == shift) {
             Some(vote) => {
-                vote.1 += 1;
-                vote.2 |= seated;
+                vote.seated |= seated;
+                vote.spots += new_spot;
+                vote.anchors += 1;
             }
-            None => votes.push((shift, 1, seated)),
+            None => votes.push(Vote {
+                shift,
+                seated,
+                spots: new_spot,
+                anchors: 1,
+                exact: false,
+            }),
         }
     }
-    let mut corroborated: Vec<usize> = (0..votes.len())
-        .filter(|&v| votes[v].2 || votes[v].1 >= AGREEING_OFF_LATTICE)
+    let whole_run = state.over_limit == before.1;
+    for vote in &mut votes {
+        let printed = |&i: &usize| {
+            state.placements[i]
+                .is_none_or(|placed| scene.printed_at(i, &add(&placed.position, &vote.shift)))
+        };
+        vote.exact = whole_run && group.iter().all(printed);
+    }
+    votes.sort_by_key(|vote| Reverse(vote.weight()));
+    let tied = votes
+        .get(1)
+        .is_some_and(|vote| vote.weight() == votes[0].weight());
+    let settled = votes.first().is_some_and(|vote| vote.seated && vote.exact);
+    let rivals: Vec<Zeta16> = votes
+        .iter()
+        .skip(1)
+        .filter(|vote| vote.seated || (!settled && vote.exact))
+        .map(|vote| subtract(&vote.shift, &votes[0].shift))
         .collect();
-    corroborated.sort_by(|&a, &b| votes[b].1.cmp(&votes[a].1));
-    let Some(&winner) = corroborated.first() else {
+    let winner = votes.first().filter(|vote| {
+        vote.seated
+            || (vote.weight().1 >= AGREEING_OFF_LATTICE
+                && rivals.is_empty()
+                && (vote.exact || votes.len() == 1))
+    });
+    let Some(winner) = winner else {
         state.ambiguous = before.0;
         state.over_limit = before.1;
         for &i in group {
@@ -397,19 +455,10 @@ fn settle(
         }
         return;
     };
-    let tied = corroborated
-        .get(1)
-        .is_some_and(|&r| votes[r].1 == votes[winner].1);
-    let rivals: Vec<Zeta16> = votes
-        .iter()
-        .enumerate()
-        .filter(|(v, _)| *v != winner)
-        .map(|(_, vote)| subtract(&vote.0, &votes[winner].0))
-        .collect();
     for &i in group {
         let moved = match state.placements[i] {
             Some(placed) if !tied => Some(Pose16::new(
-                add(&placed.position, &votes[winner].0),
+                add(&placed.position, &winner.shift),
                 placed.heading,
             )),
             _ => None,
@@ -506,11 +555,9 @@ fn certify(scene: &Scene<'_>) -> (Vec<Result<Pose16, Uncertified>>, Vec<bool>) {
             }));
             continue;
         };
-        let absolute = anchors[i].map(|a| a.0);
-        let agreed = absolute.is_none_or(|a| a == placement)
-            && implied(scene, &mut state, i)
-                .iter()
-                .all(|o| *o == placement);
+        let agreed = implied(scene, &mut state, i)
+            .iter()
+            .all(|o| *o == placement);
         outcomes.push(if agreed {
             Ok(placement)
         } else {
