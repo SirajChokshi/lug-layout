@@ -20,6 +20,7 @@ interface Steps {
   readonly query: Int32Array;
   ahead: ReadonlyArray<ClosureAhead>;
   nextAhead: number;
+  askedAhead: boolean;
   buffered: {
     readonly supported: boolean;
     readonly skips: Int32Array;
@@ -72,6 +73,7 @@ export class LayoutClosureKernel implements ClosureKernel {
     for (let k = 0; k < query.length; k++) query[k] = step.query[k] ?? 0;
     steps.ahead = step.ahead ?? [];
     steps.nextAhead = 0;
+    steps.askedAhead = false;
     steps.buffered = null;
     steps.run = step.status === "exact" ? [...step.run] : NO_RUN;
     steps.blocker = step.blocker;
@@ -288,6 +290,7 @@ export class LayoutClosureKernel implements ClosureKernel {
       query: new Int32Array(CLEAR_QUERY_WORDS),
       ahead: [],
       nextAhead: 0,
+      askedAhead: false,
       buffered: null,
       run: NO_RUN,
       blocker: 0,
@@ -326,6 +329,22 @@ export class LayoutClosureKernel implements ClosureKernel {
     this.run = steps.run;
     this.blocker = steps.blocker;
     return status;
+  }
+
+  closureAskAhead(
+    job: number,
+    ask: (status: ClosureAhead["status"], query: Int32Array) => void,
+  ): void {
+    const steps = this.jobs.get(job);
+    if (!steps || !this.link.deferred || steps.askedAhead || steps.ahead.length === 0) return;
+    const { status, query, ahead } = steps;
+    if (status !== "support" && status !== "clearing") return;
+    this.link.askEach(ahead.length + 1, (index) => {
+      const question = ahead[index - 1];
+      if (question) ask(question.status, question.query);
+      else ask(status, query);
+    });
+    steps.askedAhead = true;
   }
 
   closureRun(): number[] {
