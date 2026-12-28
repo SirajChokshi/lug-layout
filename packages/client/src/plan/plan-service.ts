@@ -40,6 +40,8 @@ import {
   regionAroundEach,
   type BoundsGrower,
   retypedRegion,
+  turnsFollowed,
+  turnsLostBySquaring,
   tableJoints,
   tableTypeSize,
   TRACK_SEGMENT,
@@ -796,6 +798,11 @@ export class PlanService implements IPlanService {
   private regions: ReadonlyArray<PlanRegion> = [];
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
+  private turnedBeforeSquare = new Map<number, ReadonlySet<string>>();
+  private readonly turnsAt = new WeakMap<
+    ReadonlyArray<PlanRegion>,
+    ReadonlyMap<number, ReadonlySet<string>>
+  >();
   private topY = 0;
   private reach = false;
   private layoutTaken = true;
@@ -1430,12 +1437,19 @@ export class PlanService implements IPlanService {
           edited.footprint.tables,
           replaced.footprint.tables,
         );
+        this.followTurned(plan.footprint.tables, replaced.footprint.tables);
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
         if (geometry || replaced !== edited) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);
       }
       this.afterChange(true);
     }, scope);
+  }
+
+  private followTurned(before: ReadonlyArray<PlanTable>, after: ReadonlyArray<PlanTable>): void {
+    for (const [typeId, turned] of this.turnedBeforeSquare) {
+      this.turnedBeforeSquare.set(typeId, turnsFollowed(turned, before, after));
+    }
   }
 
   private newRegion(plan: NewPlan): PlanRegion {
@@ -1543,6 +1557,9 @@ export class PlanService implements IPlanService {
       if (this.sameState(before)) return false;
     }
     if (this.sameState(before)) return true;
+    if (this.turnedBeforeSquare.size > 0) {
+      this.turnsAt.set(this.regions, new Map(this.turnedBeforeSquare));
+    }
     const change = { before, after: this.planState() };
     const notify = (): void => {
       for (const listener of this.editListeners) listener(change);
@@ -1597,6 +1614,7 @@ export class PlanService implements IPlanService {
 
   open(state: PlanState): void {
     this.displayed.clear();
+    this.turnedBeforeSquare.clear();
     this.dropWaitingEdits();
     this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
@@ -1605,6 +1623,7 @@ export class PlanService implements IPlanService {
 
   reload(state: PlanState): void {
     this.displayed.clear();
+    this.turnedBeforeSquare.clear();
     this.dropWaitingEdits();
     this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
@@ -1613,6 +1632,7 @@ export class PlanService implements IPlanService {
 
   restore(state: PlanState): void {
     this.replace(state, true);
+    this.turnedBeforeSquare = new Map(this.turnsAt.get(this.regions));
   }
 
   private replace(state: PlanState, announceFirst = false): PlanRenames | null {
@@ -1720,6 +1740,7 @@ export class PlanService implements IPlanService {
     this.edit(() => {
       this.evaluation.resetChanges();
       this.evaluation.removeRegion(index);
+      this.followTurned(removed?.footprint.tables ?? [], []);
       const plans = this.regions
         .filter((p) => p.id !== planId)
         .map((region, i) => {
@@ -1730,6 +1751,7 @@ export class PlanService implements IPlanService {
               region.footprint.tables,
               kept.footprint.tables,
             );
+            this.followTurned(region.footprint.tables, kept.footprint.tables);
             return kept;
           }
           const shifted = withPlanIds(region, i);
@@ -1741,6 +1763,7 @@ export class PlanService implements IPlanService {
             })),
             shifted.footprint.tables,
           );
+          this.followTurned(region.footprint.tables, shifted.footprint.tables);
           this.shiftedFrom.set(shifted, region);
           renamed.set(region.id, shifted.id);
           this.evaluation.renameRegion(i, shifted);
@@ -1796,8 +1819,20 @@ export class PlanService implements IPlanService {
   private setTableTypes(types: ReadonlyArray<TableType>): void {
     this.edit(() => {
       this.evaluation.resetChanges();
+      for (const type of this.types) {
+        const next = types.find(({ id }) => id === type.id);
+        if (!next) this.turnedBeforeSquare.delete(type.id);
+        const turned = next && turnsLostBySquaring(this.regions, type, next);
+        if (turned) this.turnedBeforeSquare.set(type.id, turned);
+      }
       this.regions = this.regions.map((region, i) => {
-        const retyped = retypedRegion(region, this.types, types, this.grow);
+        const retyped = retypedRegion(
+          region,
+          this.types,
+          types,
+          this.grow,
+          this.turnedBeforeSquare,
+        );
         if (retyped !== region) this.evaluation.replaceRegion(i, retyped);
         return retyped;
       });
@@ -2198,7 +2233,7 @@ export class PlanService implements IPlanService {
     }
     const track = evaluation.trackIssues;
     for (let issue = 0; issue < track.count; issue++) {
-      if (!evaluation.trackIssueInRegions(issue)) continue;
+      if (!evaluation.trackIssueListed(issue)) continue;
       const last = track.ownerStart[issue + 1] ?? 0;
       for (let owner = track.ownerStart[issue] ?? 0; owner < last; owner++) {
         if (!layers.layerShown(track.ownerLayer[owner] ?? 0)) continue;

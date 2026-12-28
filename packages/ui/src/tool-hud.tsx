@@ -294,7 +294,7 @@ function ReloadPage({ error }: { readonly error: string | null }) {
 
 function useToolTip(
   toolTips: IToolTips,
-  snapshot: Pick<EditorSnapshot, "mode" | "armedTable">,
+  snapshot: Pick<EditorSnapshot, "mode" | "armedTable" | "drawingAisles">,
   shellMode: ShellMode,
   ready: boolean,
 ): string | null {
