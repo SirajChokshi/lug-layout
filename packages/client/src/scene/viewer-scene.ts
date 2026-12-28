@@ -130,7 +130,7 @@ export class ColorTable {
         entry?.finish ?? (material?.kind === "fabric" ? "fabric" : undefined),
       );
       luminance[i] = entry?.luminance ?? 0;
-      if (material === undefined || material.kind === "fabric") return;
+      if (material?.kind !== "speckle") return;
       writeSrgb(grainSrgb, i, srgbOf(material.rgb));
       grainFraction[i] = material.fraction;
     });
