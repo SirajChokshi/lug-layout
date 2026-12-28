@@ -1,6 +1,7 @@
 import {
   lduFromMm,
   mmFromLdu,
+  unreadFileText,
   type IUnderlayService,
   type UnderlayPatch,
   type UnderlayView,
@@ -382,9 +383,7 @@ export function UnderlaySection({
       })
       .catch(() => {
         if (pick !== latestPick.current) return;
-        setProblem(
-          `${file.name} couldn't be read: check it's still on this device, then try again`,
-        );
+        setProblem(unreadFileText(file.name));
       })
       .finally(() => {
         field.value = "";
@@ -457,7 +456,7 @@ export function UnderlaySection({
         onChange={onPick}
       />
       {(problem ?? view?.undrawn) && (
-        <p className="plan-errors" data-underlay-problem="">
+        <p className="plan-errors" data-underlay-problem="" role="alert">
           {problem ?? view?.undrawn}
         </p>
       )}

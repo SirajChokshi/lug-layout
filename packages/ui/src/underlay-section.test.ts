@@ -101,7 +101,7 @@ it("names a floor plan whose file can't be read, and takes it once it can", asyn
   show(NO_UNDERLAY);
   await act(async () => choose("moved.png", Promise.reject(new Error("not found"))));
   expect({
-    named: document.querySelector("[data-underlay-problem]")?.textContent?.includes("moved.png"),
+    named: screen.queryByRole("alert")?.textContent?.includes("moved.png"),
     picture: pictureToScale(),
   }).toEqual({ named: true, picture: null });
 
