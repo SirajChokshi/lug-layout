@@ -126,6 +126,19 @@ const usersMain = (xLdu = 0, zLdu = 0): string =>
   ].join("\n");
 const OFF_GRID_LDU = 7;
 const USERS_MAIN = usersMain();
+const USERS_WIDE_YARD_FILE = "my-wide-yard.ldr";
+const USERS_WIDE_YARD_LINES_STUDS = [0, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352];
+const USERS_WIDE_YARD = [
+  "0 My wide yard",
+  `0 Name: ${USERS_WIDE_YARD_FILE}`,
+  "0 Author: Brick Railroad tests, a user's own yard of eleven 9V lines side by side",
+  ...USERS_WIDE_YARD_LINES_STUDS.flatMap((line) =>
+    Array.from(
+      { length: 20 },
+      (_v, i) => `1 72 ${320 * i - 3040} 0 ${-20 * line} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    ),
+  ),
+].join("\n");
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -1654,6 +1667,30 @@ it(
 );
 
 it(
+  "a stroke that leaves one line of a user's own wide yard, crosses seven more and stops on the next lays nothing when no branch reaches it, and never a switch far from the press",
+  async () => {
+    const layout = drawing(true);
+    await laidAsTrack(layout, USERS_WIDE_YARD_FILE, USERS_WIDE_YARD);
+    const { view, lifted, laid } = stroke(
+      layout,
+      polyline([
+        [-10, 0.4],
+        [32, 10.2],
+        [60, 40],
+        [60, 288.4],
+      ]),
+    );
+
+    expect({ closure: view?.closure, lifted, laid }).toEqual({
+      closure: "blocked",
+      lifted: [],
+      laid: [],
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
   () => {
     const spacing = crossoverSpacingStuds();
@@ -2626,6 +2663,37 @@ it(
       });
       expect(laid.length, `${kind}`).toBeGreaterThan(30);
       expect(endsJoinedOrOpen(layout, allPieces(layout)), `${kind}`).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke between two long lines too far apart for a crossover lays nothing, however many switches along the line Smart track tries",
+  () => {
+    for (const corners of [
+      [
+        [25, 0.4],
+        [83.5, 33.6],
+        [220, 111.9],
+        [248.8, 111.9],
+      ],
+      [
+        [42, 0.4],
+        [84, 33.6],
+        [182, 110.2],
+        [224.5, 110.2],
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      layLine(layout, [-160, 0], 0, 30);
+      layLine(layout, [-160, 112], 0, 30);
+      const { laid, lifted, outcome } = stroke(layout, polyline(corners));
+      expect({ laid, lifted, noFit: outcome.noFit }, `${corners[0].join()}`).toEqual({
+        laid: [],
+        lifted: [],
+        noFit: "spacing",
+      });
     }
   },
   TIMEOUT_MS,
