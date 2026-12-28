@@ -1871,8 +1871,14 @@ export class TrackEditSession implements ITrackEditSession {
 
   previewLoop(key: string | null): TrackEditView | null {
     const track = this.trackWorld.drawing();
-    if (!track || (key !== null && (this.held || track.isDragging()))) return null;
-    return track.closer.preview(key) ? this.paint(track) : null;
+    if (!track) return null;
+    if (this.held || track.isDragging()) {
+      if (key !== null) return null;
+      track.closer.preview(null);
+      return this.view();
+    }
+    track.closer.preview(key);
+    return this.paint(track);
   }
 
   closeLoop(key: string | null): TrackLayRequest | null {
