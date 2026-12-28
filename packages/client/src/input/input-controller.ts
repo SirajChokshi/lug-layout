@@ -1138,7 +1138,12 @@ export class InputController implements IInputController {
         active.lastNdcX = ndcX;
         active.lastNdcY = ndcY;
         this.editor.pointerMove(ndcX, ndcY);
-        active.deferred.move(ndcX, ndcY, crossing, pointer.ctrlKey || pointer.metaKey);
+        active.deferred.move(
+          ndcX,
+          ndcY,
+          crossing,
+          pointer.ctrlKey || pointer.metaKey || this.selectingSeveral(),
+        );
         const resolved = active.deferred.kind();
         this.publish({
           drag: resolved,
@@ -1204,8 +1209,11 @@ export class InputController implements IInputController {
     if (finished.pending) this.settleTouch(finished);
     const { ndcX, ndcY, timeStampMs } = pointer;
     if (finished.deferred !== null) {
-      finished.deferred.end(ndcX, ndcY, timeStampMs, finished.moved, offCanvas);
-      return;
+      if (finished.moved || !this.selectingSeveral()) {
+        finished.deferred.end(ndcX, ndcY, timeStampMs, finished.moved, offCanvas);
+        return;
+      }
+      finished.deferred.abandon();
     }
     if (finished.kind === "tool") {
       this.editor.dragEnd(ndcX, ndcY, timeStampMs);
@@ -1223,7 +1231,7 @@ export class InputController implements IInputController {
     }
     if (this.viewing()) return;
     if (finished.kind === "extend" || this.selectingSeveral()) {
-      this.editor.toggleSelected(ndcX, ndcY);
+      this.editor.afterInput(() => this.editor.toggleSelected(ndcX, ndcY));
     } else this.editor.click(ndcX, ndcY, timeStampMs);
   }
 
@@ -1272,8 +1280,10 @@ export class InputController implements IInputController {
   doubleClick(pointer: PointerInput): void {
     if (this.playing() || this.viewing() || this.selectingSeveral()) return;
     const { ndcX, ndcY, shiftKey } = pointer;
-    const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
-    if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
+    this.editor.afterInput(() => {
+      const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
+      if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
+    });
   }
 }
 

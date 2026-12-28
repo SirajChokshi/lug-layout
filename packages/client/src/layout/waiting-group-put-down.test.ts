@@ -3,7 +3,8 @@ import { worldShards } from "@brr/schema/world";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
-import { PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
+import type { PointerInput } from "../input/input-controller.ts";
+import { INPUT_CONTROLLER, PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const SIDING = "my-arch-siding.ldr";
@@ -294,6 +295,99 @@ it.each(PUT_DOWN)(
       steps: 2,
       undone: action === "move" ? ["0 0"] : [`0 ${FAR_LDU}`, "0 0"].toSorted(),
       gesture: null,
+    });
+  },
+  240_000,
+);
+
+function pointerOf(shiftKey: boolean, touch: boolean): PointerInput {
+  return {
+    pointerId: 1,
+    touch,
+    button: 0,
+    clientX: 320,
+    clientY: 240,
+    ndcX: 0,
+    ndcY: 0,
+    shiftKey,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: 640, bottom: 480 },
+  };
+}
+
+it.each([
+  { gesture: "shift-click", selected: ["model", "track"] },
+  { gesture: "tap while selecting several", selected: ["model", "track"] },
+  { gesture: "tap while selecting several behind a put-down", selected: ["track"] },
+  { gesture: "double click", selected: ["track", "track", "track"] },
+] as const)(
+  "keeps what a $gesture selects while a moved selection waits for part shapes",
+  async ({ gesture, selected }) => {
+    const { editor, backend, container, wires, gate, undoDepth } =
+      await sidingWaitingBesideTrack("move");
+    const input = container.get(INPUT_CONTROLLER);
+    const touch = gesture.startsWith("tap");
+    if (touch) input.setSelectingSeveral(true);
+    if (gesture.endsWith("put-down")) editor.chooseItem(null);
+    backend.aim(3 * STRAIGHT_LDU, 0);
+    const pointer = pointerOf(gesture === "shift-click", touch);
+    const press = (): void => {
+      input.pointerDown(pointer);
+      input.pointerUp(pointer, false);
+    };
+    press();
+    if (gesture === "double click") {
+      press();
+      input.doubleClick(pointer);
+    }
+    await settle(wires);
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+    await settle(wires);
+
+    expect(editor.snapshot().selection?.members.map(({ kind }) => kind)).toEqual(selected);
+  },
+  240_000,
+);
+
+it.each([
+  { next: "Delete", placements: 0, track: 2 },
+  { next: "Clear", placements: 1, track: 3 },
+] as const)(
+  "applies $next after a shift-click made while a moved selection waits for part shapes",
+  async ({ next, placements, track }) => {
+    const { editor, backend, container, wires, gate, undoDepth } =
+      await sidingWaitingBesideTrack("move");
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(3 * STRAIGHT_LDU, 0);
+    const pointer = pointerOf(true, false);
+    input.pointerDown(pointer);
+    input.pointerUp(pointer, false);
+    if (next === "Clear") editor.selectPlacements([]);
+    input.keyDown({
+      key: "Delete",
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      repeat: false,
+      composing: false,
+      timeStampMs: 0,
+      focus: { kind: "layout" },
+    });
+    await settle(wires);
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+    await settle(wires);
+
+    const { selection, placements: left } = editor.snapshot();
+    expect({ selected: selection, left, laid: editor.dump().laidTrack.length }).toEqual({
+      selected: null,
+      left: placements,
+      laid: track,
     });
   },
   240_000,
