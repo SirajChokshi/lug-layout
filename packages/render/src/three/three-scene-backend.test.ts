@@ -3307,6 +3307,12 @@ it("draws again only the shadows of vehicles that move, and the still casters ag
   });
 });
 
+function tiersOf(backend: ThreeSceneBackend): string {
+  const stats = frameStats();
+  backend["readTierStats"](stats);
+  return `${stats.nearChunks} near, ${stats.midChunks} mid, ${stats.farChunks} far`;
+}
+
 const LEAST_VISIBLE_TEXELS = 1e-3;
 const SHADOW_CASTERS_AT = [
   [0, 0, 0],
@@ -3322,7 +3328,9 @@ function shadowMapPositions({ backend, sun }: ShadowedBackend): ReadonlyArray<nu
   ]);
 }
 
-it("keeps the shadow map in place while a pan carries the render origin along, and redraws it once the view rests", () => {
+const MS_UNTIL_THE_ORIGIN_FOLLOWS = 250;
+
+it("keeps the shadow map in place while a pan carries the render origin along, and redraws it once, when the origin has settled under the resting view", () => {
   stopClock();
   const shadowed = shadowedBackend(TOWN_CHUNKS);
   const { backend, sun } = shadowed;
@@ -3346,14 +3354,71 @@ it("keeps the shadow map in place while a pan carries the render origin along, a
 
   expect(backend.rebaseLog().length).toBe(rebasesBefore + 1);
   expect(panned).toEqual(panned.map(() => ({ redrawn: false, drifted: false })));
+  expect({ redrawn: shadowMapRedrawn(shadowed), owed: backend.needsFrame() }).toEqual({
+    redrawn: false,
+    owed: false,
+  });
+  vi.advanceTimersByTime(MS_UNTIL_THE_ORIGIN_FOLLOWS);
   expect(backend.needsFrame()).toBe(true);
   expect(shadowMapRedrawn(shadowed)).toBe(true);
   expect(shadowMapRedrawn(shadowed)).toBe(false);
 });
 
+const LOW_VIEW = [1_600, 800, 3_000, 1_600, 0, 640] as const;
+
+it("keeps the shadow map when the view comes back from the 2D plan to where it was, whatever tiers and render origins it passed on the way", () => {
+  stopClock();
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend, sun } = shadowed;
+  backend.setFarStuds([]);
+  const [eyeX, eyeY, eyeZ, atX, atY, atZ] = LOW_VIEW;
+  backend.setVehicle(0, chunkOf(0));
+  backend.setVehiclePose(0, eyeX, 0, eyeZ, 0);
+  const redrawnOver = (frames: number) =>
+    Array.from({ length: frames }, () => {
+      vi.advanceTimersByTime(MS_UNTIL_THE_ORIGIN_FOLLOWS);
+      return shadowMapRedrawn(shadowed);
+    }).includes(true);
+  const above = (height: number, planHalfHeight?: number) => {
+    showView(backend, atX, height, atZ + 1, atX, atY, atZ, planHalfHeight);
+    return shadowMapRedrawn(shadowed);
+  };
+  showView(backend, eyeX, eyeY, eyeZ, atX, atY, atZ);
+  drawUntilRest(backend);
+  redrawnOver(MOST_FRAMES_TO_REST);
+  sun.shadow.needsUpdate = false;
+  const tiersAtRest = tiersOf(backend);
+
+  const leaving = above(FAR_TIER_EYE_HEIGHT_LDU);
+  const tiersPassed = tiersOf(backend);
+  above(FAR_TIER_EYE_HEIGHT_LDU, CHUNK_LDU);
+  const inThePlan = redrawnOver(MOST_FRAMES_TO_REST);
+  const returning = above(FAR_TIER_EYE_HEIGHT_LDU);
+  showView(backend, eyeX, eyeY, eyeZ, atX, atY, atZ);
+  const back = redrawnOver(MOST_FRAMES_TO_REST);
+
+  expect({
+    sameTiers: tiersPassed === tiersAtRest,
+    leaving,
+    inThePlan,
+    returning,
+    back,
+    owed: backend.needsFrame(),
+  }).toEqual({
+    sameTiers: false,
+    leaving: false,
+    inThePlan: false,
+    returning: false,
+    back: false,
+    owed: false,
+  });
+});
+
 const NEAR_EYE_HEIGHT_LDU = 800;
 const MID_EYE_HEIGHT_LDU = 3_000;
 const FAR_TIER_EYE_HEIGHT_LDU = 12_000;
+const OVER_AT_THE_MID_TIER_LDU = 6 * CHUNK_LDU;
+const ITEM = 5;
 
 it.each([
   { chunk: "a chunk of parts", farModel: false },
@@ -3431,6 +3496,139 @@ it("waits for the view to rest before it draws a parked car's new level into the
 
   expect(parked).toEqual([{ changedLevel: true, drawn: null }, { stillAgain: true }]);
   expect(running).toEqual([{ changedLevel: true, drawn: { stillAgain: false } }, null]);
+});
+
+it("keeps the still casters' shadows when the view comes back to where it was, though a train drove off to another tier meanwhile", () => {
+  stopClock();
+  const shadowed = shadowedBackend([[0, 0]]);
+  const { backend } = shadowed;
+  backend.setFarStuds([]);
+  backend.setVehicle(0, chunkOf(0));
+  const redrawnFrom = (eyeHeight: number) => {
+    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+    return shadowMapRedrawn(shadowed);
+  };
+  const drives = (x: number) => {
+    backend.setVehiclePose(0, x, 0, 320, 0);
+    return shadowMapRedrawn(shadowed);
+  };
+  redrawnFrom(NEAR_EYE_HEIGHT_LDU);
+  drawUntilRest(backend);
+  drives(10);
+  drives(20);
+  const trainLeaves = drives(OVER_AT_THE_MID_TIER_LDU);
+
+  expect({
+    trainLeaves,
+    away: redrawnFrom(MID_EYE_HEIGHT_LDU),
+    back: redrawnFrom(NEAR_EYE_HEIGHT_LDU),
+    rested: shadowMapRedrawn(shadowed),
+  }).toEqual({ trainLeaves: true, away: false, back: false, rested: false });
+});
+
+it("shows an item's parts in every chunk it spans on coming back from the 2D plan, when the mesh it waited for in one of them arrived meanwhile", () => {
+  const { backend } = shadowedBackend([]);
+  backend.setFarStuds([]);
+  backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+  backend.expectMesh(0);
+  const look = (planHalfHeight?: number) => {
+    showView(backend, 320, NEAR_EYE_HEIGHT_LDU, 321, 320, 0, 320, planHalfHeight);
+    backend.renderFrame(frameStats());
+  };
+  look();
+  [0, OVER_AT_THE_MID_TIER_LDU].forEach((originX, key) =>
+    backend.setChunk(key, { ...chunkOf(0), originX, owners: Uint32Array.of(ITEM) }),
+  );
+  look();
+  const shown = () => partMeshes(backend).map((mesh) => mesh.instanceMatrix.array[0] !== 0);
+  const tiers = tiersOf(backend);
+  const waiting = shown();
+  look(CHUNK_LDU);
+  backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+  look();
+
+  expect({ tiers, waiting, back: shown() }).toEqual({
+    tiers: "1 near, 1 mid, 0 far",
+    waiting: [false],
+    back: [true],
+  });
+});
+
+it("leaves a chunk as it was on coming back from the 2D plan when only a mesh its tier doesn't draw has arrived, and rebuilds it once its tier does", () => {
+  stopClock();
+  const shadowed = shadowedBackend([[0, 0]]);
+  const { backend } = shadowed;
+  backend.setFarStuds([]);
+  const redrawnFrom = (eyeHeight: number, planHalfHeight?: number) => {
+    showView(backend, 320, eyeHeight, 321, 320, 0, 320, planHalfHeight);
+    return shadowMapRedrawn(shadowed);
+  };
+  redrawnFrom(NEAR_EYE_HEIGHT_LDU);
+  drawUntilRest(backend);
+  backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+  redrawnFrom(NEAR_EYE_HEIGHT_LDU, CHUNK_LDU);
+
+  const record = backend["chunks"].get(0);
+  const back = redrawnFrom(NEAR_EYE_HEIGHT_LDU);
+  const waitingOnReturn = record?.needsRebuild;
+  const toMid = redrawnFrom(MID_EYE_HEIGHT_LDU);
+  expect({
+    back,
+    waitingOnReturn,
+    toMid,
+    waitingAtMid: record?.needsRebuild,
+    rested: shadowMapRedrawn(shadowed),
+    restedAgain: shadowMapRedrawn(shadowed),
+  }).toEqual({
+    back: false,
+    waitingOnReturn: true,
+    toMid: false,
+    waitingAtMid: false,
+    rested: true,
+    restedAgain: false,
+  });
+});
+
+it("redraws the shadow map at rest when a chunk rebuilds with a new mesh and returns to the tier the map was drawn with", () => {
+  stopClock();
+  const shadowed = shadowedBackend([[0, 0]]);
+  const { backend } = shadowed;
+  backend.setFarStuds([]);
+  const redrawnFrom = (eyeHeight: number) => {
+    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+    return shadowMapRedrawn(shadowed);
+  };
+  redrawnFrom(FAR_TIER_EYE_HEIGHT_LDU);
+  drawUntilRest(backend);
+  const near = redrawnFrom(NEAR_EYE_HEIGHT_LDU);
+  backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+  const mid = redrawnFrom(MID_EYE_HEIGHT_LDU);
+  const far = redrawnFrom(FAR_TIER_EYE_HEIGHT_LDU);
+  expect({ near, mid, far, rested: shadowMapRedrawn(shadowed) }).toEqual({
+    near: false,
+    mid: false,
+    far: false,
+    rested: true,
+  });
+});
+
+it("holds back a shadow map nothing in view has needed yet while the 2D plan is shown, and draws it once the 3D view is back", () => {
+  stopClock();
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend, sun } = shadowed;
+  const [eyeX, eyeY, eyeZ, atX, atY, atZ] = TOWN_VIEW;
+  showView(backend, ...TOWN_VIEW);
+  backend.renderFrame(frameStats());
+  const neededAt3d = sun.shadow.needsUpdate;
+  showView(backend, eyeX, eyeY, eyeZ, atX, atY, atZ, CHUNK_LDU);
+  const drawnInPlan = shadowMapRedrawn(shadowed);
+  showView(backend, ...TOWN_VIEW);
+
+  expect({ neededAt3d, drawnInPlan, back: shadowMapRedrawn(shadowed) }).toEqual({
+    neededAt3d: true,
+    drawnInPlan: false,
+    back: true,
+  });
 });
 
 interface PlacedPart {

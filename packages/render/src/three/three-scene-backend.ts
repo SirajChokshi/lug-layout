@@ -1482,6 +1482,7 @@ class ChunkRecord {
   key = 0;
   needsRebuild = false;
   tier = TIER_UNSET;
+  shadowTier = TIER_UNSET;
   studsShown = true;
   studPitchPx = 0;
   heldNeeds: ChunkNeeds | null = null;
@@ -2060,6 +2061,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private shadowsOn = false;
   private shadowStale = true;
   private restShadowsStale = false;
+  private shadowGeometryRebuilt = false;
+  private shadowOriginX = 0;
+  private shadowOriginZ = 0;
   private movingShadowsStale = false;
   private vehiclesMove = false;
   private shadowDraw = 0;
@@ -2499,6 +2503,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (owner !== 0 && this.studWaits(record, owner)) return true;
     }
     return false;
+  }
+
+  private maskStandInsIfAny(record: ChunkRecord): void {
+    if (record.maskedMatrices !== null || this.chunkWaits(record)) this.maskStandIns(record);
   }
 
   private maskStandIns(record: ChunkRecord): void {
@@ -3228,13 +3236,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.shadowStale = true;
   }
 
-  private staleTierShadows(record: ChunkRecord): void {
-    if (record.tier === TIER_FAR && this.farModelChunks.has(record.key)) this.staleShadows();
-    else this.restShadowsStale = true;
+  private staleTierShadows({ key, tier, shadowTier }: ChunkRecord): void {
+    if (tier === TIER_FAR && shadowTier === TIER_FAR && this.farModelChunks.has(key)) {
+      this.staleShadows();
+    } else this.restShadowsStale = true;
   }
 
   private staleRebuiltShadows(): void {
     this.restShadowsStale = true;
+    this.shadowGeometryRebuilt = true;
   }
 
   private countFarModelChunks(node: FarModelNode, change: number): void {
@@ -3250,12 +3260,55 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.restShadowsStale && this.awaitingRecords.length === 0 && !this.tiersDue;
   }
 
+  private restShadows(): void {
+    if (!this.eyeInOriginChunk()) return;
+    if (this.shadowsDrawnFromHere()) this.restShadowsStale = false;
+    else this.staleShadows();
+  }
+
+  private shadowsDrawnFromHere(): boolean {
+    if (
+      this.shadowGeometryRebuilt ||
+      this.shadowOriginX !== this.renderOriginX ||
+      this.shadowOriginZ !== this.renderOriginZ
+    ) {
+      return false;
+    }
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (record && record.shadowTier !== record.tier) return false;
+    }
+    for (const { body, group } of this.vehicles.values()) {
+      if (!group.moves && body.shadowTier !== body.tier) return false;
+    }
+    return true;
+  }
+
+  private rememberShadows(): void {
+    this.shadowGeometryRebuilt = false;
+    this.shadowOriginX = this.renderOriginX;
+    this.shadowOriginZ = this.renderOriginZ;
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (record) record.shadowTier = record.tier;
+    }
+    for (const { body } of this.vehicles.values()) body.shadowTier = body.tier;
+  }
+
+  private takeBackUndrawnShadows(): void {
+    const { shadow } = this.sun;
+    if (!shadow.needsUpdate) return;
+    shadow.needsUpdate = false;
+    this.staleShadows();
+  }
+
   private refreshShadows(): void {
     this.fitShadows();
-    if (this.restShadowsDue() && !this.viewMoved) this.staleShadows();
+    if (this.restShadowsDue() && !this.viewMoved) this.restShadows();
     if (!this.shadowsOn || (!this.shadowStale && !this.movingShadowsStale)) return;
     if (this.shadowStale) {
       this.sortMovingVehicles();
+      this.rememberShadows();
       this.restShadowsStale = false;
     }
     this.sunShadow.drawNext(this.shadowStale, this.vehiclesMove);
@@ -3305,7 +3358,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private shadowsAtRest(): boolean {
     return (
-      (this.shadowFitSettled && !this.restShadowsDue()) ||
+      (this.shadowFitSettled && (!this.restShadowsDue() || !this.eyeInOriginChunk())) ||
       !this.shadowsOn ||
       this.chunkList.length === 0 ||
       this.camera === this.orthographic
@@ -4121,8 +4174,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (!record) continue;
-      if (record.needsRebuild) this.placeChunk(record.key, record.page);
-      else this.syncNeeds(record);
+      if (record.tier === TIER_UNSET) {
+        this.placeChunk(record.key, record.page);
+        continue;
+      }
+      this.syncNeeds(record);
+      this.maskStandInsIfAny(record);
     }
     const ghost = this.ghostPage;
     if (ghost && this.ghostNeeds === null) {
@@ -5022,6 +5079,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const renderer = this.renderer;
     if (!renderer) throw new Error("ThreeSceneBackend.capturePicture called before init");
     this.throwIfFailed();
+    if (this.restShadowsStale && !this.shadowsDrawnFromHere()) this.staleShadows();
     const shown = this.overlaysShown;
     const ratio = renderer.getPixelRatio();
     const pictureRatio = Math.max(ratio, Math.min(ratio * scale, largestPixelRatio(renderer)));
@@ -5999,7 +6057,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.retryLeftOutGlass();
     }
     for (const record of this.retieredRecords) {
-      if (record.maskedMatrices !== null || this.chunkWaits(record)) this.maskStandIns(record);
+      this.maskStandInsIfAny(record);
     }
     this.retieredRecords.length = 0;
     this.settleOwners();
@@ -6147,6 +6205,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.nodeFrame?.update();
     this.showFarModels();
     const flat = this.camera === this.orthographic;
+    this.takeBackUndrawnShadows();
     if (!flat) this.refreshShadows();
     this.showLayersFor(flat);
     renderer.info.reset();
