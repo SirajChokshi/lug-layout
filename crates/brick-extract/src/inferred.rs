@@ -24,9 +24,10 @@ use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::bore::{
     measured_interior, BoreSection, BoreShape, HoleMouth, Interior, InteriorEnd, InteriorMiss,
 };
+use super::covered::lies_inside;
 use super::faceted::{faceted_rounds, FacetedRound};
 use super::meta::{parse_metas, Meta};
-use super::primitive::{HolePair, InnerEnd, SplitHole};
+use super::primitive::{HoleEnd, HolePair, InnerEnd, PrimitiveTable, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
 use super::technic::is_circular_primitive;
@@ -371,6 +372,8 @@ type Column = (usize, i8, i64, i64, i64);
 
 type AxleEnds = [Option<(Probe, f64)>; 2];
 
+type HoleEnds = [Option<Probe>; 2];
+
 fn column_of(probe: &Probe) -> Column {
     let (i, j) = plan_axes(probe.axis);
     (
@@ -382,8 +385,71 @@ fn column_of(probe: &Probe) -> Column {
     )
 }
 
+type Place = (Column, i64);
+
+fn place_of(probe: &Probe) -> Place {
+    (column_of(probe), key(probe.entrance[probe.axis]))
+}
+
+type BlindMouth = (Probe, f64, f64, Option<ExactPoint>);
+
+type CutOff = (Probe, Option<ExactPoint>, Probe);
+
+type Columns<'c> = (
+    &'c [Probe],
+    &'c [ExactEntrance],
+    &'c HashMap<Column, Vec<usize>>,
+);
+
+type EntranceLine = (usize, i8, i64, i64);
+
+fn line_of(probe: &Probe) -> EntranceLine {
+    let (axis, inward, x, y, _) = column_of(probe);
+    (axis, inward, x, y)
+}
+
 fn depth_along(probe: &Probe) -> f64 {
     probe.entrance[probe.axis] * probe.inward
+}
+
+fn reached_through(solid: &Solid, inner: &Probe, outer: &Probe) -> bool {
+    let separation = depth_along(inner) - depth_along(outer);
+    if separation <= IDENTIFY_LDU {
+        return false;
+    }
+    let plug = Probe {
+        radius: inner.radius,
+        ..*outer
+    };
+    solid
+        .floor_beyond(&plug, plug.radius, separation - IDENTIFY_LDU)
+        .is_some_and(|floor| floor.faces_probe != Some(false))
+}
+
+fn walls_start_at(solid: &Solid, mouth: &Probe) -> bool {
+    let slice = (IDENTIFY_LDU, 2.0 * IDENTIFY_LDU);
+    let mut outside = *mouth;
+    outside.entrance[mouth.axis] -= 4.0 * IDENTIFY_LDU * mouth.inward;
+    let touched = |plug: &Probe| {
+        solid.nearest(plug, slice, plan_reach(plug.radius)) <= plug.radius + IDENTIFY_LDU
+    };
+    let blocked =
+        |plug: &Probe, steps: &[[f64; 2]]| solid.confined_travel(plug, slice, steps).is_some();
+    if !touched(mouth) {
+        return false;
+    }
+    let mut opposite_walls = LATTICE_STEPS[..4].chunks(2);
+    if touched(&outside) {
+        let held_between_two = opposite_walls.any(|both_ways| {
+            solid
+                .confined_travel(&outside, slice, both_ways)
+                .is_some_and(|travel| travel.into_iter().all(identifies))
+        });
+        return !held_between_two
+            && blocked(mouth, &LATTICE_STEPS)
+            && !blocked(&outside, &LATTICE_STEPS);
+    }
+    opposite_walls.any(|both_ways| blocked(mouth, both_ways))
 }
 
 struct Borrowed<'a, L: Library + ?Sized>(&'a L);
@@ -614,6 +680,7 @@ pub struct InferredFeatures<'a, L: Library + ?Sized> {
     axle: Option<AxleSizes>,
     axle_profile: Option<Profile>,
     axle_part: Option<String>,
+    hole_ends: Vec<HoleEnd>,
     units: HashMap<String, Option<Rc<UnitRound>>>,
     rounds: HashMap<String, Rc<Vec<RoundRef>>>,
     prepared: Option<(String, Rc<Prepared>)>,
@@ -636,6 +703,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             axle: None,
             axle_profile: None,
             axle_part: None,
+            hole_ends: Vec::new(),
             units: HashMap::new(),
             rounds: HashMap::new(),
             prepared: None,
@@ -703,6 +771,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .as_str()
             .ok_or("axleProbe must be a part path")?;
         Ok(self.with_axle_section(part))
+    }
+
+    pub fn with_hole_ends(mut self, table: &PrimitiveTable) -> Self {
+        self.hole_ends = table.hole_ends();
+        self
     }
 
     fn prepare(&mut self, path: &str) -> Rc<Prepared> {
@@ -1044,6 +1117,10 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     }
 
     pub fn infer(&mut self, path: &str) -> Inference {
+        self.infer_beside(path, &[])
+    }
+
+    pub(super) fn infer_beside(&mut self, path: &str, receptors: &[MatingFace]) -> Inference {
         let prepared = self.prepare(path);
         let mut inference = Inference {
             issues: prepared.issues.clone(),
@@ -1065,7 +1142,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         for flank in flank_keys {
             report_unanchored(&flanks[flank], &mut inference);
         }
-        let mouths = self.cavities(solid, &prepared.runs, &mut inference);
+        let mouths = self.cavities(solid, &prepared.runs, receptors, &mut inference);
         self.axles(solid, &mut inference);
         for male in males {
             if mouths.contains(&male.tip) {
@@ -1838,10 +1915,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         &self,
         solid: &Solid,
         runs: &[Run],
+        receptors: &[MatingFace],
         inference: &mut Inference,
     ) -> HashSet<(usize, i8, i64, i64, i64)> {
         let mut through: Vec<(Probe, Option<ExactPoint>)> = Vec::new();
-        let mut blind: Vec<(Probe, f64, f64, Option<ExactPoint>)> = Vec::new();
+        let mut blind: Vec<BlindMouth> = Vec::new();
         let mut level: Option<(usize, i8, i64)> = None;
         let mut slabs_at_level: HashMap<Option<String>, LazyCell<Slab, _>> = HashMap::new();
         let exact_reach = sixteenths(self.probe.reach).map(|_| Exact::from_f64(self.probe.reach));
@@ -1920,18 +1998,74 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 )),
             }
         }
+        let outermost = |probe: &Probe| {
+            !columns[&column_of(probe)]
+                .iter()
+                .any(|&other| reached_through(solid, probe, &candidates[other]))
+        };
+        let exits = self.exits_into_the_open(
+            solid,
+            runs,
+            (&candidates, &centers, &columns),
+            &through,
+            &blind,
+        );
+        let exit_of = |probe: &Probe| exits.get(&place_of(probe)).copied();
+        let mut walls_before_the_open: HashMap<EntranceLine, Vec<(Probe, f64)>> = HashMap::new();
+        for (mouth, ..) in &blind {
+            if let Some(exit) = exit_of(mouth) {
+                walls_before_the_open
+                    .entry(line_of(mouth))
+                    .or_default()
+                    .push((*mouth, -depth_along(&exit)));
+            }
+        }
+        let mut entrances: HashMap<EntranceLine, Vec<(Probe, f64)>> = HashMap::new();
+        for (entrance, until) in receptors
+            .iter()
+            .filter_map(|face| {
+                let probe = face_probe(face)?;
+                let start = depth_along(&probe);
+                let end = start + face.sections.iter().map(|s| s.length).sum::<f64>();
+                let ends_at_an_exit =
+                    walls_before_the_open
+                        .get(&line_of(&probe))
+                        .is_some_and(|walls| {
+                            walls.iter().any(|&(mouth, exit)| {
+                                identifies(start - depth_along(&mouth))
+                                    && end <= exit + IDENTIFY_LDU
+                            })
+                        });
+                (!ends_at_an_exit).then_some((probe, f64::INFINITY))
+            })
+            .chain(through.iter().map(|(probe, _)| (*probe, f64::INFINITY)))
+            .chain(
+                blind
+                    .iter()
+                    .map(|(probe, ..)| *probe)
+                    .filter(|probe| outermost(probe) || self.walls_start_at(solid, runs, probe))
+                    .map(|probe| {
+                        let until = exit_of(&probe)
+                            .map_or(f64::INFINITY, |exit| -depth_along(&exit) - IDENTIFY_LDU);
+                        (probe, until)
+                    }),
+            )
+        {
+            entrances
+                .entry(line_of(&entrance))
+                .or_default()
+                .push((entrance, until));
+        }
         let mut mouths = HashSet::new();
+        let mut cut_off: Vec<CutOff> = Vec::new();
         for (probe, depth, piece_depth, exact_anchor) in blind {
-            let opens_further_out = columns[&column_of(&probe)].iter().any(|&other| {
-                let outer = &candidates[other];
-                let separation = depth_along(&probe) - depth_along(outer);
-                if separation <= IDENTIFY_LDU {
-                    return false;
-                }
-                solid
-                    .floor_beyond(outer, outer.radius, separation - IDENTIFY_LDU)
-                    .is_some_and(|floor| floor.faces_probe != Some(false))
-            });
+            let inside_another_hole = !outermost(&probe)
+                && (!self.walls_start_at(solid, runs, &probe)
+                    || entrances.get(&line_of(&probe)).is_some_and(|outer| {
+                        outer.iter().any(|(outer, until)| {
+                            depth_along(&probe) < *until && reached_through(solid, &probe, outer)
+                        })
+                    }));
             if probe.radius == self.probe.radius {
                 let (i, j) = plan_axes(probe.axis);
                 mouths.insert((
@@ -1942,11 +2076,15 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     key(probe.entrance[probe.axis]),
                 ));
             }
-            if opens_further_out {
+            if inside_another_hole {
                 inference.issues.push(Issue::Uninferred {
                     origin: probe.entrance,
                     reason: Uninferred::EntranceInsideCavity,
                 });
+                continue;
+            }
+            if let Some(exit) = exit_of(&probe) {
+                cut_off.push((probe, exact_anchor, exit));
                 continue;
             }
             let length = self
@@ -1954,21 +2092,33 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 .length(SectionShape::Round, depth)
                 .unwrap_or(self.probe.reach);
             let pieces = solid.contributors(&probe, range, Some(piece_depth));
-            self.keep(
-                cylinder(
-                    Gender::Female,
-                    Caps::One,
-                    probe.radius,
-                    length,
-                    ldraw_frame(probe.entrance, unit_axis(probe.axis, -probe.inward)),
-                    false,
-                    &pieces,
-                ),
-                exact_anchor,
-                inference,
+            let sections = self.hole_sections(
+                runs,
+                [Some(&probe), None],
+                round_section(probe.radius, length),
             );
+            let slide = sections.len() > 1;
+            let hole = sectioned(
+                Gender::Female,
+                Caps::One,
+                sections,
+                ldraw_frame(probe.entrance, unit_axis(probe.axis, -probe.inward)),
+                [false, slide],
+                &pieces,
+            );
+            let across_the_open =
+                walls_before_the_open
+                    .get(&line_of(&probe))
+                    .is_some_and(|walls| {
+                        walls
+                            .iter()
+                            .any(|&(_, exit)| depth_along(&probe) > exit + IDENTIFY_LDU)
+                    });
+            if !across_the_open || !lies_inside(receptors, &finished(&hole, &mut Vec::new())) {
+                self.keep(hole, exact_anchor, inference);
+            }
         }
-        self.through_holes(solid, range, &through, inference);
+        self.through_holes(solid, runs, receptors, &through, &cut_off, inference);
         mouths
     }
 
@@ -2119,44 +2269,289 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
     }
 
+    fn counterbore(&self, runs: &[Run], mouth: &Probe) -> Option<Section> {
+        let (i, j) = plan_axes(mouth.axis);
+        let inward_walls = |radius: f64| {
+            runs.iter()
+                .filter(move |run| {
+                    run.facing < 0.0
+                        && run.axis == mouth.axis
+                        && identifies(run.radius - radius)
+                        && identifies(run.center[0] - mouth.entrance[i])
+                        && identifies(run.center[1] - mouth.entrance[j])
+                })
+                .map(|run| {
+                    let depths = [run.from, run.to]
+                        .map(|at| (at - mouth.entrance[mouth.axis]) * mouth.inward);
+                    (depths[0].min(depths[1]), depths[0].max(depths[1]))
+                })
+        };
+        self.hole_ends
+            .iter()
+            .filter(|end| identifies(end.bore_radius - mouth.radius))
+            .find_map(|end| {
+                let (_, length) = inward_walls(end.counterbore_radius).find(|&(from, to)| {
+                    identifies(from)
+                        && inward_walls(end.bore_radius)
+                            .any(|(bore_from, _)| identifies(bore_from - to))
+                })?;
+                Some(round_section(
+                    end.counterbore_radius,
+                    self.vocabulary.length(SectionShape::Round, length)?,
+                ))
+            })
+    }
+
+    fn walls_start_at(&self, solid: &Solid, runs: &[Run], mouth: &Probe) -> bool {
+        let radius = self
+            .counterbore(runs, mouth)
+            .map_or(mouth.radius, |counterbore| counterbore.radius);
+        walls_start_at(solid, &Probe { radius, ..*mouth })
+    }
+
+    fn hole_sections(
+        &self,
+        runs: &[Run],
+        [first, last]: [Option<&Probe>; 2],
+        bore: Section,
+    ) -> Vec<Section> {
+        let counterbores =
+            [first, last].map(|mouth| mouth.and_then(|mouth| self.counterbore(runs, mouth)));
+        let widened: f64 = counterbores.iter().flatten().map(|s| s.length).sum();
+        let Some(length) = self
+            .vocabulary
+            .length(SectionShape::Round, bore.length - widened)
+        else {
+            return vec![bore];
+        };
+        let [front, back] = counterbores;
+        front
+            .into_iter()
+            .chain([Section { length, ..bore }])
+            .chain(back)
+            .collect()
+    }
+
+    fn exits_into_the_open(
+        &self,
+        solid: &Solid,
+        runs: &[Run],
+        (candidates, centers, columns): Columns,
+        through: &[(Probe, Option<ExactPoint>)],
+        blind: &[BlindMouth],
+    ) -> HashMap<Place, Probe> {
+        let mut exits_on: HashMap<Column, Vec<&(Probe, Option<ExactPoint>)>> = HashMap::new();
+        for mouth in through {
+            exits_on.entry(column_of(&mouth.0)).or_default().push(mouth);
+        }
+        let mut found = HashMap::new();
+        for (mouth, depth, ..) in blind {
+            let opposite = column_of(&Probe {
+                inward: -mouth.inward,
+                ..*mouth
+            });
+            let Some(exits) = exits_on.get(&opposite) else {
+                continue;
+            };
+            let along = |probe: &Probe| {
+                (probe.entrance[mouth.axis] - mouth.entrance[mouth.axis]) * mouth.inward
+            };
+            let mut exits: Vec<_> = exits
+                .iter()
+                .filter(|(exit, _)| {
+                    let span = along(exit);
+                    span > IDENTIFY_LDU
+                        && *depth - span > 2.0 * mouth.radius + IDENTIFY_LDU
+                        && self.vocabulary.length(SectionShape::Round, span).is_some()
+                })
+                .collect();
+            brick_math::sort_by(&mut exits, |a, b| along(&a.0).total_cmp(&along(&b.0)));
+            let (i, j) = plan_axes(mouth.axis);
+            for (exit, exact_exit) in exits {
+                if !self.walls_start_at(solid, runs, exit) {
+                    continue;
+                }
+                let from = along(exit);
+                let mut ahead: Vec<usize> = columns[&column_of(mouth)]
+                    .iter()
+                    .copied()
+                    .filter(|&index| {
+                        let at = along(&candidates[index]);
+                        at > from + IDENTIFY_LDU && at < *depth - IDENTIFY_LDU
+                    })
+                    .collect();
+                brick_math::sort_by(&mut ahead, |a, b| {
+                    along(&candidates[*a]).total_cmp(&along(&candidates[*b]))
+                });
+                let Some(far) = ahead
+                    .into_iter()
+                    .find(|&index| self.walls_start_at(solid, runs, &candidates[index]))
+                else {
+                    break;
+                };
+                let gap = along(&candidates[far]) - from;
+                if gap <= 2.0 * mouth.radius + IDENTIFY_LDU {
+                    continue;
+                }
+                let (center, exact_far) = &centers[far];
+                let ends = exact_exit
+                    .as_ref()
+                    .zip(exact_far.as_ref())
+                    .map(|(exit_at, far_at)| (exit_at[mouth.axis].clone(), far_at.clone()));
+                let open = solid.slab(
+                    mouth.axis,
+                    mouth.inward,
+                    exit.entrance[mouth.axis],
+                    (IDENTIFY_LDU, gap - IDENTIFY_LDU),
+                    ends,
+                    outward_wall,
+                );
+                if !solid.enclosed(
+                    &open,
+                    [mouth.entrance[i], mouth.entrance[j]],
+                    center,
+                    outward_wall,
+                ) {
+                    found.insert(place_of(mouth), *exit);
+                    break;
+                }
+            }
+        }
+        found
+    }
+
     fn through_holes(
         &self,
         solid: &Solid,
-        range: (f64, f64),
+        runs: &[Run],
+        receptors: &[MatingFace],
         through: &[(Probe, Option<ExactPoint>)],
+        cut_off: &[CutOff],
         inference: &mut Inference,
     ) {
-        let mut lines: HashMap<(usize, i64, i64, i64), [Option<Probe>; 2]> = HashMap::new();
+        let range = (IDENTIFY_LDU, self.probe.reach - IDENTIFY_LDU);
+        let mut lines: HashMap<(usize, i64, i64, i64), Vec<Probe>> = HashMap::new();
         let mut exact_entrances: HashMap<([i64; 3], i64), ExactPoint> = HashMap::new();
-        for (probe, exact) in through {
+        for (probe, exact) in through
+            .iter()
+            .map(|(p, e)| (p, e))
+            .chain(cut_off.iter().map(|(p, e, _)| (p, e)))
+        {
             if let Some(exact) = exact {
                 exact_entrances
                     .entry((probe.entrance.map(key), key(probe.radius)))
                     .or_insert_with(|| exact.clone());
             }
+        }
+        let mut taken: HashSet<Place> = HashSet::new();
+        let mut holes: Vec<(HoleEnds, bool)> = Vec::new();
+        for &(mouth, _, exit) in cut_off {
+            taken.insert(place_of(&exit));
+            let ends = if mouth.inward > 0.0 {
+                [Some(mouth), Some(exit)]
+            } else {
+                [Some(exit), Some(mouth)]
+            };
+            holes.push((ends, true));
+        }
+        for (probe, _) in through {
+            if taken.contains(&place_of(probe)) {
+                continue;
+            }
             let (i, j) = plan_axes(probe.axis);
-            let side = usize::from(probe.inward < 0.0);
-            let ends = lines
+            lines
                 .entry((
                     probe.axis,
                     key(probe.entrance[i]),
                     key(probe.entrance[j]),
                     key(probe.radius),
                 ))
-                .or_default();
-            let outer = ends[side].is_none_or(|kept| depth_along(probe) < depth_along(&kept));
-            if outer {
-                ends[side] = Some(*probe);
+                .or_default()
+                .push(*probe);
+        }
+        let exact_of = |probe: &Probe| {
+            exact_entrances
+                .get(&(probe.entrance.map(key), key(probe.radius)))
+                .cloned()
+        };
+        let mut lines = by_key(lines);
+        let mut gaps: HashMap<(usize, i64, i64), Vec<[Probe; 2]>> = HashMap::new();
+        for mouths in &mut lines {
+            brick_math::sort_by(mouths, |a, b| {
+                a.entrance[a.axis].total_cmp(&b.entrance[b.axis])
+            });
+            let inner: Vec<Probe> = mouths
+                .iter()
+                .filter(|mouth| self.walls_start_at(solid, runs, mouth))
+                .copied()
+                .collect();
+            for facing in inner.windows(2) {
+                let [near, far] = [facing[0], facing[1]];
+                let (from, to) = (near.entrance[near.axis], far.entrance[far.axis]);
+                if near.inward < 0.0
+                    && far.inward > 0.0
+                    && to - from > 2.0 * near.radius + IDENTIFY_LDU
+                {
+                    gaps.entry((near.axis, key(from), key(to)))
+                        .or_default()
+                        .push([near, far]);
+                }
             }
         }
-        let mut lines: Vec<[Option<Probe>; 2]> = by_key(lines);
-        brick_math::sort_by(&mut lines, |a, b| {
-            let first = |e: &[Option<Probe>; 2]| e.iter().flatten().next().map(|p| p.entrance);
+        let mut across_the_open: HashMap<Place, Probe> = HashMap::new();
+        for facing in by_key(gaps) {
+            let [near, far] = facing[0];
+            let (from, to) = (near.entrance[near.axis], far.entrance[far.axis]);
+            let ends = exact_of(&near)
+                .zip(exact_of(&far))
+                .map(|(near_at, far_at)| (near_at[near.axis].clone(), far_at[far.axis].clone()));
+            let depths = (IDENTIFY_LDU, to - from - IDENTIFY_LDU);
+            let gap = solid.slab(near.axis, 1.0, from, depths, ends, outward_wall);
+            let (i, j) = plan_axes(near.axis);
+            for [near, far] in facing {
+                let center = [near.entrance[i], near.entrance[j]];
+                let exact_center = exact_of(&near).map_or_else(
+                    || center.map(Exact::from_f64),
+                    |at| [at[i].clone(), at[j].clone()],
+                );
+                if !solid.enclosed(&gap, center, &exact_center, outward_wall) {
+                    across_the_open.insert(place_of(&near), far);
+                }
+            }
+        }
+        let readable = |ends: &HoleEnds| {
+            ends[0].zip(ends[1]).is_some_and(|(rising, falling)| {
+                let span = falling.entrance[falling.axis] - rising.entrance[rising.axis];
+                span > IDENTIFY_LDU && self.vocabulary.length(SectionShape::Round, span).is_some()
+            })
+        };
+        for mouths in lines {
+            let whole = [
+                mouths.iter().find(|mouth| mouth.inward > 0.0).copied(),
+                mouths.iter().rfind(|mouth| mouth.inward < 0.0).copied(),
+            ];
+            let mut apart = Vec::new();
+            let mut hole = whole;
+            for near in mouths {
+                if let Some(&far) = across_the_open.get(&place_of(&near)) {
+                    apart.push([hole[0].replace(far), Some(near)]);
+                }
+            }
+            let split = !apart.is_empty();
+            apart.push(hole);
+            if split && apart.iter().all(readable) {
+                holes.extend(apart.into_iter().map(|piece| (piece, true)));
+            } else {
+                holes.push((whole, false));
+            }
+        }
+        brick_math::sort_by(&mut holes, |a, b| {
+            let first = |(e, _): &(HoleEnds, bool)| e.iter().flatten().next().map(|p| p.entrance);
             first(a)
                 .partial_cmp(&first(b))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        for ends in lines {
+        for (ends, split) in holes {
             let [Some(rising), Some(falling)] = ends else {
                 for probe in ends.iter().flatten() {
                     inference.issues.push(Issue::Uninferred {
@@ -2187,28 +2582,29 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 &solid.contributors(&rising, range, None),
                 &solid.contributors(&falling, range, None),
             );
-            let exact_of = |probe: &Probe| {
-                exact_entrances
-                    .get(&(probe.entrance.map(key), key(probe.radius)))
-                    .cloned()
-            };
             let exact_middle = exact_of(&rising)
                 .zip(exact_of(&falling))
                 .map(|(a, b)| exact_midpoint(&a, &b));
             match self.vocabulary.length(SectionShape::Round, span) {
-                Some(length) => self.keep(
-                    cylinder(
+                Some(length) => {
+                    let sections = self.hole_sections(
+                        runs,
+                        [Some(&falling), Some(&rising)],
+                        round_section(rising.radius, length),
+                    );
+                    let slide = sections.len() > 1;
+                    let hole = sectioned(
                         Gender::Female,
                         Caps::None,
-                        rising.radius,
-                        length,
+                        sections,
                         frame,
-                        true,
+                        [true, slide],
                         &pieces,
-                    ),
-                    exact_middle,
-                    inference,
-                ),
+                    );
+                    if !split || !lies_inside(receptors, &finished(&hole, &mut Vec::new())) {
+                        self.keep(hole, exact_middle, inference);
+                    }
+                }
                 None => self.unidentified(
                     cylinder(
                         Gender::Female,
@@ -2689,6 +3085,14 @@ fn off_centre(travel: &[f64]) -> Option<f64> {
     (!identifies(worst)).then_some(worst)
 }
 
+fn round_section(radius: f64, length: f64) -> Section {
+    Section {
+        shape: SectionShape::Round,
+        radius,
+        length,
+    }
+}
+
 fn cylinder(
     gender: Gender,
     caps: Caps,
@@ -2701,11 +3105,7 @@ fn cylinder(
     sectioned(
         gender,
         caps,
-        Section {
-            shape: SectionShape::Round,
-            radius,
-            length,
-        },
+        vec![round_section(radius, length)],
         placement,
         [center, false],
         pieces,
@@ -2723,11 +3123,11 @@ fn axle_cylinder(
     sectioned(
         gender,
         caps,
-        Section {
+        vec![Section {
             shape: SectionShape::Axle,
             radius,
             length,
-        },
+        }],
         placement,
         [center, true],
         pieces,
@@ -2737,7 +3137,7 @@ fn axle_cylinder(
 fn sectioned(
     gender: Gender,
     caps: Caps,
-    section: Section,
+    sections: Vec<Section>,
     placement: Affine,
     [center, slide]: [bool; 2],
     pieces: &[u16],
@@ -2749,7 +3149,7 @@ fn sectioned(
         group: None,
         shape: Shape::Cylinder {
             gender,
-            sections: vec![section],
+            sections,
             caps,
             center,
             slide,
