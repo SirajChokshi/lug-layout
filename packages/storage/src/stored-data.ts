@@ -96,13 +96,19 @@ function unmovedText(
   worlds: number,
   total: number,
   missing: ReadonlyArray<string>,
+  unlisted: boolean,
   error: unknown,
 ): string {
   const reason = error instanceof Error ? error.message : String(error);
   const rest = missing.join(" and ");
-  if (worlds === 0) return `every layout moved, but some of their ${rest} didn't (${reason}).`;
+  const listing = unlisted ? ["some layouts couldn't be added to the Worlds list"] : [];
+  if (worlds === 0) {
+    const left = [...(rest === "" ? [] : [`some of their ${rest} didn't`]), ...listing];
+    return `every layout moved, but ${left.join(" and ")} (${reason}).`;
+  }
   const others = rest === "" ? "" : `, and neither did some ${rest}`;
-  return `${worlds} of ${total} layouts didn't move${others} (${reason}).`;
+  const unlistedText = listing.map((text) => `, and ${text}`).join("");
+  return `${worlds} of ${total} layouts didn't move${others}${unlistedText} (${reason}).`;
 }
 
 function isKept(name: string): boolean {
@@ -402,11 +408,17 @@ export class BrowserStoredData implements IStoredData {
         },
       );
     }
-    await this.worlds.relistStored();
+    const listed = await this.worlds.relistStored().then(
+      () => true,
+      (error: unknown) => {
+        failures.push(error);
+        return false;
+      },
+    );
     this.addMissingSettings(await from.settings());
     if (!(await copyEach(versions))) missing.push("saved versions");
     if (failures.length > 0) {
-      throw new Error(unmovedText(notMoved.size, worlds.length, missing, failures[0]));
+      throw new Error(unmovedText(notMoved.size, worlds.length, missing, !listed, failures[0]));
     }
     return { brought, alreadyHere };
   }

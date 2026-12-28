@@ -1,6 +1,6 @@
 import { CLUB_LIBRARY_VERSION } from "@brr/schema/club-library";
 import { DEFAULT_WORLD_DOCUMENT, type WorldHeader } from "@brr/schema/world";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
@@ -323,5 +323,43 @@ it("still moves layouts when the old address can't read its deletion list", asyn
   unreadable(disk, [DELETED_WORLDS_DATABASE]);
 
   expect(await move(old, fresh)).toEqual({ brought: 1, alreadyHere: 0 });
+  expect(await layoutNames(fresh.worlds)).toEqual(["Club show"]);
+});
+
+it("finishes moving settings and saved versions when full storage keeps a layout off the Worlds list, and says so", async () => {
+  const disk = new IDBFactory();
+  const old = address(disk);
+  const fresh = address();
+  const id = await newLayout(old.worlds, "Club show");
+  await old.worlds.saveVersion(id, "Before the show");
+  old.settings["brr.panels"] = "folded";
+  const damage = unreadable(disk, [WORLD_INDEX_DATABASE]);
+  const put = IDBObjectStore.prototype.put;
+  const full = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    ...args: Parameters<typeof put>
+  ) {
+    const request = put.apply(this, args);
+    if (this.name === "worlds") {
+      const { transaction } = this;
+      request.addEventListener("success", () => {
+        transaction.abort();
+        const error = new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        Object.defineProperty(transaction, "error", { value: error });
+      });
+    }
+    return request;
+  });
+
+  await expect(move(old, fresh)).rejects.toThrow(
+    "every layout moved, but some layouts couldn't be added to the Worlds list (The quota has been exceeded.).",
+  );
+  full.mockRestore();
+  expect(await layoutNames(fresh.worlds)).toEqual([]);
+  expect(fresh.settings["brr.panels"]).toBe("folded");
+  expect((await fresh.worlds.versions(id)).map(({ name }) => name)).toEqual(["Before the show"]);
+
+  damage.mend();
+  expect(await move(old, fresh)).toEqual({ brought: 0, alreadyHere: 1 });
   expect(await layoutNames(fresh.worlds)).toEqual(["Club show"]);
 });
