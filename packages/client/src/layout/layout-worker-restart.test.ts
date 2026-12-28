@@ -1,6 +1,15 @@
-import { GroupTable, SECTION_ROUND, worldPlacements } from "@brr/domain";
+import {
+  CLEAR_QUERY_WORDS,
+  GroupTable,
+  placementChoice,
+  SECTION_ROUND,
+  SETTLED_AT_ONCE,
+  worldPlacements,
+  type KernelClosureBegin,
+} from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { DEFAULT_WORLD_DOCUMENT, worldShards } from "@brr/schema/world";
+import { readFile } from "node:fs/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
@@ -8,8 +17,16 @@ import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { NO_PLANS } from "../plan/plan-document.ts";
-import { LAYOUT_LINK, LAYOUT_MODULE, SNAP_SHAPES } from "../tokens.ts";
-import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
+import {
+  LAYOUT_CLOSURES,
+  LAYOUT_LINK,
+  LAYOUT_MODULE,
+  PLACEMENT_SEARCH,
+  PLAN_SERVICE,
+  SNAP_SHAPES,
+} from "../tokens.ts";
+import { isLayoutPending } from "./layout-link.ts";
+import { editorOn, holdingYard, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const SILENCE_MS = 16_000;
 const DECK_FILE = "my-brick-deck.ldr";
@@ -24,6 +41,9 @@ const NEW_SHAPE_SIZE = 7.3;
 const BASEPLATE = "ldraw:3811@2";
 const STROKE_STEPS = 8;
 const STROKE_STUDS = 48;
+const PUMP_FILE = "my-fuel-pump.ldr";
+const PUMP_AT = 100;
+const PUMP_BESIDE = 104;
 
 setFlagsFromString("--expose-gc");
 const collectGarbage: () => void = runInNewContext("gc");
@@ -375,5 +395,137 @@ it("owes no replies once the replacement layout worker answers the questions ask
     beforeReady: ["start"],
     workers: 2,
     owed: 0,
+  });
+}, 120_000);
+
+it("restarts a layout worker that stays silent though the page keeps asking it", async () => {
+  const wires: Wire[] = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const { editor, backend } = await holdingYard(wires);
+  const [first] = wires;
+  if (!first) throw new Error("no layout worker started");
+  first.holdWorker = true;
+  for (let second = 0; second < SILENCE_MS / 1000; second++) {
+    backend.aim(RUN_FROM + second * STUD_LDU, 0);
+    editor.pointerMove(0, 0);
+    vi.advanceTimersByTime(1000);
+  }
+  vi.useRealTimers();
+
+  expect({ workers: wires.length, terminated: first.terminated }).toEqual({
+    workers: 2,
+    terminated: 1,
+  });
+}, 120_000);
+
+it("fills the tables though the layout worker is being replaced when asked to", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, container } = opened;
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Club hall",
+    roomWidthMm: 2000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Table",
+    rect: { x: 0, z: 0, width: 512, depth: 256 },
+    heightMm: 750,
+  });
+  await pumped(wires, chosen(editor, BASEPLATE));
+  await frames(wires, opened, 1);
+  stopped(wires, 0);
+  editor.fillTables(0);
+  await frames(wires, opened, 3);
+
+  expect({ placements: editor.snapshot().placements, workers: wires.length }).toEqual({
+    placements: 2,
+    workers: 2,
+  });
+}, 120_000);
+
+it("searches for a track closure again on the worker that replaced the one searching", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const closures = opened.container.get(LAYOUT_CLOSURES);
+  const begun: KernelClosureBegin[] = [];
+  const begin = closures.closureBegin.bind(closures);
+  vi.spyOn(closures, "closureBegin").mockImplementation((asked) => {
+    begun.push(asked);
+    return begin(asked);
+  });
+  await trackDrawn(wires, opened, [-STROKE_STUDS, 0], [STROKE_STUDS, 0]);
+  await trackDrawn(wires, opened, [STROKE_STUDS, 0], [-STROKE_STUDS, 0]);
+  const [asked] = begun;
+  if (!asked) throw new Error("no track closure was searched for");
+  const job = begin({ ...asked, fewestPieces: asked.fewestPieces + 1 });
+  const query = new Int32Array(CLEAR_QUERY_WORDS);
+  const advanced = (): string => {
+    try {
+      return closures.closureAdvance(job, 1, query);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      return "waiting";
+    }
+  };
+  advanced();
+  await settle(wires);
+  const second = stopped(wires, 0);
+  await settle(wires);
+  advanced();
+  await settle(wires);
+  const status = advanced();
+  closures.closureDrop(job);
+  await settle(wires);
+
+  expect({
+    status: status !== "waiting",
+    workers: wires.length,
+    failures: second.received.filter((reply) => reply.kind === "failed"),
+  }).toEqual({ status: true, workers: 2, failures: [] });
+}, 120_000);
+
+it("gives up a placement search the replaced layout worker was running, so it is asked again", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, backend, container } = opened;
+  const search = container.get(PLACEMENT_SEARCH);
+  const bytes = new Uint8Array(
+    await readFile(new URL(`../../../import/test-data/${PUMP_FILE}`, import.meta.url)),
+  );
+  await pumped(wires, editor.importModelFile({ name: PUMP_FILE, bytes }));
+  while (editor.snapshot().studChecks > 0) await frames(wires, opened, 1);
+  const pump = editor.snapshot().modelImport?.item ?? "";
+  editor.setPlacementMode("assist");
+  await placedAt(wires, opened, pump, PUMP_AT, PUMP_AT);
+  await pumped(wires, chosen(editor, pump));
+  backend.aim(0, PUMP_BESIDE);
+  editor.pointerMove(0, 0);
+  await frames(wires, opened, 1);
+  const held = editor["active"];
+  if (!held) throw new Error("the editor holds nothing");
+  const body = editor["connectedOf"](held);
+  const [first] = wires;
+  if (first) first.pauseBackground = true;
+  const begin = (): number => search.begin(body, editor["pick"], 0, null, placementChoice());
+  let ticket = SETTLED_AT_ONCE;
+  for (;;) {
+    try {
+      ticket = begin();
+      break;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      await settle(wires);
+    }
+  }
+  stopped(wires, 0);
+  await settle(wires);
+
+  expect({ running: ticket !== SETTLED_AT_ONCE, step: search.step(ticket, 1) }).toEqual({
+    running: true,
+    step: "stale",
   });
 }, 120_000);

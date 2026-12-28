@@ -15,6 +15,7 @@ import { LAYOUT_PENDING, type LayoutLink, type LayoutTrackEngine } from "./layou
 import { sameOutline } from "./sent-outlines.ts";
 
 interface Steps {
+  worker: number;
   inFlight: boolean;
   status: KernelClosureStatus | null;
   readonly query: Int32Array;
@@ -29,6 +30,7 @@ interface Steps {
   run: ReadonlyArray<number>;
   blocker: number;
   finished: KernelClosureStatus | null;
+  readonly begin: KernelClosureBegin;
   readonly key: string;
   readonly world: string;
   readonly clearance: number;
@@ -44,6 +46,7 @@ interface ClearanceState {
 const NO_RUN: ReadonlyArray<number> = [];
 const PARKED_JOBS = 8;
 const SOLVED_JOBS = 16;
+const NOT_BEGUN = -1;
 const CLEARANCE_HISTORY = 4096;
 const FINISHED: ReadonlySet<KernelClosureStatus> = new Set(["exact", "blocked", "limit"]);
 
@@ -282,9 +285,9 @@ export class LayoutClosureKernel implements ClosureKernel {
     const world = this.world();
     const solved = this.solved.get(world + key);
     if (solved !== undefined) return solved;
-    this.track.sync();
     const job = this.track.claimId();
     this.jobs.set(job, {
+      worker: NOT_BEGUN,
       inFlight: false,
       status: null,
       query: new Int32Array(CLEAR_QUERY_WORDS),
@@ -295,23 +298,41 @@ export class LayoutClosureKernel implements ClosureKernel {
       run: NO_RUN,
       blocker: 0,
       finished: null,
+      begin,
       key,
       world,
       clearance: begin.clearance,
       tops: begin.studlessTops,
     });
-    this.link.closure({ op: "begin", job, begin });
+    this.begun(job);
     return job;
   }
 
-  closureAdvance(job: number, budget: number, query: Int32Array): KernelClosureStatus {
+  private begun(job: number): Steps {
     const steps = this.jobs.get(job);
     if (!steps) throw new RangeError(`closure job ${job} isn't running`);
-    if (steps.finished !== null) {
-      this.run = steps.run;
-      this.blocker = steps.blocker;
-      return steps.finished;
+    if (steps.worker === this.link.restarts) return steps;
+    this.track.sync();
+    steps.worker = this.link.restarts;
+    steps.inFlight = false;
+    steps.status = null;
+    steps.ahead = [];
+    steps.nextAhead = 0;
+    steps.buffered = null;
+    steps.finished = null;
+    this.link.closure({ op: "begin", job, begin: steps.begin });
+    return steps;
+  }
+
+  closureAdvance(job: number, budget: number, query: Int32Array): KernelClosureStatus {
+    const current = this.jobs.get(job);
+    if (!current) throw new RangeError(`closure job ${job} isn't running`);
+    if (current.finished !== null) {
+      this.run = current.run;
+      this.blocker = current.blocker;
+      return current.finished;
     }
+    const steps = this.begun(job);
     if (steps.status === null && !steps.inFlight) {
       steps.inFlight = true;
       this.track.sync();
@@ -365,8 +386,9 @@ export class LayoutClosureKernel implements ClosureKernel {
       return;
     }
     const steps = this.jobs.get(job);
+    if (steps?.worker !== this.link.restarts) return;
     const ids = skips ? skips.ids.slice(0, skips.length) : new Int32Array(0);
-    if (steps && (steps.buffered || steps.ahead.length > 0)) {
+    if (steps.buffered || steps.ahead.length > 0) {
       if (steps.buffered) {
         const current = steps.ahead[steps.nextAhead - 1];
         if (current) {
@@ -394,7 +416,7 @@ export class LayoutClosureKernel implements ClosureKernel {
       this.link.closure({ op: "answer", job, ...buffered });
       return;
     }
-    if (steps) steps.status = null;
+    steps.status = null;
     this.link.closure({
       op: "answer",
       job,
@@ -428,7 +450,7 @@ export class LayoutClosureKernel implements ClosureKernel {
   private keepSolved(job: number, steps: Steps): void {
     const key = steps.world + steps.key;
     if (this.solved.get(key) === job) return;
-    this.link.closure({ op: "drop", job });
+    if (steps.worker === this.link.restarts) this.link.closure({ op: "drop", job });
     if (steps.world !== this.world() || this.solved.has(key)) {
       this.jobs.delete(job);
       return;
@@ -446,7 +468,8 @@ export class LayoutClosureKernel implements ClosureKernel {
   }
 
   private dropJob(job: number): void {
+    const steps = this.jobs.get(job);
     this.jobs.delete(job);
-    this.link.closure({ op: "drop", job });
+    if (steps?.worker === this.link.restarts) this.link.closure({ op: "drop", job });
   }
 }
