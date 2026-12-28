@@ -932,6 +932,15 @@ fn a_wagon_whose_axles_and_wheels_are_separate_parts_runs_as_the_same_wagon_on_w
         separate.iter().map(instances_of).collect::<Vec<_>>(),
         vec![(0..parts).collect::<Vec<_>>()]
     );
+    assert_eq!(
+        separate[0]
+            .bogies
+            .iter()
+            .map(|bogie| bogie.instances.len())
+            .collect::<Vec<_>>(),
+        [9, 9],
+        "a frame, two holders, two axles and four wheels turn together"
+    );
     for (heading, cos, sin) in TURNED_HEADINGS {
         let file =
             format!("0 FILE my-separate-wheel-flatbed.ldr\n{MY_SEPARATE_WHEEL_FLATBED}0 NOFILE\n");
@@ -947,6 +956,126 @@ fn a_wagon_whose_axles_and_wheels_are_separate_parts_runs_as_the_same_wagon_on_w
             "{heading}"
         );
     }
+}
+
+const MY_WAGON_ON_TECHNIC_AXLES: &str = "0 My wagon on Technic axles held in its own beams
+1 4 100 0 30 1 0 0 0 1 0 0 0 1 3702.dat
+1 4 100 0 -30 1 0 0 0 1 0 0 0 1 3702.dat
+1 4 -100 0 30 1 0 0 0 1 0 0 0 1 3702.dat
+1 4 -100 0 -30 1 0 0 0 1 0 0 0 1 3702.dat
+1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3035.dat
+1 0 100 10 0 0 0 1 0 1 0 -1 0 0 3706.dat
+1 0 -100 10 0 0 0 1 0 1 0 -1 0 0 3706.dat
+1 16 100 10 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat
+1 16 100 10 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat
+1 16 -100 10 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat
+1 16 -100 10 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat
+";
+
+#[test]
+fn my_wagon_on_wheels_pushed_onto_technic_axles_rides_on_them_and_never_on_bare_axles_or_tyre_rims()
+{
+    let flanged = with_my_wheelsets(FLANGED_WHEEL);
+    let rimmed = with_my_wheelsets(&format!(
+        "{FLANGED_WHEEL}1 16 -2 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat\n"
+    ));
+    let wheelsets = |pipeline: &Pipeline, text: &str| -> usize {
+        match pipeline.vehicles(text) {
+            Ok(vehicles) => vehicles.iter().map(|vehicle| vehicle.wheelsets.len()).sum(),
+            Err(VehiclesError::Detection(_)) => 0,
+            Err(error) => panic!("the wagon is read: {error:?}"),
+        }
+    };
+    let wagon = flanged
+        .vehicles(MY_WAGON_ON_TECHNIC_AXLES)
+        .expect("the wagon is read");
+    let bare = MY_WAGON_ON_TECHNIC_AXLES
+        .lines()
+        .filter(|line| !line.ends_with("my-wheel.dat"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let short_of_the_wheels = MY_WAGON_ON_TECHNIC_AXLES.replace("3706.dat", "3705.dat");
+    let stopped = MY_WAGON_ON_TECHNIC_AXLES.replace("3706.dat", "55013.dat");
+
+    assert_eq!(
+        wagon
+            .iter()
+            .map(|vehicle| (
+                ends(vehicle),
+                vehicle.fixed_axles.len(),
+                instances_of(vehicle)
+            ))
+            .collect::<Vec<_>>(),
+        vec![([End::Axle, End::Axle], 2, (0..11).collect())]
+    );
+    assert_eq!(
+        [
+            wheelsets(&flanged, &bare),
+            wheelsets(&flanged, &short_of_the_wheels),
+            wheelsets(&rimmed, MY_WAGON_ON_TECHNIC_AXLES),
+            wheelsets(&flanged, &stopped),
+        ],
+        [0, 0, 0, 2]
+    );
+}
+
+const MY_WAGON_ON_BRICK_BUILT_TRUCKS: &str = "0 My wagon on two trucks built from bricks
+1 4 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 140 -55 30 1 0 0 0 1 0 0 0 1 3702.dat
+1 0 140 -55 -30 1 0 0 0 1 0 0 0 1 3702.dat
+1 0 180 -45 0 0 0 1 0 1 0 -1 0 0 3706.dat
+1 16 180 -45 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat
+1 16 180 -45 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat
+1 0 100 -45 0 0 0 1 0 1 0 -1 0 0 3706.dat
+1 16 100 -45 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat
+1 16 100 -45 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat
+1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 -140 -55 30 1 0 0 0 1 0 0 0 1 3702.dat
+1 0 -140 -55 -30 1 0 0 0 1 0 0 0 1 3702.dat
+1 0 -100 -45 0 0 0 1 0 1 0 -1 0 0 3706.dat
+1 16 -100 -45 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat
+1 16 -100 -45 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat
+1 0 -180 -45 0 0 0 1 0 1 0 -1 0 0 3706.dat
+1 16 -180 -45 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat
+1 16 -180 -45 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat
+";
+
+#[test]
+fn a_truck_built_from_bricks_carries_along_the_wheels_and_axles_that_spin_in_its_beams() {
+    let wagon = with_my_wheelsets(FLANGED_WHEEL)
+        .vehicles(MY_WAGON_ON_BRICK_BUILT_TRUCKS)
+        .expect("the wagon is read");
+
+    assert_eq!(
+        wagon
+            .iter()
+            .map(|vehicle| (
+                ends(vehicle),
+                vehicle.fixed_axles.len(),
+                instances_of(vehicle)
+            ))
+            .collect::<Vec<_>>(),
+        vec![([End::Bogie, End::Bogie], 0, (0..19).collect())]
+    );
+    let trucks: Vec<(Vec<f64>, Vec<usize>)> = wagon[0]
+        .bogies
+        .iter()
+        .map(|bogie| {
+            let mut along: Vec<f64> = bogie.axles.iter().map(|at| at[0].round()).collect();
+            along.sort_by(f64::total_cmp);
+            let mut instances = bogie.instances.clone();
+            instances.sort_unstable();
+            (along, instances)
+        })
+        .collect();
+    assert_eq!(
+        trucks,
+        vec![
+            (vec![100.0, 180.0], (1..10).collect()),
+            (vec![-180.0, -100.0], (10..19).collect()),
+        ]
+    );
 }
 
 #[test]
