@@ -17778,7 +17778,7 @@ export class Editor implements IEditor, IEditedWorld {
   private heldPastStage(placement: PlacementHover | null, yPlates: number): boolean {
     const held = this.active;
     const stage = this.ground.stage();
-    if (held === null || stage === null) return false;
+    if (held === null || stage === null || this.plans.tableRegions().length > 0) return false;
     const pose = placement?.pose;
     const box = this.heldStageBox;
     posedBoxInto(

@@ -192,7 +192,7 @@ function factsOfIssues(issues: ReadonlyArray<PlanIssue>): HeldPlanFacts {
       0,
       ...offTable.filter((issue) => !issue.entirelyOffTables).map((i) => i.overhangShownMm),
     ),
-    trackOverhang: false,
+    trackOverhang: issues.some((issue) => issue.rule === "trackOffTable"),
     seam: issues.some((issue) => issue.rule === "seam"),
     reach: issues.some((issue) => issue.rule === "reach"),
   };

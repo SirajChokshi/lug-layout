@@ -6233,7 +6233,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   tableCover(tablePlates: number, moving: ReadonlySet<number>, out: TableCover): TableCover | null {
-    const field = this.bands.solid(tablePlates, tablePlates);
+    const field = this.bands.lyingAt(tablePlates);
     if (field.clearance.count === 0) return null;
     out.clearance = field.clearance.engineHandle();
     out.tracks = field.tracks;
@@ -10189,7 +10189,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private keepTableField(): void {
-    this.bands.solid(RESTS_ON_TABLE_Y_PLATES, RESTS_ON_TABLE_Y_PLATES);
+    this.bands.lyingAt(RESTS_ON_TABLE_Y_PLATES);
   }
 
   levelRaisedPieces(change: TrackChange): ReadonlyArray<RaisedPiece> {
