@@ -464,7 +464,7 @@ mod tests {
             instance: 1,
             connector: 0,
         }];
-        let built = build_studs(&parts, &studs, &[STUD], &input, &[0, 0], &model);
+        let built = build_studs(&parts, &studs, &[STUD], &input, &model);
         assert_eq!(
             built.studs,
             vec![ModelStud {
