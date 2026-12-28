@@ -3,7 +3,7 @@ import type { EditorMode, EditorSnapshot } from "../edit/editor.ts";
 import { TOOL_TIP_STORE } from "../tokens.ts";
 import type { ShellMode } from "./shell-mode.ts";
 
-export type ToolTipId = EditorMode | "play";
+export type ToolTipId = EditorMode | "aisle" | "play";
 
 export const TOOL_TIP_TEXTS: Readonly<Record<ToolTipId, string>> = {
   select: "Click a piece, or drag to box several.",
@@ -11,6 +11,7 @@ export const TOOL_TIP_TEXTS: Readonly<Record<ToolTipId, string>> = {
   track: "Drag to lay a run of track.",
   measure: "Drag to measure between two points.",
   table: "Drag to draw a table.",
+  aisle: "Drag to draw an aisle.",
   zone: "Drag a zone, or click its corners.",
   text: "Click to add a label.",
   ruler: "Drag to lay a ruler.",
@@ -59,10 +60,15 @@ export class LocalStorageToolTipStore implements IToolTipStore {
 }
 
 export function toolTipId(
-  { mode, armedTable }: Pick<EditorSnapshot, "mode" | "armedTable">,
+  {
+    mode,
+    armedTable,
+    drawingAisles,
+  }: Pick<EditorSnapshot, "mode" | "armedTable" | "drawingAisles">,
   shellMode: ShellMode,
 ): ToolTipId {
   if (shellMode === "play") return "play";
+  if (drawingAisles) return "aisle";
   return armedTable === null ? mode : "place";
 }
 

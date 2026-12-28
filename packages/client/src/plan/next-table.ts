@@ -40,6 +40,22 @@ function* gridSpots(floors: ReadonlyArray<LduRect>, size: TableSize): Generator<
   }
 }
 
+function inOrder(lines: ReadonlyArray<number>): number[] {
+  return [...new Set(lines)].toSorted((a, b) => a - b);
+}
+
+function* flushSpots(
+  floors: ReadonlyArray<LduRect>,
+  blocked: ReadonlyArray<LduRect>,
+  size: TableSize,
+): Generator<LduRect> {
+  for (const floor of floors) {
+    const xs = inOrder([floor.minX, ...blocked.map(({ maxX }) => maxX)]);
+    const zs = inOrder([floor.minZ, ...blocked.map(({ maxZ }) => maxZ)]);
+    for (const z of zs) for (const x of xs) yield sized(x, z, size);
+  }
+}
+
 export function freeFloorSpot(
   region: PlanRegion,
   sizeMm: Pick<MmRect, "width" | "depth">,
@@ -88,11 +104,17 @@ export function nextTableRect(
     : [];
   const spot = beside.find(free);
   if (spot) return spot;
-  for (const candidate of gridSpots(floors, size)) {
-    if (free(candidate)) return candidate;
-  }
+  const open = (wanted: TableSize): LduRect | null => {
+    for (const candidate of gridSpots(floors, wanted)) if (free(candidate)) return candidate;
+    for (const candidate of flushSpots(floors, blocked, wanted)) {
+      if (free(candidate)) return candidate;
+    }
+    return null;
+  };
+  const found = open(size);
+  if (found) return found;
   const wallsFixed = rooms.length > 0;
-  if (wallsFixed) return null;
+  if (wallsFixed) return open({ width: size.depth, depth: size.width });
   const room = roomRect(region);
   const corner = sized(room.minX, room.minZ, size);
   if (!last && !blocked.some((other) => rectsOverlap(other, corner))) return corner;

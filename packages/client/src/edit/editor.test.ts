@@ -41325,6 +41325,61 @@ it("keeps the held table type, still turned, through undo and redo of a table it
   });
 }, 240_000);
 
+it("keeps drawing aisles through undo and redo of an aisle, draws tables again once asked, and puts the aisles down only when undo takes the plan away", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher(), []);
+  const plans = container.get(PLAN_SERVICE);
+  const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const state = () => {
+    const footprint = plans.plans()[0]?.footprint;
+    const { mode, drawingAisles } = editor.snapshot();
+    return [footprint?.tables.length ?? 0, footprint?.aisles.length ?? 0, mode, drawingAisles];
+  };
+
+  editor.setTableTool(true);
+  drag([320, 320], [2880, 1600]);
+  editor.armAisles(true);
+  drag([320, 1700], [2880, 2600]);
+  const drawn = state();
+  editor.undo(0);
+  const undone = state();
+  editor.redo(0);
+  const redone = state();
+  editor.setTableTool(true);
+  const tablesAgain = state();
+  drag([3200, 320], [5760, 1600]);
+  const secondTable = state();
+  editor.armAisles(true);
+  editor.undo(0);
+  editor.undo(0);
+  const beforePlanGoes = state();
+  editor.undo(0);
+
+  expect({
+    drawn,
+    undone,
+    redone,
+    tablesAgain,
+    secondTable,
+    beforePlanGoes,
+    planGone: state(),
+  }).toEqual({
+    drawn: [1, 1, "table", true],
+    undone: [1, 0, "table", true],
+    redone: [1, 1, "table", true],
+    tablesAgain: [1, 1, "table", false],
+    secondTable: [2, 1, "table", false],
+    beforePlanGoes: [1, 0, "table", true],
+    planGone: [0, 0, "select", false],
+  });
+}, 240_000);
+
 it("places library tables a quarter turn at a time with their corner on the 8-stud grid, numbered and counted against those owned, checks a user's model across their seam, and resizes and removes them with their type, each one undo step", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
