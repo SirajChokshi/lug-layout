@@ -28266,10 +28266,14 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  async holdKit(name: string, { shards, builders }: CarriedShards): Promise<ReadonlyArray<Issue>> {
+  async holdKit(
+    name: string,
+    { shards, builders }: CarriedShards,
+    onHeld?: () => void,
+  ): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards, []);
     const stored = await this.storedMembers(shards, true);
-    return stored.ok ? this.heldWhenAnswered(name, stored.value, builders) : stored.issues;
+    return stored.ok ? this.heldWhenAnswered(name, stored.value, builders, onHeld) : stored.issues;
   }
 
   private readonly waitingMemberHolds = new WeakSet<() => void>();
@@ -28282,6 +28286,7 @@ export class Editor implements IEditor, IEditedWorld {
     name: string,
     { shards, builders, innerGroups, trains }: CarriedMemberFile,
     placement: "hold" | "saved" = "hold",
+    onHeld?: () => void,
   ): Promise<HeldMemberFile> {
     const loaded = this.worldsLoaded;
     await this.carriedStudsChecked(shards, trains);
@@ -28318,6 +28323,7 @@ export class Editor implements IEditor, IEditedWorld {
             innerGroups === undefined ? value : { ...value, innerGroups },
             builders,
             holdsNothingText([unloaded, unloadedTrack]),
+            onHeld,
             this.waitingMemberHolds,
           );
           holding = issues.length === 0;
@@ -28649,11 +28655,11 @@ export class Editor implements IEditor, IEditedWorld {
     name: string,
     stored: Omit<Copied, "pivot" | "trains" | "groups">,
     builders: ReadonlyArray<ContributorRecordV2>,
-    holdsNothing = HOLDS_NOTHING,
+    onHeld: (() => void) | undefined,
   ): Promise<ReadonlyArray<Issue>> {
     let issues: ReadonlyArray<Issue> = [];
     const dropped = await this.whenLayoutAnswers(() => {
-      issues = this.holdStored(name, stored, builders, holdsNothing);
+      issues = this.holdStored(name, stored, builders, HOLDS_NOTHING, onHeld);
     });
     return dropped === null ? issues : [{ path: name, message: dropped }];
   }
@@ -28663,6 +28669,7 @@ export class Editor implements IEditor, IEditedWorld {
     stored: Omit<Copied, "pivot" | "trains" | "groups">,
     builders: ReadonlyArray<ContributorRecordV2>,
     holdsNothing = HOLDS_NOTHING,
+    onHeld?: () => void,
     waiting?: WeakSet<() => void>,
   ): ReadonlyArray<Issue> {
     const { models, pieces } = stored;
@@ -28671,7 +28678,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.clickQueued()) {
       const later = (): void => {
-        this.holdStored(name, stored, builders, holdsNothing, waiting);
+        this.holdStored(name, stored, builders, holdsNothing, onHeld, waiting);
       };
       waiting?.add(later);
       this.afterQueuedClick.push(later);
@@ -28683,7 +28690,9 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
     this.holdItem(null);
+    const before = this.gesture;
     this.holdCopied({ ...stored, pivot, trains: NO_COPIED_TRAINS, groups: null, builders }, name);
+    if (this.gesture !== before) onHeld?.();
     return [];
   }
 
