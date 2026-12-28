@@ -36173,6 +36173,86 @@ it("refuses a kit while a member's file waits behind a click, and takes the kit 
   ]);
 }, 120_000);
 
+it("names the pieces a club kit's layout had left out only once the kit is in hand, after the click it waited behind, and never when the world turns read-only before then", async () => {
+  const seen: unknown[] = [];
+  for (const refused of [false, true]) {
+    const { editor, container, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads(new IDBFactory());
+    const outcomes = container.get(OUTCOMES);
+    const bytes = await memberWorldOf(container, editor, module, "Ada's yard");
+    await editor.addKitFiles(oneKitFile(bytes));
+    expect(editor.snapshot().fileError).toBeNull();
+    clickAt(0, 0);
+    const queued = editor.snapshot().queuedPlacement !== null;
+    expect(await editor.placeKit(editor.snapshot().kits[0]?.id ?? "")).toBe(true);
+    const meanwhile = {
+      gesture: editor.snapshot().gesture?.kind ?? null,
+      note: editor.snapshot().fileNote,
+      said: saidLast(outcomes)?.headline,
+    };
+    if (refused) {
+      const session = container.get(WORLD_SESSION);
+      vi.spyOn(session, "view").mockReturnValue({ ...session.view(), readOnly: true });
+      if (!(editor instanceof Editor)) throw new Error("the editor token is bound elsewhere");
+      editor["sessionChanged"]();
+    }
+    await holeWorldLoaded();
+    seen.push({
+      queued,
+      meanwhile,
+      after: {
+        gesture: editor.snapshot().gesture?.kind ?? null,
+        note: editor.snapshot().fileNote,
+      },
+    });
+  }
+  const meanwhile = { gesture: null, note: null, said: `Added kit "Ada's yard" to Club kits` };
+  expect(seen).toEqual([
+    {
+      queued: true,
+      meanwhile,
+      after: {
+        gesture: "paste",
+        note: "Ada's yard is held without 1 piece already left out of my-yard.mpd (lamp.ldr).",
+      },
+    },
+    { queued: true, meanwhile, after: { gesture: null, note: null } },
+  ]);
+}, 120_000);
+
+it("says what a member's file is held without only once that file is in hand, after the kit picked before it while a click waited", async () => {
+  const { editor, container, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads(new IDBFactory());
+  const outcomes = container.get(OUTCOMES);
+  await editor.addKitFiles(oneKitFile(await memberWorldOf(container, editor, module, "Kit")));
+  const bytes = await memberWorldOf(container, editor, module, "Ada's yard");
+  clickAt(0, 0);
+  const kit = await editor.placeKit(editor.snapshot().kits[0]?.id ?? "");
+  const added = await editor.addToWorld({ name: "ada.brr.zip", bytes });
+  const meanwhile = { note: editor.snapshot().fileNote, said: saidLast(outcomes)?.headline };
+  await holeWorldLoaded();
+  const note = "Ada's yard is held without 1 piece already left out of my-yard.mpd (lamp.ldr).";
+  expect({
+    kit,
+    added,
+    meanwhile,
+    after: {
+      gesture: editor.snapshot().gesture?.kind ?? null,
+      note: editor.snapshot().fileNote,
+      said: saidLast(outcomes),
+    },
+  }).toEqual({
+    kit: true,
+    added: true,
+    meanwhile: { note: null, said: `Added kit "Kit" to Club kits` },
+    after: {
+      gesture: "paste",
+      note,
+      said: { status: "applied", headline: `Holding "Ada's yard"`, detail: note },
+    },
+  });
+}, 120_000);
+
 it("finishes a click on my own module queued while the hole world loads before a part picked from the library or the other placement mode takes over, exactly as a click the builder waited on, and finishes it before the builder switches tools or puts the module down", async () => {
   const waited = await afterQueuedClick(() => undefined);
   const picked = await afterQueuedClick((editor) => editor.chooseItem(BASEPLATE));
