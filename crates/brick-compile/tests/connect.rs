@@ -1715,6 +1715,159 @@ fn a_stud_tube_whose_entrance_lies_inside_a_deeper_skirt_is_its_receptor_sleeve_
 }
 
 #[test]
+fn the_tubes_under_a_plate_take_studs_whatever_else_on_the_plate_hangs_lower() {
+    let plate = custom_plate(4, 4, &[]);
+    let on_feet = |feet: [(i32, i32, i32); 4]| {
+        let mut text = plate.clone();
+        for (x, z, height) in feet {
+            let half = f64::from(height) / 2.0;
+            text += &format!(
+                "1 16 {x} {} {z} 2 0 0 0 {half} 0 0 0 2 box.dat\n",
+                8.0 + half
+            );
+        }
+        text
+    };
+    let corners = [(-38, -38), (-38, 38), (38, -38), (38, 38)];
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/low.dat", on_feet(corners.map(|(x, z)| (x, z, 4)))),
+            ("parts/high.dat", on_feet(corners.map(|(x, z)| (x, z, 20)))),
+            (
+                "parts/uneven.dat",
+                on_feet([(-38, 38, 20), (38, -38, 20), (28, 20, 2), (-28, -20, 2)]),
+            ),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let mut tubes = Vec::new();
+    for x in [-20.0, 0.0, 20.0] {
+        for z in [-20.0, 0.0, 20.0] {
+            tubes.push(round_face(Gender::Female, [x, -8.0, z], -1, 6.0, 4.0));
+        }
+    }
+    for part in ["parts/low.dat", "parts/high.dat", "parts/uneven.dat"] {
+        let females: Vec<FaceKey> = face_keys(&inferred.infer(part).connectors)
+            .into_iter()
+            .filter(|key| key.0 == Gender::Female)
+            .collect();
+        assert_eq!(females, tubes, "{part}");
+    }
+}
+
+fn ledge(y: i32, [outer, inner]: [i32; 2], inner_y: i32) -> String {
+    format!(
+        "4 16 {outer} {y} {outer} {inner} {inner_y} {inner} -{inner} {inner_y} {inner} -{outer} {y} {outer}\n\
+         4 16 -{outer} {y} -{outer} -{inner} {inner_y} -{inner} {inner} {inner_y} -{inner} {outer} {y} -{outer}\n\
+         4 16 {outer} {y} -{outer} {inner} {inner_y} -{inner} {inner} {inner_y} {inner} {outer} {y} {outer}\n\
+         4 16 -{outer} {y} {outer} -{inner} {inner_y} {inner} -{inner} {inner_y} -{inner} -{outer} {y} -{outer}\n"
+    )
+}
+
+#[test]
+fn a_deep_socket_on_feet_opens_at_its_rim_and_never_halfway_down_its_shaft() {
+    let block = |bevel: i32| {
+        let (depth, rim) = (24 - bevel, 6 + bevel);
+        let mut text =
+            String::from("0 A user's block with one deep square socket\n0 BFC CERTIFY CCW\n");
+        text += "1 16 0 24 0 20 0 0 0 -28 0 0 0 20 box5.dat\n";
+        text += &format!("0 BFC INVERTNEXT\n1 16 0 {depth} 0 6 0 0 0 -{depth} 0 0 0 6 box5.dat\n");
+        text += &ledge(24, [20, rim], 24);
+        if bevel > 0 {
+            text += &ledge(24, [rim, 6], depth);
+        }
+        for side in [-25, 25] {
+            text += &format!("1 16 {side} 4 0 5 0 0 0 8 0 0 0 20 box.dat\n");
+        }
+        for (x, z) in [(-18, -18), (-18, 18), (18, -18), (18, 18)] {
+            text += &format!("1 16 {x} 29 {z} 2 0 0 0 5 0 0 0 2 box.dat\n");
+        }
+        text
+    };
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/sharp.dat", block(0)),
+            ("parts/bevelled.dat", block(1)),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let mut openings = |part: &str| -> Vec<[f64; 3]> {
+        faces_of(&inferred.infer(part).connectors)
+            .into_iter()
+            .filter(|face| face.gender == Gender::Female)
+            .map(|face| face.origin)
+            .collect()
+    };
+    let rim = [0.0, -24.0, 0.0];
+    assert_eq!(openings("parts/sharp.dat"), [rim]);
+    let bevelled = openings("parts/bevelled.dat");
+    assert!(bevelled.iter().all(|&at| at == rim), "{bevelled:?}");
+}
+
+#[test]
+fn a_socket_with_one_short_wall_opens_at_its_other_walls_and_never_halfway_down() {
+    let brick = |short_wall: f64| {
+        let half = (short_wall - 4.0) / 2.0;
+        format!(
+            "0 A user's brick with a notch in one wall\n0 BFC CERTIFY CCW\n\
+             1 16 0 2 0 10 0 0 0 2 0 0 0 10 box.dat\n\
+             1 16 -8 14 0 2 0 0 0 10 0 0 0 10 box.dat\n\
+             1 16 8 14 0 2 0 0 0 10 0 0 0 10 box.dat\n\
+             1 16 0 14 -8 6 0 0 0 10 0 0 0 2 box.dat\n\
+             1 16 0 {} 8 6 0 0 0 {half} 0 0 0 2 box.dat\n\
+             1 16 -20 6 0 10 0 0 0 6 0 0 0 10 box.dat\n\
+             1 16 20 6 0 10 0 0 0 6 0 0 0 10 box.dat\n",
+            4.0 + half
+        )
+    };
+    let at_the_rim = [round_face(Gender::Female, [0.0, -24.0, 0.0], -1, 6.0, 20.0)];
+    assert_eq!(inferred_faces(brick(24.0)), at_the_rim);
+    for short_wall in [12.0, 20.0] {
+        assert_eq!(inferred_faces(brick(short_wall)), [], "{short_wall}");
+    }
+}
+
+#[test]
+fn a_plate_on_feet_takes_studs_level_with_its_walls_whatever_the_length_of_its_pegs() {
+    let mut plate = custom_plate(4, 1, &[]);
+    for (x, z) in [(-38, -8), (-38, 8), (38, -8), (38, 8)] {
+        plate += &format!("1 16 {x} 14 {z} 2 0 0 0 6 0 0 0 2 box.dat\n");
+    }
+    let peg = "1 0 0 0 -1 0 0 0 1 stud3.dat";
+    assert_eq!(plate.matches(peg).count(), 3);
+    let shorter_pegs = plate.replace(peg, "1 0 0 0 -0.875 0 0 0 1 stud3.dat");
+    let one_wall_deeper = format!(
+        "{plate}1 16 0 6.0015 8 36 0 0 0 2.0015 0 0 0 2 box.dat\n\
+         1 16 38 6.0015 -8 2 0 0 0 2.0015 0 0 0 2 box.dat\n"
+    );
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/shorter-pegs.dat", shorter_pegs),
+            ("parts/one-wall-deeper.dat", one_wall_deeper),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let sockets = [-30.0, -10.0, 10.0, 30.0]
+        .map(|x| round_face(Gender::Female, [x, -8.0, 0.0], -1, 6.0, 4.0));
+    for part in ["parts/shorter-pegs.dat", "parts/one-wall-deeper.dat"] {
+        let females: Vec<FaceKey> = face_keys(&inferred.infer(part).connectors)
+            .into_iter()
+            .filter(|key| key.0 == Gender::Female)
+            .collect();
+        assert_eq!(females, sockets, "{part}");
+    }
+}
+
+#[test]
 fn a_collar_round_a_through_stud_hole_stays_a_male() {
     let collar = [
         "0 Custom Collared Round Link End",
@@ -2623,14 +2776,20 @@ fn only_a_solid_post_of_a_studs_own_size_inside_a_wall_is_a_stud() {
     };
     let peg = |x: f64| round_post(x, 4.0, 4.0);
     let post = |x: f64| round_post(x, 6.0, 6.0);
-    for (drawing, post) in [
-        ("tube", &tube as &dyn Fn(f64) -> String),
-        ("thin peg", &peg),
-        ("tall post", &post),
+    let bar_holes = HOLE_X.map(|x| round_face(Gender::Female, [x, 4.0, 0.0], 1, 4.0, 4.0));
+    let between_the_pegs = [round_face(Gender::Female, [0.0, 4.0, 0.0], 1, 6.0, 4.0)];
+    for (drawing, post, holes) in [
+        (
+            "tube",
+            &tube as &dyn Fn(f64) -> String,
+            bar_holes.as_slice(),
+        ),
+        ("thin peg", &peg, &between_the_pegs),
+        ("tall post", &post, &[]),
     ] {
         assert_eq!(
             inferred_faces(tray_with_two_studs(-24, 20, post)),
-            [],
+            holes,
             "{drawing}"
         );
     }
