@@ -7202,6 +7202,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private stopped(error: unknown): void {
     this.update({ status: "stopped", error: String(error), readOnly: true });
+    if (noteToolOf(this.state.mode) !== null) {
+      this.notes.setTool(null);
+      this.update({ mode: "select", noteTool: null });
+    }
     this.chooseItem(null);
   }
 

@@ -292,6 +292,8 @@ export class SimSession {
 }
 
 function applyCommand(simulation: Simulation, command: SimCommand): boolean {
+  if ("train" in command && !simulation.active(command.train)) return false;
+  if (command.kind === "couple" && !simulation.active(command.other)) return false;
   switch (command.kind) {
     case "throttle":
       simulation.setThrottle(command.train, command.speedLduPerS);

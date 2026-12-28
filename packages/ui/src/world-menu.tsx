@@ -292,7 +292,11 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
         </p>
       ))}
       {modelImport && importCurrent && (
-        <ModelImportStatus editor={editor} view={modelImport} retry={snapshot.importRetry} />
+        <ModelImportStatus
+          editor={editor}
+          view={modelImport}
+          retry={snapshot.status === "stopped" ? null : snapshot.importRetry}
+        />
       )}
       {openingFile !== null && (
         <p className="world-note" data-opening-file={openingFile.file}>
@@ -302,10 +306,14 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
       {latest !== null && !importCurrent && (
         <DocumentOutcome
           reported={latest}
-          onRetry={retriesWorld ? () => retryingWorldImport(editor, confirmations) : null}
+          onRetry={
+            retriesWorld && snapshot.status !== "stopped"
+              ? () => retryingWorldImport(editor, confirmations)
+              : null
+          }
         />
       )}
-      {!importCurrent && snapshot.importRetry !== null && (
+      {!importCurrent && snapshot.importRetry !== null && snapshot.status !== "stopped" && (
         <p className="world-note">
           {snapshot.importRetry.join(", ")} didn&apos;t finish importing.{" "}
           <button
