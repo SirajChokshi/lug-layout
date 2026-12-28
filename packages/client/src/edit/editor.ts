@@ -1857,7 +1857,8 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   keyboardPickNow(): boolean;
   putDownTrack(): void;
   heldMark(): number;
-  restoreHeld(id: string | null, mark: number): void;
+  pickFor<T>(pick: () => T): T;
+  restoreHeld(id: string | null, mark: number, instead: string | null): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(touch?: boolean): void;
@@ -3818,8 +3819,11 @@ interface Hand {
 
 const EMPTY_HAND: Hand = { mode: "select", activeItem: null, gesturing: false };
 
-function sameHand(a: Hand, b: Hand): boolean {
-  return a.mode === b.mode && a.activeItem === b.activeItem && a.gesturing === b.gesturing;
+interface BorrowedHand {
+  owner: number;
+  readonly claim: number;
+  arrived: { readonly id: string | null } | null;
+  open: boolean;
 }
 
 interface PendingCheck {
@@ -5745,8 +5749,10 @@ class ActionInput {
   clickIntent: ClickIntent | null = null;
   clickCutoff = 0;
   cursorMoves = 0;
+  handClaim = 0;
 
   copy(input: ActionInput): void {
+    this.handClaim = input.handClaim;
     this.madeAt = input.madeAt;
     this.clickIntent = input.clickIntent;
     this.clickCutoff = input.clickCutoff;
@@ -6589,6 +6595,10 @@ export class Editor implements IEditor, IEditedWorld {
   private handSeen = EMPTY_HAND;
   private handClaims = 0;
   private handOwner = 0;
+  private actingClaim: number | null = null;
+  private borrowed: BorrowedHand | null = null;
+  private borrowing = false;
+  private readonly followingClaims = new WeakMap<() => void, number>();
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
@@ -13451,13 +13461,19 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(run);
   }
 
-  private chooseItemNow(id: string | null, restoring = false, toggles = false): void {
+  private chooseItemNow(
+    id: string | null,
+    restoring = false,
+    toggles = false,
+    handed = false,
+  ): void {
+    if (handed && this.actingClaim !== null && this.handOwner > this.actingClaim) return;
     if (this.clickQueued()) {
       const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
       const next = (): void => {
         if (id === null && restoring) this.settleEdit(() => this.chooseItemNow(null, true));
-        else if (id === null) this.chooseItem(null);
-        else this.chooseItemFrom(id, fromKeyboard, toggles);
+        else if (id === null && !handed) this.chooseItem(null);
+        else this.chooseItemFrom(id, fromKeyboard, toggles, handed);
       };
       this.followingCutoffs.set(next, this.clickCutoff());
       if (id === null || id !== this.state.activeItem) this.toolChanges.add(next);
@@ -13470,6 +13486,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.keepsPickedFrame = this.placementMode() === "precise";
+    this.handOwner = Math.max(this.handOwner, this.pressedClaim());
     this.update({ lastFill: null });
     if (id !== null && id !== this.state.activeItem) this.dropRefusal();
     this.holdItem(id);
@@ -13492,7 +13509,12 @@ export class Editor implements IEditor, IEditedWorld {
     return this.keyboardPicks();
   }
 
-  private chooseItemFrom(id: string, fromKeyboard: boolean, toggles = false): void {
+  private chooseItemFrom(
+    id: string | null,
+    fromKeyboard: boolean,
+    toggles = false,
+    handed = false,
+  ): void {
     this.forgetPick();
     this.heldFromKeyboard = fromKeyboard;
     try {
@@ -13500,12 +13522,12 @@ export class Editor implements IEditor, IEditedWorld {
         const outer = this.heldFromKeyboard;
         this.heldFromKeyboard = fromKeyboard;
         try {
-          this.chooseItemNow(id, false, toggles);
+          this.chooseItemNow(id, false, toggles, handed);
         } finally {
           this.heldFromKeyboard = outer;
         }
       };
-      this.pendingPicks.add(run);
+      if (id !== null) this.pendingPicks.add(run);
       this.settleEdit(run);
     } finally {
       this.heldFromKeyboard = null;
@@ -13518,17 +13540,49 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   heldMark(): number {
+    const claim = this.claimHand();
+    const earlier = this.borrowed;
+    const owner =
+      earlier !== null && this.handOwner <= earlier.claim ? earlier.owner : this.handOwner;
+    this.borrowed = { owner, claim, arrived: null, open: true };
     return this.trackPutDowns;
   }
 
-  restoreHeld(id: string | null, mark: number): void {
-    if (id === null) {
-      this.forgetPick();
-      this.settleEdit(() => this.chooseItemNow(null, true));
-    } else {
-      this.chooseItem(id);
+  pickFor<T>(pick: () => T): T {
+    const claim = this.borrowed?.claim ?? this.claimHand();
+    const outer = this.actFor(claim);
+    this.borrowing = true;
+    try {
+      return pick();
+    } finally {
+      this.borrowing = false;
+      this.actedFor(claim, outer);
     }
-    if (mark !== this.trackPutDowns) this.putDownTrackInOrder();
+  }
+
+  restoreHeld(id: string | null, mark: number, instead: string | null): void {
+    const borrowed = this.borrowed;
+    if (borrowed === null) return;
+    const restore = (): void => {
+      if (this.clickQueued()) {
+        const next = (): void => restore();
+        this.followingCutoffs.set(next, this.clickCutoff());
+        this.pendingPicks.add(next);
+        this.toolBehindClick(next);
+        return;
+      }
+      borrowed.open = false;
+      const { arrived } = borrowed;
+      const held = arrived === null ? id : arrived.id;
+      if (arrived === null && held === instead) return;
+      this.forgetPick();
+      this.chooseItemNow(held, held === null);
+    };
+    if (id !== null) this.pendingPicks.add(restore);
+    this.pickFor(() => {
+      this.settleEdit(restore);
+      if (mark !== this.trackPutDowns) this.putDownTrackInOrder();
+    });
   }
 
   private putDownTrackInOrder(): void {
@@ -13556,25 +13610,75 @@ export class Editor implements IEditor, IEditedWorld {
     return { mode, activeItem, gesturing: this.gesture !== null };
   }
 
+  private handChanged(): boolean {
+    const seen = this.handSeen;
+    return (
+      seen.mode !== this.state.mode ||
+      seen.activeItem !== this.state.activeItem ||
+      seen.gesturing !== (this.gesture !== null)
+    );
+  }
+
   private countBuilderClaim(): void {
-    const hand = this.handNow();
-    if (sameHand(hand, this.handSeen)) return;
-    this.handSeen = hand;
+    if (!this.handChanged()) return;
+    this.handSeen = this.handNow();
     this.handClaims += 1;
     this.handOwner = this.handClaims;
   }
 
+  private pressedClaim(): number {
+    return this.actingClaim ?? ++this.handClaims;
+  }
+
+  private creditHand(claim: number): void {
+    if (!this.handChanged()) return;
+    this.handSeen = this.handNow();
+    this.handOwner = Math.max(this.handOwner, claim);
+  }
+
+  private actFor(claim: number): number | null {
+    const outer = this.actingClaim;
+    if (outer === null) this.countBuilderClaim();
+    else this.creditHand(outer);
+    this.actingClaim = claim;
+    return outer;
+  }
+
+  private actedFor(claim: number, outer: number | null): void {
+    this.actingClaim = outer;
+    this.creditHand(claim);
+  }
+
   private claimHand(): number {
+    if (this.borrowing && this.borrowed !== null) return this.borrowed.claim;
     this.countBuilderClaim();
     this.handClaims += 1;
     return this.handClaims;
   }
 
-  private handOver(claim: number, id: string | null, fromKeyboard: boolean): void {
+  private handOver(asked: number, id: string | null, fromKeyboard: boolean): void {
     this.countBuilderClaim();
+    const borrowed = this.borrowed;
+    const before =
+      borrowed !== null &&
+      asked >= borrowed.owner &&
+      asked < borrowed.claim &&
+      this.handOwner <= borrowed.claim;
+    if (before) {
+      borrowed.owner = asked;
+      if (borrowed.open) {
+        borrowed.arrived = { id };
+        return;
+      }
+    }
+    const claim = before ? borrowed.claim : asked;
     if (this.handOwner > claim) return;
-    if (id === null) this.chooseItem(null);
-    else this.chooseItemFrom(id, fromKeyboard);
+    const outer = this.actFor(claim);
+    try {
+      this.chooseItemFrom(id, fromKeyboard, false, true);
+    } finally {
+      this.actedFor(claim, outer);
+    }
     this.handSeen = this.handNow();
     this.handOwner = claim;
   }
@@ -13828,7 +13932,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private continueHold(id: string, automaticVariant = false): void {
     const cursor = this.state.keyboardCursor;
+    const seen = !this.handChanged();
     this.holdItem(id, automaticVariant);
+    if (seen) this.handSeen = this.handNow();
     if (cursor === null || this.state.keyboardCursor !== null) return;
     if (this.state.mode !== "place" || this.state.activeItem === null) return;
     this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
@@ -15374,6 +15480,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.clickIntent = this.clickIntent;
     input.clickCutoff = this.clickCutoff();
     input.madeAt = this.replayingInput?.madeAt ?? ++this.actionInputsMade;
+    input.handClaim = this.pressedClaim();
     input.cursorMoves = this.replayingInput?.cursorMoves ?? this.cursorMoves;
     input.pointerNdcX = this.pointerNdcX;
     input.pointerNdcY = this.pointerNdcY;
@@ -15591,6 +15698,7 @@ export class Editor implements IEditor, IEditedWorld {
       input.activeRefId = this.activeRefId;
       input.activeTrain = this.activeTrain;
     }
+    const outerClaim = this.actFor(input.handClaim);
     const live = this.saveActionInput();
     const previous = this.replayingInput;
     const previousLive = this.liveActionInput;
@@ -15683,6 +15791,7 @@ export class Editor implements IEditor, IEditedWorld {
       ) {
         this.deferredHover = true;
       }
+      this.actedFor(input.handClaim, outerClaim);
     }
   }
 
@@ -19611,6 +19720,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldForClick = new WeakMap<() => void, () => void>();
 
   private waitBehindClick(run: () => void): void {
+    const claim = this.actionInputs.get(run)?.handClaim ?? this.pressedClaim();
+    this.followingClaims.set(run, claim);
     if (!this.waitsBehindEdits()) {
       this.afterQueuedClick.push(run);
       return;
@@ -19710,6 +19821,8 @@ export class Editor implements IEditor, IEditedWorld {
           saved === undefined && this.replayingInput === null && this.queuedEdits.length > 0
             ? this.saveActionInput()
             : null;
+        const claim = this.followingClaims.get(next) ?? this.pressedClaim();
+        const outerClaim = this.actFor(claim);
         try {
           this.withClickIntent(saved?.clickIntent ?? null, next);
         } finally {
@@ -19718,6 +19831,7 @@ export class Editor implements IEditor, IEditedWorld {
             this.forwardActionChanges(bare, bare, this.saveActionInput(), false);
           }
           this.deferredCutoff = previousCutoff;
+          this.actedFor(claim, outerClaim);
         }
       } catch (error) {
         if (!isLayoutPending(error)) raiseLater(error);
