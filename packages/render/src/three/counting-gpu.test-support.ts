@@ -61,6 +61,7 @@ class CountingDevice {
   readonly features = new Set(["core-features-and-limits"]);
   readonly limits = { maxTextureDimension2D: LARGEST_TEXTURE_PX };
   readonly lost = new Promise(() => {});
+  readonly buffers = new Set<object>();
   readonly queue = {
     submit: () => {},
     writeBuffer: () => {},
@@ -134,7 +135,14 @@ class CountingDevice {
 
   createBuffer({ size }: GPUBufferDescriptor) {
     const mapped = new ArrayBuffer(size);
-    return { size, getMappedRange: () => mapped, unmap: () => {}, destroy: () => {} };
+    const buffer = {
+      size,
+      getMappedRange: () => mapped,
+      unmap: () => {},
+      destroy: () => this.buffers.delete(buffer),
+    };
+    this.buffers.add(buffer);
+    return buffer;
   }
 }
 
@@ -190,6 +198,7 @@ export interface CountedBackend {
   readonly backend: ThreeSceneBackend;
   taken(): GpuFrame;
   largestTexturePx(): number;
+  heldBuffers(): number;
 }
 
 export async function countedBackend(
@@ -211,5 +220,6 @@ export async function countedBackend(
     backend,
     taken: () => device.taken(),
     largestTexturePx: () => device.largestTexturePx,
+    heldBuffers: () => device.buffers.size,
   };
 }

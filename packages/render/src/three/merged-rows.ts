@@ -9,6 +9,7 @@ import {
   type Material,
   type Scene,
 } from "three/webgpu";
+import { bodyCornersOf } from "./body-corners.ts";
 import { ChunkGroup } from "./chunk-culling.ts";
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
@@ -28,11 +29,12 @@ const VERTEX_BYTES =
 const CORNER_BYTES = Uint32Array.BYTES_PER_ELEMENT;
 const UNUSED = -1;
 
-interface RowShape {
+export interface RowShape {
   readonly positions: ArrayLike<number>;
   readonly normals: ArrayLike<number>;
   readonly vertices: Uint32Array;
   readonly corners: Uint32Array;
+  readonly bodyVertices: number;
   readonly fixedColors: Uint32Array | null;
 }
 
@@ -50,8 +52,11 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
   const vertexOf = new Int32Array(position.count).fill(UNUSED);
   const vertices = new Uint32Array(Math.min(index.count, position.count));
   const corners = new Uint32Array(index.count);
+  const bodyCorners = bodyCornersOf(geometry);
   let used = 0;
+  let bodyVertices = 0;
   for (let c = 0; c < corners.length; c++) {
+    if (c === bodyCorners) bodyVertices = used;
     const source = index.getX(c);
     if (vertexOf[source] === UNUSED) {
       vertexOf[source] = used;
@@ -65,6 +70,7 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
     normals: geometry.getAttribute("normal").array,
     vertices: drawn,
     corners,
+    bodyVertices: bodyVertices || used,
     fixedColors: fixedColorsOf(geometry, drawn),
   };
 }
@@ -87,7 +93,7 @@ export class RowShapes {
   }
 }
 
-class MergedVertices {
+export class MergedVertices {
   readonly positions: Float32Array<ArrayBuffer>;
   readonly normals: Float32Array<ArrayBuffer>;
   readonly colorAndEdge: Uint32Array<ArrayBuffer>;
@@ -180,6 +186,10 @@ class MergedVertices {
     this.corner = firstCorner + corners.length;
   }
 
+  get vertices(): number {
+    return this.vertex;
+  }
+
   get bytes(): number {
     const { positions, normals, colorAndEdge, indices } = this;
     return positions.byteLength + normals.byteLength + colorAndEdge.byteLength + indices.byteLength;
@@ -198,10 +208,19 @@ class MergedVertices {
   }
 }
 
-function dropUploadedArrays(geometry: BufferGeometry): void {
-  for (const attribute of [geometry.index, ...Object.values(geometry.attributes)]) {
-    if (attribute instanceof BufferAttribute) attribute.array = attribute.array.slice(0, 0);
-  }
+export function dropUploadedArraysAfterDrawing(mesh: Mesh, keepsIndex: boolean): void {
+  mesh.frustumCulled = false;
+  mesh.onAfterRender = (_renderer, scene: Scene): void => {
+    if (scene.overrideMaterial !== null) return;
+    const { geometry } = mesh;
+    for (const attribute of Object.values(geometry.attributes)) {
+      if (attribute instanceof BufferAttribute) attribute.array = attribute.array.slice(0, 0);
+    }
+    if (!keepsIndex && geometry.index) geometry.index.array = geometry.index.array.slice(0, 0);
+    mesh.frustumCulled = true;
+    mesh.onAfterRender = Mesh.prototype.onAfterRender;
+    if (mesh.parent instanceof ChunkGroup) mesh.parent.drawUndrawnWhereverItIs();
+  };
 }
 
 function sphereRowsSortBy(rows: ReadonlyArray<ColorIndexedMesh>): Sphere {
@@ -347,23 +366,7 @@ export class MergedRows {
     this.bytes = merged.bytes;
     this.mesh = new MergedMesh(geometry, material, merged.box.getBoundingSphere(new Sphere()));
     this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
-    this.dropArraysAfterDrawing();
-  }
-
-  private dropArraysAfterDrawing(): void {
-    const { mesh } = this;
-    mesh.frustumCulled = false;
-    mesh.onAfterRender = (_renderer, scene: Scene): void => {
-      if (scene.overrideMaterial !== null) return;
-      dropUploadedArrays(mesh.geometry);
-      mesh.frustumCulled = true;
-      mesh.onAfterRender = Mesh.prototype.onAfterRender;
-      if (mesh.parent instanceof ChunkGroup) mesh.parent.drawnWhereverItIs = false;
-    };
-  }
-
-  get neverDrawn(): boolean {
-    return this.mesh.visible && !this.mesh.frustumCulled;
+    dropUploadedArraysAfterDrawing(this.mesh, false);
   }
 
   fits(merged: MergedVertices, material: Material): boolean {
@@ -389,7 +392,7 @@ export class MergedRows {
     refill(geometry.index, merged.indices);
     merged.box.getBoundingSphere(this.mesh.boundingSphere);
     this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
-    this.dropArraysAfterDrawing();
+    dropUploadedArraysAfterDrawing(this.mesh, false);
   }
 
   show(onlyFarRows: boolean): void {
