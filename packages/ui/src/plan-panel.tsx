@@ -59,6 +59,7 @@ import {
   type TableTurn,
   type TableType,
   type TablePatch,
+  type WallGap,
   type TableTypeInput,
   type VenueInput,
   type VenueItems,
@@ -276,12 +277,14 @@ function TableFields({
   backWallMm,
   typed,
   onChange,
+  onWallGap,
 }: {
   readonly table: PlanTable;
   readonly leftWallMm: number;
   readonly backWallMm: number;
   readonly typed: boolean;
   readonly onChange: (patch: TablePatch) => void;
+  readonly onWallGap: (gapMm: WallGap) => void;
 }) {
   const { rect } = table;
   return (
@@ -304,13 +307,13 @@ function TableFields({
         label="From left wall"
         name={`${table.id}-x`}
         mm={rect.x - leftWallMm}
-        onCommit={(mm) => onChange({ rect: { x: leftWallMm + mm } })}
+        onCommit={(left) => onWallGap({ left })}
       />
       <StudCmFields
         label="From back wall"
         name={`${table.id}-z`}
         mm={rect.z - backWallMm}
-        onCommit={(mm) => onChange({ rect: { z: backWallMm + mm } })}
+        onCommit={(back) => onWallGap({ back })}
       />
       <fieldset className="plan-edits" disabled={typed}>
         <div className="stud-cm">
@@ -542,6 +545,7 @@ const TableRow = memo(function TableRow({
   type,
   studs,
   fittable,
+  editor,
   plans,
   roster,
 }: {
@@ -552,6 +556,7 @@ const TableRow = memo(function TableRow({
   readonly type: TableType | undefined;
   readonly studs: string;
   readonly fittable: boolean;
+  readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
@@ -573,11 +578,22 @@ const TableRow = memo(function TableRow({
           type="button"
           data-action="turn-table"
           title="Turn 90°"
-          onClick={() => plans.turnTable(planId, table.id)}
+          onClick={() =>
+            editor.editTables(planId, (followed) =>
+              plans.turnTable(followed.id, followed.item(table.id)),
+            )
+          }
         >
           Turn
         </button>
-        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
+        <button
+          type="button"
+          onClick={() =>
+            editor.editTables(planId, (followed) =>
+              plans.removeTable(followed.id, followed.item(table.id)),
+            )
+          }
+        >
           Remove
         </button>
       </div>
@@ -586,7 +602,16 @@ const TableRow = memo(function TableRow({
         leftWallMm={leftWallMm}
         backWallMm={backWallMm}
         typed={type !== undefined}
-        onChange={(patch) => plans.updateTable(planId, table.id, patch)}
+        onChange={(patch) =>
+          editor.editTables(planId, (followed) =>
+            plans.updateTable(followed.id, followed.item(table.id), patch),
+          )
+        }
+        onWallGap={(gapMm) =>
+          editor.editTables(planId, (followed) =>
+            plans.placeFromWalls(followed.id, followed.item(table.id), gapMm),
+          )
+        }
       />
       <OwnerField
         roster={roster}
@@ -642,10 +667,12 @@ function TablesEditor({
   useTableFitVersion(plans);
   const walls = mmRectFromWorld(plan, wallBounds(plan));
   const refused = fullFootprint === plan.footprint;
-  const addTable = () => {
-    const added = plans.addNextTable(plan.id);
-    setFullFootprint(added === null ? plan.footprint : null);
-  };
+  const addTable = () =>
+    editor.editTables(plan.id, (followed) => {
+      const added = plans.addNextTable(followed.id);
+      const now = plans.plans().find(({ id }) => id === followed.id);
+      setFullFootprint(added === null ? (now?.footprint ?? null) : null);
+    });
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -683,6 +710,7 @@ function TablesEditor({
               type={plans.tableTypes().find((t) => t.id === table.typeId)}
               studs={latticeText(tops, table.id)}
               fittable={table.typeId === undefined && plans.fittedTable(plan.id, table.id) !== null}
+              editor={editor}
               plans={plans}
               roster={roster}
             />
@@ -2204,7 +2232,11 @@ function ActivePlan({
         <button type="button" data-action="print-sheets" onClick={printRequest.request}>
           Print sheets
         </button>
-        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
+        <button
+          type="button"
+          disabled={readOnly}
+          onClick={() => editor.editTables(plan.id, (followed) => plans.removePlan(followed.id))}
+        >
           Delete plan
         </button>
       </div>
