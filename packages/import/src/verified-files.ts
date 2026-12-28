@@ -1,3 +1,4 @@
+import { AssetResponseError } from "@brr/catalog/asset-response-error";
 import { contentAddressedFile, contentDigestOf } from "@brr/schema/bundle";
 import type { FetchFunction } from "./ldraw-mirror.ts";
 
@@ -167,7 +168,7 @@ export class VerifiedFiles {
   private async download(file: string): Promise<Uint8Array> {
     const url = `${this.baseUrl}/${file}`;
     const response = await this.fetchUrl(url);
-    if (!response.ok) throw new Error(`GET ${url} failed with ${response.status}`);
+    if (!response.ok) throw new AssetResponseError(url, response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     this.fetched++;
     this.bytesRead += bytes.length;

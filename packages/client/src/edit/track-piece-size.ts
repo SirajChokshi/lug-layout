@@ -2,7 +2,7 @@ import { SIXTEENTHS_OF_A_TURN } from "@brr/schema/outcome";
 import { NO_SIZE, type ItemSize } from "./size-labels.ts";
 import type { KitPart } from "./track-drawing.ts";
 
-const DEGREES_PER_SIXTEENTH = 360 / SIXTEENTHS_OF_A_TURN;
+export const DEGREES_PER_SIXTEENTH = 360 / SIXTEENTHS_OF_A_TURN;
 
 export function trackPieceSize({ piece }: KitPart): ItemSize {
   const { straightStuds, turnSteps, radiusStuds } = piece.size;

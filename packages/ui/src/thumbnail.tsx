@@ -7,8 +7,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { PictureThumbnail } from "./picture-thumbnail.tsx";
 
-const THUMBNAIL_SLOT_PX = 52;
 const THUMBNAIL_LOOKAHEAD = "200px";
 const NO_THUMBNAILS: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
 const NOT_DRAWN = "Couldn't draw a preview";
@@ -87,16 +87,5 @@ export function PriorityThumbnail({
 
 export function Thumbnail({ item }: { readonly item: Thumbnailed | undefined }) {
   if (!item?.thumbnail) return <RenderedThumbnail item={item} />;
-  return (
-    <img
-      className="palette-thumb"
-      src={item.thumbnail}
-      alt=""
-      width={THUMBNAIL_SLOT_PX}
-      height={THUMBNAIL_SLOT_PX}
-      loading="lazy"
-      decoding="async"
-      data-thumb={item.id}
-    />
-  );
+  return <PictureThumbnail key={item.thumbnail} id={item.id} url={item.thumbnail} />;
 }

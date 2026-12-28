@@ -28,6 +28,7 @@ import {
   STUD_LDU,
   ZETA16_ORDER,
   zeta16ToStuds,
+  type PlaneStuds,
   type Pose16,
 } from "@brr/math";
 import {
@@ -73,9 +74,9 @@ import type { IRailYard } from "../trains/rail-yard.ts";
 import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import { trackPieceSize } from "./track-piece-size.ts";
+import { DEGREES_PER_SIXTEENTH, trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, PieceCount, RailMismatch, SmartSkip } from "./track-drag.ts";
-import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
@@ -166,6 +167,12 @@ export interface TrackPieceView {
   readonly hangs: number;
 }
 
+export interface HeldTrackAim {
+  readonly degrees: number;
+  readonly end: number;
+  readonly attachesAt: PlaneStuds | null;
+}
+
 export interface TrackView {
   readonly pieces: number;
   readonly modelPieces: number;
@@ -180,6 +187,7 @@ export interface TrackView {
   readonly gaps: ReadonlyArray<TrackGapView>;
   readonly switches: ReadonlyArray<SwitchLeverView>;
   readonly held: TrackPieceView | null;
+  readonly heldAim: HeldTrackAim | null;
   readonly drag: TrackDragView | null;
   readonly extend: TrackExtendView | null;
   readonly extendMixedRails: ReadonlyArray<RailMismatch>;
@@ -267,7 +275,7 @@ export interface TrackClickRefusal {
   readonly item: string;
   readonly x: number;
   readonly z: number;
-  readonly cause: TrackReason;
+  readonly cause: Reason;
   readonly subject: string | null;
 }
 
@@ -624,6 +632,10 @@ const VERDICT_REFUSED = 2;
 const NO_LAID: ReadonlySet<number> = new Set();
 const replacedKindsOfView = new WeakMap<TrackPieceView, ReadonlyArray<PieceCount>>();
 
+export function blueprintShortfallOf(view: TrackPieceView): HeldShortfall | null {
+  return view.item.startsWith(TRACK_BLUEPRINT_PREFIX) ? view.shortfall : null;
+}
+
 export function replacedKindsOf(view: TrackPieceView): ReadonlyArray<PieceCount> | undefined {
   return replacedKindsOfView.get(view);
 }
@@ -940,6 +952,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
+  private blockedVerdict: TrackBlock | null = null;
   private blockedOuter: OuterLoopRefusal | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
@@ -1264,7 +1277,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   private sitsOnLaid(track: TrackDrawing, held: HeldPiece, snap: PieceSnap, aim: HeldAim): boolean {
     if (this.laidPieces.size === 0) return false;
-    if (track.version !== this.laidVersion) {
+    if (track.laidVersion !== this.laidVersion) {
       this.laidPieces = NO_LAID;
       return false;
     }
@@ -2126,7 +2139,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         this.laidPieces = laid;
-        this.laidVersion = track.version;
+        this.laidVersion = track.laidVersion;
         this.laidVerdicts = new WeakMap();
         break;
       default: {
@@ -2767,9 +2780,10 @@ export class TrackEditSession implements ITrackEditSession {
       layers === this.blockedLayers &&
       outerRefusal === this.blockedOuter
     ) {
-      return held.blocked;
+      return this.blockedVerdict;
     }
     const block = this.snapBlock(track, held, snap);
+    this.blockedVerdict = block;
     this.blockedOuter = outerRefusal;
     this.blockedSnap = snap;
     this.blockedBands = track.bandsVersion;
@@ -2847,6 +2861,16 @@ export class TrackEditSession implements ITrackEditSession {
     return view;
   }
 
+  private heldAim(): HeldTrackAim | null {
+    const snap = this.held?.snap;
+    if (!snap) return null;
+    return {
+      degrees: snap.placement.heading * DEGREES_PER_SIXTEENTH,
+      end: snap.ends?.[0] ?? snap.connector,
+      attachesAt: snap.joinedAt && zeta16ToStuds(snap.joinedAt.position),
+    };
+  }
+
   private trackView(): TrackView | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
@@ -2913,6 +2937,7 @@ export class TrackEditSession implements ITrackEditSession {
       gaps: track.gaps(),
       switches: track.shownSwitchLevers(),
       held: this.heldView(track),
+      heldAim: this.heldAim(),
       drag,
       extend,
       extendMixedRails,

@@ -1456,6 +1456,7 @@ export interface PieceSnap {
   readonly placement: Pose16;
   readonly yPlates: number;
   readonly end: number | null;
+  readonly joinedAt: Pose16 | null;
   readonly connector: number;
   readonly joins: number;
   readonly misses: ReadonlyArray<number>;
@@ -2625,6 +2626,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private pieceGhostTables = -1;
   private pieceGhostBrush: TrackBrushView | null = null;
   private bandsChanges = 0;
+  private laidChanges = 0;
   private readonly seatedRampOwners = new OwnerList();
   private rampRows: ReadonlyArray<RampEndRow> = [];
   private rampRowsGraph: TrackGraph | null = null;
@@ -3441,6 +3443,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   get bandsVersion(): number {
     return this.bandsChanges;
+  }
+
+  get laidVersion(): number {
+    return this.laidChanges;
   }
 
   carriedJoins(
@@ -8414,6 +8420,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.placements.laid(at.index, contentOf(this.layout, at.index));
       touched.add(this.chunkOfPlaced({ part, placement: at.pose, yPlates: at.yPlates, rise: 0 }));
     }
+    this.laidChanges++;
     this.indexChunks();
     this.recomputeEnds();
     return [...touched];
@@ -8965,6 +8972,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       placement,
       yPlates,
       end: joint ? joint.end : null,
+      joinedAt: joint ? (this.ends[joint.end] ?? null) : null,
       connector: joint ? joint.connector : held,
       joins,
       misses: this.stableMisses(misses),
@@ -9018,6 +9026,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       placement,
       yPlates,
       end: null,
+      joinedAt: chosen.line,
       connector,
       joins,
       misses: NO_MISSES,

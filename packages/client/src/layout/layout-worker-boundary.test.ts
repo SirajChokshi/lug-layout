@@ -1,5 +1,6 @@
 import { ENVELOPE_BOX_FLOATS, LAYOUT_BATCH, LAYOUT_EDIT, type LayoutRequest } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER } from "@brr/math";
+import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
@@ -552,6 +553,49 @@ async function importedOn(
 function milsFixture(name: string): Promise<Uint8Array> {
   return readFile(new URL(name, MILS_FIXTURES)).then((bytes) => new Uint8Array(bytes));
 }
+
+function drawnGhost(scene: ISceneBackend): () => { x: number; z: number } | null {
+  let held: unknown = null;
+  let drawn: { x: number; z: number } | null = null;
+  vi.spyOn(scene, "setGhost").mockImplementation((ghost) => {
+    if (ghost === held) return;
+    held = ghost;
+    drawn = null;
+  });
+  vi.spyOn(scene, "placeGhost").mockImplementation((x, _yLdu, z) => {
+    if (held !== null) drawn = { x, z };
+  });
+  return () => drawn;
+}
+
+it.each([
+  { what: "a set", item: "omr:10185-1" },
+  { what: "a user's own module", item: PINNED_MODULE },
+])(
+  "draws $what where the pointer rests when it is first picked and when it is picked again",
+  async ({ item }) => {
+    const wires: Wire[] = [];
+    const custom = item === PINNED_MODULE;
+    const { editor, backend } = await editorOn(wires, custom);
+    const picked = custom ? await importedOn(wires, editor, item, await milsFixture(item)) : item;
+    editor.chooseItem(null);
+    const drawn = drawnGhost(backend);
+    backend.aim(200, 120);
+    editor.pointerMove(0, 0);
+    const pick = async () => {
+      await pumped(wires, chosen(editor, picked));
+      await settle(wires);
+      return drawn();
+    };
+    const resting = { x: expect.closeTo(200), z: expect.closeTo(120) };
+
+    expect({ first: await pick(), again: await pick() }).toEqual({
+      first: resting,
+      again: resting,
+    });
+  },
+  120_000,
+);
 
 async function settledHover(wires: Wire[], editor: IEditor) {
   const deadline = performance.now() + PIN_SETTLE_MS;

@@ -57,7 +57,8 @@ export function freeFloorSpot(
 
 export function nextTableRect(
   region: PlanRegion,
-  first: Pick<MmRect, "width" | "depth"> = FIRST_TABLE_MM,
+  sizeMm: Pick<MmRect, "width" | "depth"> = FIRST_TABLE_MM,
+  likeLast = true,
 ): LduRect | null {
   const { tables, obstacles, aisles, rooms } = region.footprint;
   const tops = tables.map((table) => mmRectInWorld(region, table.rect));
@@ -73,9 +74,10 @@ export function nextTableRect(
     floors.some((floor) => rectContains(floor, rect)) &&
     !blocked.some((other) => rectsOverlap(other, rect));
   const last = tops.at(-1);
-  const size: TableSize = last
-    ? { width: last.maxX - last.minX, depth: last.maxZ - last.minZ }
-    : { width: lduFromMm(first.width), depth: lduFromMm(first.depth) };
+  const size: TableSize =
+    last && likeLast
+      ? { width: last.maxX - last.minX, depth: last.maxZ - last.minZ }
+      : { width: lduFromMm(sizeMm.width), depth: lduFromMm(sizeMm.depth) };
   const beside = last
     ? [
         sized(last.maxX, last.minZ, size),

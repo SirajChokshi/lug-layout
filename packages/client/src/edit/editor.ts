@@ -29,6 +29,7 @@ import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
+  assetUnanswered,
   type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
@@ -414,6 +415,7 @@ import {
   TALLEST_TRAIN,
   TRACK_PIERS,
   HOLE_PINS,
+  SET_FILE_FETCH,
   SNAP_MATING,
   SNAP_SHAPES,
   TRACK_EDIT_SESSION,
@@ -433,6 +435,7 @@ import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import { assemblyTitle } from "../catalog/set-assemblies.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
+  blueprintShortfallOf,
   trackToolId,
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
@@ -564,7 +567,7 @@ import {
 } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import { isLoosePart, type PartCount } from "../outcomes/count-nouns.ts";
-import { tallyText } from "../commands/tool-hints.ts";
+import { heldShortfallText, tallyText } from "../commands/tool-hints.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
 import {
   colourSubject,
@@ -1840,7 +1843,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean;
   surfaceAtPointer(out: Float64Array): boolean;
   aimKeyboard(step: KeyboardStep): void;
-  commitKeyboard(eventTimeMs: number): void;
+  commitKeyboard(eventTimeMs: number, aimPasteOffLayout?: () => void): void;
   releaseKeyboard(): void;
   selectNext(step: 1 | -1): void;
   holdPointer(pressed: boolean): void;
@@ -1849,6 +1852,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   adjustTouchPlacement(dx: number, dz: number): void;
   confirmTouchPlacement(eventTimeMs: number): TouchPlacementResult;
   clearTouchPlacement(touch?: boolean): void;
+  handTouchToKeyboard(): void;
   touchPlacementPending(): boolean;
   endTouchFill(ndcX: number, ndcY: number, eventTimeMs: number): boolean;
   savePointerView(): (run: () => void) => void;
@@ -1890,7 +1894,8 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   copySelection(): void;
   dismissSelectionNotes(): void;
   placeMoreLikeSelection(eventTimeMs: number): void;
-  pasteClipboard(): void;
+  pasteClipboard(aimOffLayout?: () => void): void;
+  afterWaitingPaste(run: () => void, drops: boolean): boolean;
   groupSelection(eventTimeMs: number): void;
   ungroupSelection(eventTimeMs: number): void;
   labelSelection(patch: SelectionLabelPatch, eventTimeMs: number): void;
@@ -5768,7 +5773,7 @@ export class Editor implements IEditor, IEditedWorld {
       farPartMeshes: NO_MESHES,
       farModelMeshes: NO_MESHES,
       undrawnParts: [],
-      requestedMeshFailed: false,
+      requestedMeshFailure: null,
     },
     measuring: false,
     measurement: null,
@@ -6971,6 +6976,7 @@ export class Editor implements IEditor, IEditedWorld {
       IBuilderColours,
       "follow" | "wanted" | "show" | "subscribe"
     >,
+    @inject(SET_FILE_FETCH) private readonly fetchSetFile: (url: string) => Promise<Response>,
   ) {
     this.heldSeam = new HeldSeam(this.layoutLink);
     roster.subscribe(this.buildersChanged);
@@ -7158,14 +7164,18 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private refusedWhy(): ReturnType<typeof readOnlyReason> | null {
-    return this.state.readOnly ? readOnlyReason(this.state) : null;
+  private readOnlyWhy(): ReasonCode {
+    return this.state.status === "stopped" ? REASON.editorStopped : readOnlyReason(this.state);
+  }
+
+  private refusedWhy(): ReasonCode | null {
+    return this.state.readOnly ? this.readOnlyWhy() : null;
   }
 
   private shownNoteTool(): NoteToolView | null {
     const { noteTool } = this.notes.view();
     if (noteTool === null || !this.state.readOnly) return noteTool;
-    return { ...noteTool, refusal: reasonText(reasonFor(readOnlyReason(this.state))) };
+    return { ...noteTool, refusal: reasonText(reasonFor(this.readOnlyWhy())) };
   }
 
   private sessionChanged(): void {
@@ -7175,7 +7185,7 @@ export class Editor implements IEditor, IEditedWorld {
     const versionsChanged = versions !== this.shownVersions;
     this.shownVersions = versions;
     const before = this.state;
-    this.update({ ...view, readOnly: worldReadOnly(view) });
+    this.update({ ...view, readOnly: worldReadOnly(view) || this.state.status === "stopped" });
     if (versionsChanged && this.state === before) {
       this.state = { ...this.state };
       for (const listener of this.listeners) listener();
@@ -7192,6 +7202,15 @@ export class Editor implements IEditor, IEditedWorld {
       this.chooseItemNow(null);
     }
     if (this.state.mode === "table") this.setTableTool(false);
+  }
+
+  private stopped(error: unknown): void {
+    this.update({ status: "stopped", error: String(error), readOnly: true });
+    if (noteToolOf(this.state.mode) !== null) {
+      this.notes.setTool(null);
+      this.update({ mode: "select", noteTool: null });
+    }
+    this.chooseItem(null);
   }
 
   subscribe(listener: () => void): () => void {
@@ -7732,9 +7751,7 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.tracks.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
-      this.frames.start(canvas, options, (error) =>
-        this.update({ status: "stopped", error: String(error) }),
-      );
+      this.frames.start(canvas, options, (error) => this.stopped(error));
       void this.startFarTier();
       void this.countCreditedFiles().catch(() => undefined);
       this.startPins();
@@ -7828,12 +7845,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async startFarTier(): Promise<void> {
-    try {
-      await this.catalog.startFarTier();
-      for (const model of this.placed.models()) this.requestFarModel(model.placeable);
-      this.update({ farTier: "ready" });
-    } catch (error) {
-      this.update({ farTier: "unavailable", farTierError: errorText(error) });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.catalog.startFarTier();
+        for (const model of this.placed.models()) this.requestFarModel(model.placeable);
+        this.update({ farTier: "ready", farTierError: null });
+        return;
+      } catch (error) {
+        this.update({ farTier: "unavailable", farTierError: errorText(error) });
+        if (!assetUnanswered(error)) return;
+      }
+      await this.startRetry.wait(retryDelayMs(attempt));
     }
   }
 
@@ -8029,7 +8051,7 @@ export class Editor implements IEditor, IEditedWorld {
     const outcome = await this.catalog.addImported(
       file,
       onProgress,
-      announced ? "required" : "optional",
+      announced || notice === "pick" ? "required" : "optional",
     );
     switch (outcome.kind) {
       case "refused": {
@@ -9465,6 +9487,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.activeTrain =
         this.trackWorld.carriedParts(next).size === 0 ? this.catalog.playModel(next) : null;
       this.holdChecked(next);
+      this.settleOr("ghost", () => this.placeGhost());
     }
     this.requestMeshes(next);
     this.requestFarModel(next);
@@ -11135,7 +11158,7 @@ export class Editor implements IEditor, IEditedWorld {
       async () => {
         const added = this.orWorthRetrying(
           file.name,
-          await this.session.addModelFile(file, "quiet"),
+          await this.session.addModelFile(file, "pick"),
         );
         if (added.kind === "added" && !this.state.readOnly) {
           this.handOver(claim, added.item, fromKeyboard);
@@ -11233,7 +11256,7 @@ export class Editor implements IEditor, IEditedWorld {
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
     const action = layoutAction(file.name);
     if (this.state.readOnly) {
-      reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)), "document");
+      reportRefused(this.outcomes, action, reasonFor(this.readOnlyWhy()), "document");
       return false;
     }
     const layout = {
@@ -12828,6 +12851,7 @@ export class Editor implements IEditor, IEditedWorld {
           }
           this.layOnPiers(piers, layer, change, lay, eventTimeMs, used);
           this.update(this.tracks.view());
+          if (this.tracks.holding()) this.showHeldPiece();
           this.repaintTrackPreview();
         });
       },
@@ -13530,10 +13554,18 @@ export class Editor implements IEditor, IEditedWorld {
     switch (placement.kind) {
       case "none":
         return;
-      case "refused":
-        this.refuseTrack(placement.refusal, LAY_TRACK);
+      case "refused": {
+        const { refusal } = placement;
+        const held = this.state.track?.held;
+        const shortfall =
+          held && refusal.cause.code === TRACK_REASON.crossesPiece ? heldShortfallText(held) : null;
+        this.refuseTrack(
+          shortfall === null ? refusal : { ...refusal, cause: explained(shortfall), subject: null },
+          LAY_TRACK,
+        );
         this.update(this.tracks.view());
         return;
+      }
       case "lay":
         this.commitLay(placement.lay, eventTimeMs, this.state.activeItem);
         this.tracks.settleLay(placement.lay);
@@ -13963,15 +13995,12 @@ export class Editor implements IEditor, IEditedWorld {
         { kind: "pointer", aim: this.pick },
         performance.now(),
       );
-      if (this.query.unanswered) {
-        this.backend.placeGhost(
-          this.pick.x,
-          this.query.yPlates * PLATE_LDU,
-          this.pick.z,
-          this.pick.rot,
-        );
-        this.ghostMoved = true;
-      }
+      if (this.query.unanswered) this.ghostAtPick();
+    }
+    if (this.ghostUnposed) {
+      const shown = this.query.placement;
+      if (this.query.unanswered) this.ghostAtPick();
+      else if (shown) this.poseGhost(shown.pose);
     }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
@@ -15120,7 +15149,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.liveActionInput = previousLive;
       const result = this.saveActionInput();
       const merged = this.saveActionInput(result);
-      if (viewMoved || !this.sameActionCursor(live, input)) {
+      const cursorChanged =
+        (live.keyboardCursor !== null || !live.hovering) &&
+        live.keyboardCursor === installed.keyboardCursor &&
+        result.keyboardCursor !== installed.keyboardCursor;
+      if (!cursorChanged && (viewMoved || !this.sameActionCursor(live, input))) {
         for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
         for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
       }
@@ -15719,7 +15752,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.dropWaits(engineGone(reason));
     this.noteQueuedEdits();
     if (reason === LAYOUT_ENGINE_STOPPED && this.state.status === "ready") {
-      this.update({ status: "stopped", error: String(new Error(reason)) });
+      this.stopped(new Error(reason));
       return;
     }
     this.update({
@@ -15731,6 +15764,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private ghostMoved = false;
+  private ghostUnposed = false;
   private checkingShown = false;
   private checkingTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -16081,11 +16115,25 @@ export class Editor implements IEditor, IEditedWorld {
         cells: cellsWithin(this.assistLdu),
         plates: platesWithin(this.assistLdu),
       }),
-      showGhost: (pose) => {
-        this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
-        this.targetHeldJoins(pose);
-      },
+      showGhost: (pose) => this.poseGhost(pose),
     };
+  }
+
+  private poseGhost(pose: LatticePose): void {
+    this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
+    this.targetHeldJoins(pose);
+    this.ghostUnposed = false;
+  }
+
+  private ghostAtPick(): void {
+    this.ghostUnposed = false;
+    this.backend.placeGhost(
+      this.pick.x,
+      this.query.yPlates * PLATE_LDU,
+      this.pick.z,
+      this.pick.rot,
+    );
+    this.ghostMoved = true;
   }
 
   private unsupportedOf(choice: PlacementChoice): Unsupported | null {
@@ -17544,6 +17592,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const ghost = { ...placeable.parts, studs: placeable.studs };
+    this.ghostUnposed = true;
     if (this.unlessLayoutWaits(() => this.showMarkedGhost(placeable, ghost))) return;
     this.setGhost(ghost, this.placed.planSprite(placeable), null, null);
     this.sidesOwed = { placeable, ghost };
@@ -18477,18 +18526,34 @@ export class Editor implements IEditor, IEditedWorld {
     this.showGuides();
   }
 
-  commitKeyboard(eventTimeMs: number): void {
+  commitKeyboard(eventTimeMs: number, aimPasteOffLayout?: () => void): void {
     const intent = this.clickIntent ?? this.newClickIntent();
     this.withClickIntent(intent, () => {
       this.settleEdit(() => {
         const cell = this.state.keyboardCursor;
-        if (cell === null) return;
+        const gesture = this.gesture;
+        if (aimPasteOffLayout !== undefined && gesture?.kind !== "paste") return;
+        if (cell === null) {
+          if (gesture?.kind !== "paste") return;
+          if (this.hovering) {
+            this.withClickIntent(intent, () =>
+              this.clickAt(this.pointerNdcX, this.pointerNdcY, eventTimeMs),
+            );
+          } else aimPasteOffLayout?.();
+          return;
+        }
+        const shown = this.shownEdits;
         this.withClickIntent(intent, () => {
-          this.clickWith(
-            () => this.cellHit(cell.x, cell.z),
-            () => this.pickBelow(cell.x, cell.z),
-            eventTimeMs,
-          );
+          try {
+            this.clickWith(
+              () => this.cellHit(cell.x, cell.z),
+              () => this.pickBelow(cell.x, cell.z),
+              eventTimeMs,
+            );
+          } catch (error) {
+            this.keepGestureForRetry(error, gesture, shown);
+            throw error;
+          }
         });
       });
     });
@@ -19874,6 +19939,14 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  handTouchToKeyboard(): void {
+    const aim = this.touchAim;
+    if (aim === null) return;
+    this.touchAim = null;
+    const cell = { x: nearestStud(aim.hitX), z: nearestStud(aim.hitZ) };
+    this.aimKeyboard({ kind: "keyboard-step", cell, dx: 0, dz: 0 });
+  }
+
   clearTouchPlacement(touch = false): void {
     this.touchAim = null;
     if (this.state.keyboardCursor === null) this.pointerLeave(touch);
@@ -20827,7 +20900,7 @@ export class Editor implements IEditor, IEditedWorld {
     const source = this.catalog.modelSource(await this.catalog.merged(placeable));
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
-      const bytes = source.bytes ?? (await pinnedSourceBytes(source));
+      const bytes = source.bytes ?? (await pinnedSourceBytes(source, this.fetchSetFile));
       if ("reason" in bytes) return bytes;
       const file = { name: source.file, bytes };
       const added = await this.session.addModelFile(file, "quiet", undefined, refusal);
@@ -21588,7 +21661,8 @@ export class Editor implements IEditor, IEditedWorld {
       const model = this.blockerModels.get(id);
       return model !== undefined && this.selectableModel(model);
     }
-    if (kind !== SUBJECT.trackPiece || this.state.track?.held?.shortfall) return false;
+    const held = this.state.track?.held;
+    if (kind !== SUBJECT.trackPiece || (held && blueprintShortfallOf(held))) return false;
     const piece = Number(id);
     return this.selectablePiece(piece) && this.railYard.standingOn(piece) === null;
   }
@@ -22313,7 +22387,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const ref = importRef(model.sha256);
     if (this.catalog.itemRefId(ref) !== null) return ref;
-    const bytes = await pinnedSourceBytes(model);
+    const bytes = await pinnedSourceBytes(model, this.fetchSetFile);
     if ("reason" in bytes) return source;
     const added = await this.session.addModelFile({ name: model.file, bytes }, "quiet");
     return added.kind === "refused" ? source : added.item;
@@ -28478,20 +28552,45 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  pasteClipboard(): void {
+  pasteClipboard(aimOffLayout?: () => void): void {
     if (this.copied) this.forgetPick();
     this.settleEdit(() => {
       const copied = this.copied;
       if (!copied) return;
+      const hold = (): void => {
+        if (this.gesture !== null) return;
+        this.holdCopied(copied, null);
+        const aimed = this.liveActionInput?.hovering ?? this.hovering;
+        if (this.gesture !== null && !aimed) aimOffLayout?.();
+      };
       if (this.clickQueued()) {
         const input = this.replayingInput ?? this.saveActionInput();
-        this.afterQueuedClick.push(() =>
-          this.withActionInput(input, () => this.holdCopied(copied, null)),
-        );
+        this.waitingPaste = () => this.withActionInput(input, hold);
+        this.afterQueuedClick.push(this.waitingPaste);
         return;
       }
-      this.holdCopied(copied, null);
+      hold();
     });
+  }
+
+  private waitingPaste: (() => void) | null = null;
+
+  afterWaitingPaste(run: () => void, drops: boolean): boolean {
+    const waiting = this.waitingPaste;
+    if (waiting === null || !this.afterQueuedClick.includes(waiting)) return false;
+    const intent = drops ? (this.clickIntent ?? this.newClickIntent()) : null;
+    if (intent !== null) intent.placement = true;
+    const input = this.saveActionInput();
+    input.clickIntent = intent;
+    const next = (): void => {
+      const behind = this.inputBehindClick(input);
+      behind.keyboardCursor = this.state.keyboardCursor;
+      if (!intent?.cancelled) this.withActionInput(behind, () => this.settleEdit(run));
+    };
+    this.actionInputs.set(next, input);
+    this.waitingPaste = next;
+    this.afterQueuedClick.push(next);
+    return true;
   }
 
   async holdKit(
@@ -33261,8 +33360,8 @@ export class Editor implements IEditor, IEditedWorld {
     next: EditSummary | null,
     empty: ReasonCode,
   ): boolean {
-    if (this.state.readOnly && next?.kind !== "ruler") {
-      reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)));
+    if (this.state.readOnly && (next?.kind !== "ruler" || this.state.status === "stopped")) {
+      reportRefused(this.outcomes, action, reasonFor(this.readOnlyWhy()));
       return true;
     }
     if (next === null) {

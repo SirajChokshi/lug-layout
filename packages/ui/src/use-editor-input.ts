@@ -8,10 +8,10 @@ import {
   type KeyPress,
 } from "@brr/client";
 import { useEffect } from "react";
+import { keepFocusOnRemoval } from "./keep-focus.ts";
 import { carriesFiles } from "./model-files.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
-import { tabStops } from "./tab-stops.ts";
 
 const INPUT_ROLES: Readonly<Record<string, ControlRole>> = {
   checkbox: "toggle",
@@ -470,21 +470,6 @@ class EditHandoff {
   }
 }
 
-export function keepFocusNear(pressed: HTMLElement, within: string): void {
-  if (focusedByPointer(pressed)) return;
-  const homes: HTMLElement[] = [];
-  for (let home = pressed.parentElement; home !== null; home = home.parentElement) {
-    if (!home.classList.contains("inspector-section-body")) homes.push(home);
-    if (home.matches(within)) break;
-  }
-  setTimeout(() => {
-    if (document.activeElement !== document.body) return;
-    const stop = homes.flatMap((home) => (home.isConnected ? tabStops(home) : []))[0];
-    if (stop === undefined) focusLayout();
-    else stop.focus();
-  }, 0);
-}
-
 function returnToLayoutAfter(field: EventTarget | null): void {
   setTimeout(() => {
     if (document.activeElement === field) focusLayout();
@@ -606,6 +591,7 @@ function commitFocusedField(): void {
 }
 
 export function useEditorInput(input: IInputController, shell: InputShell): void {
+  useEffect(() => keepFocusOnRemoval(focusedByPointer, focusLayout), []);
   useEffect(() => {
     input.setShell({ ...shell, commitFocusedField });
     return () => input.setShell(null);

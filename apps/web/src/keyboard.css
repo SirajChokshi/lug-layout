@@ -475,8 +475,8 @@
 }
 
 .tool-detail {
-  flex: none;
-  max-inline-size: 70%;
+  flex: 1 0 70%;
+  max-inline-size: max-content;
   margin-inline-start: var(--space-4);
   color: var(--tone);
   font-weight: var(--weight-medium);

@@ -411,7 +411,7 @@ button.world-flag {
   white-space: nowrap;
 }
 
-.tool-button:not(:disabled):hover,
+.tool-button:not(:disabled, [aria-disabled="true"]):hover,
 .toolbar .tool-menu:not(:disabled):hover,
 .view-controls button:not(.menu-item, :disabled):hover {
   border-color: var(--border-control);

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./asset-response-error": "./src/asset-response-error.ts",
     "./asset-retry": "./src/asset-retry.ts",
     "./bundle-file-reads-once": "./src/bundle-file-reads-once.test-support.ts",
     "./colors": "./src/colors.ts",

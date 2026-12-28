@@ -201,3 +201,42 @@ test("a table's studs and cm fields show three-digit values whole in the compact
   );
   expect(fields.filter(({ overflow }) => overflow > 0)).toEqual([]);
 });
+
+test.describe("on a touchscreen with a keyboard", () => {
+  test.use({ hasTouch: true });
+
+  test("Enter on a table type's Place adds that table, while a tap picks it up to place on the canvas or add from its row", async ({
+    page,
+  }) => {
+    const editor = await EditorPage.open(page);
+    await editor.chooseMode("plan");
+    await page.locator('[data-action="new-plan"]').click();
+    await addTableType(page, CLUB_6FT);
+    await addTableType(page, FOLDING_4FT);
+    const place = (typeId: number) =>
+      page.locator(`[data-table-type="${typeId}"] [data-action="place-table-type"]`);
+    const types = async () => (await tablesOf(editor)).map((table) => table.typeId);
+
+    await place(1).focus();
+    await editor.press("Enter");
+    await expect.poll(types).toEqual([1]);
+    await expect(editor.root).toHaveAttribute("data-mode", "select");
+
+    await place(0).tap();
+    await expect(editor.root).toHaveAttribute("data-mode", "table");
+    const addOne = page.locator('[data-action="add-table-of-type"]');
+    await addOne.focus();
+    await editor.press("r");
+    await editor.press("Enter");
+    await expect.poll(types).toEqual([1, 0]);
+    expect((await tablesOf(editor))[1]?.rect).toMatchObject({ width: 760, depth: 1830 });
+    await editor.press("Escape");
+    await expect(addOne).toHaveCount(0);
+    await expect(place(0)).toBeFocused();
+
+    await place(0).tap();
+    const centre = await editor.canvasCentre();
+    await page.touchscreen.tap(centre.sx, centre.sy);
+    await expect.poll(types).toEqual([1, 0, 0]);
+  });
+});

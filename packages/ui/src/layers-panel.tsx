@@ -216,11 +216,22 @@ function RemoveLayer({ editor, rows, readOnly, report }: RemoveLayerProps) {
   );
 }
 
+function heldNote(opening: boolean, stopped: boolean, partUnread: boolean): string {
+  if (stopped) return "The editor stopped, so its layers can't change until the page is reloaded.";
+  if (opening) {
+    return "This world is still opening, so its layers can't change until every placed model is in.";
+  }
+  return partUnread
+    ? "Part of this world can't be read, so its layers can't change here."
+    : "This world is open in another tab, so its layers can't change here.";
+}
+
 interface LayersPanelProps {
   readonly editor: Pick<IEditor, "removeLayer">;
   readonly layers: ILayerService;
   readonly readOnly: boolean;
   readonly opening: boolean;
+  readonly stopped: boolean;
   readonly partUnread?: boolean;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -232,6 +243,7 @@ export function LayersPanel({
   layers,
   readOnly,
   opening,
+  stopped,
   partUnread = false,
   open,
   onOpenChange,
@@ -300,15 +312,7 @@ export function LayersPanel({
               {issue}
             </p>
           )}
-          {readOnly && (
-            <p className="layers-note">
-              {opening
-                ? "This world is still opening, so its layers can't change until every placed model is in."
-                : partUnread
-                  ? "Part of this world can't be read, so its layers can't change here."
-                  : "This world is open in another tab, so its layers can't change here."}
-            </p>
-          )}
+          {readOnly && <p className="layers-note">{heldNote(opening, stopped, partUnread)}</p>}
         </>
       )}
     </InspectorSection>

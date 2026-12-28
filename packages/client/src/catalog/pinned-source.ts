@@ -14,10 +14,13 @@ export function transientStatus(status: number): boolean {
   return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 }
 
-export async function pinnedSourceBytes(source: ModelSource): Promise<Uint8Array | SourceRefusal> {
+export async function pinnedSourceBytes(
+  source: ModelSource,
+  fetchUrl: (url: string) => Promise<Response>,
+): Promise<Uint8Array | SourceRefusal> {
   let bytes: Uint8Array;
   try {
-    const response = await fetch(source.url);
+    const response = await fetchUrl(source.url);
     if (!response.ok) {
       return {
         reason: `its LDraw file couldn't be downloaded (HTTP ${response.status})`,

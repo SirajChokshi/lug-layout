@@ -77,6 +77,11 @@ test("in Play, Space stops a user's own train without pressing the camera button
     moving: true,
   });
   await expect(throttle).toHaveValue("0");
+
+  await page.locator('[data-action="drive-forward"]').focus();
+  await page.keyboard.press("Shift+P");
+  await expect(page.locator(".hotbar button").first()).toBeVisible();
+  await expect(page.locator("#layout")).toBeFocused();
 });
 
 test("in Play, Space starts a user's own train from rest, stops it after Forward is clicked, starts it again at the speed it had after Back is clicked and Space stops it, and types a space in Find's search without driving", async ({
@@ -97,7 +102,9 @@ test("in Play, Space starts a user's own train from rest, stops it after Forward
   expect(train.status, train.text).toBe("placeable");
   await editor.placeAt(train.item, { x: 0, z: 0 });
   await editor.escape();
+  await page.locator('.toolbar [data-action="undo"]').focus();
   await editor.startPlay();
+  await expect(page.locator("#layout")).toBeFocused();
   const panel = page.locator("section.play-panel");
   const throttle = page.locator(".play-throttle input");
   const forward = page.locator('[data-action="drive-forward"]');

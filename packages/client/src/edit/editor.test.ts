@@ -8,6 +8,7 @@ import {
   FETCH_POOL_POLICY,
   INHERIT_COLOR,
   LIBRARY_PART_CATALOG,
+  AssetResponseError,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
   type BricklinkPartCandidates,
@@ -261,7 +262,12 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { canvasKey } from "../commands/canvas-key.ts";
-import { checksHeldWarning, toolHints, type ToolHintView } from "../commands/tool-hints.ts";
+import {
+  checksHeldWarning,
+  toolHints,
+  type ToolHintView,
+  type ToolSpeech,
+} from "../commands/tool-hints.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns } from "./notices.ts";
 import { frameOffsetSixteenths } from "./module-update.ts";
@@ -619,6 +625,7 @@ class InFlightFetcher implements IAssetFetcher {
   constructor(
     private readonly files: IAssetFetcher,
     private readonly failing: (path: string) => boolean = () => false,
+    private readonly failure: (path: string) => Error = () => new TypeError("Failed to fetch"),
   ) {}
 
   private async track<T>(path: string, read: () => Promise<T>): Promise<T> {
@@ -627,7 +634,7 @@ class InFlightFetcher implements IAssetFetcher {
     this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
     try {
       await new Promise((resolve) => setTimeout(resolve, 1));
-      if (this.failing(path)) throw new TypeError("Failed to fetch");
+      if (this.failing(path)) throw this.failure(path);
       return await read();
     } finally {
       this.inFlight--;
@@ -818,9 +825,9 @@ async function startEditor(
   untilOpen = true,
 ) {
   const backend = new HeadlessBackend();
-  let scheduled: FrameRequestCallback | null = null;
+  let scheduled = new Set<FrameRequestCallback>();
   const ownSlot: FrameSlot = (callback) => {
-    scheduled = callback;
+    scheduled.add(callback);
   };
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     const slot = frameSlotOfCallback.get(callback) ?? ownSlot;
@@ -884,10 +891,11 @@ async function startEditor(
     if (!(fetcher instanceof HeldText)) await container.get(HOLE_PINS).start();
   }
   const frame = async (): Promise<void> => {
-    const callback = scheduled;
-    if (!callback) throw new Error("no frame is scheduled");
-    scheduled = null;
-    callback(performance.now());
+    const callbacks = scheduled;
+    if (callbacks.size === 0) throw new Error("no frame is scheduled");
+    scheduled = new Set();
+    const now = performance.now();
+    for (const callback of callbacks) callback(now);
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
   return {
@@ -1287,6 +1295,42 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
 }, 120_000);
 
+it("asks for the far tier again after its files didn't answer, and draws from it once they do", async () => {
+  let refusing = true;
+  const fetcher = new InFlightFetcher(
+    new BundleDirectoryFetcher(),
+    (path) => refusing && path.startsWith("far/"),
+  );
+  const { editor } = await startEditor([PLACEABLE_SET], fetcher);
+  const without = await farTierSettled(editor);
+
+  refusing = false;
+  editor.retryStart();
+  const answered = await snapshotWhen(editor, ({ farTier }) => farTier === "ready");
+
+  expect(without.farTier).toBe("unavailable");
+  expect(answered).toMatchObject({ status: "ready", farTierError: null });
+}, 120_000);
+
+it("doesn't ask again for a far tier the parts host no longer has", async () => {
+  const fetcher = new InFlightFetcher(
+    new BundleDirectoryFetcher(),
+    (path) => path.startsWith("far/"),
+    (path) => new AssetResponseError(path, 404),
+  );
+  const { editor } = await startEditor([PLACEABLE_SET], fetcher);
+  await farTierSettled(editor);
+  const askedFar = () => fetcher.paths.filter((path) => path.startsWith("far/")).length;
+  const asked = askedFar();
+
+  editor.retryStart();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(asked).toBeGreaterThan(0);
+  expect(askedFar()).toBe(asked);
+  expect(editor.snapshot().farTier).toBe("unavailable");
+}, 120_000);
+
 it("waits for the layout module's fetch before it opens the world, then opens it with the module loaded", async () => {
   const layoutUrl = "/assets/brick-layout-late.wasm";
   const bytes = await engineModuleBytes("layout");
@@ -1549,10 +1593,48 @@ it("says the editor stopped and to reload on the first frame after the layout en
   await frame();
 
   const { title, detail } = toolHints(editor.snapshot());
-  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+  const { status, readOnly } = editor.snapshot();
+  expect({ status, readOnly, title, detail }).toEqual({
     status: "stopped",
+    readOnly: true,
     title: "The editor stopped: reload the page to reopen the world from its last save",
     detail: "Error: the layout engine stopped",
+  });
+}, 120_000);
+
+it("takes no edits once it has stopped: the held tool is put down, and neither a pick from the library nor a drag over the frozen picture changes the world", async () => {
+  const { editor, backend, container, frame } = await startEditor([PLACEABLE_SET]);
+  const drawRun = (zLdu: number) => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    backend.aim(-400, zLdu);
+    editor.dragStart(0, 0);
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      backend.aim(-400 + (800 * step) / DRAG_STEPS, zLdu);
+      editor.dragMove(0, 0);
+    }
+    editor.dragEnd(0, 0, 0);
+  };
+  const seen = () => ({
+    mode: editor.snapshot().mode,
+    held: editor.snapshot().activeItem,
+    readOnly: editor.snapshot().readOnly,
+    trackEnds: editor.dump().trackEnds.length,
+  });
+  drawRun(0);
+  const running = seen();
+
+  backend.onRender = () => {
+    throw new Error("WebGL2 context lost");
+  };
+  await frame();
+  const stopped = seen();
+  drawRun(800);
+
+  expect(container.get(INPUT_CONTROLLER).followingOtherTab()).toBe(false);
+  expect({ running, stopped, afterAnotherDrag: seen() }).toEqual({
+    running: { mode: "track", held: TRACK_ITEM_ID, readOnly: false, trackEnds: 2 },
+    stopped: { mode: "select", held: null, readOnly: true, trackEnds: 2 },
+    afterAnotherDrag: { mode: "select", held: null, readOnly: true, trackEnds: 2 },
   });
 }, 120_000);
 
@@ -1746,6 +1828,96 @@ it("picking a track piece during a stroke holds that piece and lays nothing, eve
     afterRelease: laid,
   });
 }, 120_000);
+
+it("says where track is aimed from the keyboard: every arrow, R and Q on a held piece says where the cursor is, which way the piece faces and whether it fits, attaches or is refused, and with nothing held an arrow says where the cursor is and Q which open end it picked", async () => {
+  const { editor, container } = await startEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const said = (key: string, shiftKey = false): ToolSpeech | null => {
+    pressKey(input, key, LAYOUT_FOCUS, { shiftKey });
+    return toolHints(editor.snapshot()).speech;
+  };
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const straight = ["ArrowUp", "ArrowRight", "r", "q", "Enter"].map((key) => said(key));
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  const curve = ["ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"].map((key) => said(key)).at(-1);
+  editor.chooseItem(TRACK_ITEM_ID);
+  said("ArrowUp");
+  said("ArrowLeft", true);
+  const drawing = [said("ArrowLeft", true), said("q"), said("q")];
+
+  const held = "Holding 74746 Train Track 9V Straight";
+  expect({ straight, curve, drawing }).toEqual({
+    straight: [
+      { verdict: "Cursor at 0, 8 studs. 0°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 0°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 90°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 270°, end 2 of 2. Fits here", turn: held },
+      {
+        verdict: "Cursor at 1, 8 studs. 90°, end 1 of 2, at 1, 24 studs. attaches exactly",
+        turn: held,
+      },
+    ],
+    curve: {
+      verdict:
+        "Cursor at 0, 11 studs. 0°, end 1 of 2. Refused: crosses the Train Track 9V Straight laid there",
+      turn: "Holding 74747 Train Track 9V Curved",
+    },
+    drawing: [
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Drawing track. Click an open end, or press Q or W, to extend it. Smart track: on",
+      },
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Next piece: straight, from the end at 1, 8 studs. Smart track: on",
+      },
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Next piece: straight, from the end at 1, 24 studs. Smart track: on",
+      },
+    ],
+  });
+}, 120_000);
+
+it("says only what held track aimed by keyboard really does: a passing siding dropped into a run names the end it joins at and where that is, and a straight laid on piers says nothing while they load and then where it is aimed next", async () => {
+  const run = await startEditor([]);
+  trackDrawer(run.editor, run.backend)([0, 0], [BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0]);
+  run.editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const middle = { x: (BLUEPRINT_RUN_STRAIGHTS / 2) * ONE_STRAIGHT_LDU, z: 0 };
+  run.editor.aimKeyboard({ kind: "keyboard-step", cell: middle, dx: 0, dz: 0 });
+  const runInput = run.container.get(INPUT_CONTROLLER);
+  const inserted = [0, 1, 2].map(() => {
+    pressKey(runInput, "q", LAYOUT_FOCUS);
+    return toolHints(run.editor.snapshot()).speech?.verdict;
+  });
+
+  const { editor, container } = await raisedEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  editor.raiseTrack(CURVE_PLATES);
+  pressKey(input, "ArrowUp", LAYOUT_FOCUS);
+  pressKey(input, "Enter", LAYOUT_FOCUS);
+  const loading = toolHints(editor.snapshot());
+  await piersPlaced(editor);
+  const settled = toolHints(editor.snapshot());
+
+  expect({
+    inserted,
+    loading: { busy: loading.busy, verdict: loading.speech?.verdict },
+    settled: { busy: settled.busy, verdict: settled.speech?.verdict },
+  }).toEqual({
+    inserted: [
+      "Cursor at 80, 0 studs. 180°, end 2 of 2, at 16, 0 studs. replaces 8 straights",
+      "Cursor at 80, 0 studs. 180°, end 2 of 2, at 0, 0 studs. replaces 8 straights",
+      "Cursor at 80, 0 studs. 0°, end 1 of 2, at 32, 0 studs. replaces 8 straights",
+    ],
+    loading: { busy: true, verdict: null },
+    settled: {
+      busy: false,
+      verdict: "Cursor at 32, 32 studs. 180°, end 1 of 2, at 32, 32 studs. attaches exactly",
+    },
+  });
+}, 180_000);
 
 it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, also on a bundle published before track brushes, and a crossing, made only in Dark Bluish Grey, is held without changing the brush", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -5318,6 +5490,106 @@ describe("notes", () => {
     }).toEqual({ driven: [0], detached: [1], detachedVehicles: 1 });
     play.stop();
   }, 240_000);
+  it.each(["uncouple", "couple", "signal"] as const)(
+    "ends Play with the reason when the train engine fails during %s and starts again",
+    async (action) => {
+      const sim = new InThreadSim();
+      const { editor, backend, container, frame } = await startEditor(
+        [],
+        new BundleDirectoryFetcher(),
+        [],
+        (bound) => {
+          bound
+            .rebind(MODEL_IMPORTER)
+            .toConstantValue(
+              new InThreadModelImporter(
+                bound.get(PART_BUNDLE_LOADER),
+                servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+              ),
+            );
+          bound.rebind(SIM_CLIENT).toConstantValue(sim);
+        },
+      );
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-120 * STUD, 0], [120 * STUD, 0]);
+      editor.chooseItem(null);
+      const wagons = await importUserFile(
+        editor,
+        "my-container-and-tank-wagons.ldr",
+        await myWagons(),
+      );
+      const flatbed = await importUserFile(
+        editor,
+        "my-flatbed-wagon.ldr",
+        await readFile(new URL("../../../import/test-data/my-flatbed-wagon.ldr", import.meta.url)),
+      );
+      await settledPlacer(editor, backend)(wagons, 0, 0);
+      await settledPlacer(editor, backend)(flatbed, 1300, 0);
+      editor.chooseItem(null);
+      const signal = await importUserFile(
+        editor,
+        "my-railway-signal.ldr",
+        new TextEncoder().encode(
+          [
+            "0 My railway signal",
+            "0 Name: my-railway-signal.ldr",
+            "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+            ...[0, 1, 2, 3].map(
+              (level) => `1 ${level === 3 ? 4 : 0} 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3003.dat`,
+            ),
+            "",
+          ].join("\n"),
+        ),
+      );
+      await settledPlacer(editor, backend)(signal, -1600, 140);
+      editor.chooseItem(null);
+      const play = container.get(TRAIN_PLAY);
+      const active = () => play.snapshot().trains.filter((train) => train.active !== false);
+      await play.start();
+      await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+      play.chooseDriven(0);
+      if (action === "couple") {
+        play.uncouple(1);
+        await vi.waitFor(() => {
+          if (active().length !== 2) throw new Error("The train has not split yet");
+        });
+        await frame();
+        await vi.waitFor(() => {
+          if (play.snapshot().trains[0]?.coupleWith == null)
+            throw new Error("The trains cannot couple yet");
+        });
+      }
+      const failure = new Error("the train engine stopped working. Start Play again.");
+      if (action === "signal") {
+        await vi.waitFor(() => {
+          if (play.snapshot().signals?.length !== 1) throw new Error("The signal is not ready");
+        });
+        const command = sim.command.bind(sim);
+        vi.spyOn(sim, "command").mockImplementation((next) =>
+          next.kind === "trackside" ? Promise.reject(failure) : command(next),
+        );
+        play.setSignal(0, "stop");
+      } else {
+        vi.spyOn(sim, "regroup").mockRejectedValueOnce(failure);
+        if (action === "uncouple") play.uncouple(1);
+        else play.couple();
+      }
+      await vi.waitFor(() =>
+        expect({ status: play.snapshot().status, error: play.snapshot().error }).toEqual({
+          status: "error",
+          error: "the train engine stopped working. Start Play again",
+        }),
+      );
+      vi.restoreAllMocks();
+      await play.start();
+      await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+      play.chooseDriven(0);
+      play.uncouple(1);
+      await vi.waitFor(() => expect(active()).toHaveLength(2));
+      play.stop();
+    },
+    240_000,
+  );
 
   it("opens a world whose stations file is of a newer version read-only, says so in one message naming that file, and leaves the file untouched", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
@@ -13071,6 +13343,19 @@ it("finds the overlap with a neighbour standing where a kiosk's custom chimney l
     waiting: { copies: 2, overlaps: [] },
     merged: true,
   });
+}, 240_000);
+
+it("keeps a held kiosk drawn where the pointer rests when its custom chimney merges", async () => {
+  const k = await gatedKiosk();
+  await chosen(k.editor, k.item);
+  k.backend.aim(k.placed.x + 800, k.placed.z);
+  k.editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(k.editor.snapshot().hover?.placement?.settled).toBe(true));
+  await k.merged();
+  await vi.waitFor(() => expect(k.backend.ghostInstances).toBe(3), { timeout: 60_000 });
+  await vi.waitFor(() => expect(k.editor.snapshot().hover?.placement?.settled).toBe(true));
+
+  expect(k.backend.ghost).toEqual({ x: k.placed.x + 800, z: k.placed.z, rot: 0 });
 }, 240_000);
 
 it("returns a kiosk's bundle-drawn set to a pick made while its merged connectors are still loading", async () => {
@@ -23597,6 +23882,41 @@ it("does what each track key says once, whether the layout worker answers at onc
   ]);
 }, 120_000);
 
+it("shows an oval just laid on a user's own table as laid for as long as the pointer rests inside it, whether the layout worker answers at once or later, and holds the next one only off it", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    const answered = async () => {
+      await workerAnswers(started);
+      const { title, detail } = toolHints(editor.snapshot());
+      return { title, detail, ghost: backend.ghostInstances > 0 };
+    };
+    const table = await importUserFile(
+      editor,
+      "my-table.ldr",
+      baseplateTable("my-table.ldr", 5, 4),
+    );
+    expect(await placeAt(table, 0, 0)).toBe(true);
+    await workerAnswers(started);
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    heldDetail(editor, backend, [0, 0]);
+    await answered();
+    editor.click(0, 0, 0);
+    const laid = await answered();
+    heldDetail(editor, backend, OPEN_GROUND);
+    return { laid, offIt: await answered() };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    laid: {
+      title: expect.stringMatching(/^Laid Oval · /u),
+      detail: "move off it to lay another",
+      ghost: false,
+    },
+    offIt: { title: expect.stringMatching(/^Holding Oval · /u), detail: null, ghost: true },
+  });
+}, 120_000);
+
 it("turns a pasted table and its track once for each press of R, though the layout worker answers later, and places them turned on the next click", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend, placeAt } = started;
@@ -23626,6 +23946,243 @@ it("turns a pasted table and its track once for each press of R, though the layo
     placed: true,
     poses: [`${BASEPLATE} 0 0 0 0`, `${BASEPLATE} 0 3000 0 1`],
     headings: [0, 0, 12, 12],
+  });
+}, 120_000);
+
+it("turns, copies, pastes, moves and drops a pair of the user's bricks from the keyboard alone, though the layout worker answers later: R, Ctrl+C and Ctrl+V pressed at once show the turned copy at a cursor in the view, the arrows walk it, and Enter drops both there", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, -30 * STUD, 0);
+    await placeAt(brick, -20 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    editor.selectAll();
+    await workerAnswers(started);
+    pressKey(input, "R");
+    pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+    pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+    const pasted = await workerAnswers(started);
+    const shown = editor.snapshot().keyboardCursor;
+    const hints = toolHints(editor.snapshot()).hints.map(({ text }) => text);
+    pressKey(input, "ArrowRight");
+    pressKey(input, "ArrowDown", LAYOUT_FOCUS, { shiftKey: true });
+    await workerAnswers(started);
+    pressKey(input, "Enter");
+    const dropped = await workerAnswers(started);
+    const held = editor.snapshot().gesture;
+    return { brick, pasted, shown, hints, dropped, poses: posesOf(editor), held };
+  });
+  const { brick, shown } = atOnce;
+  if (shown === null) throw new Error("the paste showed no cursor");
+  const x = shown.x + STUD;
+  const z = shown.z + 8 * STUD;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    pasted: true,
+    shown,
+    hints: ["drop here", "move", "rotate", "cancel"],
+    dropped: true,
+    poses: [
+      `${brick} ${-25 * STUD},${-5 * STUD} y0`,
+      `${brick} ${-25 * STUD},${5 * STUD} y0`,
+      `${brick} ${x},${z - 5 * STUD} y0`,
+      `${brick} ${x},${z + 5 * STUD} y0`,
+    ],
+    held: null,
+  });
+}, 120_000);
+
+it("moves and drops a pasted copy by an arrow and Enter pressed while the turn, copy and paste before them still wait for the layout worker: the copy is shown a stud over, and Enter drops it there", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, -30 * STUD, 0);
+    await placeAt(brick, -20 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    editor.selectAll();
+    await workerAnswers(started);
+    const target = container.get(EDITOR_CAMERA).target();
+    const turnAndPasteAStudOver = () => {
+      pressKey(input, "R");
+      pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+      pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+      pressKey(input, "ArrowRight");
+    };
+    turnAndPasteAStudOver();
+    await workerAnswers(started);
+    const shown = { cursor: editor.snapshot().keyboardCursor, ghost: [...backend.ghostPose] };
+    editor.cancelGesture();
+    await workerAnswers(started);
+    turnAndPasteAStudOver();
+    pressKey(input, "Enter");
+    const dropped = await workerAnswers(started);
+    const held = editor.snapshot().gesture;
+    const [fromX = 0, fromZ = 0] = [target.x, target.z].map((at) => Math.round(at / STUD) * STUD);
+    return { brick, fromX, fromZ, shown, dropped, poses: posesOf(editor), held };
+  });
+  const { brick, fromX, fromZ: z } = atOnce;
+  const x = fromX + STUD;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    fromX,
+    fromZ: z,
+    shown: { cursor: { x, z }, ghost: [x, 0, z + 5 * STUD, 1] },
+    dropped: true,
+    poses: [
+      `${brick} ${-20 * STUD},0 y0`,
+      `${brick} ${-30 * STUD},0 y0`,
+      `${brick} ${x - 5 * STUD},${z} y0`,
+      `${brick} ${x + 5 * STUD},${z} y0`,
+    ],
+    held: null,
+  });
+}, 120_000);
+
+async function copiedBricksByKeyboard(started: AnsweringEditor, count: number) {
+  const { editor, container, placeAt } = started;
+  const input = container.get(INPUT_CONTROLLER);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  for (let i = 0; i < count; i++) await placeAt(brick, (-30 + 10 * i) * STUD, 0);
+  editor.pointerLeave();
+  editor.selectAll();
+  await workerAnswers(started);
+  pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+  await workerAnswers(started);
+  const paste = () => pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+  return { input, brick, paste };
+}
+
+it("leaves a copy held later without a keyboard cursor after a Ctrl+V that waited behind a tool change and so pasted nothing", async () => {
+  const started = await editorAnsweredByMessage();
+  const { editor } = started;
+  const { input, paste } = await copiedBricksByKeyboard(started, 1);
+  pressKey(input, "R");
+  input.run("measure", 0);
+  const pasted = paste();
+  await workerAnswers(started);
+  const mode = editor.snapshot().mode;
+  input.run("select-tool", 0);
+  await workerAnswers(started);
+  editor.pasteClipboard();
+  await workerAnswers(started);
+  const { gesture, keyboardCursor } = editor.snapshot();
+
+  expect({ pasted, mode, gesture: gesture?.kind, keyboardCursor }).toEqual({
+    pasted: "editor",
+    mode: "measure",
+    gesture: "paste",
+    keyboardCursor: null,
+  });
+}, 120_000);
+
+it("shows the next keyboard paste at the cursor again after a paste was cancelled while it and the keys around it waited for the layout worker", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor } = started;
+    const { input, paste } = await copiedBricksByKeyboard(started, 1);
+    const pastedAgain = async () => {
+      await workerAnswers(started);
+      const left = editor.snapshot().hover;
+      paste();
+      await workerAnswers(started);
+      return { left, cursor: editor.snapshot().keyboardCursor };
+    };
+    pressKey(input, "R");
+    paste();
+    pressKey(input, "z", LAYOUT_FOCUS, { ctrlKey: true });
+    const undone = await pastedAgain();
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Enter");
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Escape");
+    const escaped = await pastedAgain();
+    return { undone, escaped };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    undone: { left: null, cursor: { x: 0, z: 8 * STUD } },
+    escaped: { left: null, cursor: { x: 0, z: 8 * STUD } },
+  });
+}, 120_000);
+
+it("keeps the dropped copies selected when Enter is pressed twice while the drop waits for the layout worker", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor } = started;
+    const { input, paste } = await copiedBricksByKeyboard(started, 2);
+    paste();
+    await workerAnswers(started);
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Enter");
+    pressKey(input, "Enter");
+    await workerAnswers(started);
+    const { placements, selection } = editor.snapshot();
+    return { placements, selected: selection?.members.length ?? 0 };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ placements: 4, selected: 2 });
+}, 120_000);
+
+it("drops a pasted copy previewed by touch where the touch controls moved it when Enter is pressed, and hands the next one to the keyboard cursor where it is shown on an arrow", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    const { input, brick } = await copiedBricksByKeyboard(started, 1);
+    input.run("paste", 0);
+    await workerAnswers(started);
+    backend.aim(10 * STUD, 10 * STUD);
+    const touch = { ...tablePointer(0), touch: true };
+    input.pointerDown(touch);
+    input.pointerUp(touch, false);
+    input.adjustTouchPlacement("right");
+    pressKey(input, "Enter");
+    await workerAnswers(started);
+    const dropped = { poses: posesOf(editor), touch: input.snapshot().touchPlacement };
+    input.run("paste", 0);
+    await workerAnswers(started);
+    backend.aim(20 * STUD, 10 * STUD);
+    input.pointerDown(touch);
+    input.pointerUp(touch, false);
+    input.adjustTouchPlacement("right");
+    pressKey(input, "ArrowRight");
+    await workerAnswers(started);
+    return {
+      brick,
+      dropped,
+      touch: input.snapshot().touchPlacement,
+      cursor: editor.snapshot().keyboardCursor,
+    };
+  });
+  const { brick } = atOnce;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    dropped: {
+      poses: [`${brick} ${-30 * STUD},0 y0`, `${brick} ${11 * STUD},${10 * STUD} y0`],
+      touch: null,
+    },
+    touch: null,
+    cursor: { x: 21 * STUD, z: 10 * STUD },
   });
 }, 120_000);
 
@@ -26927,6 +27484,38 @@ it("refuses a chosen model whose custom part's connectors couldn't be fetched an
     retry: ["printed.ldr"],
     again: 1,
   });
+}, 120_000);
+
+it("refuses a library part whose connectors couldn't be fetched as worth retrying, and the next pick adds it", async () => {
+  let unread = true;
+  let record: ModelRecord | null = null;
+  const importer = new RefusingModelImporter((fileName) => {
+    if (record === null) throw new Error("the model's record isn't loaded");
+    const baked = importedRecord(fileName, record);
+    const refusedConnectorRecords = unread
+      ? [{ partId: REFUSED_PART, reason: REFUSED_REASON, unread: true as const }]
+      : [];
+    return { ...baked, report: { ...baked.report, refusedConnectorRecords } };
+  });
+  const { editor, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  record = await container.get(PART_BUNDLE_LOADER).loadModelRecord("standard", PLACEABLE_SET);
+  const file = { name: "3755a.ldr", bytes: new TextEncoder().encode("0 3755a\n") };
+
+  const refused = await editor.pickLibraryModel(file);
+  unread = false;
+  const added = await editor.pickLibraryModel(file);
+
+  expect(refused).toMatchObject({
+    kind: "refused",
+    retry: "network",
+    reason: "the part library didn't send what ldraw:3023 needs to snap to other parts. Try again",
+  });
+  expect(added.kind).toBe("added");
 }, 120_000);
 
 async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
@@ -32968,6 +33557,32 @@ it("a part placed while its mesh can't download is told once, retried when picke
   expect(afterPick).toEqual([told]);
   expect(undrawnNotices()).toEqual([]);
   expect(editor.snapshot().meshes.undrawnParts).toEqual([]);
+}, 120_000);
+
+it("a part placed while its mesh is gone from the parts host asks for a reload, not for another try", async () => {
+  const reload = vi.fn<() => void>();
+  vi.stubGlobal("location", { reload });
+  const baseplatePart = BASEPLATE.split("@")[0] ?? "";
+  const mesh = (await partMeshPaths("standard")).get(baseplatePart);
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => path === mesh,
+    (path) => new AssetResponseError(path, 404),
+  );
+  const { editor, backend, container } = await startEditor([], fetcher);
+  const notices = container.get(NOTICES);
+
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().meshes.detailedPartMeshes.failed).toBe(1));
+  const [told] = notices.notices();
+  told?.action?.run(0);
+
+  expect(told).toMatchObject({
+    tone: "warn",
+    text: "Some parts aren't fully drawn because this page is out of date. Reload it to get them.",
+    action: { label: "Reload" },
+  });
+  expect(reload).toHaveBeenCalledOnce();
 }, 120_000);
 
 it("an item that can't be loaded is reported again when its next pick fails the same way, and the report goes once a pick loads it", async () => {
@@ -48143,6 +48758,38 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     return { editor, file, gate, before, state };
   };
 
+  it("moves and drops a second paste by an arrow and Enter pressed while it waits behind a paste at its join for that shape", async () => {
+    const { editor, backend, container, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    const input = container.get(INPUT_CONTROLLER);
+    await placer(editor, backend)(file, 0, FAR_Z);
+    const before = groupOutcome(editor);
+    selectAt(editor, backend, 0, FAR_Z);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(STUD, STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    backend.aim(0, -FAR_Z);
+    editor.pointerMove(0, 0);
+    pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+    pressKey(input, "ArrowRight");
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Enter");
+    const meanwhile = groupOutcome(editor).poses;
+    gate.open();
+    await vi.waitFor(() => expect(groupOutcome(editor).undoDepth).toBe(before.undoDepth + 2), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+
+    expect({ meanwhile, poses: groupOutcome(editor).poses }).toEqual({
+      meanwhile: before.poses,
+      poses: [...before.poses, sidingAtJoin(file), `${file} ${STUD} ${-FAR_Z} 0 0`].toSorted(),
+    });
+  }, 120_000);
+
   it("lands a paste waiting at its join for that shape first, then the library pick and click or the second paste and click made behind it, once the shape arrives", async () => {
     for (const behind of ["pick", "paste"] as const) {
       const { editor, file, gate, before, state } = await behindAWaitingPaste(behind);
@@ -52342,15 +52989,23 @@ it("says a passing siding held over a short run laid off a user's own track file
   const onRun: PlanPoint = [runStart - ONE_STRAIGHT_LDU * 1.5, 0];
   const runStuds = (SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU) / STUD_LDU;
   editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
-  const held = heldDetail(editor, backend, onRun);
+  const reasons = () => {
+    const shown = heldDetail(editor, backend, onRun);
+    editor.click(0, 0, 0);
+    return { shown, clicked: saidLast(container.get(OUTCOMES))?.detail };
+  };
+  const held = reasons();
   for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
     runEditorAction(editor, camera, "previous-track-choice", 0);
   }
-  const shortest = heldDetail(editor, backend, onRun);
+  const shortest = reasons();
 
+  const tooLong = `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`;
+  const tooShort = `this straight is ${runStuds} studs, too short for a passing siding that spans 96`;
+  const where = `(${-onRun[0] / STUD_LDU} studs left from the layout's starting point)`;
   expect({ held, shortest }).toEqual({
-    held: `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`,
-    shortest: `this straight is ${runStuds} studs, too short for a passing siding that spans 96`,
+    held: { shown: tooLong, clicked: `${tooLong} ${where}` },
+    shortest: { shown: tooShort, clicked: `${tooShort} ${where}` },
   });
 }, 120_000);
 
@@ -53678,6 +54333,12 @@ it("says why a held crossover or passing siding can't drop from the track's own 
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const overShort = heldDetail(editor, backend, [0, shortSideZ]);
   const crossoverName = toolHints(editor.snapshot()).title;
+  const curve = laidTrackStuds(editor).find(({ ref }) => ref === NINE_VOLT_CURVE);
+  if (!curve) throw new Error("the oval has no curve");
+  const straightOverCurve = holdAndClick(editor, backend, NINE_VOLT_STRAIGHT, [
+    curve.x * STUD,
+    curve.z * STUD,
+  ]);
   editor.undo(0);
 
   editor.chooseItem(TRACK_ITEM_ID);
@@ -53697,6 +54358,7 @@ it("says why a held crossover or passing siding can't drop from the track's own 
     /^this straight is 16 studs, too short for a crossover that spans \d+$/u,
   );
   expect(overShort?.match(SPAN_IN_REASON)?.[1]).toBe(crossoverName.match(SPAN_IN_LABEL)?.[1]);
+  expect(straightOverCurve.reason).toMatch(/^Train Track 9V Straight: crosses the /u);
   expect(rampUnder).toBe(true);
   expect(overRamp).toBe("this straight climbs: a passing siding drops only into level track");
 }, 120_000);
@@ -62943,6 +63605,115 @@ it("stands each switch lever at its own rail top: a switch dropped into the rais
     rise: RAISED_LDU,
   });
 }, 300_000);
+
+async function locomotiveOnAnOval(sim: InThreadSim) {
+  const started = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  const { editor, backend, catalog, container } = started;
+  drawOval(editor, backend, TRACK_ITEM_ID, 800);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  return { ...started, play: container.get(TRAIN_PLAY) };
+}
+
+it("ends Play with the reason when the train engine fails or sends nothing for 10 seconds of drawn frames, standing the train back where it was placed, and starts again from there, but runs on after the computer slept", async () => {
+  const sim = new InThreadSim();
+  const { backend, play } = await locomotiveOnAnOval(sim);
+  const standing = () => [...backend.vehicles.values()].map(String).toSorted();
+  const placed = standing();
+  const frame = everyAnimationFrame();
+  let now = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const pass = (frames: number, eachMs: number) => {
+    for (let k = 0; k < frames; k++) {
+      now += eachMs;
+      frame();
+    }
+    return play.snapshot().status;
+  };
+  const ended = () => {
+    const { status, error, trains } = play.snapshot();
+    return { status, error, trains, standing: standing() };
+  };
+
+  await play.start();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(60);
+  const running = pass(1, 16);
+  sim.stop("the train engine stopped working. Start Play again.");
+  const failed = ended();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  await play.start();
+  const restarted = pass(1, 16);
+  const slept = pass(20, 3_600_000);
+  sim.advance(1);
+  const almost = pass(100, 100);
+  const quiet = pass(1, 100);
+  const silent = ended();
+  play.stop();
+
+  expect({ running, failed, restarted, slept, almost, quiet, silent }).toEqual({
+    running: "running",
+    failed: {
+      status: "error",
+      error: "the train engine stopped working. Start Play again",
+      trains: [],
+      standing: placed,
+    },
+    restarted: "running",
+    slept: "running",
+    almost: "running",
+    quiet: "error",
+    silent: {
+      status: "error",
+      error: "the train engine was abandoned",
+      trains: [],
+      standing: placed,
+    },
+  });
+  expect(play.snapshot().status).toBe("idle");
+}, 120_000);
+
+it("can be left while Play is still getting ready, starts no train behind the switch once the download arrives, and starts afresh the next time", async () => {
+  const sim = new InThreadSim();
+  const { editor, container, play } = await locomotiveOnAnOval(sim);
+  const load = vi.spyOn(sim, "load");
+  const gear = container.get(RUNNING_GEAR);
+  const setModels = gear.setModels.bind(gear);
+  const download = Promise.withResolvers<undefined>();
+  const held = vi.spyOn(gear, "setModels").mockImplementation(async (models) => {
+    await download.promise;
+    await setModels(models);
+  });
+
+  const entered = play.start();
+  await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+  const starting = play.snapshot();
+  const blocks = (["play", "build-mode", "plan-mode"] as const).map((id) =>
+    commandBlocker(id, editor.snapshot(), starting),
+  );
+  play.stop();
+  const left = play.snapshot().status;
+  download.resolve(undefined);
+  await entered;
+  const afterwards = { status: play.snapshot().status, loads: load.mock.calls.length };
+  await play.start();
+  const again = { status: play.snapshot().status, loads: load.mock.calls.length };
+  play.stop();
+
+  expect({ starting: starting.status, blocks, left, afterwards, again }).toEqual({
+    starting: "loading",
+    blocks: [null, null, null],
+    left: "idle",
+    afterwards: { status: "idle", loads: 0 },
+    again: { status: "running", loads: 1 },
+  });
+}, 120_000);
 
 it("sets a train on raised track and on a ramp where it fits, drawn on their rails", async () => {
   const sim = new InThreadSim();

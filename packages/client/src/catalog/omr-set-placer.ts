@@ -2,7 +2,7 @@ import { contentSha256 } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IEditor } from "../edit/editor.ts";
 import { errorText } from "../edit/error-text.ts";
-import { EDITOR } from "../tokens.ts";
+import { EDITOR, SET_FILE_FETCH } from "../tokens.ts";
 import { importRefusal, importTransient } from "./library-part-placer.ts";
 import { omrModelTitle, type OmrModelView, type OmrSetView } from "./omr-set-index.ts";
 import { transientStatus } from "./pinned-source.ts";
@@ -30,11 +30,14 @@ export interface IOmrSetPlacer {
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
 }
 
-async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownloaded> {
+async function pinnedBytes(
+  model: OmrModelView,
+  fetchUrl: (url: string) => Promise<Response>,
+): Promise<Uint8Array | Undownloaded> {
   let response: Response;
   let bytes: Uint8Array;
   try {
-    response = await fetch(model.url);
+    response = await fetchUrl(model.url);
     bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : new Uint8Array();
   } catch (error) {
     return {
@@ -62,6 +65,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
   private state: OmrPlacementView = { pending: null, refused: null };
 
   constructor(
+    @inject(SET_FILE_FETCH) private readonly fetchUrl: (url: string) => Promise<Response>,
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
@@ -97,7 +101,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     this.set({ pending: model.file, refused: null });
     const fromKeyboard = this.editor.keyboardPickNow();
     const pick = this.editor.loadingPick(omrModelTitle(set, model));
-    const bytes = await pinnedBytes(model).catch((error: unknown) => {
+    const bytes = await pinnedBytes(model, this.fetchUrl).catch((error: unknown) => {
       this.editor.failLoadingPick(pick);
       throw error;
     });

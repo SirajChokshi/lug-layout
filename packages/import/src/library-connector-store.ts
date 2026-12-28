@@ -1,3 +1,4 @@
+import { assetUnanswered } from "@brr/catalog/asset-response-error";
 import {
   ConnectorRecords,
   loadedConnectors,
@@ -28,7 +29,7 @@ type Opened =
       readonly index: LibraryConnectorsIndex;
       readonly records: ConnectorRecords;
     }
-  | { readonly kind: "unreadable"; readonly reason: string };
+  | { readonly kind: "unreadable"; readonly reason: string; readonly unread?: boolean };
 
 function json(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder().decode(bytes));
@@ -38,8 +39,8 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function refused(reason: string): ConnectorLoad {
-  return { kind: "refused", reason };
+function refused(reason: string, unread = false): ConnectorLoad {
+  return { kind: "refused", reason, ...(unread ? { unread } : {}) };
 }
 
 function described(source: MirrorSource): string {
@@ -78,11 +79,12 @@ export class LibraryConnectorStore {
     const loading = (this.opened ??= this.open().catch((error: unknown): Opened => ({
       kind: "unreadable",
       reason: messageOf(error),
+      unread: assetUnanswered(error),
     })));
     const opened = await loading;
     if (opened.kind === "unreadable") {
       if (this.opened === loading) this.opened = null;
-      return refused(`${this.label} can't be read: ${opened.reason}`);
+      return refused(`${this.label} can't be read: ${opened.reason}`, opened.unread);
     }
     const { index, records } = opened;
     if (!sameSource(index.ldraw, options.source)) {
@@ -102,7 +104,10 @@ export class LibraryConnectorStore {
       return await records.read(partId);
     } catch (error) {
       if (this.opened === loading) this.opened = null;
-      return refused(`its record in ${this.label} can't be read: ${messageOf(error)}`);
+      return refused(
+        `its record in ${this.label} can't be read: ${messageOf(error)}`,
+        assetUnanswered(error),
+      );
     }
   }
 

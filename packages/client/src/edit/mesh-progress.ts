@@ -12,12 +12,14 @@ export interface UndrawnPart {
   readonly reason: UndrawnReason;
 }
 
+export type RequestedMeshFailure = "unanswered" | "removed";
+
 export interface MeshProgress {
   readonly detailedPartMeshes: MeshCounts;
   readonly farPartMeshes: MeshCounts;
   readonly farModelMeshes: MeshCounts;
   readonly undrawnParts: ReadonlyArray<UndrawnPart>;
-  readonly requestedMeshFailed: boolean;
+  readonly requestedMeshFailure: RequestedMeshFailure | null;
 }
 
 export const NO_MESHES: MeshCounts = { wanted: 0, loaded: 0, failed: 0, absent: 0 };

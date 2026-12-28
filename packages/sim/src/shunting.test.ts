@@ -283,6 +283,7 @@ describe("shunting in Play", () => {
       expect(sim.coupling(0)?.train).toBe(1);
       expect(play.apply({ kind: "couple", train: 0, other: 1 })).toBe(true);
       expect(sim.active(1)).toBe(false);
+      expect(play.apply({ kind: "drive", train: 1, signedSpeedLduPerS: 0 })).toBe(false);
 
       const joined = bodyCentres(sim);
       play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 200 });
