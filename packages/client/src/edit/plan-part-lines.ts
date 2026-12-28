@@ -282,6 +282,7 @@ export function planLevelGlyph(part: PartShapeAsset): PlanSprite | null {
     glyph: decoded.value,
     inheritedColor: part.producedColor ?? INHERIT_COLOR,
     shiftX: 0,
+    shiftY: 0,
     shiftZ: 0,
   };
 }
@@ -294,7 +295,13 @@ export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {
     throw new Error(`${part.id}'s plan glyph doesn't decode: ${reasons}`);
   }
   return {
-    sprite: { glyph: decoded.value, inheritedColor: part.producedColor, shiftX: 0, shiftZ: 0 },
+    sprite: {
+      glyph: decoded.value,
+      inheritedColor: part.producedColor,
+      shiftX: 0,
+      shiftY: 0,
+      shiftZ: 0,
+    },
     outline: outlineSegments(outerRings(part.outline)),
   };
 }

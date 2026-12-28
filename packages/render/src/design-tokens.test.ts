@@ -139,6 +139,7 @@ const GLYPH_SLOT: AtlasSlot = {
   minZ: 0,
   maxX: 10,
   maxZ: 10,
+  topLdu: 0,
 };
 
 function noChange(): void {}

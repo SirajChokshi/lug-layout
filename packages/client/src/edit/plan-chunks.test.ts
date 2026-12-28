@@ -112,6 +112,7 @@ it("draws a placed model's glyph at its handle's pose on its highest part once t
             glyph: decoded.value,
             inheritedColor: checked.worldColor,
             shiftX: checked.frameShift[0],
+            shiftY: checked.frameShift[1],
             shiftZ: checked.frameShift[2],
           },
         ],

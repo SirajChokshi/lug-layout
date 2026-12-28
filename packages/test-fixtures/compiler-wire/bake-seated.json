@@ -1,23 +1,23 @@
 {
   "reply": {
     "blobs": {
-      "columnBottom": [61,2],
-      "columnTop": [63,2],
-      "flat": [61,0],
-      "footingCell": [69,4],
-      "footingInstance": [65,4],
-      "footprint": [57,4],
-      "partAims": [109,0],
-      "partBoxes": [81,24],
-      "partCell": [73,4],
-      "partInstance": [77,4],
-      "partSurfaceIndices": [105,0],
-      "partSurfaceInstanceMatrix": [109,0],
-      "partSurfaceInstanceMesh": [105,4],
-      "partSurfaceMeshes": [105,0],
-      "partSurfaceVertices": [105,0],
-      "unenclosed": [61,0],
-      "visibleBits": [109,4]
+      "columnBottom": [96,2],
+      "columnTop": [98,2],
+      "flat": [96,0],
+      "footingCell": [104,4],
+      "footingInstance": [100,4],
+      "footprint": [92,4],
+      "partAims": [144,0],
+      "partBoxes": [116,24],
+      "partCell": [108,4],
+      "partInstance": [112,4],
+      "partSurfaceIndices": [140,0],
+      "partSurfaceInstanceMatrix": [144,0],
+      "partSurfaceInstanceMesh": [140,4],
+      "partSurfaceMeshes": [140,0],
+      "partSurfaceVertices": [140,0],
+      "unenclosed": [96,0],
+      "visibleBits": [144,4]
     },
     "cover": {
       "cells": {"bottomY":-8.0,"fieldStuds":[1,1],"origin":[-10.0,-10.0],"size":[1,1]},
@@ -25,7 +25,7 @@
       "keptOpenBelow": 0,
       "studs": 1
     },
-    "glyph": [0,57],
+    "glyph": [0,92],
     "instances": 1,
     "lattice": {
       "aabb": {"max":[10.0,0.0,10.0],"min":[-10.0,-8.0,-10.0]},
