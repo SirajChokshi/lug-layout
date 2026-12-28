@@ -1,13 +1,9 @@
+import type { Ruler, RulerChange } from "@brr/domain";
 import { STUD_LDU, planeHypot } from "@brr/math";
 import type { GuideKind, GuideSegment } from "@brr/render";
 import { lengthText, studsText, type LabelKind, type LabelView } from "./size-labels.ts";
 
-export interface Ruler {
-  readonly ax: number;
-  readonly az: number;
-  readonly bx: number;
-  readonly bz: number;
-}
+export type { Ruler };
 
 const TICK_HALF_LDU = STUD_LDU / 2;
 const DRAFT_ID = "draft";
@@ -90,12 +86,12 @@ export class MeasureTool {
     return true;
   }
 
-  end(): void {
+  end(): RulerChange | null {
     const draft = this.draft;
-    if (!draft) return;
+    if (!draft) return null;
     this.draft = null;
-    if (rulerLength(draft) > 0) this.rulers = [...this.rulers, draft];
     this.relabel();
+    return rulerLength(draft) > 0 ? this.changedTo([...this.rulers, draft]) : null;
   }
 
   cancel(): void {
@@ -104,9 +100,16 @@ export class MeasureTool {
     this.relabel();
   }
 
-  removeLast(): void {
-    if (this.rulers.length === 0) return;
-    this.rulers = this.rulers.slice(0, -1);
+  withoutLast(): RulerChange | null {
+    return this.rulers.length === 0 ? null : this.changedTo(this.rulers.slice(0, -1));
+  }
+
+  withoutAny(): RulerChange | null {
+    return this.rulers.length === 0 ? null : this.changedTo([]);
+  }
+
+  restore(rulers: ReadonlyArray<Ruler>): void {
+    this.rulers = rulers;
     this.relabel();
   }
 
@@ -125,6 +128,10 @@ export class MeasureTool {
     for (const ruler of this.rulers) rulerGuides(ruler, this.y, "ruler", out);
     if (this.draft) rulerGuides(this.draft, this.y, "draft", out);
     return out;
+  }
+
+  private changedTo(after: ReadonlyArray<Ruler>): RulerChange {
+    return { before: this.rulers, after };
   }
 
   private relabel(): void {

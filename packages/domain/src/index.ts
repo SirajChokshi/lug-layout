@@ -76,6 +76,8 @@ export {
   type PlacementRef,
   type PlacementRequest,
   type PoseChange,
+  type Ruler,
+  type RulerChange,
   type StationsChange,
   type TaggedPose,
   type TrackChange,

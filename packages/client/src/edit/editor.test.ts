@@ -12063,6 +12063,91 @@ it("saves a new edit's undo history when leaving a world before its undo history
   }
 }, 240_000);
 
+it("keeps a world's undo history across a reload when rulers were laid, also while that history is still being read", async () => {
+  const { first, open, repository } = await undoRestorationEditors();
+  const layRuler = ({ editor, backend }: typeof first): void => {
+    editor.setMeasuring(true);
+    backend.aim(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(640, 0);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const set = await importUserFile(first.editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(first.editor, first.backend)(set, 1280, 0);
+  first.editor.chooseItem(null);
+  const placed = first.editor.snapshot().history.undoTitle;
+  layRuler(first);
+  await first.editor.saveWorld();
+  const world = first.editor.snapshot().world?.id ?? "";
+  const kept = (await repository.undoHistory(world)) as KeptUndoHistory;
+  expect(kept.history.done.map((edit) => edit.kind)).toEqual(["place"]);
+
+  const sessions = WorldSession.prototype as unknown as {
+    restoreUndoHistory(id: string, ...rest: unknown[]): Promise<void>;
+  };
+  const restore = sessions.restoreUndoHistory;
+  const gate = Promise.withResolvers<void>();
+  let delayed: Promise<void> | undefined;
+  const delay = vi.spyOn(sessions, "restoreUndoHistory").mockImplementation(function (
+    this: typeof sessions,
+    id: string,
+    ...rest: unknown[]
+  ) {
+    delayed = gate.promise.then(() => restore.call(this, id, ...rest));
+    return Promise.resolve();
+  });
+  try {
+    const next = await open();
+    layRuler(next);
+    gate.resolve();
+    await delayed;
+    const seen = () => {
+      const { placements, rulers, history } = next.editor.snapshot();
+      return { placements, rulers, undoes: history.undoTitle };
+    };
+    const restored = seen();
+    next.editor.undo(0);
+    const rulerUndone = seen();
+    next.editor.undo(0);
+    expect({ restored, rulerUndone, modelUndone: seen() }).toEqual({
+      restored: { placements: 1, rulers: 1, undoes: "lay a ruler" },
+      rulerUndone: { placements: 1, rulers: 0, undoes: placed },
+      modelUndone: { placements: 0, rulers: 0, undoes: null },
+    });
+  } finally {
+    gate.resolve();
+    await delayed;
+    delay.mockRestore();
+  }
+}, 240_000);
+
+it("keeps a redo step dropped by laying a ruler dropped across a reload", async () => {
+  const { first, open, repository } = await undoRestorationEditors();
+  const { editor, backend } = first;
+  const set = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(set, 1280, 0);
+  await placer(editor, backend)(BASEPLATE, 0, 1280);
+  editor.chooseItem(null);
+  editor.undo(0);
+  await editor.saveWorld();
+  const world = editor.snapshot().world?.id ?? "";
+  const undone = async () =>
+    ((await repository.undoHistory(world)) as KeptUndoHistory).history.undone;
+  expect(await undone()).toHaveLength(1);
+  editor.setMeasuring(true);
+  backend.aim(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  await vi.waitFor(async () => expect(await undone()).toHaveLength(0), { timeout: 10_000 });
+  const reopened = (await open()).editor;
+  await vi.waitFor(() =>
+    expect(reopened.snapshot().history).toMatchObject({ undoDepth: 1, redoDepth: 0 }),
+  );
+}, 240_000);
+
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
     const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
@@ -20406,6 +20491,74 @@ it("keeps Measure and the ruler tool open in a read-only tab when the tab holdin
     rulerDuringDrag: { mode: "ruler", readOnly: true, fileError: null },
   });
   drag.end();
+}, 240_000);
+
+it("takes back a ruler laid in a read-only tab with undo and lays it again with redo, and still refuses to undo anything else there", async () => {
+  const locks = new HeldElsewhereLocks();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    },
+  );
+  const outcomes = container.get(OUTCOMES);
+  await vi.waitFor(() =>
+    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+  );
+  const world = editor.snapshot().world?.id;
+  if (!world) throw new Error("no current world");
+  expect(await editor.newWorld("Second")).toBe(true);
+  locks.held.add(world);
+  expect(await editor.openWorld(world)).toBe(true);
+  const readOnly = editor.snapshot().readOnly;
+  editor.setMeasuring(true);
+  backend.aim(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const laid = editor.snapshot().rulers;
+  const step = (id: "undo" | "redo") => {
+    const offered = commandEnabled(id, editor.snapshot());
+    editor[id](0);
+    return { offered, rulers: editor.snapshot().rulers, said: saidLast(outcomes) };
+  };
+  const undone = step("undo");
+  const redone = step("redo");
+  const undoneAgain = step("undo");
+  const nothingElse = step("undo");
+
+  expect({ readOnly, laid, undone, redone, undoneAgain, nothingElse }).toEqual({
+    readOnly: true,
+    laid: 1,
+    undone: {
+      offered: true,
+      rulers: 0,
+      said: { status: "applied", headline: "Undid lay a ruler", detail: null },
+    },
+    redone: {
+      offered: true,
+      rulers: 1,
+      said: { status: "applied", headline: "Redid lay a ruler", detail: null },
+    },
+    undoneAgain: {
+      offered: true,
+      rulers: 0,
+      said: { status: "applied", headline: "Undid lay a ruler", detail: null },
+    },
+    nothingElse: {
+      offered: false,
+      rulers: 0,
+      said: {
+        status: "refused",
+        headline: "Undo",
+        detail: "another tab is editing this world; edit here to move editing to this tab",
+      },
+    },
+  });
 }, 240_000);
 
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
@@ -68500,7 +68653,7 @@ it("lays, fills, draws, places and picks nothing when the system cancels the poi
     baseplates: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
     roads: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
     table: { ...once, finished: { undo: 1, messages: 1, tables: 1 } },
-    ruler: { ...once, finished: { rulers: 1 } },
+    ruler: { ...once, finished: { undo: 1, messages: 1, rulers: 1 } },
     zone: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
     label: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
     legend: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },

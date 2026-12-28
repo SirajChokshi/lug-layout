@@ -782,6 +782,7 @@ export interface IWorldSession extends IWorldFiles {
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
   documentEdited(): void;
+  undoHistoryEdited(): void;
   underlay(): WorldUnderlay | null;
   editUnderlay(
     change: (held: WorldUnderlay | null) => Promise<WorldUnderlay | null>,
@@ -2189,6 +2190,12 @@ export class WorldSession implements IWorldSession {
 
   notesEdited(): void {
     this.notesDirty = true;
+    this.scheduleSave();
+  }
+
+  undoHistoryEdited(): void {
+    if (this.state.readOnly) return;
+    this.undoHistoryDirty = true;
     this.scheduleSave();
   }
 

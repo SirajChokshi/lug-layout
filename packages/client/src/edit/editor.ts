@@ -101,6 +101,7 @@ import {
   tableTypeSize,
   loopKey,
   type PieceBox,
+  type RulerChange,
   TILING_TILE_WORDS,
   MODEL_BOXES,
   ModelJobs,
@@ -4874,6 +4875,10 @@ function editLabel(edit: EditSummary | null): string | null {
       return layerEditLabel(edit.action, edit.name);
     case "group":
       return groupEditLabel(edit.action, edit.names);
+    case "ruler":
+      return edit.removed === 0
+        ? "lay ruler"
+        : `remove ${counted(edit.removed, "ruler", "rulers")}`;
     default: {
       const unhandled: never = edit;
       throw new Error(`unhandled edit ${JSON.stringify(unhandled)}`);
@@ -5469,7 +5474,8 @@ function changesDocumentOnly(edit: AppliedEdit): boolean {
       edit.event !== null ||
       edit.stations !== undefined ||
       edit.layers !== null ||
-      edit.groups !== null) &&
+      edit.groups !== null ||
+      edit.rulers !== undefined) &&
     edit.changes.length === 0 &&
     !changesTrack(edit)
   );
@@ -12574,8 +12580,7 @@ export class Editor implements IEditor, IEditedWorld {
     const measure = this.measure;
     if (measure?.drafting) {
       if (this.groundHit(ndcX, ndcY)) measure.drag(this.hoverX, this.hoverZ);
-      measure.end();
-      this.showGuides();
+      this.rulersEdited(measure.end(), eventTimeMs);
       return;
     }
     if (this.state.mode === "table") {
@@ -23088,6 +23093,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationRouteList = edit.stations.routesAfter;
       if (edit.stations.signalsAfter !== undefined) this.signalList = edit.stations.signalsAfter;
     }
+    if (edit.rulers) {
+      this.measure?.restore(edit.rulers.after);
+      this.showGuides();
+    }
     const trackChanged = changesTrack(edit);
     const documentOnly = changesDocumentOnly(edit);
     this.tellClosedLoop();
@@ -24020,8 +24029,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   clearRulers(): void {
-    this.measure?.clear();
-    this.showGuides();
+    const measure = this.measure;
+    if (!measure) return;
+    const removal = measure.withoutAny();
+    measure.cancel();
+    this.rulersEdited(removal, performance.now());
+  }
+
+  private rulersEdited(change: RulerChange | null, eventTimeMs: number): void {
+    if (change === null) {
+      this.showGuides();
+      return;
+    }
+    const revision = this.history.revision;
+    this.show(this.history.measure(change), eventTimeMs);
+    if (this.history.revision !== revision) this.session.undoHistoryEdited();
   }
 
   setNoteTool(tool: NoteToolKind | null): void {
@@ -27711,9 +27733,9 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const measure = this.measure;
       if (this.state.mode === "measure" && measure) {
-        if (measure.drafting) measure.cancel();
-        else measure.removeLast();
-        this.showGuides();
+        const removal = measure.drafting ? null : measure.withoutLast();
+        measure.cancel();
+        this.rulersEdited(removal, eventTimeMs);
         return;
       }
       if (this.state.mode === "table") {
@@ -32912,7 +32934,7 @@ export class Editor implements IEditor, IEditedWorld {
     next: EditSummary | null,
     empty: ReasonCode,
   ): boolean {
-    if (this.state.readOnly) {
+    if (this.state.readOnly && next?.kind !== "ruler") {
       reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)));
       return true;
     }
@@ -33727,8 +33749,7 @@ export class Editor implements IEditor, IEditedWorld {
     } catch {
       return false;
     }
-    const merged =
-      merge && history.revision !== 0 && (history.undoDepth > 0 || history.redoDepth > 0);
+    const merged = history.undoDepth > 0 || history.redoDepth > 0;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding(), merge))
       return false;
     if (merged) {
@@ -35176,7 +35197,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();
-    this.clearRulers();
+    this.measure?.clear();
+    this.showGuides();
     this.placed.clear();
     this.insideViewRequest++;
     if (this.state.insideView !== "off") this.update({ insideView: "off" });
