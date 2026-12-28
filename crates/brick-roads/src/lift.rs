@@ -296,8 +296,14 @@ struct Laid {
     layer: Layer,
 }
 
+fn off_grid(x: i32, z: i32) -> [i64; 2] {
+    let (stud, half) = (i64::from(STUD_LDU), i64::from(STUD_LDU / 2));
+    [x, z].map(|ldu| (i64::from(ldu) + half).rem_euclid(stud) - half)
+}
+
 #[derive(Default)]
 pub struct LiftRefill {
+    off_grid: [i64; 2],
     taken: Vec<(i64, i64)>,
     holes: Vec<(Bounds, Layer)>,
     laid: Vec<Laid>,
@@ -329,6 +335,7 @@ fn plate_layer(cells: &CellVolumes, shape: &Shape) -> Option<Layer> {
 impl LiftRefill {
     pub(crate) fn begin(&mut self, held: &CellVolumes, x: i32, z: i32, rot: u32) {
         let turn = CellTurn::at(x, z, rot);
+        self.off_grid = off_grid(x, z);
         self.taken.clear();
         self.holes.clear();
         self.laid.clear();
@@ -349,6 +356,9 @@ impl LiftRefill {
         z: i32,
         rot: u32,
     ) -> bool {
+        if off_grid(x, z) != self.off_grid {
+            return false;
+        }
         let Some(layer) = plate_layer(cells, shape) else {
             return false;
         };
@@ -437,8 +447,8 @@ impl LiftRefill {
                 let cell_z = hole.z0 + tile.z as i64;
                 self.tiles.push(RefillTile {
                     plate: laid.plate,
-                    x: ((cell_x - laid.origin_x) * STUD_LDU as i64) as i32,
-                    z: ((cell_z - laid.origin_z) * STUD_LDU as i64) as i32,
+                    x: ((cell_x - laid.origin_x) * STUD_LDU as i64 + self.off_grid[0]) as i32,
+                    z: ((cell_z - laid.origin_z) * STUD_LDU as i64 + self.off_grid[1]) as i32,
                     rot: laid.rot,
                 });
             }
@@ -592,6 +602,27 @@ mod tests {
             laid,
             Some((0, vec![quarter(16, 0), quarter(0, 16), quarter(16, 16)]))
         );
+    }
+
+    #[test]
+    fn lays_plates_where_a_plate_half_a_stud_off_the_grid_stood_and_none_beside_a_model_on_the_grid(
+    ) {
+        let mut world = world(&square(16));
+        let lifted = [at(TABLE_PLATE, 10, -5)];
+        let plates = [QUARTER_PLATE];
+        let steps = [(0, 0)];
+        let mut laid = |held| refill(&mut world, &held, &lifted, &plates, &steps);
+        let quarter = |x: i32, z: i32| RefillTile {
+            plate: 0,
+            x: x * STUD + 10,
+            z: z * STUD - 5,
+            rot: 0,
+        };
+        assert_eq!(
+            laid(at(HELD, 10, -5)),
+            Some((0, vec![quarter(16, 0), quarter(0, 16), quarter(16, 16)]))
+        );
+        assert_eq!(laid(at(HELD, 20, 0)), None);
     }
 
     #[test]
