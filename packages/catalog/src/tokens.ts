@@ -1,6 +1,6 @@
 import type { ServiceIdentifier } from "inversify";
 import type { ICatalogApi } from "./catalog-api-client.ts";
-import type { FetchPoolPolicy } from "./fetch-pool.ts";
+import type { FetchPool, FetchPoolPolicy } from "./fetch-pool.ts";
 import type { ILibraryPartCatalog } from "./library-part-catalog.ts";
 import type { ILinkProgress, ILinkProgressShare } from "./link-progress/link-progress.ts";
 import type { IAssetFetcher, IPartBundleLoader } from "./part-bundle.ts";
@@ -31,6 +31,7 @@ export const LIBRARY_PART_CATALOG: ServiceIdentifier<ILibraryPartCatalog> = Symb
 export const FETCH_POOL_POLICY: ServiceIdentifier<FetchPoolPolicy> = Symbol.for(
   "brr.catalog.FetchPoolPolicy",
 );
+export const FETCH_POOL: ServiceIdentifier<FetchPool> = Symbol.for("brr.catalog.FetchPool");
 export const LINK_PROGRESS_SHARE: ServiceIdentifier<ILinkProgressShare> = Symbol.for(
   "brr.catalog.LinkProgressShare",
 );
