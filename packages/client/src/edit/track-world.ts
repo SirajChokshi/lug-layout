@@ -481,6 +481,7 @@ export class TrackWorld implements ITrackWorld {
   private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
   private layoutVersion = 0;
   private obstaclesVersion = -1;
+  private obstaclesTrains = -1;
   private trackSupport: TrackSupport | null = null;
   private supportMeasured: MeasuredSupport | null = null;
   private supportLoading = false;
@@ -535,7 +536,8 @@ export class TrackWorld implements ITrackWorld {
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(MODEL_TABLES)
     private readonly modelTables: Pick<IModelTables, "addJobProvider" | "prebuilt" | "tables">,
-    @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
+    @inject(RAIL_YARD)
+    private readonly railYard: Pick<IRailYard, "standingFootprints" | "trainsVersion">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<
       IPlanSceneBackend,
@@ -1373,10 +1375,16 @@ export class TrackWorld implements ITrackWorld {
     if (!drawing) return;
     drawing.setBands((low, high, reach, head) => this.supportBand(drawing, low, high, reach, head));
     this.obstaclesVersion = this.layoutVersion;
+    this.obstaclesTrains = this.railYard.trainsVersion();
   }
 
   ensureObstacles(): void {
-    if (this.obstaclesVersion !== this.layoutVersion) this.setObstacles();
+    if (
+      this.obstaclesVersion !== this.layoutVersion ||
+      this.obstaclesTrains !== this.railYard.trainsVersion()
+    ) {
+      this.setObstacles();
+    }
   }
 
   measureSupport(): void {
