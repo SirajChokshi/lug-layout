@@ -17,9 +17,11 @@ import {
   commandsForKey,
   commandSpec,
   drivesHeldPart,
+  drivesKeyboardCursor,
   holdsPart,
   holdsPaste,
   isPlayCommand,
+  nudgesSelection,
   isShellCommand,
   isShowcaseCommand,
   pickPlacement,
@@ -27,7 +29,7 @@ import {
   runEditorAction,
   runPlayAction,
   showKeyboardCursor,
-  selectionCommandCanWait,
+  commandCanWait,
   trackCommandCanWait,
   type CommandId,
   type CommandMatch,
@@ -394,8 +396,8 @@ export class InputController implements IInputController {
     );
   }
 
-  private defersSelectionCommand(id: CommandId): boolean {
-    return selectionCommandCanWait(
+  private commandCanWait(id: CommandId): boolean {
+    return commandCanWait(
       id,
       this.editor.snapshot(),
       this.play.snapshot(),
@@ -405,7 +407,7 @@ export class InputController implements IInputController {
   }
 
   private keyEnabled(id: CommandId): boolean {
-    if (this.enabled(id) || this.defersSelectionCommand(id)) return true;
+    if (this.enabled(id) || (!drivesKeyboardCursor(id) && this.commandCanWait(id))) return true;
     if (!this.defersTrackCommand(id)) return false;
     return !(id === "extend-preview" && this.enabled("cursor-commit"));
   }
@@ -469,8 +471,11 @@ export class InputController implements IInputController {
     if (holdsPart(snapshot)) {
       this.keyboardPick = false;
       showKeyboardCursor(this.editor, this.camera);
+      const unchanged = this.editor.cursorUnchanged();
       this.shell?.focusLayout(() => {
-        if (holdsPart(this.editor.snapshot())) showKeyboardCursor(this.editor, this.camera);
+        if (holdsPart(this.editor.snapshot()) && unchanged()) {
+          showKeyboardCursor(this.editor, this.camera);
+        }
       });
     } else if (snapshot.mode === "track") {
       this.keyboardPick = false;
@@ -534,72 +539,72 @@ export class InputController implements IInputController {
       this.play.snapshot(),
       this.viewing(),
     );
-    const pasteWaits = match.id === "paste" && this.defersSelectionCommand(match.id);
+    const pasteWaits = match.id === "paste" && this.commandCanWait(match.id);
     const waitsItsTurn =
       pasteWaits ||
       (blocked?.status === "no-change" &&
         WAITS_BEHIND_QUEUED_EDITS.has(match.id) &&
         this.editor.queuedEditsWaiting?.() === true);
-    const shared = candidates.length > 1;
+    const trackWaits = this.defersTrackCommand(match.id);
+    const cursorKey = candidates.find(({ id }) => drivesKeyboardCursor(id));
+    const deferCursor =
+      !trackWaits &&
+      cursorKey !== undefined &&
+      this.commandCanWait(cursorKey.id) &&
+      (this.enabled(cursorKey.id) ||
+        candidates.some(({ id }) => nudgesSelection(id)) ||
+        this.editor.inputFollows());
     const turns = match.id === "rotate" || match.id === "rotate-back";
     const deferSelection =
       !pasteWaits &&
-      this.defersSelectionCommand(match.id) &&
-      !this.defersTrackCommand(match.id) &&
+      !deferCursor &&
+      !trackWaits &&
+      this.commandCanWait(match.id) &&
       (!turns || blocked !== null);
     const deferTrack =
       !deferSelection &&
+      !deferCursor &&
       !pasteWaits &&
-      (blocked !== null ? this.keyEnabled(match.id) : shared && this.defersTrackCommand(match.id));
-    const block = waitsItsTurn || deferTrack || deferSelection ? null : blocked;
+      (blocked !== null ? this.keyEnabled(match.id) : candidates.length > 1 && trackWaits);
+    const block = waitsItsTurn || deferTrack || deferSelection || deferCursor ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
-    if (deferSelection) {
-      this.editor.afterInput(() => {
+    if (deferSelection || deferCursor || deferTrack) {
+      const readLater = (): void => {
+        if (!deferSelection) this.editor.updateTrackPreview();
+        const resolved = deferSelection
+          ? match
+          : (commandForKey(press, typing, (id) => this.enabled(id), untouched) ?? match);
         const later = commandBlocker(
-          match.id,
+          resolved.id,
           this.editor.snapshot(),
           this.play.snapshot(),
           this.viewing(),
         );
         if (later !== null) {
-          if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, later);
+          if (!press.repeat) {
+            const original =
+              commandBlocker(
+                match.id,
+                this.editor.snapshot(),
+                this.play.snapshot(),
+                this.viewing(),
+              ) ?? later;
+            reportBlockedCommand(this.outcomes, match.id, original);
+          }
           return;
         }
-        this.runMatchNow(match, press.timeStampMs);
-      });
-    } else if (deferTrack) {
-      this.editor.inOrder(
-        () => {
-          this.editor.updateTrackPreview();
-          const resolved =
-            commandForKey(press, typing, (id) => this.enabled(id), untouched) ?? match;
-          const later = commandBlocker(
-            resolved.id,
-            this.editor.snapshot(),
-            this.play.snapshot(),
-            this.viewing(),
-          );
-          if (later !== null) {
-            if (!press.repeat) {
-              const original =
-                commandBlocker(
-                  match.id,
-                  this.editor.snapshot(),
-                  this.play.snapshot(),
-                  this.viewing(),
-                ) ?? later;
-              reportBlockedCommand(this.outcomes, match.id, original);
-            }
-            return;
-          }
-          this.runMatchNow(resolved, press.timeStampMs);
-        },
-        false,
-        placementCommand(match.id, this.editor.snapshot()),
-      );
+        if (resolved.id === "cursor-commit" && holdsPaste(this.editor.snapshot())) {
+          this.dropPaste(press.timeStampMs);
+        } else this.runMatchNow(resolved, press.timeStampMs);
+      };
+      if (deferSelection) this.editor.afterInput(readLater);
+      else {
+        const id = deferCursor ? cursorKey.id : match.id;
+        this.editor.inOrder(readLater, false, placementCommand(id, this.editor.snapshot()));
+      }
     } else if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
       this.runMatch(match, press.timeStampMs);
     }
@@ -1306,6 +1311,6 @@ function placementCommand(id: CommandId, snapshot: EditorSnapshot): PlacementCom
     case "cursor-commit":
       return "click";
     default:
-      return undefined;
+      return drivesKeyboardCursor(id) ? "cursor" : undefined;
   }
 }
