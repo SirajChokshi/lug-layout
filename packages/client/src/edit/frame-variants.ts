@@ -56,6 +56,17 @@ export class FrameVariants {
     return this.families.get(item)?.source ?? item;
   }
 
+  standsAt(item: string, offset: Int32Array): boolean {
+    addFrameOffsets(NO_OFFSET, offset, this.target);
+    return sameOffset(this.families.get(item)?.offset ?? NO_OFFSET, this.target);
+  }
+
+  recall(item: string, source: string, offset: Int32Array): void {
+    this.families.set(item, { source, offset });
+    this.settled.set(`${source} ${frameOffsetKey(offset)}`, { kind: "variant", item });
+    this.lastHeld = null;
+  }
+
   variantOf(source: string, offset: ArrayLike<number>): FrameVariantLookup {
     return this.lookUp(source, offset, NO_HELD);
   }
