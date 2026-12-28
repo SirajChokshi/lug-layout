@@ -952,6 +952,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
+  private blockedVerdict: TrackBlock | null = null;
   private blockedOuter: OuterLoopRefusal | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
@@ -1276,7 +1277,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   private sitsOnLaid(track: TrackDrawing, held: HeldPiece, snap: PieceSnap, aim: HeldAim): boolean {
     if (this.laidPieces.size === 0) return false;
-    if (track.version !== this.laidVersion) {
+    if (track.laidVersion !== this.laidVersion) {
       this.laidPieces = NO_LAID;
       return false;
     }
@@ -2138,7 +2139,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         this.laidPieces = laid;
-        this.laidVersion = track.version;
+        this.laidVersion = track.laidVersion;
         this.laidVerdicts = new WeakMap();
         break;
       default: {
@@ -2779,9 +2780,10 @@ export class TrackEditSession implements ITrackEditSession {
       layers === this.blockedLayers &&
       outerRefusal === this.blockedOuter
     ) {
-      return held.blocked;
+      return this.blockedVerdict;
     }
     const block = this.snapBlock(track, held, snap);
+    this.blockedVerdict = block;
     this.blockedOuter = outerRefusal;
     this.blockedSnap = snap;
     this.blockedBands = track.bandsVersion;
