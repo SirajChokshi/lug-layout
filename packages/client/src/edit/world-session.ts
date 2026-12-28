@@ -3044,6 +3044,8 @@ export class WorldSession implements IWorldSession {
       await this.retryReopen();
       await this.keepStoredCopy();
       await this.refreshKits().catch(() => undefined);
+      const id = this.current?.id ?? null;
+      if (id !== null && !this.copyLost) await this.listVersions(id);
     });
   }
 

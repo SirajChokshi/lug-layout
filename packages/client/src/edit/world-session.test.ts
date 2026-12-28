@@ -5924,6 +5924,26 @@ describe("saved versions", () => {
     expect(session.versions).toEqual([]);
   });
 
+  it("are said to be gone when the browser cleared them with the world and the world could be saved again only on a later try", async () => {
+    const origin = new IDBFactory();
+    const { session, repository } = await versionedWorld({ origin, storage: watchingNothing });
+    await clearSiteData(origin);
+    const restore = vi
+      .spyOn(repository, "restore")
+      .mockRejectedValue(new Error("the disk is full"));
+
+    await session.keepStoredWorld();
+    const firstTry = session.view().world?.save;
+    restore.mockRestore();
+    await session.retrySave();
+
+    expect({ firstTry, told: session.view().fileError, versions: session.versions }).toEqual({
+      firstTry: "failed",
+      told: "This browser cleared the saved copy of World 1 and its saved versions. The layout is saved again from this tab, but the versions are gone. Export a .brr.zip to keep a copy outside the browser.",
+      versions: [],
+    });
+  });
+
   it("let edits be saved while one is still loading to be compared", async () => {
     const { session, edited, repository, id } = await versionedWorld();
     const loading = Promise.withResolvers<void>();
@@ -6904,6 +6924,42 @@ describe("two tabs taking turns editing one world", () => {
       unsaved: true,
       second: true,
       said: [REASON.otherTabKeptEditing],
+    });
+  }, 30_000);
+
+  it("lists the versions the editing tab saved, to compare with, and drops the ones it deleted when the builder opens Versions in the following tab", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const second = await sessionOnIndexedDb({ origin });
+    const versionNames = () => second.session.versions.map(({ name }) => name);
+    const compareWith = vi.spyOn(second.edited, "compareWith");
+
+    const saved = await first.session.saveVersion("Before the show");
+    await second.session.keepStoredWorld();
+    const afterSave = versionNames();
+    const compared = await second.session.compareWithVersion(1);
+    const deleted = await first.session.removeVersion(first.session.view().world?.id ?? "", 1);
+    await second.session.keepStoredWorld();
+
+    expect({
+      saved,
+      afterSave,
+      compared,
+      deleted,
+      afterDelete: versionNames(),
+      lastComparedWith: compareWith.mock.lastCall,
+      readOnly: second.session.view().readOnly,
+    }).toEqual({
+      saved: true,
+      afterSave: ["Before the show"],
+      compared: true,
+      deleted: true,
+      afterDelete: [],
+      lastComparedWith: [null],
+      readOnly: true,
     });
   }, 30_000);
 
