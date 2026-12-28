@@ -3612,6 +3612,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
+  laidOutlines(topLdu: number): number[] {
+    const outlines = [topLdu];
+    for (let p = 0; p < this.layout.count; p++) {
+      const outline = this.framed[p];
+      if (!outline) continue;
+      outlines.push(this.spanBottom[p] ?? 0, outline.length / 2);
+      for (const value of outline) outlines.push(value);
+    }
+    return outlines;
+  }
+
   laidStudSetKey(placement: number): string {
     return laidPieceKey(this.placements.at(placement));
   }
