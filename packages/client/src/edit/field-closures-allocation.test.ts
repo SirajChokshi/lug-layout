@@ -60,9 +60,11 @@ it("steps a pending layout module closure search a frame at a time without alloc
     startOwner: NO_OWNER,
     goalOwner: NO_OWNER,
   };
-  const start = studPose(0, 0, 0);
-  const goal = studPose(GOAL_AHEAD_STUDS, GOAL_OFF_LATTICE_STUDS, HALF_TURN);
+  let searches = 0;
   const begun = (): ClearClosureJob => {
+    const z = searches++;
+    const start = studPose(0, z, 0);
+    const goal = studPose(GOAL_AHEAD_STUDS, z + GOAL_OFF_LATTICE_STUDS, HALF_TURN);
     const job = search.begin(outlines.kit, start, goal, site, NO_ALGEBRAIC_RUN);
     if (job.advance(STEP_WORK) !== null) throw new Error("the search settled on its first step");
     return job;
