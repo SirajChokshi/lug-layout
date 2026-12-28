@@ -38168,6 +38168,67 @@ it("turns my own pin once for each R pressed while it sits in a hole turned 45 d
   expect(turns).toEqual([1, 2, 3, 0]);
 }, 120_000);
 
+const MY_FLOOR_TILE = "1 71 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat";
+const MY_SIDE_STUDS = [
+  "1 4 50 -24 -10 0 0 1 0 1 0 -1 0 0 87087.dat",
+  "1 4 50 -24 10 0 0 1 0 1 0 -1 0 0 87087.dat",
+];
+const MY_PEG_ON_THE_FLOOR = "1 0 0 -20 0 0 1 0 -1 0 0 0 0 1 2780.dat";
+const TILE_HEIGHT_LDU = 8;
+const PEG_X_LDU = 400;
+const BESIDE_THE_SIDE_STUDS_LDU = 8;
+
+it("tips my own 1x4 tile onto the side studs I point at and lays it flat again over a peg next to them", async () => {
+  const { editor, backend, container, frame } = await startConnectingEditor();
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const imported = (name: string, bricks: ReadonlyArray<string>) =>
+    importUserFile(editor, name, usersBricks(name, bricks));
+  const sideStuds = await imported("my-side-studs.ldr", [MY_FLOOR_TILE, ...MY_SIDE_STUDS]);
+  const besideAPeg = await imported("my-side-studs-by-a-peg.ldr", [
+    MY_FLOOR_TILE,
+    ...MY_SIDE_STUDS,
+    MY_PEG_ON_THE_FLOOR,
+  ]);
+  const tile = await imported("my-tile.mpd", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-name-tile.dat",
+    "0 FILE my-name-tile.dat",
+    "0 My name tile",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2431.dat",
+  ]);
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(sideStuds, 0, 0);
+  await place(besideAPeg, PEG_X_LDU, 0);
+  editor.setPlacementMode("assist");
+  await chosen(editor, tile);
+  const heldOver = async (x: number) => {
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    await tippedCopiesSettled(editor);
+    await turnedCopiesSettled(editor);
+    await settledHover(editor, frame);
+    const held = catalog.itemRefId(editor.snapshot().activeItem ?? "") ?? -1;
+    const box = catalog.placeables()[held]?.box;
+    if (!box) throw new Error("nothing is held");
+    return box.max[1] - box.min[1] > TILE_HEIGHT_LDU ? "tipped" : "flat";
+  };
+
+  expect({
+    besideSideStuds: await heldOver(BESIDE_THE_SIDE_STUDS_LDU),
+    overThePeg: await heldOver(PEG_X_LDU),
+    pastThePeg: await heldOver(PEG_X_LDU + BESIDE_THE_SIDE_STUDS_LDU),
+    overThePegAgain: await heldOver(PEG_X_LDU),
+    backBesideTheFirstSideStuds: await heldOver(BESIDE_THE_SIDE_STUDS_LDU),
+  }).toEqual({
+    besideSideStuds: "tipped",
+    overThePeg: "flat",
+    pastThePeg: "tipped",
+    overThePegAgain: "flat",
+    backBesideTheFirstSideStuds: "tipped",
+  });
+}, 120_000);
+
 async function answersUntil(
   { frame, holdAnswers, giveAnswers }: Awaited<ReturnType<typeof editorWithHeldAnswers>>,
   reached: () => boolean,
