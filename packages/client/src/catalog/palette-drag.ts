@@ -1,53 +1,48 @@
 import { inject, injectable } from "inversify";
-import type { EditorMode, IEditor } from "../edit/editor.ts";
+import type { EditorMode, HeldMark, IEditor } from "../edit/editor.ts";
 import { noteToolOf } from "../notes/note-tool.ts";
 import { EDITOR } from "../tokens.ts";
 
 export interface IPaletteDrag {
   start(item: string): void;
-  startPick(pick: () => Promise<boolean>): void;
+  startPick(pick: () => Promise<string | null>): void;
   drop(ndcX: number, ndcY: number, eventTimeMs: number): void;
   end(): void;
-}
-
-interface DragSession {
-  item: string | null;
-  readonly activeBefore: string | null;
-  readonly modeBefore: EditorMode;
-  readonly heldMark: number;
 }
 
 interface Drop {
   readonly ndcX: number;
   readonly ndcY: number;
   readonly eventTimeMs: number;
+  readonly inDropView: (place: () => void) => void;
 }
 
-interface HeldDrop {
-  readonly session: DragSession;
-  readonly drop: Drop;
-  readonly inDropView: (place: () => void) => void;
-  readonly stop: () => void;
+interface DragSession {
+  item: string | null;
+  drop: Drop | null;
   ended: boolean;
+  readonly heldBefore: HeldMark;
+  readonly modeBefore: EditorMode;
 }
 
 @injectable()
 export class PaletteDrag implements IPaletteDrag {
   private session: DragSession | null = null;
-  private held: HeldDrop | null = null;
-  private unpicked: DragSession | null = null;
+  private latest: DragSession | null = null;
+  private readonly loading = new Set<DragSession>();
 
   constructor(
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
       | "snapshot"
-      | "subscribe"
       | "onWorldClosed"
       | "chooseItem"
       | "heldMark"
       | "pickFor"
+      | "whileHeld"
       | "restoreHeld"
+      | "releaseHeld"
       | "setMeasuring"
       | "setTableTool"
       | "setNoteTool"
@@ -60,105 +55,99 @@ export class PaletteDrag implements IPaletteDrag {
   }
 
   start(item: string): void {
-    this.begin(item);
-    this.editor.pickFor(() => this.editor.chooseItem(item));
+    const session = this.begin(item);
+    this.editor.pickFor(session.heldBefore, () => this.editor.chooseItem(item));
   }
 
-  startPick(pick: () => Promise<boolean>): void {
+  startPick(pick: () => Promise<string | null>): void {
     const session = this.begin(null);
-    void this.editor.pickFor(pick).then((picked) => this.picked(session, picked));
+    this.loading.add(session);
+    void this.editor
+      .pickFor(session.heldBefore, pick)
+      .then((item) => this.picked(session, item))
+      .finally(() => this.loading.delete(session));
   }
 
   drop(ndcX: number, ndcY: number, eventTimeMs: number): void {
     const session = this.session;
     if (!session) return;
-    const drop = { ndcX, ndcY, eventTimeMs };
-    if (this.loaded(session)) {
-      this.place(drop);
-      return;
-    }
-    this.held?.stop();
-    const stop = this.editor.subscribe(() => {
-      if (this.held?.session === session && this.loaded(session)) {
-        queueMicrotask(() => this.landHeld(session));
-      }
-    });
-    this.held = { session, drop, inDropView: this.editor.savePointerView(), stop, ended: false };
+    const drop = { ndcX, ndcY, eventTimeMs, inDropView: this.editor.savePointerView() };
+    if (session.item === null) session.drop = drop;
+    else this.place(session, session.item, drop);
   }
 
   end(): void {
-    const finished = this.session;
+    const session = this.session;
     this.session = null;
-    if (!finished) return;
-    if (this.held?.session === finished) {
-      this.held.ended = true;
-      return;
-    }
-    if (finished.item === null) this.unpicked = finished;
-    else this.restore(finished);
+    if (!session) return;
+    session.ended = true;
+    if (session.item !== null) this.editor.restoreHeld(session.heldBefore, session.item);
   }
 
   private begin(item: string | null): DragSession {
-    const { activeItem, mode } = this.editor.snapshot();
+    const before = this.latest;
+    const loading = before !== null && this.loads(before.heldBefore);
+    const heldBefore = this.editor.heldMark(loading ? before.heldBefore : undefined);
+    const earlier = before?.heldBefore === heldBefore ? before : null;
     const session = {
       item,
-      activeBefore: activeItem,
-      modeBefore: mode,
-      heldMark: this.editor.heldMark(),
+      drop: null,
+      ended: false,
+      heldBefore,
+      modeBefore: earlier?.modeBefore ?? this.editor.snapshot().mode,
     };
     this.session = session;
-    this.unpicked = null;
+    this.latest = session;
     return session;
   }
 
-  private loaded(session: DragSession): boolean {
-    return session.item !== null && this.editor.snapshot().pendingItem !== session.item;
+  private loads(mark: HeldMark): boolean {
+    for (const { heldBefore } of this.loading) if (heldBefore === mark) return true;
+    return false;
   }
 
-  private picked(session: DragSession, picked: boolean): void {
-    const ended = this.unpicked === session;
-    if (ended) this.unpicked = null;
-    if (!ended && this.session !== session && this.held?.session !== session) return;
-    session.item = picked ? this.editor.snapshot().activeItem : null;
-    if (session.item === null) {
+  private picked(session: DragSession, item: string | null): void {
+    if (!this.loading.delete(session)) return;
+    if (item === null) {
       if (this.session === session) this.session = null;
-      if (this.held?.session === session) this.landHeld(session);
-      this.editor.restoreHeld(session.activeBefore, session.heldMark, session.activeBefore);
-    } else if (ended) this.restore(session);
-    else if (this.loaded(session)) this.landHeld(session);
+      session.ended = true;
+      const { heldBefore } = session;
+      const owner = this.latest?.heldBefore === heldBefore ? this.latest : session;
+      if (owner.ended && !this.loads(heldBefore)) this.editor.releaseHeld(heldBefore);
+      return;
+    }
+    session.item = item;
+    if (session.drop !== null) this.place(session, item, session.drop);
+    const { heldBefore } = session;
+    const owner = this.latest?.heldBefore === heldBefore ? this.latest : session;
+    if (owner.ended) {
+      this.editor.whileHeld(heldBefore, item, () => this.editor.restoreHeld(heldBefore, item));
+    } else if (owner !== session) {
+      this.editor.whileHeld(heldBefore, item, () =>
+        this.editor.pickFor(heldBefore, () => this.editor.chooseItem(owner.item)),
+      );
+    }
   }
 
-  private landHeld(session: DragSession): void {
-    const held = this.held;
-    if (held?.session !== session) return;
-    held.stop();
-    this.held = null;
-    const { activeItem } = this.editor.snapshot();
-    if (session.item === null) return;
-    if (activeItem === session.item) held.inDropView(() => this.place(held.drop));
-    if (held.ended && (activeItem === session.item || activeItem === null)) this.restore(session);
-  }
-
-  private place(drop: Drop): void {
-    this.editor.pointerMove(drop.ndcX, drop.ndcY);
-    this.editor.click(drop.ndcX, drop.ndcY, drop.eventTimeMs);
+  private place(session: DragSession, item: string, drop: Drop): void {
+    drop.inDropView(() => {
+      this.editor.pointerMove(drop.ndcX, drop.ndcY);
+      this.editor.whileHeld(session.heldBefore, item, () =>
+        this.editor.click(drop.ndcX, drop.ndcY, drop.eventTimeMs),
+      );
+    });
   }
 
   private abandon(): void {
-    const dragged = this.session ?? this.held?.session ?? null;
+    const [dragged = this.session] = this.loading;
     this.session = null;
-    this.held?.stop();
-    this.held = null;
-    this.unpicked = null;
+    this.latest = null;
+    this.loading.clear();
     if (dragged === null) return;
     const note = noteToolOf(dragged.modeBefore);
     if (note !== null) this.editor.setNoteTool(note);
     else if (dragged.modeBefore === "measure") this.editor.setMeasuring(true);
     else if (dragged.modeBefore === "table") this.editor.setTableTool(true);
-    else this.restore(dragged);
-  }
-
-  private restore(finished: DragSession): void {
-    this.editor.restoreHeld(finished.activeBefore, finished.heldMark, finished.item);
+    else this.editor.restoreHeld(dragged.heldBefore, dragged.item);
   }
 }

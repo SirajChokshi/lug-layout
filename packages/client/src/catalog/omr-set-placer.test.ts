@@ -49,7 +49,7 @@ it("lets another set be picked after a download breaks off partway, saying it ca
       ),
   );
 
-  expect(await placer.place(SET, MODEL)).toBe(false);
+  expect(await placer.place(SET, MODEL)).toBeNull();
   expect(placer.view()).toEqual({
     pending: null,
     refused: {
@@ -89,9 +89,9 @@ it("gives up on a set whose download gets no answer for 55 s, saying it can be t
 
   expect({ waiting, pickedMeanwhile, givenUp, asked }).toEqual({
     waiting: { pending: MODEL.file, refused: null },
-    pickedMeanwhile: false,
+    pickedMeanwhile: null,
     givenUp: {
-      placed: false,
+      placed: null,
       view: {
         pending: null,
         refused: {

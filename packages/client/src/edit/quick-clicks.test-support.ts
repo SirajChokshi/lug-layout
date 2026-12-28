@@ -169,6 +169,39 @@ export class Builder {
     };
   }
 
+  dragInLoading(bricks: ReadonlyArray<string>, x: number, z: number): () => Promise<void> {
+    const session = this.container.get(WORLD_SESSION);
+    const add = session.addModelFile.bind(session);
+    const loaded = Promise.withResolvers<void>();
+    const spy = vi.spyOn(session, "addModelFile").mockImplementationOnce(async (...asked) => {
+      await loaded.promise;
+      return add(...asked);
+    });
+    const drag = this.container.get(PALETTE_DRAG);
+    let picked: Promise<string | null> = Promise.resolve(null);
+    drag.startPick(() => {
+      picked = this.editor
+        .pickLibraryModel({
+          name: "loaded.ldr",
+          bytes: new TextEncoder().encode(`${bricks.join("\n")}\n`),
+        })
+        .then((outcome) => {
+          if (outcome.kind !== "added") return null;
+          this.items.push(outcome.item);
+          return outcome.item;
+        });
+      return picked;
+    });
+    drag.drop(...this.ndcOf(x, z), 0);
+    drag.end();
+    return async () => {
+      loaded.resolve();
+      await picked;
+      spy.mockRestore();
+      await this.settled();
+    };
+  }
+
   key(key: string, ctrlKey = false): void {
     this.input.keyDown({
       key,
@@ -252,6 +285,21 @@ export class Builder {
   }
 
   pickWhileItLoads(): () => Promise<void> {
+    return this.whileKitLoads((pick) => {
+      void pick();
+    });
+  }
+
+  dragInWhileItLoads(x: number, z: number): () => Promise<void> {
+    const drag = this.container.get(PALETTE_DRAG);
+    return this.whileKitLoads((pick) => {
+      drag.startPick(pick);
+      drag.drop(...this.ndcOf(x, z), 0);
+      drag.end();
+    });
+  }
+
+  private whileKitLoads(start: (pick: () => Promise<string | null>) => void): () => Promise<void> {
     const { editor, kit } = this;
     if (kit === null) throw new Error("the builder has no kit");
     const loaded = Promise.withResolvers<void>();
@@ -260,7 +308,13 @@ export class Builder {
       await loaded.promise;
       return load(...asked);
     };
-    const picked = editor.pickSetPiece(kit, "piece.ldr");
+    let picked: Promise<unknown> = Promise.resolve();
+    start(async () => {
+      const pick = editor.pickSetPiece(kit, "piece.ldr");
+      picked = pick;
+      const outcome = await pick;
+      return outcome.kind === "added" ? outcome.item : null;
+    });
     return async () => {
       loaded.resolve();
       await picked;

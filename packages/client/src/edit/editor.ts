@@ -1824,6 +1824,12 @@ interface TouchPlacementAim {
 
 export type TouchPlacementResult = "placed" | "refused" | "waiting";
 
+export interface HeldMark {
+  readonly item: string | null;
+  readonly trackPutDowns: number;
+  readonly claim: number;
+}
+
 export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   readonly comparison: VersionComparison | null;
   exportLdraw(): Promise<ExportedWorld>;
@@ -1857,9 +1863,11 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   followKeyboardPicks(keyboardPicks: () => boolean): void;
   keyboardPickNow(): boolean;
   putDownTrack(): void;
-  heldMark(): number;
-  pickFor<T>(pick: () => T): T;
-  restoreHeld(id: string | null, mark: number, instead: string | null): void;
+  heldMark(earlier?: HeldMark): HeldMark;
+  pickFor<T>(mark: HeldMark, pick: () => T): T;
+  whileHeld(mark: HeldMark, item: string, run: () => void): void;
+  restoreHeld(mark: HeldMark, instead: string | null): void;
+  releaseHeld(mark: HeldMark): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(touch?: boolean): void;
@@ -3823,7 +3831,8 @@ const EMPTY_HAND: Hand = { mode: "select", activeItem: null, gesturing: false };
 interface BorrowedHand {
   owner: number;
   readonly claim: number;
-  arrived: { readonly id: string | null } | null;
+  item: string | null;
+  arrived: boolean;
   open: boolean;
 }
 
@@ -6599,7 +6608,6 @@ export class Editor implements IEditor, IEditedWorld {
   private handOwner = 0;
   private actingClaim: number | null = null;
   private borrowed: BorrowedHand | null = null;
-  private borrowing = false;
   private readonly followingClaims = new WeakMap<() => void, number>();
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
@@ -11133,7 +11141,7 @@ export class Editor implements IEditor, IEditedWorld {
       fromKeyboard,
       pick,
       uncancelled: false,
-      claim: this.claimHand(),
+      claim: this.importClaim(begun),
     };
     this.importBatches.add(batch);
     return this.importBatch(files, batch);
@@ -11398,18 +11406,34 @@ export class Editor implements IEditor, IEditedWorld {
     return result;
   }
 
+  private readonly dragPickClaims = new Map<number, number>();
+
   loadingPick(name: string): number {
-    return this.beginPick(name);
+    const pick = this.beginPick(name);
+    if (this.dragClaim !== null) this.dragPickClaims.set(pick, this.dragClaim);
+    return pick;
   }
 
   failLoadingPick(pick: number): void {
+    this.dragPickClaims.delete(pick);
     this.endPick(pick, true);
+  }
+
+  private importClaim(begun: number | null): number {
+    const claim = begun === null ? undefined : this.dragPickClaims.get(begun);
+    if (begun === null || claim === undefined) return this.pickClaim();
+    this.dragPickClaims.delete(begun);
+    return claim;
+  }
+
+  private pickClaim(): number {
+    return this.dragClaim ?? this.claimHand();
   }
 
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
     const libraryPick = this.beginPick(pickName(file.name));
-    const claim = this.claimHand();
+    const claim = this.pickClaim();
     return this.duringPick(
       libraryPick,
       async () => {
@@ -11429,7 +11453,7 @@ export class Editor implements IEditor, IEditedWorld {
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
     const pick = this.beginPick(assemblyTitle(submodel).replaceAll("_", " "));
-    const claim = this.claimHand();
+    const claim = this.pickClaim();
     return this.duringPick(
       pick,
       () => this.setPiece(set, submodel, claim, fromKeyboard),
@@ -13543,50 +13567,83 @@ export class Editor implements IEditor, IEditedWorld {
     this.putDownTrackInOrder();
   }
 
-  heldMark(): number {
+  heldMark(earlier?: HeldMark): HeldMark {
+    if (earlier !== undefined && this.stillHolds(earlier)) {
+      if (this.borrowed?.claim === earlier.claim) this.borrowed.open = true;
+      return earlier;
+    }
     const claim = this.claimHand();
-    const earlier = this.borrowed;
-    const owner =
-      earlier !== null && this.handOwner <= earlier.claim ? earlier.owner : this.handOwner;
-    this.borrowed = { owner, claim, arrived: null, open: true };
-    return this.trackPutDowns;
+    const last = this.borrowed;
+    const mark = {
+      item: this.state.activeItem,
+      trackPutDowns: this.trackPutDowns,
+      claim,
+      owner: last !== null && this.handOwner <= last.claim ? last.owner : this.handOwner,
+      arrived: false,
+      open: true,
+    };
+    this.borrowed = mark;
+    this.afterInput(() => {
+      if (!mark.arrived) mark.item = this.state.activeItem;
+    });
+    return mark;
   }
 
-  pickFor<T>(pick: () => T): T {
-    const claim = this.borrowed?.claim ?? this.claimHand();
-    const outer = this.actFor(claim);
-    this.borrowing = true;
+  private stillHolds(mark: HeldMark): boolean {
+    this.countBuilderClaim();
+    if (this.handOwner > mark.claim) return false;
+    const later = (run: () => void): boolean =>
+      this.pendingPicks.has(run) &&
+      (this.actionInputs.get(run)?.handClaim ?? this.followingClaims.get(run) ?? 0) > mark.claim;
+    return !this.queuedEdits.some(later) && !this.waitingBehindClick().some(later);
+  }
+
+  private dragClaim: number | null = null;
+
+  pickFor<T>(mark: HeldMark, pick: () => T): T {
+    const outer = this.actFor(mark.claim);
+    const outerDrag = this.dragClaim;
+    this.dragClaim = mark.claim;
     try {
       return pick();
     } finally {
-      this.borrowing = false;
+      this.dragClaim = outerDrag;
       this.actedFor(outer);
     }
   }
 
-  restoreHeld(id: string | null, mark: number, instead: string | null): void {
-    const borrowed = this.borrowed;
-    if (borrowed === null) return;
-    const restore = (): void => {
-      if (this.clickQueued()) {
-        const next = (): void => restore();
-        this.followingCutoffs.set(next, this.clickCutoff());
-        this.pendingPicks.add(next);
-        this.toolBehindClick(next);
-        return;
-      }
-      borrowed.open = false;
-      const { arrived } = borrowed;
-      const held = arrived === null ? id : arrived.id;
-      if (arrived === null && held === instead) return;
-      this.forgetPick();
-      this.chooseItemNow(held, held === null);
-    };
-    if (id !== null) this.pendingPicks.add(restore);
-    this.pickFor(() => {
-      this.settleEdit(restore);
-      if (mark !== this.trackPutDowns) this.putDownTrackInOrder();
+  private afterInputFor(mark: HeldMark, run: () => void): void {
+    const outer = this.actFor(mark.claim);
+    try {
+      this.afterInput(run);
+    } finally {
+      this.actedFor(outer);
+    }
+  }
+
+  whileHeld(mark: HeldMark, item: string, run: () => void): void {
+    this.afterInputFor(mark, () => {
+      const { activeItem } = this.state;
+      if (activeItem !== null && this.sameModel(activeItem, item)) run();
     });
+  }
+
+  releaseHeld(mark: HeldMark): void {
+    const borrowed = this.borrowed;
+    if (borrowed?.claim !== mark.claim || !borrowed.open) return;
+    borrowed.open = false;
+    if (borrowed.arrived) this.handOver(borrowed.owner, borrowed.item, false);
+  }
+
+  restoreHeld(mark: HeldMark, instead: string | null): void {
+    this.forgetPick();
+    this.afterInputFor(mark, () => {
+      const borrowed = this.borrowed?.claim === mark.claim ? this.borrowed : null;
+      if (borrowed !== null) borrowed.open = false;
+      if (mark.item !== instead || borrowed?.arrived === true)
+        this.chooseItemNow(mark.item, mark.item === null);
+    });
+    if (mark.trackPutDowns !== this.trackPutDowns) this.putDownTrackInOrder();
   }
 
   private putDownTrackInOrder(): void {
@@ -13651,7 +13708,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   claimHand(): number {
-    if (this.borrowing && this.borrowed !== null) return this.borrowed.claim;
     this.countBuilderClaim();
     return ++this.handClaims;
   }
@@ -13671,10 +13727,9 @@ export class Editor implements IEditor, IEditedWorld {
     const borrowed = this.borrowedOver(asked);
     if (borrowed !== null) {
       borrowed.owner = asked;
-      if (borrowed.open) {
-        borrowed.arrived = { id };
-        return;
-      }
+      borrowed.item = id;
+      borrowed.arrived = true;
+      if (borrowed.open) return;
     }
     const claim = borrowed?.claim ?? asked;
     if (this.handOwner > claim) return;
