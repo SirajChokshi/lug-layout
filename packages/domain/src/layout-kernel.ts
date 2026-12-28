@@ -2935,7 +2935,12 @@ export type ClosureKernel = Pick<
   | "closureRun"
   | "closureBlocker"
   | "closureDrop"
->;
+> & {
+  closureAskAhead?(
+    handle: number,
+    ask: (status: ClosureAhead["status"], query: Int32Array) => void,
+  ): void;
+};
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
