@@ -27,13 +27,14 @@ import {
   type Reason,
   type Subject,
 } from "@brr/schema/outcome";
-import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { REASON, REMEDY, SUBJECT } from "../outcomes/outcome-codes.ts";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
   HoverMateCount,
   HoverRefusalHit,
   PlacedModelView,
+  PlacementHover,
   SectionProfile,
 } from "./placement-hover.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -614,7 +615,7 @@ function hoverCounts(
 }
 
 export type Unsupported =
-  | { readonly kind: "tips"; readonly off: Subject | null }
+  | { readonly kind: "tips"; readonly off: PlacedModelView | null }
   | { readonly kind: "below-table" };
 
 function unsupportedReason(unsupported: Unsupported | null, yPlates: number): Reason {
@@ -623,7 +624,7 @@ function unsupportedReason(unsupported: Unsupported | null, yPlates: number): Re
   }
   switch (unsupported.kind) {
     case "tips":
-      return reasonFor(REASON.tipsOff, unsupported.off ? [unsupported.off] : []);
+      return reasonFor(REASON.tipsOff, unsupported.off ? namedWithLayer(unsupported.off) : []);
     case "below-table":
       return reasonFor(REASON.belowTable);
     default: {
@@ -650,21 +651,30 @@ export function hitReason(
   };
 }
 
+function placedSubject({ id, label, item }: PlacedModelView): Subject {
+  return { kind: PLACEMENT_SUBJECT, id, name: label || item };
+}
+
+function namedWithLayer(placed: PlacedModelView): Subject[] {
+  const model = placedSubject(placed);
+  return placed.hiddenLayer === undefined ? [model] : [model, placed.hiddenLayer];
+}
+
 function overlappedModel({ placed, hasCopies }: HoverRefusalHit): Subject {
-  const model: Subject = {
-    kind: PLACEMENT_SUBJECT,
-    id: placed.id,
-    name: placed.label || placed.item,
-  };
+  const model = placedSubject(placed);
   return hasCopies ? { ...model, at: placeOf(placed.pose) } : model;
 }
 
 function overlapped(hit: HoverRefusalHit): Subject[] {
-  const model = overlappedModel(hit);
+  const subjects = [overlappedModel(hit)];
   const piece = hit.inTheWay;
-  if (piece === null) return [model];
-  const kind = piece.of === "placed" ? PART_SUBJECT : SUBJECT.held;
-  return [model, { kind, id: String(piece.instance), name: piece.label }];
+  if (piece !== null) {
+    const kind = piece.of === "placed" ? PART_SUBJECT : SUBJECT.held;
+    subjects.push({ kind, id: String(piece.instance), name: piece.label });
+  }
+  const { hiddenLayer } = hit.placed;
+  if (hiddenLayer !== undefined) subjects.push(hiddenLayer);
+  return subjects;
 }
 
 function placeOf({ x, yPlates, z }: LatticePose): Place {
@@ -677,6 +687,57 @@ function placeOf({ x, yPlates, z }: LatticePose): Place {
 
 export function liftStrandsReason(stranded: Subject, plate?: Subject): Reason {
   return reasonFor(REASON.replaceStrands, plate ? [stranded, plate] : [stranded]);
+}
+
+function onHiddenLayers(
+  code: typeof REASON.standsOnHidden | typeof REASON.joinsHidden,
+  models: ReadonlyArray<PlacedModelView>,
+  told: Set<string>,
+): Reason[] {
+  const layers = new Map<Subject, Subject[]>();
+  for (const model of models) {
+    const layer = model.hiddenLayer;
+    if (layer === undefined || told.has(model.id)) continue;
+    told.add(model.id);
+    const subjects = layers.get(layer) ?? [];
+    subjects.push(placedSubject(model));
+    layers.set(layer, subjects);
+  }
+  return [...layers].map(([layer, subjects]) => ({
+    code,
+    subjects: [...subjects, layer],
+    remedies: [{ code: REMEDY.showLayer, subjects: [] }],
+  }));
+}
+
+export function hiddenFootingReasons({
+  restsOn,
+  mates,
+  bridges,
+  lifts,
+  seam = [],
+}: Pick<
+  PlacementHover,
+  "restsOn" | "mates" | "bridges" | "lifts" | "seam"
+>): ReadonlyArray<Reason> {
+  const told = new Set(lifts.map(({ id }) => id));
+  const trackJoined = seam.flatMap(({ partner, endsJoined }) =>
+    partner !== null && endsJoined > 0 ? [partner] : [],
+  );
+  const beside = new Set(trackJoined.map(({ id }) => id));
+  const joined = [
+    ...trackJoined,
+    ...mates.flatMap((mate) => (mate.joints > 0 ? mate.partners : [])),
+    ...bridges.flatMap((bridge) => (bridge.pin === null ? [] : bridge.partners)),
+  ];
+  return [
+    ...onHiddenLayers(
+      REASON.standsOnHidden,
+      restsOn.filter(({ id }) => !beside.has(id)),
+      told,
+    ),
+    ...onHiddenLayers(REASON.joinsHidden, joined, told),
+  ];
 }
 
 function connectorsOfKind(

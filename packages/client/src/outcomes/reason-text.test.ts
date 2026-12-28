@@ -10,6 +10,7 @@ import { PLAN_TRACK_REASON, PLAN_TRACK_REMEDY } from "@brr/domain";
 import {
   colourSubject,
   heldSubject,
+  hiddenLayerSubject,
   layerSubject,
   oldPartSubject,
   partSubject,
@@ -29,6 +30,8 @@ const garage = placement("1:0:2", "10264-1 Corner Garage");
 const curve = trackPieceSubject(2, "Train Track 9V Curved");
 const train = trainSubject("10205-1 Locomotive (2002)");
 const cottages = layerSubject(3, "Cottages");
+const ada = hiddenLayerSubject(2, "Ada");
+const showLayer = { remedies: [{ code: REMEDY.showLayer, subjects: [] }] };
 const held = { held: "3811 Baseplate 32 × 32, Green" };
 
 function reason(code: Reason["code"], subjects: ReadonlyArray<Subject> = [], extra = {}): Reason {
@@ -133,6 +136,47 @@ it.each<[Reason, string]>([
   ],
   [reason(ROAD_REASON.overlap, [], { count: 1 }), "Overlaps 1 stud of road"],
   [reason(ROAD_REASON.overlap, [], { count: 12 }), "Overlaps 12 studs of road"],
+  [
+    reason(CORE_REASON.collides, [plate, ada], showLayer),
+    'Overlaps another 3811 Baseplate 32 × 32, Green on hidden layer "Ada" · click its eye in Layers to show it',
+  ],
+  [
+    reason(CORE_REASON.collides, [garage, partSubject("1", "Brick 2 x 4"), ada]),
+    'Overlaps the Brick 2 × 4 of 10264-1 Corner Garage on hidden layer "Ada"',
+  ],
+  [
+    reason(CORE_REASON.collides, [garage, { kind: SUBJECT.held, id: "4", name: "Awning" }, ada]),
+    'Its Awning overlaps 10264-1 Corner Garage on hidden layer "Ada"',
+  ],
+  [
+    reason(REASON.standsOnHidden, [plate, ada]),
+    'It stands on another 3811 Baseplate 32 × 32, Green on hidden layer "Ada"',
+  ],
+  [
+    reason(REASON.joinsHidden, [cottage, garage, ada], showLayer),
+    'It joins my cottage and 10264-1 Corner Garage on hidden layer "Ada" · click its eye in Layers to show it',
+  ],
+  [
+    reason(REASON.tipsOff, [cottage, ada]),
+    'Would tip off my cottage on hidden layer "Ada", its weight isn\'t over what it stands on',
+  ],
+  [
+    reason(REASON.cannotSeatExactly, [cottage, ada]),
+    'Cannot seat exactly with my cottage on hidden layer "Ada": a connector there is tilted',
+  ],
+  [reason(TRACK_REASON.runsInto, [cottage, ada]), 'Runs into my cottage on hidden layer "Ada"'],
+  [
+    reason(TRACK_REASON.onStudlessTop, [garage, ada]),
+    'Would sit on 10264-1 Corner Garage on hidden layer "Ada" where it has no studs',
+  ],
+  [
+    reason(CORE_REASON.shapesPending, [garage, ada]),
+    'Waiting for part shapes to check it against 10264-1 Corner Garage on hidden layer "Ada"…',
+  ],
+  [
+    reason(CORE_REASON.shapeMissing, [garage, partSubject("ldraw:3001", "Brick 2 x 4"), ada]),
+    "Can't check it against 10264-1 Corner Garage on hidden layer \"Ada\": the shape of Brick 2 × 4 didn't load",
+  ],
 ])("says %j as a builder reads it", (said, line) => {
   expect(reasonLine(said, held)).toBe(line);
 });

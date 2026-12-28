@@ -545,6 +545,7 @@ import { ReusedBoxes } from "./reused-boxes.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import { SEAT_POSE_X, SEAT_POSE_Z, SEAT_X, SEAT_Z } from "./model-track-frame.ts";
 import {
+  hiddenFootingReasons,
   hitReason,
   liftStrandsReason,
   mateCounts,
@@ -566,6 +567,7 @@ import { tallyText } from "../commands/tool-hints.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
 import {
   colourSubject,
+  hiddenLayerSubject,
   layerSubject,
   layoutPieceSubject,
   ledBy,
@@ -6162,6 +6164,8 @@ export class Editor implements IEditor, IEditedWorld {
   private liftCheckedAt: LatticePose | null = null;
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
+  private readonly hiddenLayers = new Map<number, Subject>();
+  private readonly toldHidden = new WeakMap<Reason, Reason>();
   private readonly overlappedPartBoxes = new WeakMap<PlacedModel, Float64Array>();
   private readonly checkLiftedPose = (): void => {
     const connected = this.liftChecked;
@@ -13835,17 +13839,19 @@ export class Editor implements IEditor, IEditedWorld {
       );
       return check;
     }
-    check.trackBlock = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
-    const unjudged = check.trackBlock === null ? null : this.unjudgedTrackReason(check.trackBlock);
+    const block = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
+    check.trackBlock = block;
+    const unjudged = block === null ? null : this.unjudgedTrackReason(block);
     if (unjudged !== null) {
-      check.refusal = unjudged;
+      check.refusal = this.namingHiddenLayer(unjudged);
       return check;
     }
     if (train) {
-      check.refusal = check.trackBlock ? offRails(check.trackBlock) : this.awayFromRails();
+      check.refusal = block ? offRails(block) : this.awayFromRails();
       return check;
     }
-    check.refusal = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
+    const road = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
+    check.refusal = road ?? (block === null ? null : this.namingHiddenLayer(block));
     return check;
   }
 
@@ -16078,10 +16084,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private unsupportedOf(choice: PlacementChoice): Unsupported | null {
     switch (choice.footing) {
-      case "tips": {
-        const under = this.searchModels.get(choice.footedBy);
-        return { kind: "tips", off: under ? modelSubject(under) : null };
-      }
+      case "tips":
+        return { kind: "tips", off: this.placedViewOf(choice.footedBy) };
       case "below-table":
         return { kind: "below-table" };
       case "mated":
@@ -16183,7 +16187,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.unseatableCount,
     );
     const model = owner < 0 ? undefined : this.searchModels.get(owner);
-    return model === undefined ? null : reasonFor(REASON.cannotSeatExactly, [modelSubject(model)]);
+    if (model === undefined) return null;
+    return this.namingHiddenLayer(reasonFor(REASON.cannotSeatExactly, [modelSubject(model)]));
   }
 
   private readonly gatherUnseatable = (model: PlacedModel, owner: number): void => {
@@ -17608,20 +17613,38 @@ export class Editor implements IEditor, IEditedWorld {
   private placedViewOf(owner: number): PlacedModelView | null {
     const model = this.searchModels.get(owner);
     if (!model) return null;
-    const { x, z, yPlates, rot } = model.handle;
+    const { x, z, yPlates, rot, layer } = model.handle;
     const { id: item, label } = model.placeable;
+    const hiddenLayer = this.hiddenLayerOf(layer);
     const kept = this.placedViews.get(owner);
     if (
       kept !== undefined &&
       kept.handle === model.handle &&
       kept.view.item === item &&
-      kept.view.label === label
+      kept.view.label === label &&
+      kept.view.hiddenLayer === hiddenLayer
     ) {
       return kept.view;
     }
-    const view = { id: modelSubject(model).id, item, label, pose: { x, z, yPlates, rot } };
+    const id = modelSubject(model).id;
+    const pose = { x, z, yPlates, rot };
+    const view: PlacedModelView =
+      hiddenLayer === undefined
+        ? { id, item, label, pose }
+        : { id, item, label, pose, hiddenLayer };
     this.placedViews.set(owner, new KeptPlacedView(model.handle, view));
     return view;
+  }
+
+  private hiddenLayerOf(id: number): Subject | undefined {
+    const table = this.layers.table();
+    if (!table.isHidden(id)) return undefined;
+    const name = table.layer(id)?.name ?? "";
+    const known = this.hiddenLayers.get(id);
+    if (known !== undefined && known.name === name) return known;
+    const hidden = hiddenLayerSubject(id, name);
+    this.hiddenLayers.set(id, hidden);
+    return hidden;
   }
 
   private refusalHitAsset(overlap: OverlapHit): PartAsset | null {
@@ -18269,7 +18292,9 @@ export class Editor implements IEditor, IEditedWorld {
     const accepted = this.trackWorld.withoutLaid(skip.moving, () =>
       this.search.accepts(connected, pose, floor, this.tileChoice.overlap),
     );
-    if (block !== null) return { pose, replaces: replaces.length, joins: 0, refusal: block };
+    if (block !== null) {
+      return { pose, replaces: replaces.length, joins: 0, refusal: this.namingHiddenLayer(block) };
+    }
     if (!accepted) return null;
     this.modelInsert = { pose, replaces };
     return { pose, replaces: replaces.length, joins: insertion.joins, refusal: null };
@@ -19206,7 +19231,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.dropping = true;
     try {
-      this.placeAt(active, pose, lifted, eventTimeMs, pins.seated);
+      this.placeAt(active, pose, lifted, eventTimeMs, pins.seated, hiddenFootingReasons(placement));
     } finally {
       this.dropping = false;
     }
@@ -21502,8 +21527,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private withClearRemedy(cause: Reason): Reason {
+    if (cause.remedies !== undefined) return cause;
+    if (cause.subjects.at(-1)?.kind === SUBJECT.hiddenLayer) {
+      return { ...cause, remedies: [{ code: REMEDY.showLayer, subjects: [] }] };
+    }
     const [blocker, other] = cause.subjects;
-    if (cause.remedies !== undefined || blocker === undefined || other !== undefined) return cause;
+    if (blocker === undefined || other !== undefined) return cause;
     if (!CLEARED_BY_MOVING.has(cause.code) || !this.clearable(blocker)) return cause;
     return { ...cause, remedies: [{ code: CORE_REMEDY.clear, subjects: [] }] };
   }
@@ -21807,7 +21836,29 @@ export class Editor implements IEditor, IEditedWorld {
     const block = this.trackPlacementReason(placeable, pose, lifted);
     if (block === null) return null;
     const train = this.activeTrain !== null && this.active === placeable;
-    return this.unjudgedTrackReason(block) ?? (train ? offRails(block) : block);
+    const unjudged = this.unjudgedTrackReason(block);
+    return unjudged === null && train ? offRails(block) : this.namingHiddenLayer(unjudged ?? block);
+  }
+
+  private namingHiddenLayer(cause: Reason): Reason {
+    const named = cause.subjects[0];
+    const hidden = named === undefined ? undefined : this.hiddenLayerOfPlaced(named.kind, named.id);
+    if (hidden === undefined) return cause;
+    const known = this.toldHidden.get(cause);
+    if (known !== undefined && known.subjects.at(-1) === hidden) return known;
+    const told = { ...cause, subjects: [...cause.subjects, hidden] };
+    this.toldHidden.set(cause, told);
+    return told;
+  }
+
+  private hiddenLayerOfPlaced(kind: Subject["kind"], id: string): Subject | undefined {
+    if (kind === PLACEMENT_SUBJECT) {
+      const model = this.blockerModels.get(id);
+      return model === undefined ? undefined : this.hiddenLayerOf(model.handle.layer);
+    }
+    if (kind !== SUBJECT.trackPiece) return undefined;
+    const drawing = this.trackWorld.drawing();
+    return drawing ? this.hiddenLayerOf(drawing.placementLayer(Number(id))) : undefined;
   }
 
   private unjudgedTrackReason(block: TrackBlock): Reason | null {
@@ -22360,6 +22411,7 @@ export class Editor implements IEditor, IEditedWorld {
     { lifted, refill }: LiftedClick,
     eventTimeMs: number,
     seated: ReadonlyArray<PlacementPose>,
+    footing: ReadonlyArray<Reason>,
   ): void {
     const grouping = seated.length > 0 ? this.pinGroup(placeable.label) : null;
     const group = grouping?.groups[0] ?? null;
@@ -22390,7 +22442,8 @@ export class Editor implements IEditor, IEditedWorld {
     const applied = this.history.commit("place", requests, change, null, grouping);
     this.noteJoiningPins(applied, pinned.length);
     this.keepPlacedChain(placeable.id);
-    this.show(applied, eventTimeMs);
+    const extra = footing.length === 0 ? null : { changes: [], reasons: footing };
+    this.show(applied, eventTimeMs, undefined, undefined, extra);
   }
 
   private noteJoiningPins(edit: AppliedEdit, pins: number): ReadonlySet<PlacementRef> {
@@ -32556,7 +32609,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? this.groupTrackBlock(placeable, pose, checked++)
         : this.trackPlacementReason(placeable, pose, exempt, skip);
       if (track !== null) {
-        const cause = this.unjudgedTrackReason(track) ?? track;
+        const cause = this.namingHiddenLayer(this.unjudgedTrackReason(track) ?? track);
         return this.refusedFor(placeable.id, pose, cause, NO_ROAD_CELLS, placeable.label);
       }
       const road = grouped
@@ -32669,7 +32722,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!blocked) continue;
       const label = this.pieceLabel(member);
       const at = { ...latticeCentre(track.pieceBox(member.piece, pose)), rot: 0 };
-      return this.refusedFor(this.pieceItem(member.piece), at, blocked, NO_ROAD_CELLS, label);
+      const cause = this.namingHiddenLayer(blocked);
+      return this.refusedFor(this.pieceItem(member.piece), at, cause, NO_ROAD_CELLS, label);
     }
     return null;
   }
