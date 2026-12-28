@@ -1239,7 +1239,12 @@ export class LayoutSession {
       if (this.engineAnswers()) throw error;
       return;
     }
-    this.engineAnswers();
+    if (this.engineAnswers()) this.requestShapes();
+  }
+
+  private requestShapes(): void {
+    const wanted = this.search.wantedShapes(this.bodies);
+    if (wanted.length > 0) this.reply({ kind: "shapesWanted", wanted });
   }
 
   private handleRequest(request: LayoutRequest): void {
@@ -1304,7 +1309,9 @@ export class LayoutSession {
       if (this.engineAnswers()) throw error;
       return false;
     }
-    return this.engineAnswers() && busy;
+    if (!this.engineAnswers()) return false;
+    this.requestShapes();
+    return busy;
   }
 
   private driveStep(deadlineMs: number, budget: number): boolean {
@@ -2448,7 +2455,7 @@ export class LayoutSession {
       if (this.engineAnswers()) throw error;
       return;
     }
-    this.engineAnswers();
+    if (this.engineAnswers()) this.requestShapes();
   };
 
   private turnFollowUp(generation: number, args: Float64Array, turnWalkOwed: number): void {

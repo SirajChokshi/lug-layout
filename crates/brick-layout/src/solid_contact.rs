@@ -6,6 +6,7 @@ mod surface_tree;
 
 use std::cell::OnceCell;
 
+use brick_math::identify::IDENTIFY_LDU;
 use face_planes::FacePlanes;
 use ray_grid::RayGrid;
 use surface_tree::SurfaceTree;
@@ -123,6 +124,30 @@ impl Engagement {
         self.radius = outer;
         self.reach += pin;
         self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JointSpan {
+    pub from: [f64; AXES],
+    pub to: [f64; AXES],
+    pub radius: f64,
+}
+
+impl JointSpan {
+    fn holds(&self, p: Point) -> bool {
+        let line = [0, 1, 2].map(|k| self.to[k] - self.from[k]);
+        let from = [0, 1, 2].map(|k| p[k] - self.from[k]);
+        let dot = |a: Point, b: Point| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let length = dot(line, line).sqrt();
+        if length == 0.0 {
+            return false;
+        }
+        let along = dot(from, line) / length;
+        let across = [0, 1, 2].map(|k| from[k] - line[k] * along / length);
+        along >= -IDENTIFY_LDU
+            && along <= length + IDENTIFY_LDU
+            && dot(across, across).sqrt() <= self.radius + IDENTIFY_LDU
     }
 }
 
@@ -273,6 +298,7 @@ pub struct SolidTable {
     scratch: Scratch,
     verdicts: Vec<Verdict>,
     waived: std::collections::HashMap<Vec<u64>, bool>,
+    outside: std::collections::HashMap<Vec<u64>, bool>,
 }
 
 impl SolidTable {
@@ -297,6 +323,7 @@ impl SolidTable {
             scratch: Scratch::default(),
             verdicts: vec![EMPTY_VERDICT; VERDICT_SLOTS],
             waived: std::collections::HashMap::new(),
+            outside: std::collections::HashMap::new(),
         }
     }
 
@@ -312,6 +339,7 @@ impl SolidTable {
         if self.parts[part].is_some() {
             self.verdicts.fill(EMPTY_VERDICT);
             self.waived.clear();
+            self.outside.clear();
         }
         self.probes[part] = Vec::new();
         let first = first_ray(&self.rays);
@@ -464,9 +492,13 @@ impl SolidTable {
                 let q = &moved[index];
                 if triangle_bounds_meet(p, q) && triangles_cross(p, q) {
                     if let Some(w) = waiver {
-                        let inside = crossing_points(p, q)
-                            .into_iter()
-                            .all(|local| w.holds(posed_point(ma, local)));
+                        let held = |local: Point| w.holds(posed_point(ma, local));
+                        let mut hits = edge_hits(p, q).peekable();
+                        let inside = if hits.peek().is_none() {
+                            held(centroid(p))
+                        } else {
+                            hits.all(held)
+                        };
                         if inside {
                             continue;
                         }
@@ -499,12 +531,49 @@ impl SolidTable {
                 return Some(crosses);
             }
         }
-        let crosses = self.cross_relative(a, b, &b_to_a, &a_to_b);
+        let crosses = self.cross_relative(a, b, &b_to_a, &a_to_b, None);
         self.verdicts[slot] = Verdict {
             parts,
             relative,
             crosses: Some(crosses),
         };
+        Some(crosses)
+    }
+
+    pub fn cross_outside(
+        &mut self,
+        a: usize,
+        ma: &Matrix,
+        b: usize,
+        mb: &Matrix,
+        joints: &[JointSpan],
+    ) -> Option<bool> {
+        if !self.holds(a) || !self.holds(b) {
+            return None;
+        }
+        let mut key = waiver_key(a, ma, b, mb, None);
+        for joint in joints {
+            key.extend(joint.from.iter().chain(&joint.to).map(|v| v.to_bits()));
+            key.push(joint.radius.to_bits());
+        }
+        if let Some(&known) = self.outside.get(&key) {
+            return Some(known);
+        }
+        let (inverse_a, inverse_b) = (invert_affine(ma)?, invert_affine(mb)?);
+        let crosses = self.cross_relative(
+            a,
+            b,
+            &compose_affine(&inverse_a, mb),
+            &compose_affine(&inverse_b, ma),
+            Some(&Joints {
+                to_world: ma,
+                joints,
+            }),
+        );
+        if self.outside.len() >= WAIVED_CACHE {
+            self.outside.clear();
+        }
+        self.outside.insert(key, crosses);
         Some(crosses)
     }
 
@@ -520,7 +589,15 @@ impl SolidTable {
         loaded_a.surface().gap(loaded_b.surface(), &b_to_a, reach)
     }
 
-    fn cross_relative(&mut self, a: usize, b: usize, b_to_a: &Matrix, a_to_b: &Matrix) -> bool {
+    fn cross_relative(
+        &mut self,
+        a: usize,
+        b: usize,
+        b_to_a: &Matrix,
+        a_to_b: &Matrix,
+        joints: Option<&Joints<'_>>,
+    ) -> bool {
+        let in_a_joint = |p: Point| joints.is_some_and(|joints| joints.hold(p));
         let Self {
             rays,
             primitives,
@@ -584,11 +661,15 @@ impl SolidTable {
             moved,
             moved_boxes,
             moved_blocks,
+            joints,
         ) {
             return true;
         }
         for (q, &t) in moved.iter().zip(moved_from.iter()) {
             let centre = centroid(q);
+            if in_a_joint(centre) {
+                continue;
+            }
             let own = &mut probes[b];
             if crosses_from_face(&shared, loaded_b, own, t, loaded_a, b_to_a, centre) {
                 return true;
@@ -596,6 +677,9 @@ impl SolidTable {
         }
         for &t in kept.iter() {
             let point = centroid(&solid_a.triangles[t]);
+            if in_a_joint(point) {
+                continue;
+            }
             let centre = transform_point(a_to_b, point[0], point[1], point[2]);
             let own = &mut probes[a];
             if crosses_from_face(&shared, loaded_a, own, t, loaded_b, a_to_b, centre) {
@@ -653,18 +737,40 @@ fn segment_hits(from: Point, to: Point, t: &Triangle) -> Option<Point> {
         .then(|| [0, 1, 2].map(|k| from[k] + d[k] * along))
 }
 
-fn crossing_points(p: &Triangle, q: &Triangle) -> Vec<Point> {
+fn edge_hits<'a>(p: &'a Triangle, q: &'a Triangle) -> impl Iterator<Item = Point> + 'a {
     let corner = |t: &Triangle, v: usize| [t[v * AXES], t[v * AXES + 1], t[v * AXES + 2]];
-    let mut points = Vec::new();
-    for v in 0..AXES {
+    (0..AXES).flat_map(move |v| {
         let n = (v + 1) % AXES;
-        points.extend(segment_hits(corner(p, v), corner(p, n), q));
-        points.extend(segment_hits(corner(q, v), corner(q, n), p));
+        segment_hits(corner(p, v), corner(p, n), q)
+            .into_iter()
+            .chain(segment_hits(corner(q, v), corner(q, n), p))
+    })
+}
+
+struct Joints<'a> {
+    to_world: &'a Matrix,
+    joints: &'a [JointSpan],
+}
+
+impl Joints<'_> {
+    fn world(&self, p: Point) -> Point {
+        posed_point(self.to_world, p)
     }
-    if points.is_empty() {
-        points.push(centroid(p));
+
+    fn hold(&self, p: Point) -> bool {
+        let p = self.world(p);
+        self.joints.iter().any(|joint| joint.holds(p))
     }
-    points
+
+    fn hold_crossing(&self, p: &Triangle, q: &Triangle) -> bool {
+        let Some(first) = edge_hits(p, q).next().map(|hit| self.world(hit)) else {
+            return false;
+        };
+        self.joints
+            .iter()
+            .filter(|joint| joint.holds(first))
+            .any(|joint| edge_hits(p, q).all(|hit| joint.holds(self.world(hit))))
+    }
 }
 
 const WAIVED_CACHE: usize = 4096;
@@ -1230,6 +1336,7 @@ fn faces_cross(
     moved: &[Triangle],
     moved_boxes: &[Bounds],
     moved_blocks: &[Bounds],
+    joints: Option<&Joints<'_>>,
 ) -> bool {
     let blocks = moved.chunks(BLOCK).zip(moved_boxes.chunks(BLOCK));
     let blocks = moved_blocks.iter().zip(blocks);
@@ -1241,7 +1348,11 @@ fn faces_cross(
         for (_, (near, boxes)) in near {
             for &t in own {
                 let (p, p_box) = (&triangles[t], &triangle_boxes[t]);
-                let meets = |(q, q_box)| bounds_overlap(p_box, q_box) && triangles_cross(p, q);
+                let meets = |(q, q_box)| {
+                    bounds_overlap(p_box, q_box)
+                        && triangles_cross(p, q)
+                        && !joints.is_some_and(|joints| joints.hold_crossing(p, q))
+                };
                 if near.iter().zip(boxes).any(meets) {
                     return true;
                 }

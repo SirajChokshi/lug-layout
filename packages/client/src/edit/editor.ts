@@ -181,6 +181,7 @@ import {
   type OverlapHit,
   type PartSink,
   type PartSolid,
+  type WantedShape,
   PartTally,
   type PlacementChoice,
   type PlacementContents,
@@ -519,13 +520,13 @@ import {
   SETTLE_MOVED,
   SETTLE_POSE,
   SLANTED_JOINT_FLOATS,
-  SLANTED_PART_FLOATS,
   SEAT_TURN,
   SlantedSeatQuery,
   type SlantedEngine,
   packedHasSlanted,
   slantedRebuild,
   type SlantedRebuild,
+  posedParts,
 } from "../layout/kernel-slanted.ts";
 import { HeldSides } from "./held-sides.ts";
 import { withStreetMarks } from "./held-streets.ts";
@@ -2484,6 +2485,13 @@ interface TippedFrom {
   readonly source: string;
   readonly model: ModelConnectors;
   readonly orientation: number;
+}
+
+interface BodyShapes {
+  readonly item: string;
+  placeable: Placeable;
+  readonly parts: Set<number>;
+  readonly supplied: Set<number>;
 }
 
 interface TipTried {
@@ -6927,6 +6935,11 @@ export class Editor implements IEditor, IEditedWorld {
   private slantedSourcesPending = 0;
   private slantedPartsCount = 0;
   private readonly slantedParts = new WeakMap<object, Placeable>();
+  private readonly joinedShapes = {
+    bodies: new Map<number, BodyShapes>(),
+    released: new Map<number, Placeable>(),
+    owed: false,
+  };
   private readonly slantedIds = new Set<string>();
   private readonly slantedModels = new WeakSet<object>();
   private slantedPartsStaged = -1;
@@ -7201,6 +7214,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.pendingCompletion("interaction") !== "",
     );
     layoutLink.onAnswers(this.layoutAnswered);
+    layoutLink.onShapesWanted((wanted) => void this.loadShapes(wanted));
     layoutLink.onFailure(this.layoutFailed);
     catalog.onSwap(async (previous, next) => {
       await this.undrawnMerged(previous, next);
@@ -7212,6 +7226,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
       if (this.trackWorld.solidsAwaited())
         void Promise.resolve().then(() => this.trackSolidsArrived());
+      if (this.joinedShapes.owed) void Promise.resolve().then(() => this.supplyShapes());
     });
     plans.subscribe(() => this.plansChanged());
     this.update({ activePlan: plans.activePlanId() });
@@ -9653,6 +9668,7 @@ export class Editor implements IEditor, IEditedWorld {
     const previous = this.connected.get(checked.id);
     if (previous !== undefined) {
       this.layoutLink.slantedRelease(previous);
+      this.releaseShapes(this.layoutLink.bodyId(previous), checked);
       this.slantedBodies.delete(previous.studs.model);
       this.slantedSources.delete(previous.studs.model);
       this.slantedParts.delete(previous.studs.model);
@@ -14754,24 +14770,17 @@ export class Editor implements IEditor, IEditedWorld {
       const model = connected.studs.model;
       const placeable = this.slantedParts.get(model);
       if (placeable === undefined || !this.slantedIds.has(placeable.id)) continue;
-      const { count, partIndex, matrices } = placeable.partTransforms;
-      const parts = new Float64Array(1 + count * SLANTED_PART_FLOATS);
       const ready: Array<readonly [number, PartSolid]> = [];
-      parts[0] = count;
+      const { count, partIndex } = placeable.partTransforms;
       for (let i = 0; i < count; i++) {
         const part = partIndex[i] ?? 0;
-        const at = 1 + i * SLANTED_PART_FLOATS;
-        parts[at] = part;
-        parts.set(matrices.subarray(i * 12, i * 12 + 12), at + 1);
         const state = solids.readiness(part);
         if (state === "ready") ready.push([part, solids.solid(part)]);
         else if (state === "loading") waiting.add(part);
       }
-      this.layoutLink.slantedParts(connected, parts, ready);
+      this.search.supplyShapes(connected, posedParts(placeable.partTransforms), ready);
     }
-    this.search.shapesChanged();
-    this.facts.noteShapesArrived();
-    this.queueFactFlush();
+    this.shapesArrived();
     void Promise.resolve().then(() => this.refreshPreview(this.replayOrRehoverNow));
     if (waiting.size > 0) {
       void this.catalog.loadPartSolids(waiting).then(() => {
@@ -14781,6 +14790,86 @@ export class Editor implements IEditor, IEditedWorld {
         }
       });
     }
+  }
+
+  private releaseShapes(body: number, placeable: Placeable): void {
+    this.joinedShapes.released.set(body, placeable);
+    this.joinedShapes.bodies.get(body)?.supplied.clear();
+  }
+
+  private reconnectShapes(connected: Connected, placeable: Placeable): void {
+    const body = this.layoutLink.bodyId(connected);
+    for (const [id, released] of this.joinedShapes.released) {
+      if (released.id === placeable.id) this.joinedShapes.released.delete(id);
+    }
+    const shapes = this.joinedShapes.bodies.get(body);
+    if (shapes === undefined) return;
+    shapes.placeable = placeable;
+    this.joinedShapes.owed = true;
+    void Promise.resolve().then(() => this.supplyShapes());
+  }
+
+  private async loadShapes(wanted: ReadonlyArray<WantedShape>): Promise<void> {
+    const loading = new Set<number>();
+    const items = new Map(this.joinedShapes.released);
+    for (const connected of this.connected.values()) {
+      const placeable = this.slantedParts.get(connected.studs.model);
+      if (placeable !== undefined) items.set(this.layoutLink.bodyId(connected), placeable);
+    }
+    for (const { body, instance } of wanted) {
+      const placeable = items.get(body);
+      const part = placeable?.partTransforms.partIndex[instance];
+      if (placeable === undefined || part === undefined) continue;
+      let shapes = this.joinedShapes.bodies.get(body);
+      if (shapes === undefined) {
+        shapes = { item: placeable.id, placeable, parts: new Set(), supplied: new Set() };
+        this.joinedShapes.bodies.set(body, shapes);
+      }
+      shapes.parts.add(part);
+      shapes.supplied.delete(part);
+      loading.add(part);
+    }
+    if (loading.size === 0) return;
+    await this.catalog.loadPartSolids(loading);
+    this.joinedShapes.owed = true;
+    this.supplyShapes();
+  }
+
+  private supplyShapes(): void {
+    if (!this.joinedShapes.owed || this.layoutModule.status.state !== "loaded") return;
+    const solids = this.catalog.partSolids();
+    this.joinedShapes.owed = false;
+    let supplied = false;
+    for (const [body, shapes] of this.joinedShapes.bodies) {
+      if (shapes.supplied.size === shapes.parts.size) continue;
+      const connected = this.connected.get(shapes.item);
+      if (connected === undefined || this.layoutLink.bodyId(connected) !== body) continue;
+      const ready: Array<readonly [number, PartSolid]> = [];
+      for (const part of shapes.parts) {
+        if (shapes.supplied.has(part)) continue;
+        if (solids.readiness(part) !== "ready") {
+          this.joinedShapes.owed = true;
+          continue;
+        }
+        shapes.supplied.add(part);
+        ready.push([part, solids.solid(part)]);
+      }
+      if (ready.length === 0) continue;
+      this.search.supplyShapes(connected, posedParts(shapes.placeable.partTransforms), ready);
+      supplied = true;
+    }
+    if (!supplied) return;
+    this.shapesArrived();
+    this.replayShapesWaits();
+    this.refreshPreview(this.replayOrRehoverNow);
+  }
+
+  private shapesArrived(): void {
+    this.search.shapesChanged();
+    this.tipThatMisfits = null;
+    this.facts.noteShapesArrived();
+    this.queueFactFlush();
+    this.forgetWaitingAim();
   }
 
   private leaveSlanted(
@@ -34882,6 +34971,7 @@ export class Editor implements IEditor, IEditedWorld {
       } else this.layoutLink.slantedHold(connected, raw, slanted, rebuild);
       this.slantedParts.set(connected.studs.model, placeable);
       this.slantedPartsCount++;
+      if (this.joinedShapes.released.size > 0) this.reconnectShapes(connected, placeable);
       this.noteStudShapes(placeable, connected.model);
       this.warmUnseatable(placeable, connected.model);
     }

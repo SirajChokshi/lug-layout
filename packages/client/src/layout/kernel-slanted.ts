@@ -1,9 +1,9 @@
-import type { ConnectorTable, PackedSlanted } from "@brr/domain";
+import type { ConnectorTable, PackedSlanted, PartInstances } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 
 export const SLANTED_CONNECTOR_FLOATS = 11;
 export const SLANTED_JOINT_FLOATS = 7;
-export const SLANTED_PART_FLOATS = 13;
+const SLANTED_PART_FLOATS = 13;
 const SEAT_HEADER_FLOATS = 13;
 const PLACED_POSE_FLOATS = 7;
 const MATRIX_FLOATS = 12;
@@ -96,6 +96,17 @@ export function slantedRebuild(
   instances: SlantedSource,
 ): SlantedRebuild {
   return () => packedSlanted(tables, instances);
+}
+
+export function posedParts({ count, partIndex, matrices }: PartInstances): Float64Array {
+  const parts = new Float64Array(1 + count * SLANTED_PART_FLOATS);
+  parts[0] = count;
+  for (let i = 0; i < count; i++) {
+    const at = 1 + i * SLANTED_PART_FLOATS;
+    parts[at] = partIndex[i] ?? 0;
+    parts.set(matrices.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS), at + 1);
+  }
+  return parts;
 }
 
 export function packedHasSlanted(packed: PackedSlanted): boolean {

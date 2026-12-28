@@ -406,7 +406,8 @@ impl StudLatticeFinder {
         pose: LatticePose,
         partner: i32,
         probes: &mut Probes,
-        mut spans: impl FnMut(&StudMate) -> bool,
+        whole: impl Fn(&StudMate) -> bool,
+        one: impl Fn(&StudMate) -> bool,
     ) -> Result<bool, StudLatticeError> {
         let reached = reach(pose)?;
         self.with_phases(held, |finder, phases| {
@@ -422,10 +423,6 @@ impl StudLatticeFinder {
                 let Some(first) = members.first() else {
                     continue;
                 };
-                let sample = engagement.mate(group, &at, first, partner);
-                if !spans(&sample) {
-                    continue;
-                }
                 let plane = &finder.planes[engagement.plane as usize].cells;
                 probes.planes_scanned += 1;
                 if plane.count_under(
@@ -438,18 +435,19 @@ impl StudLatticeFinder {
                 {
                     continue;
                 }
+                let all = whole(&engagement.mate(group, &at, first, partner));
                 for member in members {
                     let (x, z) = (at.cell_x + member.cell_x, at.cell_z + member.cell_z);
-                    match plane.owner_at(x, z) {
-                        CellOwner::Nobody => {}
-                        CellOwner::Sole(owner) if owner == partner => return true,
-                        CellOwner::Sole(_) => {}
+                    let met = match plane.owner_at(x, z) {
+                        CellOwner::Nobody => false,
+                        CellOwner::Sole(owner) => owner == partner,
                         CellOwner::Stacked => {
                             plane.stacked_owners(x, z, &mut owners);
-                            if owners.contains(&partner) {
-                                return true;
-                            }
+                            owners.contains(&partner)
                         }
+                    };
+                    if met && (all || one(&engagement.mate(group, &at, member, partner))) {
+                        return true;
                     }
                 }
             }

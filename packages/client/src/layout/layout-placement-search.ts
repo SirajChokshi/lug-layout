@@ -19,6 +19,7 @@ import {
   type ModelTrackPiece,
   type OverlapHit,
   type PartInstances,
+  type PartSolid,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
@@ -72,6 +73,11 @@ export interface IPlacementSearch {
   insertFixed(owner: number, model: ModelConnectors): void;
   removeFixed(owner: number): void;
   clear(): void;
+  supplyShapes(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void;
   search(
     body: PlacementBody,
     window: PlacementWindow,
@@ -332,6 +338,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.edits++;
     this.link.editWords().push(owner);
     this.link.edit(LAYOUT_EDIT.removeFixed);
+  }
+
+  supplyShapes(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void {
+    this.link.slantedParts(body, parts, solids);
   }
 
   clear(): void {
