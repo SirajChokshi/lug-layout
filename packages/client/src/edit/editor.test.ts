@@ -831,9 +831,9 @@ async function startEditor(
   untilOpen = true,
 ) {
   const backend = new HeadlessBackend();
-  let scheduled: FrameRequestCallback | null = null;
+  let scheduled = new Set<FrameRequestCallback>();
   const ownSlot: FrameSlot = (callback) => {
-    scheduled = callback;
+    scheduled.add(callback);
   };
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     const slot = frameSlotOfCallback.get(callback) ?? ownSlot;
@@ -897,10 +897,11 @@ async function startEditor(
     if (!(fetcher instanceof HeldText)) await container.get(HOLE_PINS).start();
   }
   const frame = async (): Promise<void> => {
-    const callback = scheduled;
-    if (!callback) throw new Error("no frame is scheduled");
-    scheduled = null;
-    callback(performance.now());
+    const callbacks = scheduled;
+    if (callbacks.size === 0) throw new Error("no frame is scheduled");
+    scheduled = new Set();
+    const now = performance.now();
+    for (const callback of callbacks) callback(now);
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
   return {
