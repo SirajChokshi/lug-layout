@@ -67003,6 +67003,40 @@ describe("names and owners", () => {
     });
   });
 
+  it("moves the models and the track of a pasted group to the builder the copy is given, except a model with its own owner, and leaves the group it came from alone", async () => {
+    const { editor, backend, container, owner: maria } = await placedCottages();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const tomas = roster.add("Tomas");
+    const lena = roster.add("Lena");
+    if (!tomas.ok || !lena.ok) throw new Error("the builders weren't added");
+    selectAt(editor, backend, 400, 0);
+    editor.labelSelection({ owner: lena.value }, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [0, 400], [320, 400]);
+    editor.chooseItem(null);
+    editor.selectAll();
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Street", owner: maria }, 0);
+    const track = editor.dump().laidTrack.length;
+    const holdings = () =>
+      [maria, tomas.value, lena.value].map((builder) => editor.builderHoldings().get(builder));
+
+    editor.copySelection();
+    editor.pasteClipboard();
+    clickGround(editor, backend, 200, 2_000);
+    editor.cancelGesture();
+    const pasted = holdings();
+    editor.labelSelection({ owner: tomas.value }, 0);
+
+    expect(track).toBeGreaterThan(0);
+    expect(pasted).toEqual([{ models: 2, track: 2 * track }, undefined, { models: 2, track: 0 }]);
+    expect(holdings()).toEqual([
+      { models: 1, track },
+      { models: 1, track },
+      { models: 2, track: 0 },
+    ]);
+  });
+
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);
