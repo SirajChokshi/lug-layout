@@ -52,7 +52,7 @@ it("keeps my clip stand while my flagpole leans in its tilted clip with nothing 
   await vi.waitFor(
     () => {
       editor.pointerMove(0, 0);
-      expect(editor.snapshot().hover?.placement).toMatchObject({ accepted: true, joints: 1 });
+      expect(editor.snapshot().hover?.placement).toMatchObject({ accepted: true, joints: 2 });
     },
     { timeout: 60_000 },
   );

@@ -200,7 +200,6 @@ pub struct BodyWorld {
 
 struct SlantedBody {
     connectors: Vec<SlantedConnector>,
-    slanted_connectors: Vec<SlantedConnector>,
     grid: crate::slanted::SlantedGrid,
 }
 
@@ -274,28 +273,16 @@ impl BodyWorld {
                 .get(c.shape as usize)
                 .is_some_and(crate::slanted::round_only)
         });
-        let grid = crate::slanted::SlantedGrid::bounds_of(&connectors);
+        let grid = crate::slanted::SlantedGrid::of(&connectors, shapes);
         for placed in self.placed.values_mut().filter(|placed| placed.key == key) {
-            placed.slanted_world = Some(crate::slanted::SlantedGrid::posed_with(
-                &connectors,
-                SeatPose {
-                    x: placed.pose.x,
-                    z: placed.pose.z,
-                    y_plates: placed.pose.y_plates,
-                    rot: placed.pose.rot,
-                },
-                Some(shapes),
-            ));
+            placed.slanted_world = Some(grid.posed(SeatPose {
+                x: placed.pose.x,
+                z: placed.pose.z,
+                y_plates: placed.pose.y_plates,
+                rot: placed.pose.rot,
+            }));
         }
-        let slanted_connectors = connectors.iter().filter(|c| c.slanted).copied().collect();
-        self.slanted.insert(
-            key,
-            SlantedBody {
-                connectors,
-                slanted_connectors,
-                grid,
-            },
-        );
+        self.slanted.insert(key, SlantedBody { connectors, grid });
         Ok(())
     }
 
@@ -406,7 +393,7 @@ impl BodyWorld {
                 }
                 if !posed_held {
                     crate::slanted::pose_slanted(
-                        &mine.slanted_connectors,
+                        mine.grid.connectors(),
                         held_pose,
                         shapes,
                         held_posed,
@@ -521,15 +508,12 @@ impl BodyWorld {
                 sequence: self.sequence,
                 extent,
                 slanted_world: self.slanted.get(&body).map(|slanted| {
-                    crate::slanted::SlantedGrid::posed_at(
-                        &slanted.connectors,
-                        SeatPose {
-                            x: pose.x,
-                            z: pose.z,
-                            y_plates: pose.y_plates,
-                            rot: pose.rot,
-                        },
-                    )
+                    slanted.grid.posed(SeatPose {
+                        x: pose.x,
+                        z: pose.z,
+                        y_plates: pose.y_plates,
+                        rot: pose.rot,
+                    })
                 }),
             },
         );
