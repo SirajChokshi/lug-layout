@@ -677,6 +677,11 @@ export type RoadCall =
 
 export const NO_ENVELOPE_BODY = -1;
 
+export interface FollowedEnvelope {
+  readonly handle: number;
+  readonly jobs: Uint32Array;
+}
+
 export type EnvelopeCall =
   | { readonly op: "guideway"; readonly handle: number; readonly guideway: KernelGuideway }
   | {
@@ -684,6 +689,7 @@ export type EnvelopeCall =
       readonly handle: number;
       readonly guideway: number;
       readonly sections: ReadonlyArray<KernelTrainSection>;
+      readonly follows: FollowedEnvelope | null;
     }
   | {
       readonly op: "check";
@@ -691,6 +697,7 @@ export type EnvelopeCall =
       readonly job: number;
       readonly parts: EnvelopeParts;
       readonly each?: true;
+      readonly forget?: true;
       readonly budget: number;
       readonly units: number;
     }
@@ -725,6 +732,7 @@ export type EnvelopeReply =
       readonly made: boolean;
       readonly failed: string | null;
     }
+  | { readonly kind: "standing"; readonly handle: number; readonly jobs: Uint32Array }
   | {
       readonly kind: "clearance";
       readonly job: number;

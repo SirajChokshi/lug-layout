@@ -1736,6 +1736,7 @@ export class KernelSearchWorld {
 
   envelopeCheckStart(
     envelope: number,
+    job: number,
     parts: EnvelopeParts,
     bodies: ReadonlyArray<WorldBody | null>,
     model: number,
@@ -1746,6 +1747,7 @@ export class KernelSearchWorld {
     const keys = bodies.map((body) => (body ? this.bodyKey(body) : 0));
     return this.kernel.envelopeCheckStart(
       envelope,
+      job,
       parts,
       this.bodies,
       keys,
