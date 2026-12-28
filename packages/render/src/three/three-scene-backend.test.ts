@@ -1446,6 +1446,58 @@ it("gives a chunk the same edge ids whether its far mesh arrived before it was s
   ]);
 });
 
+function printedBackend(): ThreeSceneBackend {
+  const body = triangle(20);
+  const indices = Uint32Array.of(0, 1, 2);
+  const printed: PartAsset = {
+    ...part("printed", 20),
+    mesh: {
+      ...body,
+      groups: [
+        ...body.groups,
+        { ldrawColor: RED, indices },
+        { ldrawColor: TRANSLUCENT_RED, indices },
+      ],
+    },
+  };
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [printed, part("plain", 40)], studPrimitives: [stud()] },
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANSLUCENT_RED, { srgb: 0xc80000, alpha: TRANSLUCENT }],
+    ]),
+  });
+  return backend;
+}
+
+const PRINTED_PLAIN_AND_STUD: ChunkInstances = {
+  ...partsAndStudAt(0, 0),
+  partIndex: Uint16Array.of(0, 1),
+};
+
+it.each<ChunkTier | "untiered">(["untiered", "near", "mid"])(
+  "gives a part's body and its opaque print one edge id at %s, and its see-through print, the next part and the studs their own",
+  (tier) => {
+    const backend = printedBackend();
+    if (tier !== "untiered") backend.setFarStuds([stud()]);
+    backend.setChunk(1, PRINTED_PLAIN_AND_STUD);
+
+    if (tier !== "untiered") backend.forceTier(tier);
+
+    expect(drawnEdgeIds(backend)).toEqual([2048, 2048, 4096, 6144, 8192]);
+  },
+);
+
+it("gives a held part's body and its prints one edge id", () => {
+  const backend = printedBackend();
+
+  backend.setGhost(PRINTED_PLAIN_AND_STUD);
+
+  expect(drawnEdgeIds(backend)).toEqual([2362496, 2362496, 2362496, 2364544, 2366592]);
+});
+
 const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
   IDENTITY,
   TILTED,
