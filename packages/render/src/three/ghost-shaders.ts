@@ -183,6 +183,10 @@ export class GhostShaders {
     for (const input of INPUTS) host.input.addEventListener(input, stirred, { passive: true });
   }
 
+  get stirred(): boolean {
+    return performance.now() - this.stirredAt < QUIET_MS;
+  }
+
   prepare(looks: ReadonlyArray<MaterialLook>): void {
     for (const look of looks) {
       const shader = shaderOf(look);
@@ -262,10 +266,7 @@ export class GhostShaders {
 
   private async quiet(): Promise<void> {
     await after(GAP_MS);
-    while (
-      !this.host.lost() &&
-      (this.host.busy() || performance.now() - this.stirredAt < QUIET_MS)
-    ) {
+    while (!this.host.lost() && (this.host.busy() || this.stirred)) {
       await after(QUIET_MS);
     }
   }

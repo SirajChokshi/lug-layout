@@ -6,7 +6,7 @@ import {
   type SessionWindows,
 } from "@brr/config/allocation";
 import { CHUNK_LDU } from "@brr/math";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   VIEW_AT_X,
   VIEW_AT_Z,
@@ -16,6 +16,7 @@ import {
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
 } from "../scene-backend.ts";
+import { countedBackend } from "./counting-gpu.test-support.ts";
 import { frameStats, stubRenderer } from "./drawn-frame.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -39,6 +40,15 @@ const ONE_CLOCK_READ_A_FRAME: HeapAllocation = {
   collections: 0,
 };
 
+const LOOK_WITHOUT_SHADOWS = {
+  plastic: true,
+  gtao: false,
+  outlines: true,
+  bevel: true,
+  shadows: false,
+  oit: false,
+} as const;
+
 type Zoom = "zooming every frame" | "at a fixed zoom";
 
 interface Orbit {
@@ -55,6 +65,7 @@ const INSIDE_THE_ORIGIN_CHUNK: Orbit = {
 const OUTSIDE_THE_ORIGIN_CHUNK: Orbit = { centreX: 1234.5, centreZ: -987.25, radius: 2000 };
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(performance, "now");
 });
 
@@ -117,6 +128,19 @@ function orbitFrames(orbit: Orbit, pan = false): () => void {
     }
     backend.setView(view);
     backend.renderFrame(stats);
+  };
+}
+
+async function restingView() {
+  const { backend, taken } = await countedBackend(LOOK_WITHOUT_SHADOWS);
+  backend.setView(lookingAt(INSIDE_THE_ORIGIN_CHUNK.centreX, INSIDE_THE_ORIGIN_CHUNK.centreZ));
+  backend.renderFrame(frameStats());
+  taken();
+  return {
+    taken,
+    restFrame: () => {
+      backend.prepareAtRest();
+    },
   };
 }
 
@@ -191,6 +215,23 @@ it(
     expect(everyWindowAndConfirmation(windows)).toEqual(
       everyWindowReading(windows.length, ONE_CLOCK_READ_A_FRAME),
     );
+  },
+  FRAME_WINDOWS_TIMEOUT_MS,
+);
+
+it(
+  "rests in the 3D view, the 2D plan prepared, without allocating a byte, young or old, in any window of frames until the reading is confirmed, even when V8 inlines nothing",
+  async () => {
+    const { taken, restFrame } = await restingView();
+    const windows = windowsUntilConfirmed(restFrame);
+
+    expect({
+      planPrepared: taken().draws > 0,
+      windows: everyWindowAndConfirmation(windows),
+    }).toEqual({
+      planPrepared: true,
+      windows: everyWindowReading(windows.length, NOTHING_ALLOCATED),
+    });
   },
   FRAME_WINDOWS_TIMEOUT_MS,
 );
