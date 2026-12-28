@@ -6,8 +6,7 @@ use crate::clearance::{
 use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS, HEADINGS};
 use crate::polygon::{plane_hypot, HEADING_RADIANS};
 use crate::ramp_rest::{piece_heights, ramp_rises, RampBands, RampDrag, RampPose, RampScene};
-use crate::seams::SeamLine;
-use crate::seams::{exit_of, SeamKit};
+use crate::seams::{exit_of, SeamScene};
 use brick_math::zeta16::Pose16;
 
 pub const LOOKAHEAD_PIECES: usize = 3;
@@ -296,17 +295,6 @@ struct Branch<'a> {
     progress: f64,
     depth: usize,
     seams: Option<(&'a SeamScene<'a>, Pose16)>,
-}
-
-pub struct SeamScene<'a> {
-    pub kit: &'a SeamKit,
-    pub seams: &'a [SeamLine],
-}
-
-impl SeamScene<'_> {
-    pub fn clear(&self, frame: usize, travel: &Pose16) -> bool {
-        frame >= self.kit.frames.len() || self.kit.clear(frame, travel, self.seams)
-    }
 }
 
 pub struct StrokeSite<'a> {
@@ -1136,6 +1124,8 @@ impl StudlessScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan_track::ON_STUD_GRID;
+    use crate::seams::{SeamKit, SeamLine};
 
     const LENGTH: f64 = 160.0;
     const HALF_WIDTH: f64 = 40.0;
@@ -1513,6 +1503,7 @@ mod tests {
             seams: Some(SeamScene {
                 kit: &seams,
                 seams: &lines,
+                offset_ldu: ON_STUD_GRID,
             }),
             kit: &kit,
             clearance: &mut clearance,

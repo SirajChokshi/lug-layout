@@ -20,8 +20,8 @@ use lug_engine::track::{
     BranchEnd, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart, EndAt, EndRail,
     Entry, Exchange, Frame, InsertionEnd, InsertionPlacement, Insertions, KitFrames, LaidAt,
     LaidTrackPiece, ModelAt, ModelEnd, Outcome, OuterChoice, OuterLoopKit, OuterLoops,
-    OuterRefusal, PieceMove, Placed, RailFit, SeamFrame, SeamKit, SeamLine, Step, StraightThrough,
-    SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
+    OuterRefusal, PieceMove, Placed, RailFit, SeamFrame, SeamKit, SeamLine, SeamScene, Step,
+    StraightThrough, SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -111,7 +111,7 @@ pub struct Tracks {
     pub(crate) seam_kits: Vec<Option<SeamKit>>,
     pub(crate) seam_of_kit: Vec<Option<u32>>,
     pub(crate) seams: Vec<SeamLine>,
-    pub(crate) siding_drag: bool,
+    pub(crate) siding_drag: Option<[f64; 2]>,
     pub(crate) ramps: lug_engine::track::ramp_rest::RampScene,
     pub(crate) ramp_covering: Vec<i32>,
     pub(crate) insertions: Option<Insertions>,
@@ -808,6 +808,7 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
             outline: words.word()?,
             pose: words.pose()?,
             bounds: floats.rect()?,
+            offset_ldu: [floats.float()?, floats.float()?],
         })
     })?;
     let regions = repeated(region_count, || plan_region(&mut words, &mut floats))?;
@@ -1566,15 +1567,18 @@ impl State {
         else {
             return BAD_TRACK_STAGING;
         };
-        let Some(start) = seam_pose(floats) else {
+        let start = seam_pose(floats).zip(floats.get(SEAM_POSE_FLOATS..));
+        let Some((start, Some((&offset_ldu, rest)))) =
+            start.map(|(start, rest)| (start, rest.split_first_chunk()))
+        else {
             return BAD_TRACK_STAGING;
         };
-        let goal = match floats.get(SEAM_POSE_FLOATS..) {
-            Some(rest) if !rest.is_empty() => match seam_pose(rest) {
+        let goal = match rest {
+            [] => None,
+            rest => match seam_pose(rest) {
                 Some(goal) => Some(goal),
                 None => return BAD_TRACK_STAGING,
             },
-            _ => None,
         };
         let mut at = 0;
         let Some(run) = run_of(words, &mut at) else {
@@ -1590,7 +1594,13 @@ impl State {
         let siding = index.off_diverging_leg(&start)
             || goal.is_some_and(|goal| index.off_diverging_leg(&goal));
         let clear = if siding {
-            run_clear(kit, start, &run, &self.tracks.seams)
+            let seams = &self.tracks.seams;
+            let scene = SeamScene {
+                kit,
+                seams,
+                offset_ldu,
+            };
+            run_clear(&scene, start, &run)
         } else {
             run.len()
         };
