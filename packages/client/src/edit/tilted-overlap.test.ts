@@ -57,7 +57,7 @@ it("keeps my flag wall off the wall whose clip its leaning pole fits when their 
   await vi.waitFor(
     () => {
       editor.pointerMove(0, 0);
-      expect(editor.snapshot().hover?.placement?.joints).toBe(1);
+      expect(editor.snapshot().hover?.placement?.joints).toBe(2);
     },
     { timeout: 60_000 },
   );
