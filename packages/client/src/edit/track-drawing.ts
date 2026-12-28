@@ -5234,7 +5234,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const part = this.byDef.get(frame.move.piece.id);
       if (!part || !support) return false;
       const { catalogIndex, piece } = part;
-      return support.supported(catalogIndex, piece.partFrame, pose, seats, studlessTops, runFrame);
+      return support.rests(
+        catalogIndex,
+        piece.partFrame,
+        pose,
+        runFrame,
+        null,
+        seats,
+        studlessTops,
+      );
     };
   };
 
@@ -5325,17 +5333,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const held = new Set<number>();
     const ramps: number[] = [];
-    for (const p of judged) {
+    let stopped: SupportAfter | null = null;
+    this.engine().askEach(judged.length, (index) => {
+      if (stopped !== null) return;
+      const p = judged[index] ?? 0;
       const entry = this.placements.at(p);
       const band = builtBand(bands, entry.yPlates);
-      if (band.pending) return SUPPORT_PENDING;
-      if (entry.rise !== 0) {
-        ramps.push(p);
-        continue;
-      }
-      if (!this.judgeLevel(entry, support, band).held) return { kind: "lost", piece: p };
-      held.add(p);
-    }
+      if (band.pending) stopped = SUPPORT_PENDING;
+      else if (entry.rise !== 0) ramps.push(p);
+      else if (this.judgeLevel(entry, support, band).held) held.add(p);
+      else stopped = { kind: "lost", piece: p };
+    });
+    if (stopped !== null) return stopped;
     const levelHeldAt = (neighbour: number): boolean | null => {
       if (held.has(neighbour)) return true;
       if (judged.includes(neighbour)) return false;
@@ -5368,13 +5377,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const top = studlessTops.blocker(placed, box, 0, 0, 0, NO_OBSTACLE, NO_OBSTACLE);
     if (
       (onTable ? top === NO_OBSTACLE : this.restsOnStuddedTop(placed, box, band)) ||
-      support.supported(
+      support.rests(
         entry.piece,
         piece.partFrame,
         entry.pose,
+        entry.frame,
+        null,
         band.seats,
         studlessTops,
-        entry.frame,
         onTable,
         band.field.flatTops,
       )
@@ -5442,7 +5452,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         zLdu: graph.endZLdu[end] ?? 0,
         heading: graph.endHeading[end] ?? 0,
       };
-      const rests = support.endRests(
+      const rests = support.rests(
         catalogIndex,
         piece.partFrame,
         layout.pose(p),
@@ -8142,8 +8152,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     let block: TrackBlock | null = null;
     let piers = 0;
     const heldOnTable: TrackPieceAt[] = [];
-    for (const at of change.lay) {
-      if (at.rise !== 0) continue;
+    const { lay } = change;
+    const engine = this.engine();
+    engine.askEach(lay.length, (index) => {
+      const at = lay[index];
+      if (at === undefined || at.rise !== 0) return;
       if (at.yPlates === GROUND_PLATES) {
         const entry = {
           piece: at.piece,
@@ -8159,11 +8172,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         );
         if (verdict.held) {
           heldOnTable.push(at);
-          continue;
+          return;
         }
         unsupported++;
         block ??= verdict.block;
-        continue;
+        return;
       }
       const raised = {
         index: at.index,
@@ -8172,11 +8185,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates: at.yPlates,
       };
       if (!this.seated(raised)) piers++;
-    }
-    for (const at of change.lay) {
-      if (at.rise !== 0 && !this.previewRampRestsOnTable(support, at, heldOnTable)) unsupported++;
-    }
-    piers += this.rampEndsAbove(change).filter((rest) => !this.rampEndSeated(rest)).length;
+    });
+    engine.askEach(lay.length, (index) => {
+      const at = lay[index];
+      if (at === undefined || at.rise === 0) return;
+      if (!this.previewRampRestsOnTable(support, at, heldOnTable)) unsupported++;
+    });
+    const rampEnds = this.rampEndsAbove(change);
+    engine.askEach(rampEnds.length, (index) => {
+      const rest = rampEnds[index];
+      if (rest !== undefined && !this.rampEndSeated(rest)) piers++;
+    });
     return unsupported === 0 && piers === 0 ? null : { unsupported, block, piers };
   }
 
@@ -8197,7 +8216,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (this.joinsHeldOnTable(support, pose, heldOnTable)) continue;
       const studs = zeta16ToStuds(pose.position);
       const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
-      const rests = support.endRests(
+      const rests = support.rests(
         at.piece,
         piece.partFrame,
         at.pose,
@@ -10398,13 +10417,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       outlineBox(placed, this.collisionBox, 0);
       if (this.restsOnStuddedTop(placed, this.collisionBox, band)) return true;
     }
-    return support.supported(
+    return support.rests(
       catalogIndex,
       partFrame,
       placement,
+      world,
+      null,
       band.seats,
       studlessTops,
-      world,
       false,
       band.field.flatTops,
     );

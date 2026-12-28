@@ -494,29 +494,16 @@ export class ClearanceMirror {
     return engine.blocker(handle, beside ? joinedIn.handle() : handle, heading, w, f);
   }
 
-  covers(x: number, z: number): boolean {
-    if (this.outlines.length === 0) return false;
-    const floats = this.current().floatSpace(2);
-    floats[0] = x;
-    floats[1] = z;
-    return this.askCovers(floats, 1).outWord(0) === 1;
-  }
-
   coversEach(points: Float64Array, count: number, out: Uint8Array): void {
     if (count === 0 || this.outlines.length === 0) {
       out.fill(0, 0, count);
       return;
     }
-    const floats = this.current().floatSpace(2 * count);
-    for (let k = 0; k < 2 * count; k++) floats[k] = points[k] ?? 0;
-    const engine = this.askCovers(floats, count);
-    for (let k = 0; k < count; k++) out[k] = engine.outWord(k);
-  }
-
-  private askCovers(points: Float64Array, count: number): TrackDrag {
     const handle = this.handle();
     const engine = this.current();
-    engine.query(TRACK_DRAG_COVERS, handle, handle, points[0] ?? 0, points[1] ?? 0, 2 * count);
-    return engine;
+    const floats = engine.floatSpace(2 * count);
+    for (let k = 0; k < 2 * count; k++) floats[k] = points[k] ?? 0;
+    engine.query(TRACK_DRAG_COVERS, handle, handle, floats[0] ?? 0, floats[1] ?? 0, 2 * count);
+    for (let k = 0; k < count; k++) out[k] = engine.outWord(k);
   }
 }

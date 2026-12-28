@@ -7,6 +7,9 @@ import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-suppo
 const MOST_TRIPS_PER_MOVE = 15;
 const MOST_TRIPS_PER_CROSSING = 7;
 const MOST_TRIPS_PER_TABLE_DROP = 4;
+const MOST_TRIPS_PER_HOLD = 12;
+const MOST_TRIPS_PER_STROKE = 8;
+const ROAD_PLATE = "ldraw:44336p01@2";
 const BASEPLATE = "ldraw:3811@2";
 const WIDE_BASEPLATE = "ldraw:4186@2";
 const BASEPLATE_LDU = 640;
@@ -504,3 +507,78 @@ it("drops a table carrying models and track in a few round trips to the layout w
     { trips: "few", moved: true, pieces: 5 },
   ]);
 }, 240_000);
+
+it("refuses a held road plate over the baseplate under laid track in a few round trips to the layout worker, however many pieces lie on it", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend } = opened;
+  await put(opened, wires, BASEPLATE, [[0, 0]]);
+  const hover = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+  };
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  for (const x of [-240, -40, 160]) {
+    await hover(x, -300);
+    editor.dragStart(0, 0);
+    backend.aim(x, 300);
+    editor.dragMove(0, 0);
+    await settle(wires);
+    editor.dragEnd(0, 0, 0);
+    await settle(wires);
+  }
+  editor["frameWork"](performance.now());
+  await settle(wires);
+  editor.chooseItem(ROAD_PLATE);
+  await settle(wires);
+  while (editor.snapshot().pendingItem !== null) await settle(wires);
+  await hover(1200, 0);
+  const trips = await tripsUntil(
+    wires,
+    () => false,
+    () => {
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+    },
+  );
+  const cause = editor.snapshot().hover?.cause;
+
+  expect({
+    laid: editor.dump().laidTrack.length,
+    code: cause?.code,
+    held: cause?.subjects[0]?.kind,
+    trips: trips <= MOST_TRIPS_PER_HOLD ? "few" : trips,
+  }).toEqual({ laid: 6, code: "lug:replace-strands", held: "lug:track-piece", trips: "few" });
+}, 120_000);
+
+it("previews a track stroke over road plates in a few round trips to the layout worker, however many pieces it lays", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires);
+  const { editor, backend } = opened;
+  await put(opened, wires, ROAD_PLATE, floor(3));
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-700, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.dragStart(0, 0);
+  const previewed = [];
+  for (const x of [-100, 900, 1700]) {
+    const trips = await tripsUntil(
+      wires,
+      () => false,
+      () => {
+        backend.aim(x, 0);
+        editor.dragMove(0, 0);
+      },
+    );
+    const pieces = editor.snapshot().track?.drag?.pieces;
+    previewed.push({ pieces, trips: trips <= MOST_TRIPS_PER_STROKE ? "few" : trips });
+  }
+
+  expect(previewed).toEqual([
+    { pieces: 2, trips: "few" },
+    { pieces: 5, trips: "few" },
+    { pieces: 8, trips: "few" },
+  ]);
+}, 120_000);
