@@ -646,7 +646,11 @@ async function placedAsModel(layout: TrackDrawing, name: string, text: string): 
 }
 
 async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Promise<void> {
-  for (const piece of await filePieces(name, text)) {
+  layPieces(layout, await filePieces(name, text));
+}
+
+function layPieces(layout: TrackDrawing, pieces: ReadonlyArray<FramedTrackPiece>): void {
+  for (const piece of pieces) {
     layout.applyTrack(
       layout.arrangementChange(layout.arrangementOfPiece(piece.catalogIndex), piece.placement, 0),
     );
@@ -2419,7 +2423,7 @@ it("a stroke moved onto a crossing follows small pointer movements to its end, i
     path.pointAt(path.length, out);
     return [...out];
   };
-  for (const z of [700, 696, 692, 600, 597, 603]) {
+  for (const z of [700, 696, 692, 600, 597, 594, 660]) {
     layout.moveDrag(800, z);
     expect(endOf(drag["strokeMovedBy"](40, 0))).toEqual([840, z]);
     expect(endOf(drag["framedStrokeMovedBy"](40, 0))).toEqual([740, z - 200]);
@@ -3516,7 +3520,7 @@ it(
 );
 
 it(
-  "draws every corpus stroke exactly as main did while smart track is off, after it was on",
+  "draws every corpus stroke exactly as recorded while smart track is off, after it was on",
   async () => {
     const golden: unknown = JSON.parse(await readFile(SMART_OFF_GOLDEN, "utf8"));
     const observed = CORPUS_STROKES.map((corpus) => {
@@ -3872,6 +3876,145 @@ it(
       expect(observed[part]).toHaveLength(recordedAnswers[part].length);
     }
     expect(text).toBe(recorded);
+  },
+  TIMEOUT_MS,
+);
+
+function pointsUpTo(points: ReadonlyArray<StudPoint>, studs: number): StudPoint[] {
+  const kept: StudPoint[] = [];
+  let run = 0;
+  for (const point of points) {
+    const last = kept.at(-1);
+    run += last ? planeHypot(point[0] - last[0], point[1] - last[1]) : 0;
+    if (run > studs) break;
+    kept.push(point);
+  }
+  return kept;
+}
+
+it(
+  "a stroke pulled back along itself, straight back or drifting aside, lays what a stroke that stopped there lays, goes on from there the way it's drawn next, and lays nothing once it's pulled back to where it was pressed, on open ground, from a generated line's end and across a user's own long main",
+  async () => {
+    const corners: ReadonlyArray<StudPoint> = [
+      [0, 100],
+      [96, 100],
+      [96, -120],
+    ];
+    const main = await filePieces(USERS_MAIN_FILE, USERS_MAIN);
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => void> = [
+      () => undefined,
+      (layout) => layLine(layout, [-48, 100], 0, 3),
+      (layout) => layPieces(layout, main),
+    ];
+    for (const [i, lay] of layouts.entries()) {
+      for (const smart of i === 0 ? [false, true] : [true]) {
+        const label = `layout ${i}, smart ${smart}`;
+        const drawn = (points: ReadonlyArray<StudPoint>) => {
+          const layout = drawing(smart);
+          lay(layout);
+          return stroke(layout, points).outcome.change;
+        };
+        const points = roundedCorners(corners).filter((_point, k) => k % 3 === 0);
+        const stops: ReadonlyArray<readonly [number, StudPoint]> = [
+          [40, [0, 3]],
+          [90, [0, 0]],
+          [150, [3, 0]],
+          [250, [-3, 0]],
+        ];
+        for (const [studs, [asideX, asideZ]] of stops) {
+          const kept = pointsUpTo(points, studs);
+          const stopped = drawn(kept);
+          const back = points
+            .slice(kept.length - 1)
+            .toReversed()
+            .map(([x, z]): StudPoint => [x + asideX, z + asideZ]);
+          expect(drawn([...points, ...back]), `${label}, ${studs} studs`).toEqual(stopped);
+        }
+        const kept = pointsUpTo(points, 90);
+        const [x, z] = kept.at(-1) ?? [0, 0];
+        const onward = polyline([
+          [x, z],
+          [x + 40, z],
+        ]);
+        expect(
+          drawn([...points, ...points.slice(kept.length - 1).toReversed(), ...onward]),
+          `${label}, drawn on`,
+        ).toEqual(drawn([...kept, ...onward]));
+        const [press = [0, 0]] = points;
+        const wayBack = points.toReversed();
+        const otherWay: StudPoint = [press[0] - 40, press[1]];
+        expect(drawn([...points, ...wayBack]).lay, `${label}, all back`).toEqual([]);
+        expect(drawn([...points, ...wayBack, otherWay]), `${label}, back past the press`).toEqual(
+          drawn([press, otherWay]),
+        );
+        const near = pointsUpTo(points, 30);
+        expect(drawn([...near, otherWay]), `${label}, past the press in one move`).toEqual(
+          drawn([press, otherWay]),
+        );
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it("a loop closed by one long move back to where it was pressed keeps its whole stroke, on open ground", () => {
+  const half = Array.from({ length: 91 }, (_v, k): StudPoint => {
+    const turned = (k * Math.PI) / 90;
+    return [40 - 40 * Math.cos(turned), -40 * Math.sin(turned)];
+  });
+  for (const smart of [false, true]) {
+    const layout = drawing(smart);
+    const { laid } = stroke(layout, [...half, [0, 0]]);
+    expect(laid, `smart ${smart}`).toHaveLength(16);
+    expect(layout.openEnds(), `smart ${smart}`).toHaveLength(0);
+  }
+});
+
+it(
+  "a pointer resting at the end of a stroke with a hand's tremor keeps the track it had, also after it's pulled back beside its stroke, on open ground and from a generated line's end and a user's own long main's",
+  async () => {
+    const random = seeded(7);
+    const main = await filePieces(USERS_MAIN_FILE, USERS_MAIN);
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => void> = [
+      () => undefined,
+      (layout) => layLine(layout, [-80, 0], 0, 5),
+      (layout) => layPieces(layout, main),
+    ];
+    for (const [i, lay] of layouts.entries()) {
+      const drawn = (rest: ReadonlyArray<StudPoint>, east: number) => {
+        const layout = drawing(true);
+        lay(layout);
+        const points = polyline([
+          [east, 0],
+          [east + 100, 0],
+        ]);
+        return stroke(layout, [...points, ...rest]).outcome.change.lay;
+      };
+      const east = i === 2 ? 192 : 0;
+      for (const [backStuds, aside] of [
+        [0, 0],
+        [40, 3],
+        [40, 7],
+      ] as const) {
+        const back = polyline([
+          [east + 100, aside],
+          [east + 100 - backStuds, aside],
+        ]).slice(1);
+        const still = drawn(back, east);
+        for (const tremor of [0.3, 0.6]) {
+          let [x, z] = [0, 0];
+          const rest = Array.from({ length: 120 }, (): StudPoint => {
+            x = 0.75 * x + (random() - 0.5) * tremor;
+            z = 0.75 * z + (random() - 0.5) * tremor;
+            return [east + 100 - backStuds + x, aside + z];
+          });
+          expect(
+            drawn([...back, ...rest], east),
+            `layout ${i}, ${backStuds} back, ${aside} aside, tremor of ${tremor} studs`,
+          ).toEqual(still);
+        }
+      }
+    }
   },
   TIMEOUT_MS,
 );
