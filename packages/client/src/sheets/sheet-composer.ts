@@ -80,6 +80,7 @@ import type { ISheetTiler, TileGrid } from "./tile-grid.ts";
 export interface ISheetComposer {
   resolved(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): ResolvedSheetLayout;
   compose(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): SheetDocument;
+  drawingPage(sheet: PlanSheet, selection: SheetSelection): SheetPage | null;
 }
 
 function sheetTitle(sheet: PlanSheet, selection: SheetSelection): string {
@@ -152,6 +153,7 @@ class SheetJob {
 }
 
 const WHOLE_MARGIN_MM = 15;
+const DRAWING_MARGIN_MM = 3;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
 const PAGE_FOOTER_LINES = 3;
@@ -506,6 +508,37 @@ export class SheetComposer implements ISheetComposer {
       if (labelled) return this.finished(sheetTitle(sheet, selection), drafts);
       pageDigits = needed;
     }
+  }
+
+  drawingPage(sheet: PlanSheet, selection: SheetSelection): SheetPage | null {
+    const document = this.compose(
+      sheet,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      selection,
+    );
+    for (const page of document.pages) {
+      const drawing = page.items.find((item) => item.kind === "group" && item.role === "drawing");
+      if (drawing?.kind !== "group") continue;
+      const box = this.bounds.boxOf(drawing);
+      if (box === null || box.width <= 0 || box.height <= 0) continue;
+      const margin = DRAWING_MARGIN_MM;
+      const widthMm = box.width + 2 * margin;
+      const heightMm = box.height + 2 * margin;
+      return {
+        name: page.name,
+        size: { widthMm, heightMm },
+        items: [
+          {
+            kind: "rect",
+            role: "page",
+            paint: PAINTS.page,
+            box: { x: 0, y: 0, width: widthMm, height: heightMm },
+          },
+          group("drawing", [drawing], translation(margin - box.x, margin - box.y)),
+        ],
+      };
+    }
+    return null;
   }
 
   private jobs(sheet: PlanSheet, selection: SheetSelection, type: SheetType): SheetJob[] {

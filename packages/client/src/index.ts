@@ -1,3 +1,11 @@
+export {
+  groupLayoutObjects,
+  layoutTables,
+  objectCount,
+  type LayoutGrouping,
+  type LayoutObject,
+  type LayoutObjectGroup,
+} from "./edit/layout-objects.ts";
 export type {
   BackendInfo,
   BufferMemory,
@@ -57,6 +65,7 @@ export type {
   StartedCatalog,
 } from "./catalog/placeable-catalog.ts";
 export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
+export { assetCacheWrites } from "./catalog/caching-asset-fetcher.ts";
 export type {
   ClubFolderFile,
   ClubItem,
@@ -151,6 +160,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
+export type { MemberContribution, MemberReview } from "./edit/member-preview.ts";
 export { replaceChoices } from "./edit/replace-choices.ts";
 export type { SelectionColours } from "./edit/selection-colours.ts";
 export { fillGridText, OWN_SIZE_FILL_STUDS, type FillView } from "./edit/fill-tool.ts";
@@ -167,6 +177,7 @@ export {
   type WorldFileView,
   type WorldRetryView,
 } from "./edit/world-session.ts";
+export type { BuilderFormat } from "./edit/builder-handoff.ts";
 export {
   BLUEBRICK_MAP_FILE,
   chosenFileKind,
@@ -354,6 +365,16 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export {
+  keepSetupChecklistOffline,
+  setupChecklistOfflineReady,
+} from "./plan/setup-checklist-offline.ts";
+export {
+  findSetupChecklist,
+  listSetupChecklists,
+  setupChecklistError,
+  setupChecklistUrl,
+} from "./plan/setup-checklist-store.ts";
 export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
@@ -583,6 +604,9 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  holdsTouchPlacement,
+  type TouchDirection,
+  type TouchPlacement,
   type CanvasCursor,
   type CanvasDrag,
   type DragKind,
@@ -854,3 +878,9 @@ export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";
 export { TOOL_TIP_TEXTS, toolTipId } from "./commands/tool-tips.ts";
 export type { IToolTips, ToolTipId } from "./commands/tool-tips.ts";
+export { OFFLINE_PREPARATION } from "./tokens.ts";
+export type {
+  IOfflinePreparation,
+  OfflinePreparationView,
+  OfflineReport,
+} from "./catalog/offline-preparation.ts";

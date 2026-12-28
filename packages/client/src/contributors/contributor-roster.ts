@@ -151,6 +151,50 @@ function nextColor(roster: ReadonlyArray<Contributor>): string {
   );
 }
 
+export interface BuilderAdoption {
+  readonly ids: ReadonlyMap<number, number>;
+  readonly added: ReadonlyArray<Contributor>;
+}
+
+export function planBuilderAdoption(
+  roster: ReadonlyArray<Contributor>,
+  arriving: ReadonlyArray<Contributor>,
+): BuilderAdoption {
+  const ids = new Map<number, number>();
+  const unmatched = new Set(roster);
+  for (const sameColor of [true, false]) {
+    for (const { id, name, color } of arriving) {
+      if (ids.has(id)) continue;
+      const known = [...unmatched].find(
+        (builder) => builder.name === name && (!sameColor || builder.color === color),
+      );
+      if (!known) continue;
+      unmatched.delete(known);
+      ids.set(id, known.id);
+    }
+  }
+  const colored = [...roster];
+  const keepsColor = new Set<Contributor>();
+  for (const builder of arriving) {
+    if (ids.has(builder.id) || colored.some(({ color }) => color === builder.color)) continue;
+    colored.push(builder);
+    keepsColor.add(builder);
+  }
+  const added: Contributor[] = [];
+  for (const builder of arriving) {
+    if (ids.has(builder.id)) continue;
+    const id = freeId([...roster, ...added]);
+    if (id === null) throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
+    const joined = keepsColor.has(builder)
+      ? { ...builder, id }
+      : { ...builder, id, color: nextColor(colored) };
+    if (!keepsColor.has(builder)) colored.push(joined);
+    added.push(joined);
+    ids.set(builder.id, id);
+  }
+  return { ids, added };
+}
+
 @injectable()
 export class ContributorRoster implements IContributorRoster {
   private readonly listeners = new Set<() => void>();
@@ -195,40 +239,9 @@ export class ContributorRoster implements IContributorRoster {
   }
 
   adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number> {
-    const here = new Map<number, number>();
-    const unmatched = new Set(this.roster);
-    for (const sameColor of [true, false]) {
-      for (const { id, name, color } of arriving) {
-        if (here.has(id)) continue;
-        const known = [...unmatched].find(
-          (builder) => builder.name === name && (!sameColor || builder.color === color),
-        );
-        if (!known) continue;
-        unmatched.delete(known);
-        here.set(id, known.id);
-      }
-    }
-    const colored = [...this.roster];
-    const keepsColor = new Set<Contributor>();
-    for (const builder of arriving) {
-      if (here.has(builder.id) || colored.some(({ color }) => color === builder.color)) continue;
-      colored.push(builder);
-      keepsColor.add(builder);
-    }
-    const added: Contributor[] = [];
-    for (const builder of arriving) {
-      if (here.has(builder.id)) continue;
-      const id = freeId([...this.roster, ...added]);
-      if (id === null) throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
-      const joined = keepsColor.has(builder)
-        ? { ...builder, id }
-        : { ...builder, id, color: nextColor(colored) };
-      if (!keepsColor.has(builder)) colored.push(joined);
-      added.push(joined);
-      here.set(builder.id, id);
-    }
+    const { ids, added } = planBuilderAdoption(this.roster, arriving);
     if (added.length > 0) this.edit([...this.roster, ...added]);
-    return here;
+    return ids;
   }
 
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue> {

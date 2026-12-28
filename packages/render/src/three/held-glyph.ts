@@ -39,6 +39,7 @@ import {
 } from "../scene-backend.ts";
 import {
   ACCENT_SRGB,
+  type ContrastColors,
   CUE_INK_SRGB,
   CUE_REFUSED_SRGB,
   CUE_SELECTION_HALO_SRGB,
@@ -134,13 +135,6 @@ const SIDE_FROM = 0;
 const SIDE_TO = 1;
 
 const UNTONED_INK = new Color(CUE_INK_SRGB);
-const TONE_INK: Readonly<Record<GhostTone, Color>> = {
-  fits: new Color(CUE_INK_SRGB),
-  mates: new Color(CUE_INK_SRGB),
-  warns: new Color(CUE_WARNS_SRGB),
-  refused: new Color(CUE_REFUSED_SRGB),
-};
-
 interface MarkColor {
   readonly mark: number;
   readonly srgb: number;
@@ -169,6 +163,34 @@ const MARK_INKS = markColors([
   { mark: GHOST_PART_WARNED, srgb: CUE_WARNS_SRGB, amount: 0 },
   { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 1 },
 ]);
+
+function recolor(
+  buffers: InstanceBuffers,
+  index: number,
+  previous: Float32Array,
+  next: Float32Array,
+): void {
+  const values = buffers.data[index];
+  if (!values) return;
+  const count = buffers.geometry.instanceCount;
+  for (let i = 0; i < count; i++) {
+    const at = i * VEC4;
+    for (const mark of [GHOST_PART_REFUSED, GHOST_PART_WARNED]) {
+      const from = mark * VEC4;
+      if (
+        values[at] === previous[from] &&
+        values[at + 1] === previous[from + 1] &&
+        values[at + 2] === previous[from + 2]
+      ) {
+        values[at] = next[from] ?? 0;
+        values[at + 1] = next[from + 1] ?? 0;
+        values[at + 2] = next[from + 2] ?? 0;
+        break;
+      }
+    }
+  }
+  buffers.commit(count);
+}
 
 export interface HeldMembers {
   readonly count: number;
@@ -277,7 +299,7 @@ function strokeMaterial(
   a: Node<"vec2">,
   b: Node<"vec2">,
   halfWidthPx: number,
-  color: Node<"vec3">,
+  color: Node<"vec3"> | UniformNode<"color", Color>,
   lduPerPx: Node<"float">,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
@@ -309,7 +331,7 @@ function segmentMaterial(
 
 function sideMaterial(
   halfWidthPx: number,
-  color: Node<"vec3">,
+  color: Node<"vec3"> | UniformNode<"color", Color>,
   lduPerPx: Node<"float">,
 ): MeshBasicNodeMaterial {
   const from = attribute("sideFrom", "vec4");
@@ -397,11 +419,13 @@ function glyphMaterial(
   return material;
 }
 
+type OverlayMesh = Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>;
+
 function overlayMesh(
   geometry: InstancedBufferGeometry,
   material: MeshBasicNodeMaterial,
   renderOrder: number,
-): Mesh {
+): OverlayMesh {
   const mesh = new Mesh(geometry, material);
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = false;
@@ -410,9 +434,16 @@ function overlayMesh(
   return mesh;
 }
 
+function sampleOf(mesh: OverlayMesh, names: ReadonlyArray<string>): Mesh {
+  const buffers = new InstanceBuffers(names);
+  buffers.reserve(1);
+  buffers.commit(1);
+  return new Mesh(buffers.geometry, mesh.material);
+}
+
 interface PageGlyphs {
   readonly buffers: InstanceBuffers;
-  readonly mesh: Mesh;
+  readonly mesh: OverlayMesh;
 }
 
 export class HeldGlyph {
@@ -420,6 +451,16 @@ export class HeldGlyph {
   private readonly lduPerPxAndTint = uniform(new Vector2(1, 0));
   private readonly ink = uniform(new Color(CUE_INK_SRGB));
   private readonly refused = uniform(new Color(CUE_REFUSED_SRGB));
+  private readonly sideColor = uniform(new Color(ACCENT_SRGB));
+  private readonly toneInk: Readonly<Record<GhostTone, Color>> = {
+    fits: UNTONED_INK,
+    mates: UNTONED_INK,
+    warns: new Color(CUE_WARNS_SRGB),
+    refused: this.refused.value,
+  };
+  private readonly markTints = MARK_TINTS.slice();
+  private readonly markInks = MARK_INKS.slice();
+  private tone: GhostTone | null = null;
   private readonly hatch = uniform(SOLID);
   private readonly segments = new InstanceBuffers(SEGMENT_ATTRIBUTES);
   private readonly halo = overlayMesh(
@@ -456,7 +497,7 @@ export class HeldGlyph {
   );
   private readonly sideInk = overlayMesh(
     this.sides.geometry,
-    sideMaterial(SIDE_INK_HALF_WIDTH_PX, linearColor(ACCENT_SRGB), this.lduPerPxAndTint.x),
+    sideMaterial(SIDE_INK_HALF_WIDTH_PX, this.sideColor, this.lduPerPxAndTint.x),
     HELD_SIDE_INK_RENDER_ORDER,
   );
   private readonly pages: Array<PageGlyphs | undefined> = [];
@@ -470,6 +511,19 @@ export class HeldGlyph {
   constructor() {
     this.group.matrixAutoUpdate = false;
     this.group.visible = false;
+  }
+
+  strokeSamples(): ReadonlyArray<Mesh> {
+    return [
+      sampleOf(this.halo, SEGMENT_ATTRIBUTES),
+      sampleOf(this.inked, SEGMENT_ATTRIBUTES),
+      sampleOf(this.sideHalo, SIDE_ATTRIBUTES),
+      sampleOf(this.sideInk, SIDE_ATTRIBUTES),
+    ];
+  }
+
+  glyphSample(atlasPage: AtlasPage): Mesh {
+    return sampleOf(this.pageGlyphs(0, atlasPage).mesh, GLYPH_ATTRIBUTES);
   }
 
   get drawn(): boolean {
@@ -505,9 +559,26 @@ export class HeldGlyph {
   }
 
   setTone(tone: GhostTone | null): void {
-    this.ink.value.copy(tone === null ? UNTONED_INK : TONE_INK[tone]);
+    this.tone = tone;
+    this.ink.value.copy(tone === null ? UNTONED_INK : this.toneInk[tone]);
     this.lduPerPxAndTint.value.y = tone === "refused" ? REFUSED_GLYPH_TINT : 0;
     this.hatch.value = tone === "refused" ? HATCHED : SOLID;
+  }
+
+  setContrastColors(colors: ContrastColors): void {
+    const previousTints = this.markTints.slice();
+    const previousInks = this.markInks.slice();
+    this.sideColor.value.setHex(colors.accent);
+    this.refused.value.setHex(colors.refused);
+    this.toneInk.warns.setHex(colors.warns);
+    this.refused.value.toArray(this.markTints, GHOST_PART_REFUSED * VEC4);
+    this.refused.value.toArray(this.markInks, GHOST_PART_REFUSED * VEC4);
+    this.toneInk.warns.toArray(this.markInks, GHOST_PART_WARNED * VEC4);
+    for (const page of this.pages) {
+      if (page) recolor(page.buffers, GLYPH_TINT, previousTints, this.markTints);
+    }
+    recolor(this.segments, SEGMENT_INK, previousInks, this.markInks);
+    this.setTone(this.tone);
   }
 
   setScale(scale: Float64Array): void {
@@ -603,7 +674,7 @@ export class HeldGlyph {
       rect[o + 2] = slot.width;
       rect[o + 3] = slot.depth;
       const mark = (marks[m] ?? 0) * VEC4;
-      for (let k = 0; k < VEC4; k++) tint[o + k] = MARK_TINTS[mark + k] ?? 0;
+      for (let k = 0; k < VEC4; k++) tint[o + k] = this.markTints[mark + k] ?? 0;
     }
     for (let page = 0; page < atlasPages.length; page++) {
       const glyphs = this.pages[page];
@@ -649,7 +720,7 @@ export class HeldGlyph {
         segment[at + 1] = zx * ax + zz * az + tz;
         segment[at + 2] = xx * bx + xz * bz + tx;
         segment[at + 3] = zx * bx + zz * bz + tz;
-        for (let k = 0; k < VEC4; k++) ink[at + k] = MARK_INKS[mark + k] ?? 0;
+        for (let k = 0; k < VEC4; k++) ink[at + k] = this.markInks[mark + k] ?? 0;
         at += SEGMENT_FLOATS;
       }
     }

@@ -43,6 +43,20 @@ export interface TableStanding {
   coveredSeen: boolean;
 }
 
+export interface JoinedSearchItem {
+  readonly placement: number | undefined;
+  readonly connectors: () => ModelConnectors;
+  readonly pose: LatticePose;
+  readonly box: {
+    readonly minX: number;
+    readonly minY: number;
+    readonly minZ: number;
+    readonly maxX: number;
+    readonly maxY: number;
+    readonly maxZ: number;
+  };
+}
+
 export interface IPlacementSearch {
   body(item: string, facts: BodyFacts): PlacementBody;
   model(
@@ -89,6 +103,7 @@ export interface IPlacementSearch {
   carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void;
   uncarry(): void;
   strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding;
+  joinedComponents(items: ReadonlyArray<JoinedSearchItem>): number[];
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   settleWithdrawn(): void;
   pinModels(models: ReadonlySet<ModelConnectors>): void;
@@ -539,6 +554,46 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     }
     const stranded = this.link.ask(LAYOUT_ASK.stranded).next();
     return stranded === ABSENT ? NOT_STRANDED : strandedAt(stranded);
+  }
+
+  joinedComponents(items: ReadonlyArray<JoinedSearchItem>): number[] {
+    const models = items.map((item, i) => {
+      if (item.placement === undefined) return -1;
+      const a = item.box;
+      const touches = items.some((other, j) => {
+        const b = other.box;
+        return (
+          j !== i &&
+          other.placement !== undefined &&
+          a.minX <= b.maxX &&
+          b.minX <= a.maxX &&
+          a.minY <= b.maxY &&
+          b.minY <= a.maxY &&
+          a.minZ <= b.maxZ &&
+          b.minZ <= a.maxZ
+        );
+      });
+      return touches ? this.modelId(item.connectors()) : -1;
+    });
+    if (models.every((model) => model < 0)) return items.map((_, index) => index);
+    const words = this.link.request();
+    words.push(items.length);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item) continue;
+      const { placement, box } = item;
+      words.push(placement === undefined ? 0 : 1);
+      words.push(placement ?? 0);
+      words.push(models[i] ?? -1);
+      words.pose(item.pose);
+      words.push(box.minX);
+      words.push(box.minY);
+      words.push(box.minZ);
+      words.push(box.maxX);
+      words.push(box.maxY);
+      words.push(box.maxZ);
+    }
+    return this.link.ask(LAYOUT_ASK.joinedComponents).list([]);
   }
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {

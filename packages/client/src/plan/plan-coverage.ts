@@ -10,6 +10,7 @@ import {
   planVerdict,
   raisedTrackScope,
   scopeOf,
+  sideBySideTrackScope,
   trackScope,
   waitingChecks,
   type CoverageScope,
@@ -172,6 +173,30 @@ const CHECKED_RULES = {
     failing: "Trains that don't clear the models",
     scope: modelsTrainsPass,
   },
+  parallelTrack: {
+    label: "Spacing between parallel tracks",
+    failing: "Parallel tracks too close for trains to pass",
+    scope: sideBySideTrackScope,
+    gap: (contents) => {
+      const count = sideBySideTrackScope(contents).count;
+      switch (contents.parallelTracks) {
+        case "noTrains":
+          return { count, why: "until a train is placed" };
+        case "checking":
+          return { count, why: "still being checked" };
+        case "failed":
+          return { count, why: contents.parallelTracksGap ?? "the trains couldn't be checked" };
+        case "checked":
+          return contents.parallelTracksGap === null
+            ? NO_GAP
+            : { count, why: contents.parallelTracksGap };
+        default: {
+          const unhandled: never = contents.parallelTracks;
+          throw new Error(`unhandled parallel track check ${String(unhandled)}`);
+        }
+      }
+    },
+  },
   seam: {
     label: "Clear of seams",
     failing: "Across table seams",
@@ -184,6 +209,15 @@ const CHECKED_RULES = {
     failing: "Roads that don't join",
     scope: roadScope,
     gap: skippedRoadGap,
+  },
+  crossingParts: {
+    label: "Level crossings have their crossing parts",
+    failing: "Missing crossing parts",
+    scope: (contents) => scopeOf(contents.trackOverRoad, "track placement", "track placements"),
+    gap: (contents) =>
+      contents.crossingsChecked
+        ? NO_GAP
+        : { count: contents.trackOverRoad, why: "the crossing parts haven't been checked yet" },
   },
   bomMapping: {
     label: "Parts have catalog ids",

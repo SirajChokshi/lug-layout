@@ -10,6 +10,7 @@ mod envelope;
 #[cfg(test)]
 mod excuse_cases;
 mod faces;
+mod joined;
 mod lattice;
 mod mate;
 mod model;
@@ -18,6 +19,7 @@ mod model_connectors;
 mod model_track;
 #[cfg(feature = "track")]
 mod network;
+mod ray_seats;
 mod rest;
 #[cfg(feature = "roads")]
 mod roads;
@@ -450,6 +452,12 @@ pub extern "C" fn brr_layout_slanted_body(
             staged as usize,
         )
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_ray_seats(load: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.ray_seats(load))
 }
 
 #[allow(unsafe_code)]
@@ -1099,6 +1107,12 @@ pub extern "C" fn brr_layout_track_stroke_lines(floats: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_held_models(op: u32, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_held_models(op, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_crossing_check(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.crossing_check(floats))
 }
 
 #[allow(unsafe_code)]

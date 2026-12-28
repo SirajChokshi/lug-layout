@@ -9,6 +9,7 @@ import {
   type INoteEditSession,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { accessibilityDisplay, subscribeAccessibilityDisplay } from "./accessibility-display.ts";
 
 const LABEL_MOVE_PX = 0.25;
 const LABEL_RISE_PX = 16;
@@ -192,7 +193,16 @@ export function SceneLabels({ editor, notes, snapshot }: SceneLabelsProps) {
   const pillContentKey = labels.map((label) => `${label.id}:${label.text}`).join("\n");
   const pills = useMemo(() => new Float64Array(count * PILL_FLOATS_PER_LABEL), [count]);
   useLayoutEffect(() => {
-    if (layerRef.current && pillContentKey !== "") fitPills(layerRef.current, pills);
+    const layer = layerRef.current;
+    if (!layer || pillContentKey === "") return;
+    fitPills(layer, pills);
+    let scale = accessibilityDisplay().textScale;
+    return subscribeAccessibilityDisplay(() => {
+      const next = accessibilityDisplay().textScale;
+      if (next === scale) return;
+      scale = next;
+      fitPills(layer, pills);
+    });
   }, [pillContentKey, pills]);
   useEffect(() => {
     const layer = layerRef.current;

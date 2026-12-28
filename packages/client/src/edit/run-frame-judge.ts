@@ -10,6 +10,7 @@ import {
 } from "@brr/domain";
 export interface RunFrameLayout {
   runFrameJudge(input: Float64Array, fit?: true): Promise<Float64Array | null>;
+  crossingCheck(input: Float64Array): Promise<Float64Array | null>;
 }
 
 interface Answer {
@@ -97,6 +98,18 @@ class RunFrameJudge {
       return (await this.layout?.runFrameJudge(input, true)) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  async crossings(input: Float64Array): Promise<Float64Array> {
+    this.outstanding++;
+    try {
+      const output = await this.layout?.crossingCheck(input);
+      if (!output || output.length === 0)
+        throw new Error("the layout worker couldn't check the crossings");
+      return output;
+    } finally {
+      this.outstanding--;
     }
   }
 

@@ -84,6 +84,7 @@ import {
   KernelShapesTable,
   SETTLED_AT_ONCE,
   type BodyFacts,
+  modelFaces,
   modelMatrices,
   placementChoice,
   type WorldBody,
@@ -127,6 +128,7 @@ import {
 import { OutlineLists, KNOWN_OUTLINE, type SharedOutline } from "./shared-outlines.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
 import { TrackQuestionReader } from "./track-questions.ts";
+import type { LatticePose } from "../connect/candidate-poses.ts";
 
 export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
 
@@ -183,6 +185,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "runFrameJudge",
   "upperParts",
   "verticalGaps",
+  "crossingCheck",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -886,7 +889,7 @@ export class LayoutSession {
   private hoverBase: Float64Array = new Float64Array(0);
   private hoverAnswers = 0;
   private lastAnswerAt = 0;
-  private hoverError: unknown = null;
+  private hoverErrors: unknown[] | null = null;
   private readonly hoverArgs = new LayoutWords();
   private readonly hoverChoice = placementChoice();
   private readonly hoverTurn = placementChoice();
@@ -960,6 +963,7 @@ export class LayoutSession {
   private readonly seatAnswer = new Int32Array(NETWORK_SEAT_WORDS);
   private readonly boxSeatRay = new Float64Array(6);
   private readonly boxSeatAnswer = new Int32Array(BOX_SEAT_ANSWER_WORDS);
+  private readonly raySeatHeader = new Float64Array(12);
   private readonly mainShapeView = new KernelShapesTable();
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
@@ -1036,7 +1040,10 @@ export class LayoutSession {
 
   get busy(): boolean {
     return (
-      this.walk.id !== STALE_WALK || this.clearancesOwed.length > 0 || this.outlinesOwed.length > 0
+      this.walk.id !== STALE_WALK ||
+      this.clearancesOwed.length > 0 ||
+      this.outlinesOwed.length > 0 ||
+      this.passingOwed.length > 0
     );
   }
 
@@ -1073,6 +1080,32 @@ export class LayoutSession {
     readonly envelope: number;
     readonly call: Extract<EnvelopeCall, { op: "outline" }>;
   }> = [];
+
+  private readonly passingOwed: Array<{
+    readonly handle: number;
+    readonly envelope: number;
+    readonly guideway: number;
+    readonly call: Extract<EnvelopeCall, { op: "passing" }>;
+  }> = [];
+
+  private passingStep(
+    envelope: number,
+    guideway: number,
+    call: Extract<EnvelopeCall, { op: "passing" }>,
+  ): EnvelopeReply | null {
+    try {
+      const result = this.kernel.envelopePassing(envelope, guideway, call.budget, call.units);
+      return result === null ? null : { kind: "passing", job: call.job, result, failed: null };
+    } catch (error) {
+      if (!this.kernel.answers()) throw error;
+      return {
+        kind: "passing",
+        job: call.job,
+        result: new Float64Array(0),
+        failed: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 
   private cancelOwedClearance(handle: number): void {
     const owed = this.clearancesOwed;
@@ -1132,6 +1165,25 @@ export class LayoutSession {
       if (segments === null) continue;
       this.outlinesOwed.shift();
       this.reply(outlineReply(kernel, owed.call.job, segments));
+    }
+    while (this.passingOwed.length > 0 && this.now() < deadlineMs) {
+      const owed = this.passingOwed[0];
+      if (!owed) break;
+      if (this.envelopes.get(owed.handle) !== owed.envelope) {
+        this.passingOwed.shift();
+        this.reply({
+          kind: "passing",
+          job: owed.call.job,
+          result: new Float64Array(0),
+          failed: null,
+        });
+        continue;
+      }
+      const reply = this.passingStep(owed.envelope, owed.guideway, owed.call);
+      this.pulse();
+      if (reply === null) continue;
+      this.passingOwed.shift();
+      this.reply(reply);
     }
   }
 
@@ -1577,11 +1629,18 @@ export class LayoutSession {
     this.lastAnswerAt = collected.count;
     collected.copy(this.words.words, 0, this.words.count);
     this.lastAnswerCount = this.words.count;
+    this.lastAnswerError = error;
+    if (error !== null) {
+      const errors = this.hoverErrors ?? [];
+      while (errors.length < this.hoverAnswers) errors.push(null);
+      errors[this.hoverAnswers] = error;
+      this.hoverErrors = errors;
+    }
     this.hoverAnswers++;
-    if (error !== null && this.hoverError === null) this.hoverError = error;
   }
 
   private lastAnswerCount = 0;
+  private lastAnswerError: unknown = null;
 
   private withdrawLaid(pieces: ReadonlySet<number>): number {
     if (pieces.size === 0) return 0;
@@ -1710,6 +1769,24 @@ export class LayoutSession {
       case LAYOUT_ASK.stranded:
         this.stranded();
         return;
+      case LAYOUT_ASK.joinedComponents: {
+        const count = cursor.next();
+        const items = new Float64Array(count * 8);
+        const models: Array<WorldModel | null> = [];
+        const poses: LatticePose[] = [];
+        for (let k = 0; k < count; k++) {
+          const placed = cursor.next();
+          const placement = cursor.next();
+          const model = cursor.next();
+          poses.push(cursor.pose({ x: 0, z: 0, yPlates: 0, rot: 0 }));
+          models.push(model < 0 ? null : this.model(model));
+          items[k * 8] = placed;
+          items[k * 8 + 1] = placement;
+          for (let f = 0; f < 6; f++) items[k * 8 + 2 + f] = cursor.next();
+        }
+        words.list(search.joinedComponents(items, models, poses));
+        return;
+      }
       case LAYOUT_ASK.holdingMates:
         this.partners.clear();
         words.push(search.holdingMates(cursor.next(), this.partners));
@@ -2083,6 +2160,42 @@ export class LayoutSession {
         for (let k = 0; k < answer.length; k++) words.push(answer[k] ?? 0);
         return;
       }
+      case LAYOUT_ASK.raySeats: {
+        const start = cursor.at;
+        cursor.copyInto(this.raySeatHeader, 12);
+        const skipCount = Math.max(0, this.raySeatHeader[11] ?? 0);
+        for (let k = 0; k < skipCount; k++) cursor.next();
+        const targetCount = cursor.next();
+        const length = 13 + skipCount + targetCount * 5;
+        const staged = new Float64Array(length);
+        cursor.at = start;
+        cursor.copyInto(staged, length);
+        const identity = this.workerShapeOf.every((worker, main) => worker === main);
+        const answer = this.kernel.raySeats(
+          staged,
+          (id) => {
+            const model = modelFaces(this.model(id));
+            const data = new Float64Array(2 + model.count * 6);
+            data[0] = id;
+            data[1] = model.count;
+            for (let k = 0; k < model.count; k++) {
+              const at = 2 + k * 6;
+              const shape = model.shape[k] ?? 0;
+              data[at] = model.origin[k * 3] ?? 0;
+              data[at + 1] = model.origin[k * 3 + 1] ?? 0;
+              data[at + 2] = model.origin[k * 3 + 2] ?? 0;
+              data[at + 3] = identity ? shape : this.workerShapeOf.indexOf(shape);
+              data[at + 4] = model.gender[k] ?? 0;
+              data[at + 5] = model.axis[k] ?? -1;
+            }
+            return data;
+          },
+          this.mainShapes(),
+        );
+        words.push(answer.length);
+        for (let k = 0; k < answer.length; k++) words.push(answer[k] ?? 0);
+        return;
+      }
       case LAYOUT_ASK.editCheck: {
         const check = EDIT_CHECK_OPS[cursor.next()] ?? "strand";
         const length = cursor.next();
@@ -2135,7 +2248,7 @@ export class LayoutSession {
     const collected = this.hoverReply.reset();
     collected.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
     this.hoverAnswers = 0;
-    this.hoverError = null;
+    this.hoverErrors = null;
     if (this.hoverBase.length < args.length) this.hoverBase = new Float64Array(args.length);
     this.hoverBase.set(args);
     const announced = this.announced;
@@ -2312,6 +2425,7 @@ export class LayoutSession {
     this.hoverReply.reset();
     this.hoverReply.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
     this.hoverAnswers = 0;
+    this.hoverErrors = null;
     this.liftedOwners.length = 0;
     this.collected = this.hoverReply;
     try {
@@ -2392,8 +2506,8 @@ export class LayoutSession {
     hovered.count = reply.count;
     hovered.firstShape = firstShape;
     hovered.shapes = shapes;
-    hovered.error = this.hoverError;
-    this.hoverError = null;
+    hovered.errors = this.hoverErrors;
+    this.hoverErrors = null;
     const transfer = this.replyTransfer;
     transfer[0] = words.buffer;
     this.reply(hovered, this.transferring ? transfer : NO_TRANSFER);
@@ -2406,7 +2520,7 @@ export class LayoutSession {
     count: number;
     firstShape: number;
     shapes: ShapeDefinitions | null;
-    error: unknown;
+    errors: unknown[] | null;
   } = {
     kind: "hovered",
     generation: 0,
@@ -2414,7 +2528,7 @@ export class LayoutSession {
     count: 0,
     firstShape: 0,
     shapes: null,
-    error: null,
+    errors: null,
   };
 
   private readonly recycled: { readonly kind: "recycle"; words: Float64Array } = {
@@ -2552,6 +2666,7 @@ export class LayoutSession {
       this.drive(this.now() + HEARTBEAT_MS);
     }
     if (!collected) return;
+    const aimError = this.lastAnswerError;
     const settledNow = collected.words[this.lastAnswerAt] === 1;
     if (!(key === args && settledNow)) {
       const walked = settledNow ? this.lastCollected() : this.walkWords.words;
@@ -2561,10 +2676,10 @@ export class LayoutSession {
       for (let k = 1; k < walkedCount; k++) words.push(walked[k] ?? 0);
       collected.count = start;
       this.hoverAnswers--;
-      this.collect(collected, LAYOUT_ASK.aim, key, count, null);
+      this.collect(collected, LAYOUT_ASK.aim, key, count, aimError);
     }
     const answer = this.lastCollected();
-    if (!this.crashed && this.hoverError === null && answer[0] === 1) {
+    if (!this.crashed && aimError === null && answer[0] === 1) {
       this.rememberHover(cacheKey, answer, this.lastAnswerCount);
     }
     this.cursor.over(answer);
@@ -3251,6 +3366,27 @@ export class LayoutSession {
         );
         return;
       }
+      case "passing": {
+        const envelope = this.envelopes.get(call.handle) ?? null;
+        const guideway = this.guideways.get(call.guideway);
+        if (envelope === null || guideway === undefined) {
+          this.reply({
+            kind: "passing",
+            job: call.job,
+            result: new Float64Array(0),
+            failed: "the trains' envelope is no longer available",
+          });
+          return;
+        }
+        if (this.background) {
+          this.passingOwed.push({ handle: call.handle, envelope, guideway, call });
+          return;
+        }
+        let reply = this.passingStep(envelope, guideway, call);
+        while (reply === null) reply = this.passingStep(envelope, guideway, call);
+        this.reply(reply);
+        return;
+      }
       case "dropGuideway": {
         const guideway = this.guideways.get(call.handle);
         if (guideway !== undefined) kernel.guidewayDrop(guideway);
@@ -3652,6 +3788,16 @@ export class LayoutSession {
           gaps: kernel.verticalGaps(call.input),
         });
         return;
+      case "crossingCheck": {
+        let output: Float64Array;
+        try {
+          output = kernel.crossingCheck(call.input);
+        } catch {
+          output = new Float64Array(0);
+        }
+        this.editorReply(call.ticket, { op: "crossingCheck", output });
+        return;
+      }
       case "modelBuild":
         kernel.mirror(this.search.shapes);
         this.editorReply(call.ticket, { op: "modelBuild", out: kernel.modelTable(call.staged) });

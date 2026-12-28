@@ -104,6 +104,10 @@ class CountingDevice {
     return { getBindGroupLayout: () => ({}) };
   }
 
+  async createRenderPipelineAsync() {
+    return this.createRenderPipeline();
+  }
+
   createBindGroup() {
     this.tally.bindGroups++;
     return {};
@@ -131,7 +135,7 @@ class CountingDevice {
   }
 }
 
-function gpuCanvas() {
+function gpuCanvas(view: unknown = null) {
   const context = {
     configure: () => {},
     unconfigure: () => {},
@@ -143,7 +147,7 @@ function gpuCanvas() {
     clientWidth: CANVAS_WIDTH_PX,
     clientHeight: CANVAS_HEIGHT_PX,
     style: {},
-    ownerDocument: { defaultView: null },
+    ownerDocument: { defaultView: view, documentElement: { getAttribute: () => null } },
     addEventListener: () => {},
     removeEventListener: () => {},
     getContext: () => context,
@@ -184,12 +188,15 @@ export interface CountedBackend {
   taken(): GpuFrame;
 }
 
-export async function countedBackend(look: LookSettings): Promise<CountedBackend> {
+export async function countedBackend(
+  look: LookSettings,
+  view: unknown = null,
+): Promise<CountedBackend> {
   const device = new CountingDevice();
   installGpu(device);
   const backend = new ThreeSceneBackend();
   await backend.init({
-    canvas: gpuCanvas() as unknown as HTMLCanvasElement,
+    canvas: gpuCanvas(view) as unknown as HTMLCanvasElement,
     api: "webgpu",
     pixelRatio: 1,
     antialias: true,

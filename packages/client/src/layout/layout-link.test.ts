@@ -389,7 +389,7 @@ async function linkHovering(
       count: words.length,
       firstShape: 0,
       shapes: null,
-      error: errorOf(),
+      errors: errorOf() === null ? null : Array.from({ length: words[0] ?? 0 }, () => errorOf()),
     });
   host.listen((request) => {
     if (request.kind === "start") {

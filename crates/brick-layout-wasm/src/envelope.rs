@@ -2,7 +2,7 @@ use brick_connect::Gender;
 use lug_engine::rolling::{
     riding_trains, AuthoredVehicle, BandStep, Bogie, Check, Contact, Coupler, CouplerFace,
     EdgeRail, Envelope, ExactRational, Guide, Guideway, LocalBox, Matrix, ModelFrame, Outline,
-    Progress, RailBand, RailBandSpan, Real, Rigid, RollingRow, Section, Train, Verdict,
+    Passing, Progress, RailBand, RailBandSpan, Real, Rigid, RollingRow, Section, Train, Verdict,
     WheelProfile, WheelSource, WorldBox,
 };
 use lug_engine::track::laid::ZETA_COEFFICIENTS;
@@ -40,6 +40,7 @@ pub struct Envelopes {
     envelopes: Vec<Option<Envelope>>,
     outlines: Vec<Option<Outline>>,
     checks: Vec<Option<Check>>,
+    passing: Vec<Option<Passing>>,
     pub(crate) out_floats: Vec<f64>,
     out_routes: Vec<u32>,
 }
@@ -647,6 +648,9 @@ impl State {
         if let Some(entry) = self.envelopes.checks.get_mut(handle as usize) {
             *entry = None;
         }
+        if let Some(entry) = self.envelopes.passing.get_mut(handle as usize) {
+            *entry = None;
+        }
     }
 
     pub fn envelope_size(&self, handle: u32) -> i32 {
@@ -816,6 +820,44 @@ impl State {
         i32::try_from(trains.len()).unwrap_or(BAD_ENVELOPE_STAGING)
     }
 
+    pub fn envelope_passing(&mut self, handle: u32, guideway: u32, budget: u32, units: u32) -> i32 {
+        let Envelopes {
+            guideways,
+            envelopes,
+            passing,
+            out_floats,
+            ..
+        } = &mut self.envelopes;
+        let Some(track) = guideways.get(guideway as usize).and_then(Option::as_ref) else {
+            return UNKNOWN_GUIDEWAY;
+        };
+        let Some(envelope) = envelopes.get(handle as usize).and_then(Option::as_ref) else {
+            return UNKNOWN_ENVELOPE;
+        };
+        if passing.len() <= handle as usize {
+            passing.resize_with(handle as usize + 1, || None);
+        }
+        let entry = &mut passing[handle as usize];
+        let job = entry.get_or_insert_with(|| envelope.begin_passing(track, budget));
+        if !envelope.advance_passing(track, job, units.max(1) as usize) {
+            return WORK_PENDING;
+        }
+        out_floats.clear();
+        for group in job.groups(track) {
+            let origins = envelope.origins(&group.sections);
+            out_floats.extend_from_slice(&[
+                group.owners.len() as f64,
+                origins.len() as f64,
+                group.distance,
+                if group.proved { 1.0 } else { 0.0 },
+            ]);
+            out_floats.extend(group.owners.iter().map(|&owner| f64::from(owner)));
+            out_floats.extend(origins.iter().map(|&origin| f64::from(origin)));
+        }
+        *entry = None;
+        i32::try_from(out_floats.len()).unwrap_or(BAD_ENVELOPE_STAGING)
+    }
+
     pub fn out_floats(&mut self) -> usize {
         self.envelopes.out_floats.as_mut_ptr() as usize
     }
@@ -888,6 +930,17 @@ pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64, pairs: u32
 #[no_mangle]
 pub extern "C" fn brr_layout_envelope_outline_routes() -> usize {
     STATE.with_borrow_mut(|state| state.out_routes())
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_passing(
+    handle: u32,
+    guideway: u32,
+    budget: u32,
+    units: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_passing(handle, guideway, budget, units))
 }
 
 #[allow(unsafe_code)]

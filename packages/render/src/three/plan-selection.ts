@@ -2,6 +2,7 @@ import { CHUNK_LDU } from "@brr/math";
 import { attribute, mix, normalize, positionGeometry, uniform, vec2, vec3 } from "three/tsl";
 import {
   BufferAttribute,
+  Color,
   DoubleSide,
   DynamicDrawUsage,
   Float32BufferAttribute,
@@ -11,6 +12,7 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   type Node,
+  type UniformNode,
   Vector2,
 } from "three/webgpu";
 import { CUE_REFUSED_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
@@ -121,17 +123,21 @@ function overlayMaterial(opacity = 1): MeshBasicNodeMaterial {
   });
 }
 
-function fillMaterial(srgb: number): MeshBasicNodeMaterial {
+function fillMaterial(color: Node<"vec3"> | UniformNode<"color", Color>): MeshBasicNodeMaterial {
   const material = overlayMaterial(PLAN_SELECTION_FILL_OPACITY);
   const corner = positionGeometry.xz;
   const box = attribute(FILL_BOX, "vec4");
   const base = attribute(FILL_BASE, "float");
   material.positionNode = vec3(mix(box.x, box.z, corner.x), base, mix(box.y, box.w, corner.y));
-  material.colorNode = linearColor(srgb);
+  material.colorNode = color;
   return material;
 }
 
-function strokeMaterial(halfWidthPx: number, srgb: number, lduPerPx: Node<"float">) {
+function strokeMaterial(
+  halfWidthPx: number,
+  color: Node<"vec3"> | UniformNode<"color", Color>,
+  lduPerPx: Node<"float">,
+) {
   const material = overlayMaterial();
   const corner = positionGeometry.xz;
   const edge = attribute(EDGE, "vec4");
@@ -144,7 +150,7 @@ function strokeMaterial(halfWidthPx: number, srgb: number, lduPerPx: Node<"float
     across.mul(half).mul(corner.y.mul(2).sub(1)),
   );
   material.positionNode = vec3(point.x, 0, point.y);
-  material.colorNode = linearColor(srgb);
+  material.colorNode = color;
   return material;
 }
 
@@ -202,6 +208,7 @@ export class PlanSelection {
   private edges = instanced(INITIAL_BOXES * EDGES_PER_BOX);
   private readonly whole = emptyBox();
   private flat = false;
+  private readonly coreColor: UniformNode<"color", Color>;
   private readonly fill: OverlayMesh;
   private readonly halo: OverlayMesh;
   private readonly core: OverlayMesh;
@@ -214,20 +221,25 @@ export class PlanSelection {
   private renderOriginZ = 0;
 
   constructor(private readonly style: PlanHighlightStyle) {
-    this.fill = overlayMesh(this.fillQuads(), fillMaterial(style.coreSrgb), style.fillOrder);
+    this.coreColor = uniform(new Color(style.coreSrgb));
+    this.fill = overlayMesh(this.fillQuads(), fillMaterial(this.coreColor), style.fillOrder);
     this.halo = overlayMesh(
       quads(EDGE, this.edges),
-      strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, style.haloSrgb, this.lduPerPx.x),
+      strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, linearColor(style.haloSrgb), this.lduPerPx.x),
       style.haloOrder,
     );
     this.core = overlayMesh(
       this.halo.geometry,
-      strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, style.coreSrgb, this.lduPerPx.x),
+      strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, this.coreColor, this.lduPerPx.x),
       style.coreOrder,
     );
     this.group.matrixAutoUpdate = false;
     this.group.visible = false;
     this.group.add(this.fill, this.halo, this.core);
+  }
+
+  setCoreColor(srgb: number): void {
+    this.coreColor.value.setHex(srgb);
   }
 
   set(boxes: ReadonlyArray<WorldBox>): void {

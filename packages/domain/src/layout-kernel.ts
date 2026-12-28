@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 110;
+export const LAYOUT_PROTOCOL = 155;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -3794,6 +3794,19 @@ export class LayoutKernel {
     ).slice();
   }
 
+  crossingCheck(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_roads_crossing_check(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
   trackPlanOpen(
     outlines: ReadonlyArray<KernelPlanOutline | undefined>,
     outlineCount: number,
@@ -5099,6 +5112,22 @@ export class LayoutKernel {
     ).slice();
   }
 
+  envelopePassing(
+    handle: number,
+    guideway: number,
+    budget: number,
+    units: number,
+  ): Float64Array | null {
+    const length = this.exports.brr_layout_envelope_passing(handle, guideway, budget, units);
+    if (length === WORK_PENDING) return null;
+    if (length < 0) throw this.failure(length);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out_floats() >>> 0,
+      length,
+    ).slice();
+  }
+
   envelopeDrop(handle: number): void {
     this.exports.brr_layout_envelope_drop(handle);
   }
@@ -5982,6 +6011,38 @@ export class LayoutKernel {
   private readonly slantedSettleOut = new Float64Array(SLANTED_SETTLE_FLOATS);
   private readonly slantedSeatOut = new Float64Array(SLANTED_SEAT_FLOATS);
 
+  raySeats(
+    staged: Float64Array,
+    load: (id: number) => Float64Array,
+    shapes: KernelShapes,
+  ): Float64Array {
+    this.mateShapes(shapes);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const at =
+        (this.exports.brr_layout_floats(staged.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+      this.memoryFloats().set(staged, at);
+      const status = this.exports.brr_layout_ray_seats(0);
+      if (status >= 0) {
+        const length = status * 11;
+        return length === 0 ? new Float64Array(0) : this.slantedFloats(length).slice(0, length);
+      }
+      if (status > -1000 || attempt === 2) {
+        if (status <= -1000) break;
+        this.volumes(status);
+        break;
+      }
+      const missing = this.slantedFloats(-1000 - status).slice(0, -1000 - status);
+      for (const id of missing) {
+        const model = load(id);
+        const start =
+          (this.exports.brr_layout_floats(model.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+        this.memoryFloats().set(model, start);
+        this.volumes(this.exports.brr_layout_ray_seats(1));
+      }
+    }
+    throw new RangeError("the layout module refused a connector seat query");
+  }
+
   slantedSettle(staged: Float64Array): Float64Array {
     this.slantedFloats(staged.length).set(staged);
     this.volumes(this.exports.brr_layout_slanted_settle());
@@ -6463,6 +6524,25 @@ export class LayoutKernel {
 
   edits(op: EditCheckOp, length: number): number {
     const status = this.exports.brr_layout_edits(EDIT_CHECK_OP[op], length);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  joinedBegin(items: Float64Array, count: number): void {
+    const at =
+      (this.exports.brr_layout_floats(items.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(items, at);
+    const status = this.exports.brr_layout_joined_begin(count);
+    if (status < 0) throw this.failure(status);
+  }
+
+  joinedStep(count: number, partners: Int32Array | null): number {
+    if (partners !== null) {
+      const at = this.reserveWords(count);
+      const words = this.memoryWords();
+      for (let k = 0; k < count; k++) words[at + k] = partners[k] ?? 0;
+    }
+    const status = this.exports.brr_layout_joined_step(count, partners === null ? -1 : count);
     if (status < 0) throw this.failure(status);
     return status;
   }

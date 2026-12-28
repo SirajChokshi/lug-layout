@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { chosen } from "../edit/editor-choice.test-support.ts";
 import { LAYOUT_PENDING } from "./layout-link.ts";
-import { holdingYard, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
+import { editorOn, holdingYard, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const TURN_FRAMES = 100;
 
@@ -69,3 +70,40 @@ it("still reports an unexpected error while showing a deferred hover", async () 
   editor["showOwedHover"]();
   expect(() => editor["showOwedHover"]()).toThrow(failure);
 }, 120_000);
+
+it("retries a published road hover with the road readout of that publication", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  const choosing = chosen(editor, "ldraw:44336p04@72");
+  const picked = { done: false };
+  void choosing.then(() => {
+    picked.done = true;
+  });
+  while (!picked.done) await settle(wires);
+  await choosing;
+
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  const older = editor.snapshot().snap;
+  expect(older).not.toBeNull();
+
+  editor["update"]({ hover: null });
+  editor["owedHoverSnap"] = null;
+  editor["owedHoverFrames"] = 0;
+  editor["hoverOwed"] = true;
+  const hover = vi.spyOn(editor as unknown as { hoverView(): unknown }, "hoverView");
+  hover.mockImplementationOnce(() => {
+    throw LAYOUT_PENDING;
+  });
+  expect(() => editor["showAssist"]("published")).toThrow(LAYOUT_PENDING);
+  editor["layoutWaits"] = true;
+  expect(editor.snapshot().hover).toBeNull();
+  expect(editor["hoverOwed"]).toBe(true);
+
+  hover.mockRestore();
+  editor["layoutAnswered"]();
+  expect(editor.snapshot().hover).not.toBeNull();
+  expect(editor.snapshot().snap).toEqual(older);
+  expect(editor["hoverOwed"]).toBe(false);
+}, 30_000);

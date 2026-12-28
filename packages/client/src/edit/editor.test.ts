@@ -11172,6 +11172,462 @@ it.each(["save", "edit", "switch"] as const)(
   240_000,
 );
 
+it("puts a moved piece of a builder's own set back into the set's current seat as one undoable step, and counts the set once in the parts list", async () => {
+  const { editor, catalog, item, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const select = (ref: string): void => {
+    const copy = editor.placedCopies(new Set([ref]))[0];
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+  const listed = () => {
+    const bom = editor.bomInput({ kind: "world" });
+    return {
+      parts: bom.counter
+        .lines()
+        .map(({ part, ldrawColor, quantity }) => `${part} ${ldrawColor} ${quantity}`)
+        .toSorted(),
+      sets: (bom.shopping?.asSets ?? []).flatMap((group) =>
+        group.lines.map(({ id, quantity }) => ({ id, quantity })),
+      ),
+    };
+  };
+  const putBack = async (): Promise<boolean> => {
+    const [choice] = editor.snapshot().selection?.putBack ?? [];
+    if (!choice) throw new Error("nothing offers to put a piece back");
+    return editor.putBackSelected(choice.key, 0);
+  };
+  const original = listed();
+
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  select(piece);
+  editor.moveSelectionBy(20 * STUD, 0, 0);
+  select(rest);
+  editor.moveSelectionBy(0, 20 * STUD, 0);
+  editor.turnSelectedModelTo(1, 0);
+  const separated = placedRefs(editor);
+  const separatedList = listed();
+  const movedSet = separated.find(({ ref }) => ref === rest);
+  if (!movedSet) throw new Error("the rest of the set is missing");
+
+  select(piece);
+  const put = await putBack();
+  const restored = placedRefs(editor);
+  const restoredList = listed();
+  const undoLabel = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  const undone = placedRefs(editor);
+  editor.redo(0);
+  const redone = placedRefs(editor);
+
+  expect({
+    put,
+    refusal: editor.snapshot().selectionRefusal,
+    separated: separated.length,
+    separatedList,
+    restored,
+    restoredList,
+    undoLabel,
+    undone,
+    redone,
+  }).toEqual({
+    put: true,
+    refusal: null,
+    separated: 2,
+    separatedList: original,
+    restored: [{ ...movedSet, ref: item }],
+    restoredList: original,
+    undoLabel: "put back",
+    undone: separated,
+    redone: restored,
+  });
+
+  const whole = await catalog.load(catalog.itemRefId(item) ?? -1);
+  select(item);
+  editor.selectInAssembly(nodeNamed(catalog, whole, "my figure.ldr"));
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+  const deleted = placedRefs(editor);
+  expect(deleted).toHaveLength(1);
+  expect(listed().parts).not.toEqual(original.parts);
+  select(deleted[0]?.ref ?? "");
+  expect(await putBack()).toBe(true);
+  expect({ placed: placedRefs(editor), listed: listed() }).toEqual({
+    placed: restored,
+    listed: original,
+  });
+}, 240_000);
+
+it("restores a deleted piece of one copy of a builder's set while another copy's detached piece stays where it is", async () => {
+  const { editor, item, place, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  const select = (ref: string, x?: number): void => {
+    const copy = editor
+      .placedCopies(new Set([ref]))
+      .find((candidate) => x === undefined || candidate.x === x);
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  select(piece);
+  editor.moveSelectionBy(20 * STUD, 0, 0);
+
+  await place(item, 60 * STUD, 0);
+  editor.chooseItem(null);
+  const second = placedRefs(editor).find(({ ref }) => ref === item);
+  if (!second) throw new Error("the second copy isn't placed");
+  select(item);
+  const whole = editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  if (figure === undefined) throw new Error("the second copy has no figure");
+  editor.selectInAssembly(figure);
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+
+  select(rest, second.x);
+  const choices = editor.snapshot().selection?.putBack ?? [];
+  const restore = choices.find(({ label }) => label.startsWith("Restore deleted"));
+  expect(choices.map(({ label }) => label)).toEqual([
+    expect.stringMatching(/^Put back /u),
+    expect.stringMatching(/^Restore deleted /u),
+  ]);
+  expect(await editor.putBackSelected(restore?.key ?? "", 0)).toBe(true);
+  expect(
+    placedRefs(editor)
+      .map(({ ref }) => ref)
+      .toSorted(),
+  ).toEqual([item, piece, rest].toSorted());
+  expect(placedRefs(editor).find(({ ref }) => ref === item)?.x).toBe(second.x);
+}, 240_000);
+
+it("tells apart the copies of a builder's own set that a detached piece can go back into, with and without a table", async () => {
+  const { editor, item, place, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  const select = (ref: string, x?: number): void => {
+    const copy = editor
+      .placedCopies(new Set([ref]))
+      .find((candidate) => x === undefined || candidate.x === x);
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+  const labels = () => (editor.snapshot().selection?.putBack ?? []).map(({ label }) => label);
+
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  select(piece);
+  editor.moveSelectionBy(0, 40 * STUD, 0);
+
+  await place(item, 60 * STUD, 0);
+  editor.chooseItem(null);
+  const second = placedRefs(editor).find(({ ref }) => ref === item);
+  if (!second) throw new Error("the second copy isn't placed");
+  select(item);
+  const whole = editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  if (figure === undefined) throw new Error("the second copy has no figure");
+  editor.selectInAssembly(figure);
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+
+  select(piece);
+  expect(labels().toSorted()).toEqual([
+    `Put back into ${MY_STATION_PLATFORM} (60 studs right from the layout's starting point)`,
+    `Put back into ${MY_STATION_PLATFORM} (at the layout's starting point)`,
+  ]);
+
+  editor.checkLayout();
+  await vi.waitFor(() => {
+    expect(labels()).toHaveLength(2);
+    for (const label of labels()) expect(label).toMatch(/\(on Table 1, /u);
+  });
+  expect(new Set(labels()).size).toBe(2);
+  for (const label of labels()) expect(label).not.toMatch(/ · \d+$/u);
+
+  editor.undo(0);
+  await vi.waitFor(() => {
+    expect(labels().toSorted()).toEqual([
+      `Put back into ${MY_STATION_PLATFORM} (60 studs right from the layout's starting point)`,
+      `Put back into ${MY_STATION_PLATFORM} (at the layout's starting point)`,
+    ]);
+  });
+  expect(placedRefs(editor).filter(({ ref }) => ref === rest)).toHaveLength(2);
+}, 240_000);
+
+it("leaves a separate nested piece out when restoring a deleted piece of one of several copies", async () => {
+  const file = "my-nested-building.mpd";
+  const { editor, catalog, item, place } = await placedSet(
+    file,
+    new TextEncoder().encode(
+      [
+        `0 FILE ${file}`,
+        "0 !LDRAW_ORG Model",
+        "1 7 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr",
+        "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 building.ldr",
+        "0 FILE base.ldr",
+        "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3035.dat",
+        "0 FILE building.ldr",
+        "1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 16 40 0 0 1 0 0 0 1 0 0 0 1 inner.ldr",
+        "0 FILE inner.ldr",
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+        "",
+      ].join("\n"),
+    ),
+  );
+  const whole = await catalog.load(catalog.itemRefId(item) ?? -1);
+  const assembly = catalog.assembly(whole);
+  const building = nodeNamed(catalog, whole, "building.ldr");
+  const inner = nodeNamed(catalog, whole, "inner.ldr");
+  const sha256 = importedSha256(item);
+  const b = assembly.tokenOf(building);
+  const n = assembly.tokenOf(inner);
+  const selectAtX = (x: number): void => {
+    const refs = new Set(placedRefs(editor).map(({ ref }) => ref));
+    const copy = editor.placedCopies(refs).find((candidate) => candidate.x === x);
+    if (!copy) throw new Error(`nothing is placed at ${x}`);
+    editor.selectPlacements([copy.key]);
+  };
+  const select = (ref: string): void => {
+    const copy = editor.placedCopies(new Set([ref]))[0];
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+
+  const first = placedRefs(editor)[0];
+  if (!first) throw new Error("the first copy isn't placed");
+  await place(item, first.x + 60 * STUD, first.z);
+  editor.chooseItem(null);
+  const second = placedRefs(editor).find(({ x }) => x !== first.x);
+  if (!second) throw new Error("the second copy isn't placed");
+
+  selectAtX(first.x);
+  editor.selectInAssembly(inner);
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  select(`piece:${n}.${sha256}`);
+  editor.moveSelectionBy(-30 * STUD, 30 * STUD, 0);
+
+  selectAtX(first.x);
+  editor.selectInAssembly(building);
+  const before = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, before);
+
+  selectAtX(second.x);
+  editor.selectInAssembly(building);
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  select(`piece:${b}.${sha256}`);
+  editor.moveSelectionBy(30 * STUD, 0, 0);
+
+  selectAtX(first.x);
+  const restore = (editor.snapshot().selection?.putBack ?? []).find(({ label }) =>
+    label.startsWith("Restore deleted"),
+  );
+  expect(restore).toBeDefined();
+  expect(await editor.putBackSelected(restore?.key ?? "", 0)).toBe(true);
+  expect(
+    placedRefs(editor).some(({ ref, x }) => ref === `piece:w-${n}.${sha256}` && x === first.x),
+  ).toBe(true);
+  expect(placedRefs(editor).filter(({ ref }) => ref === `piece:${n}.${sha256}`)).toHaveLength(1);
+}, 240_000);
+
+it("undoes and redoes putting a piece back into a builder's own set after reloading the world", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const first = await open();
+  let editor = first.editor;
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await settledPlacer(editor, first.backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const select = (ref: string): void => {
+    const copy = editor.placedCopies(new Set([ref]))[0];
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+  const initial = placedRefs(editor);
+  select(item);
+  const whole = editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  if (figure === undefined) throw new Error("no figure");
+  editor.selectInAssembly(figure);
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  select(piece);
+  editor.moveSelectionBy(20 * STUD, 0, 0);
+
+  const separated = placedRefs(editor);
+  select(piece);
+  const [choice] = editor.snapshot().selection?.putBack ?? [];
+  if (!choice) throw new Error("nothing offers to put a piece back");
+  expect(await editor.putBackSelected(choice.key, 0)).toBe(true);
+  expect(placedRefs(editor)).toEqual(initial);
+  const depth = editor.snapshot().history.undoDepth;
+  const world = editor.snapshot().world?.id ?? "";
+  await editor.saveWorld();
+
+  const reloaded = (await open()).editor;
+  if (reloaded.snapshot().world?.id !== world) await reloaded.openWorld(world);
+  await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(depth), {
+    timeout: 30_000,
+  });
+  expect(placedRefs(reloaded)).toEqual(initial);
+
+  reloaded.undo(0);
+  await vi.waitFor(() => expect(placedRefs(reloaded)).toEqual(separated));
+  reloaded.redo(0);
+  await vi.waitFor(() => expect(placedRefs(reloaded)).toEqual(initial));
+
+  reloaded.undo(0);
+  await vi.waitFor(() => expect(placedRefs(reloaded)).toEqual(separated));
+  editor = reloaded;
+  select(rest);
+  const [again] = reloaded.snapshot().selection?.putBack ?? [];
+  if (!again) throw new Error("nothing offers to put a piece back after undo");
+  expect(await reloaded.putBackSelected(again.key, 0)).toBe(true);
+  expect(placedRefs(reloaded)).toEqual(initial);
+
+  reloaded.undo(0);
+  await vi.waitFor(() => expect(placedRefs(reloaded)).toEqual(separated));
+  reloaded.undo(0);
+  await vi.waitFor(() =>
+    expect(placedRefs(reloaded)).toEqual(
+      separated.map((placed) => ({ ...placed, x: initial[0]?.x ?? 0 })),
+    ),
+  );
+  reloaded.undo(0);
+  await vi.waitFor(() => expect(placedRefs(reloaded)).toEqual(initial));
+  const redoDepth = reloaded.snapshot().history.redoDepth;
+  await reloaded.saveWorld();
+
+  editor = (await open()).editor;
+  if (editor.snapshot().world?.id !== world) await editor.openWorld(world);
+  await vi.waitFor(() => expect(editor.snapshot().history.redoDepth).toBe(redoDepth), {
+    timeout: 30_000,
+  });
+  editor.redo(0);
+  await vi.waitFor(() => expect(placedRefs(editor).map(({ ref }) => ref)).toEqual([piece, rest]));
+}, 240_000);
+
+it("keeps the custom names of a builder's set and its detached piece when the piece is put back", async () => {
+  const { editor, item, pieceOfSet } = await placedSet(MY_STATION_PLATFORM, myStationPlatform());
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  const select = (ref: string): void => {
+    const copy = editor.placedCopies(new Set([ref]))[0];
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+  const putBack = async (): Promise<boolean> => {
+    select(piece);
+    const [choice] = editor.snapshot().selection?.putBack ?? [];
+    if (!choice) throw new Error("nothing offers to put a piece back");
+    return editor.putBackSelected(choice.key, 0);
+  };
+
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  select(piece);
+  editor.labelSelection({ name: "North figure" }, 0);
+  select(rest);
+  editor.labelSelection({ name: "Central station" }, 0);
+
+  const separated = placedRefs(editor);
+  expect(await putBack()).toBe(false);
+  expect(editor.snapshot().selectionRefusal).toContain("North figure");
+  expect(placedRefs(editor)).toEqual(separated);
+
+  select(rest);
+  editor.labelSelection({ name: "" }, 0);
+  expect(await putBack()).toBe(true);
+  expect(placedRefs(editor).map(({ ref }) => ref)).toEqual([item]);
+  expect(editor.snapshot().selection?.labels?.name).toBe("North figure");
+
+  editor.undo(0);
+  select(piece);
+  expect(editor.snapshot().selection?.labels?.name).toBe("North figure");
+}, 240_000);
+
+it("refuses to put a piece back while another model stands in its seat, and leaves both models where they are", async () => {
+  const { editor, item, place, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error("the set wasn't placed");
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  const piece = `piece:s2.${importedSha256(item)}`;
+  const selectPiece = (): void => {
+    const copy = editor.placedCopies(new Set([piece]))[0];
+    if (!copy) throw new Error("the piece isn't placed");
+    editor.selectPlacements([copy.key]);
+  };
+  selectPiece();
+  editor.moveSelectionBy(20 * STUD, 0, 0);
+
+  const blocker = await importUserFile(
+    editor,
+    "my blocker.ldr",
+    new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  );
+  await place(blocker, placed.x + 30, placed.z + 10);
+  editor.chooseItem(null);
+  const before = placedRefs(editor);
+  expect(before.map(({ ref }) => ref)).toContain(blocker);
+
+  selectPiece();
+  const [choice] = editor.snapshot().selection?.putBack ?? [];
+  const put = await editor.putBackSelected(choice?.key ?? "", 0);
+  expect({
+    put,
+    refused: editor.snapshot().selectionRefusal !== null,
+    placed: placedRefs(editor),
+  }).toEqual({ put: false, refused: true, placed: before });
+});
+
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
     const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
@@ -12339,6 +12795,68 @@ async function pieceItem(
   if (piece.kind !== "piece") throw new Error(`${label} of ${whole.label} isn't a piece`);
   return piece.placeable.id;
 }
+
+function selectPlacedItem(on: IEditor, ref: string): void {
+  const copy = on.placedCopies(new Set([ref]))[0];
+  if (!copy) throw new Error(`${ref} isn't placed`);
+  on.selectPlacements([copy.key]);
+}
+
+function shoppingSets(on: IEditor) {
+  return (on.bomInput({ kind: "world" }).shopping?.asSets ?? []).flatMap((group) =>
+    group.lines.map(({ id, quantity, partsEach }) => ({ id, quantity, partsEach })),
+  );
+}
+
+it("puts a piece back into a reopened palette set as the original set, with the original set in the parts list", async () => {
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const repository = new MemoryRepository();
+    const { editor, backend, catalog } = await startSeatingEditor(repository, ["2150-1"]);
+    const item = "omr:2150-1";
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const [placed] = placedRefs(editor);
+    if (!placed) throw new Error(`${item} wasn't placed`);
+    const original = shoppingSets(editor);
+    selectPlacedItem(editor, item);
+    const whole = editor.snapshot().selection?.primary;
+    const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+    editor.selectInAssembly(first ?? -1);
+    expect(await editor.takeOutSelected(0)).toBe(true);
+    expect(shoppingSets(editor)).toEqual(original);
+    await vi.waitFor(() =>
+      expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
+    );
+
+    const reopened = await startSeatingEditor(repository, ["2150-1"]);
+    await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+      timeout: 120_000,
+    });
+    const reopenedSets = shoppingSets(reopened.editor);
+    const piece = placedRefs(reopened.editor).find(({ ref }) => pieceOfRef(ref)?.keep !== "w");
+    if (!piece) throw new Error("the taken-out piece is missing");
+    selectPlacedItem(reopened.editor, piece.ref);
+    const [choice] = reopened.editor.snapshot().selection?.putBack ?? [];
+    const put = await reopened.editor.putBackSelected(choice?.key ?? "", 0);
+    expect({
+      reopenedSets,
+      put,
+      refusal: reopened.editor.snapshot().selectionRefusal,
+      placed: placedRefs(reopened.editor),
+      sets: shoppingSets(reopened.editor),
+    }).toEqual({
+      reopenedSets: original,
+      put: true,
+      refusal: null,
+      placed: [placed],
+      sets: original,
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 240_000);
 
 it("stands a set's minifig and a user's figure, each picked as a piece seated by its own connectors, on a user's brick platform where the same pieces in their files' frames have nothing to rest on, and reopens with the same refs and poses", async () => {
   const repository = new MemoryRepository();
@@ -20194,6 +20712,86 @@ it("counts each pair of loose rails in an imported model as one track piece, bes
     inModels: 11,
     unknown: 0,
   });
+}, 120_000);
+
+it("joins imported loose-rail pairs into track and keeps unpaired rails and other parts as obstacles", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)).retainingCompiler());
+    },
+  );
+  const place = placer(editor, backend);
+  const world = container.get(TRACK_WORLD);
+  const modelOf = (item: string) => {
+    const found = container
+      .get(PLACEABLE_CATALOG)
+      .placeables()
+      .find((placeable) => placeable?.id === item);
+    if (!found) throw new Error(`${item} left the catalog`);
+    return found;
+  };
+  const onlyRails = await importUserFile(
+    editor,
+    "my-only-loose-rails.ldr",
+    userRoadFile("my-only-loose-rails.ldr", [
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 320 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 320 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(onlyRails, 0, 0);
+  const rails = modelOf(onlyRails);
+  expect(trackShape(world.modelTrack(rails))).toEqual({ pieces: 2, openEnds: 2 });
+  expect([...world.carriedParts(rails)].filter((i) => i < rails.partTransforms.count)).toEqual([
+    0, 1, 2, 3,
+  ]);
+  expect(
+    [...(world.carriedInstances(rails) ?? [])].filter((i) => i < rails.partTransforms.count),
+  ).toEqual([0, 1, 2, 3]);
+
+  const mixed = await importUserFile(
+    editor,
+    "my-loose-rails-with-obstacles.ldr",
+    userRoadFile("my-loose-rails-with-obstacles.ldr", [
+      "1 16 1600 0 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 4 1600 0 -800 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 4 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 4 900 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(mixed, 0, 4_000);
+  const mixedModel = modelOf(mixed);
+  expect(
+    container
+      .get(PLACEABLE_CATALOG)
+      .importedTrack(mixedModel)
+      ?.paired?.map((pair) => pair.rails),
+  ).toEqual([
+    [1, 3],
+    [4, 5],
+  ]);
+  expect(trackShape(world.modelTrack(mixedModel))).toEqual({ pieces: 1, openEnds: 2 });
+  expect(
+    [...world.carriedParts(mixedModel)].filter((i) => i < mixedModel.partTransforms.count),
+  ).toEqual([1, 3]);
+
+  const unpaired = await importUserFile(
+    editor,
+    "my-unpaired-rail.ldr",
+    userRoadFile("my-unpaired-rail.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 3228b.dat"]),
+  );
+  await place(unpaired, 0, 8_000);
+  const single = modelOf(unpaired);
+  expect(world.modelTrack(single)?.pieces ?? []).toEqual([]);
+  expect([...world.carriedParts(single)]).toEqual([]);
 }, 120_000);
 
 function paletteShape(sets: OmrSetsFile, sha256: string): string | null {
@@ -29660,6 +30258,19 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
   const twoJoinedAtTheSeam = await settled();
   await lay(1, 160, 1120, tiledRow);
   const runOverTiles = await settled();
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "crossingParts")
+      .map((issue) => issue.message.slice(issue.message.indexOf("missing ")))
+      .toSorted(),
+  ).toEqual(
+    [
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 1, 5 studs from the left and 9 studs from the back), rising toward +x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 2, 27 studs from the left and 9 studs from the back), rising toward −x.",
+      "missing 4515 Slope Brick 10 6 x 8 (on Row 2 table 2, 27 studs from the left and 23 studs from the back), rising toward −x.",
+    ].toSorted(),
+  );
 
   expect({
     butted,
@@ -29696,6 +30307,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     runOverTiles: {
       seams: { joined: 1, butted: 1 },
       issues: [
+        ...Array<string>(3).fill("crossingParts"),
         "trackOpenEnd",
         "trackOpenEnd",
         "trackOpenEnd",
@@ -42718,6 +43330,55 @@ it("keeps a click made while an item loads through the pointer leaving that stud
   });
 }, 120_000);
 
+it("keeps a touch preview at its saved position when a delayed placement is refused after the camera moved", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend, container } = await startEditor([], gate);
+  const layers = container.get(LAYER_SERVICE);
+
+  editor.chooseItem(BASEPLATE);
+  backend.aim(640, 640);
+  expect(editor.previewTouchPlacement(0, 0)).toBe(true);
+  expect(editor.confirmTouchPlacement(0)).toBe("waiting");
+
+  layers.setLocked(layers.activeLayer(), true);
+  backend.aim(2560, 1920);
+  gate.open();
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.touchPlacementPending()).toBe(false));
+
+  expect(editor.refusedClicks).toBe(1);
+  expect(posesOf(editor)).toEqual([]);
+  expect(editor.snapshot().hover).toMatchObject({ x: 640, z: 640 });
+
+  layers.setLocked(layers.activeLayer(), false);
+  expect(editor.confirmTouchPlacement(0)).toBe("placed");
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 640,640 y0`]);
+}, 120_000);
+
+it("ends the touch preview when a delayed placement succeeds", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend, container } = await startEditor([], gate);
+  const input = container.get(INPUT_CONTROLLER);
+  const touch = { ...tablePointer(0), touch: true };
+
+  editor.chooseItem(BASEPLATE);
+  backend.aim(640, 640);
+  input.pointerDown(touch);
+  input.pointerUp(touch, false);
+  expect(input.snapshot().touchPlacement).toBe("preview");
+  input.confirmTouchPlacement(0);
+  expect(editor.touchPlacementPending()).toBe(true);
+
+  backend.aim(2560, 1920);
+  gate.open();
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.touchPlacementPending()).toBe(false));
+
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 640,640 y0`]);
+  expect(input.snapshot().touchPlacement).toBeNull();
+  expect(editor.snapshot().hover).toBeNull();
+}, 120_000);
+
 it("opens another world with nothing held when a placement click waits with a follow-up click queued behind it", async () => {
   const gate = heldConnectivity();
   const { editor, backend } = await startEditor([], gate, [], (bound) =>
@@ -43337,6 +43998,7 @@ it.each([
     editor.dragEnd(0, 0, 0);
 
     const touchDrag = (from: readonly [number, number], to: readonly [number, number]): void => {
+      input.toggleTouchFill();
       backend.aim(...from);
       input.pointerDown(fingerOnTable(0));
       input.pointerMove(fingerOnTable(10));
@@ -54173,11 +54835,12 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
 
   expect(
     [
-      "Real crossing parts where track crosses road (not checked for 3 track placements)",
       "Spacing between parallel tracks (not checked for 3 track pieces)",
       "Aisle width (not checked for 2 tables)",
     ].filter((line) => !notChecked.includes(`· ${line}`)),
   ).toEqual([]);
+  expect(notChecked).not.toContain("Real crossing parts where track crosses road");
+  expect(notChecked).not.toContain("Level crossings have their crossing parts");
 
   expect(texts).toEqual(
     expect.arrayContaining([
@@ -54185,7 +54848,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
       "32 studs · 25.6 cm",
       "room 96 studs · 76.8 cm",
       "Parts list: 15 parts in 5 part and colour lines, from 5 placements",
-      expect.stringMatching(/^\d+ errors? · 1 check not made yet$/u),
+      "7 errors",
     ]),
   );
   expect(key.slice(0, 11)).toEqual([
@@ -59161,15 +59824,20 @@ function pressAndDrag(
   input.pointerLeave();
 }
 
-it("a finger's drag along the rails with a builder's own wagons just picked up sets them where it lifts, as a mouse's drag does, and never starts an area fill", async () => {
+it("a finger's drag along the rails with a builder's own wagons previews them where it lifts and places them there on confirmation, as a mouse's drag does, and never starts an area fill", async () => {
   const { editor, backend, container, wagons } = await startTrainEditor([]);
   const input = container.get(INPUT_CONTROLLER);
   const fills: unknown[] = [];
+  const trainsBeforeTouchConfirmation: number[] = [];
   editor.subscribe(() => fills.push(editor.snapshot().fillDraft));
   const setBy = async (pointer: (clientX: number) => PointerInput) => {
     await chosen(editor, wagons);
     fills.length = 0;
     pressAndDrag(input, backend, [-500, 0], [-300, 0], pointer);
+    if (pointer(0).touch) {
+      trainsBeforeTouchConfirmation.push(editor.snapshot().trains.length);
+      input.confirmTouchPlacement(0);
+    }
     const set = {
       filling: fills.some((draft) => draft !== null),
       trains: editor.snapshot().trains.length,
@@ -59181,6 +59849,7 @@ it("a finger's drag along the rails with a builder's own wagons just picked up s
   const byMouse = await setBy(tablePointer);
   const byFinger = await setBy(fingerOnTable);
 
+  expect(trainsBeforeTouchConfirmation).toEqual([0]);
   expect(byMouse).toMatchObject({ filling: false, trains: 1 });
   expect(byFinger).toEqual(byMouse);
 }, 120_000);
@@ -59191,6 +59860,7 @@ it("a finger's fill with a road plate held, pressed a stud past the flush join b
   await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
   await chosen(editor, RECESSED_ROAD_PLATE);
   const filledBy = (pointer: (clientX: number) => PointerInput) => {
+    if (pointer(0).touch) input.toggleTouchFill();
     pressAndDrag(input, backend, [660, 320], [1500, 320], pointer);
     const xs = placedXs(editor);
     editor.undo(0);
@@ -60693,6 +61363,74 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     undone: before,
   });
 }, 180_000);
+
+it.each([
+  { name: "two", centers: [-240, 240], expected: 8 },
+  { name: "three", centers: [-560, 0, 560], expected: 12 },
+])(
+  "reports each missing crossing ramp once for a user's own model with $name separate road patches",
+  async ({ centers, expected }) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 1280, maxZ: 640 });
+    const road = await importUserFile(
+      editor,
+      "my-separate-road-patches.ldr",
+      userRoadFile(
+        "my-separate-road-patches.ldr",
+        centers.map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat`),
+      ),
+    );
+    const run = await importUserFile(
+      editor,
+      "my-crossing-run.ldr",
+      userRoadFile(
+        "my-crossing-run.ldr",
+        [-640, -320, 0, 320, 640].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+      ),
+    );
+    const place = placer(editor, backend);
+    await place(road, 0, 0);
+    await place(run, 0, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const ramps = () =>
+      plans
+        .issues(planId)
+        .filter((issue) => issue.rule === "crossingParts")
+        .map((issue) => issue.message.slice(issue.message.indexOf("missing ")));
+    await vi.waitFor(
+      () => {
+        expect(plans.unmeasuredCount(planId)).toBe(0);
+        expect(ramps().length).toBeGreaterThan(0);
+      },
+      { timeout: 60_000 },
+    );
+    const missing = ramps();
+    expect(missing.toSorted()).toEqual([...new Set(missing)].toSorted());
+    expect(missing).toHaveLength(expected);
+    expect(missing.filter((message) => message.includes("rising toward +z"))).toHaveLength(
+      expected / 2,
+    );
+    expect(missing.filter((message) => message.includes("rising toward −z"))).toHaveLength(
+      expected / 2,
+    );
+
+    const count = editor.snapshot().track?.crossings.length ?? 0;
+    expect(count).toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      await editor.placeCrossingRamps(i, 0);
+    }
+    await vi.waitFor(
+      () => {
+        expect(plans.unmeasuredCount(planId)).toBe(0);
+        expect(ramps()).toEqual([]);
+      },
+      { timeout: 60_000 },
+    );
+  },
+  180_000,
+);
 
 it("hides a level crossing's ramp preview, parts and ticks, while the layer of its user's own track file or its user's own road plate file is hidden, and draws the same preview again once that layer is shown", async () => {
   const { editor, backend, container } = await startImportingEditor();
@@ -67247,8 +67985,22 @@ it("lays, fills, draws, places and picks nothing when the system cancels the poi
   const byTool = {
     track: await committedBy(() => editor.chooseItem(TRACK_ITEM_ID), [-400, 3200], [400, 3200]),
     train: await committedBy(() => chosen(editor, wagons), [-500, 0], [-300, 0], tablePointer),
-    baseplates: await committedBy(() => chosen(editor, BASEPLATE), [-6400, 0], [-5000, 0]),
-    roads: await committedBy(() => chosen(editor, ROAD_PLATE), [-6400, 3200], [-5000, 3200]),
+    baseplates: await committedBy(
+      async () => {
+        await chosen(editor, BASEPLATE);
+        input.toggleTouchFill();
+      },
+      [-6400, 0],
+      [-5000, 0],
+    ),
+    roads: await committedBy(
+      async () => {
+        await chosen(editor, ROAD_PLATE);
+        input.toggleTouchFill();
+      },
+      [-6400, 3200],
+      [-5000, 3200],
+    ),
     table: await committedBy(() => editor.setTableTool(true), [6410, 0], [7370, 960]),
     ruler: await committedBy(() => editor.setMeasuring(true), [0, 6400], [400, 6400]),
     zone: await committedBy(() => editor.setNoteTool("zone"), [6400, 3200], [6800, 3600]),
@@ -69832,7 +70584,7 @@ it("warns while a moved selection of a user's own run-frame model would cross a 
 }, 240_000);
 
 it("judges a user's own run-frame track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables", async () => {
-  const { editor, backend, container } = await startEditorImportingInThread();
+  const { editor, backend, container, frame } = await startEditorImportingInThread();
   const plans = container.get(PLAN_SERVICE);
   const place = settledPlacer(editor, backend);
   const file = async (name: string) =>
@@ -69894,9 +70646,13 @@ it("judges a user's own run-frame track by its outlines: a turned R40 run across
     (placementFeedback(editor.snapshot())?.lines ?? [])
       .filter(({ kind }) => kind === "plan")
       .map(({ text }) => text);
-  await vi.waitFor(async () => expect((await heldChips()).join(" ")).toMatch(/table seam/), {
-    timeout: 60_000,
-  });
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect((await heldChips()).join(" ")).toMatch(/table seam/);
+    },
+    { timeout: 60_000 },
+  );
   const held = await heldChips();
   editor.chooseItem(null);
 

@@ -3,7 +3,13 @@ import { INDEXED_DB, WORLD_LOCKS, WORLD_REPOSITORY, type IWorldLocks } from "@br
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
-import { LAYOUT_LINK, WORLD_SESSION } from "../tokens.ts";
+import {
+  INPUT_CONTROLLER,
+  LAYOUT_LINK,
+  OUTCOMES,
+  SIM_WORKER_FACTORY,
+  WORLD_SESSION,
+} from "../tokens.ts";
 import { startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -23,7 +29,7 @@ async function turns(): Promise<void> {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-async function queuedUndo() {
+async function queuedUndo(storage: "kept" | "off" = "kept") {
   const {
     container,
     editor: opened,
@@ -51,6 +57,11 @@ async function queuedUndo() {
       },
     };
     bound.rebind(WORLD_LOCKS).toConstantValue(transferable);
+    if (storage === "off") {
+      Object.assign(bound.get(WORLD_REPOSITORY), {
+        list: () => Promise.reject(new Error("storage is off")),
+      });
+    }
   });
   const session = container.get(WORLD_SESSION);
   if (!(opened instanceof Editor) || !(session instanceof WorldSession)) {
@@ -68,8 +79,11 @@ async function queuedUndo() {
   editor.dragEnd(0, 0, 0);
   editor.dropTrackEnd();
   await chosen(editor, null);
-  expect(await session.saveWorld()).toBe(true);
-  if (editor.snapshot().unsavedEdits || editor.snapshot().world?.save !== "saved") {
+  expect(await session.saveWorld()).toBe(storage === "kept");
+  if (
+    storage === "kept" &&
+    (editor.snapshot().unsavedEdits || editor.snapshot().world?.save !== "saved")
+  ) {
     await new Promise<void>((resolve) => {
       const stop = editor.subscribe(() => {
         const snapshot = editor.snapshot();
@@ -86,7 +100,14 @@ async function queuedUndo() {
     if (!stored.ok) throw new Error("the world couldn't be read");
     return stored.value.manifest.track;
   };
-  const track = await storedTrack();
+  const exportedTrack = async (): Promise<number> => {
+    const exported = await editor.exportWorld();
+    exported.delivered();
+    const read = await repository.readArchive(exported.bytes);
+    if (!read.ok) throw new Error("the export couldn't be read");
+    return read.value.manifest.track;
+  };
+  const track = await (storage === "kept" ? storedTrack() : exportedTrack());
   expect(track).toBeGreaterThan(0);
 
   let held = true;
@@ -108,6 +129,7 @@ async function queuedUndo() {
     id,
     track,
     storedTrack,
+    exportedTrack,
     release: () => {
       held = false;
       editor["layoutAnswered"]();
@@ -169,12 +191,8 @@ it.each(["version", "archive", "LDraw", "handoff"] as const)(
           if (!read.ok) throw new Error("the version couldn't be read");
           return read.value.manifest.track;
         }
-        case "archive": {
-          const exported = await editor.exportWorld();
-          const read = await repository.readArchive(exported.bytes);
-          if (!read.ok) throw new Error("the export couldn't be read");
-          return read.value.manifest.track;
-        }
+        case "archive":
+          return world.exportedTrack();
         case "LDraw": {
           const exported = await editor.exportLdraw();
           return new TextDecoder()
@@ -317,6 +335,69 @@ it(
     expect(world.editor.queuedEditsWaiting()).toBe(false);
     expect(await world.session.saveWorld()).toBe(true);
     expect(await world.storedTrack()).toBe(world.track);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "exports what a tab holds, and says it lacks the last edits, when the layout worker stops in a browser that can't store the world",
+  async () => {
+    const { container, track, exportedTrack, fail } = await queuedUndo("off");
+    fail();
+
+    expect(await exportedTrack()).toBe(track);
+    expect(container.get(OUTCOMES).latest()?.text.detail).toBe(
+      "the layout engine stopped before your last edits were applied, so the export doesn't have them",
+    );
+  },
+  TIMEOUT_MS,
+);
+
+it.each(["off", "kept"] as const)(
+  "runs the export command after the layout worker stops with an edit waiting, with storage %s",
+  async (storage) => {
+    const { container, fail, release } = await queuedUndo(storage);
+    container.rebind(SIM_WORKER_FACTORY).toConstantValue(() => new MessageChannel().port1);
+    const input = container.get(INPUT_CONTROLLER);
+    const commands: string[] = [];
+    input.setShell({
+      runShellCommand: (id) => {
+        commands.push(id);
+      },
+      savePicture: () => undefined,
+      overlayOpen: () => false,
+      devCommands: () => false,
+      closeOverlay: () => undefined,
+      focusLayout: () => undefined,
+    });
+
+    input.run("export-world", 0);
+    expect(commands).toEqual([]);
+    fail();
+    input.run("export-world", 0);
+    input.run("export-ldraw", 0);
+    expect(commands).toEqual(["export-world", "export-ldraw"]);
+    release();
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "exports a world another tab deleted, and warns about missing edits in both formats, after the layout worker stops",
+  async () => {
+    const { container, editor, repository, id, track, exportedTrack, fail } = await queuedUndo();
+    await repository.tombstone(id);
+    await repository.remove(id);
+    fail();
+
+    const warning =
+      "the layout engine stopped before your last edits were applied, so the export doesn't have them";
+    expect(await exportedTrack()).toBe(track);
+    expect(container.get(OUTCOMES).latest()?.text.detail).toBe(warning);
+    const ldraw = await editor.exportLdraw();
+    expect(ldraw.bytes.length).toBeGreaterThan(0);
+    expect(container.get(OUTCOMES).latest()?.text.detail).toBe(warning);
+    expect(await repository.tombstoned(id)).toBe(true);
   },
   TIMEOUT_MS,
 );

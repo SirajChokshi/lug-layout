@@ -3057,6 +3057,7 @@ export const ImportedTrackPart = v.pipe(
         v.strictObject({
           part: v.string(),
           matrix: v.pipe(v.array(v.string()), v.length(12)),
+          rails: v.optional(v.tuple([Count, Count])),
         }),
       ),
     ),

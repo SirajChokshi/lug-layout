@@ -1,10 +1,10 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { setAccessibilityPreferences } from "./accessibility-display.ts";
 import { useReducedMotion } from "./use-reduced-motion.ts";
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
 class MotionSetting extends EventTarget {
@@ -21,24 +21,30 @@ class MotionSetting extends EventTarget {
   }
 }
 
-it("tells the camera the system's reduced motion setting at the start and each time it changes, until the editor unmounts", () => {
+it("tells the camera the system's reduced motion setting and the builder's saved choice, until the editor unmounts", () => {
   const setting = new MotionSetting(true);
-  const asked: string[] = [];
-  vi.stubGlobal("matchMedia", (query: string) => {
-    asked.push(query);
-    return setting;
-  });
+  const contrast = new MotionSetting(false);
+  vi.stubGlobal("matchMedia", (query: string) =>
+    query === "(prefers-reduced-motion: reduce)" ? setting : contrast,
+  );
   const heard: boolean[] = [];
   const camera = { setReducedMotion: (reduced: boolean) => void heard.push(reduced) };
 
   const { unmount } = renderHook(() => useReducedMotion(camera));
   setting.turn(false);
   setting.turn(true);
-  unmount();
+  act(() => setAccessibilityPreferences({ text: "system", contrast: "system", motion: "off" }));
   setting.turn(false);
+  act(() => setAccessibilityPreferences({ text: "system", contrast: "system", motion: "on" }));
+  const saved = window.localStorage.getItem("brr.accessibility");
+  act(() => setAccessibilityPreferences({ text: "system", contrast: "system", motion: "system" }));
+  unmount();
+  setting.turn(true);
 
-  expect({ asked, heard }).toEqual({
-    asked: ["(prefers-reduced-motion: reduce)"],
-    heard: [true, false, true],
+  expect({ heard, saved: saved === null ? null : JSON.parse(saved) }).toEqual({
+    heard: [true, false, true, false, true, false],
+    saved: { text: "system", contrast: "system", motion: "on" },
   });
+  expect(window.localStorage.getItem("brr.accessibility")).toBeNull();
+  vi.unstubAllGlobals();
 });

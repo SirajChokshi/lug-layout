@@ -213,13 +213,15 @@ export class TrackDrag {
   shortCrossingApproach(
     stroke: { readonly points: number; copyInto(out: Float64Array, at: number): void },
     crossing: readonly [number, number, number, number, number, number, number, number, number],
-  ): { readonly x: number; readonly z: number } | null {
+  ): { readonly x: number; readonly z: number } | "out-of-reach" | null {
     const length = SHORT_CROSSING_APPROACH_FLOATS + 3 * stroke.points;
     const floats = this.floatSpace(length);
     floats.set(crossing, 0);
     stroke.copyInto(floats, SHORT_CROSSING_APPROACH_FLOATS);
     this.query(TRACK_DRAG_SHORT_CROSSING_APPROACH, 0, 0, crossing[0], crossing[1], length);
-    return this.outFloat(0) === 1 ? { x: this.outFloat(2), z: this.outFloat(4) } : null;
+    const status = this.outFloat(0);
+    if (status === 2) return "out-of-reach";
+    return status === 1 ? { x: this.outFloat(2), z: this.outFloat(4) } : null;
   }
 
   outWord(at: number): number {

@@ -20,6 +20,10 @@ export async function constructedDuring(
     const Original = originals[i];
     if (!Original) return;
     global[name] = class extends (Original as new (...args: unknown[]) => object) {
+      static override [Symbol.hasInstance](value: unknown): boolean {
+        return value instanceof Original;
+      }
+
       constructor(...args: unknown[]) {
         super(...args);
         constructed++;

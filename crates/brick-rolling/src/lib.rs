@@ -18,7 +18,9 @@ pub mod sweep;
 pub use brick_math::exact::ExactRational;
 pub use brick_solid::coaxial::BandStep;
 pub use element::{Element, ElementError};
-pub use envelope::{Check, Envelope, Outline, Progress, Train, Verdict, Witness};
+pub use envelope::{
+    Check, Envelope, Outline, Passing, PassingGroup, Progress, Train, Verdict, Witness,
+};
 pub use guideway::{reachable, runs_from, GuideEdge, Guideway, Run};
 pub use path::{Ahead, Path};
 pub use real::{Point, Real};

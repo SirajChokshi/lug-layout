@@ -374,6 +374,12 @@ export {
   type TableTop,
 } from "./plan/plan-rules.ts";
 export {
+  NO_PARALLEL_TRAINS,
+  type ParallelTrackGroup,
+  type ParallelTrackOwner,
+  type ParallelTrackState,
+} from "./plan/parallel-tracks.ts";
+export {
   realElementPairs,
   type ElementsDescriber,
   type RealElementsDescription,
@@ -392,6 +398,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export type { CrossingOwner, PlanCrossing } from "./plan/crossing-issues.ts";
 export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export { locatedLabel, locationText, type LocationArea } from "./plan/location-text.ts";
@@ -495,6 +502,8 @@ export {
 export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
 export {
+  TRACK_DRAG_PROJECT,
+  TRACK_DRAG_SHORT_CROSSING_APPROACH,
   TRACK_DRAG_RAMP_BAND,
   TRACK_DRAG_RAMP_DRAG,
   TRACK_DRAG_RAMP_KIT,

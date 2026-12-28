@@ -1,6 +1,6 @@
 import { INHERIT_COLOR, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
-import { CUE_FITS_SRGB } from "../design-tokens.ts";
+import { CUE_FITS_SRGB, type ContrastColors } from "../design-tokens.ts";
 import { setQuarterTurns } from "./quarter-turn.ts";
 import {
   AlwaysDepth,
@@ -861,9 +861,29 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.source.changed();
   }
 
+  setContrastColors(colors: ContrastColors): void {
+    this.held.setContrastColors(colors);
+    const outline = this.fitHeld.children[0];
+    if (outline instanceof LineSegments && outline.material instanceof LineBasicNodeMaterial) {
+      outline.material.color.setHex(colors.fits);
+    }
+  }
+
   setHeldTone(tone: GhostTone | null): void {
     this.held.setTone(tone);
     this.source.heldChanged();
+  }
+
+  heldStrokeSamples(): ReadonlyArray<Mesh | LineSegments> {
+    const fit = this.fitHeld.children[0];
+    const strokes: Array<Mesh | LineSegments> = [...this.held.strokeSamples()];
+    if (fit instanceof LineSegments) strokes.push(new LineSegments(fit.geometry, fit.material));
+    return strokes;
+  }
+
+  heldGlyphSample(): Mesh | null {
+    const page = this.atlas.pages[0];
+    return page ? this.held.glyphSample(page) : null;
   }
 
   drawsHeld(): boolean {

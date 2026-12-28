@@ -1337,6 +1337,8 @@
     "trackGeometry import-pieces geometry reply.result[].placed[].matrix: array",
     "trackGeometry import-pieces geometry reply.result[].placed[].matrix[]: string",
     "trackGeometry import-pieces geometry reply.result[].placed[].part: string",
+    "trackGeometry import-pieces geometry reply.result[].placed[].rails: array",
+    "trackGeometry import-pieces geometry reply.result[].placed[].rails[]: number",
     "trackGeometry import-pieces geometry reply.result[].placed[]: object",
     "trackGeometry import-pieces geometry reply.result[].refusal: string",
     "trackGeometry import-pieces geometry reply.result[].system.catalog: string",
@@ -1793,5 +1795,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 38
+  "protocol": 44
 }

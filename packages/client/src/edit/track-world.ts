@@ -10,6 +10,9 @@ import type { HeadroomSpans } from "./track-drawing.ts";
 import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   type ClosureKernel,
+  MODEL_SEGMENT,
+  TRACK_SEGMENT,
+  type CrossingOwner,
   ModelJobs,
   type LatticePose,
   LayerTable,
@@ -92,6 +95,7 @@ import {
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
+import type { CrossingCheckInput } from "./crossing-check.ts";
 import type { Placeable } from "./placeable.ts";
 import type { PlanReach } from "./plan-reach.ts";
 import type {
@@ -321,6 +325,8 @@ export interface ITrackWorld extends PlanTrackSource {
   lowClearanceCount(): number | null;
   lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null;
   refreshCrossings(): void;
+  crossingCheckInput(): CrossingCheckInput | null;
+  crossingOwners(pieces: ReadonlyArray<number>): ReadonlyArray<CrossingOwner>;
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
@@ -455,7 +461,7 @@ export class TrackWorld implements ITrackWorld {
   private derivedCatalog: TrackCatalog | null = null;
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
-  private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
+  private readonly exactTrackParts = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly runInputs = new WeakMap<
     ModelTrackEnds,
     Map<string, ReturnType<typeof carriedRunInput>>
@@ -1045,7 +1051,12 @@ export class TrackWorld implements ITrackWorld {
 
   private importedTrackOf(placeable: Placeable): ImportedTrackContent {
     const imported = this.catalog.importedTrack(placeable);
-    return imported && (imported.pieces.length > 0 || imported.placed.length > 0) ? imported : null;
+    return imported &&
+      (imported.pieces.length > 0 ||
+        imported.placed.length > 0 ||
+        (imported.paired?.length ?? 0) > 0)
+      ? imported
+      : null;
   }
 
   releaseStagedTracks(spent: (id: string) => boolean): void {
@@ -1097,22 +1108,38 @@ export class TrackWorld implements ITrackWorld {
     if (known) return known;
     const pieces = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
     const parts = new Set(pieces.map((piece) => piece.instance));
+    for (const rail of this.pairedRailInstances(placeable, parts)) parts.add(rail);
     this.carriedPartSets.set(track, parts);
     return parts;
+  }
+
+  private pairedRailInstances(
+    placeable: Placeable,
+    carriers: ReadonlySet<number>,
+  ): ReadonlyArray<number> {
+    const paired = this.importedTrackOf(placeable)?.paired ?? [];
+    if (paired.length === 0) return [];
+    const parts = new Set(this.catalog.parts().map((part) => part.id));
+    return paired
+      .filter((pair) => parts.has(pair.catalogPart))
+      .flatMap((pair, k) =>
+        carriers.has(placeable.partTransforms.count + k) ? [...(pair.rails ?? [])] : [],
+      );
   }
 
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
     const carried = this.modelTrack(placeable);
     if (!this.track || !carried || carried.pieces.length + carried.runs.length === 0) return null;
-    const known = this.exactTrackParts.get(placeable.id);
+    const known = this.exactTrackParts.get(carried);
     if (known) return known;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const instances = new Set<number>();
     for (const piece of [...carried.pieces, ...carried.runs.flatMap((run) => run.pieces)]) {
       if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
     }
+    for (const rail of this.pairedRailInstances(placeable, instances)) instances.add(rail);
     if (instances.size === 0) return null;
-    this.exactTrackParts.set(placeable.id, instances);
+    this.exactTrackParts.set(carried, instances);
     return instances;
   }
 
@@ -1615,6 +1642,26 @@ export class TrackWorld implements ITrackWorld {
 
   crossings(): ReadonlyArray<SuggestedCrossing> {
     return this.suggested;
+  }
+
+  crossingCheckInput(): CrossingCheckInput | null {
+    if (!this.track || !this.bundle) return null;
+    return {
+      facts: this.bundle.levelCrossing,
+      parts: this.catalog.parts(),
+      roads: this.roads,
+      pieces: this.track.crossingPieces(),
+      models: this.placed.models(),
+      modelsVersion: this.placed.version,
+    };
+  }
+
+  crossingOwners(pieces: ReadonlyArray<number>): ReadonlyArray<CrossingOwner> {
+    const { laid, carriers } = this.splitByOwner(pieces);
+    return [
+      ...[...laid].map((source) => ({ segment: TRACK_SEGMENT, source })),
+      ...[...carriers].map((source) => ({ segment: MODEL_SEGMENT, source })),
+    ];
   }
 
   crossingViews(): ReadonlyArray<CrossingView> {

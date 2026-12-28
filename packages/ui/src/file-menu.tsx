@@ -4,7 +4,9 @@ import {
   type FileCommandId,
   type IConfirmations,
   type IEditor,
+  type IOfflinePreparation,
   type IStarterWorlds,
+  type MemberReview,
   type ReportedWorldExport,
 } from "@brr/client";
 import type { WorldIndexEntry, WorldVersionEntry } from "@brr/schema/world";
@@ -21,6 +23,7 @@ import {
 } from "react";
 import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
+import { MemberPreviewDialog } from "./member-preview-dialog.tsx";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import {
   BLUEBRICK_FILE_ACCEPT,
@@ -28,6 +31,7 @@ import {
   openBlueBrickFile,
   openChosenFile,
 } from "./model-files.ts";
+import { OfflinePreparationDialog } from "./offline-preparation-dialog.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -140,6 +144,7 @@ export function useFileCommands(
   snapshot: ShellSnapshot,
   starters: IStarterWorlds,
   picker: ModelFilePicker,
+  offlinePreparation?: IOfflinePreparation,
 ): FileCommands {
   const confirmations = useConfirmations();
   const worldInput = useRef<HTMLInputElement>(null);
@@ -147,12 +152,19 @@ export function useFileCommands(
   const planInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
   const [versions, setVersions] = useState(false);
+  const [memberReview, setMemberReview] = useState<{
+    readonly review: MemberReview;
+    readonly close: () => void;
+  } | null>(null);
+  const [offline, setOffline] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
   const closeDialog = useCallback(() => {
     setWorlds(null);
     setVersions(false);
-  }, []);
+    setOffline(false);
+    memberReview?.close();
+  }, [memberReview]);
 
   const run = useCallback(
     (id: FileCommandId): void => {
@@ -168,6 +180,9 @@ export function useFileCommands(
         case "world-versions":
           void editor.keepStoredWorld();
           setVersions(true);
+          return;
+        case "prepare-offline":
+          setOffline(true);
           return;
         case "show-starters":
           starters.show();
@@ -225,7 +240,21 @@ export function useFileCommands(
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void openChosenFile(editor, file, (added) => editor.addToWorld(added)).finally(() => {
+    void openChosenFile(editor, file, (added) =>
+      editor.reviewMemberWorld(
+        added,
+        (review) =>
+          new Promise<void>((resolve) => {
+            setMemberReview({
+              review,
+              close: () => {
+                setMemberReview(null);
+                resolve();
+              },
+            });
+          }),
+      ),
+    ).finally(() => {
       input.value = "";
     });
   };
@@ -296,10 +325,25 @@ export function useFileCommands(
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
       )}
       {versions && <VersionsDialog editor={editor} snapshot={snapshot} onClose={closeDialog} />}
+      {memberReview !== null && (
+        <MemberPreviewDialog review={memberReview.review} onClose={memberReview.close} />
+      )}
+      {offline && offlinePreparation !== undefined && (
+        <OfflinePreparationDialog
+          editor={editor}
+          preparation={offlinePreparation}
+          onClose={closeDialog}
+        />
+      )}
     </>
   );
 
-  return { run, dialogOpen: worlds !== null || versions, closeDialog, elements };
+  return {
+    run,
+    dialogOpen: worlds !== null || versions || offline || memberReview !== null,
+    closeDialog,
+    elements,
+  };
 }
 
 const MINUTE_MS = 60_000;

@@ -38,6 +38,10 @@ export function isCompactLayout(): boolean {
   return editorLayout() !== "wide";
 }
 
+export function isNarrowLayout(): boolean {
+  return editorLayout() === "narrow";
+}
+
 export function useEditorLayout(): EditorLayout {
   return useSyncExternalStore(subscribe, editorLayout);
 }

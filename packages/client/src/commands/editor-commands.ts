@@ -118,6 +118,7 @@ const WORLD_COMMANDS = [
   "open-plan",
   "save-plan",
   "world-versions",
+  "prepare-offline",
   "export-ldraw",
   "open-plan",
   "save-plan",
@@ -129,8 +130,10 @@ export type FileCommandId = ImportCommandId | WorldCommandId;
 
 export type ShellCommandId =
   | "show-shortcuts"
+  | "show-accessibility"
   | "open-palette"
   | "show-layers"
+  | "show-layout-objects"
   | "print-sheets"
   | FileCommandId
   | ShellModeCommandId;
@@ -384,6 +387,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "version snapshot compare diff changes history backup revision",
+  },
+  {
+    id: "prepare-offline",
+    title: "Prepare for offline use…",
+    group: "File",
+    keys: [],
+    keywords: "offline show day download library ready missing retry no internet connection",
   },
   {
     id: "export-ldraw",
@@ -1032,6 +1042,22 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "help keys hotkeys cheat sheet",
   },
   {
+    id: "show-accessibility",
+    title: "Accessibility",
+    group: "Help",
+    keys: [],
+    keywords:
+      "accessibility text size larger font contrast motion reduce animation vision display settings",
+  },
+  {
+    id: "show-layout-objects",
+    title: "Placed objects",
+    group: "View",
+    keys: [],
+    keywords:
+      "list objects browse layout table type screen reader keyboard accessibility select frame edit",
+  },
+  {
     id: "show-layers",
     title: "Layers",
     group: "View",
@@ -1144,8 +1170,10 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "play-mode":
       return "play";
     case "show-shortcuts":
+    case "show-accessibility":
     case "open-palette":
     case "show-layers":
+    case "show-layout-objects":
     case "import-model":
     case "import-layout":
     case "open-club-folder":
@@ -1159,8 +1187,10 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
 
 const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
+  "show-accessibility",
   "open-palette",
   "show-layers",
+  "show-layout-objects",
   "import-model",
   "import-layout",
   "open-club-folder",
@@ -1208,15 +1238,17 @@ function worldBlocker(
         ? REASON.editorStopped
         : REASON.editorLoading,
     );
-  if (id === "export-world" && snapshot.status === "stopped") return null;
+  const exporting = id === "export-world" || id === "export-ldraw";
+  if (exporting && (snapshot.status === "stopped" || snapshot.status === "error")) return null;
   if (snapshot.status !== "ready") return notReady(snapshot);
-  if (id === "export-world" || id === "export-ldraw") return null;
+  if (exporting) return null;
   if (id === "save-plan") return snapshot.activePlan === null ? refused(REASON.noPlan) : null;
   if (play !== undefined && inPlay(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":
     case "open-world":
     case "world-versions":
+    case "prepare-offline":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));

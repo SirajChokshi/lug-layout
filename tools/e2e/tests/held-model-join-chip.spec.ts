@@ -15,7 +15,7 @@ const CLEAR_OF_THE_RUN = { x: 0, z: -400 };
 const WITHIN_TAP_SLOP_PX = 2;
 const MODEL_JOIN = "The end your model joins";
 
-type TouchPhase = "touchStart" | "touchMove" | "touchCancel";
+type TouchPhase = "touchStart" | "touchMove" | "touchEnd";
 
 async function holdMy9vStopBesideARun(editor: EditorPage): Promise<string> {
   await editor.serveLdrawLibrary();
@@ -66,7 +66,7 @@ test("a user's own file of 9V straights held over a laid run's open end names th
 test.describe("on touch", () => {
   test.use({ hasTouch: true });
 
-  test("a finger resting over a laid run's open end with a user's own file of 9V straights held names the end it joins beside the finger, before it lifts", async ({
+  test("a finger tapping over a laid run's open end with a user's own file of 9V straights held names the end it joins in the placement preview, before it is placed", async ({
     page,
   }) => {
     const editor = await EditorPage.open(page);
@@ -77,8 +77,11 @@ test.describe("on touch", () => {
 
     await touch("touchStart", [at]);
     await touch("touchMove", [{ sx: at.sx + WITHIN_TAP_SLOP_PX, sy: at.sy }]);
+    await touch("touchEnd", []);
     await expect.poll(async () => (await editor.hoverPlacement())?.trackJoins).toBe(1);
-    await expect(chipJoinLine(page)).toHaveText(MODEL_JOIN);
-    await touch("touchCancel", []);
+    const previewJoin = page.locator('.touch-placement [data-line="model-join"]');
+    await expect(previewJoin).toHaveText(MODEL_JOIN);
+    await expect(previewJoin.locator('.cue-glyph[data-cue="end-target"]')).toHaveCount(1);
+    await expect(page.locator(".placement-chip")).toBeHidden();
   });
 });

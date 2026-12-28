@@ -175,6 +175,7 @@ interface MatchedCommand {
   readonly result: CommandResult;
   readonly match: CommandMatch;
   readonly score: number;
+  readonly direct: boolean;
 }
 
 interface NamedCopy {
@@ -242,12 +243,14 @@ function matchedCommands(
     if (score === 0) return [];
     const result = { kind: "command", spec, enabled: enabled(spec.id) } as const;
     const match = commandMatch(words, spec, result.enabled);
-    return [{ kind: "command", result, match, score }];
+    const direct = matchScore(words, spec.title, spec.keywords ?? "") > 0;
+    return [{ kind: "command", result, match, score, direct }];
   }).toSorted(
     (a, b) =>
       COMMAND_ORDER.indexOf(a.match) - COMMAND_ORDER.indexOf(b.match) ||
       Number(b.result.enabled) - Number(a.result.enabled) ||
       b.score - a.score ||
+      Number(b.direct) - Number(a.direct) ||
       a.result.spec.title.length - b.result.spec.title.length,
   );
 }
