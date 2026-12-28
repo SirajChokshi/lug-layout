@@ -9802,8 +9802,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.pushUnsupported();
     this.reportClearance();
     this.publishTrainClearance();
-    this.refreshCrossings();
-    this.showMarkers();
+    if (!this.roadFollowUpsOwed) {
+      this.refreshCrossings();
+      this.showMarkers();
+    }
   };
 
   private crossingChecker: CrossingChecker | null = null;

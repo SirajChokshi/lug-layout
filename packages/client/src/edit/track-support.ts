@@ -423,46 +423,48 @@ export class TrackSupport {
     return Float64Array.from(points);
   }
 
-  endRests(
+  rests(
     catalogIndex: number,
     frame: TrackPartFrame,
     placement: Pose16,
     runFrame: PlacementFrame,
-    end: TrackEndAt,
+    end: TrackEndAt | null,
     seats: StudSeats,
     studlessTops: TrackClearance,
-    onTable: boolean,
-    flatTops: TrackClearance = NO_FLAT_TOPS,
-  ): boolean {
-    const origins = this.undersideOrigins(catalogIndex);
-    const part = framedPartPose(frame, placement, runFrame);
-    return rests(origins, part, end, seats, studlessTops, onTable, flatTops);
-  }
-
-  supported(
-    catalogIndex: number,
-    frame: TrackPartFrame,
-    placement: Pose16,
-    seats: StudSeats,
-    studlessTops: TrackClearance,
-    runFrame: PlacementFrame = WORLD_TRACK_FRAME,
     onTable = true,
     flatTops: TrackClearance = NO_FLAT_TOPS,
   ): boolean {
     const origins = this.undersideOrigins(catalogIndex);
     const part = framedPartPose(frame, placement, runFrame);
-    return rests(origins, part, null, seats, studlessTops, onTable, flatTops);
+    const beyond = end === null ? 0 : nearestAlong(origins, part, end) + ROW_SIXTEENTHS;
+    this.room(origins.length);
+    const { asked, covered } = this;
+    let count = 0;
+    for (let i = 0; i < origins.length; i += 2) {
+      const ox = origins[i] ?? 0;
+      const oz = origins[i + 1] ?? 0;
+      if (end !== null && part.exact && !onLattice(part, ox, oz)) continue;
+      if (end !== null && alongEnd(part, ox, oz, end) >= beyond) continue;
+      const x = part.x + part.cos * ox - part.sin * oz;
+      const z = part.z + part.sin * ox + part.cos * oz;
+      if (part.exact && onStud(x, z, seats)) return true;
+      const xLdu = x / SIXTEENTHS_PER_LDU;
+      const zLdu = z / SIXTEENTHS_PER_LDU;
+      if (onTable ? overStud(xLdu, zLdu, seats) : part.exact) continue;
+      asked[2 * count] = xLdu;
+      asked[2 * count + 1] = zLdu;
+      count++;
+    }
+    (onTable ? studlessTops : flatTops).coversEach(asked, count, covered);
+    const rested = onTable ? 0 : 1;
+    for (let k = 0; k < count; k++) if (covered[k] === rested) return true;
+    return false;
   }
 
   writeAntiStuds(catalogIndex: number, frame: TrackPartFrame, placement: Pose16, at: number) {
     const origins = this.undersideOrigins(catalogIndex);
     const end = at + origins.length;
-    if (this.asked.length < end) {
-      const wider = new Float64Array(2 * end);
-      wider.set(this.asked);
-      this.asked = wider;
-      this.covered = new Uint8Array(end);
-    }
+    this.room(end);
     pointsInto(origins, framedPartPose(frame, placement, WORLD_TRACK_FRAME), this.asked, at);
     return end;
   }
@@ -480,33 +482,14 @@ export class TrackSupport {
     }
     return bare;
   }
-}
 
-function rests(
-  origins: Int32Array,
-  part: PartPose,
-  end: TrackEndAt | null,
-  seats: StudSeats,
-  studlessTops: TrackClearance,
-  onTable: boolean,
-  flatTops: TrackClearance,
-): boolean {
-  const beyond = end === null ? 0 : nearestAlong(origins, part, end) + ROW_SIXTEENTHS;
-  for (let i = 0; i < origins.length; i += 2) {
-    const ox = origins[i] ?? 0;
-    const oz = origins[i + 1] ?? 0;
-    if (end !== null && part.exact && !onLattice(part, ox, oz)) continue;
-    if (end !== null && alongEnd(part, ox, oz, end) >= beyond) continue;
-    const x = part.x + part.cos * ox - part.sin * oz;
-    const z = part.z + part.sin * ox + part.cos * oz;
-    if (part.exact && onStud(x, z, seats)) return true;
-    const xLdu = x / SIXTEENTHS_PER_LDU;
-    const zLdu = z / SIXTEENTHS_PER_LDU;
-    if (onTable) {
-      if (!studlessTops.covers(xLdu, zLdu) && !overStud(xLdu, zLdu, seats)) return true;
-    } else if (!part.exact && flatTops.covers(xLdu, zLdu)) return true;
+  private room(floats: number): void {
+    if (this.asked.length >= floats) return;
+    const wider = new Float64Array(2 * floats);
+    wider.set(this.asked);
+    this.asked = wider;
+    this.covered = new Uint8Array(floats);
   }
-  return false;
 }
 
 function pointsInto(origins: Int32Array, part: PartPose, out: Float64Array, at: number): void {
