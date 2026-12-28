@@ -46,6 +46,7 @@ import {
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  floorRects,
   SLOT_LIVE,
   type ChunkView,
   ownerAt,
@@ -397,6 +398,7 @@ import {
   posedColourPatches,
   type GlyphColourCells,
 } from "../sheets/glyph-colours.ts";
+import { noteLiesOver } from "../sheets/sheet-areas.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   CONNECTOR_SNAP,
@@ -26583,56 +26585,47 @@ export class Editor implements IEditor, IEditedWorld {
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
     const notes = bottomLayerFirst(this.annotations.records(), (note) => note.layer, layers);
-    return notes.flatMap((note): SheetNote[] => {
-      if (layers.isHidden(note.layer)) return [];
-      switch (note.kind) {
-        case "zone":
-          return [
-            {
-              kind: "zone",
-              name: note.name,
-              owner:
-                note.owner === undefined
-                  ? null
-                  : (this.roster.contributor(note.owner)?.name ?? null),
-              color: note.color,
-              outline: note.outline,
-            },
-          ];
-        case "text":
-          return [
-            {
-              kind: "text",
-              text: note.text,
-              color: note.color,
-              x: note.x,
-              z: note.z,
-              rot: note.rot,
-              heightLdu: note.heightStuds * STUD_LDU,
-            },
-          ];
-        case "ruler": {
-          const span = rulerSpan(note);
-          return [
-            {
-              kind: "ruler",
-              color: note.color,
-              from: [span.ax, span.az],
-              to: [span.bx, span.bz],
-              length: rulerText(span),
-            },
-          ];
-        }
-        case "legend":
-          return [
-            { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries },
-          ];
-        default: {
-          const unhandled: never = note;
-          throw new Error(`unhandled note ${String(unhandled)}`);
-        }
+    return notes.filter((note) => !layers.isHidden(note.layer)).map((note) => this.sheetNote(note));
+  }
+
+  private sheetNote(note: NoteRecordV2): SheetNote {
+    switch (note.kind) {
+      case "zone":
+        return {
+          kind: "zone",
+          name: note.name,
+          owner:
+            note.owner === undefined ? null : (this.roster.contributor(note.owner)?.name ?? null),
+          color: note.color,
+          outline: note.outline,
+        };
+      case "text":
+        return {
+          kind: "text",
+          text: note.text,
+          color: note.color,
+          x: note.x,
+          z: note.z,
+          rot: note.rot,
+          heightLdu: note.heightStuds * STUD_LDU,
+        };
+      case "ruler": {
+        const span = rulerSpan(note);
+        return {
+          kind: "ruler",
+          color: note.color,
+          from: [span.ax, span.az],
+          to: [span.bx, span.bz],
+          length: rulerText(span),
+        };
       }
-    });
+      case "legend":
+        return { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries };
+      default: {
+        const unhandled: never = note;
+        throw new Error(`unhandled note ${String(unhandled)}`);
+      }
+    }
   }
 
   inOpenWorld<T>(read: () => Promise<T>): Promise<T> {
@@ -33479,6 +33472,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { ok: false, issues: [...issuesOf(imported), ...issuesOf(trainImports)] };
     }
     const records = this.memberRecords(models, pieces);
+    const missing = this.missingFrom(planId);
     return {
       ok: true,
       value: {
@@ -33488,9 +33482,68 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
-        missing: this.missingFrom(planId),
-        labelsLeft: this.labelsAmong(models, pieces),
+        missing,
+        labelsLeft: {
+          ...this.labelsAmong(models, pieces),
+          notes: this.notesLeftBy(planId),
+          ...this.stationsOn(
+            [...records.placements, ...(missing?.placements ?? [])],
+            [...records.track, ...(missing?.track ?? [])],
+          ),
+        },
       },
+    };
+  }
+
+  private notesLeftBy(planId: string): NoteRecordV2["kind"][] {
+    const plans = this.plans
+      .plans()
+      .map((region) => ({ id: region.id, floors: floorRects(region) }));
+    return this.annotations
+      .records()
+      .map((note) => this.sheetNote(note))
+      .filter((note) => {
+        const under = plans.filter(({ floors }) =>
+          floors.some((floor) => noteLiesOver(note, floor)),
+        );
+        return under.length === 0 || under.some(({ id }) => id === planId);
+      })
+      .map(({ kind }) => kind);
+  }
+
+  private stationsOn(
+    placements: ReadonlyArray<
+      Pick<PlacementRecordV2, "ref" | "color" | "x" | "z" | "yPlates" | "rot">
+    >,
+    track: ReadonlyArray<Pick<TrackRecordV2, "ref" | "heading" | "position" | "yPlates">>,
+  ): Pick<MemberLabels, "stations" | "signals"> {
+    if (this.stationList.length === 0 && this.signalList.length === 0) {
+      return { stations: 0, signals: 0 };
+    }
+    const kept = new Set([
+      ...placements.map(({ ref, color, x, z, yPlates, rot }) =>
+        JSON.stringify([ref, color, x, z, yPlates, rot]),
+      ),
+      ...track.map(({ ref, heading, position, yPlates }) =>
+        JSON.stringify([ref, heading, position, yPlates]),
+      ),
+    ]);
+    const holdsModel = ({ ref, color, x, z, yPlates, rot }: PlacementRecordV2): boolean =>
+      kept.has(JSON.stringify([this.currentRef(ref), color, x, z, yPlates, rot]));
+    return {
+      stations: this.stationList.filter(({ piece }) =>
+        piece.on === "track"
+          ? kept.has(
+              JSON.stringify([
+                this.currentPieceRef(piece.ref),
+                piece.heading,
+                piece.position,
+                piece.yPlates,
+              ]),
+            )
+          : holdsModel(piece),
+      ).length,
+      signals: this.signalList.filter(holdsModel).length,
     };
   }
 
@@ -33515,19 +33568,31 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsAmong(
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<number>,
-  ): MemberLabels {
+  ): Omit<MemberLabels, "notes" | "stations" | "signals"> {
     const members: ReadonlyArray<SelectionMember> = [
       ...models.map((model) => ({ kind: "model", model }) as const),
       ...pieces.map((placement) => ({ kind: "track", placement }) as const),
     ];
     const groups = new Set(members.flatMap((member) => this.grouping.outermostOf(member) ?? []));
+    const layers = new Set(members.map((member) => this.memberLayer(member) ?? BASE_LAYER_ID));
+    layers.delete(BASE_LAYER_ID);
     const handles = models.map(({ handle }) => handle);
+    const drawing = this.trackWorld.drawing();
     return {
       names: handles.filter(({ name }) => name !== null).length,
       builders: handles.filter(
         ({ owner, group }) => builderOf(owner, group, this.groupTable) !== null,
       ).length,
+      trackBuilders:
+        drawing === null
+          ? 0
+          : pieces.filter(
+              (piece) =>
+                builderOf(drawing.pieceOwner(piece), drawing.pieceGroup(piece), this.groupTable) !==
+                null,
+            ).length,
       groups: groups.size,
+      layers: layers.size,
     };
   }
 
