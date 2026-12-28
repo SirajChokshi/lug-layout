@@ -89,6 +89,47 @@ async function layStraights(started: Started, z = 0): Promise<void> {
   await answered(started.editor);
 }
 
+async function editorCountingOpenEnds() {
+  const started = await editorAnsweredByMessage();
+  const plans = started.container.get(PLAN_SERVICE);
+  const listed: number[] = [];
+  const look = () => {
+    const open = plans.sandboxIssues().filter(({ rule }) => rule === "trackOpenEnd").length;
+    if (listed.at(-1) !== open) listed.push(open);
+  };
+  disposals.push(plans.subscribe(look));
+  const listedDuring = async (act: () => unknown) => {
+    listed.length = 0;
+    look();
+    await act();
+    await answered(started.editor);
+    return [...listed];
+  };
+  return { started, listedDuring };
+}
+
+it(
+  "lists only the track ends that stay open while the engine works out which ends join",
+  async () => {
+    const { started, listedDuring } = await editorCountingOpenEnds();
+    const { editor } = started;
+    const laid = await listedDuring(() => layStraights(started));
+    const undone = await listedDuring(() => editor.undo(0));
+    const redone = await listedDuring(() => editor.redo(0));
+    const { bytes } = await editor.exportWorld();
+    const other = await editorCountingOpenEnds();
+    const opened = await other.listedDuring(() => other.started.editor.importWorld(bytes));
+
+    expect({ laid, undone, redone, opened }).toEqual({
+      laid: [0, 2],
+      undone: [2, 0],
+      redone: [0, 2],
+      opened: [0, 2],
+    });
+  },
+  TIMEOUT_MS,
+);
+
 it(
   "takes a crossing off the list once undo lifts the road laid over the track",
   async () => {
