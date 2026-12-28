@@ -556,9 +556,6 @@
     "packages/client/src/layout/layout-track-network.ts": [
       "packages/domain/src/layout/kernel-track-network-service.ts#sameMember"
     ],
-    "packages/client/src/outcomes/plan-outcome.ts": [
-      "packages/domain/src/plan/plan-rules.ts#regionContext"
-    ],
     "packages/client/src/placement/placement-query.ts": [
       "packages/domain/src/connect/mate-report.ts#MateReport"
     ],
