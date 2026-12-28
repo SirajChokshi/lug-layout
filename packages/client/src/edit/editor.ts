@@ -16077,6 +16077,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.layoutLink.status.state === "failed";
   }
 
+  clicksWaiting(): boolean {
+    return this.clicksShown;
+  }
+
   onQueuedEdits(listener: () => void): () => void {
     this.queuedEditListeners.add(listener);
     return () => {
@@ -16084,11 +16088,24 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private clicksShown = false;
+
   private noteQueuedEdits(): void {
     const waiting = this.queuedEditsWaiting();
     const stopped = this.layoutStopped();
-    if (waiting === this.queuedEditsShown && stopped === this.queuedEditsStopped) return;
+    const clicks =
+      this.clickQueued() ||
+      this.afterQueuedClick.length > 0 ||
+      (this.editing > 0 && this.clicksShown);
+    if (
+      waiting === this.queuedEditsShown &&
+      stopped === this.queuedEditsStopped &&
+      clicks === this.clicksShown
+    ) {
+      return;
+    }
     this.queuedEditsShown = waiting;
+    this.clicksShown = clicks;
     this.queuedEditsStopped = stopped;
     for (const listener of this.queuedEditListeners) listener();
   }
@@ -16231,6 +16248,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.inputDepth = depth;
       this.editing--;
       this.activeEdit = previous;
+      if (this.editing === 0 && this.clicksShown) this.noteQueuedEdits();
       if (!retry) this.pendingTrackRaise = null;
     }
   }
@@ -19461,7 +19479,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.pinDrop = null;
     }
     if (group !== null) {
-      this.queuedGroup = null;
+      this.setQueuedGroup(null);
       this.releaseDeferredGroup();
     }
     if (cancelQueued) {
@@ -19470,6 +19488,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.queueClick(null);
     }
     this.deferredHover = true;
+    if (cancelPinDrop) this.noteQueuedEdits();
     if (settle && !this.clickQueued()) {
       if (this.queuedEdits.length > 0) {
         if (this.afterQueuedClick.length > 0 && this.followingActions === null) {
@@ -19647,9 +19666,14 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private setQueuedGroup(queued: QueuedGroupCommit | null): void {
+    this.queuedGroup = queued;
+    this.noteQueuedEdits();
+  }
+
   private dropQueuedGroup(): void {
     if (this.queuedGroup === null) return;
-    this.queuedGroup = null;
+    this.setQueuedGroup(null);
     this.releaseDeferredGroup();
     queueMicrotask(() => this.settleQueuedClick());
   }
@@ -19668,7 +19692,10 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       const next = this.afterQueuedClick.shift();
-      if (next === undefined) return;
+      if (next === undefined) {
+        if (this.clicksShown) this.noteQueuedEdits();
+        return;
+      }
       const before = this.queuedEdits.slice();
       const world = this.world;
       const nested = this.nestedPending.length;
@@ -20857,6 +20884,7 @@ export class Editor implements IEditor, IEditedWorld {
         throw error;
       }
       if (this.afterQueuedClick.length > 0) this.settleQueuedClick();
+      this.noteQueuedEdits();
     };
     this.pastePinDrops.add(replay);
     return replay;
@@ -20921,6 +20949,7 @@ export class Editor implements IEditor, IEditedWorld {
       const pins = this.dropPins(gesture, placement);
       if (pins.waiting) {
         this.pinDrop = this.clickWhenPinsLoad(hit, pick, eventTimeMs);
+        this.noteQueuedEdits();
         return;
       }
       this.pinDrop = null;
@@ -26510,6 +26539,7 @@ export class Editor implements IEditor, IEditedWorld {
     const saved = current !== null ? this.actionInputs.get(current) : undefined;
     this.actionInputs.set(end, saved ?? this.saveActionInput());
     this.queuedFillEnd = end;
+    this.noteQueuedEdits();
     const at = current !== null ? this.queuedEdits.indexOf(current) : -1;
     if (at < 0) return;
     const later = this.queuedEdits.splice(at + 1);
@@ -31576,7 +31606,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.queueClick(null);
       if (this.queuedGroup !== null) {
-        this.queuedGroup = null;
+        this.setQueuedGroup(null);
         this.releaseDeferredGroup();
         this.update({ selectionRefusal: null });
       }
@@ -31608,7 +31638,10 @@ export class Editor implements IEditor, IEditedWorld {
   private endGesture(): void {
     this.gestureEnds++;
     this.dropHeldChecking();
-    this.pinDrop = null;
+    if (this.pinDrop !== null) {
+      this.pinDrop = null;
+      queueMicrotask(() => this.noteQueuedEdits());
+    }
     const held = this.gesture?.kind !== "box";
     const cut = this.gesture?.kind === "box" && this.gesture.cut;
     this.gesture = null;
@@ -33855,7 +33888,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!queued) return;
     const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, leftOut, pinFrame } = queued;
     if (this.state.readOnly || this.gesture) {
-      this.queuedGroup = null;
+      this.setQueuedGroup(null);
       this.releaseDeferredGroup();
     } else {
       let placement: ReturnType<Editor["withGroupLift"]>;
@@ -33905,9 +33938,12 @@ export class Editor implements IEditor, IEditedWorld {
       } catch (error) {
         if (!isLayoutPending(error)) raiseLater(error);
         else {
-          if (this.shownEdits !== shown) throw error;
-          this.queuedGroup = queued;
+          if (this.shownEdits !== shown) {
+            this.noteQueuedEdits();
+            throw error;
+          }
           this.pinDrop = drop;
+          this.setQueuedGroup(queued);
           this.replayWhenAnswered(queued);
           return;
         }
@@ -34762,7 +34798,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? this.withAloneRemedy(edit, targets, placement.refusal)
         : placement.refusal;
     if (placement.waits) {
-      this.queuedGroup = {
+      this.setQueuedGroup({
         kind,
         edit,
         targets,
@@ -34772,7 +34808,7 @@ export class Editor implements IEditor, IEditedWorld {
         kitName,
         leftOut,
         pinFrame,
-      };
+      });
     } else {
       this.dropQueuedGroup();
     }
