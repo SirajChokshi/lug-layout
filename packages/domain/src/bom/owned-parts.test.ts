@@ -142,6 +142,17 @@ describe("readOwnedPartsCsv", () => {
     });
     expect(readOwnedPartsCsv("empty.csv", "").ok).toBe(false);
   });
+
+  it("refuses a large table of other columns from its first row", () => {
+    const otherTable = "inventory_id,part_num,color_id,quantity\n".concat(
+      "1,3001,4,10\n".repeat(3_000_000),
+    );
+
+    expect(readOwnedPartsCsv("inventory_parts.csv", otherTable)).toEqual({
+      ok: false,
+      problem: "inventory_parts.csv: the first row must name the columns Part, Color and Quantity",
+    });
+  }, 1_000);
 });
 
 describe("ownVsBuy", () => {

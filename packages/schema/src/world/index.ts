@@ -81,6 +81,7 @@ export {
   GroupId,
   GroupRecordV2,
   GroupTableV2,
+  INVENTORY_CSV_MAX_LENGTH,
   LABEL_MAX_LENGTH,
   LAYER_ID_MAX,
   LONG_TEXT_MAX_LENGTH,
