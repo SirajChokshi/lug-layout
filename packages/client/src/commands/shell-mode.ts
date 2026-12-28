@@ -15,10 +15,6 @@ export function shownShellMode(chosen: ShellMode, play: PlaySnapshot): ShellMode
   return play.status === "idle" ? chosen : "play";
 }
 
-export function shellModeOffered(mode: ShellMode, play: PlaySnapshot | undefined): boolean {
-  return mode === "play" || play?.status !== "loading";
-}
-
 export function enterShellMode(
   mode: ShellMode,
   from: ShellMode,

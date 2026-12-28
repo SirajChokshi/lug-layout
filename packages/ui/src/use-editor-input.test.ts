@@ -388,7 +388,6 @@ describe("editor keys and focused controls", () => {
         { made },
         createElement(ShellModeSwitch, {
           mode: "build",
-          play: made.play.snapshot(),
           onChoose: () => {},
         }),
       ),

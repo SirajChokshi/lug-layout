@@ -889,7 +889,7 @@ function EditorShell({
               <HelpMenu editor={editor} play={playSnapshot} input={input} />
             </>
           )}
-          <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
+          <ShellModeSwitch mode={mode} onChoose={chooseMode} />
           <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} narrow={narrow} />
         </div>
         <div className="toolstrip" onFocus={revealFocused}>
@@ -967,6 +967,7 @@ function EditorShell({
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
+            stopped={snapshot.status === "stopped"}
             partUnread={snapshot.world?.partUnread === true}
             open={layersOpen}
             onOpenChange={setLayersOpen}

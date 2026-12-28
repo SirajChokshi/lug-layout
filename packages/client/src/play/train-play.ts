@@ -15,6 +15,7 @@ import {
   type ISceneBackend,
 } from "@brr/render";
 import type {
+  SimCommand,
   SimFrameLayout,
   SimRegroupCommand,
   SimTrainLoad,
@@ -37,6 +38,7 @@ import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { catalogPartTitle } from "../bom/part-labels.ts";
+import { errorText } from "../edit/error-text.ts";
 import {
   EDITOR,
   EDITOR_CAMERA,
@@ -338,6 +340,9 @@ const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
 const STATUS_INTERVAL_MS = 100;
+const ENGINE_SILENCE_LIMIT_MS = 10_000;
+const LONGEST_COUNTED_STEP_MS = 100;
+const NO_TICK = -1;
 const NOT_BLOCKED = 0;
 const NOT_HELD = 0;
 const STRAIGHT = 0;
@@ -510,6 +515,9 @@ export class TrainPlay implements ITrainPlay {
   private rails: RailTrack | null = null;
   private looping = false;
   private lastStatusMs = 0;
+  private lastStepMs = 0;
+  private lastTick = NO_TICK;
+  private silentMs = 0;
   private readonly riding = new RidingCamera();
   private readonly framing = new TrainFraming();
   private readonly headPoint = new Float64Array(2);
@@ -562,6 +570,7 @@ export class TrainPlay implements ITrainPlay {
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
     this.editor.subscribe(() => this.followStations());
     this.editor.onWorldClosed(() => this.stop());
+    this.sim.onStopped((error) => this.fail(error));
   }
 
   subscribe(listener: () => void): () => void {
@@ -579,9 +588,9 @@ export class TrainPlay implements ITrainPlay {
   }
 
   async start(): Promise<void> {
-    if (this.state.status !== "idle") return;
+    if (this.state.status !== "idle" && this.state.status !== "error") return;
     this.session++;
-    this.enteredView = this.editorCamera.captureView();
+    this.enteredView ??= this.editorCamera.captureView();
     this.editorCamera.storeInstead(this.enteredView);
     this.editor.chooseItem(null);
     this.update({ ...this.kept(), status: "waiting" });
@@ -629,24 +638,44 @@ export class TrainPlay implements ITrainPlay {
     }
     this.update({ status: "loading", error: null, notice: null });
     try {
-      if (!(await this.load(session))) return;
+      const loaded = await this.load(session);
+      if (!loaded || session !== this.session) return;
       this.looping = true;
+      this.lastTick = NO_TICK;
+      this.silentMs = 0;
       this.sim.run(true);
       this.update({ status: "running", targetLduPerS: 0 });
       this.riding.reset();
       this.frameWhenReady = this.state.camera === "follow";
       requestAnimationFrame(this.step);
     } catch (error) {
-      if (session !== this.session) return;
-      this.clearTrains();
-      const message = error instanceof Error ? error.message : String(error);
-      this.update({ status: "error", error: message });
-      reportRefused(this.outcomes, RUN_PLAY, {
-        code: REASON.explained,
-        subjects: [],
-        detail: message,
-      });
+      if (session === this.session) this.fail(error);
     }
+  }
+
+  private fail(error: unknown): void {
+    if (!playing(this.state.status)) return;
+    this.session++;
+    this.halt();
+    const message = errorText(error);
+    this.update({ ...this.kept(), status: "error", error: message });
+    reportRefused(this.outcomes, RUN_PLAY, {
+      code: REASON.explained,
+      subjects: [],
+      detail: message,
+    });
+  }
+
+  private send(command: SimCommand, settled?: (accepted: boolean) => void): void {
+    const session = this.session;
+    void this.sim.command(command).then(
+      (accepted) => {
+        if (session === this.session) settled?.(accepted);
+      },
+      (error: unknown) => {
+        if (session === this.session) this.fail(error);
+      },
+    );
   }
 
   private async load(session: number): Promise<boolean> {
@@ -658,6 +687,7 @@ export class TrainPlay implements ITrainPlay {
       ...this.yard.carriers(),
     ]);
     await this.runningGear.setModels([...models].map((model) => model.gear));
+    if (session !== this.session) return false;
     const consists = placed.map((train) => {
       const vehicles: ConsistVehicle[] = [];
       const vehicleModels: PlayModel[] = [];
@@ -840,7 +870,7 @@ export class TrainPlay implements ITrainPlay {
     if (on === this.state.derailAtOpenEnds) return;
     this.update({ derailAtOpenEnds: on });
     if (this.state.status !== "running") return;
-    void this.sim.command({ kind: "openEnds", rule: on ? "derail" : "brake" });
+    this.send({ kind: "openEnds", rule: on ? "derail" : "brake" });
   }
 
   private halt(): void {
@@ -1029,6 +1059,9 @@ export class TrainPlay implements ITrainPlay {
         this.poseVehicles();
         this.publishStatus();
       })
+      .catch((error: unknown) => {
+        if (session === this.session) this.fail(error);
+      })
       .finally(() => {
         if (session === this.session) this.regrouping = false;
       });
@@ -1041,13 +1074,11 @@ export class TrainPlay implements ITrainPlay {
       this.drive(0);
       return;
     }
-    void this.sim
-      .command({ kind: "autopilot", train: this.state.driven, on: true })
-      .then((accepted) => {
-        if (!accepted) return;
-        train.targetLduPerS = 0;
-        this.update({ autopilot: "running", targetLduPerS: 0, notice: null });
-      });
+    this.send({ kind: "autopilot", train: this.state.driven, on: true }, (accepted) => {
+      if (!accepted) return;
+      train.targetLduPerS = 0;
+      this.update({ autopilot: "running", targetLduPerS: 0, notice: null });
+    });
   }
 
   setMarkingStations(on: boolean): void {
@@ -1076,7 +1107,7 @@ export class TrainPlay implements ITrainPlay {
     const saved = this.editor.signals();
     if (saved === this.followedSignals || this.signalLocations === undefined) return;
     this.followedSignals = saved;
-    void this.sim.command({
+    this.send({
       kind: "trackside",
       models: packSignalModels(this.signalModels, saved),
     });
@@ -1141,7 +1172,7 @@ export class TrainPlay implements ITrainPlay {
     const rails = this.rails;
     if (!rails) return;
     for (const station of this.state.stations) {
-      void this.sim.command({
+      this.send({
         kind: "station",
         id: station.id,
         edge: 0,
@@ -1154,7 +1185,7 @@ export class TrainPlay implements ITrainPlay {
     for (const station of saved) {
       const head = rails.stationHead(station, this.pieceRefs);
       if (head === null) continue;
-      void this.sim.command({
+      this.send({
         kind: "station",
         id: station.id,
         edge: head.edge,
@@ -1176,7 +1207,7 @@ export class TrainPlay implements ITrainPlay {
       const route = this.editor
         .stationRoutes()
         .find((candidate) => piece !== null && samePiece(candidate.train, piece));
-      void this.sim.command({ kind: "trainStops", train, stops: route ? route.stops : null });
+      this.send({ kind: "trainStops", train, stops: route ? route.stops : null });
     });
   }
 
@@ -1240,12 +1271,10 @@ export class TrainPlay implements ITrainPlay {
     if (target !== 0) train.resumeLduPerS = target;
     this.update({ targetLduPerS: target, notice: null, autopilot: "off" });
     train.drivesInFlight++;
-    void this.sim
-      .command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target })
-      .then(() => {
-        train.drivesInFlight--;
-        train.driveSettledAt = this.sim.latestFrame()?.tick ?? 0;
-      });
+    this.send({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target }, () => {
+      train.drivesInFlight--;
+      train.driveSettledAt = this.sim.latestFrame()?.tick ?? 0;
+    });
   }
 
   route(train: number, route: number): void {
@@ -1254,14 +1283,14 @@ export class TrainPlay implements ITrainPlay {
     if (route !== MANUAL_ROUTE && !running.routes[route]) return;
     running.targetLduPerS = route === MANUAL_ROUTE ? 0 : this.state.maxSpeedLduPerS / 2;
     if (train === this.state.driven) this.update({ targetLduPerS: running.targetLduPerS });
-    void this.sim.command({ kind: "route", train, route }).then((accepted) => {
+    this.send({ kind: "route", train, route }, (accepted) => {
       if (!accepted) {
         running.targetLduPerS = 0;
         this.update({
           notice: `${runningLabel(running)} isn't on that route now. Drive it back onto it first.`,
         });
       } else if (route === MANUAL_ROUTE) {
-        void this.sim.command({ kind: "drive", train, signedSpeedLduPerS: 0 });
+        this.send({ kind: "drive", train, signedSpeedLduPerS: 0 });
       }
       this.publishStatus();
     });
@@ -1276,7 +1305,7 @@ export class TrainPlay implements ITrainPlay {
     }
     const driven = this.running[this.state.driven];
     this.update({ targetLduPerS: driven?.targetLduPerS ?? 0, notice: null });
-    void this.sim.command({ kind: "dispatch" }).then(() => this.publishStatus());
+    this.send({ kind: "dispatch" }, () => this.publishStatus());
   }
 
   toggleRun(): void {
@@ -1295,7 +1324,7 @@ export class TrainPlay implements ITrainPlay {
     const state = (from + 1) % legs;
     this.thrownTo[index] = state;
     this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 0) + 1;
-    void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
+    this.send({ kind: "switch", switchIndex: index, state }, (accepted) => {
       this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 1) - 1;
       this.throwSettledAt[index] = this.sim.latestFrame()?.tick ?? -1;
       if (accepted) {
@@ -1360,7 +1389,7 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "running" || !train) return;
     train.targetLduPerS = 0;
     this.update({ targetLduPerS: 0, notice: null });
-    void this.sim.command({ kind: "rerail", train: this.state.driven }).then((accepted) => {
+    this.send({ kind: "rerail", train: this.state.driven }, (accepted) => {
       if (accepted) return;
       const label = trainLabel(train.members);
       this.update({
@@ -1681,15 +1710,28 @@ export class TrainPlay implements ITrainPlay {
 
   private readonly step = (): void => {
     if (!this.looping) return;
+    const now = performance.now();
+    if (this.engineSilent(now)) {
+      this.sim.abandon();
+      return;
+    }
     this.poseVehicles();
     this.moveCamera();
-    const now = performance.now();
     if (now - this.lastStatusMs >= STATUS_INTERVAL_MS) {
       this.lastStatusMs = now;
       this.publishStatus();
     }
     requestAnimationFrame(this.step);
   };
+
+  private engineSilent(now: number): boolean {
+    const tick = this.sim.latestFrame()?.tick ?? NO_TICK;
+    const stepMs = Math.min(now - this.lastStepMs, LONGEST_COUNTED_STEP_MS);
+    this.lastStepMs = now;
+    this.silentMs = tick === this.lastTick ? this.silentMs + stepMs : 0;
+    this.lastTick = tick;
+    return this.silentMs >= ENGINE_SILENCE_LIMIT_MS;
+  }
 
   private publishStatus(): void {
     const frame = this.sim.latestFrame();

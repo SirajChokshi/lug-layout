@@ -414,6 +414,7 @@ import {
   TALLEST_TRAIN,
   TRACK_PIERS,
   HOLE_PINS,
+  SET_FILE_FETCH,
   SNAP_MATING,
   SNAP_SHAPES,
   TRACK_EDIT_SESSION,
@@ -6971,6 +6972,7 @@ export class Editor implements IEditor, IEditedWorld {
       IBuilderColours,
       "follow" | "wanted" | "show" | "subscribe"
     >,
+    @inject(SET_FILE_FETCH) private readonly fetchSetFile: (url: string) => Promise<Response>,
   ) {
     this.heldSeam = new HeldSeam(this.layoutLink);
     roster.subscribe(this.buildersChanged);
@@ -7158,14 +7160,18 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private refusedWhy(): ReturnType<typeof readOnlyReason> | null {
-    return this.state.readOnly ? readOnlyReason(this.state) : null;
+  private readOnlyWhy(): ReasonCode {
+    return this.state.status === "stopped" ? REASON.editorStopped : readOnlyReason(this.state);
+  }
+
+  private refusedWhy(): ReasonCode | null {
+    return this.state.readOnly ? this.readOnlyWhy() : null;
   }
 
   private shownNoteTool(): NoteToolView | null {
     const { noteTool } = this.notes.view();
     if (noteTool === null || !this.state.readOnly) return noteTool;
-    return { ...noteTool, refusal: reasonText(reasonFor(readOnlyReason(this.state))) };
+    return { ...noteTool, refusal: reasonText(reasonFor(this.readOnlyWhy())) };
   }
 
   private sessionChanged(): void {
@@ -7175,7 +7181,7 @@ export class Editor implements IEditor, IEditedWorld {
     const versionsChanged = versions !== this.shownVersions;
     this.shownVersions = versions;
     const before = this.state;
-    this.update({ ...view, readOnly: worldReadOnly(view) });
+    this.update({ ...view, readOnly: worldReadOnly(view) || this.state.status === "stopped" });
     if (versionsChanged && this.state === before) {
       this.state = { ...this.state };
       for (const listener of this.listeners) listener();
@@ -7192,6 +7198,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.chooseItemNow(null);
     }
     if (this.state.mode === "table") this.setTableTool(false);
+  }
+
+  private stopped(error: unknown): void {
+    this.update({ status: "stopped", error: String(error), readOnly: true });
+    this.chooseItem(null);
   }
 
   subscribe(listener: () => void): () => void {
@@ -7732,9 +7743,7 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.tracks.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
-      this.frames.start(canvas, options, (error) =>
-        this.update({ status: "stopped", error: String(error) }),
-      );
+      this.frames.start(canvas, options, (error) => this.stopped(error));
       void this.startFarTier();
       void this.countCreditedFiles().catch(() => undefined);
       this.startPins();
@@ -11233,7 +11242,7 @@ export class Editor implements IEditor, IEditedWorld {
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
     const action = layoutAction(file.name);
     if (this.state.readOnly) {
-      reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)), "document");
+      reportRefused(this.outcomes, action, reasonFor(this.readOnlyWhy()), "document");
       return false;
     }
     const layout = {
@@ -15719,7 +15728,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.dropWaits(engineGone(reason));
     this.noteQueuedEdits();
     if (reason === LAYOUT_ENGINE_STOPPED && this.state.status === "ready") {
-      this.update({ status: "stopped", error: String(new Error(reason)) });
+      this.stopped(new Error(reason));
       return;
     }
     this.update({
@@ -20827,7 +20836,7 @@ export class Editor implements IEditor, IEditedWorld {
     const source = this.catalog.modelSource(await this.catalog.merged(placeable));
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
-      const bytes = source.bytes ?? (await pinnedSourceBytes(source));
+      const bytes = source.bytes ?? (await pinnedSourceBytes(source, this.fetchSetFile));
       if ("reason" in bytes) return bytes;
       const file = { name: source.file, bytes };
       const added = await this.session.addModelFile(file, "quiet", undefined, refusal);
@@ -22313,7 +22322,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const ref = importRef(model.sha256);
     if (this.catalog.itemRefId(ref) !== null) return ref;
-    const bytes = await pinnedSourceBytes(model);
+    const bytes = await pinnedSourceBytes(model, this.fetchSetFile);
     if ("reason" in bytes) return source;
     const added = await this.session.addModelFile({ name: model.file, bytes }, "quiet");
     return added.kind === "refused" ? source : added.item;
@@ -33261,8 +33270,8 @@ export class Editor implements IEditor, IEditedWorld {
     next: EditSummary | null,
     empty: ReasonCode,
   ): boolean {
-    if (this.state.readOnly && next?.kind !== "ruler") {
-      reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)));
+    if (this.state.readOnly && (next?.kind !== "ruler" || this.state.status === "stopped")) {
+      reportRefused(this.outcomes, action, reasonFor(this.readOnlyWhy()));
       return true;
     }
     if (next === null) {

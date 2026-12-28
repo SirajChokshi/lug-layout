@@ -20,9 +20,8 @@ export function PlayLeaveButton({
   return (
     <button
       type="button"
-      className={running ? undefined : "play-primary"}
+      className={running || play.status === "error" ? undefined : "play-primary"}
       data-action="stop-play"
-      disabled={play.status === "loading"}
       onClick={onLeave}
     >
       {running ? "Leave play" : `Back to ${MODE_NAMES[returnTo]}`}
