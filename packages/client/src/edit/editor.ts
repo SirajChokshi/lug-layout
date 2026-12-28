@@ -22482,6 +22482,7 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSkip(
     pieces: ReadonlyArray<PieceMember>,
     exempt: ReadonlySet<PlacedModel>,
+    riding: ReadonlySet<ConsistHandle> = NO_RIDING_TRAINS,
     into: ScratchTrackSkip = { moving: new Set<number>(), owners: new Set<number>() },
   ): TrackSkip {
     const track = this.trackWorld.drawing();
@@ -22499,12 +22500,17 @@ export class Editor implements IEditor, IEditedWorld {
       const model = models[index];
       if (model && exempt.has(model)) owners.add(index);
     }
+    if (riding.size > 0) {
+      this.railYard.standingFootprints().forEach(({ handle }, vehicle) => {
+        if (riding.has(handle)) owners.add(models.length + vehicle);
+      });
+    }
     return into;
   }
 
   private liftedTrackSkip(lifted: ReadonlySet<PlacedModel>): TrackSkip {
     if (lifted.size === 0) return NO_TRACK_SKIP;
-    const { moving, owners } = this.trackSkip(NO_PIECES, lifted, this.liftSkipScratch);
+    const { moving, owners } = this.trackSkip(NO_PIECES, lifted, NO_RIDING_TRAINS, this.liftSkipScratch);
     const kept = this.liftSkip;
     if (sameMembers(kept.moving, moving) && sameMembers(kept.owners, owners)) return kept;
     this.liftSkip = { moving: new Set(moving), owners: new Set(owners) };
@@ -31779,6 +31785,7 @@ export class Editor implements IEditor, IEditedWorld {
     const exempt = new Set(models);
     const pieces = this.pieceMembers(indices);
     const riding = this.ridingTrains(trains, models, pieces, action);
+    const ridingHandles = new Set(riding.trains.map((train) => train.handle));
     return {
       action,
       models: action === "carry" ? unjoinedMembers(models) : this.modelMembers(models),
@@ -31791,13 +31798,13 @@ export class Editor implements IEditor, IEditedWorld {
           (action === "delete" ? null : this.seatsBlock(pieces, exempt)))
         : null,
       alone,
-      trackSkip: this.trackSkip(pieces, exempt),
+      trackSkip: this.trackSkip(pieces, exempt, ridingHandles),
       riders,
       landing: null,
       copiedTrains: NO_COPIED_TRAINS,
       copiedGroups: null,
       trains: riding.trains,
-      riding: new Set(riding.trains.map((train) => train.handle)),
+      riding: ridingHandles,
     };
   }
 
