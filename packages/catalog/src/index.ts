@@ -1,4 +1,4 @@
-export { AssetResponseError } from "./asset-response-error.ts";
+export { AssetResponseError, assetRemoved, assetUnanswered } from "./asset-response-error.ts";
 export { AssetStalledError } from "./asset-stalled-error.ts";
 export { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 export type { ICatalogApi } from "./catalog-api-client.ts";

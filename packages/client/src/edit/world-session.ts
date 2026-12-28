@@ -879,7 +879,7 @@ export interface ModelFileInput {
   readonly standsInFor?: string;
 }
 
-export type ModelImportNotice = "announce" | "quiet" | "list" | "offer";
+export type ModelImportNotice = "announce" | "pick" | "quiet" | "list" | "offer";
 
 export type ModelFileOutcome =
   | {

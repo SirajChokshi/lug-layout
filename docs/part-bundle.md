@@ -169,6 +169,7 @@ The bucket keeps only the bundles a site can need: the one the live app pins, an
 - **It refuses, deleting nothing,** if the pointer, either bundle's manifests or any JSON file they reach can't be read or verified, if nothing is referenced, or if the pointer or the kept bundles change while the bucket is being listed. It exits non-zero.
 - **It is idempotent and interrupt-safe.** Deletes are keyed and a missing key counts as deleted, so a second run deletes nothing, and a run stopped mid-prune is finished by the next one. Runs share the workflow's one concurrency group with `cancel-in-progress: false`, so a prune never sees another run's upload before that run has pointed at it; there's no time-based grace period.
 - **Storage is bounded by two bundles.** Objects with identical bytes share one key, so bundles that differ a little share most of their files. One bundle is about 125 MB today (47.2 MB `standard`, 39.8 MB `low`, 38.1 MB `far`); on a local stand-in three bundles that differ by one model each came to 128 MB together, because they share about 93 % of their bytes. A newly published bundle is a third until `prune` runs after the pointer moves to it. While deploys fail, every bundle published meanwhile stays until the next deploy's `prune`.
+- **A tab left open across two bundle deploys** can ask for a part mesh `prune` has deleted. A mesh the host answers 404 or 410 for makes the editor say the page is out of date and offer *Reload*; every other failure offers *Try again*.
 - **Rolling back:** reverting the commit that changed the bundle inputs brings back the previous input key. That bundle is still in the bucket, so `publish` uploads nothing, `app` deploys the reverted app pinned to it and moves `current/app.json` back to it, keeping the bad one as `previous`.
 - **Previews pin their bundle too.** A preview's app loads its own commit's bundle, which is in the bucket only while a deploy published it and no prune has removed it since. Nothing publishes a preview's bundle.
 
@@ -258,7 +259,7 @@ The import worker's reads stall the same way the bundle fetcher's requests do. I
 
 A stalled read isn't tried again; it goes wherever a failed read of that file already goes:
 - **The import fails** on a shadow library file, the bundle's connector files or the compiler module: `Couldn't import <file>: GET … sent nothing for 55 s.` On a library file it fails as `PartLibraryUnanswered`: "Couldn't import <file>: the part library didn't answer for 3001.dat. Try again." (*The library's file listing* below).
-- **The part's connectors are refused** on a library connector record, and the import report says why.
+- **The part's connectors are refused** as `unread` on a library connector record, and the import report says why. A file the builder chose or a library part they picked is then refused with *Try again* (`LibraryConnectorStore` below).
 - **The part is compiled instead** on a bake record, as if it had none.
 
 ## Starting without the bundle
@@ -272,6 +273,8 @@ Coordinator decision, Dec 1, pending owner review. If the bundle's index can't b
 - **No replayed failure:** a failed index load isn't cached, so the next attempt asks for the pinned manifest again.
 
 While the index is loading, once it has waited 10 s (`BUNDLE_WAIT_NOTICE_MS`) and the link has carried nothing for as long, the loading line adds "Still waiting for the part library…". The read itself still runs until it answers or stalls (*Stalled reads* above). Other start-up failures, such as WebGL, still say "The editor couldn't start" with their reason.
+
+**The far tier** loads after the editor is ready, and the editor works without it: every chunk is drawn in full detail. When its manifest, part table or stud meshes don't answer (no response, a stall, 429 or 5xx), it's asked for again on the same back-off and at once when the browser fires `online`. Any other failure ends it for the visit.
 
 ## Throttled reads
 
@@ -558,7 +561,7 @@ A manifest without the pin reads only the bundle's connector packages. A base UR
 - the top index against the pinned SHA-256;
 - both package indexes and every record against their content addresses, on download and again on every cache hit.
 
-It reads the package indexes and records with `ConnectorRecords`, the loader the bundle's own packages use. At import it refuses every part, saying why, when the index was computed from another LDraw source than the import's, or with another section vocabulary than the bundle's; the pin, as a bundle input, ties the records to the compiler and primitive table that ship beside them. It keeps verified files in the asset cache it shares with `LibraryBakeStore` and the main thread (`brr-assets`, *Browser cache* above). A failed download isn't remembered: the next lookup tries again.
+It reads the package indexes and records with `ConnectorRecords`, the loader the bundle's own packages use. At import it refuses every part, saying why, when the index was computed from another LDraw source than the import's, or with another section vocabulary than the bundle's; the pin, as a bundle input, ties the records to the compiler and primitive table that ship beside them. It keeps verified files in the asset cache it shares with `LibraryBakeStore` and the main thread (`brr-assets`, *Browser cache* above). A failed download isn't remembered: the next lookup tries again. A record the host didn't answer for (no response, a stall, 429 or 5xx) is marked `unread`, as an unread shadow library is, so a file the builder chose or a library part they picked is refused with *Try again* rather than added with connectors missing. A stored world still opens and names the parts. A 404, a wrong pin or bytes that fail their check are refused without the mark, because trying again can't help.
 
 **Which record a part gets.** The bundle's, whenever the bundle's packages list the part or refuse its record; otherwise the pinned library's. A custom part from the user's own file gets the records the import infers for it (*Shadow library at import*). Other parts neither lists get none, such as primitives used as parts like `stud.dat`, and so do custom parts when the import has no shadow library or no primitive table. The import report lists them under *Without connector records*, and lists every part whose record was refused or couldn't be read under *Connector records refused or unreadable*, with the reason.
 

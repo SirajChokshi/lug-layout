@@ -299,6 +299,35 @@ it("tries a failed index, package index or record download again on the next loo
   expect(recovered).toEqual(loaded(partConnectors(records.get(CONNECTIVITY_ONLY) ?? [])));
 });
 
+it("marks a record as unread only when the host didn't answer, not when it answered with the wrong bytes or none", async () => {
+  const { files, pin, recordFile } = served();
+  const indexFile = contentAddressedFile(pin.file, pin.sha256);
+  const recordPath = recordFile.get(`connectivity ${CONNECTIVITY_ONLY}`) ?? "";
+  const read = (fetchUrl: FetchFunction) =>
+    new LibraryConnectorStore(BASE_URL, pin, fetchUrl, memoryCache())
+      .source(OPTIONS)
+      .read(CONNECTIVITY_ONLY);
+  const without = (file: string) => new Map([...files].filter(([held]) => held !== file));
+  const changed = (file: string) => new Map([...files, [file, new Uint8Array([1])]]);
+
+  const unanswered = await Promise.all([
+    read(() => Promise.reject(new TypeError("Failed to fetch"))),
+    read(serving(files, [], (file) => file === indexFile)),
+    read(serving(files, [], (file) => file === recordPath)),
+  ]);
+  const answered = await Promise.all([
+    read(serving(without(indexFile))),
+    read(serving(changed(indexFile))),
+    read(serving(without(recordPath))),
+    read(serving(changed(recordPath))),
+  ]);
+
+  expect(unanswered).toEqual(
+    unanswered.map(() => expect.objectContaining({ kind: "refused", unread: true })),
+  );
+  expect(answered).toEqual(answered.map(() => ({ kind: "refused", reason: expect.any(String) })));
+});
+
 it("takes a part's bundle record whenever the bundle lists or refuses it, and the library's only when the bundle doesn't list it", async () => {
   const bundleTable = partConnectors([record(WITH_BOTH, CONNECTOR_SOURCE.shadow, 1)]);
   const libraryTable = partConnectors([record(WITH_BOTH, CONNECTOR_SOURCE.shadow, 2)]);

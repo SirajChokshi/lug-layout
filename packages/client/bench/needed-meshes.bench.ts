@@ -192,7 +192,7 @@ const streamed: { progress: PartMeshProgress } = {
     detailedPartMeshes: NO_MESHES,
     farPartMeshes: NO_MESHES,
     undrawnParts: [],
-    requestedMeshFailed: false,
+    requestedMeshFailure: null,
   },
 };
 const stream = new PartMeshStream(loader, backend, palette, LOD, (latest) => {
