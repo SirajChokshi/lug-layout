@@ -1200,3 +1200,63 @@ it("settles each pointer move near the end of a drawn loop in a few messages to 
   expect(editor.dump().laidTrack.length).toBeGreaterThan(20);
   expect(editor.dump().trackEnds).toHaveLength(0);
 }, 120_000);
+
+const WIDE_YARD_LINES_STUDS = [0, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352];
+const WIDE_YARD_HALF_STUDS = 160;
+const WIDE_YARD_STROKE: ReadonlyArray<Aim> = [
+  [-10, 0.4],
+  [32, 10.2],
+  [60, 40],
+  [60, 288.4],
+];
+
+it("settles every pointer move of a stroke across a wide yard of eleven lines and lays nothing when no branch reaches its end", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend, container } = await editorOn(wires);
+  const link = container.get(LAYOUT_LINK);
+  await finished(wires, chosen(editor, trackToolId("ldraw:74746")));
+  const aim = (x: number, z: number) => backend.aim(x * STUD_LDU, z * STUD_LDU);
+  const settled = async () => {
+    for (let round = 0; round < 10 && (round === 0 || link.waiting); round++) await settle(wires);
+    return !link.waiting;
+  };
+  for (const line of WIDE_YARD_LINES_STUDS) {
+    aim(-WIDE_YARD_HALF_STUDS, line);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    editor.dragStart(0, 0);
+    for (let x = -WIDE_YARD_HALF_STUDS + 16; x <= WIDE_YARD_HALF_STUDS; x += 16) {
+      aim(x, line);
+      editor.dragMove(0, 0);
+    }
+    editor.dragEnd(0, 0, 0);
+    await settled();
+  }
+  const yard = editor.dump().laidTrack.length;
+  const [press = [0, 0]] = WIDE_YARD_STROKE;
+  aim(...press);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.dragStart(0, 0);
+  await settled();
+  const stalled: Aim[] = [];
+  for (let i = 1; i < WIDE_YARD_STROKE.length && stalled.length === 0; i++) {
+    const [fromX, fromZ] = WIDE_YARD_STROKE[i - 1] ?? press;
+    const [toX, toZ] = WIDE_YARD_STROKE[i] ?? press;
+    const steps = Math.ceil(Math.hypot(toX - fromX, toZ - fromZ) / 8);
+    for (let k = 1; k <= steps && stalled.length === 0; k++) {
+      const at: Aim = [fromX + ((toX - fromX) * k) / steps, fromZ + ((toZ - fromZ) * k) / steps];
+      aim(...at);
+      editor.dragMove(0, 0);
+      if (!(await settled())) stalled.push(at);
+    }
+  }
+  editor.dragEnd(0, 0, 0);
+  await settled();
+
+  expect({ yard, stalled, after: editor.dump().laidTrack.length }).toEqual({
+    yard: WIDE_YARD_LINES_STUDS.length * 20,
+    stalled: [],
+    after: yard,
+  });
+}, 180_000);
