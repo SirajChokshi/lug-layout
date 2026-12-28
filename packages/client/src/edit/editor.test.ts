@@ -52671,15 +52671,23 @@ it("says a passing siding held over a short run laid off a user's own track file
   const onRun: PlanPoint = [runStart - ONE_STRAIGHT_LDU * 1.5, 0];
   const runStuds = (SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU) / STUD_LDU;
   editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
-  const held = heldDetail(editor, backend, onRun);
+  const reasons = () => {
+    const shown = heldDetail(editor, backend, onRun);
+    editor.click(0, 0, 0);
+    return { shown, clicked: saidLast(container.get(OUTCOMES))?.detail };
+  };
+  const held = reasons();
   for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
     runEditorAction(editor, camera, "previous-track-choice", 0);
   }
-  const shortest = heldDetail(editor, backend, onRun);
+  const shortest = reasons();
 
+  const tooLong = `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`;
+  const tooShort = `this straight is ${runStuds} studs, too short for a passing siding that spans 96`;
+  const where = `(${-onRun[0] / STUD_LDU} studs left from the layout's starting point)`;
   expect({ held, shortest }).toEqual({
-    held: `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`,
-    shortest: `this straight is ${runStuds} studs, too short for a passing siding that spans 96`,
+    held: { shown: tooLong, clicked: `${tooLong} ${where}` },
+    shortest: { shown: tooShort, clicked: `${tooShort} ${where}` },
   });
 }, 120_000);
 
@@ -54007,6 +54015,12 @@ it("says why a held crossover or passing siding can't drop from the track's own 
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const overShort = heldDetail(editor, backend, [0, shortSideZ]);
   const crossoverName = toolHints(editor.snapshot()).title;
+  const curve = laidTrackStuds(editor).find(({ ref }) => ref === NINE_VOLT_CURVE);
+  if (!curve) throw new Error("the oval has no curve");
+  const straightOverCurve = holdAndClick(editor, backend, NINE_VOLT_STRAIGHT, [
+    curve.x * STUD,
+    curve.z * STUD,
+  ]);
   editor.undo(0);
 
   editor.chooseItem(TRACK_ITEM_ID);
@@ -54026,6 +54040,7 @@ it("says why a held crossover or passing siding can't drop from the track's own 
     /^this straight is 16 studs, too short for a crossover that spans \d+$/u,
   );
   expect(overShort?.match(SPAN_IN_REASON)?.[1]).toBe(crossoverName.match(SPAN_IN_LABEL)?.[1]);
+  expect(straightOverCurve.reason).toMatch(/^Train Track 9V Straight: crosses the /u);
   expect(rampUnder).toBe(true);
   expect(overRamp).toBe("this straight climbs: a passing siding drops only into level track");
 }, 120_000);
