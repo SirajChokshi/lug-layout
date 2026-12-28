@@ -12847,6 +12847,7 @@ export class Editor implements IEditor, IEditedWorld {
           }
           this.layOnPiers(piers, layer, change, lay, eventTimeMs, used);
           this.update(this.tracks.view());
+          if (this.tracks.holding()) this.showHeldPiece();
           this.repaintTrackPreview();
         });
       },

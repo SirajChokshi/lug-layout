@@ -262,7 +262,12 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { canvasKey } from "../commands/canvas-key.ts";
-import { checksHeldWarning, toolHints, type ToolHintView } from "../commands/tool-hints.ts";
+import {
+  checksHeldWarning,
+  toolHints,
+  type ToolHintView,
+  type ToolSpeech,
+} from "../commands/tool-hints.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns } from "./notices.ts";
 import { frameOffsetSixteenths } from "./module-update.ts";
@@ -1822,6 +1827,96 @@ it("picking a track piece during a stroke holds that piece and lays nothing, eve
     afterRelease: laid,
   });
 }, 120_000);
+
+it("says where track is aimed from the keyboard: every arrow, R and Q on a held piece says where the cursor is, which way the piece faces and whether it fits, attaches or is refused, and with nothing held an arrow says where the cursor is and Q which open end it picked", async () => {
+  const { editor, container } = await startEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const said = (key: string, shiftKey = false): ToolSpeech | null => {
+    pressKey(input, key, LAYOUT_FOCUS, { shiftKey });
+    return toolHints(editor.snapshot()).speech;
+  };
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const straight = ["ArrowUp", "ArrowRight", "r", "q", "Enter"].map((key) => said(key));
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  const curve = ["ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"].map((key) => said(key)).at(-1);
+  editor.chooseItem(TRACK_ITEM_ID);
+  said("ArrowUp");
+  said("ArrowLeft", true);
+  const drawing = [said("ArrowLeft", true), said("q"), said("q")];
+
+  const held = "Holding 74746 Train Track 9V Straight";
+  expect({ straight, curve, drawing }).toEqual({
+    straight: [
+      { verdict: "Cursor at 0, 8 studs. 0°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 0°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 90°, end 1 of 2. Fits here", turn: held },
+      { verdict: "Cursor at 1, 8 studs. 270°, end 2 of 2. Fits here", turn: held },
+      {
+        verdict: "Cursor at 1, 8 studs. 90°, end 1 of 2, at 1, 24 studs. attaches exactly",
+        turn: held,
+      },
+    ],
+    curve: {
+      verdict:
+        "Cursor at 0, 11 studs. 0°, end 1 of 2. Refused: crosses the Train Track 9V Straight laid there",
+      turn: "Holding 74747 Train Track 9V Curved",
+    },
+    drawing: [
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Drawing track. Click an open end, or press Q or W, to extend it. Smart track: on",
+      },
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Next piece: straight, from the end at 1, 8 studs. Smart track: on",
+      },
+      {
+        verdict: "Cursor at -16, 8 studs",
+        turn: "Next piece: straight, from the end at 1, 24 studs. Smart track: on",
+      },
+    ],
+  });
+}, 120_000);
+
+it("says only what held track aimed by keyboard really does: a passing siding dropped into a run names the end it joins at and where that is, and a straight laid on piers says nothing while they load and then where it is aimed next", async () => {
+  const run = await startEditor([]);
+  trackDrawer(run.editor, run.backend)([0, 0], [BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0]);
+  run.editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const middle = { x: (BLUEPRINT_RUN_STRAIGHTS / 2) * ONE_STRAIGHT_LDU, z: 0 };
+  run.editor.aimKeyboard({ kind: "keyboard-step", cell: middle, dx: 0, dz: 0 });
+  const runInput = run.container.get(INPUT_CONTROLLER);
+  const inserted = [0, 1, 2].map(() => {
+    pressKey(runInput, "q", LAYOUT_FOCUS);
+    return toolHints(run.editor.snapshot()).speech?.verdict;
+  });
+
+  const { editor, container } = await raisedEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  editor.raiseTrack(CURVE_PLATES);
+  pressKey(input, "ArrowUp", LAYOUT_FOCUS);
+  pressKey(input, "Enter", LAYOUT_FOCUS);
+  const loading = toolHints(editor.snapshot());
+  await piersPlaced(editor);
+  const settled = toolHints(editor.snapshot());
+
+  expect({
+    inserted,
+    loading: { busy: loading.busy, verdict: loading.speech?.verdict },
+    settled: { busy: settled.busy, verdict: settled.speech?.verdict },
+  }).toEqual({
+    inserted: [
+      "Cursor at 80, 0 studs. 180°, end 2 of 2, at 16, 0 studs. replaces 8 straights",
+      "Cursor at 80, 0 studs. 180°, end 2 of 2, at 0, 0 studs. replaces 8 straights",
+      "Cursor at 80, 0 studs. 0°, end 1 of 2, at 32, 0 studs. replaces 8 straights",
+    ],
+    loading: { busy: true, verdict: null },
+    settled: {
+      busy: false,
+      verdict: "Cursor at 32, 32 studs. 180°, end 1 of 2, at 32, 32 studs. attaches exactly",
+    },
+  });
+}, 180_000);
 
 it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, also on a bundle published before track brushes, and a crossing, made only in Dark Bluish Grey, is held without changing the brush", async () => {
   const { editor, backend, container } = await startEditor([]);
