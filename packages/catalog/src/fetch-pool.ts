@@ -20,7 +20,26 @@ function otherPriority(priority: FetchPriority): FetchPriority {
   return priority === "high" ? "low" : "high";
 }
 
+function untilAborted<T>(task: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    task().then(resolve, reject);
+  });
+}
+
+interface StructuralDownload {
+  readonly path: string;
+  readonly restart: () => void;
+}
+
 export class FetchPool {
+  private readonly structuralDownloads = new Set<StructuralDownload>();
+  private readonly stalled = new Set<StructuralDownload>();
+  private readonly stalledPaths = new Set<string>();
   private active = 0;
   private activeMeshes = 0;
   private startsSoon = false;
@@ -46,7 +65,60 @@ export class FetchPool {
     this.meshLimit = slots - reservedStructuralSlots;
   }
 
-  async run<T>(path: string, task: () => Promise<T>, lane: FetchLane): Promise<T> {
+  run<T>(path: string, task: () => Promise<T>, lane: FetchLane): Promise<T> {
+    return lane === "structural" ? this.structural(path, task) : this.once(path, task, lane);
+  }
+
+  noteStalled(): void {
+    for (const download of this.structuralDownloads) {
+      this.stalled.add(download);
+      this.stalledPaths.add(download.path);
+    }
+  }
+
+  restartStalled(): void {
+    for (const download of this.stalled) download.restart();
+    this.stalled.clear();
+  }
+
+  cacheFor(path: string): RequestCache {
+    return this.stalledPaths.has(path) ? "reload" : "default";
+  }
+
+  private structural<T>(path: string, task: () => Promise<T>): Promise<T> {
+    const result = Promise.withResolvers<T>();
+    let attempt = new AbortController();
+    const start = (): void => {
+      const { signal } = attempt;
+      const settle = (outcome: () => void): void => {
+        if (signal.aborted) return;
+        this.structuralDownloads.delete(download);
+        this.stalled.delete(download);
+        outcome();
+      };
+      this.once(path, () => untilAborted(task, signal), "structural").then(
+        (value) =>
+          settle(() => {
+            this.stalledPaths.delete(path);
+            result.resolve(value);
+          }),
+        (error: unknown) => settle(() => result.reject(error)),
+      );
+    };
+    const download: StructuralDownload = {
+      path,
+      restart: () => {
+        attempt.abort();
+        attempt = new AbortController();
+        start();
+      },
+    };
+    this.structuralDownloads.add(download);
+    start();
+    return result.promise;
+  }
+
+  private async once<T>(path: string, task: () => Promise<T>, lane: FetchLane): Promise<T> {
     if (lane !== "low" && this.admits(lane)) this.claim(lane);
     else await new Promise<void>((start) => this.wait(lane, { path, start }));
     try {
