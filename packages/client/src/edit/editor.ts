@@ -2053,6 +2053,7 @@ function withoutOwner<T extends { readonly owner?: number }>(record: T): Omit<T,
 const HALF_STUD_LDU = STUD_LDU / 2;
 const RAY_DIRECTION = 3;
 const OWED_EDIT_WORK: ReadonlyArray<string> = ["edit recovery", "edited selection"];
+const REVISIONS_PER_LAYER = 2 ** 32;
 
 function recognisedAs(item: CatalogItemView | undefined): Pick<ModelImportView, "recognisedAs"> {
   return item?.officialSet === true ? { recognisedAs: item.label } : {};
@@ -5738,6 +5739,7 @@ class ActionInput {
   selection: ReadonlyArray<SelectionMember> = [];
   selectionPivot: LatticePoint | null = null;
   copied: Copied | null = null;
+  layer = BASE_LAYER_ID;
   drag: "start" | "move" | "end" | null = null;
   madeAt = 0;
   clickIntent: ClickIntent | null = null;
@@ -5791,6 +5793,7 @@ class ActionInput {
     this.selection = input.selection;
     this.selectionPivot = input.selectionPivot;
     this.copied = input.copied;
+    this.layer = input.layer;
     this.drag = input.drag;
     this.ray.set(input.ray);
     this.view.copy(input.view);
@@ -6579,6 +6582,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frozenVolumes = new WeakMap<Placeable, FrozenVolumes>();
   private replayReachLdu: number | null = null;
   private replayMode: PlacementMode | null = null;
+  private replayLayer: number | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
   private readonly importBatches = new Set<CancellableImport>();
@@ -11026,7 +11030,7 @@ export class Editor implements IEditor, IEditedWorld {
     const suggested = this.trackWorld.crossings()[crossing];
     const [first] = suggested?.ramps ?? [];
     if (!suggested || !first || this.state.readOnly) return 0;
-    const layerReason = this.layers.activeLayerReason();
+    const layerReason = this.placingLayerReason();
     if (layerReason !== null) {
       this.refuse(this.refusedFor(first.part, first, layerReason), null, PLACE_RAMPS);
       return 0;
@@ -11605,7 +11609,7 @@ export class Editor implements IEditor, IEditedWorld {
       members,
       offLattice,
       leftOut: omitted,
-    } = layoutMembers(candidates, frames.decided, this.layers.activeLayer());
+    } = layoutMembers(candidates, frames.decided, this.placingLayer());
     const omittedTexts = omitted.map(leftOutText);
     const omittedText = omittedTexts.join("; ");
     const reported =
@@ -11926,7 +11930,7 @@ export class Editor implements IEditor, IEditedWorld {
         leftOut.push({ kind: "notQuarterTurn", entry, brick: issue.brick });
     }
     const targetOf = new Map(placing.map(({ brick, target }) => [brickKey(brick), target]));
-    const active = this.layers.activeLayer();
+    const active = this.placingLayer();
     const models: ModelMember[] = [];
     const modelLayers: number[] = [];
     const memberOf = new Map<string, number>();
@@ -12933,7 +12937,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private moveStroke(x = this.hitX, z = this.hitZ): void {
     const view = this.tracks.moveDrag(x, z);
-    const layerReason = this.layers.activeLayerReason();
+    const layerReason = this.placingLayerReason();
     const stroke = view.track?.drag ?? null;
     if (layerReason === null || stroke === null || (stroke.pieces === 0 && !stroke.blocked)) {
       this.update(view);
@@ -13087,12 +13091,12 @@ export class Editor implements IEditor, IEditedWorld {
   private commitLay(lay: TrackLayRequest, eventTimeMs: number, used: string | null): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    const layerReason = this.layers.activeLayerReason();
+    const layerReason = this.placingLayerReason();
     if (layerReason !== null) {
       this.refuseLay(layerReason, lay.sample);
       return;
     }
-    const layer = this.layers.activeLayer();
+    const layer = this.placingLayer();
     const change = layOnLayer(lay.change, layer);
     const raised = this.tracks.buildsPiers() ? track.levelRaisedPieces(change) : [];
     const ready = this.trackWorld.support() !== null;
@@ -14260,6 +14264,7 @@ export class Editor implements IEditor, IEditedWorld {
   private placeHeldGhost(): void {
     const pressed = this.fillPressHoldsGhost();
     if (pressed && this.fillPress === null) return;
+    this.aimedLayer = this.placingLayer();
     const placeable = this.active;
     this.frameCopyBuilding = false;
     this.frameVariants.startAim();
@@ -15417,7 +15422,22 @@ export class Editor implements IEditor, IEditedWorld {
     input.selection = this.selection.members;
     input.selectionPivot = this.selection.rememberedPivot;
     input.copied = this.copied;
+    input.layer = this.placingLayer();
     return input;
+  }
+
+  private placingLayer(): number {
+    return this.layerStanding(
+      this.replayLayer ?? this.replayingInput?.layer ?? this.layers.activeLayer(),
+    );
+  }
+
+  private layerStanding(layer: number): number {
+    return this.layers.table().layer(layer) === undefined ? this.layers.activeLayer() : layer;
+  }
+
+  private placingLayerReason(): LayerReason | null {
+    return this.layers.reasonOn(this.placingLayer());
   }
 
   private saveActionInput(input?: ActionInput): ActionInput {
@@ -16598,7 +16618,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placedView = (owner: number) => this.placedViewOf(owner);
     const seats: SeatModels = { placed: (owner) => this.placedConnectorsOf(owner) };
     return {
-      revision: () => this.worldRevision(),
+      revision: () => this.aimRevision(),
       slantedJoints: (held, pose) => {
         const body = this.slantedBodies.get(held.studs.model);
         if (body === undefined || !this.slantedHeld(held)) return 0;
@@ -16737,7 +16757,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.heldShapesWait = false;
     const trainOffRails = this.activeTrain !== null && this.active === placeable;
     return (
-      this.layers.activeLayerReason() ??
+      this.layers.reasonOn(this.layerStanding(this.aimedLayer)) ??
       this.heldTrackReason(placeable, pose, lifted) ??
       (trainOffRails ? this.awayFromRails() : null) ??
       this.roadOverlapWithout(placeable, lifted, pose)?.reason ??
@@ -18338,7 +18358,7 @@ export class Editor implements IEditor, IEditedWorld {
     const cause =
       onRails || this.active === null
         ? null
-        : (this.layers.activeLayerReason() ??
+        : (this.placingLayerReason() ??
           (grouped ? null : this.query.reason) ??
           (this.activeTrain !== null ? this.awayFromRails() : null));
     const shown = this.state.hover;
@@ -19819,6 +19839,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.ghostRot = queued.rot;
     this.replayReachLdu = queued.reachLdu;
     this.replayMode = queued.mode;
+    this.replayLayer = queued.input?.layer ?? null;
     this.hovering = true;
     try {
       this.clickHeld(active, queued.eventTimeMs);
@@ -19830,6 +19851,7 @@ export class Editor implements IEditor, IEditedWorld {
     } finally {
       this.replayReachLdu = null;
       this.replayMode = null;
+      this.replayLayer = null;
       const now = this.active?.id ?? this.state.pendingItem ?? active.id;
       this.ghostRot = this.turnOnCopy(ghostRot, active.id, now);
     }
@@ -19863,8 +19885,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimAtKeptSnap(active: Placeable, { pose }: KeptRoadSnap): void {
+    const layer = this.placingLayer();
+    const sameLayer = layer === this.aimedLayer;
+    this.aimedLayer = layer;
     const shown = this.query.placement;
-    if (!this.query.unpublished && shown && sameLatticePose(shown.pose, pose)) return;
+    if (sameLayer && !this.query.unpublished && shown && sameLatticePose(shown.pose, pose)) return;
     this.aimRoadSnap(active, pose);
   }
 
@@ -19946,7 +19971,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.activeTrain !== null) {
       const cause =
-        this.layers.activeLayerReason() ??
+        this.placingLayerReason() ??
         (this.queried !== null ? null : this.query.reason) ??
         this.awayFromRails();
       this.refuse(this.refusedFor(active.id, at, cause), null, placeAction(active));
@@ -19960,7 +19985,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.queueClick(this.clickedPick(active.id, eventTimeMs));
       return;
     }
-    const layerReason = this.layers.activeLayerReason();
+    const layerReason = this.placingLayerReason();
     if (layerReason !== null) {
       this.refuse(this.refusedFor(active.id, pose, layerReason), null, placeAction(active));
       this.update({ hover: this.hoverView() });
@@ -20327,6 +20352,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private worldRevision(): number {
     return this.search.revision() - this.pinGateBumps;
+  }
+
+  private aimedLayer = BASE_LAYER_ID;
+
+  private aimRevision(): number {
+    return this.worldRevision() + this.aimedLayer * REVISIONS_PER_LAYER;
   }
 
   private gatedPins(
@@ -23267,7 +23298,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const grouping = seated.length > 0 ? this.pinGroup(placeable.label) : null;
     const group = grouping?.groups[0] ?? null;
-    const layer = this.layers.activeLayer();
+    const layer = this.placingLayer();
     const to = {
       refId: this.activeRefId,
       colorId: placeable.worldColor,
@@ -26700,13 +26731,8 @@ export class Editor implements IEditor, IEditedWorld {
     const settling = this.active;
     if (fill.previewing && settling) {
       this.settleFill(fill, settling);
-      if (!fill.overLimit && this.layers.activeLayerReason() === null) {
-        fill.requests(
-          this.activeRefId,
-          settling.worldColor,
-          this.ghostRot,
-          this.layers.activeLayer(),
-        );
+      if (!fill.overLimit && this.placingLayerReason() === null) {
+        fill.requests(this.activeRefId, settling.worldColor, this.ghostRot, this.placingLayer());
       }
     }
     const started = fill.previewing;
@@ -26743,7 +26769,7 @@ export class Editor implements IEditor, IEditedWorld {
     eventTimeMs: number,
     tops: TilingTops | null,
   ): void {
-    const layerReason = this.layers.activeLayerReason();
+    const layerReason = this.placingLayerReason();
     if (this.layoutModule.status.state !== "loaded" || layerReason !== null) {
       const why = layerReason ?? explained(layoutModuleError(this.layoutModule.status));
       this.update({
@@ -26788,7 +26814,7 @@ export class Editor implements IEditor, IEditedWorld {
           ),
         }
       : null;
-    const layer = this.layers.activeLayer();
+    const layer = this.placingLayer();
     const cover = this.tableCover;
     this.layoutLink.tilingFill(
       {
@@ -26915,7 +26941,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const { text: refusal, cause } = this.settleFill(fill, placeable);
-    const layerReason = this.layers.activeLayerReason();
+    const layerReason = this.placingLayerReason();
     const replacements = this.fillReplacements();
     if (layerReason !== null) {
       fill.cancel();
@@ -26932,7 +26958,7 @@ export class Editor implements IEditor, IEditedWorld {
       reportRefused(this.outcomes, FILL, layerReason);
       return;
     }
-    const layer = this.layers.activeLayer();
+    const layer = this.placingLayer();
     const placed = fill.requests(this.activeRefId, placeable.worldColor, this.ghostRot, layer);
     const requests = placed.length > 0 ? [...replacements, ...placed] : placed;
     const result: FillResult = {
@@ -27017,6 +27043,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private settleFill(fill: FillTool, placeable: Placeable): SettledFill {
+    this.aimedLayer = this.placingLayer();
     const rot = this.ghostRot;
     let reason: string | null = null;
     let cause: Reason | null = null;
@@ -31879,6 +31906,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimHeld(held: HeldGroup): GroupPlacement {
+    const layer = this.placingLayer();
+    if (layer !== this.aimedLayer) this.keptHeldAim.models = null;
+    this.aimedLayer = layer;
     const loaded = this.pinHeldModels(held);
     if (
       this.heldAimKept(held, loaded) &&
@@ -33733,7 +33763,7 @@ export class Editor implements IEditor, IEditedWorld {
     const lift: TrackPieceAt[] = [];
     const lay: TrackPieceAt[] = [];
     let appended = track.pieceCount;
-    const active = this.layers.activeLayer();
+    const active = this.placingLayer();
     pieces.forEach(({ index, piece, yPlates, rise, layer, group, color, owner }, member) => {
       if (index !== null) lift.push(track.laidPiece(index));
       const pose = targets?.[member];
@@ -33830,6 +33860,7 @@ export class Editor implements IEditor, IEditedWorld {
     } else {
       let placement: ReturnType<Editor["withGroupLift"]>;
       let pins: ReturnType<Editor["dropPins"]>;
+      this.aimedLayer = this.placingLayer();
       try {
         placement = this.withGroupLift(edit, targets, this.placeGroup(edit, targets, false));
         pins =
@@ -33910,7 +33941,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private asNewPlacement(pose: PlacementPose, group: number | null = null): TaggedPose {
-    return { ...pose, layer: this.layers.activeLayer(), group };
+    return { ...pose, layer: this.placingLayer(), group };
   }
 
   private buildersHere({
@@ -33947,7 +33978,7 @@ export class Editor implements IEditor, IEditedWorld {
     const added = edit.models.find(isNewMember);
     const addsPiece = edit.pieces.some(isNewPiece);
     if (!added && !addsPiece) return null;
-    const reason = this.layers.activeLayerReason();
+    const reason = this.placingLayerReason();
     if (reason === null) return null;
     const at = added?.pose ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
     const track = this.trackWorld.drawing();
@@ -34788,7 +34819,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? NO_PIN_POSES
         : this.groupPinOffers({ ...edit, frameModel: pinFrame }, placement).seated;
     const [first] = edit.models;
-    const pinLayer = first?.model ? first.pose.layer : this.layers.activeLayer();
+    const pinLayer = first?.model ? first.pose.layer : this.placingLayer();
     const pinned = pins.map((pin) => ({
       placement: null,
       to: {
@@ -35716,7 +35747,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const change = this.plans.addition(plan);
     const requests = modelPoses.map((to) => ({ placement: null, to: this.asNewPlacement(to) }));
-    const layer = this.layers.activeLayer();
+    const layer = this.placingLayer();
     const tags = layer === BASE_LAYER_ID ? {} : { layer };
     const unloaded =
       missing && missing.placements.length + missing.track.length > 0

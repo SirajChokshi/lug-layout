@@ -8,10 +8,12 @@ import {
 } from "../layout/layout-module.test-support.ts";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import type { IInputController } from "../input/input-controller.ts";
+import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
 import {
   INPUT_CONTROLLER,
+  LAYER_SERVICE,
   LAYOUT_DRIVE,
   LAYOUT_WORKER,
   PLAN_SERVICE,
@@ -115,6 +117,10 @@ export class Builder {
 
   get play(): ITrainPlay {
     return this.container.get(TRAIN_PLAY);
+  }
+
+  get layers(): ILayerService {
+    return this.container.get(LAYER_SERVICE);
   }
 
   get plan(): IPlanService {
