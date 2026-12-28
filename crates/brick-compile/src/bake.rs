@@ -9,7 +9,6 @@ use brick_ldraw::colors::ColourTable;
 
 use crate::compile::{
     compile_part, studs_only, studs_only_mesh, CompileError, CompileOptions, CompiledPart,
-    RollingMode,
 };
 
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
@@ -19,7 +18,6 @@ use crate::vehicle::{
     VehicleError,
 };
 use brick_connect::ShapeError;
-use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
 use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
@@ -352,10 +350,9 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     ) -> Result<Self, BakeError> {
         let options = CompileOptions {
             lod: Lod::Standard,
-            rolling_mode: RollingMode::Skip,
             stud_primitives,
             unofficial_allowlist,
-            technic: TechnicPrimitives::default(),
+            ..CompileOptions::default()
         };
         let stud_meshes = StudMeshes::compile(
             library,

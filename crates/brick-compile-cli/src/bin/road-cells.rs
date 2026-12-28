@@ -3,12 +3,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use brick_compile::compile::{stud_primitives_from_table, RollingMode};
+use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::road_cells::lone_part_road_cells;
 use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::shipped::{collect, FsLibrary};
 use brick_compile_cli::{read_json, strings};
-use brick_extract::TechnicPrimitives;
 use brick_ldraw::Lod;
 use serde_json::{json, Value};
 
@@ -51,8 +50,7 @@ fn run(args: &Args) -> Result<Value, String> {
         lod: Lod::Standard,
         stud_primitives: stud_primitives_from_table(&read_json(&args.primitives)?)?,
         unofficial_allowlist: strings(&palette, "unofficialAllowlist")?,
-        technic: TechnicPrimitives::default(),
-        rolling_mode: RollingMode::Skip,
+        ..CompileOptions::default()
     };
     let mut parts = Vec::new();
     for entry in palette["parts"]

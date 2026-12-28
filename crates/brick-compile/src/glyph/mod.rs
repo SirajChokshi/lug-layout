@@ -4,11 +4,10 @@ mod raster;
 
 use std::collections::HashMap;
 
-use crate::compile::{compile_part, CompileError, CompileOptions, RollingMode};
-use brick_extract::technic::TechnicPrimitives;
+use crate::compile::{compile_part, CompileError, CompileOptions};
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::{StudReference, INHERIT_COLOR};
-use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::library::Library;
 use brick_math::affine::Affine;
 use brick_solid::mesh::Mesh;
 
@@ -82,11 +81,8 @@ impl StudMeshes {
         unofficial_allowlist: &[String],
     ) -> Result<Self, CompileError> {
         let bare = CompileOptions {
-            lod: Lod::Standard,
-            stud_primitives: Vec::new(),
             unofficial_allowlist: unofficial_allowlist.to_vec(),
-            technic: TechnicPrimitives::default(),
-            rolling_mode: RollingMode::Skip,
+            ..CompileOptions::default()
         };
         let mut meshes = HashMap::new();
         for name in primitives {

@@ -449,6 +449,7 @@ impl Session {
                         TechnicPrimitives::from_table,
                     )?,
                     rolling_mode,
+                    ..CompileOptions::default()
                 };
                 let inference = ConnectorInference::new(connectors)?;
                 let model = request.text(wire::segment::SOURCE)?;
