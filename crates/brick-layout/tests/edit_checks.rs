@@ -15,6 +15,7 @@ use brick_layout::{Gender, LatticePose, PartKey, PlacementId};
 const MY_PEG_STAND: i32 = 1;
 const MY_BRICK_STACK: i32 = 2;
 const MY_LEANING_FLAG: i32 = 3;
+const MY_WINDSCREEN: i32 = 4;
 const STUD: u16 = 0;
 const TUBE: u16 = 1;
 const STUD_CENTRE: i32 = 160;
@@ -219,4 +220,35 @@ fn a_flag_on_a_brick_stack_and_a_tilted_peg_floats_only_without_both() {
         table.joined_to(MY_LEANING_FLAG),
         [MY_PEG_STAND, MY_BRICK_STACK]
     );
+}
+
+#[test]
+fn a_windscreen_with_its_own_stud_in_its_own_tube_is_held_only_by_the_brick_under_it() {
+    let mut table = Table::new();
+    table.place(
+        MY_BRICK_STACK,
+        (0, 0),
+        one_stud_column(24),
+        &[upright(Gender::Male, 24)],
+        Vec::new(),
+    );
+    table.place(
+        MY_WINDSCREEN,
+        (0, 3),
+        one_stud_column(24),
+        &[upright(Gender::Female, 0), upright(Gender::Male, 0)],
+        Vec::new(),
+    );
+    assert_eq!(table.floating_without(&[MY_BRICK_STACK]), [MY_WINDSCREEN]);
+    let (mut holders, mut connections) = (Vec::new(), 0);
+    EditChecks::default()
+        .holders(
+            &mut table.worlds(&mut NoJoints),
+            MY_WINDSCREEN,
+            &mut holders,
+            &mut connections,
+        )
+        .unwrap();
+    assert_eq!(holders, [MY_BRICK_STACK as u32]);
+    assert_eq!(connections, 1);
 }
