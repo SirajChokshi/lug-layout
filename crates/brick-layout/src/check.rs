@@ -96,8 +96,15 @@ pub enum CheckOp {
     Cursor { support: bool },
     Verdict,
     Overlap,
-    Walk { exemptable: bool },
+    Walk { exempt: WalkExempt },
     Support,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkExempt {
+    Never,
+    AlongJoint,
+    Joined,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +128,6 @@ pub enum Support {
     Hangs,
     Rests,
     RestsPressingUp,
-    RestsOnAddedPins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +145,7 @@ pub struct Checked {
 #[derive(Clone, Copy)]
 enum Exempt {
     Never,
+    AlongJoint,
     Always,
     Mated { bridges: bool },
 }
@@ -274,6 +281,12 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
     }
 }
 
+fn spans_hit(hit: OverlapHit, engaged: &Engagement) -> bool {
+    let bottom = f64::from(hit.bottom_sixteenths.max(hit.candidate_bottom_sixteenths));
+    let top = f64::from(hit.top_sixteenths.min(hit.candidate_top_sixteenths));
+    engaged.along == UP && engaged.from <= bottom && top <= engaged.to
+}
+
 fn volume_pose(pose: LatticePose) -> VolumePose {
     VolumePose {
         x: pose.x,
@@ -390,11 +403,11 @@ impl Checker {
                     &mut votes,
                 )?;
             }
-            CheckOp::Walk { exemptable } => {
-                let exempt = if exemptable {
-                    Exempt::Always
-                } else {
-                    Exempt::Never
+            CheckOp::Walk { exempt } => {
+                let exempt = match exempt {
+                    WalkExempt::Never => Exempt::Never,
+                    WalkExempt::AlongJoint if self.slanted.is_empty() => Exempt::AlongJoint,
+                    WalkExempt::AlongJoint | WalkExempt::Joined => Exempt::Always,
                 };
                 checked.blocked = self.blocked(worlds, query, held, exempt, true, &mut votes)?;
             }
@@ -472,13 +485,18 @@ impl Checker {
         votes: &mut Option<u32>,
     ) -> Result<bool, CheckError> {
         let volumes = worlds.bodies.body_volumes(held.body)?;
-        if hinted
-            && matches!(exempt, Exempt::Never)
-            && worlds
-                .bodies
-                .first_hinted_overlap(volumes, held.pose, query.moving, &self.hints)?
-        {
-            return Ok(true);
+        if hinted && matches!(exempt, Exempt::Never | Exempt::AlongJoint) {
+            if let Some(hit) =
+                worlds
+                    .bodies
+                    .first_hinted_overlap(volumes, held.pose, query.moving, &self.hints)?
+            {
+                if matches!(exempt, Exempt::Never)
+                    || !Self::hit_lies_along_a_joint(worlds, query, hit)?
+                {
+                    return Ok(true);
+                }
+            }
         }
         let overlapping = worlds.bodies.first_overlapping_cell(
             volumes,
@@ -491,10 +509,13 @@ impl Checker {
             self.remember(overlapping);
             let zoned = match exempt {
                 Exempt::Never => false,
+                Exempt::AlongJoint if !Self::hit_lies_along_a_joint(worlds, query, self.hit)? => {
+                    return Ok(true);
+                }
                 Exempt::Always if hinted && !self.hit_pair_joins(worlds, query)? => {
                     return Ok(true);
                 }
-                Exempt::Always => self.zones(worlds, query, held)? > 0,
+                Exempt::Always | Exempt::AlongJoint => self.zones(worlds, query, held)? > 0,
                 Exempt::Mated { bridges } if votes.is_some() => {
                     self.voted(worlds, query, bridges, votes)? > 0
                         && self.zones(worlds, query, held)? > 0
@@ -553,15 +574,61 @@ impl Checker {
         )? {
             return Ok(true);
         }
-        Ok(query
+        let mut named = query
             .plugin_mates
             .iter()
-            .chain(self.slanted.iter().map(|(mate, _)| mate))
-            .any(|mate| {
-                mate.held_instance == instance
-                    && mate.owner == hit.owner as u32
-                    && mate.instance == hit.instance as u32
-            }))
+            .chain(self.slanted.iter().map(|(mate, _)| mate));
+        if named.any(|mate| {
+            mate.held_instance == instance
+                && mate.owner == hit.owner as u32
+                && mate.instance == hit.instance as u32
+        }) {
+            return Ok(true);
+        }
+        if Self::hit_lies_along_a_joint(worlds, query, hit)? {
+            return Ok(true);
+        }
+        self.gather(worlds.solver, query, Mates::NamingParts)?;
+        let part = query.solver_part;
+        let facts = worlds.solver.facts(part).unwrap_or_default();
+        for mate in self.mates.iter().filter(|mate| mate.partner == hit.owner) {
+            let fact = fact_of(facts, part, mate.connector)?;
+            if mate
+                .spanned
+                .is_some_and(|spanned| spans_hit(hit, &engagement(&fact, &spanned, worlds.shapes)))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn hit_lies_along_a_joint(
+        worlds: &mut CheckWorlds<'_>,
+        query: &CheckQuery<'_>,
+        hit: OverlapHit,
+    ) -> Result<bool, CheckError> {
+        let shapes = worlds.shapes;
+        Ok(worlds.solver.studs_mate_with(
+            query.solver_part,
+            query.pose,
+            hit.owner,
+            |stud, facts, classes| {
+                let Some(fact) = facts.get(stud.connector as usize) else {
+                    return false;
+                };
+                let spanned = Spanned {
+                    partner_shape: classes
+                        .member(stud.partner_class)
+                        .map_or(u32::MAX, |(shape, _)| shape),
+                    offset: stud.offset,
+                    axis: stud.axis.code(),
+                    at: stud.at,
+                    partner_at: stud.partner_at,
+                };
+                spans_hit(hit, &engagement(fact, &spanned, shapes))
+            },
+        )?)
     }
 
     fn gather(
@@ -714,11 +781,7 @@ impl Checker {
             self.joints.fresh();
         }
         let support = if !carried {
-            if self.bridged(worlds, query)? > 0 {
-                Support::RestsOnAddedPins
-            } else {
-                Support::Hangs
-            }
+            Support::Hangs
         } else if presses_up {
             Support::RestsPressingUp
         } else {

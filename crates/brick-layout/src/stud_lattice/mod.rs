@@ -11,7 +11,7 @@ pub(crate) use classes::round_table;
 pub use classes::{MateClassTable, MateClasses, UnknownShape};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
-use phases::{centred_cell, partner_phase};
+use phases::{centred_cell, partner_phase, Group, Member};
 
 use crate::axis::Axis;
 use crate::ids::{PartKey, PlacementId};
@@ -79,6 +79,28 @@ struct Engagement {
     partner_y: i32,
     partner_class: u32,
     provenance: u8,
+}
+
+impl Engagement {
+    fn mate(&self, group: &Group, at: &Located, member: &Member, partner: i32) -> StudMate {
+        let held_y = group.y + at.base_y;
+        let centre_x = (at.cell_x + member.cell_x) * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
+        let centre_z = (at.cell_z + member.cell_z) * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
+        StudMate {
+            connector: member.connector,
+            partner_class: self.partner_class,
+            provenance: self.provenance,
+            partner: PlacementId(partner as u32),
+            offset: (self.partner_y - held_y) * group.axis_sign,
+            axis: if group.axis_sign < 0 {
+                Axis::NegY
+            } else {
+                Axis::PosY
+            },
+            at: [centre_x, held_y, centre_z],
+            partner_at: [centre_x, self.partner_y, centre_z],
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -363,23 +385,7 @@ impl StudLatticeFinder {
                     let z = at.cell_z + member.cell_z;
                     for engagement in run {
                         let plane = &finder.planes[engagement.plane as usize].cells;
-                        let held_y = group.y + at.base_y;
-                        let centre_x = x * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
-                        let centre_z = z * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
-                        let row = |partner: i32| StudMate {
-                            connector: member.connector,
-                            partner_class: engagement.partner_class,
-                            provenance: engagement.provenance,
-                            partner: PlacementId(partner as u32),
-                            offset: (engagement.partner_y - held_y) * group.axis_sign,
-                            axis: if group.axis_sign < 0 {
-                                Axis::NegY
-                            } else {
-                                Axis::PosY
-                            },
-                            at: [centre_x, held_y, centre_z],
-                            partner_at: [centre_x, engagement.partner_y, centre_z],
-                        };
+                        let row = |partner: i32| engagement.mate(group, &at, member, partner);
                         match plane.owner_at(x, z) {
                             CellOwner::Nobody => {}
                             CellOwner::Sole(owner) => out.push(row(owner)),
@@ -391,6 +397,63 @@ impl StudLatticeFinder {
                     }
                 }
             }
+        })
+    }
+
+    pub(crate) fn mates_with(
+        &self,
+        held: PartKey,
+        pose: LatticePose,
+        partner: i32,
+        probes: &mut Probes,
+        mut spans: impl FnMut(&StudMate) -> bool,
+    ) -> Result<bool, StudLatticeError> {
+        let reached = reach(pose)?;
+        self.with_phases(held, |finder, phases| {
+            let Some(at) = locate(phases, pose.turn, reached) else {
+                return false;
+            };
+            let mut lists = finder.lists.borrow_mut();
+            let entry = finder.engagements(&mut lists, phases, at.phase, at.base_y, probes);
+            let mut owners = finder.owners.borrow_mut();
+            for engagement in lists.list(entry) {
+                let group = phases.group(engagement.group as usize);
+                let members = phases.members_of(group);
+                let Some(first) = members.first() else {
+                    continue;
+                };
+                let sample = engagement.mate(group, &at, first, partner);
+                if !spans(&sample) {
+                    continue;
+                }
+                let plane = &finder.planes[engagement.plane as usize].cells;
+                probes.planes_scanned += 1;
+                if plane.count_under(
+                    phases.raster(group),
+                    group.rows,
+                    group.words,
+                    at.cell_x + group.min_x,
+                    at.cell_z + group.min_z,
+                ) == 0
+                {
+                    continue;
+                }
+                for member in members {
+                    let (x, z) = (at.cell_x + member.cell_x, at.cell_z + member.cell_z);
+                    match plane.owner_at(x, z) {
+                        CellOwner::Nobody => {}
+                        CellOwner::Sole(owner) if owner == partner => return true,
+                        CellOwner::Sole(_) => {}
+                        CellOwner::Stacked => {
+                            plane.stacked_owners(x, z, &mut owners);
+                            if owners.contains(&partner) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            false
         })
     }
 
