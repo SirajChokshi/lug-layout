@@ -30,6 +30,7 @@ import {
   planeHypotInto,
 } from "@brr/math";
 import {
+  HeldRun,
   NO_FIT_MISS,
   NO_REPLACEMENTS,
   poseGapLdu,
@@ -505,6 +506,7 @@ export class TrackDrag {
   );
   private readonly at = new Float64Array(2);
   private readonly missSpan = new Float64Array(2);
+  private readonly heldRun = new HeldRun();
   private field: DragField;
   private site: StrokeSite;
   private seatsPending: boolean;
@@ -709,7 +711,7 @@ export class TrackDrag {
     this.target = target;
     this.goal = goal?.pose ?? null;
     this.withheld = null;
-    const followed = this.router.follow(start, stroke, this.site, goal);
+    const followed = this.heldRun.hold(this.router.follow(start, stroke, this.site, goal));
     const back = goal && !followed.joined ? this.backFrom(start, stroke, goal) : null;
     const planned = back ? null : this.smartPlan(start, stroke, followed, goal);
     const drawn =

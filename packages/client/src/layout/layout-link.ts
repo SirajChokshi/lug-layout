@@ -1974,7 +1974,10 @@ export class LayoutLink {
 
   private readonly spareBatches: Array<Float64Array<ArrayBuffer>> = [];
 
+  answerRounds = 0;
+
   private readonly notify = (): void => {
+    this.answerRounds++;
     this.arrived = false;
     if (this.owedReplies === 0) this.beginBatch();
     this.passing = true;
@@ -3795,6 +3798,7 @@ interface ClientDrag {
   answers: number;
   sentAnswers: number;
   parked: boolean;
+  pass: number;
   readonly scene: number;
   readonly call: RampCall;
 }
@@ -4682,6 +4686,10 @@ export class LayoutTrackEngine {
     }
     this.sync();
     if (keepsDragJob(op)) {
+      if (this.passRound !== this.link.answerRounds) {
+        this.passRound = this.link.answerRounds;
+        this.pass++;
+      }
       const parked = this.reuseParked(call);
       if (parked !== 0) return parked;
       if (this.parkedJobs.length >= PARKED_DRAGS) this.releaseParked();
@@ -4691,6 +4699,7 @@ export class LayoutTrackEngine {
         answers: 0,
         sentAnswers: 0,
         parked: false,
+        pass: this.pass,
         scene: this.scene,
         call: copyRamp(call),
       };
@@ -4751,6 +4760,8 @@ export class LayoutTrackEngine {
   }
 
   private readonly parkedJobs: number[] = [];
+  private pass = 0;
+  private passRound = 0;
 
   private reuseParked(call: RampCall): number {
     const parked = this.parkedJobs;
@@ -4759,6 +4770,7 @@ export class LayoutTrackEngine {
       const job = this.jobs.get(id);
       if (!job || !job.parked || job.scene !== this.scene || !sameRamp(job.call, call)) continue;
       job.parked = false;
+      job.pass = this.pass;
       job.step = 0;
       job.answers = 0;
       parked[k] = parked[parked.length - 1] ?? 0;
@@ -4770,13 +4782,20 @@ export class LayoutTrackEngine {
 
   private releaseParked(): void {
     const parked = this.parkedJobs;
+    let kept = 0;
     for (let k = 0; k < parked.length; k++) {
       const id = parked[k] ?? 0;
-      if (!this.jobs.delete(id)) continue;
+      const job = this.jobs.get(id);
+      if (!job) continue;
+      if (this.link.deferred && job.pass >= this.pass - 1) {
+        parked[kept++] = id;
+        continue;
+      }
+      this.jobs.delete(id);
       this.mutate(TRACK_ENGINE.dragDrop).push(id);
       this.sent();
     }
-    parked.length = 0;
+    parked.length = kept;
   }
 
   private blockerBatching = false;

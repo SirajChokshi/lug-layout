@@ -508,7 +508,31 @@ function bounded<V>(cache: Map<string, V>, key: string, value: V): V {
   return value;
 }
 
+export class HeldRun {
+  private readonly run: { -readonly [Key in keyof FollowedRun]: FollowedRun[Key] } = {
+    moves: NO_MOVES,
+    progressLdu: new Float64Array(0),
+    blocked: null,
+    blocker: NO_OBSTACLE,
+    joined: false,
+  };
+
+  hold({ moves, progressLdu, blocked, blocker, joined }: FollowedRun): FollowedRun {
+    const { run } = this;
+    if (run.progressLdu.length !== progressLdu.length) {
+      run.progressLdu = new Float64Array(progressLdu.length);
+    }
+    run.progressLdu.set(progressLdu);
+    run.moves = moves;
+    run.blocked = blocked;
+    run.blocker = blocker;
+    run.joined = joined;
+    return run;
+  }
+}
+
 export class SmartRun {
+  private readonly heldSegment = new HeldRun();
   private readonly query = new Float64Array(PROJECTION_QUERY_FLOATS);
   private readonly projection = new Float64Array(PROJECTION_FLOATS);
   private readonly leads = new Map<string, TrackRun | null>();
@@ -643,7 +667,7 @@ export class SmartRun {
         fromArc = extended.arc;
         stroke = start.strokeMovedBy(-extended.offCentre.x, -extended.offCentre.z);
         const site: StrokeSite = { clearance, support, startOwner: owner };
-        segment = this.router.follow(anchor, stroke, site, goal, fromArc);
+        segment = this.heldSegment.hold(this.router.follow(anchor, stroke, site, goal, fromArc));
         blocked = this.liftedBlocker(field, segment, base, replaces);
       }
       const leaving = fixed ? null : left;
@@ -719,7 +743,7 @@ export class SmartRun {
         fromArc = crossed.exitArc;
         kind = null;
         const site: StrokeSite = { clearance, support, startOwner: owner };
-        segment = this.router.follow(anchor, stroke, site, goal, fromArc);
+        segment = this.heldSegment.hold(this.router.follow(anchor, stroke, site, goal, fromArc));
         blocked = this.liftedBlocker(field, segment, base, replaces);
       }
       const aim = this.aimOf(goal, stroke);
