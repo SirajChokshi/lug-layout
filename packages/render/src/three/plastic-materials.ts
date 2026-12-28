@@ -58,6 +58,7 @@ import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
 import { glassOpacity } from "./glass-opacity.ts";
 import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
+import type { RowInView } from "./row-cells.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
 import { studDetailAt } from "./stud-detail.ts";
 
@@ -107,9 +108,11 @@ export const MERGED_COLOR_AND_EDGE = "mergedColorAndEdge";
 const FIXED_COLOR_FLAG = 0x8000_0000;
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
-export class ColorIndexedMesh extends InstancedMesh {
+export class ColorIndexedMesh extends InstancedMesh<BufferGeometry, Material> {
   [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
   transparentOrder: TransparentInstanceOrder | null = null;
+  inView: RowInView | null = null;
+  sharesEdgeId = false;
 
   constructor(
     geometry: BufferGeometry,
@@ -127,6 +130,7 @@ export class ColorIndexedMesh extends InstancedMesh {
 
   override dispose(): void {
     super.dispose();
+    this.inView?.dispose();
     this[INSTANCE_COLOR_INDEX].dispose();
   }
 }
