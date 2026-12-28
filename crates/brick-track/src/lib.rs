@@ -8,6 +8,8 @@ pub mod clear_closure;
 pub mod clearance;
 #[cfg(feature = "facts")]
 mod closed_sides;
+#[cfg(feature = "layout")]
+pub mod covered_studs;
 pub mod descent;
 pub mod drawn_join;
 pub mod held_models;

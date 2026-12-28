@@ -15,6 +15,7 @@ struct Counts {
     blocked: usize,
     plates: usize,
     excluded: usize,
+    outlines: usize,
 }
 
 fn boxes(words: &[u32]) -> Vec<BoxLdu> {
@@ -38,6 +39,7 @@ impl State {
             blocked,
             plates,
             excluded,
+            outlines,
         } = counts;
         let staged = regions
             .checked_mul(BOX_WORDS)
@@ -83,6 +85,21 @@ impl State {
                 preference,
             })
             .collect();
+        #[cfg(feature = "track")]
+        if outlines > 0 {
+            let Some(covered) = float_count
+                .checked_add(outlines)
+                .and_then(|end| self.floats.get(float_count..end))
+                .and_then(|floats| {
+                    lug_engine::track::covered_studs::covered_studs(floats, &region_boxes, &sizes)
+                })
+            else {
+                return BAD_STAGING;
+            };
+            blocked_boxes.extend(covered);
+        }
+        #[cfg(not(feature = "track"))]
+        let _ = outlines;
         let bans: Vec<ExcludedTile> = words[HELD_WORDS + r + b + p..]
             .as_chunks::<EXCLUDED_WORDS>()
             .0
@@ -187,6 +204,7 @@ pub extern "C" fn brr_layout_tiling_fill(
     excluded: u32,
     limit: u32,
     float_count: u32,
+    outline_count: u32,
 ) -> i32 {
     STATE.with_borrow_mut(|state| {
         state.tiling_fill(
@@ -195,6 +213,7 @@ pub extern "C" fn brr_layout_tiling_fill(
                 blocked: blocked as usize,
                 plates: plates as usize,
                 excluded: excluded as usize,
+                outlines: outline_count as usize,
             },
             limit as usize,
             float_count as usize,
