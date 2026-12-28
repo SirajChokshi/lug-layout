@@ -1,6 +1,24 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 
+export function NamedGlance({
+  before = "",
+  name,
+  after,
+}: {
+  readonly before?: string;
+  readonly name: string;
+  readonly after: string;
+}) {
+  return (
+    <span className="named-glance">
+      {before !== "" && <span>{before}</span>}
+      <span className="named-glance-name">{name}</span>
+      <span>{after}</span>
+    </span>
+  );
+}
+
 export function InspectorSection({
   title,
   glance,

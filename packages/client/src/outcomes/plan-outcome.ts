@@ -7,8 +7,10 @@ import {
   type PlanTable,
 } from "@brr/domain";
 import type { Change, Reason, Subject } from "@brr/schema/outcome";
+import { planRecord } from "../plan/plan-document.ts";
 import { CHANGE, REASON, SUBJECT } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
+import { planSubject } from "./reason-subjects.ts";
 
 export interface PlanBox {
   readonly subject: Subject;
@@ -179,10 +181,27 @@ function venueCountChange(change: PlanChange): PlanEditOutcome | null {
   return countChange(added, removed);
 }
 
+function deletedPlans({ before, after }: PlanChange): PlanEditOutcome | null {
+  if (after.regions.length >= before.regions.length) return null;
+  const left = after.regions.map((plan) => JSON.stringify(planRecord(plan)));
+  const deleted = before.regions.filter((plan) => {
+    const at = left.indexOf(JSON.stringify(planRecord(plan)));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+  if (left.length > 0) return null;
+  return countChange(
+    [],
+    deleted.map(({ id, name }) => planSubject(id, name)),
+  );
+}
+
 export function planEditOutcome(
   change: PlanChange,
   boxes: ReadonlyArray<PlanBox>,
 ): PlanEditOutcome | null {
+  const deleted = deletedPlans(change);
+  if (deleted) return deleted;
   const changed = changedTables(change);
   if (changed.length === 0) return tableCountChange(change) ?? venueCountChange(change);
   const surfacesAfter = surfacesOf(change.after.regions);

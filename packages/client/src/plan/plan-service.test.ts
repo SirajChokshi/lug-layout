@@ -8,6 +8,7 @@ import {
 } from "@brr/render";
 import { lduFromMm } from "@brr/math";
 import type { RealSetMatch } from "@brr/schema/bundle";
+import { settleOutcome } from "@brr/schema/outcome";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -23,6 +24,7 @@ import {
   RealElementStandIns,
   TRACK_OPEN_END,
   TRACK_REVERSING,
+  type PlanChange,
   type PieceBox,
   type PlacementKey,
   type PlanShape,
@@ -39,6 +41,8 @@ import {
   type PlanModelSource,
 } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { outcomeText } from "../outcomes/outcome-text.ts";
+import { planEditOutcome } from "../outcomes/plan-outcome.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
 import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
@@ -945,6 +949,91 @@ it("adds no table when every free spot on a plan's room rectangles is taken, rat
   });
 });
 
+it("adds a table in the one gap it exactly fits though the gap is off the 64 mm grid, then turned where only that fits, and reports no free spot after that", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Church hall",
+    roomWidthMm: 3800,
+    roomDepthMm: 1600,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const room = plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 3800, depth: 1600 },
+  });
+  const size = { width: 1900, depth: 800 };
+  for (const [x, z] of [
+    [1900, 0],
+    [0, 800],
+    [0, 0],
+  ] as const) {
+    plans.addTable(planId, { name: `Table ${x} ${z}`, rect: { x, z, ...size }, heightMm: 800 });
+  }
+  const tables = () => plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  plans.addNextTable(planId);
+  const flush = tables().at(-1)?.rect;
+  plans.updateVenueItem(planId, "rooms", room, {
+    rect: { x: 0, z: 0, width: 4600, depth: 1900 },
+  });
+  plans.addNextTable(planId);
+  const turned = tables().at(-1)?.rect;
+
+  expect({ flush, turned, full: plans.addNextTable(planId), tables: tables().length }).toEqual({
+    flush: { x: 1900, z: 800, width: 1900, depth: 800 },
+    turned: { x: 3800, z: 0, width: 800, depth: 1900 },
+    full: null,
+    tables: 5,
+  });
+});
+
+it("takes the outline off my MILS module's end once the end is marked in the only plan that listed it, and draws it again when the mark goes", () => {
+  const { plans, backend } = planService();
+  const planId = plans.createPlan({
+    name: "Club room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.apply(rebuiltWithTrackRow([], myModuleOpenEnd(MY_MODULE_END)));
+  const outlined = (["continues", null, "dead-end"] as const).map((mark) => {
+    plans.markEnd(planId, MY_MODULE_END, mark);
+    return [mark, backend.issueBoxes.length];
+  });
+
+  expect(outlined).toEqual([
+    ["continues", 0],
+    [null, 1],
+    ["dead-end", 0],
+  ]);
+});
+
+it("names the plan, not its tables, when a plan with tables is deleted between two others", () => {
+  const { plans } = planService();
+  const changes: PlanChange[] = [];
+  plans.onEdit((change) => changes.push(change));
+  const planned = ["Lobby", "Hall", "Annex"].map((name, i) => {
+    const planId = plans.createPlan({
+      name,
+      roomWidthMm: 8000,
+      roomDepthMm: 4000,
+      originChunkX: i * 100,
+      originChunkZ: 0,
+    });
+    plans.addNextTable(planId);
+    if (name !== "Lobby") plans.addNextTable(planId);
+    return planId;
+  });
+  plans.removePlan(planned[1] ?? "");
+  const change = changes.at(-1);
+  const outcome = change ? planEditOutcome(change, []) : null;
+  if (!outcome) throw new Error("deleting the plan said nothing");
+  const settled = settleOutcome([...outcome.changes], [...outcome.reasons], "no-change");
+
+  expect(outcomeText(outcome.action, settled).headline).toBe("Removed Hall");
+});
+
 it("starts a plan's first table clear of a pillar at the room's corner when the table doesn't fit the room", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
@@ -1051,6 +1140,119 @@ it("keeps tables that stand flush flush when their type's size is corrected, an 
     { x: 3600, z: 750, width: 600, depth: 800 },
   ]);
   expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
+});
+
+it("keeps a turned table turned when its type's width and depth are swapped one after the other, in either order, though the type is square in between", () => {
+  const sizes = [{ widthMm: 1800 }, { depthMm: 750 }];
+  const swapped = [sizes, sizes.toReversed()].map((edits) => {
+    const { plans } = planService();
+    const trestle = plans.addTableType({
+      name: "Trestle",
+      widthMm: 750,
+      depthMm: 1800,
+      heightMm: 740,
+      owned: 3,
+      color: "#b58b5a",
+    });
+    if (!trestle.ok) throw new Error("the trestle type was refused");
+    const place = (minX: number, minZ: number, width: number, depth: number) =>
+      plans.drawTable(
+        {
+          minX: lduFromMm(minX),
+          minZ: lduFromMm(minZ),
+          maxX: lduFromMm(minX + width),
+          maxZ: lduFromMm(minZ + depth),
+        },
+        trestle.value,
+      );
+    const { planId, tableId } = place(0, 0, 750, 1800);
+    place(4000, 0, 750, 1800);
+    place(0, 4000, 1800, 750);
+    plans.turnTable(planId, tableId);
+    for (const edit of edits) plans.updateTableType(trestle.value, edit);
+    return plans
+      .plans()[0]
+      ?.footprint.tables.map(({ rect, typeId }) => [rect.width, rect.depth, typeId]);
+  });
+
+  const [turned, straight] = [
+    [750, 1800, 0],
+    [1800, 750, 0],
+  ];
+  expect(swapped).toEqual([
+    [turned, straight, turned],
+    [turned, straight, turned],
+  ]);
+});
+
+it("gives a new table that takes a turned one's number the type's own way round, and a renamed turned table its turn, when the type was square in between", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Trestle",
+    widthMm: 750,
+    depthMm: 1800,
+    heightMm: 740,
+    owned: 3,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the trestle type was refused");
+  const place = (leftMm: number) =>
+    plans.drawTable(
+      {
+        minX: lduFromMm(leftMm),
+        minZ: 0,
+        maxX: lduFromMm(leftMm + 1800),
+        maxZ: lduFromMm(750),
+      },
+      trestle.value,
+    );
+  const { planId, tableId } = place(0);
+  const kept = place(4000).tableId;
+  plans.updateTableType(trestle.value, { widthMm: 1800 });
+  plans.removeTable(planId, tableId);
+  plans.updateTable(planId, kept, { name: "Table 9" });
+  plans.addNextTable(planId);
+  plans.updateTableType(trestle.value, { depthMm: 750 });
+  const tables = plans.plans()[0]?.footprint.tables ?? [];
+
+  expect(tables.map(({ name, rect }) => [name, rect.width, rect.depth])).toEqual([
+    ["Table 9", 750, 1800],
+    ["Table 1", 1800, 750],
+  ]);
+});
+
+it("keeps a turned table's turn through undo and redo of its removal and of its type's squaring, while the type is square", () => {
+  const { plans } = planService();
+  const changes: PlanChange[] = [];
+  plans.onEdit((change) => changes.push(change));
+  const trestle = plans.addTableType({
+    name: "Trestle",
+    widthMm: 750,
+    depthMm: 1800,
+    heightMm: 740,
+    owned: 3,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the trestle type was refused");
+  const { planId, tableId } = plans.drawTable(
+    { minX: 0, minZ: 0, maxX: lduFromMm(1800), maxZ: lduFromMm(750) },
+    trestle.value,
+  );
+  const last = (): PlanChange => {
+    const change = changes.at(-1);
+    if (!change) throw new Error("no plan change");
+    return change;
+  };
+  plans.updateTableType(trestle.value, { widthMm: 1800 });
+  const squared = last();
+  plans.restore(squared.before);
+  plans.restore(squared.after);
+  plans.removeTable(planId, tableId);
+  plans.restore(last().before);
+  plans.updateTableType(trestle.value, { depthMm: 750 });
+  const rect = plans.plans()[0]?.footprint.tables[0]?.rect;
+
+  expect([rect?.width, rect?.depth]).toEqual([750, 1800]);
 });
 
 it("keeps a block of flush tables against the left and back walls when its type's width and then its depth are corrected, two turned tables filling the long one's width included", () => {

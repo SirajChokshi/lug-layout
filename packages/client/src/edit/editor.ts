@@ -24372,6 +24372,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.queueAction(() => this.setTableTool(on));
       return;
     }
+    if (on && this.tables?.drawingAisles) {
+      this.tables.armAisles(false);
+      this.showGuides();
+      return;
+    }
     if (on === (this.state.mode === "table")) return;
     if (!on) {
       this.tables?.arm(null);
@@ -33448,6 +33453,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replay(eventTimeMs: number, direction: ReplayDirection): void {
     const heldTable = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
+    const drawingAisles = this.tables?.drawingAisles ?? false;
     this.cancelGestureNow();
     this.followHistorySwap(direction);
     const edit = direction === "undo" ? this.history.undo() : this.history.redo();
@@ -33457,6 +33463,7 @@ export class Editor implements IEditor, IEditedWorld {
     const update = this.show(edit, eventTimeMs);
     const { added } = update;
     if (heldTable) this.holdTableTypeAgain(heldTable);
+    if (drawingAisles && this.plans.activePlanId() !== null) this.armAisles(true);
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active) return;
     if (edit.kind === "replace" && before.length > 0 && this.onlyRecoloured(edit)) {

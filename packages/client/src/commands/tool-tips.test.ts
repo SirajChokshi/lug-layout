@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
-import { ToolTips, toolTipId, type IToolTipStore, type ToolTipId } from "./tool-tips.ts";
+import {
+  TOOL_TIP_TEXTS,
+  ToolTips,
+  toolTipId,
+  type IToolTipStore,
+  type ToolTipId,
+} from "./tool-tips.ts";
+
+const SELECTING = { mode: "select" as const, armedTable: null, drawingAisles: false };
 
 class MemoryToolTipStore implements IToolTipStore {
   constructor(private seen: ReadonlyArray<ToolTipId> = []) {}
@@ -41,9 +49,18 @@ it("shows each tool's tip on its first use only, and remembers it after a reload
 
 it("gives Play its own tip, apart from the tool it was opened from", () => {
   const tips = new ToolTips(new MemoryToolTipStore());
-  tips.enter(toolTipId({ mode: "select", armedTable: null }, "play"));
+  tips.enter(toolTipId(SELECTING, "play"));
   const play = tips.shown();
-  tips.enter(toolTipId({ mode: "select", armedTable: null }, "build"));
+  tips.enter(toolTipId(SELECTING, "build"));
 
   expect({ play, build: tips.shown() }).toEqual({ play: "play", build: "select" });
+});
+
+it("tells what a drag draws while drawing tables and while drawing aisles", () => {
+  const table = { ...SELECTING, mode: "table" as const };
+  const tips = [table, { ...table, drawingAisles: true }].map(
+    (tool) => TOOL_TIP_TEXTS[toolTipId(tool, "build")],
+  );
+
+  expect(tips).toEqual(["Drag to draw a table.", "Drag to draw an aisle."]);
 });
