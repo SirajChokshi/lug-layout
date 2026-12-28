@@ -774,6 +774,7 @@ export interface IWorldSession extends IWorldFiles {
   inOpenWorld<T>(read: () => Promise<T>): Promise<T>;
   view(): WorldSessionView;
   blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
+  deleteBlank(id: string, name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
@@ -4976,7 +4977,7 @@ export class WorldSession implements IWorldSession {
           }
           this.deletions.announce(id);
           await this.leaveDeleted(id, name);
-        } else if (await this.removeUnopened(id)) {
+        } else if (await this.removeUnopened(id, () => this.newestGoes(id))) {
           this.deletions.announce(id);
         } else {
           throw new Error(OPEN_IN_ANOTHER_TAB);
@@ -5047,10 +5048,35 @@ export class WorldSession implements IWorldSession {
     return true;
   }
 
-  private async removeUnopened(id: string): Promise<boolean> {
+  deleteBlank(id: string, name: string, mapModels: ReadonlySet<string>): Promise<boolean> {
+    return this.fileAction(
+      "delete",
+      async () => {
+        if (this.current?.id === id) return;
+        const blank = (): Promise<boolean> => this.storedBlank(id, name, mapModels);
+        if (!(await this.removeUnopened(id, blank))) return;
+        this.deletions.announce(id);
+        await this.refreshWorlds();
+        this.reportDone(FILE_ACTIONS.delete, quotedName(name), [
+          { kind: "removed", subject: { kind: SUBJECT.world, id, name } },
+        ]);
+      },
+      true,
+    );
+  }
+
+  private async newestGoes(id: string): Promise<boolean> {
+    await this.repository.forgetRead(id);
+    return true;
+  }
+
+  private async removeUnopened(
+    id: string,
+    goes: () => Promise<boolean> = async () => true,
+  ): Promise<boolean> {
     const lease = await this.locks.hold(id);
     try {
-      if (!lease.exclusive) return false;
+      if (!lease.exclusive || !(await goes())) return false;
       await this.forgetWorld(id);
       return true;
     } finally {
@@ -6597,7 +6623,24 @@ export class WorldSession implements IWorldSession {
     if (current === null) return false;
     if (current.id !== null && (await this.mayHaveVersions(current.id))) return false;
     if (this.current === null || this.current.id !== current.id) return false;
-    const { models = [], ...saved } = this.persisted(this.current).manifest;
+    return this.holdsOnlyMapModels(this.persisted(this.current).manifest, name, mapModels);
+  }
+
+  private async storedBlank(
+    id: string,
+    name: string,
+    mapModels: ReadonlySet<string>,
+  ): Promise<boolean> {
+    if (await this.mayHaveVersions(id)) return false;
+    const stored = await this.repository.read(id);
+    return stored.ok && this.holdsOnlyMapModels(stored.value.manifest, name, mapModels);
+  }
+
+  private holdsOnlyMapModels(
+    { models = [], ...saved }: WorldManifestV2,
+    name: string,
+    mapModels: ReadonlySet<string>,
+  ): boolean {
     return (
       models.every((model) => mapModels.has(`${IMPORT_REF_PREFIX}${model}`)) &&
       this.savesAsNew(saved, name)
