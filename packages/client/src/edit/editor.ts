@@ -22533,7 +22533,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private liftedTrackSkip(lifted: ReadonlySet<PlacedModel>): TrackSkip {
     if (lifted.size === 0) return NO_TRACK_SKIP;
-    const { moving, owners } = this.trackSkip(NO_PIECES, lifted, NO_RIDING_TRAINS, this.liftSkipScratch);
+    const { moving, owners } = this.trackSkip(
+      NO_PIECES,
+      lifted,
+      NO_RIDING_TRAINS,
+      this.liftSkipScratch,
+    );
     const kept = this.liftSkip;
     if (sameMembers(kept.moving, moving) && sameMembers(kept.owners, owners)) return kept;
     this.liftSkip = { moving: new Set(moving), owners: new Set(owners) };
