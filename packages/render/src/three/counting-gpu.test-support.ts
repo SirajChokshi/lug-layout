@@ -4,7 +4,7 @@ import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const CANVAS_WIDTH_PX = 640;
 const CANVAS_HEIGHT_PX = 480;
-const LARGEST_TEXTURE_PX = 8_192;
+export const LARGEST_TEXTURE_PX = 8_192;
 const ADAPTER_INFO = { vendor: "counting", architecture: "", device: "", description: "" };
 
 export interface GpuFrame {
@@ -56,6 +56,7 @@ class CountingBundleEncoder extends CountingPass {
 
 class CountingDevice {
   private readonly tally: FrameTally = { ...NOTHING_COUNTED };
+  largestTexturePx = 0;
   readonly adapterInfo = ADAPTER_INFO;
   readonly features = new Set(["core-features-and-limits"]);
   readonly limits = { maxTextureDimension2D: LARGEST_TEXTURE_PX };
@@ -126,6 +127,8 @@ class CountingDevice {
   }
 
   createTexture(descriptor: GPUTextureDescriptor) {
+    const { width, height } = descriptor.size as GPUExtent3DDict;
+    this.largestTexturePx = Math.max(this.largestTexturePx, width, height ?? 1);
     return { ...descriptor, createView: () => ({}), destroy: () => {} };
   }
 
@@ -186,11 +189,13 @@ function installGpu(device: CountingDevice): void {
 export interface CountedBackend {
   readonly backend: ThreeSceneBackend;
   taken(): GpuFrame;
+  largestTexturePx(): number;
 }
 
 export async function countedBackend(
   look: LookSettings,
   view: unknown = null,
+  pixelRatio = 1,
 ): Promise<CountedBackend> {
   const device = new CountingDevice();
   installGpu(device);
@@ -198,9 +203,13 @@ export async function countedBackend(
   await backend.init({
     canvas: gpuCanvas(view) as unknown as HTMLCanvasElement,
     api: "webgpu",
-    pixelRatio: 1,
+    pixelRatio,
     antialias: true,
     look,
   });
-  return { backend, taken: () => device.taken() };
+  return {
+    backend,
+    taken: () => device.taken(),
+    largestTexturePx: () => device.largestTexturePx,
+  };
 }

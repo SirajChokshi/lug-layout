@@ -2,10 +2,12 @@ import type {
   FlushBakesRequest,
   ImportResult,
   ImportWorkerBundleParts,
+  ImportWorkerFlushed,
   ImportWorkerPlaced,
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  ImportWorkerStarted,
   ModelTableRequest,
   ModelTableResponse,
   OpenRecordsRequest,
@@ -17,6 +19,7 @@ import type {
 } from "@brr/import";
 import type { StagedModelTable } from "@brr/domain";
 import { ImporterUnloaded } from "./importer-unloaded.ts";
+import { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -44,6 +47,13 @@ type Sent = RpcEnvelope<
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
 const REBUILT_MODULE = Uint8Array.of(...EMPTY_MODULE, 0x00, 0x03, 0x02, 0x62, 0x32);
 const COMPILER_URL = "https://app.test/assets/brick-compile.wasm";
+
+type Notice =
+  | ImportWorkerPlaced
+  | ImportWorkerProgress
+  | ImportWorkerBundleParts
+  | ImportWorkerStarted
+  | ImportWorkerFlushed;
 
 class FakeWorker extends EventTarget {
   readonly received: Sent[] = [];
@@ -83,15 +93,14 @@ class FakeWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
-  notify(body: ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts): void {
-    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts> =
-      {
-        protocol: IMPORT_PROTOCOL.name,
-        version: IMPORT_PROTOCOL.version,
-        id: 2_000,
-        replyTo: 0,
-        body,
-      };
+  notify(body: Notice): void {
+    const notice: RpcEnvelope<Notice> = {
+      protocol: IMPORT_PROTOCOL.name,
+      version: IMPORT_PROTOCOL.version,
+      id: 2_000,
+      replyTo: 0,
+      body,
+    };
     this.dispatchEvent(new MessageEvent("message", { data: notice }));
   }
 
@@ -367,6 +376,52 @@ it("refuses an import whose worker script didn't load as the importer not loadin
   await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
   primary().answer(primary().imports()[0] as Sent, imported(0));
   await expect(next).resolves.toMatchObject({ report: {} });
+});
+
+it("gives up on a worker that never says it started, refuses the import behind it at once, and starts a new worker for one asked for later", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  await pool.compilerIdentity();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const refusals: string[] = [];
+  const refused = (name: string, error: unknown) =>
+    refusals.push(`${name} ${error instanceof ImporterUnloaded}`);
+  const first = pool.run(run, []).catch((error: unknown) => refused("first", error));
+  const behind = pool.run(run, []).catch((error: unknown) => refused("behind", error));
+  while (started.length === 0) await settled();
+  const silent = primary();
+  await vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS - 1);
+  const whileWaiting = [...refusals];
+  await vi.advanceTimersByTimeAsync(1);
+  await Promise.all([first, behind]);
+  const workersAfter = started.filter((worker) => !worker.serves()).length;
+  await vi.advanceTimersByTimeAsync(5_000);
+  const later = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+
+  expect({ whileWaiting, refusals, stopped: silent.terminated, workersAfter }).toEqual({
+    whileWaiting: [],
+    refusals: ["first true", "behind true"],
+    stopped: true,
+    workersAfter: 1,
+  });
+  await expect(later).resolves.toMatchObject({ report: {} });
+});
+
+it("leaves a worker that said it started alone, however long its import takes", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  await pool.compilerIdentity();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const long = pool.run(run, []);
+  while (started.length === 0) await settled();
+  const worker = primary();
+  worker.notify({ kind: "started" });
+  while (worker.imports().length === 0) await settled();
+  await vi.advanceTimersByTimeAsync(10 * LINK_SILENCE_LIMIT_MS);
+  worker.answer(worker.imports()[0] as Sent, imported(0));
+
+  await expect(long).resolves.toMatchObject({ report: {} });
+  expect(worker.terminated).toBe(false);
 });
 
 it("cancelling stops a layout, loose part, Studio or BlueBrick file the worker never finishes reading, though no model import is running, terminates the worker that held it, and runs the next import on a fresh one", async () => {
@@ -696,4 +751,141 @@ it("refuses an import, with a message a builder can read, when the app was compo
     "Can't import models: this build of the app has no model compiler.",
   );
   expect(started).toEqual([]);
+});
+
+function baked(fromCache: number): ImportWorkerResponse {
+  return {
+    kind: "imported",
+    model: {
+      report: { bakeHelpersFailed: 0, bakeShards: 2, bakeShardsFromCache: fromCache },
+    } as unknown as ImportResult,
+  };
+}
+
+async function openedBatch() {
+  const fakes = poolOfFakes();
+  const { pool, primary, started } = fakes;
+  const end = pool.batchImports?.(10) ?? (() => undefined);
+  const first = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const main = primary();
+  main.answer(main.imports()[0] as Sent, baked(0));
+  await first;
+  await settled();
+  const beside = started.filter((worker) => !worker.terminated && worker !== main);
+  return { ...fakes, end, main, beside };
+}
+
+function acknowledgedFlushes(worker: FakeWorker): number {
+  return worker.received.filter(
+    ({ body }) => body.kind === "flushBakes" && body.acknowledge === true,
+  ).length;
+}
+
+it("imports a batch's uncached models on extra workers and keeps each one until its bakes are written", async () => {
+  const { pool, end, main, beside } = await openedBatch();
+  expect(beside).toHaveLength(HELPERS);
+  expect(pool.importLanes?.()).toBe(1 + HELPERS);
+
+  const heard: string[] = [];
+  const runs = [0, 1, 2].map((index) =>
+    pool.run(run, [], (placed) => heard.push(`${index}:${placed.partIds[0]}`)),
+  );
+  await vi.waitFor(() => expect(main.imports()).toHaveLength(2));
+  const workers = [main, ...beside];
+  for (const [index, worker] of workers.entries()) {
+    const request = worker.imports().at(-1) as Sent;
+    if (request.body.kind !== "import") throw new Error("no import request");
+    expect(request.body.localBakeHelpers).toBe(HELPERS);
+    worker.notify({ kind: "placed", ticket: request.body.ticket, placed: placement(`${index}`) });
+  }
+  expect(heard).toEqual(["0:0", "1:1", "2:2"]);
+
+  end();
+  expect(pool.importLanes?.()).toBe(1);
+  await settled();
+  expect(beside.map(acknowledgedFlushes)).toEqual([0, 0]);
+  for (const worker of workers) worker.answer(worker.imports().at(-1) as Sent, baked(0));
+  await Promise.all(runs);
+  await vi.waitFor(() => expect(beside.map(acknowledgedFlushes)).toEqual([1, 1]));
+  expect(beside.map((worker) => worker.terminated)).toEqual([false, false]);
+  for (const worker of beside) worker.notify({ kind: "flushed" });
+  await vi.waitFor(() => expect(beside.every((worker) => worker.terminated)).toBe(true));
+  expect(main.terminated).toBe(false);
+});
+
+it("cancels a batch's extra workers at once and stops them only after their bakes are written", async () => {
+  const { pool, main, beside } = await openedBatch();
+  const runs = [0, 1, 2].map(() => pool.run(run, []).then(() => "finished", described));
+  await vi.waitFor(() => expect(main.imports()).toHaveLength(2));
+
+  pool.cancelImports();
+  expect(await Promise.all(runs)).toEqual(runs.map(() => "other the import was cancelled"));
+  const stopped = [main, ...beside];
+  expect(stopped.some((worker) => worker.terminated)).toBe(false);
+  for (const worker of stopped) worker.answer(worker.imports().at(-1) as Sent, baked(0));
+  await vi.waitFor(() => expect(stopped.map(acknowledgedFlushes)).toEqual([1, 1, 1]));
+  expect(stopped.some((worker) => worker.terminated)).toBe(false);
+  for (const worker of stopped) worker.notify({ kind: "flushed" });
+  await vi.waitFor(() => expect(stopped.every((worker) => worker.terminated)).toBe(true));
+  expect(pool.importLanes?.()).toBe(1);
+});
+
+it("keeps a batch whose bakes are all saved on the primary and its helpers", async () => {
+  const { pool, primary, serving, started } = poolOfFakes();
+  const end = pool.batchImports?.(10) ?? (() => undefined);
+  const first = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, baked(2));
+  await first;
+  expect(pool.importLanes?.()).toBe(1);
+  expect(serving()).toHaveLength(HELPERS);
+  expect(started).toHaveLength(1 + HELPERS);
+  end();
+});
+
+it("lets an extra worker finish a long import after its batch ends", async () => {
+  const { pool, end, main, beside, serving } = await openedBatch();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const runs = [0, 1].map(() => pool.run(run, []));
+  await vi.waitFor(() => expect(main.imports()).toHaveLength(2));
+  const [slow] = beside as [FakeWorker];
+
+  end();
+  vi.advanceTimersByTime(120_000);
+  expect(slow.terminated).toBe(false);
+  main.answer(main.imports()[1] as Sent, baked(0));
+  await runs[0];
+  await settled();
+  const next = pool.run(run, []);
+  await vi.waitFor(() => expect(main.imports()).toHaveLength(3));
+  expect(serving()).toHaveLength(0);
+  main.answer(main.imports()[2] as Sent, baked(2));
+  await next;
+
+  slow.answer(slow.imports()[0] as Sent, baked(0));
+  await runs[1];
+  await vi.waitFor(() => expect(acknowledgedFlushes(slow)).toBe(1));
+  vi.advanceTimersByTime(60_000);
+  expect(slow.terminated).toBe(true);
+});
+
+it("cancels an import still running on an extra worker whose batch has ended", async () => {
+  const { pool, end, main, beside, primary, serving } = await openedBatch();
+  const first = pool.run(run, []).then(() => "finished", described);
+  const second = pool.run(run, []).then(() => "finished", described);
+  await vi.waitFor(() => expect(main.imports()).toHaveLength(2));
+  end();
+
+  pool.cancelImports();
+  expect(await Promise.all([first, second])).toEqual([
+    "other the import was cancelled",
+    "other the import was cancelled",
+  ]);
+  for (const worker of [main, ...beside]) worker.crash("gone");
+  expect([main, ...beside].every((worker) => worker.terminated)).toBe(true);
+  const next = pool.run(run, []);
+  await vi.waitFor(() => expect(serving()).toHaveLength(HELPERS));
+  primary().answer(primary().imports()[0] as Sent, baked(0));
+  await next;
 });

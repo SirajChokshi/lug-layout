@@ -99,6 +99,8 @@ export interface IModelImporter {
   warmCompiler(reach: PartReach): Promise<void>;
   compilerIdentity?(): Promise<string | null>;
   prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
+  batchImports?(models: number): () => void;
+  importLanes?(): number;
   cancelImports(): void;
 }
 
@@ -133,6 +135,8 @@ export class WorkerModelImporter implements IModelImporter {
   private readonly piers = new LearnedPierRequests();
   private queued: Promise<unknown> = Promise.resolve();
   private cancels = 0;
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
 
   constructor(
     @inject(IMPORT_WORKER_POOL) private readonly workers: IImportWorkerPool,
@@ -284,6 +288,21 @@ export class WorkerModelImporter implements IModelImporter {
     this.workers.cancelImports();
   }
 
+  batchImports(models: number): () => void {
+    return this.workers.batchImports?.(models) ?? (() => undefined);
+  }
+
+  importLanes(): number {
+    return this.workers.importLanes?.() ?? 1;
+  }
+
+  private admit(): void {
+    while (this.waiting.length > 0 && this.running < this.importLanes()) {
+      this.running++;
+      this.waiting.shift()?.();
+    }
+  }
+
   async warmCompiler(reach: PartReach): Promise<void> {
     this.workers.warmCompiler();
     await this.prefetch([], "standard", reach);
@@ -383,12 +402,64 @@ export class WorkerModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const cancels = this.cancels;
     const context = await this.loader.importContext(lod);
-    const turn = this.queued.then(() => {
-      if (cancels !== this.cancels) throw new ImportCancelled();
-      return this.send(context, input, transfer, onPlaced, onProgress, onBundleParts);
+    const earlier = this.queued;
+    let earlierDone = false;
+    void earlier.then(() => {
+      earlierDone = true;
     });
-    this.queued = turn.catch(() => undefined);
+    const turn = (async () => {
+      if (this.importLanes() === 1) await earlier;
+      const { result, learned, spare } = await this.admitted(async () => {
+        if (cancels !== this.cancels) throw new ImportCancelled();
+        const known = this.piers.learned;
+        const kept =
+          input.kind === "studio" && !earlierDone && input.job.track?.pierCourses !== undefined
+            ? input.bytes.slice()
+            : null;
+        const sent = await this.send(context, input, transfer, onPlaced, onProgress, onBundleParts);
+        return { result: sent, learned: known, spare: kept };
+      });
+      await earlier;
+      const stale =
+        this.piers.learned !== learned &&
+        cancels === this.cancels &&
+        input.job.track?.pierCourses !== undefined &&
+        (input.kind !== "studio" || spare !== null);
+      if (!stale) {
+        this.piers.learn(result.pierCourses);
+        return result;
+      }
+      const again: ImportInput =
+        input.kind === "studio" && spare !== null ? { ...input, bytes: spare } : input;
+      const redone = await this.admitted(() => {
+        if (cancels !== this.cancels) throw new ImportCancelled();
+        return this.send(
+          context,
+          again,
+          spare === null ? [] : [spare.buffer],
+          undefined,
+          undefined,
+          undefined,
+        );
+      }).catch(() => result);
+      this.piers.learn(redone.pierCourses);
+      return redone;
+    })();
+    this.queued = earlier.then(() => turn).catch(() => undefined);
     return turn;
+  }
+
+  private async admitted<T>(work: () => Promise<T>): Promise<T> {
+    await new Promise<void>((resolve) => {
+      this.waiting.push(resolve);
+      this.admit();
+    });
+    try {
+      return await work();
+    } finally {
+      this.running--;
+      this.admit();
+    }
   }
 
   private async send(
@@ -417,7 +488,6 @@ export class WorkerModelImporter implements IModelImporter {
       onProgress,
       onBundleParts,
     );
-    this.piers.learn(result.pierCourses);
     return result;
   }
 }

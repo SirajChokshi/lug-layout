@@ -33,11 +33,12 @@ export {
   DISPLAY_SKIRT_SLATE_SRGB,
 } from "@brr/render";
 export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
+export { subscribePacedWhileOpening } from "./edit/opening-pace.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
 export type { LayoutModuleStatus } from "./layout/layout-module-installer.ts";
-export type { ILayoutDrive } from "./layout/layout-link.ts";
+export { LAYOUT_SCRIPT_UNLOADED, type ILayoutDrive } from "./layout/layout-link.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
 export type { ICredits } from "./credits/credits-service.ts";
 export {

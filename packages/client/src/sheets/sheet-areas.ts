@@ -19,7 +19,12 @@ export interface AreaView {
 }
 
 function finite(rect: LduRect): boolean {
-  return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
+  return (
+    Number.isFinite(rect.minX) &&
+    Number.isFinite(rect.minZ) &&
+    Number.isFinite(rect.maxX) &&
+    Number.isFinite(rect.maxZ)
+  );
 }
 
 function overlapArea(a: LduRect, b: LduRect): number {

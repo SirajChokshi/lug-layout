@@ -47,6 +47,9 @@ export class IndexedDbRunningGearOverrideStore implements IRunningGearOverrideSt
       database.close();
       this.database = undefined;
     });
+    database.addEventListener("close", () => {
+      this.database = undefined;
+    });
     return database;
   }
 

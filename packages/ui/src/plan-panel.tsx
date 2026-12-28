@@ -405,7 +405,7 @@ function PlanItems({
   readonly count: number;
   readonly one: string;
   readonly many: string;
-  readonly children: ReactNode;
+  readonly children: ReactNode | (() => ReactNode);
 }) {
   const [open, setOpen] = useState(count <= FOLDED_PAST);
   if (count === 0) return null;
@@ -417,7 +417,7 @@ function PlanItems({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>{counted(count, one, many)}</summary>
-      {open && children}
+      {open && (typeof children === "function" ? children() : children)}
     </details>
   );
 }
@@ -678,20 +678,22 @@ function TablesEditor({
         one="table"
         many="tables"
       >
-        {plan.footprint.tables.map((table) => (
-          <TableRow
-            key={table.id}
-            planId={plan.id}
-            table={table}
-            leftWallMm={walls.x}
-            backWallMm={walls.z}
-            type={plans.tableTypes().find((t) => t.id === table.typeId)}
-            studs={latticeText(tops, table.id)}
-            fittable={plans.fittedTable(plan.id, table.id) !== null}
-            plans={plans}
-            roster={roster}
-          />
-        ))}
+        {() =>
+          plan.footprint.tables.map((table) => (
+            <TableRow
+              key={table.id}
+              planId={plan.id}
+              table={table}
+              leftWallMm={walls.x}
+              backWallMm={walls.z}
+              type={plans.tableTypes().find((t) => t.id === table.typeId)}
+              studs={latticeText(tops, table.id)}
+              fittable={table.typeId === undefined && plans.fittedTable(plan.id, table.id) !== null}
+              plans={plans}
+              roster={roster}
+            />
+          ))
+        }
       </PlanItems>
       <button type="button" data-action="add-table" onClick={addTable}>
         Add table

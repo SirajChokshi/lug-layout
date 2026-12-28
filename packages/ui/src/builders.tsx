@@ -378,9 +378,16 @@ function BuilderInventory({
             const file = input.files?.[0];
             if (!file) return;
             const unchanged = unchangedSince(roster, builder.id);
-            const csv = await file.text();
-            input.value = "";
-            if (unchanged()) keep(roster.setInventory(builder.id, { name: file.name, csv }));
+            try {
+              const csv = await file.text();
+              if (unchanged()) keep(roster.setInventory(builder.id, { name: file.name, csv }));
+            } catch {
+              setIssue(
+                `${file.name} couldn't be read: check it's still on this device, then try again`,
+              );
+            } finally {
+              input.value = "";
+            }
           }}
         />
       </label>
@@ -390,11 +397,17 @@ function BuilderInventory({
           disabled={disabled}
           onClick={async () => {
             const unchanged = unchangedSince(roster, builder.id);
-            const counted = await bom.billOfMaterials(editor, {
-              kind: "builder",
-              builder: builder.id,
-            });
-            if (unchanged()) keep(roster.countInventory(builder.id, counted).issues);
+            try {
+              const counted = await bom.billOfMaterials(editor, {
+                kind: "builder",
+                builder: builder.id,
+              });
+              if (unchanged()) keep(roster.countInventory(builder.id, counted).issues);
+            } catch {
+              setIssue(
+                `${builder.name}'s parts couldn't be counted: check your connection, then try again`,
+              );
+            }
           }}
         >
           Count their parts

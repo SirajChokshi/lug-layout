@@ -251,7 +251,15 @@ function hashWords(bits: Uint32Array, from: number, size: number): number {
   for (let i = from * 2; i < (from + size) * 2; i++) {
     hash = Math.imul(hash ^ (bits[i] ?? 0), 0x01000193);
   }
-  return hash;
+  return spreadHash(hash);
+}
+
+function spreadHash(hash: number): number {
+  let spread = hash ^ (hash >>> 16);
+  spread = Math.imul(spread, 0x85ebca6b);
+  spread ^= spread >>> 13;
+  spread = Math.imul(spread, 0xc2b2ae35);
+  return spread ^ (spread >>> 16);
 }
 
 export class LayoutCoverage implements CoverageRemote {
@@ -837,12 +845,7 @@ export class LayoutCoverage implements CoverageRemote {
     let hash = 0x811c9dc5 | 0;
     const bits = this.bulkKeyBits;
     for (let i = 0; i < bits.length; i++) hash = Math.imul(hash ^ (bits[i] ?? 0), 0x01000193);
-    hash ^= hash >>> 16;
-    hash = Math.imul(hash, 0x85ebca6b);
-    hash ^= hash >>> 13;
-    hash = Math.imul(hash, 0xc2b2ae35);
-    hash ^= hash >>> 16;
-    return hash;
+    return spreadHash(hash);
   }
 
   private clearBulk(): void {

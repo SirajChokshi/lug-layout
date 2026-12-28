@@ -1,5 +1,5 @@
 import type { RunningGearOverride } from "@brr/schema/bundle";
-import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
+import { forceCloseDatabase, IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
 import { IndexedDbRunningGearOverrideStore } from "./override-store.ts";
 
@@ -78,4 +78,25 @@ it("writes running gear in a strict-durability transaction, so gear it reported 
   await store.save(OVERRIDE);
 
   expect(written).toEqual(["strict"]);
+});
+
+it("reads and saves running gear again after the browser drops the storage link", async () => {
+  const factory = new IDBFactory();
+  const opened: IDBDatabase[] = [];
+  const open = factory.open.bind(factory);
+  vi.spyOn(factory, "open").mockImplementation((...asked) => {
+    const request = open(...asked);
+    request.addEventListener("success", () => opened.push(request.result));
+    return request;
+  });
+  vi.stubGlobal("indexedDB", factory);
+  const store = new IndexedDbRunningGearOverrideStore();
+  await store.save(OVERRIDE);
+
+  for (const link of opened) Reflect.apply(forceCloseDatabase, undefined, [link]);
+  const read = await store.load(MODEL);
+  await store.save({ ...OVERRIDE, model: "renamed.ldr" });
+
+  expect(read).toEqual(OVERRIDE);
+  expect((await store.load(MODEL))?.model).toBe("renamed.ldr");
 });

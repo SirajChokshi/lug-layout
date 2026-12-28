@@ -1,9 +1,16 @@
-import { IDBDatabase, IDBFactory } from "fake-indexeddb";
+import { forceCloseDatabase, IDBDatabase, IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { assetCacheModule } from "./asset-cache.module.ts";
 import { storageModule } from "./storage.module.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
-import { ASSET_CACHE, ASSET_CACHE_BUDGET, INDEXED_DB, STORAGE_ESTIMATE } from "./tokens.ts";
+import {
+  ASSET_CACHE,
+  ASSET_CACHE_BUDGET,
+  BAKE_CACHE,
+  INDEXED_DB,
+  STORAGE_ESTIMATE,
+} from "./tokens.ts";
 
 const ASSET_BYTES = 10;
 
@@ -149,5 +156,81 @@ describe("IndexedDB asset cache", () => {
     await cache.put("a", asset(1));
     await cache.put("huge", asset(2, 3 * ASSET_BYTES + 1));
     expect(await stored(cache, ["a", "huge"])).toEqual(["a"]);
+  });
+
+  it("reads and stores again after the browser drops the storage link", async () => {
+    const factory = new IDBFactory();
+    const opened: IDBDatabase[] = [];
+    const open = factory.open.bind(factory);
+    vi.spyOn(factory, "open").mockImplementation((...asked) => {
+      const request = open(...asked);
+      request.addEventListener("success", () => opened.push(request.result));
+      return request;
+    });
+    const cache = session(factory);
+    await cache.put("a", asset(1));
+
+    for (const link of opened) Reflect.apply(forceCloseDatabase, undefined, [link]);
+    const read = await cache.get("a");
+    await cache.put("b", asset(2));
+
+    expect(read && [...read]).toEqual(Array(ASSET_BYTES).fill(1));
+    expect(await stored(session(factory), ["a", "b"])).toEqual(["a", "b"]);
+  });
+});
+
+function bakeSession(factory: IDBFactory) {
+  const container = new Container();
+  container.load(assetCacheModule);
+  container.rebind(INDEXED_DB).toConstantValue(factory);
+  return container.get(BAKE_CACHE);
+}
+
+describe("bake cache", () => {
+  it("answers missing bakes without reading the database and reads bakes saved by this or another worker", async () => {
+    const factory = new IDBFactory();
+    await bakeSession(factory).put("bake/saved", asset(1));
+    const first = bakeSession(factory);
+    const second = bakeSession(factory);
+    expect(await first.get("bake/saved")).toEqual(asset(1));
+    expect(await second.get("bake/missing")).toBeUndefined();
+
+    const transactions = vi.spyOn(IDBDatabase.prototype, "transaction");
+    expect(await first.get("bake/missing")).toBeUndefined();
+    expect(transactions).not.toHaveBeenCalled();
+    transactions.mockRestore();
+
+    await first.put("bake/first", asset(2));
+    expect(await first.get("bake/first")).toEqual(asset(2));
+    await vi.waitFor(async () => expect(await second.get("bake/first")).toEqual(asset(2)));
+
+    await first.clear();
+    expect(await second.get("bake/saved")).toBeUndefined();
+    await second.put("bake/after-clear", asset(3));
+    expect(await second.get("bake/after-clear")).toEqual(asset(3));
+  });
+
+  it("reads saved bakes again after the browser drops the storage link", async () => {
+    const factory = new IDBFactory();
+    const opened: IDBDatabase[] = [];
+    const open = factory.open.bind(factory);
+    vi.spyOn(factory, "open").mockImplementation((...asked) => {
+      const request = open(...asked);
+      request.addEventListener("success", () => opened.push(request.result));
+      return request;
+    });
+    const cache = bakeSession(factory);
+    await cache.put("bake/saved", asset(1));
+    expect(await cache.get("bake/saved")).toEqual(asset(1));
+
+    await Promise.all(
+      opened.map((link) => {
+        const closed = new Promise((resolve) => link.addEventListener("close", resolve));
+        Reflect.apply(forceCloseDatabase, undefined, [link]);
+        return closed;
+      }),
+    );
+
+    expect(await cache.get("bake/saved")).toEqual(asset(1));
   });
 });

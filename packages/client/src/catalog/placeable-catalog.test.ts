@@ -115,6 +115,17 @@ class NotedImporter extends InThreadModelImporter {
   running = 0;
   mostRunning = 0;
   afterImport: AfterImport = (result) => result;
+  lanes = 1;
+  readonly batches: string[] = [];
+
+  importLanes(): number {
+    return this.lanes;
+  }
+
+  batchImports(models: number): () => void {
+    this.batches.push(`start ${models}`);
+    return () => this.batches.push(`end ${models}`);
+  }
 
   override async importText(
     fileName: string,
@@ -320,6 +331,23 @@ it("imports the models a world waits for ahead of placing them, one at a time an
   expect(importer.started).toEqual(names);
   expect(importer.mostRunning).toBe(1);
   expect(kinds).toEqual(files.map(() => "placeable"));
+}, 20_000);
+
+it("imports as many waiting models ahead at once as the importer has lanes, and ends the batch with its world", async () => {
+  const { catalog, importer } = await catalogImporting();
+  importer.lanes = 3;
+  const files = brickFiles(0, 11);
+
+  const stop = catalog.prefetchImports(files);
+  await importer.whenIdle();
+  const startedBeforePlacing = [...importer.started];
+  for (const file of files) await catalog.addImported(file);
+  stop();
+
+  expect(startedBeforePlacing).toEqual(files.slice(0, 8).map(({ name }) => name));
+  expect(importer.mostRunning).toBe(3);
+  expect(importer.started).toEqual(files.map(({ name }) => name));
+  expect(importer.batches).toEqual(["start 11", "end 11"]);
 }, 20_000);
 
 it("places a model imported ahead without its stud cover first when its stud check failed, as a model imported on the spot", async () => {
