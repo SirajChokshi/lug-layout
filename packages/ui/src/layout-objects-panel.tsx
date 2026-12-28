@@ -1,6 +1,7 @@
 import {
   commandEnabled,
   groupLayoutObjects,
+  isLayoutPending,
   layoutTables,
   objectCount,
   STUD_LDU,
@@ -508,33 +509,52 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
     try {
       perform();
     } catch (error) {
-      stopClaiming();
-      throw error;
+      if (!isLayoutPending(error) || !editor.layoutEditPending) {
+        stopClaiming();
+        throw error;
+      }
     }
+    const wait = (): void => {
+      const check = (): void => {
+        if (editor.layoutEditPending || pending.current === null) return;
+        pending.current.stop();
+        pending.current = null;
+        try {
+          finishRef.current(record);
+        } catch (error) {
+          if (!isLayoutPending(error)) throw error;
+          editor.waitForLayoutObjects();
+          wait();
+        }
+      };
+      const stopEditor = editor.subscribe(check);
+      const stopOutcomes = outcomes.subscribe(check);
+      const stopQueued = editor.onQueuedEdits?.(() => queueMicrotask(check));
+      pending.current = {
+        record,
+        stop: () => {
+          stopEditor();
+          stopOutcomes();
+          stopQueued?.();
+          stopClaiming();
+        },
+      };
+    };
     if (!editor.layoutEditPending) {
-      stopClaiming();
-      finish(record);
-      return;
+      try {
+        finish(record);
+        stopClaiming();
+        return;
+      } catch (error) {
+        if (!isLayoutPending(error)) {
+          stopClaiming();
+          throw error;
+        }
+        editor.waitForLayoutObjects();
+      }
     }
     announce(`Checking the change to ${record.name}.`);
-    const check = (): void => {
-      if (editor.layoutEditPending || pending.current === null) return;
-      pending.current.stop();
-      pending.current = null;
-      finishRef.current(record);
-    };
-    const stopEditor = editor.subscribe(check);
-    const stopOutcomes = outcomes.subscribe(check);
-    const stopQueued = editor.onQueuedEdits?.(() => queueMicrotask(check));
-    pending.current = {
-      record,
-      stop: () => {
-        stopEditor();
-        stopOutcomes();
-        stopQueued?.();
-        stopClaiming();
-      },
-    };
+    wait();
   };
 
   const backToList = (): void => {
