@@ -23141,6 +23141,24 @@ it("places a piece where it was clicked though the pointer moved on before the l
   expect(atOnce).toEqual({ placed: true, poses: [`${BASEPLATE} 0,0 y0`], hover: 2000, held: null });
 }, 120_000);
 
+it("keeps a stroke whose Escape comes before the layout worker's answer, and lets go of its end as Escape after the stroke does", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-32 * STUD, 0], [32 * STUD, 0]);
+    pressKey(container.get(INPUT_CONTROLLER), "Escape");
+    await workerAnswers(started);
+    const { mode, track, history } = editor.snapshot();
+    const continuing = track?.extend?.continuing ?? false;
+    return { mode, laid: track?.pieces, continuing, undo: history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ mode: "track", laid: 4, continuing: false, undo: "lay-track" });
+}, 120_000);
+
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
   const { editor, backend, posted, placeAt } = await editorAnsweredByMessage();
   const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
