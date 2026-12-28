@@ -392,6 +392,7 @@ export class InputController implements IInputController {
     const snapshot = this.editor.snapshot();
     return (
       snapshot.readOnly &&
+      snapshot.status !== "stopped" &&
       snapshot.opening === null &&
       !snapshot.savedElsewhere &&
       !snapshot.world?.partUnread

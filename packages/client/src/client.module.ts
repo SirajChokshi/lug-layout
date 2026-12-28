@@ -172,6 +172,7 @@ import {
   LIBRARY_PART_SEARCH,
   OMR_SET_INDEX_SOURCE,
   OMR_SET_PLACER,
+  SET_FILE_FETCH,
   ASSEMBLY_PLACER,
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
@@ -358,6 +359,11 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(COMMAND_OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
+  bind(SET_FILE_FETCH)
+    .toDynamicValue((context) =>
+      watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+    )
+    .inSingletonScope();
   bind(ASSEMBLY_PLACER).to(AssemblyPlacer).inSingletonScope();
   bind(PALETTE_CATALOG).to(PaletteCatalog).inSingletonScope();
   bind(PALETTE_SEARCH).to(PaletteSearch).inSingletonScope();

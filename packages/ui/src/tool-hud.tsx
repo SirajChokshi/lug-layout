@@ -276,7 +276,7 @@ function UnreachableBundle({
   );
 }
 
-function FailedStart({ error }: { readonly error: string | null }) {
+function ReloadPage({ error }: { readonly error: string | null }) {
   return (
     <div className="tool-start-failure">
       <button type="button" data-action="reload" onClick={() => window.location.reload()}>
@@ -348,8 +348,9 @@ export function ToolStatus({
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
           )}
           {snapshot.status === "error" && snapshot.startNotice !== "unreachable" && (
-            <FailedStart error={snapshot.error} />
+            <ReloadPage error={snapshot.error} />
           )}
+          {snapshot.status === "stopped" && <ReloadPage error={null} />}
         </div>
         {tip !== null && (
           <span className="tool-first-tip" data-tool-tip="">

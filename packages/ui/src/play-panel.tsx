@@ -499,9 +499,19 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
         </div>
       )}
       {snapshot.status === "error" && snapshot.error && (
-        <p className="play-error" role="alert">
-          The trains can&apos;t run: {snapshot.error}
-        </p>
+        <>
+          <p className="play-error" role="alert">
+            The trains can&apos;t run: {snapshot.error}
+          </p>
+          <button
+            type="button"
+            className="play-primary"
+            data-action="restart-play"
+            onClick={() => void play.start()}
+          >
+            Start Play again
+          </button>
+        </>
       )}
       {running && (
         <div className="play-controls">

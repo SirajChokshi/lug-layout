@@ -111,7 +111,7 @@ export function WorldTitle({
     assetCacheWrites.pending,
     assetCacheWrites.pending,
   );
-  const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
+  const { world, storageError, readOnly, opening, savedElsewhere, status } = snapshot;
   if (world === null) return null;
   const readOnlyFlag = readOnlyFlagOf(world, savedElsewhere);
   const flagged = mayBeCleared(snapshot);
@@ -177,7 +177,7 @@ export function WorldTitle({
           Open newer save
         </button>
       )}
-      {readOnly && opening === null && (
+      {readOnly && opening === null && status !== "stopped" && (
         <span className="world-flag" data-read-only="1" title={readOnlyFlag.title}>
           {readOnlyFlag.text}
         </span>
