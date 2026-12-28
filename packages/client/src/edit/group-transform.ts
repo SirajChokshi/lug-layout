@@ -26,6 +26,20 @@ export interface LatticePoint {
   readonly z: number;
 }
 
+export interface RunOffset {
+  readonly xLdu: number;
+  readonly zLdu: number;
+}
+
+export interface TurnableRun extends RunOffset {
+  readonly turns: Float64Array;
+  readonly turn: number;
+}
+
+export interface PiecePose extends Pose16 {
+  readonly runFrame?: TurnableRun;
+}
+
 function asSmallInteger(value: number): number {
   const whole = value | 0;
   return whole === value ? whole : value;
@@ -104,24 +118,40 @@ function latticeZeta16(x: number, z: number): Zeta16 {
   return zeta16([BigInt(x / STUD_LDU), 0n, 0n, 0n, BigInt(z / STUD_LDU), 0n, 0n, 0n]);
 }
 
-export function pieceTranslated(pose: Pose16, dx: number, dz: number): Pose16 {
-  return pose16(addZeta16(pose.position, latticeZeta16(dx, dz)), pose.heading);
+export function turnableRun(turns: Float64Array, turn = 0): TurnableRun {
+  const at = quarterTurn(turn);
+  return { xLdu: turns[2 * at] ?? 0, zLdu: turns[2 * at + 1] ?? 0, turns, turn: at };
 }
 
-export function pieceTurnedAbout(pose: Pose16, pivot: LatticePoint, turns: number): Pose16 {
+export function piecePose(pose: Pose16, runFrame: TurnableRun | undefined, turns = 0): PiecePose {
+  if (!runFrame) return pose;
+  return {
+    ...pose,
+    runFrame: turns === 0 ? runFrame : turnableRun(runFrame.turns, runFrame.turn + turns),
+  };
+}
+
+export function pieceTranslated(pose: PiecePose, dx: number, dz: number): PiecePose {
+  const moved = pose16(addZeta16(pose.position, latticeZeta16(dx, dz)), pose.heading);
+  return piecePose(moved, pose.runFrame);
+}
+
+export function pieceTurnedAbout(pose: PiecePose, pivot: LatticePoint, turns: number): PiecePose {
   const centre = latticeZeta16(pivot.x, pivot.z);
   const steps = -QUARTER_TURN_16 * turns;
   const offset = rotateZeta16(subtractZeta16(pose.position, centre), steps);
-  return pose16(addZeta16(centre, offset), normalizeHeading16(pose.heading + steps));
+  const turned = pose16(addZeta16(centre, offset), normalizeHeading16(pose.heading + steps));
+  return piecePose(turned, pose.runFrame, turns);
 }
 
 export function pieceRelativePose(
-  pose: Pose16,
+  pose: PiecePose,
   frame: Pick<PlacementPose, "x" | "z" | "rot">,
-): Pose16 {
+): PiecePose {
   const steps = QUARTER_TURN_16 * frame.rot;
   const offset = subtractZeta16(pose.position, latticeZeta16(frame.x, frame.z));
-  return pose16(rotateZeta16(offset, steps), normalizeHeading16(pose.heading + steps));
+  const relative = pose16(rotateZeta16(offset, steps), normalizeHeading16(pose.heading + steps));
+  return piecePose(relative, pose.runFrame, -frame.rot);
 }
 
 export function relativePose<P extends PlacementPose>(pose: P, frame: PlacementPose): P {

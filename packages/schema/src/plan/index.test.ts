@@ -89,6 +89,11 @@ const track: PlanTrackRecordV1[] = [
     position: ["-60", "0", "0", "0", "97", "0", "0", "1"],
     color: DARK_GRAY,
   },
+  {
+    ...uncoloredPiece,
+    index: 2,
+    runFrame: { xLdu: -587.8209008072236, zLdu: 241.22939671365745 },
+  },
 ];
 
 function byValue(records: ReadonlyArray<PlacementRecordV1>): PlacementRecordV1[] {
@@ -164,7 +169,7 @@ function withManifest(files: Map<string, string>, patch: Record<string, unknown>
 }
 
 describe("plan archive files", () => {
-  it("read back to the plan with its venue, its exact placements, its track in the colour it was laid in, and its credits", () => {
+  it("read back to the plan with its venue, its exact placements, its track in the colour it was laid in and on the off-grid run it was drawn from, and its credits", () => {
     const read = readPlanFiles(planFiles());
     expect(read.ok && read.value.manifest.plan).toEqual(plan);
     expect(read.ok && byValue(read.value.shards.flatMap((shard) => shard.placements))).toEqual(
@@ -362,12 +367,12 @@ describe("plan archive files", () => {
     ],
     [
       "a newer schema version",
-      (files: Map<string, string>) => withManifest(files, { schemaVersion: 6 }),
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 7 }),
       [
         {
           path: `${MANIFEST_FILE}.schemaVersion`,
           message:
-            "is 6, newer than plan schema 5, the newest this app reads; open it in a newer version of the app",
+            "is 7, newer than plan schema 6, the newest this app reads; open it in a newer version of the app",
         },
       ],
     ],
@@ -387,9 +392,22 @@ describe("plan archive files", () => {
       ],
     ],
     [
-      "laid track with a colour in a file that says it's plan schema 4",
+      "laid track with a colour or drawn from an off-grid run in a file that says it's plan schema 4",
       (files: Map<string, string>) => withManifest(files, { schemaVersion: 4 }),
-      [{ path: "shards/-1_0.json.track.1.color", message: "is not part of this format" }],
+      [
+        { path: "shards/-1_0.json.track.1.color", message: "is not part of this format" },
+        { path: "shards/-1_0.json.track.2.runFrame", message: "is not part of this format" },
+      ],
+    ],
+    [
+      "laid track drawn from an off-grid run in a file that says it's plan schema 5",
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 5 }),
+      [
+        {
+          path: "shards/-1_0.json.track.2.runFrame",
+          message: "is new in plan schema 6, and this file says it's older",
+        },
+      ],
     ],
     [
       "a print sheet of a table the plan doesn't list",

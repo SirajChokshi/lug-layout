@@ -4646,6 +4646,13 @@ export class LayoutTrackEngine {
     return this.decoded(TRACK_ENGINE.joinTargets, this.finish()) as Out<"trackJoinTargets">;
   }
 
+  everyTurn(x: number, z: number): Out<"everyTurn"> {
+    const words = this.begin(TRACK_ENGINE.everyTurn, 0);
+    words.push(x);
+    words.push(z);
+    return this.decoded(TRACK_ENGINE.everyTurn, this.finish()) as Out<"everyTurn">;
+  }
+
   trackSwap(swap: Arg<"trackSwap", 0>): Out<"trackSwap"> {
     writeValue(this.begin(TRACK_ENGINE.swap), swap);
     return this.decoded(TRACK_ENGINE.swap, this.finish()) as Out<"trackSwap">;

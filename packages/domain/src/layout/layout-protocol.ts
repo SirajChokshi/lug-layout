@@ -178,6 +178,7 @@ export const TRACK_ENGINE = {
   joinTargets: 34,
   strokeLines: 35,
   heldModels: 36,
+  everyTurn: 37,
 } as const;
 
 const VALUE = {

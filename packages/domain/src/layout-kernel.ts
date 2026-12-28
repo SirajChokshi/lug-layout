@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 163;
+export const LAYOUT_PROTOCOL = 164;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -4128,6 +4128,16 @@ export class LayoutKernel {
       this.exports.brr_layout_floats(count) >>> 0,
       count,
     );
+  }
+
+  everyTurn(x: number, z: number): Float64Array {
+    const count = this.exports.brr_layout_turn_every(x, z);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
   }
 
   trackStrokeLines(asked: KernelStrokeLines): Float64Array {

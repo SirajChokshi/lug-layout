@@ -84,6 +84,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_roads_crossing_check: take("brr_layout_roads_crossing_check", 1),
     brr_layout_track_plan: take("brr_layout_track_plan", 2),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side", 1),
+    brr_layout_turn_every: take("brr_layout_turn_every", 2),
     brr_layout_track_stroke_lines: take("brr_layout_track_stroke_lines", 1),
     brr_layout_track_held_models: take("brr_layout_track_held_models", 2),
     brr_layout_track_straight_run: take("brr_layout_track_straight_run", 1),
