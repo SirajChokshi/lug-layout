@@ -75,6 +75,7 @@ export {
   BUNDLE_MANIFEST_FILE,
   CATALOG_API,
   CATALOG_API_BASE_URL,
+  FETCH_POOL,
   FETCH_POOL_POLICY,
   LIBRARY_PART_CATALOG,
   LINK_PROGRESS,
@@ -83,4 +84,5 @@ export {
   PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
 } from "./tokens.ts";
+export type { FetchPool } from "./fetch-pool.ts";
 export { crosswalkMaps } from "./crosswalk.ts";

@@ -75,7 +75,7 @@ import type {
   PinnedSectionVocabulary,
   StudPrimitiveAsset,
 } from "./part-bundle.ts";
-import { FetchPool, type FetchLane, type FetchPoolPolicy } from "./fetch-pool.ts";
+import type { FetchLane, FetchPool } from "./fetch-pool.ts";
 import { MeshPacks } from "./mesh-packs.ts";
 import { NO_GEOMETRY } from "./undrawn-part.ts";
 import type { ILinkProgress } from "./link-progress/link-progress.ts";
@@ -84,7 +84,7 @@ import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
   BUNDLE_MANIFEST_FILE,
-  FETCH_POOL_POLICY,
+  FETCH_POOL,
   LINK_PROGRESS,
 } from "./tokens.ts";
 
@@ -200,8 +200,9 @@ async function download(
   url: string,
   watch: SilenceWatch,
   link: ILinkProgress,
+  cache: RequestCache,
 ): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal: watch.signal });
+  const response = await fetch(url, { signal: watch.signal, cache });
   link.markProgress();
   if (!response.ok) {
     throw new AssetResponseError(url, response.status, retryAfterMs(response.headers));
@@ -216,6 +217,7 @@ export class HttpAssetFetcher implements IAssetFetcher {
   constructor(
     @inject(BUNDLE_BASE_URL) private readonly baseUrl: string,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
+    @inject(FETCH_POOL) private readonly pool: FetchPool,
   ) {}
 
   bytes(path: string): Promise<ArrayBuffer> {
@@ -228,7 +230,8 @@ export class HttpAssetFetcher implements IAssetFetcher {
 
   private get(path: string): Promise<ArrayBuffer> {
     const url = `${this.baseUrl.replace(/\/$/u, "")}/${path}`;
-    return silenceBounded(url, this.link, (watch) => download(url, watch, this.link));
+    const cache = this.pool.cacheFor(path);
+    return silenceBounded(url, this.link, (watch) => download(url, watch, this.link, cache));
   }
 }
 
@@ -282,15 +285,12 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     BundleLod,
     Promise<CompilerFlexibleDonors | null>
   >();
-  private readonly pool: FetchPool;
 
   constructor(
     @inject(ASSET_FETCHER) private readonly fetcher: IAssetFetcher,
     @inject(BUNDLE_MANIFEST_FILE) private readonly manifestFile: string,
-    @inject(FETCH_POOL_POLICY) poolPolicy: FetchPoolPolicy,
-  ) {
-    this.pool = new FetchPool(poolPolicy);
-  }
+    @inject(FETCH_POOL) private readonly pool: FetchPool,
+  ) {}
 
   loadManifestFile(): Promise<string> {
     return Promise.resolve(this.manifestFile);

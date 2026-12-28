@@ -1,9 +1,11 @@
 import {
   BUNDLE_LODS,
+  FETCH_POOL,
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
   type ILinkProgress,
   type IPartBundleLoader,
+  type FetchPool,
   type PackageAttribution,
 } from "@brr/catalog";
 import type { BundleLod } from "@brr/schema/bundle";
@@ -52,6 +54,10 @@ export class CreditsService implements ICredits {
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
+    @inject(FETCH_POOL) private readonly downloads: Pick<
+      FetchPool,
+      "noteStalled" | "restartStalled"
+    >,
   ) {}
 
   async load(): Promise<CreditsView> {
@@ -74,8 +80,12 @@ export class CreditsService implements ICredits {
   }
 
   async loadReachable(): Promise<CreditsView> {
+    this.downloads.restartStalled();
     const silence = Promise.withResolvers<null>();
-    const stopWatching = watchSilence(this.link, () => silence.resolve(null));
+    const stopWatching = watchSilence(this.link, () => {
+      this.downloads.noteStalled();
+      silence.resolve(null);
+    });
     try {
       return await this.reachedBefore(silence.promise);
     } finally {
