@@ -51,6 +51,7 @@ const NOWHERE: Bounds = [
 ];
 const BOX_SLACK_LDU: f64 = 1e-3;
 const UNPROBED: f64 = f64::INFINITY;
+const CONTACT_DEPTH_LDU: f64 = 1.0 / crate::units::SIXTEENTHS_PER_LDU as f64;
 const VERDICT_SLOTS: usize = 1024;
 const RELATIVE_FLOATS: usize = 2 * MATRIX_FLOATS;
 const RAY_TERM_FLOATS: usize = 13;
@@ -82,6 +83,11 @@ impl Engagement {
         let across = [0, 1, 2].map(|k| d[k] - along * self.axis[k] / length);
         let radius = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
         (along, radius)
+    }
+
+    fn holds(&self, p: Point) -> bool {
+        let (along, radius) = self.polar(p);
+        along.abs() <= self.reach && radius <= self.radius
     }
 
     fn collar(mut self, female: &PartSolid, mf: &Matrix, male: &PartSolid, mm: &Matrix) -> Self {
@@ -151,6 +157,7 @@ struct Loaded {
     stud_bounds: Bounds,
     surface: OnceCell<SurfaceTree>,
     face_planes: OnceCell<FacePlanes>,
+    studless: OnceCell<Box<Loaded>>,
 }
 
 impl Loaded {
@@ -165,6 +172,7 @@ impl Loaded {
             stud_blocks,
             surface: OnceCell::new(),
             face_planes: OnceCell::new(),
+            studless: OnceCell::new(),
             prepared: OnceCell::new(),
             first,
             solid,
@@ -196,6 +204,23 @@ impl Loaded {
                 .iter()
                 .fold(self.solid.bounds, |a, b| around(&a, b));
             FacePlanes::new(&self.solid.triangles, &bounds)
+        })
+    }
+
+    fn studless(&self) -> &Loaded {
+        let solid = &self.solid;
+        if solid.body_triangles == solid.triangles.len() && solid.stud_frames.is_empty() {
+            return self;
+        }
+        self.studless.get_or_init(|| {
+            let body = PartSolid {
+                bounds: solid.bounds,
+                triangles: solid.triangles[..solid.body_triangles].to_vec(),
+                body_triangles: solid.body_triangles,
+                stud_frames: Vec::new(),
+                stud_primitive: Vec::new(),
+            };
+            Box::new(Loaded::new(body, &[], self.first))
         })
     }
 
@@ -329,7 +354,7 @@ impl SolidTable {
     }
 
     fn cross_waiving_now(
-        &mut self,
+        &self,
         a: usize,
         ma: &Matrix,
         b: usize,
@@ -347,39 +372,50 @@ impl SolidTable {
                 w.collar(&loaded_a.solid, ma, &loaded_b.solid, mb)
             }
         });
-        let outside = |solid: &PartSolid| PartSolid {
-            bounds: solid.bounds,
-            triangles: solid.triangles[..solid.body_triangles].to_vec(),
-            body_triangles: 0,
-            stud_frames: solid.stud_frames.clone(),
-            stud_primitive: solid.stud_primitive.clone(),
+        let (a, b, waiver) = (loaded_a.studless(), loaded_b.studless(), waiver.as_ref());
+        if Self::surfaces_cross(a, ma, b, mb, waiver)? {
+            return Some(true);
+        }
+        let shared = Shared {
+            rays: &self.rays,
+            primitives: &[],
         };
-        let mut kept_a = outside(&loaded_a.solid);
-        let mut kept_b = outside(&loaded_b.solid);
-        kept_a.body_triangles = kept_a.triangles.len();
-        kept_b.body_triangles = kept_b.triangles.len();
-        let slot_a = self.parts.len();
-        self.load(slot_a, kept_a);
-        self.load(slot_a + 1, kept_b);
-        let crosses = self.surfaces_cross(slot_a, ma, slot_a + 1, mb, waiver.as_ref());
-        self.parts.truncate(slot_a);
-        self.probes.truncate(slot_a);
-        self.verdicts.fill(EMPTY_VERDICT);
-        crosses
+        Some(
+            Self::holds_material_of(&shared, (a, ma), (b, mb), waiver)
+                || Self::holds_material_of(&shared, (b, mb), (a, ma), waiver),
+        )
+    }
+
+    fn holds_material_of(
+        shared: &Shared,
+        (outer, outer_at): (&Loaded, &Matrix),
+        (inner, inner_at): (&Loaded, &Matrix),
+        waiver: Option<&Engagement>,
+    ) -> bool {
+        let Some(to_outer) = invert_affine(outer_at) else {
+            return false;
+        };
+        let inner_to_outer = compose_affine(&to_outer, inner_at);
+        inner.solid.triangles.iter().any(|face| {
+            let centre = centroid(face);
+            facing(face).is_some_and(|across| {
+                [CONTACT_DEPTH_LDU, -CONTACT_DEPTH_LDU].iter().any(|depth| {
+                    let beside = [0, 1, 2].map(|k| centre[k] + across[k] * depth);
+                    place_in(shared, outer, posed_point(&inner_to_outer, beside)) == INSIDE
+                        && place_in(shared, inner, beside) == INSIDE
+                        && !waiver.is_some_and(|w| w.holds(posed_point(inner_at, beside)))
+                })
+            })
+        })
     }
 
     fn surfaces_cross(
-        &self,
-        a: usize,
+        loaded_a: &Loaded,
         ma: &Matrix,
-        b: usize,
+        loaded_b: &Loaded,
         mb: &Matrix,
         waiver: Option<&Engagement>,
     ) -> Option<bool> {
-        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
-        else {
-            return None;
-        };
         let inverse_a = invert_affine(ma)?;
         let b_to_a = compose_affine(&inverse_a, mb);
         let b_box_in_a = posed_box_bounds(&b_to_a, &loaded_b.solid.bounds);
@@ -427,11 +463,9 @@ impl SolidTable {
                 let q = &moved[index];
                 if triangle_bounds_meet(p, q) && triangles_cross(p, q) {
                     if let Some(w) = waiver {
-                        let inside = crossing_points(p, q).into_iter().all(|local| {
-                            let world = transform_point(ma, local[0], local[1], local[2]);
-                            let (along, radius) = w.polar(world);
-                            along.abs() <= w.reach && radius <= w.radius
-                        });
+                        let inside = crossing_points(p, q)
+                            .into_iter()
+                            .all(|local| w.holds(posed_point(ma, local)));
                         if inside {
                             continue;
                         }
@@ -569,6 +603,19 @@ impl SolidTable {
         }
         false
     }
+}
+
+fn facing(triangle: &Triangle) -> Option<Point> {
+    let [ax, ay, az, bx, by, bz, cx, cy, cz] = *triangle;
+    let along = |x, y, z| [x - ax, y - ay, z - az];
+    brick_math::vec3::unit(brick_math::vec3::cross(
+        along(bx, by, bz),
+        along(cx, cy, cz),
+    ))
+}
+
+fn posed_point(m: &Matrix, [x, y, z]: Point) -> Point {
+    transform_point(m, x, y, z)
 }
 
 fn segment_hits(from: Point, to: Point, t: &Triangle) -> Option<Point> {
