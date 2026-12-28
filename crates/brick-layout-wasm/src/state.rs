@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 163;
+pub const PROTOCOL: u32 = 164;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -683,6 +683,11 @@ impl State {
             return REFUSED;
         }
         NO_SUCH_PLUGIN
+    }
+
+    pub fn every_turn(&mut self, x: f64, z: f64) -> i32 {
+        self.floats = brick_layout::QuarterTurn::every_turn(x, z);
+        i32::try_from(self.floats.len()).unwrap_or(REFUSED)
     }
 
     pub fn fit_surfaces(&mut self, length: usize) -> i32 {

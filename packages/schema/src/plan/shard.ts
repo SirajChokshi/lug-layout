@@ -22,7 +22,11 @@ import {
 const PLAN_SHARD_SCHEMA_VERSION = 1;
 
 export const PlanTrackRecordV1 = v.strictObject(
-  { ...TrackRecordV1.entries, color: TrackRecordV2.entries.color },
+  {
+    ...TrackRecordV1.entries,
+    runFrame: TrackRecordV2.entries.runFrame,
+    color: TrackRecordV2.entries.color,
+  },
   strictMessage,
 );
 export type PlanTrackRecordV1 = v.InferOutput<typeof PlanTrackRecordV1>;
@@ -82,6 +86,7 @@ function untaggedPlacement(placement: PlacementRecordV1): PlacementRecordV1 {
 
 function untaggedPiece(piece: PlanTrackRecordV1): PlanTrackRecordV1 {
   return {
+    ...(piece.runFrame === undefined ? {} : { runFrame: piece.runFrame }),
     index: piece.index,
     ref: piece.ref,
     heading: piece.heading,

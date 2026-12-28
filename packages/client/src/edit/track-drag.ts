@@ -302,6 +302,7 @@ export class DragField {
     private readonly obstacles: TrackObstacles,
     private readonly supportedPiece: SupportedPiece,
     private readonly pieceName: (placement: number) => string | null = NO_NAME,
+    readonly runFrame: TrackFrame = NO_RUN_FRAME,
   ) {
     const supported = supportedPiece;
     const studlessTops = new TrackClearance();
@@ -374,6 +375,7 @@ export class DragField {
       },
       (move, pose) => supported(move, pose, this.support.studlessTops, frame),
       this.pieceName,
+      frame,
     );
     field.adopt = this.adopt;
     this.adopt(field);

@@ -689,6 +689,11 @@ class TrackEngineHost {
         words.push(kernel.trackBranchEnd(branched, aim, cursor.next() === 1) ? 1 : 0);
         return;
       }
+      case TRACK_ENGINE.everyTurn: {
+        const x = cursor.next();
+        writeValue(words, kernel.everyTurn(x, cursor.next()));
+        return;
+      }
       case TRACK_ENGINE.strokeLines:
         writeValue(words, kernel.trackStrokeLines(readValue(cursor) as KernelStrokeLines));
         return;
