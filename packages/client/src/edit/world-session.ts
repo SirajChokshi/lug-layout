@@ -76,7 +76,6 @@ import {
   type ContributorRecordV2,
   type PlacementRecordV2,
   type PlanSheetsV2,
-  type SheetSetRecordV2,
   type SavedViewV1,
   type TrackRecordV2,
   type WorldArchive,
@@ -133,7 +132,7 @@ import type {
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
 import { partDisplayTitle } from "../bom/part-labels.ts";
-import { eventDraft, type IEventDetails } from "../event/event-details.ts";
+import type { IEventDetails } from "../event/event-details.ts";
 import { builderOf } from "../bom/builders.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
@@ -586,7 +585,12 @@ export interface KitContents extends MemberRecords {
 export interface MemberLabels {
   readonly names: number;
   readonly builders: number;
+  readonly trackBuilders: number;
   readonly groups: number;
+  readonly layers: number;
+  readonly notes: ReadonlyArray<NoteRecordV2["kind"]>;
+  readonly stations: number;
+  readonly signals: number;
 }
 
 export interface PlanContents extends KitContents {
@@ -600,10 +604,11 @@ export interface StoredPlan {
   readonly plan: PlanRecordV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly missing?: PlanMissingPieces;
+  readonly event?: EventRecordV2;
 }
 
 export type PlanOpening =
-  | { readonly kind: "opened" }
+  | { readonly kind: "opened"; readonly plan: Subject; readonly over: ReadonlyArray<Subject> }
   | { readonly kind: "present" }
   | { readonly kind: "overlaps" | "blocked"; readonly reason: string }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
@@ -737,6 +742,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   prefetchImportedModels(files: ReadonlyArray<ImportedFile>): () => void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
+  trackSupportLoaded(): Promise<void>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
@@ -1560,11 +1566,30 @@ function labelLeft(what: string, count: number, one: string, many: string): stri
     : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, one, many)}`];
 }
 
-function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
+function itemsLeft(count: number, one: string): string[] {
+  return count === 0 ? [] : [countedText(count, one, `${one}s`)];
+}
+
+const NOTE_NOUNS = {
+  zone: "zone",
+  text: "label",
+  ruler: "ruler",
+  legend: "legend",
+} as const satisfies Record<NoteRecordV2["kind"], string>;
+
+function labelsNamed(labels: MemberLabels): string[] {
+  const { names, builders, trackBuilders, groups, layers, notes, stations, signals } = labels;
   return [
     ...labelLeft("name", names, "model", "models"),
     ...labelLeft("builder", builders, "model", "models"),
-    ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+    ...labelLeft("builder", trackBuilders, "track piece", "track pieces"),
+    ...itemsLeft(groups, "group"),
+    ...itemsLeft(layers, "layer"),
+    ...Object.entries(NOTE_NOUNS).flatMap(([kind, noun]) =>
+      itemsLeft(notes.filter((note) => note === kind).length, noun),
+    ),
+    ...itemsLeft(stations, "station"),
+    ...itemsLeft(signals, "signal"),
   ];
 }
 
@@ -1843,7 +1868,7 @@ export class WorldSession implements IWorldSession {
     @inject(PLAN_SHEET_SERVICE) private readonly sheets: IPlanSheetService,
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS)
-    private readonly events: Pick<IEventDetails, "event" | "restore" | "edit">,
+    private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
     @inject(PERSISTENCE_REQUESTS)
@@ -5251,13 +5276,26 @@ export class WorldSession implements IWorldSession {
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
       const trimmed = name.trim();
-      await this.withRoomToStore(() =>
+      const saved = await this.withRoomToStore(() =>
         this.repository.saveVersion(
           id,
           trimmed === "" ? unusedVersionName(this.savedVersions) : trimmed,
         ),
       );
       await this.listVersions(id);
+      this.reportDone(
+        FILE_ACTIONS["saving the version"],
+        quotedName(saved.name),
+        [
+          {
+            kind: "extension",
+            code: CHANGE.saved,
+            subjects: [{ kind: SUBJECT.world, id, name: saved.name }],
+          },
+        ],
+        [],
+        "canvas",
+      );
     });
   }
 
@@ -5899,22 +5937,23 @@ export class WorldSession implements IWorldSession {
       name = renames.dropped.get(followed)?.name ?? name;
       followed = followedPlanId(followed, renames);
     });
+    const currentPlanId = (): string => {
+      if (followed === null) throw planClosed(planId, name);
+      return followed;
+    };
     let exported: ExportedWorld | null = null;
     try {
       await this.fileAction(
         "saving the plan",
         async () => {
-          if (followed === null) throw planClosed(planId, name);
-          const packed = await this.packPlan(() => {
-            if (followed === null) throw planClosed(planId, name);
-            return followed;
-          });
+          const packed = await this.packPlan(currentPlanId);
+          const savedId = currentPlanId();
           exported = packed.exported;
           this.update({
             fileError: null,
             fileNote: trainsLeftNote(packed.trainsLeft, PLAN_LEAVES),
           });
-          this.reportPlanSaved(followed, packed);
+          this.reportPlanSaved(savedId, packed);
         },
         true,
       );
@@ -5933,6 +5972,7 @@ export class WorldSession implements IWorldSession {
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
       ...venueBuildersNamed(plan),
       ...labelsNamed(labelsLeft),
+      ...(this.underlay() === null ? [] : ["the floor plan underlay"]),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),
@@ -5975,14 +6015,19 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  private async planOutputs(planId: string): Promise<PlanOutputs> {
+  private async planOutputs(currentPlanId: () => string): Promise<PlanOutputs> {
     const edited = this.editedWorld();
-    const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
+    const partsList = await this.boms.billOfMaterials(edited, {
+      kind: "plan",
+      planId: currentPlanId(),
+    });
     const { files } = partsList;
     return {
       [PLAN_SHEET_FILE]: await this.planService.settle(() => {
         edited.settlePlanChecks();
-        return this.sheets.printable(edited, planId, partsList);
+        const planId = currentPlanId();
+        const scope = { kind: "plan", planId } as const;
+        return this.sheets.printable(edited, planId, { ...partsList, scope });
       }),
       [PARTS_CSV_FILE]: files.plainCsv,
       [BRICKLINK_XML_FILE]: files.brickLinkXml,
@@ -5992,13 +6037,15 @@ export class WorldSession implements IWorldSession {
 
   private async packPlan(currentPlanId: () => string): Promise<PackedPlan> {
     const edited = this.editedWorld();
-    const { planId, read } = await this.planService.settle(() => {
-      const id = currentPlanId();
-      return { planId: id, read: edited.planContents(id) };
+    await edited.trackSupportLoaded();
+    await this.sheetSetsLoaded();
+    const { read, sheets } = await this.planService.settle(() => {
+      const planId = currentPlanId();
+      return { read: edited.planContents(planId), sheets: this.sheetSets.records(planId) };
     });
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
-      Promise.all([this.loadCredits(), this.planOutputs(planId)]),
+      Promise.all([this.loadCredits(), this.planOutputs(currentPlanId)]),
     );
     const { region, placements, track, placed, imported, trainImports } = read.value;
     const { trainsLeft, missing, labelsLeft } = read.value;
@@ -6007,8 +6054,6 @@ export class WorldSession implements IWorldSession {
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = planShards(placements, track);
     const event = this.events.event();
-    await this.sheetSetsLoaded();
-    const sheets = this.sheetSets.records(planId);
     const manifest = planManifest(
       {
         bundleVersion: this.bundleVersion,
@@ -6042,6 +6087,29 @@ export class WorldSession implements IWorldSession {
     };
   }
 
+  private reportPlanOver(
+    plan: Subject,
+    over: ReadonlyArray<Subject>,
+    placesParts: boolean,
+    unstored: Reason | null,
+  ): void {
+    this.reportDone(
+      FILE_ACTIONS["opening the plan"],
+      quotedName(plan.name ?? plan.id),
+      [{ kind: "extension", code: CHANGE.opened, subjects: [plan] }],
+      [
+        {
+          code: REASON.planOverPlan,
+          subjects: [...over],
+          ...(placesParts && {
+            remedies: [{ code: REMEDY.undoAndAddToThisWorld, subjects: [] }],
+          }),
+        },
+        ...(unstored === null ? [] : [unstored]),
+      ],
+    );
+  }
+
   openPlan(file: ModelFileInput): Promise<boolean> {
     return this.fileAction(
       "opening the plan",
@@ -6050,7 +6118,11 @@ export class WorldSession implements IWorldSession {
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, imports } = archive.value;
         const shards = archive.value.shards.map(worldShardOfPlan);
-        await this.placeCarried(
+        const placesParts = shards.some(
+          ({ placements, track }) => placements.length + track.length > 0,
+        );
+        let reportStoring = (unstored: Reason | null): void => this.reportUnstored(unstored);
+        const unstored = await this.placeThenStore(
           manifest.bundleVersion,
           shards,
           imports,
@@ -6060,10 +6132,15 @@ export class WorldSession implements IWorldSession {
               plan: manifest.plan,
               shards,
               ...(manifest.missing ? { missing: manifest.missing } : {}),
+              ...(manifest.event ? { event: manifest.event } : {}),
             });
             switch (opening.kind) {
               case "opened":
-                this.adoptPlanFile(manifest.event ?? null, manifest.sheets ?? []);
+                if (manifest.sheets) this.sheetSets.restore(opening.plan.id, manifest.sheets);
+                if (opening.over.length > 0) {
+                  reportStoring = (failed) =>
+                    this.reportPlanOver(opening.plan, opening.over, placesParts, failed);
+                }
                 return [];
               case "refused":
                 return opening.issues.map((issue) =>
@@ -6084,6 +6161,7 @@ export class WorldSession implements IWorldSession {
             }
           },
         );
+        reportStoring(unstored);
       }),
       true,
     );
@@ -6330,15 +6408,6 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private adoptPlanFile(
-    event: EventRecordV2 | null,
-    sheets: ReadonlyArray<SheetSetRecordV2>,
-  ): void {
-    const planId = this.plans.activePlanId;
-    if (planId !== null && sheets.length > 0) this.sheetSets.restore(planId, sheets);
-    if (event !== null && this.events.event() === null) this.events.edit(eventDraft(event));
-  }
-
   private whileReading<T>(file: string, work: () => Promise<T>): () => Promise<T> {
     return async () => {
       this.update({ openingFile: { file, model: null } });
@@ -6351,13 +6420,23 @@ export class WorldSession implements IWorldSession {
   }
 
   private async placeCarried(
+    ...carried: Parameters<WorldSession["placeThenStore"]>
+  ): Promise<void> {
+    this.reportUnstored(await this.placeThenStore(...carried));
+  }
+
+  private reportUnstored(unstored: Reason | null): void {
+    if (unstored !== null) reportRefused(this.outcomes, SAVE, unstored, "document");
+  }
+
+  private async placeThenStore(
     bundleVersion: string,
     shards: ReadonlyArray<WorldShardV2>,
     imports: ReadonlyArray<ImportedFile>,
     opened: string,
     place: () => Promise<ReadonlyArray<Issue>>,
     settledEach?: (sha256: string, refusal: string | null) => void,
-  ): Promise<void> {
+  ): Promise<Reason | null> {
     if (this.state.readOnly) throw new Error(this.readOnlyRefusal());
     const carried = this.carriedFiles(imports);
     const issues = await this.savingMeanwhile(async () => {
@@ -6374,7 +6453,7 @@ export class WorldSession implements IWorldSession {
           : ` (saved with bundle ${bundleVersion}; this app has bundle ${this.bundleVersion})`;
       throw new Error(`${issueText(issues)}${pinned}`);
     }
-    await this.storeOpenedImports(
+    return this.storeOpenedImports(
       settledEach ? imports.filter((file) => this.importedFiles.has(file.sha256)) : imports,
       opened,
     );
@@ -6383,10 +6462,11 @@ export class WorldSession implements IWorldSession {
   private async storeOpenedImports(
     imports: ReadonlyArray<ImportedFile>,
     opened: string,
-  ): Promise<void> {
-    if (this.state.storageError !== null) return;
+  ): Promise<Reason | null> {
+    if (this.state.storageError !== null) return null;
     try {
       await this.storeModelFiles(imports.map((file) => this.libraryImport(file)));
+      return null;
     } catch (error) {
       const unstored: Reason = {
         code: REASON.importsNotStored,
@@ -6398,7 +6478,7 @@ export class WorldSession implements IWorldSession {
       this.update({ fileError });
       this.warnWhileOpen(fileError);
       for (const { sha256 } of imports) this.refusedStorage.add(sha256);
-      reportRefused(this.outcomes, SAVE, unstored, "document");
+      return unstored;
     }
   }
 

@@ -21,7 +21,7 @@ const OP_FOLLOW: u32 = 0;
 const OP_STUDLESS: u32 = 1;
 const OP_JOIN: u32 = 2;
 const OP_BLOCKER: u32 = 3;
-const OP_COVERING: u32 = 4;
+const OP_COVERS: u32 = 4;
 const OP_PROJECT: u32 = 5;
 const OP_SHORT_CROSSING_APPROACH: u32 = 11;
 const OP_RAMP_KIT: u32 = 6;
@@ -54,7 +54,6 @@ pub(crate) struct QueryScratch {
     normals: Vec<f64>,
     joined: Vec<i32>,
     skipped: Vec<i32>,
-    ids: Vec<i32>,
     stroke: StrokePath,
 }
 
@@ -70,7 +69,7 @@ impl QueryScratch {
         for room in [&mut self.points, &mut self.normals] {
             room.reserve(ROOM.saturating_sub(room.len()));
         }
-        for room in [&mut self.joined, &mut self.skipped, &mut self.ids] {
+        for room in [&mut self.joined, &mut self.skipped] {
             room.reserve(ROOM.saturating_sub(room.len()));
         }
     }
@@ -233,7 +232,7 @@ impl State {
             OP_FOLLOW | OP_JOIN => self.follow_begin(begin, op),
             OP_STUDLESS => self.studless_begin(begin),
             OP_BLOCKER => self.blocker_query(begin),
-            OP_COVERING => self.covering_query(begin),
+            OP_COVERS => self.covers_query(begin),
             OP_PROJECT => self.project_query(begin),
             OP_SHORT_CROSSING_APPROACH => self.short_crossing_approach_query(begin),
             OP_RAMP_KIT => self.ramp_kit(begin),
@@ -534,24 +533,26 @@ impl State {
         }
     }
 
-    fn covering_query(&mut self, begin: Begin) -> i32 {
-        let Tracks {
-            clearances, query, ..
-        } = &mut self.tracks;
-        let Some(clearance) = get(clearances, begin.clearance) else {
+    fn covers_query(&mut self, begin: Begin) -> i32 {
+        let Some(clearance) = get(&self.tracks.clearances, begin.clearance) else {
             return UNKNOWN_CLEARANCE;
         };
-        let (Some(&x), Some(&z)) = (self.floats.first(), self.floats.get(1)) else {
+        let points = self
+            .words
+            .get(..begin.words)
+            .and_then(|words| words.get(2))
+            .and_then(|&count| self.floats.get(..count as usize));
+        let Some(points) = points else {
             return BAD_TRACK_STAGING;
         };
-        match clearance.covering(x, z, &mut query.ids) {
-            Ok(()) => {
-                self.out.clear();
-                self.out.extend(query.ids.iter().map(|&id| id as u32));
-                query.ids.len() as i32
+        self.out.clear();
+        for &[x, z] in points.as_chunks::<2>().0 {
+            match clearance.covers(x, z) {
+                Ok(covered) => self.out.push(u32::from(covered)),
+                Err(_) => return CELL_OUT_OF_RANGE,
             }
-            Err(_) => CELL_OUT_OF_RANGE,
         }
+        self.out.len() as i32
     }
 
     fn project_query(&mut self, begin: Begin) -> i32 {
@@ -1207,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn blocker_and_covering_queries_answer_from_the_staged_outline() {
+    fn blocker_and_covers_queries_answer_from_the_staged_outline() {
         let mut world = world();
         let clearance = world.clearance;
         obstacles(&mut world, clearance, &[[0.0, LENGTH], [20.0, LENGTH]]);
@@ -1232,7 +1233,14 @@ mod tests {
             0
         );
         assert_eq!(world.state.out[0] as i32, NONE);
-        assert_eq!(request(&mut world, &[OP_COVERING], &[30.0, 0.0]), 2);
-        assert_eq!(&world.state.out[..2], &[0, 1]);
+        assert_eq!(
+            request(
+                &mut world,
+                &[OP_COVERS],
+                &[30.0, 0.0, 500.0, 0.0, 10.0, 0.0]
+            ),
+            3
+        );
+        assert_eq!(&world.state.out[..3], &[1, 0, 1]);
     }
 }

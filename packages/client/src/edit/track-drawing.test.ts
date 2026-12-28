@@ -21,6 +21,7 @@ import {
   EditHistory,
   KernelClearClosure,
   KitOutlines,
+  LayoutKernel,
   LayerTable,
   PlanDelta,
   NO_OBSTACLE,
@@ -1978,6 +1979,35 @@ it("seats a closure on the studs of a road plate's sidewalk and the baseplate be
   );
 });
 
+it("counts the pieces of a held layout that would hang off a baseplate and the road plate beside it, and asks the layout engine once for all their anti-studs", async () => {
+  const { ground, reach } = await roadBesideBaseplate();
+  const layout = await trackOver(ground);
+  layout.setSupport(await kitSupport(layout));
+  const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
+  const half = Number(layout.kit.straightStuds) / 2;
+  const row = {
+    pieces: [-1, 1, 3, 5, 7, 9].map((halves) => ({
+      piece: straight,
+      placement: studPose(halves * half, 0, 0),
+    })),
+    ends: [],
+  };
+  const asked = vi.spyOn(LayoutKernel.prototype, "trackDragQuery");
+  onTestFinished(() => asked.mockRestore());
+  const held = [0, half, -reach, 4 * reach].map((studs) => {
+    asked.mockClear();
+    const { hangs } = layout.snapArrangement(row, 0, null, studs * STUD_LDU, 0, 0);
+    return { hangs, questions: asked.mock.calls.length };
+  });
+
+  expect(held).toEqual([
+    { hangs: 3, questions: 1 },
+    { hangs: 3, questions: 1 },
+    { hangs: 4, questions: 1 },
+    { hangs: 0, questions: 1 },
+  ]);
+});
+
 async function acrossTheRow(
   item: Placeable,
   pendingSeats?: (range: readonly [number, number]) => boolean,
@@ -2419,6 +2449,30 @@ it("counts a piece unsupported only when no anti-stud has a stud under it: half 
   );
 
   expect(unsupportedOf(layout)).toEqual([{ piece: 1, on: plate.placeable.label }]);
+});
+
+it("asks the layout engine once about all the anti-studs of a laid piece, on a road plate's roadway and half off the plate", async () => {
+  const { ground, plate } = await roadPlateGround();
+  const layout = await trackOver(ground);
+  layout.setSupport(await kitSupport(layout));
+  const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  const centreX = studsOf((plate.box.minX + plate.box.maxX) / 2);
+  const inside = studsOf(plate.box.maxZ) - halfLength;
+  const asked = vi.spyOn(LayoutKernel.prototype, "trackDragQuery");
+  onTestFinished(() => asked.mockRestore());
+  const judged = [inside, inside + halfLength].map((centreZ) => {
+    layPiece(layout, straight, studPose(centreX, centreZ + halfLength, NORTH));
+    asked.mockClear();
+    const unsupported = unsupportedOf(layout);
+    layout.applyTrack(layout.removal(0));
+    return { unsupported, questions: asked.mock.calls.length };
+  });
+
+  expect(judged).toEqual([
+    { unsupported: [{ piece: 0, on: plate.placeable.label }], questions: 1 },
+    { unsupported: [], questions: 1 },
+  ]);
 });
 
 it("judges raised track by the band at its own height, with no table under it: a carried straight half on a raised road plate's roadway and half over air is unsupported, and so is one wholly over air", async () => {

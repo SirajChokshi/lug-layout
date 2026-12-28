@@ -1,4 +1,6 @@
-use brick_connect::{Mate, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
+use brick_connect::{
+    EngagedOffsets, Mate, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+};
 use rustc_hash::FxHashMap;
 
 use crate::slanted_exact::{
@@ -10,7 +12,7 @@ const AXES: usize = 3;
 const MALE: u8 = 0;
 const FEMALE: u8 = 1;
 const JOIN_EPSILON_LDU: f64 = 1e-6;
-const JOINT_REACH_LDU: f64 = 64.0;
+const GRID_REACH_LDU: f64 = 64.0;
 
 pub type Vector = [f64; AXES];
 pub type Turn = [[f64; AXES]; AXES];
@@ -114,51 +116,71 @@ pub(crate) fn round_only(shape: &SnapShape) -> bool {
     })
 }
 
+struct Engagement {
+    male: SnapShape,
+    female: SnapShape,
+    offsets: EngagedOffsets,
+    nearest: Option<f64>,
+}
+
+impl Engagement {
+    fn of(male: &SnapShape, female: &SnapShape) -> Self {
+        let offsets = Mate::new(male, female).offsets();
+        let nearest = (round_only(male) && round_only(female))
+            .then(|| {
+                offsets
+                    .ranges()
+                    .iter()
+                    .map(|&[low, high]| 0.clamp(low, high))
+                    .min_by_key(|at| at.abs())
+            })
+            .flatten()
+            .map(|at| f64::from(at) / f64::from(SIXTEENTHS_PER_LDU));
+        Self {
+            male: male.clone(),
+            female: female.clone(),
+            offsets,
+            nearest,
+        }
+    }
+}
+
 thread_local! {
-    static ENGAGEMENTS: std::cell::RefCell<std::collections::HashMap<(u32, u32, usize), Option<f64>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static ENGAGEMENTS: std::cell::RefCell<FxHashMap<(u32, u32), Engagement>> =
+        std::cell::RefCell::new(FxHashMap::default());
 }
 
-fn engaged_offset(male: &SnapShape, female: &SnapShape) -> Option<f64> {
-    let key = (
-        male.length().to_bits() as u32,
-        female.length().to_bits() as u32,
-        (male as *const SnapShape as usize) ^ (female as *const SnapShape as usize).rotate_left(1),
+fn engagement<T>(
+    a: &SlantedConnector,
+    b: &SlantedConnector,
+    shapes: &[SnapShape],
+    read: impl FnOnce(&Engagement) -> T,
+) -> Option<T> {
+    let (male, female) = match (a.gender, b.gender) {
+        (MALE, FEMALE) => (a, b),
+        (FEMALE, MALE) => (b, a),
+        _ => return None,
+    };
+    let (m, f) = (
+        shapes.get(male.shape as usize)?,
+        shapes.get(female.shape as usize)?,
     );
-    if let Some(known) = ENGAGEMENTS.with_borrow(|cache| cache.get(&key).copied()) {
-        return known;
-    }
-    let found = engaged_offset_now(male, female);
-    ENGAGEMENTS.with_borrow_mut(|cache| cache.insert(key, found));
-    found
-}
-
-fn engaged_offset_now(male: &SnapShape, female: &SnapShape) -> Option<f64> {
-    if !round_only(male) || !round_only(female) {
-        return None;
-    }
-    let offsets = Mate::new(male, female).offsets();
-    let nearest = offsets
-        .ranges()
-        .iter()
-        .map(|&[low, high]| 0.clamp(low, high))
-        .min_by_key(|at| at.abs())?;
-    Some(f64::from(nearest) / f64::from(SIXTEENTHS_PER_LDU))
+    Some(ENGAGEMENTS.with_borrow_mut(|known| {
+        let found = known
+            .entry((male.shape, female.shape))
+            .or_insert_with(|| Engagement::of(m, f));
+        if found.male != *m || found.female != *f {
+            *found = Engagement::of(m, f);
+        }
+        read(found)
+    }))
 }
 
 fn pair(held: &SlantedConnector, placed: &SlantedConnector, shapes: &[SnapShape]) -> Option<f64> {
     if !held.slanted && !placed.slanted {
         return None;
     }
-    let (male, female) = match (held.gender, placed.gender) {
-        (MALE, FEMALE) => (held, placed),
-        (FEMALE, MALE) => (placed, held),
-        _ => return None,
-    };
-    engaged_offset(
-        shapes.get(male.shape as usize)?,
-        shapes.get(female.shape as usize)?,
-    )
+    engagement(held, placed, shapes, |e| e.nearest).flatten()
 }
 
 fn opposed_axes(held: Vector, placed: Vector) -> bool {
@@ -196,14 +218,6 @@ fn joins(held: &SlantedConnector, placed: &SlantedConnector) -> Option<f64> {
     if dot(held.axis, placed.axis) >= 0.0 {
         return None;
     }
-    let gap_f = sub(held.origin, placed.origin);
-    let reach_f = dot(gap_f, gap_f).sqrt();
-    if reach_f > JOINT_REACH_LDU {
-        return None;
-    }
-    if !opposed_axes(held.axis, placed.axis) {
-        return None;
-    }
     let (male, female) = if held.gender == MALE {
         (held, placed)
     } else {
@@ -214,43 +228,25 @@ fn joins(held: &SlantedConnector, placed: &SlantedConnector) -> Option<f64> {
     let g = sub(female.origin, male.origin);
     let reach = dot(g, unit);
     let across = along(g, unit, -reach);
-    across
-        .iter()
-        .all(|v| v.abs() <= JOIN_EPSILON_LDU)
+    (across.iter().all(|v| v.abs() <= JOIN_EPSILON_LDU) && opposed_axes(held.axis, placed.axis))
         .then_some(reach)
 }
 
+fn sixteenths(axial: f64) -> i32 {
+    (axial * f64::from(SIXTEENTHS_PER_LDU)).round() as i32
+}
+
 pub fn mated(held: &SlantedConnector, placed: &SlantedConnector, shapes: &[SnapShape]) -> bool {
+    if !held.slanted && !placed.slanted {
+        return false;
+    }
     let Some(axial) = joins(held, placed) else {
         return false;
     };
-    if pair(held, placed, shapes).is_none() {
-        return false;
-    };
-    let (male, female) = if held.gender == MALE {
-        (held, placed)
-    } else {
-        (placed, held)
-    };
-    let sixteenths = (axial * f64::from(SIXTEENTHS_PER_LDU)).round() as i32;
-    let (Some(m), Some(f)) = (
-        shapes.get(male.shape as usize),
-        shapes.get(female.shape as usize),
-    ) else {
-        return false;
-    };
-    ENGAGED_OFFSETS.with_borrow_mut(|known| {
-        known
-            .entry((male.shape, female.shape))
-            .or_insert_with(|| Mate::new(m, f).offsets())
-            .contains(sixteenths)
+    engagement(held, placed, shapes, |e| {
+        e.nearest.is_some() && e.offsets.contains(sixteenths(axial))
     })
-}
-
-thread_local! {
-    static ENGAGED_OFFSETS: std::cell::RefCell<
-        std::collections::HashMap<(u32, u32), brick_connect::EngagedOffsets>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+    .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -309,8 +305,7 @@ fn occupied(target: &SlantedConnector, nearby: Option<&CellIndex>, shapes: &[Sna
         return false;
     };
     let mut taken = false;
-    nearby.around(target.origin, |entry| {
-        let c = &entry.connector;
+    nearby.partners(target, shapes, |c| {
         if !taken && c.owner != target.owner && mated(c, target, shapes) {
             taken = true;
         }
@@ -318,17 +313,14 @@ fn occupied(target: &SlantedConnector, nearby: Option<&CellIndex>, shapes: &[Sna
     taken
 }
 
-fn placed_index(placed: &[SlantedConnector]) -> Option<CellIndex> {
+fn placed_index(placed: &[SlantedConnector], shapes: &[SnapShape]) -> Option<CellIndex> {
     let first = placed.first()?.owner;
     if placed.iter().all(|c| c.owner == first) {
         return None;
     }
     let mut cells = CellIndex::empty();
     for connector in placed {
-        cells.push(GridCell {
-            connector: *connector,
-            round: true,
-        });
+        cells.push(*connector, shapes);
     }
     cells.index();
     Some(cells)
@@ -368,7 +360,7 @@ pub fn slanted_seat(
         return None;
     }
     let representatives = seat_representatives(held, &held_turn);
-    let nearby = placed_index(placed);
+    let nearby = placed_index(placed, shapes);
     let mut best: Option<((f64, f64), SlantedSeat)> = None;
     for target in placed {
         if !target.slanted {
@@ -400,6 +392,15 @@ pub fn slanted_seat(
     best.map(|(_, seat)| seat)
 }
 
+fn lattice_seat(value: f64, step: f64) -> f64 {
+    let nearest = lattice_part(value, step);
+    if (value - nearest).abs() <= JOIN_EPSILON_LDU {
+        nearest
+    } else {
+        (value / step).floor() * step
+    }
+}
+
 fn seat_candidate(
     oriented: &SlantedConnector,
     target: &SlantedConnector,
@@ -409,14 +410,12 @@ fn seat_candidate(
     let offset = pair(oriented, target, shapes)?;
     let seat = seat_transform(oriented, target, offset);
     let turn = composed(&seat.turn, held_turn);
-    let x = seat.shift[0].floor();
-    let z = seat.shift[2].floor();
-    let plates = (seat.shift[1] / f64::from(PLATE_LDU)).floor();
-    let residual = [
-        seat.shift[0] - x,
-        seat.shift[1] - plates * f64::from(PLATE_LDU),
-        seat.shift[2] - z,
+    let at = [
+        lattice_seat(seat.shift[0], 1.0),
+        lattice_seat(seat.shift[1], f64::from(PLATE_LDU)),
+        lattice_seat(seat.shift[2], 1.0),
     ];
+    let residual = sub(seat.shift, at);
     let direct =
         lattice_turn(&turn).filter(|_| residual.iter().all(|v| v.abs() <= JOIN_EPSILON_LDU));
     let candidate = SlantedSeat {
@@ -429,9 +428,9 @@ fn seat_candidate(
             },
         },
         pose: SeatPose {
-            x: x as i32,
-            z: z as i32,
-            y_plates: plates as i32,
+            x: at[0] as i32,
+            z: at[2] as i32,
+            y_plates: at[1] as i32 / PLATE_LDU,
             rot: direct.unwrap_or(0),
         },
         held_instance: oriented.instance,
@@ -501,26 +500,20 @@ fn inside_mated(a: &SlantedConnector, b: &SlantedConnector, shapes: &[SnapShape]
     let Some(axial) = joins(a, b) else {
         return false;
     };
-    let (male, female) = if a.gender == MALE { (a, b) } else { (b, a) };
-    let (Some(m), Some(f)) = (
-        shapes.get(male.shape as usize),
-        shapes.get(female.shape as usize),
-    ) else {
-        return false;
-    };
-    let sixteenths = (axial * f64::from(SIXTEENTHS_PER_LDU)).round() as i32;
-    ENGAGED_OFFSETS.with_borrow_mut(|known| {
-        known
-            .entry((male.shape, female.shape))
-            .or_insert_with(|| Mate::new(m, f).offsets())
-            .contains(sixteenths)
-    })
+    engagement(a, b, shapes, |e| e.offsets.contains(sixteenths(axial))).unwrap_or(false)
+}
+
+fn reach_of(connector: &SlantedConnector, shapes: &[SnapShape]) -> f64 {
+    shapes
+        .get(connector.shape as usize)
+        .map_or(0.0, SnapShape::length)
+        + ENGAGED_ROUNDING_LDU
 }
 
 const MATE_CELL_LDU: f64 = 16.0;
 const MATE_SLACK_LDU: f64 = 1e-3;
 const ENGAGED_ROUNDING_LDU: f64 = 1.0;
-const NO_FEMALE: u32 = u32::MAX;
+const NO_CONNECTOR: u32 = u32::MAX;
 
 fn cell_of(origin: Vector, cell: f64) -> [i64; AXES] {
     origin.map(|v| (v / cell).floor() as i64)
@@ -531,33 +524,40 @@ thread_local! {
     static INSIDE_TRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-struct Females {
+struct LineIndex {
     first: FxHashMap<[i64; AXES], u32>,
     next: Vec<u32>,
+    reach: f64,
 }
 
-impl Females {
-    fn of(all: &[SlantedConnector]) -> Self {
+impl LineIndex {
+    fn of(
+        all: &[SlantedConnector],
+        shapes: &[SnapShape],
+        held: impl Fn(&SlantedConnector) -> bool,
+    ) -> Self {
         let mut first = FxHashMap::default();
-        let mut next = vec![NO_FEMALE; all.len()];
+        let mut next = vec![NO_CONNECTOR; all.len()];
+        let mut reach = 0.0f64;
         for (at, connector) in all.iter().enumerate() {
-            if connector.gender == MALE {
+            if !held(connector) {
                 continue;
             }
+            reach = reach.max(reach_of(connector, shapes));
             let head = first
                 .entry(cell_of(connector.origin, MATE_CELL_LDU))
-                .or_insert(NO_FEMALE);
+                .or_insert(NO_CONNECTOR);
             next[at] = std::mem::replace(head, at as u32);
         }
-        Self { first, next }
+        Self { first, next, reach }
     }
 
-    fn on_line(&self, male: &SlantedConnector, reach: f64, mut each: impl FnMut(usize)) {
-        let length = dot(male.axis, male.axis).sqrt();
+    fn on_line(&self, connector: &SlantedConnector, reach: f64, mut each: impl FnMut(usize)) {
+        let length = dot(connector.axis, connector.axis).sqrt();
         if length.is_nan() || length <= 0.0 {
             return;
         }
-        let unit = male.axis.map(|v| v / length);
+        let unit = connector.axis.map(|v| v / length);
         let lead = (0..AXES).fold(0, |best, k| {
             if unit[k].abs() > unit[best].abs() {
                 k
@@ -566,15 +566,26 @@ impl Females {
             }
         });
         let cells = |k: usize, from: f64, to: f64| {
-            let ends = [from, to].map(|by| male.origin[k] + unit[k] * by);
+            let ends = [from, to].map(|by| connector.origin[k] + unit[k] * by);
             let low = ends[0].min(ends[1]) - MATE_SLACK_LDU;
             let high = ends[0].max(ends[1]) + MATE_SLACK_LDU;
             (low / MATE_CELL_LDU).floor() as i64..=(high / MATE_CELL_LDU).floor() as i64
         };
+        let mut visit = |mut at: u32| {
+            while at != NO_CONNECTOR {
+                each(at as usize);
+                at = self.next[at as usize];
+            }
+        };
+        let slabs = cells(lead, -reach, reach);
+        if slabs.end().saturating_sub(*slabs.start()) > self.first.len() as i64 {
+            self.first.values().copied().for_each(visit);
+            return;
+        }
         let [second, third] = [(lead + 1) % AXES, (lead + 2) % AXES];
-        for slab in cells(lead, -reach, reach) {
+        for slab in slabs {
             let edges = [slab, slab + 1]
-                .map(|edge| (edge as f64 * MATE_CELL_LDU - male.origin[lead]) / unit[lead]);
+                .map(|edge| (edge as f64 * MATE_CELL_LDU - connector.origin[lead]) / unit[lead]);
             let from = (edges[0].min(edges[1]) - MATE_SLACK_LDU).max(-reach);
             let to = (edges[0].max(edges[1]) + MATE_SLACK_LDU).min(reach);
             for across in cells(second, from, to) {
@@ -582,11 +593,7 @@ impl Females {
                     let mut cell = [slab; AXES];
                     cell[second] = across;
                     cell[third] = beside;
-                    let mut at = self.first.get(&cell).copied().unwrap_or(NO_FEMALE);
-                    while at != NO_FEMALE {
-                        each(at as usize);
-                        at = self.next[at as usize];
-                    }
+                    visit(self.first.get(&cell).copied().unwrap_or(NO_CONNECTOR));
                 }
             }
         }
@@ -595,24 +602,31 @@ impl Females {
 
 pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<SlantedConnector> {
     let mut closed = vec![false; all.len()];
-    let reach = all
-        .iter()
-        .filter_map(|c| shapes.get(c.shape as usize))
-        .map(SnapShape::length)
-        .fold(0.0, f64::max)
-        .min(JOINT_REACH_LDU)
-        + ENGAGED_ROUNDING_LDU;
-    let females = Females::of(&all);
-    for (i, male) in all.iter().enumerate() {
-        if male.gender != MALE {
-            continue;
+    let mut join = |i: usize, j: usize| {
+        if inside_mated(&all[i.min(j)], &all[i.max(j)], shapes) {
+            closed[i] = true;
+            closed[j] = true;
         }
-        females.on_line(male, reach, |j| {
-            if inside_mated(&all[i.min(j)], &all[i.max(j)], shapes) {
-                closed[i] = true;
-                closed[j] = true;
+    };
+    let long_female =
+        |c: &SlantedConnector| c.gender != MALE && reach_of(c, shapes) > GRID_REACH_LDU;
+    let females = LineIndex::of(&all, shapes, |c| c.gender != MALE && !long_female(c));
+    for (i, male) in all.iter().enumerate() {
+        if male.gender == MALE {
+            females.on_line(male, reach_of(male, shapes).max(females.reach), |j| {
+                join(i, j)
+            });
+        }
+    }
+    if all.iter().any(long_female) {
+        let males = LineIndex::of(&all, shapes, |c| c.gender == MALE);
+        for (i, female) in all.iter().enumerate() {
+            if long_female(female) {
+                males.on_line(female, reach_of(female, shapes).max(males.reach), |j| {
+                    join(i, j)
+                });
             }
-        });
+        }
     }
     all.into_iter()
         .zip(closed)
@@ -659,12 +673,6 @@ pub fn settled_pose(pose: SeatPose, variant_shift: Vector, folded: Vector) -> Se
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct GridCell {
-    connector: SlantedConnector,
-    round: bool,
-}
-
 const EMPTY_BUCKET: Bucket = Bucket {
     cell: [0; AXES],
     start: u32::MAX,
@@ -684,14 +692,16 @@ struct Bucket {
 
 #[derive(Debug, Clone, Default)]
 struct CellIndex {
-    cells: Vec<GridCell>,
+    cells: Vec<SlantedConnector>,
+    long: Vec<SlantedConnector>,
+    reach: f64,
     buckets: Vec<Bucket>,
     low: Vector,
     high: Vector,
 }
 
 fn grid_cell(origin: Vector) -> [i32; AXES] {
-    cell_of(origin, JOINT_REACH_LDU).map(|c| c as i32)
+    cell_of(origin, GRID_REACH_LDU).map(|c| c as i32)
 }
 
 fn bucket_slot(cell: [i32; AXES], mask: usize) -> usize {
@@ -706,18 +716,26 @@ impl CellIndex {
     fn empty() -> Self {
         Self {
             cells: Vec::new(),
+            long: Vec::new(),
+            reach: GRID_REACH_LDU,
             buckets: Vec::new(),
             low: [f64::INFINITY; AXES],
             high: [f64::NEG_INFINITY; AXES],
         }
     }
 
-    fn push(&mut self, entry: GridCell) {
+    fn push(&mut self, connector: SlantedConnector, shapes: &[SnapShape]) {
         for k in 0..AXES {
-            self.low[k] = self.low[k].min(entry.connector.origin[k]);
-            self.high[k] = self.high[k].max(entry.connector.origin[k]);
+            self.low[k] = self.low[k].min(connector.origin[k]);
+            self.high[k] = self.high[k].max(connector.origin[k]);
         }
-        self.cells.push(entry);
+        let reach = reach_of(&connector, shapes);
+        self.reach = self.reach.max(reach);
+        if reach > GRID_REACH_LDU {
+            self.long.push(connector);
+        } else {
+            self.cells.push(connector);
+        }
     }
 
     fn index(&mut self) {
@@ -725,10 +743,10 @@ impl CellIndex {
             .cells
             .iter()
             .enumerate()
-            .map(|(at, entry)| (grid_cell(entry.connector.origin), at as u32))
+            .map(|(at, entry)| (grid_cell(entry.origin), at as u32))
             .collect();
         order.sort_by_key(|&(cell, at)| (cell, at));
-        let sorted: Vec<GridCell> = order
+        let sorted: Vec<SlantedConnector> = order
             .iter()
             .map(|&(_, at)| self.cells[at as usize])
             .collect();
@@ -812,11 +830,25 @@ impl CellIndex {
 
     fn outside(&self, origin: Vector) -> bool {
         (0..AXES).any(|k| {
-            origin[k] + JOINT_REACH_LDU < self.low[k] || origin[k] - JOINT_REACH_LDU > self.high[k]
+            origin[k] + GRID_REACH_LDU < self.low[k] || origin[k] - GRID_REACH_LDU > self.high[k]
         })
     }
 
-    fn around(&self, origin: Vector, mut each: impl FnMut(&GridCell)) {
+    fn partners(
+        &self,
+        connector: &SlantedConnector,
+        shapes: &[SnapShape],
+        mut each: impl FnMut(&SlantedConnector),
+    ) {
+        if reach_of(connector, shapes) > GRID_REACH_LDU {
+            self.cells.iter().for_each(&mut each);
+        } else if !self.outside(connector.origin) {
+            self.around(connector.origin, &mut each);
+        }
+        self.long.iter().for_each(each);
+    }
+
+    fn around(&self, origin: Vector, mut each: impl FnMut(&SlantedConnector)) {
         let [cx, cy, cz] = grid_cell(origin);
         let Some(centre) = self.bucket([cx, cy, cz]) else {
             return;
@@ -845,81 +877,61 @@ impl CellIndex {
 #[derive(Debug, Clone)]
 pub struct SlantedGrid {
     cells: CellIndex,
-    low: Vector,
-    high: Vector,
     pose: SeatPose,
-    slanted: bool,
 }
 
 impl SlantedGrid {
-    pub fn bounds_of(connectors: &[SlantedConnector]) -> Self {
-        let mut grid = Self {
-            cells: CellIndex::empty(),
-            low: [f64::INFINITY; AXES],
-            high: [f64::NEG_INFINITY; AXES],
+    pub fn of(connectors: &[SlantedConnector], shapes: &[SnapShape]) -> Self {
+        let mut cells = CellIndex::empty();
+        for connector in connectors.iter().filter(|c| c.slanted) {
+            cells.push(*connector, shapes);
+        }
+        Self {
+            cells,
             pose: SeatPose {
                 x: 0,
                 z: 0,
                 y_plates: 0,
                 rot: 0,
             },
-            slanted: false,
-        };
-        for local in connectors.iter().filter(|c| c.slanted) {
-            for k in 0..AXES {
-                grid.low[k] = grid.low[k].min(local.origin[k]);
-                grid.high[k] = grid.high[k].max(local.origin[k]);
-            }
-            grid.slanted = true;
         }
-        grid
     }
 
-    pub fn posed_at(connectors: &[SlantedConnector], pose: SeatPose) -> Self {
-        Self::posed_with(connectors, pose, None)
+    pub fn posed(&self, pose: SeatPose) -> Self {
+        let place = |all: &[SlantedConnector]| all.iter().map(|c| posed(c, pose)).collect();
+        let (low, high) = world_bounds(self, pose);
+        let mut cells = CellIndex {
+            cells: place(&self.cells.cells),
+            long: place(&self.cells.long),
+            reach: self.cells.reach,
+            buckets: Vec::new(),
+            low,
+            high,
+        };
+        cells.index();
+        Self { cells, pose }
     }
 
-    pub fn posed_with(
-        connectors: &[SlantedConnector],
-        pose: SeatPose,
-        shapes: Option<&[SnapShape]>,
-    ) -> Self {
-        let mut grid = Self {
-            cells: CellIndex::empty(),
-            low: [f64::INFINITY; AXES],
-            high: [f64::NEG_INFINITY; AXES],
-            pose,
-            slanted: false,
-        };
-        for local in connectors.iter().filter(|c| c.slanted) {
-            let p = posed(local, pose);
-            for k in 0..AXES {
-                grid.low[k] = grid.low[k].min(p.origin[k]);
-                grid.high[k] = grid.high[k].max(p.origin[k]);
-            }
-            grid.slanted = true;
-            grid.cells.push(GridCell {
-                connector: p,
-                round: shapes
-                    .is_none_or(|shapes| shapes.get(p.shape as usize).is_some_and(round_only)),
-            });
-        }
-        grid.cells.index();
-        grid
+    pub fn connectors(&self) -> impl Iterator<Item = &SlantedConnector> {
+        self.cells.cells.iter().chain(&self.cells.long)
     }
 
     pub fn slanted(&self) -> bool {
-        self.slanted
+        self.connectors().next().is_some()
+    }
+
+    fn reach_to(&self, placed: &SlantedGrid) -> f64 {
+        self.cells.reach.max(placed.cells.reach)
     }
 
     pub fn meets(&self, held_pose: SeatPose, placed: &SlantedGrid) -> bool {
-        if !(self.slanted && placed.slanted) {
+        if !(self.slanted() && placed.slanted()) {
             return false;
         }
+        let reach = self.reach_to(placed);
         let (held_low, held_high) = world_bounds(self, held_pose);
         !(0..AXES).any(|k| {
-            held_high[k] + JOINT_REACH_LDU < placed.low[k]
-                || placed.high[k] + JOINT_REACH_LDU < held_low[k]
+            held_high[k] + reach < placed.cells.low[k] || placed.cells.high[k] + reach < held_low[k]
         })
     }
 }
@@ -935,8 +947,8 @@ fn shift_of(pose: SeatPose) -> Vector {
 fn world_bounds(grid: &SlantedGrid, pose: SeatPose) -> (Vector, Vector) {
     let turn = quarter_turn(pose.rot);
     let at = shift_of(pose);
-    let a = turned(&turn, grid.low);
-    let b = turned(&turn, grid.high);
+    let a = turned(&turn, grid.cells.low);
+    let b = turned(&turn, grid.cells.high);
     let mut low = [0.0; AXES];
     let mut high = [0.0; AXES];
     for k in 0..AXES {
@@ -952,15 +964,15 @@ pub struct PosedSlanted {
     local: Vector,
 }
 
-pub fn pose_slanted(
-    held: &[SlantedConnector],
+pub fn pose_slanted<'a>(
+    held: impl IntoIterator<Item = &'a SlantedConnector>,
     held_pose: SeatPose,
     shapes: &[SnapShape],
     out: &mut Vec<PosedSlanted>,
 ) {
     out.clear();
     out.extend(
-        held.iter()
+        held.into_iter()
             .filter(|local| {
                 local.slanted && shapes.get(local.shape as usize).is_some_and(round_only)
             })
@@ -982,18 +994,17 @@ pub fn slanted_mates(
     if !held_grid.meets(held_pose, placed) {
         return;
     }
+    let reach = held_grid.reach_to(placed);
     for held_cell in held {
         let h = &held_cell.connector;
         if !h.slanted {
             continue;
         }
-        let mut visit = |placed_cell: &GridCell| {
-            let p = &placed_cell.connector;
+        placed.cells.partners(h, shapes, |p| {
             if h.gender == p.gender
-                || !placed_cell.round
-                || (h.origin[0] - p.origin[0]).abs() > JOINT_REACH_LDU
-                || (h.origin[1] - p.origin[1]).abs() > JOINT_REACH_LDU
-                || (h.origin[2] - p.origin[2]).abs() > JOINT_REACH_LDU
+                || (h.origin[0] - p.origin[0]).abs() > reach
+                || (h.origin[1] - p.origin[1]).abs() > reach
+                || (h.origin[2] - p.origin[2]).abs() > reach
             {
                 return;
             }
@@ -1015,10 +1026,7 @@ pub fn slanted_mates(
                 );
                 each(h, p, held_cell.local, local);
             }
-        };
-        if !placed.cells.outside(h.origin) {
-            placed.cells.around(h.origin, &mut visit);
-        }
+        });
     }
 }
 
@@ -1100,6 +1108,185 @@ mod tests {
         assert!(up[1] > 0.9, "{up:?}");
     }
 
+    fn tilted(gender: u8, shape: u32, owner: i32, along_line: f64) -> SlantedConnector {
+        let line = [0.6, 0.8, 0.0];
+        SlantedConnector {
+            origin: along([0.0; AXES], line, along_line),
+            axis: if gender == MALE {
+                line
+            } else {
+                line.map(|v| -v)
+            },
+            shape,
+            gender,
+            instance: shape,
+            owner,
+            slanted: true,
+        }
+    }
+
+    #[test]
+    fn a_tilted_peg_joins_the_hole_of_its_own_width_whichever_pairs_were_tried_before() {
+        let widths = 24;
+        let shapes: Vec<SnapShape> = (1..=widths)
+            .map(|half_width| shape(0, &[(f64::from(half_width), 4.0)]))
+            .collect();
+        let mut joined = Vec::new();
+        for peg in 0..widths {
+            for hole in 0..widths {
+                if mated(
+                    &tilted(MALE, peg, 1, 0.0),
+                    &tilted(FEMALE, hole, 2, 0.0),
+                    &shapes,
+                ) {
+                    joined.push((peg, hole));
+                }
+            }
+        }
+        assert_eq!(
+            joined,
+            (0..widths).map(|width| (width, width)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn another_table_of_shapes_is_judged_by_its_own_shapes() {
+        let fits = [shape(0, &[(4.0, 8.0)]), shape(0, &[(4.0, 8.0)])];
+        let misfits = [shape(0, &[(4.0, 8.0)]), shape(0, &[(2.0, 8.0)])];
+        let (peg, hole) = (tilted(MALE, 0, 1, 0.0), tilted(FEMALE, 1, 2, 0.0));
+        let judged = |shapes: &[SnapShape]| {
+            (
+                mated(&peg, &hole, shapes),
+                open_connectors(vec![peg, hole], shapes).len(),
+            )
+        };
+        assert_eq!(
+            [judged(&fits), judged(&misfits), judged(&fits)],
+            [(true, 0), (false, 2), (true, 0)]
+        );
+    }
+
+    const BAR: u32 = 0;
+    const CLIP: u32 = 1;
+    const BAR_LENGTH: f64 = 240.0;
+    const CLIP_LENGTH: f64 = 8.0;
+
+    fn bar_and_clip() -> [SnapShape; 2] {
+        [
+            shape(0, &[(4.0, BAR_LENGTH)]),
+            shape(0, &[(4.0, CLIP_LENGTH)]),
+        ]
+    }
+
+    fn joints_between(
+        held: &[SlantedConnector],
+        placed: &[SlantedConnector],
+        shapes: &[SnapShape],
+    ) -> Vec<(u32, u32)> {
+        let as_drawn = SeatPose {
+            x: 0,
+            z: 0,
+            y_plates: 0,
+            rot: 0,
+        };
+        let mut posed = Vec::new();
+        pose_slanted(held, as_drawn, shapes, &mut posed);
+        let mut joints = Vec::new();
+        slanted_mates(
+            &posed,
+            &SlantedGrid::of(held, shapes),
+            as_drawn,
+            &SlantedGrid::of(placed, shapes).posed(as_drawn),
+            shapes,
+            |held, placed, _, _| joints.push((held.instance, placed.instance)),
+        );
+        joints.sort_unstable();
+        joints
+    }
+
+    #[test]
+    fn a_tilted_clip_holds_a_long_bar_anywhere_along_it_also_when_the_bar_is_stretched() {
+        let shapes = bar_and_clip();
+        for stretch in [1.0, 8.0] {
+            let mut bar = tilted(MALE, BAR, 1, 0.0);
+            bar.axis = bar.axis.map(|v| v * stretch);
+            for step in -32..=32 {
+                let at = f64::from(step) * 8.0;
+                let clip = tilted(FEMALE, CLIP, 2, at);
+                let gripped = (0.0..=BAR_LENGTH - CLIP_LENGTH).contains(&at);
+                assert_eq!(
+                    (
+                        joints_between(&[clip], &[bar], &shapes).len(),
+                        joints_between(&[bar], &[clip], &shapes).len(),
+                        open_connectors(vec![bar, clip], &shapes).len(),
+                        open_connectors(vec![clip, bar], &shapes).len(),
+                    ),
+                    if gripped { (1, 1, 0, 0) } else { (0, 0, 2, 2) },
+                    "a clip {at} LDU along a bar stretched {stretch} times"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn joints_between_tilted_models_of_short_and_long_bars_match_trying_every_pair() {
+        let shapes = [4.0, 24.0, 64.0, 96.0, 260.0].map(|length| shape(0, &[(4.0, length)]));
+        let mut draws = Draws(44);
+        let mut model = |owner: i32| -> Vec<SlantedConnector> {
+            (0..60)
+                .map(|instance| {
+                    let at = draws.below(120) as f64 * 8.0 - 480.0;
+                    let mut connector =
+                        tilted(draws.below(2) as u8, draws.below(5) as u32, owner, at);
+                    connector.origin[2] = draws.below(3) as f64 * 20.0;
+                    connector.instance = instance;
+                    connector
+                })
+                .collect()
+        };
+        let (held, placed) = (model(1), model(2));
+        let mut every = Vec::new();
+        for h in &held {
+            for p in placed.iter().filter(|p| p.gender != h.gender) {
+                if mated(h, p, &shapes) {
+                    every.push((h.instance, p.instance));
+                }
+            }
+        }
+        let far = every.iter().filter(|&&(h, p)| {
+            let gap = sub(held[h as usize].origin, placed[p as usize].origin);
+            dot(gap, gap).sqrt() > GRID_REACH_LDU
+        });
+        assert!(far.count() > 20, "{every:?}");
+        assert_eq!(joints_between(&held, &placed, &shapes), every);
+        let both: Vec<SlantedConnector> = held
+            .iter()
+            .chain(&placed)
+            .zip(0..)
+            .map(|(c, instance)| SlantedConnector { instance, ..*c })
+            .collect();
+        assert_eq!(
+            open_connectors(both.clone(), &shapes),
+            open_by_every_pair(&both, &shapes)
+        );
+    }
+
+    #[test]
+    fn a_clip_another_models_long_bar_fills_offers_no_seat() {
+        let shapes = bar_and_clip();
+        let hand = tilted(MALE, BAR, -1, 0.0);
+        let bar = tilted(MALE, BAR, 7, 0.0);
+        for at in [40.0, 96.0] {
+            let clip = tilted(FEMALE, CLIP, 9, at);
+            let [x, y, z] = clip.origin;
+            let ray = [x, y, z + 200.0, 0.0, 0.0, -1.0];
+            let seat = |placed: &[SlantedConnector]| {
+                slanted_seat(&[hand], 0, placed, &ray, 5.0, &shapes).map(|seat| seat.owner)
+            };
+            assert_eq!((seat(&[clip]), seat(&[clip, bar])), (Some(9), None));
+        }
+    }
+
     #[test]
     fn a_seated_variant_is_recognized_by_the_mate_check() {
         let arm = [
@@ -1151,17 +1338,14 @@ mod tests {
         pose_slanted(&framed, seat.pose, &shapes(), &mut posed_framed);
         slanted_mates(
             &posed_framed,
-            &SlantedGrid::bounds_of(&framed),
+            &SlantedGrid::of(&framed, &shapes()),
             seat.pose,
-            &SlantedGrid::posed_at(
-                &[shoulder],
-                SeatPose {
-                    x: 0,
-                    z: 0,
-                    y_plates: 0,
-                    rot: 0,
-                },
-            ),
+            &SlantedGrid::of(&[shoulder], &shapes()).posed(SeatPose {
+                x: 0,
+                z: 0,
+                y_plates: 0,
+                rot: 0,
+            }),
             &shapes(),
             |_, _, _, _| found += 1,
         );
@@ -1215,6 +1399,34 @@ mod tests {
             slanted_seat(&[copy], 0, &[socket()], &ray, 10.0, &shapes()).expect("a seat again");
         assert!(!again.wrapped, "{again:?}");
         assert_eq!(again.pose, first.pose);
+    }
+
+    #[test]
+    fn half_of_a_tilted_drawing_seats_where_it_was_drawn_without_another_copy() {
+        let shapes = [
+            shape(CAP_ROOT, &[(6.0, 4.0)]),
+            shape(CAP_FAR, &[(6.0, 4.0)]),
+        ];
+        let mut draws = Draws(5);
+        for _ in 0..200 {
+            let mut matrix = [0.8, 0.6, 0.0, 0.0, -0.6, 0.8, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+            for shift in [3, 7, 11] {
+                matrix[shift] = (draws.below(400_000) as f64 - 200_000.0) / 1000.0;
+            }
+            let stud = model_connector(&matrix, [0.0; AXES], [0.0, 1.0, 0.0], 0, MALE, 0);
+            let tube = model_connector(&matrix, [0.0; AXES], [0.0, -1.0, 0.0], 1, FEMALE, 0);
+            let pose = SeatPose {
+                x: draws.below(200) as i32 * 20 - 2000,
+                z: draws.below(200) as i32 * 20 - 2000,
+                y_plates: draws.below(60) as i32,
+                rot: 0,
+            };
+            let placed = posed(&stud, pose);
+            let [x, y, z] = placed.origin;
+            let ray = [x, y + 100.0, z, 0.0, -1.0, 0.0];
+            let seat = slanted_seat(&[tube], 0, &[placed], &ray, 10.0, &shapes).expect("a seat");
+            assert_eq!((seat.wrapped, seat.pose), (false, pose), "{matrix:?}");
+        }
     }
 
     #[test]
@@ -1456,7 +1668,7 @@ mod tests {
             for dy in -2..=2 {
                 for dz in -2..=2 {
                     let cell = [centre[0] + dx, centre[1] + dy, centre[2] + dz];
-                    let at = cell.map(|c| (f64::from(c) + 0.5) * JOINT_REACH_LDU);
+                    let at = cell.map(|c| (f64::from(c) + 0.5) * GRID_REACH_LDU);
                     connectors.push(SlantedConnector {
                         origin: at,
                         instance: connectors.len() as u32,
@@ -1466,22 +1678,19 @@ mod tests {
                 }
             }
         }
-        let grid = SlantedGrid::posed_at(
-            &connectors,
-            SeatPose {
-                x: 0,
-                z: 0,
-                y_plates: 0,
-                rot: 0,
-            },
-        );
+        let grid = SlantedGrid::of(&connectors, &shapes()).posed(SeatPose {
+            x: 0,
+            z: 0,
+            y_plates: 0,
+            rot: 0,
+        });
         for qx in -3..=3 {
             for qy in -3..=3 {
                 for qz in -3..=3 {
                     let query = [centre[0] + qx, centre[1] + qy, centre[2] + qz];
-                    let from = query.map(|c| (f64::from(c) + 0.5) * JOINT_REACH_LDU);
+                    let from = query.map(|c| (f64::from(c) + 0.5) * GRID_REACH_LDU);
                     let mut seen = Vec::new();
-                    grid.cells.around(from, |entry| seen.push(entry.connector));
+                    grid.cells.around(from, |entry| seen.push(*entry));
                     let expected = connectors
                         .iter()
                         .filter(|c| {

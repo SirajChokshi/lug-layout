@@ -537,6 +537,7 @@ function WorldRow({
         )}
         <button
           type="button"
+          aria-label={`Rename ${item.name}`}
           data-action="rename-world"
           disabled={disabled || renaming}
           onClick={() => setRenaming(true)}
@@ -689,6 +690,7 @@ function VersionRow({
       <button
         type="button"
         aria-pressed={comparing}
+        aria-label={`${comparing ? "Stop comparing" : "Compare"} with ${version.name}`}
         onClick={() =>
           void editor.compareWithVersion(comparing ? null : version.version).then((done) => {
             if (done && !comparing) onCompare();

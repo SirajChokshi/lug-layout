@@ -41,11 +41,14 @@ import {
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { meshesSettled, NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
+  rectsOverlap,
+  roomRect,
   pointInRoom,
   regionHolds,
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  floorRects,
   SLOT_LIVE,
   type ChunkView,
   ownerAt,
@@ -397,6 +400,7 @@ import {
   posedColourPatches,
   type GlyphColourCells,
 } from "../sheets/glyph-colours.ts";
+import { noteLiesOver } from "../sheets/sheet-areas.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   CONNECTOR_SNAP,
@@ -580,6 +584,7 @@ import {
   modelSubject,
   oldPartSubject,
   partSubject,
+  planSubject,
   trackPieceSubject,
   trainSubject,
 } from "../outcomes/reason-subjects.ts";
@@ -4383,6 +4388,18 @@ function planRefusal(planName: string, { cause, reason }: RefusedClick): PlanOpe
   return { kind: cause !== null && IN_THE_WAY.has(cause.code) ? "overlaps" : "blocked", reason };
 }
 
+function overOtherPlans({ before, after }: PlanChange): { plan: Subject; over: Subject[] } {
+  const opened = after.regions.at(-1);
+  if (!opened) throw new Error("no plan was opened");
+  const room = roomRect(opened);
+  return {
+    plan: planSubject(opened.id, opened.name),
+    over: before.regions
+      .filter((region) => rectsOverlap(roomRect(region), room))
+      .map(({ id, name }) => planSubject(id, name)),
+  };
+}
+
 function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
 }
@@ -4433,8 +4450,8 @@ function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): st
   return [refId, colorId, x, z, yPlates, rot].join(" ");
 }
 
-function laidPieceKey({ ref, heading, position, yPlates, rise }: TrackRecordV2): string {
-  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0]);
+function laidPieceKey({ ref, heading, position, yPlates, rise, color }: TrackRecordV2): string {
+  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0, color ?? null]);
 }
 
 function modelView(model: PlacedModel): PlacedModelView {
@@ -4664,6 +4681,11 @@ function leavesHeldBack(left: ReadonlyArray<SelectionMember>): string {
 const STANDING_UNKNOWN = "what stands on the table isn't known until every model can be read";
 const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
+const COMPARE: OutcomeAction = { name: "Compare versions", done: "Comparing with" };
+const STOP_COMPARING: OutcomeAction = {
+  name: "Stop comparing",
+  done: "Stopped comparing with",
+};
 const DOESNT_FIT = "it doesn't fit there";
 const HELD_LEAD = /^It /u;
 const HELD_LEAD_AFTER_COLON = "it ";
@@ -4791,23 +4813,6 @@ interface LoopClosure {
 
 function placedKind(placed: PartCount): Subject["kind"] {
   return isLoosePart(placed) ? SUBJECT.loosePart : SUBJECT.placement;
-}
-
-function blockedStudsInTables(
-  blocks: ReadonlyArray<number>,
-  tables: ReadonlyArray<LduRect>,
-): number {
-  const blockedStuds = new Set<string>();
-  for (let b = 0; b < blocks.length; b += 4) {
-    const left = blocks[b] ?? 0;
-    const top = blocks[b + 1] ?? 0;
-    const inTable = tables.some(
-      (t) =>
-        left >= t.minX && top >= t.minZ && left + STUD_LDU <= t.maxX && top + STUD_LDU <= t.maxZ,
-    );
-    if (inTable) blockedStuds.add(`${left},${top}`);
-  }
-  return blockedStuds.size;
 }
 
 function fillSkips(
@@ -9797,8 +9802,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.pushUnsupported();
     this.reportClearance();
     this.publishTrainClearance();
-    this.refreshCrossings();
-    this.showMarkers();
+    if (!this.roadFollowUpsOwed) {
+      this.refreshCrossings();
+      this.showMarkers();
+    }
   };
 
   private crossingChecker: CrossingChecker | null = null;
@@ -12205,9 +12212,36 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private reportComparison(
+    action: OutcomeAction,
+    { version, name }: VersionComparison,
+    found: ReadonlyArray<Reason>,
+  ): void {
+    const subject = { kind: SUBJECT.world, id: `version ${version}`, name };
+    this.outcomes.report(
+      { ...action, object: `"${name}"` },
+      settleOutcome(
+        [{ kind: "extension", code: CHANGE.compared, subjects: [subject] }],
+        found,
+        "refused",
+      ),
+    );
+  }
+
   private showComparison(comparison: VersionComparison | null): void {
-    if (this.shownComparison === comparison) return;
+    const before = this.shownComparison;
+    if (before === comparison) return;
     this.shownComparison = comparison;
+    if (comparison === null) {
+      if (before !== null) this.reportComparison(STOP_COMPARING, before, []);
+    } else if (before?.version !== comparison.version) {
+      const { added, removed, moved } = comparison;
+      this.reportComparison(COMPARE, comparison, [
+        explained(
+          `${added.toLocaleString("en")} added, ${removed.toLocaleString("en")} removed, ${moved.toLocaleString("en")} moved`,
+        ),
+      ]);
+    }
     this.state = { ...this.state };
     for (const listener of this.listeners) listener();
   }
@@ -14155,7 +14189,7 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.frameVariants.sourceOf(placeable.id);
     const family = this.tippedFrom.get(held);
     const source = family?.source ?? held;
-    const tipping = family?.model ?? model;
+    const tipping = this.connected.get(source)?.model ?? family?.model ?? model;
     if (this.keepsUpright(placeable, model)) return false;
     const wanted = this.wantedTip(source, tipping);
     if (wanted === (family?.orientation ?? UPRIGHT)) {
@@ -22642,7 +22676,10 @@ export class Editor implements IEditor, IEditedWorld {
     const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
     const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
     if (summary === null || serial === null) return null;
-    const plan = edit.plan && planEditOutcome(edit.plan, this.planBoxes());
+    const plan =
+      edit.plan && summary.kind !== "open-plan"
+        ? planEditOutcome(edit.plan, this.planBoxes())
+        : null;
     const changes = [
       ...(plan ? plan.changes : editChanges(edit, this.subjectNames, this.joiningPins)),
       ...(extra?.changes ?? []),
@@ -22658,7 +22695,10 @@ export class Editor implements IEditor, IEditedWorld {
     const object = extra?.object;
     const action = plan
       ? plan.action
-      : { ...editAction(summary), ...(object !== undefined && { object }) };
+      : {
+          ...editAction(summary, edit, this.subjectNames),
+          ...(object !== undefined && { object }),
+        };
     if (edit.step === "do") {
       this.stepTitles.set(serial, actionLabel(action, outcome));
       return this.outcomes.report(action, outcome);
@@ -25138,7 +25178,6 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const regions = tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]);
-    const blocked: number[] = [];
     const models = this.placed.models();
     let footingLength = 1;
     for (const model of models) footingLength += 5 + model.placeable.partBoxes.length;
@@ -25157,7 +25196,6 @@ export class Editor implements IEditor, IEditedWorld {
       at += parts.length;
     }
     const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
-    const excluded: number[] = [];
     const topsInput: TilingTops | null = tops
       ? {
           ...tops,
@@ -25170,106 +25208,89 @@ export class Editor implements IEditor, IEditedWorld {
       : null;
     const layer = this.layers.activeLayer();
     const cover = this.tableCover;
-    let requests: PlacementRequest[] = [];
+    this.layoutLink.tilingFill(
+      {
+        held: [held.cells.width, held.cells.depth],
+        regions,
+        blocked: [],
+        plates: sizes,
+        excluded: [],
+        limit: MAX_FILL_TILES + 1,
+        footing,
+        outlines: this.trackWorld.drawing()?.laidOutlines(held.box.max[1]) ?? [],
+        ...(topsInput ? { tops: topsInput } : {}),
+      },
+      cover,
+    );
+    if (cover.tiles.length / TILING_TILE_WORDS > MAX_FILL_TILES) {
+      const reason = `This table fill needs more than ${MAX_FILL_TILES.toLocaleString("en")} tiles, the most for one fill. Use larger plates or fill a smaller area.`;
+      this.update({
+        fillDraft: null,
+        lastFill: { item: held.id, placed: 0, refused: 0, alreadyThere: 0, reason },
+      });
+      reportRefused(this.outcomes, FILL, explained(reason));
+      return;
+    }
+    const requests: PlacementRequest[] = [];
     let heldCount = 0;
     let other = 0;
     let refused = 0;
     let dropped = 0;
     let cause: Reason | null = null;
     let refusal: string | null = null;
-    let blockedBare = 0;
-    for (let retrying = false; ; retrying = true) {
-      this.layoutLink.tilingFill(
-        {
-          held: [held.cells.width, held.cells.depth],
-          regions,
-          blocked,
-          plates: sizes,
-          excluded,
-          limit: MAX_FILL_TILES + 1,
-          footing,
-          ...(topsInput ? { tops: topsInput } : {}),
-        },
-        cover,
-      );
-      if (cover.tiles.length / TILING_TILE_WORDS > MAX_FILL_TILES) {
-        const reason = `This table fill needs more than ${MAX_FILL_TILES.toLocaleString("en")} tiles, the most for one fill. Use larger plates or fill a smaller area.`;
-        this.update({
-          fillDraft: null,
-          lastFill: { item: held.id, placed: 0, refused: 0, alreadyThere: 0, reason },
-        });
-        reportRefused(this.outcomes, FILL, explained(reason));
-        return;
-      }
-      requests = [];
-      heldCount = 0;
-      other = 0;
-      refused = 0;
-      dropped = 0;
-      const rejects: number[] = [];
-      const blocks: number[] = [];
-      let pending = 0;
-      for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
-        try {
-          const plate = plates[cover.tiles[t] ?? -1];
-          if (!plate) continue;
-          const x = (cover.tiles[t + 1] ?? 0) + plate.offsetX;
-          const z = (cover.tiles[t + 2] ?? 0) + plate.offsetZ;
-          const check = this.checkPlacement(
-            plate.placeable,
+    let pending = 0;
+    for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
+      try {
+        const plate = plates[cover.tiles[t] ?? -1];
+        if (!plate) continue;
+        const x = (cover.tiles[t + 1] ?? 0) + plate.offsetX;
+        const z = (cover.tiles[t + 2] ?? 0) + plate.offsetZ;
+        const check = this.checkPlacement(
+          plate.placeable,
+          x,
+          z,
+          plate.rot,
+          this.downRayAt(x, z),
+          this.placedRoads,
+          RESTS_ON_TABLE_Y_PLATES,
+        );
+        if (placementRefused(check, "refused")) {
+          refused++;
+          dropped += plate.wide * plate.deep;
+          if (refusal === null) {
+            const why = placementRefusal(check, "refused");
+            cause =
+              why !== null && typeof why !== "string"
+                ? ledBy(why, memberSubject(plate.placeable.label))
+                : null;
+            refusal = cause
+              ? reasonText(cause, { location: this.location })
+              : typeof why === "string"
+                ? why
+                : "it doesn't fit there";
+          }
+          continue;
+        }
+        if (plate.refId === this.activeRefId) heldCount++;
+        else other++;
+        requests.push({
+          placement: null,
+          to: {
+            refId: plate.refId,
+            colorId: plate.placeable.worldColor,
             x,
             z,
-            plate.rot,
-            this.downRayAt(x, z),
-            this.placedRoads,
-          );
-          if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
-            refused++;
-            if (refusal === null) {
-              const why = placementRefusal(check, "refused");
-              cause =
-                why !== null && typeof why !== "string"
-                  ? ledBy(why, memberSubject(plate.placeable.label))
-                  : null;
-              refusal = cause
-                ? reasonText(cause, { location: this.location })
-                : typeof why === "string"
-                  ? why
-                  : "it doesn't fit there";
-            }
-            const left = x - plate.offsetX;
-            const top = z - plate.offsetZ;
-            dropped += plate.wide * plate.deep;
-            if (!retrying && !this.banRefusedAt(plates, plate, left, top, rejects)) {
-              blocks.push(left, top, left + STUD_LDU, top + STUD_LDU);
-            }
-            continue;
-          }
-          if (plate.refId === this.activeRefId) heldCount++;
-          else other++;
-          requests.push({
-            placement: null,
-            to: {
-              refId: plate.refId,
-              colorId: plate.placeable.worldColor,
-              x,
-              z,
-              yPlates: check.yPlates,
-              rot: plate.rot,
-              layer,
-              group: null,
-            },
-          });
-        } catch (error) {
-          if (!isLayoutPending(error) || ++pending >= 128) throw error;
-        }
+            yPlates: check.yPlates,
+            rot: plate.rot,
+            layer,
+            group: null,
+          },
+        });
+      } catch (error) {
+        if (!isLayoutPending(error) || ++pending >= 128) throw error;
       }
-      if (pending > 0) throw LAYOUT_PENDING;
-      if (retrying || (rejects.length === 0 && blocks.length === 0)) break;
-      for (const word of rejects) excluded.push(word);
-      for (const word of blocks) blocked.push(word);
-      blockedBare += blockedStudsInTables(blocks, tables);
     }
+    if (pending > 0) throw LAYOUT_PENDING;
     const there = topsInput ? (cover.existing ?? 0) : this.platesAlreadyOn(tables);
     const result: FillResult = {
       item: held.id,
@@ -25280,42 +25301,12 @@ export class Editor implements IEditor, IEditedWorld {
         requests.length === 0 && there === 0
           ? (refusal ?? `No whole ${held.label} fits there.`)
           : refusal,
-      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped + blockedBare },
+      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped },
     };
     const extra = fillSkips(result, cause, held);
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra, this.fillJoins(requests));
     else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
-  }
-
-  private banRefusedAt(
-    plates: ReadonlyArray<TilingPlate>,
-    refusedPlate: TilingPlate,
-    left: number,
-    top: number,
-    bans: number[],
-  ): boolean {
-    let open = false;
-    for (let k = 0; k < plates.length; k++) {
-      const plate = plates[k];
-      if (!plate || plate.wide > refusedPlate.wide || plate.deep > refusedPlate.deep) continue;
-      const x = left + plate.offsetX;
-      const z = top + plate.offsetZ;
-      const check = this.checkPlacement(
-        plate.placeable,
-        x,
-        z,
-        plate.rot,
-        this.downRayAt(x, z),
-        this.placedRoads,
-      );
-      if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
-        bans.push(left, top, k);
-      } else {
-        open = true;
-      }
-    }
-    return open;
   }
 
   private platesAlreadyOn(tables: ReadonlyArray<LduRect>): number {
@@ -26583,56 +26574,47 @@ export class Editor implements IEditor, IEditedWorld {
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
     const notes = bottomLayerFirst(this.annotations.records(), (note) => note.layer, layers);
-    return notes.flatMap((note): SheetNote[] => {
-      if (layers.isHidden(note.layer)) return [];
-      switch (note.kind) {
-        case "zone":
-          return [
-            {
-              kind: "zone",
-              name: note.name,
-              owner:
-                note.owner === undefined
-                  ? null
-                  : (this.roster.contributor(note.owner)?.name ?? null),
-              color: note.color,
-              outline: note.outline,
-            },
-          ];
-        case "text":
-          return [
-            {
-              kind: "text",
-              text: note.text,
-              color: note.color,
-              x: note.x,
-              z: note.z,
-              rot: note.rot,
-              heightLdu: note.heightStuds * STUD_LDU,
-            },
-          ];
-        case "ruler": {
-          const span = rulerSpan(note);
-          return [
-            {
-              kind: "ruler",
-              color: note.color,
-              from: [span.ax, span.az],
-              to: [span.bx, span.bz],
-              length: rulerText(span),
-            },
-          ];
-        }
-        case "legend":
-          return [
-            { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries },
-          ];
-        default: {
-          const unhandled: never = note;
-          throw new Error(`unhandled note ${String(unhandled)}`);
-        }
+    return notes.filter((note) => !layers.isHidden(note.layer)).map((note) => this.sheetNote(note));
+  }
+
+  private sheetNote(note: NoteRecordV2): SheetNote {
+    switch (note.kind) {
+      case "zone":
+        return {
+          kind: "zone",
+          name: note.name,
+          owner:
+            note.owner === undefined ? null : (this.roster.contributor(note.owner)?.name ?? null),
+          color: note.color,
+          outline: note.outline,
+        };
+      case "text":
+        return {
+          kind: "text",
+          text: note.text,
+          color: note.color,
+          x: note.x,
+          z: note.z,
+          rot: note.rot,
+          heightLdu: note.heightStuds * STUD_LDU,
+        };
+      case "ruler": {
+        const span = rulerSpan(note);
+        return {
+          kind: "ruler",
+          color: note.color,
+          from: [span.ax, span.az],
+          to: [span.bx, span.bz],
+          length: rulerText(span),
+        };
       }
-    });
+      case "legend":
+        return { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries };
+      default: {
+        const unhandled: never = note;
+        throw new Error(`unhandled note ${String(unhandled)}`);
+      }
+    }
   }
 
   inOpenWorld<T>(read: () => Promise<T>): Promise<T> {
@@ -33459,6 +33441,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.camera.setDistance(distanceLdu);
   }
 
+  async trackSupportLoaded(): Promise<void> {
+    if (this.trackWorld.records().length > 0) await this.loadedSupport();
+  }
+
   planContents(planId: string): Decoded<PlanContents> {
     const region = this.plans.plans().find((plan) => plan.id === planId);
     if (!region) return { ok: false, issues: [{ path: "plan", message: "is no longer open" }] };
@@ -33466,7 +33452,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (unchecked)
       return { ok: false, issues: [{ path: region.name, message: unchecked.message }] };
     const { models, pieces } = this.planMembers(planId);
-    const unheld = this.unheldInPlan(region.name, models);
+    const unheld = this.unheldInPlan(region.name, models, pieces);
     if (unheld) return { ok: false, issues: [unheld] };
     const vehicles = uniquePlaceables(this.vehiclesOf(this.trainsInPlan(planId)));
     const imported = this.importCredits(placeablesOf(models), "save the plan");
@@ -33475,6 +33461,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { ok: false, issues: [...issuesOf(imported), ...issuesOf(trainImports)] };
     }
     const records = this.memberRecords(models, pieces);
+    const missing = this.missingFrom(planId);
     return {
       ok: true,
       value: {
@@ -33484,9 +33471,68 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
-        missing: this.missingFrom(planId),
-        labelsLeft: this.labelsAmong(models, pieces),
+        missing,
+        labelsLeft: {
+          ...this.labelsAmong(models, pieces),
+          notes: this.notesLeftBy(planId),
+          ...this.stationsOn(
+            [...records.placements, ...(missing?.placements ?? [])],
+            [...records.track, ...(missing?.track ?? [])],
+          ),
+        },
       },
+    };
+  }
+
+  private notesLeftBy(planId: string): NoteRecordV2["kind"][] {
+    const plans = this.plans
+      .plans()
+      .map((region) => ({ id: region.id, floors: floorRects(region) }));
+    return this.annotations
+      .records()
+      .map((note) => this.sheetNote(note))
+      .filter((note) => {
+        const under = plans.filter(({ floors }) =>
+          floors.some((floor) => noteLiesOver(note, floor)),
+        );
+        return under.length === 0 || under.some(({ id }) => id === planId);
+      })
+      .map(({ kind }) => kind);
+  }
+
+  private stationsOn(
+    placements: ReadonlyArray<
+      Pick<PlacementRecordV2, "ref" | "color" | "x" | "z" | "yPlates" | "rot">
+    >,
+    track: ReadonlyArray<Pick<TrackRecordV2, "ref" | "heading" | "position" | "yPlates">>,
+  ): Pick<MemberLabels, "stations" | "signals"> {
+    if (this.stationList.length === 0 && this.signalList.length === 0) {
+      return { stations: 0, signals: 0 };
+    }
+    const kept = new Set([
+      ...placements.map(({ ref, color, x, z, yPlates, rot }) =>
+        JSON.stringify([ref, color, x, z, yPlates, rot]),
+      ),
+      ...track.map(({ ref, heading, position, yPlates }) =>
+        JSON.stringify([ref, heading, position, yPlates]),
+      ),
+    ]);
+    const holdsModel = ({ ref, color, x, z, yPlates, rot }: PlacementRecordV2): boolean =>
+      kept.has(JSON.stringify([this.currentRef(ref), color, x, z, yPlates, rot]));
+    return {
+      stations: this.stationList.filter(({ piece }) =>
+        piece.on === "track"
+          ? kept.has(
+              JSON.stringify([
+                this.currentPieceRef(piece.ref),
+                piece.heading,
+                piece.position,
+                piece.yPlates,
+              ]),
+            )
+          : holdsModel(piece),
+      ).length,
+      signals: this.signalList.filter(holdsModel).length,
     };
   }
 
@@ -33511,19 +33557,31 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsAmong(
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<number>,
-  ): MemberLabels {
+  ): Omit<MemberLabels, "notes" | "stations" | "signals"> {
     const members: ReadonlyArray<SelectionMember> = [
       ...models.map((model) => ({ kind: "model", model }) as const),
       ...pieces.map((placement) => ({ kind: "track", placement }) as const),
     ];
     const groups = new Set(members.flatMap((member) => this.grouping.outermostOf(member) ?? []));
+    const layers = new Set(members.map((member) => this.memberLayer(member) ?? BASE_LAYER_ID));
+    layers.delete(BASE_LAYER_ID);
     const handles = models.map(({ handle }) => handle);
+    const drawing = this.trackWorld.drawing();
     return {
       names: handles.filter(({ name }) => name !== null).length,
       builders: handles.filter(
         ({ owner, group }) => builderOf(owner, group, this.groupTable) !== null,
       ).length,
+      trackBuilders:
+        drawing === null
+          ? 0
+          : pieces.filter(
+              (piece) =>
+                builderOf(drawing.pieceOwner(piece), drawing.pieceGroup(piece), this.groupTable) !==
+                null,
+            ).length,
       groups: groups.size,
+      layers: layers.size,
     };
   }
 
@@ -33783,9 +33841,14 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private unheldInPlan(planName: string, members: ReadonlyArray<PlacedModel>): Issue | null {
+  private unheldInPlan(
+    planName: string,
+    members: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<number>,
+  ): Issue | null {
     const around = boxAround(members.map((model) => model.box));
     if (around === null) return null;
+    this.syncLaidTrack();
     const inside = new Set(members);
     const near = new Set(
       this.placed.models().filter((model) => !inside.has(model) && boxesTouch(model.box, around)),
@@ -33801,7 +33864,8 @@ export class Editor implements IEditor, IEditedWorld {
           "rests only on models outside the plan, so it wouldn't be held where the plan opens. Widen the plan to take in what it rests on, or move it",
       };
     }
-    if (!members.some(standsOnTable)) {
+    const laid = new Set(this.laidSupportsOf(pieces).map((support) => support.owner));
+    if (!members.some((model) => standsOnTable(model) || this.standsOnLaid(model, laid))) {
       return {
         path: planName,
         message:
@@ -33919,21 +33983,22 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { models, pieces } };
   }
 
-  async addPlan({ plan, shards, missing }: StoredPlan): Promise<PlanOpening> {
-    const stored = await this.storedMembers(shards);
+  async addPlan(storedPlan: StoredPlan): Promise<PlanOpening> {
+    const stored = await this.storedMembers(storedPlan.shards);
     if (!stored.ok) return { kind: "refused", issues: stored.issues };
-    let opening: PlanOpening = { kind: "opened" };
+    if (stored.value.pieces.length > 0) await this.loadedSupport();
+    let opening: PlanOpening | null = null;
     const dropped = await this.whenLayoutAnswers(() => {
-      opening = this.openStoredPlan(plan, shards, stored.value, missing);
+      opening = this.openStoredPlan(storedPlan, stored.value);
     });
-    return dropped === null ? opening : { kind: "blocked", reason: dropped };
+    if (dropped !== null) return { kind: "blocked", reason: dropped };
+    if (opening === null) throw new Error("the plan file was neither opened nor refused");
+    return opening;
   }
 
   private openStoredPlan(
-    plan: StoredPlan["plan"],
-    shards: StoredPlan["shards"],
+    { plan, shards, missing, event }: StoredPlan,
     { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
-    missing: StoredPlan["missing"],
   ): PlanOpening {
     const modelPoses = models.map((member) => member.pose);
     const targets = { modelPoses, piecePoses: pieces.map((piece) => piece.pose) };
@@ -33961,6 +34026,7 @@ export class Editor implements IEditor, IEditedWorld {
             })),
           }
         : null;
+    const adopted = event && this.events.event() === null ? { before: null, after: event } : null;
     const planLayer = this.planLayerFor(change);
     const opened = this.history.commit(
       "open-plan",
@@ -33972,13 +34038,23 @@ export class Editor implements IEditor, IEditedWorld {
         ? { before: this.leftOut, after: [...this.leftOut, ...missing.leftOut] }
         : null,
       [],
-      unloaded
-        ? { ...(planLayer ?? { notes: null, layers: null, event: null }), unloaded }
+      unloaded || adopted
+        ? {
+            notes: null,
+            layers: planLayer?.layers ?? null,
+            event: adopted,
+            ...(unloaded && { unloaded }),
+          }
         : planLayer,
     );
-    this.show(opened, performance.now());
-    if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
-    return { kind: "opened" };
+    const opening: PlanOpening = { kind: "opened", ...overOtherPlans(change) };
+    try {
+      this.show(opened, performance.now());
+      if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
+    return opening;
   }
 
   private holdsExactly(

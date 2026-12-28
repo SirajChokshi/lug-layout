@@ -147,8 +147,11 @@ function blockerAt(clearance: TrackClearance, x: number, z: number): number {
 
 function coveringAt(clearance: TrackClearance, x: number, z: number): number[] {
   const ids: number[] = [];
-  clearance.coveringIds(x, z, ids);
-  return ids;
+  for (;;) {
+    const id = clearance.blocker(PROBE, PROBE_BOX, 0, x, z, NO_OBSTACLE, NO_OBSTACLE, ids);
+    if (id === NO_OBSTACLE) return ids;
+    ids.push(id);
+  }
 }
 
 async function toldWhenBuiltAgain(count: number) {
@@ -160,13 +163,13 @@ async function toldWhenBuiltAgain(count: number) {
   const [requests = []] = sent;
   const all = requests.flatMap(outlinesTold).length;
   requests.length = 0;
-  const between: Rect = [5, 5];
+  const between: Rect = [0, RECT_LDU];
   const middle = count / 2;
   const second = clearanceOf(drag, [...rects.slice(0, middle), between, ...rects.slice(middle)]);
-  const over = await answered(link, () => coveringAt(second, 10, 10));
+  const over = await answered(link, () => blockerAt(second, 10, RECT_LDU + 10));
   return {
     first: all === count,
-    over: over.length,
+    over: over === middle,
     told: requests.flatMap(outlinesTold).length,
     messages: requests.length,
   };
@@ -174,7 +177,7 @@ async function toldWhenBuiltAgain(count: number) {
 
 it("tells the layout worker only the outline that is new when a clearance is built again with one more in the middle, however many are in it", async () => {
   const few = await toldWhenBuiltAgain(FEW);
-  expect(few).toEqual({ first: true, over: 2, told: 1, messages: 1 });
+  expect(few).toEqual({ first: true, over: true, told: 1, messages: 1 });
   expect(await toldWhenBuiltAgain(MANY)).toEqual(few);
 });
 
