@@ -1,19 +1,16 @@
-import type {
-  IEditor,
-  ILayerService,
-  SelectKinds,
-  SelectShape,
-  SelectionFilter,
+import {
+  SELECT_KINDS_LABEL,
+  type IEditor,
+  type ILayerService,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { InspectorSection } from "./inspector-section.tsx";
 import { useId, useSyncExternalStore } from "react";
 
-const KINDS: ReadonlyArray<{ readonly kinds: SelectKinds; readonly label: string }> = [
-  { kinds: "everything", label: "Everything" },
-  { kinds: "track", label: "Track" },
-  { kinds: "models", label: "Models" },
-];
+const KINDS: ReadonlyArray<SelectKinds> = ["everything", "track", "models"];
 
 const SHAPES: ReadonlyArray<{ readonly shape: SelectShape; readonly label: string }> = [
   { shape: "box", label: "Box" },
@@ -28,7 +25,7 @@ const SHAPE_HINTS: Readonly<Record<SelectShape, string>> = {
 const ANY_LAYER = "";
 
 function legendOf(filter: SelectionFilter, layerName: string | null): string {
-  const kinds = KINDS.find((entry) => entry.kinds === filter.kinds)?.label ?? "";
+  const kinds = SELECT_KINDS_LABEL[filter.kinds];
   const shape = SHAPES.find((entry) => entry.shape === filter.shape)?.label ?? "";
   return [kinds, layerName, shape].filter((part) => part !== null && part !== "").join(" · ");
 }
@@ -60,7 +57,7 @@ export function SelectFilterPanel({
       glance={legendOf(filter, layerName)}
     >
       <div className="selection-segment" role="group" aria-label="Pick">
-        {KINDS.map(({ kinds, label }) => (
+        {KINDS.map((kinds) => (
           <button
             key={kinds}
             type="button"
@@ -68,7 +65,7 @@ export function SelectFilterPanel({
             aria-pressed={filter.kinds === kinds}
             onClick={() => choose({ kinds })}
           >
-            {label}
+            {SELECT_KINDS_LABEL[kinds]}
           </button>
         ))}
       </div>
