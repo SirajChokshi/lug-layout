@@ -178,6 +178,20 @@ fn outward(b: &StudBox) -> f64 {
     }
 }
 
+fn scale(t: &Transform, column: usize) -> f64 {
+    (t[column] * t[column] + t[4 + column] * t[4 + column] + t[8 + column] * t[8 + column]).sqrt()
+}
+
+fn stud_axis(t: &Transform, b: &StudBox) -> i8 {
+    let along = scale(t, 1);
+    let unit = |factor: f64| (factor - 1.0).abs() <= IDENTIFY_ACCEPTED_LDU;
+    if along > 1.0 && !unit(along) && unit(scale(t, 0)) && unit(scale(t, 2)) {
+        identify_direction(t, [0.0, outward(b) / along, 0.0])
+    } else {
+        identify_direction(t, [0.0, outward(b), 0.0])
+    }
+}
+
 fn base(b: &StudBox) -> f64 {
     if outward(b) > 0.0 {
         b[1]
@@ -239,7 +253,7 @@ fn part_lines(studs: &[PartStud], part: &PartConnectors, primitives: &[StudBox])
             continue;
         };
         let t = &stud.matrix;
-        let axis = identify_direction(t, [0.0, outward(b), 0.0]);
+        let axis = stud_axis(t, b);
         if axis == AXIS_FREE {
             continue;
         }
@@ -251,6 +265,12 @@ fn part_lines(studs: &[PartStud], part: &PartConnectors, primitives: &[StudBox])
         let at = point[d];
         let from = low_sixteenths(solid[d]);
         let to = high_sixteenths(solid[d + 3]);
+        let height = (b[4] - b[1]) * PER_LDU;
+        let under_the_tip = if axis & 1 == 0 {
+            to - height
+        } else {
+            from + height
+        };
         let (u, v) = (point[across_u(d)], point[across_v(d)]);
         let mut e = lines.first(d as i32, u, v);
         while lines.holds(e, d as i32, u, v) {
@@ -262,7 +282,10 @@ fn part_lines(studs: &[PartStud], part: &PartConnectors, primitives: &[StudBox])
             }
             out.line_connector.push(c);
             let connector = &part.connectors[c as usize];
-            if along == f64::from(at) && connector.axis == axis && connector.gender == GENDER_MALE {
+            if (along == f64::from(at) || along == under_the_tip)
+                && connector.axis == axis
+                && connector.gender == GENDER_MALE
+            {
                 *out.male.last_mut().expect("a stud was pushed") = c as i32;
             }
         }
@@ -299,7 +322,7 @@ pub fn build_studs(
                 continue;
             };
             let t = compose(&input.matrices[i], &stud.matrix);
-            let axis = identify_direction(&t, [0.0, outward(b), 0.0]);
+            let axis = stud_axis(&t, b);
             if axis == AXIS_POS_Y
                 && identify_point(&t, [0.0, base(b), 0.0])
                     .is_some_and(|point| cell_centre(point[0]) && cell_centre(point[2]))
@@ -409,6 +432,48 @@ mod tests {
         );
         assert_eq!(built.line_start, vec![0, 1]);
         assert_eq!(built.line_connector, vec![1]);
+    }
+
+    #[test]
+    fn a_stretched_stud_stands_along_its_axis_and_mates_through_the_connector_under_its_tip() {
+        let parts = vec![PartConnectors {
+            connectors: vec![PartConnector {
+                gender: GENDER_MALE,
+                axis: AXIS_POS_Y,
+                sixteenths: [0, 128, 0],
+            }],
+        }];
+        let studs = vec![Some(vec![PartStud {
+            primitive: 0,
+            matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        }])];
+        let input = ModelInput {
+            part: vec![0, 0],
+            matrices: vec![
+                [1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 10.0],
+                ON_ITS_SIDE,
+            ],
+        };
+        let model = vec![ModelConnector {
+            shape: 0,
+            gender: GENDER_MALE,
+            source: 0,
+            status: 0,
+            origin: [448, 0, 0],
+            axis: 0,
+            instance: 1,
+            connector: 0,
+        }];
+        let built = build_studs(&parts, &studs, &[STUD], &input, &[0, 0], &model);
+        assert_eq!(
+            built.studs,
+            vec![ModelStud {
+                instance: 1,
+                solid: [320, -96, -96, 512, 96, 96],
+                axis: 0,
+            }]
+        );
+        assert_eq!(built.line_connector, vec![0]);
     }
 
     #[test]

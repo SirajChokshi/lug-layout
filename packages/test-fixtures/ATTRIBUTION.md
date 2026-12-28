@@ -2107,6 +2107,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/4346p03b.dat` | ~Pattern Mail without Border | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4346s01.dat` | ~Container Box 2 x 2 x 2 Door with Slot without Front Face | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/43722as01.dat` | ~Wing 2 x 3 Right without Chamfer without Studs and Top Face | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/43722s01.dat` | ~Wing 2 x 3 Right without Studs and Top Face | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/43822as1.dat` | ~Sticker Train Fan Segment | Tony Hafner [hafhead] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/43967s00.dat` | ~Train Door 1 x 4 x 5 Left Common Geometry | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/44301s01.dat` | ~Hinge Plate 1 x 2 Locking with Single Finger on End Vertical - Common Geometry | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |

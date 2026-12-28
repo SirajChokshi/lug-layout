@@ -33,7 +33,7 @@ fn turn(a: Point, b: Point, c: Point) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-fn area(points: &[Point]) -> f64 {
+pub(crate) fn area(points: &[Point]) -> f64 {
     let mut twice = 0.0;
     for (k, a) in points.iter().enumerate() {
         let b = points[(k + 1) % points.len()];
@@ -116,7 +116,7 @@ fn overlap(a: &[Point], b: &[Point], closed: bool) -> bool {
     })
 }
 
-fn clip(points: &[Point], a: Point, b: Point, shift: f64) -> Vec<Point> {
+pub(crate) fn clip(points: &[Point], a: Point, b: Point, shift: f64) -> Vec<Point> {
     let span = length(sub(b, a));
     let side = |p: Point| turn(a, b, p) / span - shift;
     let mut out = Vec::with_capacity(points.len() + 1);
