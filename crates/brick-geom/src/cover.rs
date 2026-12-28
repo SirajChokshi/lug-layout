@@ -568,6 +568,19 @@ impl Cover {
         }
     }
 
+    pub fn entirely_beyond(&self, subjects: &[Rect], by: f64) -> bool {
+        !subjects.is_empty()
+            && subjects.iter().all(|subject| {
+                subject.values().iter().all(|value| value.is_finite())
+                    && self.covers.iter().all(|cover| {
+                        subject.min_x > cover.max_x + by
+                            || subject.max_x < cover.min_x - by
+                            || subject.min_z > cover.max_z + by
+                            || subject.max_z < cover.min_z - by
+                    })
+            })
+    }
+
     fn overlaps_any(&self, subject: Rect) -> bool {
         self.covers.iter().any(|&cover| subject.meets(cover))
     }
