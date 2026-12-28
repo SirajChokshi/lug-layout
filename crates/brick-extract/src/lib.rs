@@ -14,9 +14,11 @@ mod meta;
 mod primitive;
 mod profile;
 mod records;
+pub mod seats;
 mod shadow;
 mod solid;
 pub mod spheres;
+mod stretched;
 pub mod technic;
 
 use std::collections::{HashMap, HashSet};
@@ -43,6 +45,8 @@ pub use records::{
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
 pub use technic::TechnicPrimitives;
+
+use stretched::Stretched;
 
 const UNIT_SCALE_TOLERANCE: f64 = 1e-3;
 const ROTATION_DUST: f64 = 1e-9;
@@ -212,6 +216,7 @@ pub struct Extraction {
     pub curated: bool,
     pub issues: Vec<Issue>,
     pub withheld: Vec<WithheldFace>,
+    pub(crate) stretched: Vec<Stretched>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,9 +256,13 @@ pub(crate) fn placed(connector: &Connector, at: &Affine) -> Connector {
     }
 }
 
+fn scale_of(placement: &Affine) -> Vec3 {
+    [0, 1, 2].map(|c| length(column(placement, c)))
+}
+
 fn finished(connector: &Connector, issues: &mut Vec<Issue>) -> Connector {
     let p = &connector.placement;
-    let scale = [0, 1, 2].map(|c| length(column(p, c)));
+    let scale = scale_of(p);
     let mut m = p.m;
     for (c, factor) in scale.iter().enumerate() {
         if *factor > 0.0 {
@@ -574,11 +583,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
                 curated: false,
                 issues: Vec::new(),
                 withheld: Vec::new(),
+                stretched: Vec::new(),
             };
         }
         let mut extraction = self.shadow.snaps(path);
         self.inferred
             .promote_grouped_balls(path, &mut extraction.connectors);
+        stretched::root_stretched_studs(&mut self.inferred, path, &mut extraction);
         self.withhold_undrawn_plugs(path, &mut extraction);
         let (primitive, mut issues) = self.primitives.connectors(path);
         issues.retain(|issue| !matches!(issue, Issue::UndrawnHoleInterior { .. }));

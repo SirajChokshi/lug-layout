@@ -885,6 +885,29 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         !above.depth.is_finite() || above.faces_probe == Some(true)
     }
 
+    pub(super) fn is_stud(&self, face: &MatingFace) -> bool {
+        matches!(face.sections.as_slice(), [section]
+            if section.code == ROUND
+                && identifies(section.size - self.probe.radius)
+                && identifies(section.length - self.probe.reach))
+    }
+
+    pub(super) fn stands_above_its_foot(
+        &mut self,
+        path: &str,
+        foot: &MatingFace,
+        rise: f64,
+    ) -> bool {
+        let prepared = self.prepare(path);
+        let (Some(solid), Some(probe)) = (&prepared.solid, plug_probe(foot)) else {
+            return false;
+        };
+        let around_the_stud = (self.probe.radius, HALF_GRID_LDU);
+        let body_faces = |height: f64| solid.stands_on(&probe, height, around_the_stud, 1.0);
+        let seat = probe.entrance[probe.axis] + probe.inward * rise;
+        body_faces(rise) || (!body_faces(0.0) && sixteenths(seat).is_some())
+    }
+
     pub fn open(&mut self, path: &str, candidates: Vec<Connector>) -> Inference {
         let prepared = self.prepare(path);
         let mut inference = Inference::default();
@@ -2539,9 +2562,10 @@ fn rooted(solid: &Solid, run: &Run) -> (bool, bool) {
         entrance: point_on(run.axis, run.center, run.from),
         radius: run.radius,
     };
+    let rim = (run.radius, run.radius);
     (
-        solid.stands_on(&probe, 0.0, run.radius, 1.0),
-        solid.stands_on(&probe, run.to - run.from, run.radius, -1.0),
+        solid.stands_on(&probe, 0.0, rim, 1.0),
+        solid.stands_on(&probe, run.to - run.from, rim, -1.0),
     )
 }
 

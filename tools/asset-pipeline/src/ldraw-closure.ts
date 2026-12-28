@@ -35,27 +35,39 @@ function text(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes);
 }
 
+export function directoryFiles(directory: string): LdrawFiles {
+  return {
+    async read(paths) {
+      const found = new Map<string, Uint8Array>();
+      for (const path of paths) {
+        const bytes = await readFile(join(directory, path)).catch(() => undefined);
+        if (bytes !== undefined) found.set(path, bytes);
+      }
+      return found;
+    },
+  };
+}
+
 class ShadowPins {
   readonly files = new Map<string, Uint8Array>();
   private readonly shadow: LdrawFiles;
+  private readonly patches: LdrawFiles;
   private readonly tried = new Set<string>();
 
-  constructor(shadow: LdrawFiles) {
+  constructor(shadow: LdrawFiles, patches: LdrawFiles) {
     this.shadow = shadow;
+    this.patches = patches;
   }
 
   async pin(paths: ReadonlyArray<string>): Promise<string[]> {
     const fresh = [...new Set(paths)].filter((path) => !this.tried.has(path));
     for (const path of fresh) this.tried.add(path);
     const found = await this.shadow.read(fresh);
-    const includes: string[] = [];
-    for (const path of fresh) {
-      const bytes = found.get(path);
-      if (bytes === undefined) continue;
-      this.files.set(path, bytes);
-      includes.push(...snapIncludeReferences(parseLdraw(text(bytes))));
-    }
-    return includes;
+    for (const [path, bytes] of found) this.files.set(path, bytes);
+    const patched = await this.patches.read(fresh);
+    return [...found.values(), ...patched.values()].flatMap((bytes) =>
+      snapIncludeReferences(parseLdraw(text(bytes))),
+    );
   }
 }
 
@@ -101,9 +113,10 @@ export async function bundleClosure(
   roots: BundleClosureRoots,
   library: LdrawFiles,
   shadow: LdrawFiles,
+  patches: LdrawFiles,
 ): Promise<ClosureFiles> {
   const files = new Map<string, Uint8Array>();
-  const pins = new ShadowPins(shadow);
+  const pins = new ShadowPins(shadow, patches);
   await pins.pin([CONNECTIVITY_LICENSE]);
   const config = await library.read(roots.config);
   for (const path of roots.config) {
@@ -147,7 +160,8 @@ export async function geometryClosure(
   references: ReadonlyArray<string>,
   library: LdrawFiles,
 ): Promise<ReadonlyMap<string, Uint8Array>> {
-  return (await bundleClosure({ config: [], references }, library, NO_CONNECTIVITY)).files;
+  const roots = { config: [], references };
+  return (await bundleClosure(roots, library, NO_CONNECTIVITY, NO_CONNECTIVITY)).files;
 }
 
 export async function auditClosure(
@@ -158,7 +172,7 @@ export async function auditClosure(
 ): Promise<AuditClosureFiles> {
   const files = new Map<string, Uint8Array>();
   const absentParts: string[] = [];
-  const pins = new ShadowPins(shadow);
+  const pins = new ShadowPins(shadow, NO_CONNECTIVITY);
   await pins.pin([CONNECTIVITY_LICENSE]);
   const seedSet = new Set(seeds);
   const seen = new Set<string>();

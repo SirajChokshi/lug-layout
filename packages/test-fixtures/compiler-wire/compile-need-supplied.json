@@ -2607,6 +2607,1016 @@
               },
               "part": "2879",
               "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "parts/s/43722s01",
+              "measured": {
+                "seats": 4,
+                "title": "~Wing  2 x  3 Right without Chamfer without Studs and Top Face"
+              },
+              "part": "parts/s/43722as01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "parts/s/43722s01",
+              "measured": {
+                "seats": 4,
+                "title": "~Wing  2 x  3 Right with Chamfer without Studs and Top Face"
+              },
+              "part": "parts/s/43722bs01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "10169",
+              "measured": {"seats":3,"title":"Minifig Sack with Hand Grab with White \"$\" Pattern"},
+              "part": "10169p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "10169",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Sack with Hand Grab with Dark Brown Patch and Stitch Pattern"
+              },
+              "part": "10169p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "10169",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Sack with Hand Grab with Reddish Brown Pattern"
+              },
+              "part": "10169p03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "10172",
+              "measured": {
+                "seats": 6,
+                "title": "Minifig Trophy Cup  2.4L with Metallic Silver Terrier Dog Pattern"
+              },
+              "part": "10172p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "11244",
+              "measured": {
+                "seats": 3,
+                "title": "Figure Friends Legs with Wrap-around Skirt with Blue Layer, Light Nougat Legs and Sandals with Ornamented Silver Straps Pattern"
+              },
+              "part": "11244p04",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "11244",
+              "measured": {
+                "seats": 3,
+                "title": "Figure Friends Legs with Wrap-around Skirt with Tan Layer, Medium Nougat Legs and Bare Feet Pattern"
+              },
+              "part": "11244p05",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "11245",
+              "measured": {
+                "seats": 2,
+                "title": "Figure Friends School Bag with Medium Blue Buckle and Star Pattern"
+              },
+              "part": "11245p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "11245",
+              "measured": {
+                "seats": 2,
+                "title": "Figure Friends School Bag with Magenta Buckle, Flower and Circles Pattern"
+              },
+              "part": "11245p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "11459",
+              "measured": {"seats":1,"title":"Minifig Plunger with Medium Nougat Handle Pattern"},
+              "part": "11459p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "11459",
+              "measured": {"seats":1,"title":"Minifig Plunger with Reddish Brown Handle Pattern"},
+              "part": "11459p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "13786",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Standing Looking Forward with White Muzzle and Chest, Blue Collar with Gold Tag Pattern"
+              },
+              "part": "13786p06",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "15210",
+              "measured": {
+                "seats": 1,
+                "title": "Roadsign Clip-on  2 x  2 Square with C-Clip with Blue Computer Screen Pattern"
+              },
+              "part": "15210pc0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "15210",
+              "measured": {
+                "seats": 1,
+                "title": "Roadsign Clip-on  2 x  2 Square with C-Clip with Black \"Rabbit Season\" Pattern"
+              },
+              "part": "15210pde7",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "17485",
+              "measured": {
+                "seats": 9,
+                "title": "Brick  2 x  2 Round with Pin Holes with Waffle, Dark Turquoise Lapels, White Shirt and Metallic Gold Tie Pattern"
+              },
+              "part": "17485p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "24599",
+              "measured": {
+                "seats": 12,
+                "title": "Brick  5 x  5 x  1 Corner Round with Curved Top with White Stripe Pattern"
+              },
+              "part": "24599p00",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "27328",
+              "measured": {"seats":2,"title":"Hose Flexible 10L with Blue Core"},
+              "part": "27328p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "27328",
+              "measured": {"seats":2,"title":"Hose Flexible 10L with Lime Core"},
+              "part": "27328p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "27507",
+              "measured": {
+                "seats": 5,
+                "title": "Tile  4 x  4 Corner Round with White 'HOGWARTS CASTLE' and Golden Border Pattern"
+              },
+              "part": "27507p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "27925",
+              "measured": {
+                "seats": 2,
+                "title": "Tile  2 x  2 Corner Round with Rainbow Stripes Pattern"
+              },
+              "part": "27925p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "27925",
+              "measured": {
+                "seats": 2,
+                "title": "Tile  2 x  2 Corner Round with Rainbow Base Colours Pattern"
+              },
+              "part": "27925p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "27925",
+              "measured": {"seats":2,"title":"Tile  2 x  2 Corner Round with Black Stripe Pattern"},
+              "part": "27925ph0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "30303",
+              "measured": {
+                "seats": 36,
+                "title": "Plate  6 x  6 x  0.667 Cross with Dome and Black and Yellow Danger Stripes Pattern"
+              },
+              "part": "30303pa0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "30602",
+              "measured": {
+                "seats": 4,
+                "title": "Slope Brick Curved Top  2 x  2 x  1 with Dark Turquoise and Dark Pink Energy Bolt and Number '4' Pattern"
+              },
+              "part": "30602p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3062b",
+              "measured": {
+                "seats": 4,
+                "title": "Brick  1 x  1 Round with Paw Prints and Heart Pattern"
+              },
+              "part": "3062bp01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3062b",
+              "measured": {
+                "seats": 4,
+                "title": "Brick  1 x  1 Round with Black, Yellow and White \"BUZZ COLA\" Pattern"
+              },
+              "part": "3062bp02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3062b",
+              "measured": {"seats":4,"title":"Brick  1 x  1 Round with Droid Pattern"},
+              "part": "3062bp03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3065",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 without Centre Stud with Black Smile Pattern"
+              },
+              "part": "3065p06",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "31110",
+              "measured": {
+                "seats": 12,
+                "title": "Duplo Brick  2 x  2 x  2 with \"1\" with Polka Dots Pattern"
+              },
+              "part": "31110p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "31110",
+              "measured": {
+                "seats": 12,
+                "title": "Duplo Brick  2 x  2 x  2 with \"2\" with Polka Dots Pattern"
+              },
+              "part": "31110p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "31110",
+              "measured": {
+                "seats": 12,
+                "title": "Duplo Brick  2 x  2 x  2 with \"3\" with Polka Dots Pattern"
+              },
+              "part": "31110p03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "32316",
+              "measured": {
+                "seats": 6,
+                "title": "Technic Beam  5 with Black Ferrari Horse Logo Pattern"
+              },
+              "part": "32316pt0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with Train Point Pattern"
+              },
+              "part": "3245bp01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with Yellow Triangle Pattern"
+              },
+              "part": "3245bp02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with Black Bus Pattern"
+              },
+              "part": "3245bp03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with Fire Logo Pattern"
+              },
+              "part": "3245bp04",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with Red Cross Pattern"
+              },
+              "part": "3245bp05",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with White \"POLICE\" Pattern"
+              },
+              "part": "3245bp06",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3245b",
+              "measured": {
+                "seats": 5,
+                "title": "Brick  1 x  2 x  2 with Inside Axle Holder with Clock Face Pattern"
+              },
+              "part": "3245bp07",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "32474",
+              "measured": {
+                "seats": 2,
+                "title": "Technic Ball Joint with Axlehole Blind with Black Eye with Pupil Top Left Pattern"
+              },
+              "part": "32474p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "32474",
+              "measured": {
+                "seats": 2,
+                "title": "Technic Ball Joint with Axlehole Blind with Black Eyes and Medium Azure Smile Pattern"
+              },
+              "part": "32474px0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "34103",
+              "measured": {
+                "seats": 9,
+                "title": "Plate  1 x  3 with  2 Studs Offset with  2 White Rectangles Pattern"
+              },
+              "part": "34103px1",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3664",
+              "measured": {
+                "seats": 8,
+                "title": "Duplo Brick  2 x  2 x  2 Curved Top with Eye on 2 Sides Pattern"
+              },
+              "part": "3664p07",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Arm Right with Medium Azure and Magenta Stripes Pattern"
+              },
+              "part": "3818pda2",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Orange Giraffe Spots Pattern"},
+              "part": "3818pda4",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Dark Brown Fur Pattern"},
+              "part": "3818pdg1",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Red Peppers Pattern"},
+              "part": "3818pdg4",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Reddish Brown Fur Pattern"},
+              "part": "3818pdg7",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Blue Pinstriped Shirt Pattern"},
+              "part": "3818pdgb",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Arm Right with Green Stripes and Diamonds Pattern"
+              },
+              "part": "3818pn1",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Black Shoulder Pattern"},
+              "part": "3818pv0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Arm Right with Elbow Pad and Ghostbusters Logo Pattern"
+              },
+              "part": "3818px0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Yellow Stripe Pattern"},
+              "part": "3818px1",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Arm Right with Orange and Silver Stripes and Ghostbusters Logo Pattern"
+              },
+              "part": "3818px2",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3818",
+              "measured": {"seats":3,"title":"Minifig Arm Right with Black Stripes Pattern"},
+              "part": "3818px3",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3819",
+              "measured": {"seats":5,"title":"Minifig Arm Left with Orange Giraffe Spots Pattern"},
+              "part": "3819pda4",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3819",
+              "measured": {"seats":5,"title":"Minifig Arm Left with Dark Brown Fur Pattern"},
+              "part": "3819pdg1",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3819",
+              "measured": {"seats":5,"title":"Minifig Arm Left with Red Peppers Pattern"},
+              "part": "3819pdg4",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3819",
+              "measured": {"seats":5,"title":"Minifig Arm Left with Reddish Brown Fur Pattern"},
+              "part": "3819pdg7",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3819",
+              "measured": {"seats":5,"title":"Minifig Arm Left with Elbow Pad and Pocket Pattern"},
+              "part": "3819px0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3819",
+              "measured": {
+                "seats": 5,
+                "title": "Minifig Arm Left with Orange and Silver Stripes Pattern"
+              },
+              "part": "3819px2",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {"seats":2,"title":"Minifig Cup with Black \"C:\\\" Pattern"},
+              "part": "3899p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {"seats":2,"title":"Minifig Cup with Black \"Shhh!\" Pattern"},
+              "part": "3899p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {"seats":2,"title":"Minifig Cup with White \"DUNK ME!\" Pattern"},
+              "part": "3899p03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {"seats":2,"title":"Minifig Cup with White Octan Logo Pattern"},
+              "part": "3899p04",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {
+                "seats": 2,
+                "title": "Minifig Cup with Black \"I Heart SOUTH PAWS\" Pattern"
+              },
+              "part": "3899p05",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {
+                "seats": 2,
+                "title": "Minifig Cup with Medium Lilac and Medium Lavender \"I Heart HLC\" Pattern"
+              },
+              "part": "3899p07",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {
+                "seats": 2,
+                "title": "Minifig Cup with Black Outlined Marshmallow Face and Yellow and Orange Flames Pattern"
+              },
+              "part": "3899p08",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3899",
+              "measured": {
+                "seats": 2,
+                "title": "Minifig Cup with Reddish Brown \"TVA\" Logo on Metallic Gold Rectangle Pattern"
+              },
+              "part": "3899p09",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "39144",
+              "measured": {
+                "seats": 3,
+                "title": "Minifig Megaphone with Red Firefighter Logo on Two Sides Pattern"
+              },
+              "part": "39144p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "3943b",
+              "measured": {"seats":17,"title":"Cone  4 x  4 x  2 with Hatches and Handles Pattern"},
+              "part": "3943bp01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "45411",
+              "measured": {
+                "seats": 79,
+                "title": "Slope Brick Curved  6 x  8 x  2 Double with  7 Light Bluish Grey Airplane Windows Pattern"
+              },
+              "part": "45411p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "45411",
+              "measured": {
+                "seats": 79,
+                "title": "Slope Brick Curved  6 x  8 x  2 Double with Chrome Silver Sides Pattern"
+              },
+              "part": "45411p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "4742",
+              "measured": {
+                "seats": 5,
+                "title": "Cone 4 x  4 x  2 Hollow Without Studs with Black SW Millenium Falcon Cockpit Pattern"
+              },
+              "part": "4742p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "54092",
+              "measured": {
+                "seats": 19,
+                "title": "~Plane Front  8 x 16 x  5 with Red Airline Bird Pattern"
+              },
+              "part": "54092p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "54092",
+              "measured": {
+                "seats": 19,
+                "title": "~Plane Front  8 x 16 x  5 with Blue Airline Bird Pattern"
+              },
+              "part": "54092p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "59233",
+              "measured": {"seats":1,"title":"Minifig Lightning with Marbled Trans Purple Pattern"},
+              "part": "59233p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "59233",
+              "measured": {
+                "seats": 1,
+                "title": "Minifig Lightning with Marbled Trans Bright Green Pattern"
+              },
+              "part": "59233p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "59233",
+              "measured": {"seats":1,"title":"Minifig Lightning with Marbled Medium Lilac Pattern"},
+              "part": "59233p03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "61287",
+              "measured": {
+                "seats": 3,
+                "title": "Cylinder Hemisphere  2 x  2 with Cutout with Reddish Brown Western Earth Map Pattern"
+              },
+              "part": "61287p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "61287",
+              "measured": {
+                "seats": 3,
+                "title": "Cylinder Hemisphere  2 x  2 with Cutout with Reddish Brown Eastern Earth Map Pattern"
+              },
+              "part": "61287p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "61287",
+              "measured": {
+                "seats": 3,
+                "title": "Cylinder Hemisphere  2 x  2 with Cutout with Dark Brown Western Earth Map Pattern"
+              },
+              "part": "61287p03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "61287",
+              "measured": {
+                "seats": 3,
+                "title": "Cylinder Hemisphere  2 x  2 with Cutout with Dark Brown Eastern Earth Map Pattern"
+              },
+              "part": "61287p04",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Medium Blue Eyes, Black Pupils, Eyelashes and Nose Pattern"
+              },
+              "part": "6251p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Black Eyes, Eyelashes, Eyebrows and Nose Pattern"
+              },
+              "part": "6251p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Black Eyes, Dark Brown Stripes on Head and White Muzzle Pattern"
+              },
+              "part": "6251p03",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Black Eyes, Nose and Whisker Dots Pattern"
+              },
+              "part": "6251p04",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Medium Blue Eyes, Black Pupils, Nose and Stripes on Back Pattern"
+              },
+              "part": "6251p05",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Black Eyes, Yellow Sclera, Dark Brown Stripes on Head and White Muzzle Pattern"
+              },
+              "part": "6251p06",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "6251",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Cat Crouching with Black Pupils, Eyelashes and Nose Pattern"
+              },
+              "part": "6251p07",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "712a",
+              "measured": {
+                "seats": 86,
+                "title": "Plate  4 x  8 Curved Left without Stud Cutouts with Red Edge Pattern"
+              },
+              "part": "712ap01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "80683",
+              "measured": {
+                "seats": 4,
+                "title": "Door  1 x  3 x  6 with Gold Lattice, Flowers and Filigree Pattern"
+              },
+              "part": "80683p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "86500",
+              "measured": {"seats":6,"title":"Dome  4 x  4 Smooth with R2-D2 Droid Pattern"},
+              "part": "86500p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "86500",
+              "measured": {"seats":6,"title":"Dome  4 x  4 Smooth with R4-P17 Droid Pattern"},
+              "part": "86500p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "87375",
+              "measured": {
+                "seats": 2,
+                "title": "Windscreen Quarter Dome Radius 8 with Top and Bottom Handles with Red Curved Triangle Pattern"
+              },
+              "part": "87375p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "88930",
+              "measured": {
+                "seats": 8,
+                "title": "Slope Brick Curved  2 x  4 with \"AMG\" Logo behind Dark Bluish Grey Grille Pattern"
+              },
+              "part": "88930py0",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "92586",
+              "measured": {
+                "seats": 5,
+                "title": "Animal Dog German Shepherd with Black Eyes, Nose, Blaze and Dark Brown Muzzle Pattern"
+              },
+              "part": "92586p01",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "95342",
+              "measured": {
+                "seats": 2,
+                "title": "Animal Chicken with Red Comb and Blue Eye Shadow Pattern"
+              },
+              "part": "95342p02",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-27",
+              "feature": "sameSeats",
+              "from": "98372",
+              "measured": {"seats":1,"title":"Minifig Steak on Bone with Dark Red Meat Pattern"},
+              "part": "98372p02",
+              "status": "unverified"
             }
           ],
           "refusals": [

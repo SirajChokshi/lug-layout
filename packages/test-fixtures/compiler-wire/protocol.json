@@ -1538,6 +1538,7 @@
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches: array",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].added: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].feature: string",
+    "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].from: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].group: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].id: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.band.axis: array",
@@ -1601,6 +1602,7 @@
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.replacedSecs: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.replacedSnap: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.reported: array",
+    "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.seats: number",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.secs: string",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.slots: array",
     "trackGeometry pier-courses request.request.query.connectors.shadowPatchManifest.patches[].measured.slots[].floor.y: number",
@@ -1821,5 +1823,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 46
+  "protocol": 47
 }
