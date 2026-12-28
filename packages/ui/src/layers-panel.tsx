@@ -221,6 +221,7 @@ interface LayersPanelProps {
   readonly layers: ILayerService;
   readonly readOnly: boolean;
   readonly opening: boolean;
+  readonly partUnread?: boolean;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly revealed: number;
@@ -231,6 +232,7 @@ export function LayersPanel({
   layers,
   readOnly,
   opening,
+  partUnread = false,
   open,
   onOpenChange,
   revealed,
@@ -302,7 +304,9 @@ export function LayersPanel({
             <p className="layers-note">
               {opening
                 ? "This world is still opening, so its layers can't change until every placed model is in."
-                : "This world is open in another tab, so its layers can't change here."}
+                : partUnread
+                  ? "Part of this world can't be read, so its layers can't change here."
+                  : "This world is open in another tab, so its layers can't change here."}
             </p>
           )}
         </>

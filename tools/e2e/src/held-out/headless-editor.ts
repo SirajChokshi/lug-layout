@@ -327,6 +327,10 @@ class MemoryWorldRepository implements IWorldRepository {
     };
   }
 
+  async readReadablePart(): Promise<null> {
+    return null;
+  }
+
   private readonly savedVersions = new Map<
     string,
     Array<{ entry: WorldVersionEntry; world: StoredWorld }>

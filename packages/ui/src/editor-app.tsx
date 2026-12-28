@@ -967,6 +967,7 @@ function EditorShell({
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
+            partUnread={snapshot.world?.partUnread === true}
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}

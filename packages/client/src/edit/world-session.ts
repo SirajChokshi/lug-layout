@@ -118,6 +118,8 @@ import {
   type StoredNames,
   type WorldLease,
   type WorldChange,
+  type StoredWorld,
+  type PartlyReadWorld,
 } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
@@ -244,6 +246,27 @@ function nextStationIdOf(stations: ReadonlyArray<StationRecordV1>): number {
 
 function newerStationsText({ schemaVersion }: NewerStationsFile): string {
   return `This world's stations file (stations.json) was saved by a newer version of the app (version ${schemaVersion}, newer than version ${STATIONS_SCHEMA_VERSION}, the newest this app reads), so the world is read-only here and that file is kept as it is. Open the world in a newer version of the app to change it.`;
+}
+
+function partlyReadText({
+  world,
+  areas,
+  unreadAreas,
+  notesUnread,
+  stationsUnread,
+}: PartlyReadWorld): string {
+  const missing = [
+    ...(unreadAreas === 0
+      ? []
+      : [
+          unreadAreas === areas
+            ? "any of its parts and track"
+            : `${unreadAreas} of its ${areas} areas`,
+        ]),
+    ...(notesUnread ? ["some of its notes"] : []),
+    ...(stationsUnread ? ["its stations"] : []),
+  ];
+  return `"${world.manifest.name}" opened without ${joinedList(missing)}, because this browser can't read that back. The world is read-only here and its saved copy is left as it is. Reload the page to try again, open a saved version (File > Versions), or export this world and open the exported file to go on without what's missing.`;
 }
 
 function sheetSetSaveFailure(reason: string): string {
@@ -400,6 +423,7 @@ export interface WorldFileView {
   readonly pinnedBundleVersion: string;
   readonly openMs: number;
   readonly newerStations: boolean;
+  readonly partUnread?: boolean;
 }
 
 export type LdrawExportOutcome =
@@ -457,8 +481,13 @@ export function worldReadOnly(view: Pick<WorldSessionView, "readOnly" | "opening
 }
 
 export function readOnlyReason(
-  view: Pick<WorldSessionView, "opening" | "savedElsewhere">,
-): typeof REASON.readOnly | typeof REASON.stillOpening | typeof REASON.savedElsewhere {
+  view: Pick<WorldSessionView, "opening" | "savedElsewhere" | "world">,
+):
+  | typeof REASON.readOnly
+  | typeof REASON.stillOpening
+  | typeof REASON.savedElsewhere
+  | typeof REASON.partUnread {
+  if (view.world?.partUnread) return REASON.partUnread;
   if (view.opening !== null) return REASON.stillOpening;
   return view.savedElsewhere ? REASON.savedElsewhere : REASON.readOnly;
 }
@@ -1609,7 +1638,13 @@ interface OpenWorld {
   readonly openMs: number;
   readonly document: WorldDocument;
   readonly newerStations: NewerStationsFile | null;
+  readonly partUnread?: string;
   readonly underlay: WorldUnderlay | null;
+}
+
+function readOnlyText({ partUnread, newerStations }: OpenWorld): string | null {
+  if (partUnread !== undefined) return partUnread;
+  return newerStations === null ? null : newerStationsText(newerStations);
 }
 
 async function underlayOf(
@@ -2036,9 +2071,8 @@ export class WorldSession implements IWorldSession {
 
   private update(patch: Partial<WorldSessionView>): void {
     this.state = { ...this.state, ...patch };
-    const newer = this.current?.newerStations ?? null;
-    if (newer !== null) {
-      const refusal = newerStationsText(newer);
+    const refusal = this.current === null ? null : readOnlyText(this.current);
+    if (refusal !== null) {
       this.state = {
         ...this.state,
         readOnly: true,
@@ -2285,14 +2319,14 @@ export class WorldSession implements IWorldSession {
     const current = this.current;
     if (
       current &&
-      !current.newerStations &&
+      readOnlyText(current) === null &&
       this.unsavedContent() &&
       this.state.world?.save === "saved"
     ) {
       this.setWorldView(current, { save: "saving" });
     }
     this.syncUnsaved();
-    if (this.current?.newerStations) return;
+    if (current && readOnlyText(current) !== null) return;
     if (this.saveScheduled) return;
     this.saveScheduled = true;
     setTimeout(() => {
@@ -2901,12 +2935,22 @@ export class WorldSession implements IWorldSession {
     if (unsavedEdits !== this.state.unsavedEdits) this.update({ unsavedEdits });
   }
 
+  private readOnlyRefusal(): string {
+    return this.current?.partUnread === undefined
+      ? "this world is open in another tab, so it's read-only here"
+      : "part of this world can't be read, so it's read-only here";
+  }
+
   takeEditing(): Promise<boolean> {
     const id = this.current?.id;
     const lease = this.lease;
     if (id === undefined || id === null || lease === null) return Promise.resolve(false);
     if (!this.state.readOnly) return Promise.resolve(true);
-    if (!lease.canHandOver || this.state.savedElsewhere || this.current?.newerStations) {
+    if (
+      !lease.canHandOver ||
+      this.state.savedElsewhere ||
+      (this.current !== null && readOnlyText(this.current) !== null)
+    ) {
       return Promise.resolve(false);
     }
     if (this.taking !== null) return this.taking;
@@ -3397,6 +3441,7 @@ export class WorldSession implements IWorldSession {
       pinnedBundleVersion: current.pinnedBundleVersion,
       openMs: current.openMs,
       newerStations: current.newerStations !== null,
+      ...(current.partUnread === undefined ? {} : { partUnread: true }),
       ...patch,
     };
     this.update({
@@ -3707,7 +3752,7 @@ export class WorldSession implements IWorldSession {
     const left = this.current;
     if (left === null || left.id === null || !this.openBrokeOff()) return;
     try {
-      await this.loadWorld(left.id, "opened");
+      await this.loadWorld(left.id, "opened", null, left.partUnread !== undefined);
     } catch (error) {
       this.update({ readOnly: true });
       this.warnWhileOpen(brokenOffText(left.name, error));
@@ -3845,8 +3890,8 @@ export class WorldSession implements IWorldSession {
       storageWarnings: [],
       savedElsewhere: false,
     });
-    if (current.newerStations !== null) {
-      const refusal = newerStationsText(current.newerStations);
+    const refusal = readOnlyText(current);
+    if (refusal !== null) {
       this.update({ readOnly: true, fileError: refusal });
       this.warnWhileOpen(refusal);
     }
@@ -4107,6 +4152,7 @@ export class WorldSession implements IWorldSession {
     opening: WorldOpening,
     held: NextLease | null,
     underlay: WorldUnderlay | null,
+    partUnread: string | null = null,
   ): Promise<void> {
     const { manifest, notes } = stored;
     await this.loadEditedWorld(manifest.name, contents, opening, id);
@@ -4117,12 +4163,13 @@ export class WorldSession implements IWorldSession {
       openMs: performance.now() - started,
       document: documentTables(worldDocument(manifest)),
       newerStations: contents.newerStations,
+      ...(partUnread === null ? {} : { partUnread }),
       underlay,
     };
     this.ungrouped = id === null ? [] : (stored.ungrouped ?? []);
     if (opening === "opened") this.restoreView(manifest.view);
     this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
-    if (id !== null) {
+    if (id !== null && partUnread === null) {
       this.awaitUndoHistory();
       this.editedWorld().watchUndoHistory?.();
     }
@@ -4152,16 +4199,27 @@ export class WorldSession implements IWorldSession {
     return true;
   }
 
+  private async readToOpen(
+    id: string,
+    openPart: boolean,
+  ): Promise<{ readonly stored: StoredWorld; readonly partUnread: string | null }> {
+    const whole = await this.repository.read(id);
+    if (whole.ok) return { stored: whole.value, partUnread: null };
+    const part = openPart ? await this.repository.readReadablePart(id) : null;
+    if (part === null) throw new Error(`world ${id} can't be read: ${issueText(whole.issues)}`);
+    return { stored: part.world, partUnread: partlyReadText(part) };
+  }
+
   private async loadWorld(
     id: string,
     opening: WorldOpening = "opened",
     held: NextLease | null = null,
+    openPart = held !== null,
   ): Promise<void> {
     const started = performance.now();
     this.pictureHeld = false;
-    const stored = await this.repository.read(id);
-    if (!stored.ok) throw new Error(`world ${id} can't be read: ${issueText(stored.issues)}`);
-    const { manifest, shards, notes, stations } = stored.value;
+    const { stored, partUnread } = await this.readToOpen(id, openPart);
+    const { manifest, shards, notes, stations } = stored;
     const contents = openable(manifest, shards, notes, stations ?? null);
     const fileOf = (sha256: string): Promise<StoredImport | undefined> =>
       this.repository.importedFile(sha256);
@@ -4205,7 +4263,7 @@ export class WorldSession implements IWorldSession {
       };
       await this.ensureImports(contents, readable, kept, settleReread, NO_SOURCES, failed);
       for (const sha256 of contents.models) if (unread.has(sha256)) kept.add(sha256);
-      await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
+      await this.loadShards(id, stored, contents, started, opening, held, underlay);
       if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
       this.keptModels = kept;
       this.reportSkippedModels(manifest.name, opened.refusals, failed);
@@ -4237,7 +4295,7 @@ export class WorldSession implements IWorldSession {
         ]));
     const complete = inTime && keptWaiting.length === 0;
     this.pictureHeld = !complete;
-    await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
+    await this.loadShards(id, stored, contents, started, opening, held, underlay, partUnread);
     if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
     this.keptModels = kept;
     if (complete) {
@@ -4288,7 +4346,7 @@ export class WorldSession implements IWorldSession {
     if (placedLate) {
       const issues = await this.editedWorld().addArrived(manifest.name);
       if (issues.length > 0) throw new Error(issueText(issues));
-      this.touchConvertedTrains();
+      if (this.current?.partUnread === undefined) this.touchConvertedTrains();
     }
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;
@@ -4876,6 +4934,7 @@ export class WorldSession implements IWorldSession {
       const renamed = name.trim();
       const current = this.current;
       if (current?.id === id) {
+        if (current.partUnread !== undefined) throw new Error(this.readOnlyRefusal());
         if (!this.canSave()) throw new Error(OPEN_IN_ANOTHER_TAB);
         if (current.name === renamed) return;
         this.current = { ...current, name: renamed };
@@ -4925,7 +4984,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private keepOpenPicture(id: string | null, unlessKept: boolean, now = false): void {
-    if (id === null || this.pictureHeld) return;
+    if (id === null || this.pictureHeld || this.current?.partUnread !== undefined) return;
     const members = (): ReadonlyArray<GhostMember> | null =>
       this.current?.id === id &&
       this.lease?.exclusive !== false &&
@@ -4993,7 +5052,8 @@ export class WorldSession implements IWorldSession {
           "";
         if (current) {
           const lease = this.lease;
-          const unheld = this.state.readOnly || !lease?.exclusive;
+          const unheld =
+            (this.state.readOnly && this.current?.partUnread === undefined) || !lease?.exclusive;
           if (unheld && !(await this.deletedForGood(id))) throw new Error(OPEN_IN_ANOTHER_TAB);
           this.stopWatchingStoredCopy();
           try {
@@ -6011,9 +6071,7 @@ export class WorldSession implements IWorldSession {
     const read = await this.fileAction(
       "adding to this world",
       async () => {
-        if (this.state.readOnly) {
-          throw new Error("this world is open in another tab, so it's read-only here");
-        }
+        if (this.state.readOnly) throw new Error(this.readOnlyRefusal());
         const member = await this.memberFile(name, bytes);
         const refusedFiles = new Map<string, string>();
         await this.ensureImports(
@@ -6198,9 +6256,7 @@ export class WorldSession implements IWorldSession {
     place: () => Promise<ReadonlyArray<Issue>>,
     settledEach?: (sha256: string, refusal: string | null) => void,
   ): Promise<void> {
-    if (this.state.readOnly) {
-      throw new Error("this world is open in another tab, so it's read-only here");
-    }
+    if (this.state.readOnly) throw new Error(this.readOnlyRefusal());
     const carried = this.carriedFiles(imports);
     const issues = await this.savingMeanwhile(async () => {
       const models = imports.map(({ sha256 }) => sha256);

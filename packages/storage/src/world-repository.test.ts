@@ -21,7 +21,7 @@ import {
 import v1Manifest from "../../test-fixtures/world-schema/v1/manifest.json" with { type: "json" };
 import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" with { type: "json" };
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
-import { IDBDatabase, IDBFactory } from "fake-indexeddb";
+import { IDBDatabase, IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
@@ -822,6 +822,116 @@ const ZONE = {
     [200, 200],
   ],
 } as const;
+
+const UNREADABLE = "Failed to read large IndexedDB value";
+
+async function worldOfTwoAreasAndANote(factory: IDBFactory) {
+  const shards = worldShards(
+    [
+      { ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 },
+      { ref: "ldraw:3811", color: 2, x: 5120, z: 0, yPlates: 0, rot: 0 },
+    ],
+    [],
+  );
+  const notes = noteShards([{ ...ZONE, outline: ZONE.outline.map(([x, z]) => [x, z]) }]);
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(NOTES_HEADER, shards, notes, {
+    format: "brr.stations",
+    schemaVersion: 1,
+    nextId: 1,
+    stations: [],
+  });
+  return { worlds, id };
+}
+
+async function overwriteStored(factory: IDBFactory, id: string, key: string): Promise<void> {
+  const world = await openDatabase(
+    factory,
+    worldDatabaseName(id),
+    [{ name: "manifest" }, { name: "shards" }],
+    WORLD_DATABASE_VERSION,
+  );
+  const writing = world.transaction("shards", "readwrite");
+  writing.objectStore("shards").put("x", key);
+  await transactionDone(writing);
+  world.close();
+}
+
+async function partLeftOf(damaged: string) {
+  const factory = new IDBFactory();
+  const { worlds, id } = await worldOfTwoAreasAndANote(factory);
+  await overwriteStored(factory, id, damaged);
+  const part = await worlds.readReadablePart(id);
+  return {
+    whole: (await worlds.read(id)).ok,
+    placements: part?.world.manifest.placements,
+    notes: part?.world.notes.length,
+    stations: part?.world.stations !== undefined,
+    unreadAreas: part && `${part.unreadAreas} of ${part.areas}`,
+    notesUnread: part?.notesUnread,
+    stationsUnread: part?.stationsUnread,
+  };
+}
+
+it("reads the rest of a world whose stored areas, notes or stations are damaged, and says what it lacks", async () => {
+  const { worlds, id } = await worldOfTwoAreasAndANote(new IDBFactory());
+  const all = {
+    whole: false,
+    placements: 2,
+    notes: 1,
+    stations: true,
+    unreadAreas: "0 of 2",
+    notesUnread: false,
+    stationsUnread: false,
+  };
+  expect({
+    undamaged: await worlds.readReadablePart(id),
+    area: await partLeftOf("0_0"),
+    notes: await partLeftOf("notes/0_0"),
+    stations: await partLeftOf("stations.json"),
+  }).toEqual({
+    undamaged: null,
+    area: { ...all, placements: 1, unreadAreas: "1 of 2" },
+    notes: { ...all, notes: 0, notesUnread: true },
+    stations: { ...all, stations: false, stationsUnread: true },
+  });
+});
+
+it("reads a world again one value at a time when reading them together fails, and never drops one it can't read without saying so", async () => {
+  const { worlds, id } = await worldOfTwoAreasAndANote(new IDBFactory());
+  vi.spyOn(IDBObjectStore.prototype, "getAll").mockImplementation(() => {
+    throw new DOMException(UNREADABLE, "UnknownError");
+  });
+  const onceMore = await worlds.read(id);
+  const get = IDBObjectStore.prototype.get;
+  vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (
+    this: IDBObjectStore,
+    key,
+  ) {
+    if (key === "stations.json") throw new DOMException(UNREADABLE, "UnknownError");
+    return get.call(this, key);
+  });
+  const withoutStations = await worlds.read(id);
+  const part = await worlds.readReadablePart(id);
+  const checked = await worlds.checkStored(id, []);
+
+  expect({
+    onceMore: onceMore.ok && onceMore.value.manifest.placements,
+    withoutStations,
+    stored: checked.manifest,
+    stationsUnread: part?.stationsUnread,
+    placements: part?.world.manifest.placements,
+  }).toEqual({
+    onceMore: 2,
+    withoutStations: {
+      ok: false,
+      issues: [{ path: "stations.json", message: "can't be read" }],
+    },
+    stored: true,
+    stationsUnread: true,
+    placements: 2,
+  });
+});
 
 it("stores a world's note shards beside its parts and drops them on request", async () => {
   const worlds = repositoryOn(new IDBFactory());
