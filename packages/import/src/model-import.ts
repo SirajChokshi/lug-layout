@@ -1125,7 +1125,10 @@ export class ModelImportEngine {
                 ...this.records.stats(),
               },
         shadowLibrary: this.shadowLibrary?.stats() ?? null,
-        track: [...placedLibraryReport(assembled.result.partIds, job.track), ...trackReport(track)],
+        track: [
+          ...placedLibraryReport(assembled.result.partIds, job.track),
+          ...trackReport(track, withoutReservedPaths),
+        ],
         timings: {
           readMs: readAt - started,
           resolveMs: resolvedAt - readAt,
