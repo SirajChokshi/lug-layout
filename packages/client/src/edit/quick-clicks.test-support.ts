@@ -8,6 +8,7 @@ import {
 } from "../layout/layout-module.test-support.ts";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import type { IInputController } from "../input/input-controller.ts";
+import type { IPlanService } from "../plan/plan-service.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
 import {
   INPUT_CONTROLLER,
@@ -60,7 +61,8 @@ export type Step =
         | "copy"
         | "paste"
         | "group"
-        | "fill tables";
+        | "fill tables"
+        | "grid";
     };
 
 export interface Parts {
@@ -68,6 +70,7 @@ export interface Parts {
   readonly items?: ReadonlyArray<string>;
   readonly placed?: ReadonlyArray<string>;
   readonly table?: LduRect;
+  readonly kit?: ReadonlyArray<string>;
 }
 
 interface LoadedTables {
@@ -111,6 +114,10 @@ export class Builder {
 
   get play(): ITrainPlay {
     return this.container.get(TRAIN_PLAY);
+  }
+
+  get plan(): IPlanService {
+    return this.container.get(PLAN_SERVICE);
   }
 
   holdTurnedCopies(): () => void {
@@ -197,11 +204,24 @@ export class Builder {
     for (const [k, bricks] of this.parts.bricks.entries())
       this.items.push(await importUsersBricks(editor, `mine-${k}.ldr`, bricks));
     this.items.push(...(this.parts.items ?? []));
+    if (this.parts.kit) this.items.push(await this.pieceOfKit(this.parts.kit));
     if (this.parts.placed)
       this.placedItem = await importUsersBricks(editor, "placed.ldr", this.parts.placed);
     this.loadLate();
     await this.settled();
     await this.placeFirst();
+  }
+
+  private async pieceOfKit(piece: ReadonlyArray<string>): Promise<string> {
+    const kit = await importUsersBricks(this.editor, "kit.ldr", [
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 piece.ldr",
+      "1 4 0 0 200 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE piece.ldr",
+      ...piece,
+    ]);
+    const picked = await this.editor.pickSetPiece(kit, "piece.ldr");
+    if (picked.kind !== "added") throw new Error("the kit has no such piece");
+    return picked.item;
   }
 
   private loadLate(): void {
@@ -245,7 +265,9 @@ export class Builder {
     return raised;
   }
 
-  failNext(broken: "clickHeld" | "groupRefusal" | "commitGroup"): ReadonlyArray<unknown> {
+  failNext(
+    broken: "clickHeld" | "groupRefusal" | "commitGroup" | "commitFill",
+  ): ReadonlyArray<unknown> {
     const { editor } = this;
     Object.defineProperty(editor, broken, {
       configurable: true,
@@ -380,6 +402,34 @@ export class Builder {
     this.editor.click(ndcX, ndcY, 0);
   }
 
+  async giveUntilRowWaits(): Promise<void> {
+    const until = performance.now() + SETTLE_LIMIT_MS;
+    while (this.editor["queuedFillEnd"] === null) {
+      await this.giveOne();
+      if (performance.now() > until) throw new Error("no row waited for its copy");
+    }
+  }
+
+  private copyBuilds(): boolean {
+    const { editor } = this;
+    return (
+      editor["frameVariants"]["building"].size > 0 || editor["turnedFrames"]["building"].size > 0
+    );
+  }
+
+  async patiently(steps: ReadonlyArray<Step>): Promise<void> {
+    for (const step of steps) {
+      this.act(step);
+      await this.settled();
+    }
+  }
+
+  async quickly(steps: ReadonlyArray<Step>): Promise<void> {
+    this.hold();
+    for (const step of steps) this.act(step);
+    await this.give();
+  }
+
   async passFrames(count: number): Promise<void> {
     for (let k = 0; k < count; k++) await this.pump();
   }
@@ -398,8 +448,7 @@ export class Builder {
       editor.layoutWaiting() ||
       queuedPlacement !== null ||
       pendingItem !== null ||
-      editor["frameVariants"]["building"].size > 0 ||
-      editor["turnedFrames"]["building"].size > 0 ||
+      this.copyBuilds() ||
       [...editor["tipItems"].values()].includes(null)
     );
   }
@@ -418,20 +467,28 @@ export class Builder {
     return [(x - view.x) / (NDC_SPAN_LDU * view.zoom), (view.z - z) / (NDC_SPAN_LDU * view.zoom)];
   }
 
-  private drag(from: readonly [number, number], to: readonly [number, number], turned: boolean) {
+  press(x: number, z: number) {
     const { editor } = this;
+    const from = this.ndcOf(x, z);
     editor.pointerMove(...from);
     const press = editor.deferPointerGesture(...from);
     const tool = press === null && editor.dragStart(...from);
     const select = press === null && !tool ? editor.selectDragStart(...from, false) : null;
-    editor.pointerMove(...to);
-    press?.move(...to, true, false);
-    if (tool) editor.dragMove(...to);
-    if (select !== null) editor.selectDragMove(...to);
-    if (turned) this.command(() => editor.rotate(0, 1));
-    press?.end(...to, 0, true, false);
-    if (tool) editor.dragEnd(...to, 0);
-    if (select !== null) editor.selectDragEnd(...to, 0);
+    return {
+      move: (toX: number, toZ: number): void => {
+        const to = this.ndcOf(toX, toZ);
+        editor.pointerMove(...to);
+        press?.move(...to, true, false);
+        if (tool) editor.dragMove(...to);
+        if (select !== null) editor.selectDragMove(...to);
+      },
+      release: (toX: number, toZ: number): void => {
+        const to = this.ndcOf(toX, toZ);
+        press?.end(...to, 0, true, false);
+        if (tool) editor.dragEnd(...to, 0);
+        if (select !== null) editor.selectDragEnd(...to, 0);
+      },
+    };
   }
 
   private command(run: () => void, kind?: PlacementCommand): void {
@@ -476,9 +533,13 @@ export class Builder {
       case "redo":
         this.command(() => editor.redo(0), "history");
         return;
-      case "drag":
-        this.drag(this.ndcOf(step.x, step.z), this.ndcOf(step.toX, step.toZ), step.turned);
+      case "drag": {
+        const press = this.press(step.x, step.z);
+        press.move(step.toX, step.toZ);
+        if (step.turned) this.command(() => editor.rotate(0, 1));
+        press.release(step.toX, step.toZ);
         return;
+      }
       case "show":
         editor.selectPlacements([]);
         return;
@@ -505,6 +566,9 @@ export class Builder {
         return;
       case "fill tables":
         editor.fillTables(0);
+        return;
+      case "grid":
+        this.input.run("cycle-fill-grid", 0);
         return;
       default: {
         const unhandled: never = step;
@@ -539,6 +603,13 @@ export class Builder {
           `${ref} at ${position.join(",")} up ${yPlates} heading ${heading}`,
       ),
     ].toSorted();
+  }
+
+  copies(): string[] {
+    const { refs, placements } = this.editor.dump();
+    return placements.refId
+      .map((ref, k) => `${refs[ref]} at ${placements.x[k]},${placements.z[k]}`)
+      .toSorted();
   }
 
   held(): { readonly item: string; readonly turn: number } | null {
