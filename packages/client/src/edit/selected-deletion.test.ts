@@ -60,6 +60,11 @@ it(
       backend.aim(x, z);
       editor.click(0, 0, 0);
       await answered(editor);
+      const link = container.get(LAYOUT_LINK);
+      do {
+        await link.idle();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } while (link.waiting || editor.layoutWaiting());
     };
 
     editor.setPlacementMode("precise");
