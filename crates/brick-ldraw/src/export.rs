@@ -577,7 +577,7 @@ fn header(name: &str, title: &str) -> Vec<String> {
     ]
 }
 
-fn file_meta_name(line: &str) -> Option<String> {
+pub(crate) fn file_meta_name(line: &str) -> Option<String> {
     let mut tokens = line.split_whitespace();
     if tokens.next() != Some("0") || !tokens.next()?.eq_ignore_ascii_case("FILE") {
         return None;
@@ -1094,9 +1094,9 @@ struct PieceSection {
     lines: Vec<String>,
 }
 
-fn carries_frame_origin(lines: &[String]) -> bool {
+pub(crate) fn carries_frame_origin<L: AsRef<str>>(lines: &[L]) -> bool {
     lines.iter().any(|line| {
-        let mut tokens = line.split_whitespace();
+        let mut tokens = line.as_ref().split_whitespace();
         tokens.next() == Some("0")
             && ["!BRR", "FRAME", "ORIGIN"]
                 .iter()
@@ -1237,7 +1237,7 @@ fn subfile_matrix(line: &str) -> Option<(Affine, u32, String)> {
     }
 }
 
-fn draws_line(line: &str) -> bool {
+pub(crate) fn draws_line(line: &str) -> bool {
     matches!(
         line.split_whitespace().next(),
         Some("1" | "2" | "3" | "4" | "5")

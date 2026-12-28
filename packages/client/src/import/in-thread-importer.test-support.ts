@@ -14,7 +14,6 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   correctedPinnedOmr,
-  framedLayoutParts,
   ShadowMirror,
   withoutByteOrderMark,
   layoutParts,
@@ -833,10 +832,7 @@ export class InThreadModelImporter implements IModelImporter {
     const context = await this.loader.importContext("standard");
     const corrected = await correctedPinnedOmr(text, context.omrErrata, sourceSha256);
     const compiler = await this.compiler();
-    return framedLayoutParts(
-      compiler,
-      layoutParts(compiler, fileName, corrected?.text ?? withoutByteOrderMark(text)),
-    );
+    return layoutParts(compiler, fileName, corrected?.text ?? withoutByteOrderMark(text));
   }
 
   async writeLayout(layout: LayoutFileInput): Promise<string> {

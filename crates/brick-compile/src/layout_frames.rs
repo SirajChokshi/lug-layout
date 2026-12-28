@@ -1,3 +1,6 @@
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
 use brick_ldraw::model::{bake_model, bake_model_with, declared_as_model, BakeOptions, BakedModel};
 use brick_math::identify::{sixteenth, IDENTIFY_ACCEPTED_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
@@ -37,6 +40,7 @@ pub struct Framed {
 pub struct Piece {
     pub name: String,
     pub text: String,
+    pub moved: Vec3,
     pub plain: Option<Frame>,
     pub plain_off_lattice: bool,
     pub framed: Option<Framed>,
@@ -229,16 +233,53 @@ fn identified_model(text: &str) -> Option<BakedModel> {
     .ok()
 }
 
-fn content_off_grid(model: &BakedModel, placed: Vec3, shift: Vec3) -> [f64; 2] {
+struct Content {
+    framed_by_origin: bool,
+    plan: Vec<[f64; 2]>,
+}
+
+struct Read<'a> {
+    text: &'a str,
+    origin_frame: Option<OriginFrame>,
+    draws: bool,
+    content: OnceCell<Option<Content>>,
+}
+
+impl<'a> Read<'a> {
+    fn of(text: &'a str) -> Self {
+        let model = bake_model(text).ok();
+        Read {
+            text,
+            origin_frame: model
+                .as_ref()
+                .and_then(|model| origin_frame_record(text, model)),
+            draws: model.is_some_and(|model| !model.instances.is_empty()),
+            content: OnceCell::new(),
+        }
+    }
+
+    fn content(&self) -> Option<&Content> {
+        self.content
+            .get_or_init(|| {
+                identified_model(self.text).map(|model| Content {
+                    framed_by_origin: model.framed_by_origin,
+                    plan: model
+                        .instances
+                        .iter()
+                        .map(|instance| [instance.matrix.m[3], instance.matrix.m[11]])
+                        .collect(),
+                })
+            })
+            .as_ref()
+    }
+}
+
+fn content_off_grid(content: &Content, placed: Vec3, shift: Vec3) -> [f64; 2] {
     let mut phases: Vec<[f64; 2]> = Vec::new();
     let mut signed: Vec<[f64; 2]> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
-    for instance in &model.instances {
-        let local = [
-            shift[X] + instance.matrix.m[3],
-            0.0,
-            shift[Z] + instance.matrix.m[11],
-        ];
+    for [x, z] in &content.plan {
+        let local = [shift[X] + x, 0.0, shift[Z] + z];
         let phase = off_grid(sum(placed, local));
         match phases.iter().position(|known| {
             known
@@ -262,12 +303,8 @@ fn content_off_grid(model: &BakedModel, placed: Vec3, shift: Vec3) -> [f64; 2] {
     most.map_or([0.0; 2], |index| signed[index])
 }
 
-fn frameable(piece: &Piece) -> bool {
-    if piece.plain.is_some() {
-        return true;
-    }
-    piece.plain_off_lattice
-        && bake_model(&piece.text).is_ok_and(|model| !model.instances.is_empty())
+fn frameable(piece: &Piece, read: &Read) -> bool {
+    piece.plain.is_some() || (piece.plain_off_lattice && read.draws)
 }
 
 fn file_name(line: &str) -> Option<&str> {
@@ -342,28 +379,32 @@ fn author_line(text: &str) -> Option<&str> {
         .find(|line| line.trim_start().starts_with("0 Author:"))
 }
 
+fn as_authored(piece: &Piece, shift: Vec3) -> Vec3 {
+    difference(shift, piece.moved)
+}
+
 struct Anchor {
     index: usize,
     shift: Vec3,
     framed: bool,
 }
 
-fn anchor_of(pieces: &[Piece]) -> Option<Anchor> {
+fn anchor_of(pieces: &[Piece], reads: &[&Read]) -> Option<Anchor> {
     let mut best: Option<(Anchor, u32)> = None;
-    for (index, piece) in pieces.iter().enumerate() {
+    for (index, (piece, read)) in pieces.iter().zip(reads).enumerate() {
         let candidate = match (&piece.plain, &piece.framed) {
             (Some(plain), _) => Some((
                 Anchor {
                     index,
-                    shift: plain.shift,
+                    shift: as_authored(piece, plain.shift),
                     framed: false,
                 },
                 plain.parts,
             )),
-            (None, Some(framed)) if frameable(piece) => Some((
+            (None, Some(framed)) if frameable(piece, read) => Some((
                 Anchor {
                     index,
-                    shift: sum(framed.frame.shift, framed.offset),
+                    shift: as_authored(piece, sum(framed.frame.shift, framed.offset)),
                     framed: true,
                 },
                 framed.frame.parts,
@@ -379,16 +420,16 @@ fn anchor_of(pieces: &[Piece]) -> Option<Anchor> {
     best.map(|(anchor, _)| anchor)
 }
 
-fn plain_member(piece: &Piece, plain: &Frame, pose: [i32; 3]) -> Member {
+fn plain_member(read: &Read, plain: &Frame, pose: [i32; 3]) -> Member {
     let placed = [f64::from(pose[X]), 0.0, f64::from(pose[Z])];
-    let off_grid = match identified_model(&piece.text) {
-        Some(model) if model.framed_by_origin => content_off_grid(&model, placed, plain.shift),
+    let off_grid = match read.content() {
+        Some(content) if content.framed_by_origin => content_off_grid(content, placed, plain.shift),
         _ => [0.0; 2],
     };
     Member::Plain { pose, off_grid }
 }
 
-fn frame_member(piece: &Piece, offset: Vec3, anchor: Vec3) -> Member {
+fn frame_member(piece: &Piece, read: &Read, offset: Vec3, anchor: Vec3) -> Member {
     let text = origin_frame(&piece.name, &piece.text, offset);
     let measured = piece
         .framed
@@ -402,15 +443,16 @@ fn frame_member(piece: &Piece, offset: Vec3, anchor: Vec3) -> Member {
             off_grid: [0.0; 2],
         };
     };
-    let delta = difference(anchor, sum(framed.frame.shift, framed.offset));
+    let shift = sum(framed.frame.shift, framed.offset);
+    let delta = difference(anchor, as_authored(piece, shift));
     match storable(delta) {
         Some(pose) => Member::Frame {
             offset,
             text,
             pose: Some(pose),
-            off_grid: identified_model(&piece.text).map_or([0.0; 2], |model| {
-                content_off_grid(&model, delta, sum(framed.frame.shift, framed.offset))
-            }),
+            off_grid: read
+                .content()
+                .map_or([0.0; 2], |content| content_off_grid(content, delta, shift)),
         },
         None => Member::Out,
     }
@@ -418,19 +460,19 @@ fn frame_member(piece: &Piece, offset: Vec3, anchor: Vec3) -> Member {
 
 fn wanted_offset(piece: &Piece, anchor: Vec3) -> Vec3 {
     match &piece.framed {
-        Some(framed) => remainder(difference(anchor, framed.frame.shift)),
+        Some(framed) => remainder(difference(anchor, as_authored(piece, framed.frame.shift))),
         None => [0.0; 3],
     }
 }
 
-fn member_of(piece: &Piece, anchor: &Anchor, index: usize) -> Member {
+fn member_of(piece: &Piece, read: &Read, anchor: &Anchor, index: usize) -> Member {
     if let Some(plain) = &piece.plain {
-        let delta = difference(anchor.shift, plain.shift);
+        let delta = difference(anchor.shift, as_authored(piece, plain.shift));
         if let Some(pose) = storable(delta) {
-            return plain_member(piece, plain, pose);
+            return plain_member(read, plain, pose);
         }
     }
-    if !frameable(piece) {
+    if !frameable(piece, read) {
         return Member::Out;
     }
     if anchor.framed && index == anchor.index {
@@ -438,29 +480,38 @@ fn member_of(piece: &Piece, anchor: &Anchor, index: usize) -> Member {
             .framed
             .as_ref()
             .map_or([0.0; 3], |framed| framed.offset);
-        return frame_member(piece, offset, anchor.shift);
+        return frame_member(piece, read, offset, anchor.shift);
     }
-    frame_member(piece, wanted_offset(piece, anchor.shift), anchor.shift)
+    frame_member(
+        piece,
+        read,
+        wanted_offset(piece, anchor.shift),
+        anchor.shift,
+    )
 }
 
 pub fn layout_frames(pieces: &[Piece]) -> Layout {
-    let origin_frames = pieces
+    let mut known: HashMap<&str, Read> = HashMap::new();
+    for piece in pieces {
+        known
+            .entry(piece.text.as_str())
+            .or_insert_with_key(|text| Read::of(text));
+    }
+    let reads: Vec<&Read> = pieces
         .iter()
-        .map(|piece| {
-            bake_model(&piece.text)
-                .ok()
-                .and_then(|model| origin_frame_record(&piece.text, &model))
-        })
+        .map(|piece| &known[piece.text.as_str()])
         .collect();
-    let Some(anchor) = anchor_of(pieces) else {
+    let origin_frames = reads.iter().map(|read| read.origin_frame).collect();
+    let Some(anchor) = anchor_of(pieces, &reads) else {
         return Layout {
             anchor: None,
             origin_frames,
             members: pieces
                 .iter()
-                .map(|piece| {
-                    if frameable(piece) && piece.framed.is_none() && piece.plain.is_none() {
-                        frame_member(piece, [0.0; 3], [0.0; 3])
+                .zip(&reads)
+                .map(|(piece, read)| {
+                    if frameable(piece, read) && piece.framed.is_none() && piece.plain.is_none() {
+                        frame_member(piece, read, [0.0; 3], [0.0; 3])
                     } else {
                         Member::Out
                     }
@@ -470,8 +521,9 @@ pub fn layout_frames(pieces: &[Piece]) -> Layout {
     };
     let members: Vec<Member> = pieces
         .iter()
+        .zip(&reads)
         .enumerate()
-        .map(|(index, piece)| member_of(piece, &anchor, index))
+        .map(|(index, (piece, read))| member_of(piece, read, &anchor, index))
         .collect();
     Layout {
         anchor: Some(anchor.index),
@@ -575,6 +627,7 @@ mod tests {
         Piece {
             name: "shed.ldr".to_owned(),
             text: format!("0 FILE shed.ldr\n{BRICK}"),
+            moved: [0.0; 3],
             plain: plain.map(|shift| Frame { parts: 1, shift }),
             plain_off_lattice: false,
             framed: framed.map(|(shift, offset)| Framed {
@@ -605,6 +658,44 @@ mod tests {
             panic!("the half-LDU shed is framed");
         };
         assert_eq!((*offset, *pose), ([0.0; 3], Some([140, 0, 0])));
+    }
+
+    #[test]
+    fn copies_of_one_text_stand_where_each_was_authored() {
+        let mut anchor = piece(Some([0.0, 8.0, 0.0]), None);
+        anchor.plain.as_mut().expect("plain").parts = 3;
+        let whole = piece(Some([0.0, 8.0, 0.0]), None);
+        let half = piece(Some([-0.5, 8.0, 0.0]), Some(([0.0, 8.0, 0.0], [0.0; 3])));
+        let moved = |piece: &Piece, moved: Vec3| Piece {
+            moved,
+            ..piece.clone()
+        };
+        let layout = layout_frames(&[
+            anchor,
+            moved(&whole, [140.0, 0.0, -60.0]),
+            moved(&whole, [-2000.0, 24.0, 0.0]),
+            moved(&half, [140.0, 0.0, 0.0]),
+            moved(&half, [280.0, 0.0, 0.0]),
+        ]);
+        let plain = |pose| Member::Plain {
+            pose,
+            off_grid: [0.0; 2],
+        };
+        assert_eq!(layout.anchor, Some(0));
+        assert_eq!(layout.members[1], plain([140, 0, -60]));
+        assert_eq!(layout.members[2], plain([-2000, 3, 0]));
+        let framed = |member: &Member| match member {
+            Member::Frame {
+                offset, text, pose, ..
+            } => (*offset, text.clone(), *pose),
+            _ => panic!("the half-LDU copy is framed"),
+        };
+        let (offset, text, pose) = framed(&layout.members[3]);
+        assert_eq!((offset, pose), ([0.0; 3], Some([140, 0, 0])));
+        assert_eq!(
+            framed(&layout.members[4]),
+            (offset, text, Some([280, 0, 0]))
+        );
     }
 
     #[test]
@@ -649,7 +740,9 @@ mod tests {
         let mut refused = piece(None, None);
         refused.text = format!("0 FILE refused.ldr\n{BRICK}");
         assert_eq!(
-            [loose, turned, empty, refused].each_ref().map(frameable),
+            [loose, turned, empty, refused]
+                .each_ref()
+                .map(|piece| frameable(piece, &Read::of(&piece.text))),
             [true, true, false, false]
         );
     }

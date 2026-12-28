@@ -32,20 +32,23 @@
       "pieces": [
         {
           "framed": null,
+          "moved": [0.0,0.0,0.0],
           "name": "base.ldr",
           "plain": {"parts":3,"shift":[0.0,8.0,0.0]},
           "plainOffLattice": false,
           "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n"
         },
         {
-          "framed": {"frame":{"parts":1,"shift":[0.0,8.0,0.0]},"offset":[0.0,0.0,0.0]},
+          "framed": {"frame":{"parts":1,"shift":[40.0,32.0,0.0]},"offset":[0.0,0.0,0.0]},
+          "moved": [40.0,24.0,0.0],
           "name": "shed.ldr",
-          "plain": {"parts":1,"shift":[-0.5,8.0,0.0]},
+          "plain": {"parts":1,"shift":[39.5,32.0,0.0]},
           "plainOffLattice": false,
           "text": "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
         },
         {
           "framed": null,
+          "moved": [0.0,0.0,0.0],
           "name": "post.ldr",
           "plain": null,
           "plainOffLattice": true,
@@ -53,6 +56,7 @@
         },
         {
           "framed": null,
+          "moved": [0.0,0.0,0.0],
           "name": "lamp.ldr",
           "plain": {"parts":1,"shift":[0.0,8.0,0.0]},
           "plainOffLattice": false,
@@ -60,6 +64,7 @@
         },
         {
           "framed": null,
+          "moved": [0.0,0.0,0.0],
           "name": "sign.ldr",
           "plain": null,
           "plainOffLattice": false,
