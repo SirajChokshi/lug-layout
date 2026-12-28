@@ -101,6 +101,7 @@ export interface IPlacementSearch {
     out: number[],
   ): number;
   bridgesChanged(): void;
+  shapesChanged(): void;
   carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void;
   uncarry(): void;
   strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding;
@@ -560,6 +561,11 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.edits++;
     this.link.editWords();
     this.link.edit(LAYOUT_EDIT.bridgesChanged);
+  }
+
+  shapesChanged(): void {
+    this.bridgesChanged();
+    this.link.nextEpoch();
   }
 
   strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding {
