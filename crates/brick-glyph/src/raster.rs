@@ -1,36 +1,36 @@
+use std::array::from_fn;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::ops::{Range, RangeInclusive};
+use std::rc::Rc;
 
 use crate::outline::{trace, SampleMask};
 use crate::{
     resolve_color, Glyph, GlyphError, MAX_COLORS, MAX_PIXELS, MAX_SIDE_PIXELS, PIXELS_PER_STUD,
     SAMPLES_PER_PIXEL_SIDE,
 };
+use brick_geom::top_view::{
+    runs, view_from_above, Tile, Triangle, MAX_HEIGHT, MAX_SIDE, SAMPLE_STEP, TILE_SIDE,
+    TILE_WORDS, WORD_BITS,
+};
 use brick_ldraw::colors::{is_translucent_file_colour, ColourTable};
 use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_math::affine::Affine;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::mesh::Mesh;
+use rustc_hash::FxHashMap;
 
 const SIXTEENTHS: i64 = SIXTEENTHS_PER_LDU as i64;
 const STUD_SIXTEENTHS: i64 = STUD_LDU as i64 * SIXTEENTHS;
 const PIXEL_SIXTEENTHS: i64 = STUD_SIXTEENTHS / PIXELS_PER_STUD as i64;
-const SAMPLES: i64 = SAMPLES_PER_PIXEL_SIDE as i64;
-const SAMPLE_SIXTEENTHS: i64 = PIXEL_SIXTEENTHS / SAMPLES;
-const SAMPLE_CENTRE_SIXTEENTHS: i64 = SAMPLE_SIXTEENTHS / 2;
+const PIXEL_SAMPLES: usize = SAMPLES_PER_PIXEL_SIDE as usize;
+const PIXEL_BITS: u64 = (1 << PIXEL_SAMPLES) - 1;
 const _: () = assert!(PIXEL_SIXTEENTHS * PIXELS_PER_STUD as i64 == STUD_SIXTEENTHS);
-const _: () = assert!(SAMPLE_SIXTEENTHS * SAMPLES == PIXEL_SIXTEENTHS);
-const _: () = assert!(SAMPLE_CENTRE_SIXTEENTHS * 2 == SAMPLE_SIXTEENTHS);
-const MAX_COORDINATE_SIXTEENTHS: f64 = (1u64 << 36) as f64;
-const MAX_HEIGHT_SPAN_SIXTEENTHS: i64 = 1 << 24;
-const TILE_SAMPLES: i64 = 256;
-const _: () = assert!(TILE_SAMPLES % SAMPLES == 0);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Layer {
-    Opaque = 0,
-    Clear = 1,
-}
+const _: () = assert!(SAMPLE_STEP * PIXEL_SAMPLES as i64 == PIXEL_SIXTEENTHS);
+const _: () = assert!(MAX_SIDE_PIXELS as i64 * PIXEL_SIXTEENTHS <= MAX_SIDE);
+const _: () = assert!(WORD_BITS.is_multiple_of(PIXEL_SAMPLES));
+const PAST_PLACEABLE_LDU: f64 = ((1u64 << 36) as f64 + 0.5) / SIXTEENTHS_PER_LDU as f64;
+const ALMOST_HALF: f64 = 0.5_f64.next_down();
 
 type Point = [i64; 3];
 const X: usize = 0;
@@ -39,140 +39,138 @@ const Z: usize = 2;
 
 struct PlanTriangle {
     key: u64,
-    corners: [Point; 3],
+    placed: Triangle,
     color: u32,
-    layer: Layer,
+}
+
+impl AsRef<Triangle> for PlanTriangle {
+    fn as_ref(&self) -> &Triangle {
+        &self.placed
+    }
 }
 
 pub(super) struct PlanTriangles<'a> {
     colours: &'a ColourTable,
+    faces: FxHashMap<*const Mesh, Rc<Vec<Face>>>,
     triangles: Vec<PlanTriangle>,
     reach: Option<[Point; 2]>,
 }
 
-fn sixteenths(value: f64) -> Result<i64, GlyphError> {
-    let scaled = (value * SIXTEENTHS_PER_LDU as f64).round();
-    if scaled.is_finite() && scaled.abs() <= MAX_COORDINATE_SIXTEENTHS {
-        Ok(scaled as i64)
-    } else {
-        Err(GlyphError::Unplaceable)
-    }
+fn whole_sixteenths(value: f64) -> i64 {
+    let scaled = value * SIXTEENTHS_PER_LDU as f64;
+    (scaled + ALMOST_HALF.copysign(scaled)) as i64
 }
 
 fn faces_up([a, b, c]: &[Point; 3]) -> bool {
-    let u = [i128::from(b[X] - a[X]), i128::from(b[Z] - a[Z])];
-    let v = [i128::from(c[X] - a[X]), i128::from(c[Z] - a[Z])];
-    u[1] * v[0] - u[0] * v[1] > 0
+    let sides = [b[X] - a[X], b[Z] - a[Z], c[X] - a[X], c[Z] - a[Z]];
+    match sides.map(i32::try_from) {
+        [Ok(ux), Ok(uz), Ok(vx), Ok(vz)] => {
+            i64::from(uz) * i64::from(vx) > i64::from(ux) * i64::from(vz)
+        }
+        _ => {
+            let [ux, uz, vx, vz] = sides.map(i128::from);
+            uz * vx > ux * vz
+        }
+    }
+}
+
+type Face = (u32, [u32; 3], u32);
+
+pub(super) struct PlacedMesh {
+    faces: Rc<Vec<Face>>,
+    points: Vec<Point>,
+    inherited: u32,
+    mirrored: bool,
+}
+
+impl PlacedMesh {
+    pub(super) fn faces(&self) -> usize {
+        self.faces.len()
+    }
+
+    pub(super) fn faces_before(&self, file_order: u32) -> usize {
+        self.faces
+            .partition_point(|&(_, _, order)| order < file_order)
+    }
 }
 
 impl<'a> PlanTriangles<'a> {
     pub(super) fn new(colours: &'a ColourTable) -> Self {
         PlanTriangles {
             colours,
+            faces: FxHashMap::default(),
             triangles: Vec::new(),
             reach: None,
         }
     }
 
-    pub(super) fn add(
+    pub(super) fn place(
         &mut self,
-        mesh: &Mesh,
+        mesh: &'a Mesh,
         matrix: &Affine,
         inherited: u32,
-        key: impl Fn(u32) -> u64,
-    ) -> Result<(), GlyphError> {
-        let points = mesh
-            .positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|p| {
-                let placed = matrix.apply([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]);
-                Ok([
-                    sixteenths(placed[X])?,
-                    sixteenths(placed[Y])?,
-                    sixteenths(placed[Z])?,
-                ])
+    ) -> Result<PlacedMesh, GlyphError> {
+        let mut placeable = true;
+        let points = (mesh.positions.as_chunks::<3>().0.iter())
+            .map(|point| {
+                let placed = matrix.apply(point.map(f64::from));
+                placeable &= placed.iter().all(|at| at.abs() < PAST_PLACEABLE_LDU);
+                placed.map(whole_sixteenths)
             })
-            .collect::<Result<Vec<Point>, GlyphError>>()?;
-        let mirrored = matrix.determinant() < 0.0;
-        for (color, corners, order) in mesh.faces_in_file_order() {
-            let color = resolve_color(color, inherited);
-            let layer = if self.colours.translucent(color) || is_translucent_file_colour(color) {
-                Layer::Clear
-            } else {
-                Layer::Opaque
-            };
-            let mut corners = corners.map(|index| points[index as usize]);
-            if mirrored {
-                corners.swap(1, 2);
-            }
-            if faces_up(&corners) {
-                let [min, max] = self.reach.get_or_insert([corners[0]; 2]);
-                for corner in &corners {
-                    *min = std::array::from_fn(|axis| min[axis].min(corner[axis]));
-                    *max = std::array::from_fn(|axis| max[axis].max(corner[axis]));
+            .collect();
+        if !placeable {
+            return Err(GlyphError::Unplaceable);
+        }
+        let faces = self
+            .faces
+            .entry(mesh)
+            .or_insert_with(|| Rc::new(mesh.faces_in_file_order()));
+        Ok(PlacedMesh {
+            faces: Rc::clone(faces),
+            points,
+            inherited,
+            mirrored: matrix.determinant() < 0.0,
+        })
+    }
+
+    pub(super) fn add(&mut self, mesh: &PlacedMesh, faces: Range<usize>, key: impl Fn(u32) -> u64) {
+        let colours = self.colours;
+        let shade = |color: u32| {
+            let color = resolve_color(color, mesh.inherited);
+            let clear = colours.translucent(color) || is_translucent_file_colour(color);
+            (color, clear)
+        };
+        for same in mesh.faces[faces].chunk_by(|a, b| a.0 == b.0) {
+            let (color, clear) = shade(same[0].0);
+            for &(_, corners, order) in same {
+                let mut corners = corners.map(|index| mesh.points[index as usize]);
+                if mesh.mirrored {
+                    corners.swap(1, 2);
                 }
-                self.triangles.push(PlanTriangle {
-                    key: key(order),
-                    corners,
-                    color,
-                    layer,
-                });
+                if faces_up(&corners) {
+                    let [min, max] = self.reach.get_or_insert([corners[0]; 2]);
+                    for corner in &corners {
+                        *min = from_fn(|axis| min[axis].min(corner[axis]));
+                        *max = from_fn(|axis| max[axis].max(corner[axis]));
+                    }
+                    self.triangles.push(PlanTriangle {
+                        key: key(order),
+                        placed: Triangle { corners, clear },
+                        color,
+                    });
+                }
             }
         }
         if self.reach.is_some_and(|reach| Extent::of(&reach).is_err()) {
             self.triangles = Vec::new();
         }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SampleRect {
-    x0: i64,
-    z0: i64,
-    x1: i64,
-    z1: i64,
-}
-
-impl SampleRect {
-    fn within(&self, other: &SampleRect) -> Option<SampleRect> {
-        let rect = SampleRect {
-            x0: self.x0.max(other.x0),
-            z0: self.z0.max(other.z0),
-            x1: self.x1.min(other.x1),
-            z1: self.z1.min(other.z1),
-        };
-        (rect.x0 <= rect.x1 && rect.z0 <= rect.z1).then_some(rect)
-    }
-}
-
-fn ceil_div(value: i64, divisor: i64) -> i64 {
-    -(-value).div_euclid(divisor)
-}
-
-fn sample_centre(index: i64) -> i64 {
-    index * SAMPLE_SIXTEENTHS + SAMPLE_CENTRE_SIXTEENTHS
-}
-
-fn sample_span(corners: &[Point; 3]) -> SampleRect {
-    let low = |axis: usize| corners.iter().map(|p| p[axis]).min().unwrap_or_default();
-    let high = |axis: usize| corners.iter().map(|p| p[axis]).max().unwrap_or_default();
-    let first = |axis: usize| ceil_div(low(axis) - SAMPLE_CENTRE_SIXTEENTHS, SAMPLE_SIXTEENTHS);
-    let last = |axis: usize| (high(axis) - SAMPLE_CENTRE_SIXTEENTHS).div_euclid(SAMPLE_SIXTEENTHS);
-    SampleRect {
-        x0: first(X),
-        z0: first(Z),
-        x1: last(X),
-        z1: last(Z),
     }
 }
 
 struct Extent {
     origin_pixels: [i64; 2],
-    width: i64,
-    depth: i64,
+    width: usize,
+    depth: usize,
     floor: i64,
 }
 
@@ -186,13 +184,13 @@ impl Extent {
             return Err(GlyphError::TooLarge { width, depth });
         }
         let height = max[Y] - min[Y];
-        if height > MAX_HEIGHT_SPAN_SIXTEENTHS {
+        if height > MAX_HEIGHT {
             return Err(GlyphError::TooTall { sixteenths: height });
         }
         Ok(Extent {
             origin_pixels: first,
-            width: width as i64,
-            depth: depth as i64,
+            width: width as usize,
+            depth: depth as usize,
             floor: min[Y],
         })
     }
@@ -201,201 +199,6 @@ impl Extent {
         point[X] -= self.origin_pixels[0] * PIXEL_SIXTEENTHS;
         point[Y] -= self.floor;
         point[Z] -= self.origin_pixels[1] * PIXEL_SIXTEENTHS;
-    }
-
-    fn samples(&self) -> SampleRect {
-        SampleRect {
-            x0: 0,
-            z0: 0,
-            x1: self.width * SAMPLES - 1,
-            z1: self.depth * SAMPLES - 1,
-        }
-    }
-}
-
-struct Edge {
-    from: [i64; 2],
-    step: [i64; 2],
-}
-
-impl Edge {
-    fn at(&self, x: i64, z: i64) -> i64 {
-        self.step[1] * (x - self.from[0]) - self.step[0] * (z - self.from[1])
-    }
-}
-
-struct Plane {
-    anchor: Point,
-    normal: [i64; 3],
-}
-
-impl Plane {
-    fn through([a, b, c]: &[Point; 3]) -> Self {
-        let u = [b[X] - a[X], b[Y] - a[Y], b[Z] - a[Z]];
-        let v = [c[X] - a[X], c[Y] - a[Y], c[Z] - a[Z]];
-        Plane {
-            anchor: *a,
-            normal: [
-                u[Y] * v[Z] - u[Z] * v[Y],
-                u[Z] * v[X] - u[X] * v[Z],
-                u[X] * v[Y] - u[Y] * v[X],
-            ],
-        }
-    }
-
-    fn scaled_height(&self, x: i64, z: i64) -> i128 {
-        i128::from(self.anchor[Y]) * i128::from(self.normal[Y])
-            - i128::from(self.normal[X]) * i128::from(x - self.anchor[X])
-            - i128::from(self.normal[Z]) * i128::from(z - self.anchor[Z])
-    }
-}
-
-struct Top {
-    filled: Vec<bool>,
-    height: Vec<i128>,
-    scale: Vec<i64>,
-    color: Vec<u32>,
-    face: Vec<u32>,
-}
-
-impl Top {
-    fn new(samples: usize) -> Self {
-        Top {
-            filled: vec![false; samples],
-            height: vec![0; samples],
-            scale: vec![1; samples],
-            color: vec![0; samples],
-            face: vec![0; samples],
-        }
-    }
-
-    fn above(&self, at: usize, other: &Top) -> bool {
-        self.height[at] * i128::from(other.scale[at])
-            > other.height[at] * i128::from(self.scale[at])
-    }
-
-    fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32, face: u32) {
-        if self.filled[at]
-            && height * i128::from(self.scale[at]) <= self.height[at] * i128::from(scale)
-        {
-            return;
-        }
-        self.filled[at] = true;
-        self.height[at] = height;
-        self.scale[at] = scale;
-        self.color[at] = color;
-        self.face[at] = face;
-    }
-
-    fn seen(&self, at: usize, layer: Layer) -> Seen {
-        Seen {
-            layer,
-            color: self.color[at],
-            face: self.face[at],
-            height: whole_sixteenths(self.height[at], self.scale[at]),
-        }
-    }
-}
-
-struct Seen {
-    layer: Layer,
-    color: u32,
-    face: u32,
-    height: i64,
-}
-
-fn whole_sixteenths(height: i128, scale: i64) -> i64 {
-    match i64::try_from(height) {
-        Ok(height) => height.div_euclid(scale),
-        Err(_) => height.div_euclid(i128::from(scale)) as i64,
-    }
-}
-
-struct Tile {
-    rect: SampleRect,
-    opaque: Top,
-    clear: Top,
-}
-
-impl Tile {
-    fn new() -> Self {
-        let samples = (TILE_SAMPLES * TILE_SAMPLES) as usize;
-        Tile {
-            rect: SampleRect {
-                x0: 0,
-                z0: 0,
-                x1: -1,
-                z1: -1,
-            },
-            opaque: Top::new(samples),
-            clear: Top::new(samples),
-        }
-    }
-
-    fn reset(&mut self, rect: SampleRect) {
-        self.rect = rect;
-        self.opaque.filled.fill(false);
-        self.clear.filled.fill(false);
-    }
-
-    fn index(rect: &SampleRect, x: i64, z: i64) -> usize {
-        ((x - rect.x0) + TILE_SAMPLES * (z - rect.z0)) as usize
-    }
-
-    fn draw(&mut self, triangle: &PlanTriangle, face: u32) {
-        let Some(span) = sample_span(&triangle.corners).within(&self.rect) else {
-            return;
-        };
-        let [a, b, c] = triangle.corners;
-        let plane = Plane::through(&triangle.corners);
-        let edges = [(a, b), (b, c), (c, a)].map(|(p, q)| Edge {
-            from: [p[X], p[Z]],
-            step: [q[X] - p[X], q[Z] - p[Z]],
-        });
-        let steps = edges
-            .each_ref()
-            .map(|edge| edge.step[1] * SAMPLE_SIXTEENTHS);
-        let rect = self.rect;
-        let top = match triangle.layer {
-            Layer::Opaque => &mut self.opaque,
-            Layer::Clear => &mut self.clear,
-        };
-        for sz in span.z0..=span.z1 {
-            let cz = sample_centre(sz);
-            let (mut low, mut high) = (span.x0, span.x1);
-            for (edge, step) in edges.iter().zip(steps) {
-                let weight = edge.at(sample_centre(span.x0), cz);
-                if step > 0 {
-                    low = low.max(span.x0 - weight.div_euclid(step));
-                } else if step < 0 {
-                    high = high.min(span.x0 + weight.div_euclid(-step));
-                } else if weight < 0 {
-                    high = low - 1;
-                }
-            }
-            for sx in low..=high {
-                top.offer(
-                    Tile::index(&rect, sx, sz),
-                    plane.scaled_height(sample_centre(sx), cz),
-                    plane.normal[Y],
-                    triangle.color,
-                    face,
-                );
-            }
-        }
-    }
-
-    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<Seen> {
-        let at = Tile::index(&self.rect, x, z);
-        match (self.opaque.filled[at], self.clear.filled[at]) {
-            (true, true) if self.clear.above(at, &self.opaque) => Some(Seen {
-                color: clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
-                ..self.clear.seen(at, Layer::Opaque)
-            }),
-            (true, _) => Some(self.opaque.seen(at, Layer::Opaque)),
-            (false, true) => Some(self.clear.seen(at, Layer::Clear)),
-            (false, false) => None,
-        }
     }
 }
 
@@ -410,72 +213,27 @@ fn clear_over_opaque(clear: u32, opaque: u32, colours: &ColourTable) -> u32 {
 }
 
 struct Shade {
-    layer: Layer,
+    clear: bool,
     color: u32,
     count: u32,
     face: u32,
-    height: i64,
 }
 
 impl Shade {
     fn shows_before(&self, other: &Shade) -> Ordering {
-        (self.layer as u8)
-            .cmp(&(other.layer as u8))
+        (self.clear.cmp(&other.clear))
             .then(other.count.cmp(&self.count))
             .then(self.face.cmp(&other.face))
     }
 }
 
-#[derive(Default)]
-struct Tally {
-    shades: Vec<Shade>,
+struct Seen {
+    shade: usize,
+    face: u32,
+    row: usize,
+    columns: Range<usize>,
 }
 
-impl Tally {
-    fn add(&mut self, seen: &Seen) {
-        match self
-            .shades
-            .iter_mut()
-            .find(|held| held.color == seen.color && held.layer == seen.layer)
-        {
-            Some(held) => {
-                held.count += 1;
-                held.face = held.face.min(seen.face);
-                held.height = held.height.max(seen.height);
-            }
-            None => self.shades.push(Shade {
-                layer: seen.layer,
-                color: seen.color,
-                count: 1,
-                face: seen.face,
-                height: seen.height,
-            }),
-        }
-    }
-
-    fn pixel(&self) -> Option<Pixel> {
-        let first = self.shades.iter().min_by(|a, b| a.shows_before(b))?;
-        let second = self
-            .shades
-            .iter()
-            .filter(|shade| shade.color != first.color)
-            .min_by(|a, b| a.shows_before(b));
-        let covered: u32 = self.shades.iter().map(|shade| shade.count).sum();
-        let share = second.map_or(0, |second| {
-            let both = first.count + second.count;
-            (covered * second.count + both / 2) / both
-        });
-        Some(Pixel {
-            coverage: covered as u8,
-            color: first.color,
-            blend: second.map_or(first.color, |second| second.color),
-            share: share as u8,
-            height: first.height,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Default)]
 struct Pixel {
     coverage: u8,
     color: u32,
@@ -484,186 +242,324 @@ struct Pixel {
     height: i64,
 }
 
+struct PixelView<'a> {
+    triangles: &'a [PlanTriangle],
+    colours: &'a ColourTable,
+    shades: Vec<Shade>,
+    seen: Vec<Seen>,
+}
+
+impl PixelView<'_> {
+    fn color(&self, face: u32) -> u32 {
+        self.triangles[face as usize].color
+    }
+
+    fn add(&mut self, clear: bool, color: u32, face: u32, row: usize, columns: Range<usize>) {
+        let count = columns.len() as u32;
+        let same = |held: &Shade| held.color == color && held.clear == clear;
+        let shade = match self.shades.iter().position(same) {
+            Some(shade) => {
+                let held = &mut self.shades[shade];
+                held.count += count;
+                held.face = held.face.min(face);
+                shade
+            }
+            None => {
+                self.shades.push(Shade {
+                    clear,
+                    color,
+                    count,
+                    face,
+                });
+                self.shades.len() - 1
+            }
+        };
+        self.seen.push(Seen {
+            shade,
+            face,
+            row,
+            columns,
+        });
+    }
+
+    fn add_faces(&mut self, clear: bool, held: u64, faces: &[u32], row: usize, start: usize) {
+        for run in runs(held) {
+            let mut from = start + run.start;
+            for same in faces[run].chunk_by(|a, b| a == b) {
+                let to = from + same.len();
+                self.add(clear, self.color(same[0]), same[0], row, from..to);
+                from = to;
+            }
+        }
+    }
+
+    fn look(&mut self, tile: &Tile<PlanTriangle>, top: usize, word: usize, pixel: u64) {
+        self.shades.clear();
+        self.seen.clear();
+        let start = word * WORD_BITS;
+        for row in top..top + PIXEL_SAMPLES {
+            let (opaque, opaque_faces) = tile.opaque(row, word);
+            let (clear, clear_faces) = tile.clear(row, word);
+            let [opaque, clear] = [opaque & pixel, clear & pixel];
+            if opaque == 0 || clear == 0 {
+                self.add_faces(false, opaque, opaque_faces, row, start);
+                self.add_faces(true, clear, clear_faces, row, start);
+                continue;
+            }
+            for bit in runs(opaque | clear).flatten() {
+                let [below, above] = [opaque_faces[bit], clear_faces[bit]];
+                let holds = |held: u64| held & (1 << bit) != 0;
+                let column = start + bit;
+                let columns = column..column + 1;
+                if !holds(opaque) {
+                    self.add(true, self.color(above), above, row, columns);
+                } else if holds(clear) && tile.clear_is_above(row, column) {
+                    let blend =
+                        clear_over_opaque(self.color(above), self.color(below), self.colours);
+                    self.add(false, blend, above, row, columns);
+                } else {
+                    self.add(false, self.color(below), below, row, columns);
+                }
+            }
+        }
+    }
+
+    fn pixel(&self, tile: &Tile<PlanTriangle>) -> Option<Pixel> {
+        let ranked = || self.shades.iter().enumerate();
+        let (shown, first) = ranked().min_by(|(_, a), (_, b)| a.shows_before(b))?;
+        let second = ranked()
+            .map(|(_, shade)| shade)
+            .filter(|shade| shade.color != first.color)
+            .min_by(|a, b| a.shows_before(b));
+        let covered: u32 = self.shades.iter().map(|shade| shade.count).sum();
+        let share = second.map_or(0, |second| {
+            let both = first.count + second.count;
+            (covered * second.count + both / 2) / both
+        });
+        let height = self
+            .seen
+            .iter()
+            .filter(|seen| seen.shade == shown)
+            .map(|seen| tile.highest_along(seen.face, seen.row, seen.columns.clone()))
+            .max()?;
+        Some(Pixel {
+            coverage: covered as u8,
+            color: first.color,
+            blend: second.map_or(first.color, |second| second.color),
+            share: share as u8,
+            height,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Palette {
+    places: BTreeMap<u32, usize>,
+    last: Option<(u32, usize)>,
+}
+
+impl Palette {
+    fn place(&mut self, color: u32) -> usize {
+        match self.last {
+            Some((held, place)) if held == color => place,
+            _ => {
+                let next = self.places.len();
+                let place = *self.places.entry(color).or_insert(next);
+                self.last = Some((color, place));
+                place
+            }
+        }
+    }
+
+    fn ranks(&self) -> Vec<u16> {
+        let mut ranks = vec![0; self.places.len()];
+        for (rank, &place) in self.places.values().enumerate() {
+            ranks[place] = rank as u16;
+        }
+        ranks
+    }
+}
+
 struct Pixels {
-    width: i64,
-    depth: i64,
-    pixels: Vec<Pixel>,
+    width: usize,
+    coverage: Vec<u8>,
+    color: Vec<u16>,
+    blend: Vec<u16>,
+    share: Vec<u8>,
+    height: Vec<i32>,
+    palette: Palette,
+    covered: Option<[RangeInclusive<usize>; 2]>,
 }
 
 impl Pixels {
-    fn new(width: i64, depth: i64) -> Self {
+    fn new(width: usize, depth: usize) -> Self {
+        let pixels = width * depth;
         Pixels {
             width,
-            depth,
-            pixels: vec![Pixel::default(); (width * depth) as usize],
+            coverage: vec![0; pixels],
+            color: vec![0; pixels],
+            blend: vec![0; pixels],
+            share: vec![0; pixels],
+            height: vec![0; pixels],
+            palette: Palette::default(),
+            covered: None,
         }
     }
 
-    fn resolve(&mut self, tile: &Tile, mask: &mut SampleMask, colours: &ColourTable) {
-        let rect = &tile.rect;
-        let mut tally = Tally::default();
-        for pz in rect.z0 / SAMPLES..=rect.z1 / SAMPLES {
-            for px in rect.x0 / SAMPLES..=rect.x1 / SAMPLES {
-                tally.shades.clear();
-                for sz in pz * SAMPLES..(pz + 1) * SAMPLES {
-                    for sx in px * SAMPLES..(px + 1) * SAMPLES {
-                        if let Some(seen) = tile.sample(sx, sz, colours) {
-                            tally.add(&seen);
-                            mask.set(sx as usize, sz as usize);
-                        }
-                    }
-                }
-                if let Some(pixel) = tally.pixel() {
-                    self.pixels[(px + self.width * pz) as usize] = pixel;
-                }
-            }
-        }
+    fn set(&mut self, at: usize, pixel: &Pixel) {
+        self.coverage[at] = pixel.coverage;
+        self.color[at] = self.palette.place(pixel.color) as u16;
+        self.blend[at] = self.palette.place(pixel.blend) as u16;
+        self.share[at] = pixel.share;
+        self.height[at] = pixel.height as i32;
     }
 
-    fn covered_bounds(&self) -> Option<SampleRect> {
-        let mut bounds: Option<SampleRect> = None;
-        for z in 0..self.depth {
-            for x in 0..self.width {
-                if self.pixels[(x + self.width * z) as usize].coverage == 0 {
+    fn include(&mut self, columns: RangeInclusive<usize>, row: usize) {
+        let [x, z] = self.covered.take().unwrap_or([columns.clone(), row..=row]);
+        self.covered = Some([
+            *x.start().min(columns.start())..=*x.end().max(columns.end()),
+            *z.start().min(&row)..=*z.end().max(&row),
+        ]);
+    }
+
+    fn resolve(&mut self, tile: &Tile<PlanTriangle>, view: &mut PixelView, mask: &mut SampleMask) {
+        let [left, back] = tile.origin();
+        for top in (0..TILE_SIDE).step_by(PIXEL_SAMPLES) {
+            for word in 0..TILE_WORDS {
+                let rows: [u64; PIXEL_SAMPLES] =
+                    from_fn(|row| tile.opaque(top + row, word).0 | tile.clear(top + row, word).0);
+                let shown = rows.iter().fold(0, |all, row| all | row);
+                if shown == 0 {
                     continue;
                 }
-                let held = bounds.get_or_insert(SampleRect {
-                    x0: x,
-                    z0: z,
-                    x1: x,
-                    z1: z,
-                });
-                held.x0 = held.x0.min(x);
-                held.x1 = held.x1.max(x);
-                held.z1 = held.z1.max(z);
+                let [x, z] = [left + word * WORD_BITS, back + top];
+                for (row, &bits) in rows.iter().enumerate() {
+                    mask.cover(x, z + row, bits);
+                }
+                let first = (x + shown.trailing_zeros() as usize) / PIXEL_SAMPLES;
+                let last = (x + shown.ilog2() as usize) / PIXEL_SAMPLES;
+                self.include(first..=last, z / PIXEL_SAMPLES);
+                for column in first..=last {
+                    let pixel = PIXEL_BITS << (column * PIXEL_SAMPLES - x);
+                    if shown & pixel == 0 {
+                        continue;
+                    }
+                    view.look(tile, top, word, pixel);
+                    if let Some(pixel) = view.pixel(tile) {
+                        self.set(column + self.width * (z / PIXEL_SAMPLES), &pixel);
+                    }
+                }
             }
         }
-        bounds
     }
 }
 
+fn cropped<T: Copy>(
+    mut values: Vec<T>,
+    stride: usize,
+    [x, z]: &[RangeInclusive<usize>; 2],
+) -> Vec<T> {
+    let width = x.end() - x.start() + 1;
+    let mut kept = 0;
+    for row in z.clone() {
+        let from = row * stride + x.start();
+        values.copy_within(from..from + width, kept);
+        kept += width;
+    }
+    values.truncate(kept);
+    values
+}
+
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
-    let colours = plan.colours;
     let Some(extent) = plan.reach.as_ref().map(Extent::of).transpose()? else {
         return Ok(Glyph::empty());
     };
     let mut triangles = plan.triangles;
     brick_math::sort_by_key(&mut triangles, |triangle| triangle.key);
-    let samples = extent.samples();
-    let tiles_wide = ceil_div(samples.x1 + 1, TILE_SAMPLES);
-    let tiles_deep = ceil_div(samples.z1 + 1, TILE_SAMPLES);
-    let mut bins: Vec<Vec<u32>> = vec![Vec::new(); (tiles_wide * tiles_deep) as usize];
-    for (index, triangle) in triangles.iter_mut().enumerate() {
-        for corner in &mut triangle.corners {
+    for triangle in &mut triangles {
+        for corner in &mut triangle.placed.corners {
             extent.localize(corner);
         }
-        let Some(span) = sample_span(&triangle.corners).within(&samples) else {
-            continue;
-        };
-        for tz in span.z0 / TILE_SAMPLES..=span.z1 / TILE_SAMPLES {
-            for tx in span.x0 / TILE_SAMPLES..=span.x1 / TILE_SAMPLES {
-                bins[(tx + tiles_wide * tz) as usize].push(index as u32);
-            }
-        }
     }
-    let mut mask = SampleMask::new((samples.x1 + 1) as usize, (samples.z1 + 1) as usize);
+    let samples = [extent.width, extent.depth].map(|side| side * PIXEL_SAMPLES);
+    let mut mask = SampleMask::new(samples[0], samples[1]);
     let mut pixels = Pixels::new(extent.width, extent.depth);
-    let mut tile = Tile::new();
-    for tz in 0..tiles_deep {
-        for tx in 0..tiles_wide {
-            let bin = &bins[(tx + tiles_wide * tz) as usize];
-            if bin.is_empty() {
-                continue;
-            }
-            tile.reset(SampleRect {
-                x0: tx * TILE_SAMPLES,
-                z0: tz * TILE_SAMPLES,
-                x1: ((tx + 1) * TILE_SAMPLES - 1).min(samples.x1),
-                z1: ((tz + 1) * TILE_SAMPLES - 1).min(samples.z1),
-            });
-            for &index in bin {
-                tile.draw(&triangles[index as usize], index);
-            }
-            pixels.resolve(&tile, &mut mask, colours);
-        }
-    }
-    match pixels.covered_bounds() {
-        Some(crop) => cropped(&extent, &pixels, &crop, &mask),
+    let mut view = PixelView {
+        triangles: &triangles,
+        colours: plan.colours,
+        shades: Vec::new(),
+        seen: Vec::new(),
+    };
+    view_from_above(&triangles, samples, |tile| {
+        pixels.resolve(tile, &mut view, &mut mask);
+    });
+    match pixels.covered.take() {
+        Some(covered) => glyph(&extent, pixels, &covered, &mask),
         None => Ok(Glyph::empty()),
     }
 }
 
-fn cropped(
+fn glyph(
     extent: &Extent,
-    pixels: &Pixels,
-    crop: &SampleRect,
+    pixels: Pixels,
+    covered: &[RangeInclusive<usize>; 2],
     mask: &SampleMask,
 ) -> Result<Glyph, GlyphError> {
-    let width = crop.x1 - crop.x0 + 1;
-    let depth = crop.z1 - crop.z0 + 1;
-    let shown: Vec<Pixel> = (crop.z0..=crop.z1)
-        .flat_map(|z| (crop.x0..=crop.x1).map(move |x| (x + pixels.width * z) as usize))
-        .map(|at| pixels.pixels[at])
-        .collect();
-    let covered = || shown.iter().filter(|pixel| pixel.coverage > 0);
-    let palette: Vec<u32> = covered()
-        .flat_map(|pixel| [pixel.color, pixel.blend])
-        .collect::<BTreeSet<u32>>()
-        .into_iter()
-        .collect();
-    if palette.len() > MAX_COLORS {
+    let colors: Vec<u32> = pixels.palette.places.keys().copied().collect();
+    if colors.len() > MAX_COLORS {
         return Err(GlyphError::TooManyColors {
-            colors: palette.len(),
+            colors: colors.len(),
         });
     }
-    let index_of = |coverage: u8, color: u32| match (coverage, palette.binary_search(&color)) {
-        (0, _) | (_, Err(_)) => 0,
-        (_, Ok(index)) => index as u16,
+    let ranks = pixels.palette.ranks();
+    let coverage = cropped(pixels.coverage, pixels.width, covered);
+    let placed = |places: Vec<u16>| {
+        cropped(places, pixels.width, covered)
+            .iter()
+            .zip(&coverage)
+            .map(|(&place, &held)| {
+                if held > 0 {
+                    ranks[usize::from(place)]
+                } else {
+                    0
+                }
+            })
+            .collect()
     };
-    let height_ldu = |height: i64| (extent.floor + height).div_euclid(SIXTEENTHS);
-    let top = covered()
-        .map(|pixel| height_ldu(pixel.height))
+    let height_ldu = |height: i32| (extent.floor + i64::from(height)).div_euclid(SIXTEENTHS);
+    let heights = cropped(pixels.height, pixels.width, covered);
+    let shown = || coverage.iter().zip(&heights);
+    let top = shown()
+        .filter(|(&coverage, _)| coverage > 0)
+        .map(|(_, &height)| height_ldu(height))
         .max()
         .unwrap_or_default();
     let mut drop = 0;
-    let drops = shown
-        .iter()
-        .map(|pixel| {
-            if pixel.coverage > 0 {
-                drop = u16::try_from(top - height_ldu(pixel.height)).unwrap_or(u16::MAX);
+    let drops = shown()
+        .map(|(&coverage, &height)| {
+            if coverage > 0 {
+                drop = u16::try_from(top - height_ldu(height)).unwrap_or(u16::MAX);
             }
             drop
         })
         .collect();
-    let origin_x =
-        i32::try_from(extent.origin_pixels[0] + crop.x0).map_err(|_| GlyphError::Unplaceable)?;
-    let origin_z =
-        i32::try_from(extent.origin_pixels[1] + crop.z0).map_err(|_| GlyphError::Unplaceable)?;
+    let [x, z] = covered;
+    let origin = |axis: usize, first: &usize| {
+        i32::try_from(extent.origin_pixels[axis] + *first as i64)
+            .map_err(|_| GlyphError::Unplaceable)
+    };
     Ok(Glyph {
-        origin: [origin_x, origin_z],
-        width: width as u32,
-        depth: depth as u32,
+        origin: [origin(0, x.start())?, origin(1, z.start())?],
+        width: (x.end() - x.start() + 1) as u32,
+        depth: (z.end() - z.start() + 1) as u32,
         top: i32::try_from(top).map_err(|_| GlyphError::Unplaceable)?,
-        coverage: shown.iter().map(|pixel| pixel.coverage).collect(),
-        color_index: shown
-            .iter()
-            .map(|pixel| index_of(pixel.coverage, pixel.color))
-            .collect(),
-        blend_index: shown
-            .iter()
-            .map(|pixel| match pixel.share {
-                0 => 0,
-                _ => index_of(pixel.coverage, pixel.blend),
-            })
-            .collect(),
-        blend_share: shown.iter().map(|pixel| pixel.share).collect(),
+        colors,
+        color_index: placed(pixels.color),
+        blend_index: placed(pixels.blend),
+        blend_share: cropped(pixels.share, pixels.width, covered),
+        coverage,
         drops,
-        colors: palette,
-        outline: trace(
-            mask,
-            (crop.x0 * SAMPLES) as usize..((crop.x1 + 1) * SAMPLES) as usize,
-            (crop.z0 * SAMPLES) as usize..((crop.z1 + 1) * SAMPLES) as usize,
-        ),
+        outline: trace(mask, [x, z].map(|pixels| pixels.start() * PIXEL_SAMPLES)),
     })
 }
 
@@ -671,6 +567,37 @@ fn cropped(
 mod tests {
     use super::*;
     use brick_solid::mesh::ColorGroup;
+
+    #[test]
+    fn a_corner_goes_to_its_nearest_sixteenth_and_halves_go_away_from_zero() {
+        let below_a_half = 0.5_f64.next_down();
+        let sixteenths = [0.0, below_a_half, 0.5, 1.5, 2.5, 7.49, 4_194_303.5];
+        for value in sixteenths.into_iter().flat_map(|value| [value, -value]) {
+            let ldu = value / SIXTEENTHS as f64;
+            assert_eq!(whole_sixteenths(ldu), value.round() as i64, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_corner_past_what_a_glyph_places_is_refused() {
+        let corner = Mesh {
+            positions: vec![0.0; 3],
+            ..Mesh::default()
+        };
+        let colours = ColourTable::default();
+        let placed_at = |z: f64| {
+            let mut matrix = Affine::IDENTITY;
+            matrix.m[11] = z;
+            let placed = PlanTriangles::new(&colours).place(&corner, &matrix, INHERIT_COLOR);
+            placed.map(|mesh| mesh.points[0][Z]).ok()
+        };
+        let farthest = PAST_PLACEABLE_LDU.next_down();
+        assert_eq!(placed_at(farthest), Some(1 << 36));
+        for refused in [PAST_PLACEABLE_LDU, f64::INFINITY, f64::NAN] {
+            assert_eq!(placed_at(refused), None);
+            assert_eq!(placed_at(-refused), None);
+        }
+    }
 
     #[test]
     fn a_plan_already_past_what_a_glyph_holds_keeps_no_triangles_and_still_reports_its_whole_span()
@@ -694,8 +621,10 @@ mod tests {
                 let matrix = Affine {
                     m: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
                 };
-                plan.add(&seen_from_both_sides, &matrix, INHERIT_COLOR, u64::from)
+                let placed = plan
+                    .place(&seen_from_both_sides, &matrix, INHERIT_COLOR)
                     .expect("the corner is placeable");
+                plan.add(&placed, 0..placed.faces(), u64::from);
                 plan.triangles.len()
             })
             .collect();

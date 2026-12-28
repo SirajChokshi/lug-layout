@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+brick-geom.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
 brick-solid.workspace = true
