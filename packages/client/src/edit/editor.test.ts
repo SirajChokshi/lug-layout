@@ -23360,7 +23360,7 @@ it("gives an official set's file the Real set match the bundle gives its model w
     file: asFile.catalog.realSetOf(file),
     picked: picked.catalog.realSetOf(pin.model.item),
     verdict: bundled?.verdict,
-  }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
+  }).toEqual({ placed: pin.model.item, file: bundled, picked: bundled, verdict: "buildable" });
 }, 240_000);
 
 const BOARD_LOCATION =

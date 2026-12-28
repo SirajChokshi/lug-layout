@@ -1861,7 +1861,7 @@ describe("palette drag", () => {
     await vi.waitFor(() => expect(placer.view().pending).toBeNull(), PART_LOAD_WAIT);
     const offLayout = { held: editor.snapshot().activeItem, placed: placedItems(editor) };
 
-    expect(await placer.place(hit.part, red)).toBe(true);
+    expect(await placer.place(hit.part, red)).toMatch(/^import:/);
     expect({ beforeLoad, offLayout }).toEqual({
       beforeLoad: [],
       offLayout: { held: CROSSROADS, placed: [editor.snapshot().activeItem] },
@@ -2177,7 +2177,7 @@ describe("parts library", () => {
     placer.prepare(hit.part, red);
     await vi.waitFor(() => expect(counted.files).toHaveLength(1));
 
-    expect(await placer.place(hit.part, red)).toBe(true);
+    expect(await placer.place(hit.part, red)).toMatch(/^import:/);
     expect({
       imported: counted.files,
       held: editor.snapshot().activeItem?.startsWith("import:"),
@@ -2216,12 +2216,12 @@ describe("parts library", () => {
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
 
-    expect(await placer.place(hit.part, red)).toBe(true);
+    expect(await placer.place(hit.part, red)).toMatch(/^import:/);
     const held = editor.snapshot().activeItem;
     if (held === null) throw new Error("the library pick holds nothing");
     await drop(held, 0);
     await drop(GREEN_BASEPLATE, 1280);
-    expect(await placer.place(hit.part, red)).toBe(true);
+    expect(await placer.place(hit.part, red)).toBe(held);
     await drop(held, 2560);
     const searched = shownItems(search);
     search.setQuery("");
@@ -2258,7 +2258,7 @@ describe("parts library", () => {
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
 
-    expect(await placer.place(hit.part, red)).toBe(false);
+    expect(await placer.place(hit.part, red)).toBeNull();
 
     expect(importer.files).toEqual([
       { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
@@ -2292,7 +2292,7 @@ describe("parts library", () => {
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
 
-    expect(await placer.place(hit.part, red)).toBe(false);
+    expect(await placer.place(hit.part, red)).toBeNull();
     expect(placer.view().refused).toEqual({
       part: BRICK_2_X_4,
       color: RED,
@@ -2369,14 +2369,14 @@ describe("assemblies from a set", () => {
     }).toEqual({
       titles: minifigsInFile,
       sets: ["2150-1 Train Station (1996)"],
-      placed: true,
+      placed: view?.id,
       held: true,
       piece: true,
       shelf: null,
       label: `${first.title}, from 2150-1 Train Station (1996)`,
       yours: 0,
       wholeFileListedAs: [first.set],
-      placedSecond: true,
+      placedSecond: expect.stringContaining(PIECE_REF_PREFIX),
       downloads: 1,
     });
   }, 120_000);
@@ -2414,7 +2414,7 @@ describe("assemblies from a set", () => {
     const placed = await placer.place(minifig);
 
     expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
-      brokenOff: false,
+      brokenOff: null,
       refused: {
         pending: null,
         refused: {
@@ -2423,7 +2423,7 @@ describe("assemblies from a set", () => {
           transient: true,
         },
       },
-      placed: true,
+      placed: expect.stringContaining(PIECE_REF_PREFIX),
       after: { pending: null, refused: null },
     });
   }, 120_000);
@@ -2482,7 +2482,7 @@ describe("assemblies from a set", () => {
       parts: view?.parts,
     }).toEqual({
       titles: ["my-cart 2", "my-wall 2"],
-      placed: true,
+      placed: view?.id,
       held: true,
       piece: true,
       ownSeat: "own",
@@ -2899,7 +2899,7 @@ describe("on-demand sets", () => {
       url === model.url ? new Response(served) : new Response(null, { status: 404 }),
     );
 
-    expect(await placer.place(set, model)).toBe(false);
+    expect(await placer.place(set, model)).toBeNull();
     expect(importer.files).toEqual([]);
     expect(placer.view().refused).toEqual({
       file: pinned.file,
@@ -2908,7 +2908,7 @@ describe("on-demand sets", () => {
     });
 
     served = bytes;
-    expect(await placer.place(set, model)).toBe(false);
+    expect(await placer.place(set, model)).toBeNull();
     expect(importer.files).toEqual([
       { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
     ]);

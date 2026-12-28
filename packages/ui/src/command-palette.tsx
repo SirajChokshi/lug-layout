@@ -371,8 +371,8 @@ export function CommandPalette({
     };
   }, []);
 
-  const closeOnceHeld = async (placing: Promise<boolean>): Promise<void> => {
-    if ((await placing) && open.current) onClose();
+  const closeOnceHeld = async (placing: Promise<string | null>): Promise<void> => {
+    if ((await placing) !== null && open.current) onClose();
   };
 
   const statusOf = (result: PaletteResult): string | null => {

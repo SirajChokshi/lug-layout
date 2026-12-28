@@ -12,7 +12,7 @@ it.each([false, true])(
       ]);
       editor.chooseItem(null);
       const drag = container.get(PALETTE_DRAG);
-      const loading = Promise.withResolvers<boolean>();
+      const loading = Promise.withResolvers<string>();
       backend.aim(40, 60);
       drag.startPick(() => loading.promise);
       drag.drop(0, 0, 0);
@@ -20,7 +20,7 @@ it.each([false, true])(
       expect(editor.snapshot().placements).toBe(0);
       if (moves) backend.aim(400, 300);
       editor.chooseItem(brick);
-      loading.resolve(true);
+      loading.resolve(brick);
       await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1));
       const { x, z } = editor.dump().placements;
       expect([Array.from(x), Array.from(z)]).toEqual([[40], [60]]);

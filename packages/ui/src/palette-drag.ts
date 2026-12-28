@@ -32,7 +32,7 @@ export function paletteDragProps(
 export function pickDragProps(
   drag: IPaletteDrag,
   key: string,
-  pick: () => Promise<boolean>,
+  pick: () => Promise<string | null>,
 ): PaletteDragProps {
   return dragProps(drag, key, () => drag.startPick(pick));
 }
