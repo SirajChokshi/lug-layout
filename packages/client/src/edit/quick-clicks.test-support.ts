@@ -1,4 +1,6 @@
 import type { LduRect } from "@brr/domain";
+import { INDEXED_DB } from "@brr/storage";
+import { IDBFactory } from "fake-indexeddb";
 import type { Container } from "inversify";
 import { vi } from "vitest";
 import {
@@ -74,6 +76,7 @@ export interface Parts {
   readonly placed?: ReadonlyArray<string>;
   readonly table?: LduRect;
   readonly kit?: ReadonlyArray<string>;
+  readonly stored?: boolean;
 }
 
 interface LoadedTables {
@@ -184,6 +187,7 @@ export class Builder {
       vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
         this.frames.push(frame),
       );
+      if (this.parts.stored) bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
       bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
       bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
       bound.rebind(SIM_WORKER_FACTORY).toConstantValue(() => new MessageChannel().port1);
@@ -409,11 +413,22 @@ export class Builder {
     this.editor.click(ndcX, ndcY, 0);
   }
 
-  async giveUntilRowWaits(): Promise<void> {
+  giveUntilRowWaits(): Promise<void> {
+    return this.giveUntil(
+      () => this.editor["queuedFillEnd"] !== null,
+      "no row waited for its copy",
+    );
+  }
+
+  giveUntilCopyBuilds(): Promise<void> {
+    return this.giveUntil(() => this.copyBuilds(), "no copy was asked for");
+  }
+
+  private async giveUntil(done: () => boolean, missing: string): Promise<void> {
     const until = performance.now() + SETTLE_LIMIT_MS;
-    while (this.editor["queuedFillEnd"] === null) {
+    while (!done()) {
       await this.giveOne();
-      if (performance.now() > until) throw new Error("no row waited for its copy");
+      if (performance.now() > until) throw new Error(missing);
     }
   }
 
