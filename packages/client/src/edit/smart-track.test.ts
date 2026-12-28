@@ -22,6 +22,7 @@ import {
   type ResumableClearClosure,
 } from "@brr/domain";
 import {
+  PLATE_LDU,
   POSE16_IDENTITY,
   STUD_LDU,
   planeHypot,
@@ -2111,7 +2112,7 @@ const IMPORTED_APPROACH_MODELS = [
   { name: "my-turned-approach-yard.ldr", part: "53401", count: 7, turned: true },
 ] as const;
 
-async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[number]) {
+async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[number], yLdu = 0) {
   const layout = drawing(true);
   const text = [
     "0 My approach yard",
@@ -2119,8 +2120,8 @@ async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[nu
     ...Array.from({ length: model.count }, (_v, i) => {
       const along = 320 * i - 160 * (model.count - 1);
       return model.turned
-        ? `1 72 320 0 ${along - 320} 0 0 -1 0 1 0 1 0 0 ${model.part}.dat`
-        : `1 72 ${along} 0 0 1 0 0 0 1 0 0 0 1 ${model.part}.dat`;
+        ? `1 72 320 ${yLdu} ${along - 320} 0 0 -1 0 1 0 1 0 0 ${model.part}.dat`
+        : `1 72 ${along} ${yLdu} 0 1 0 0 0 1 0 0 0 1 ${model.part}.dat`;
     }),
   ].join("\n");
   await placedAsModel(layout, model.name, text);
@@ -2149,7 +2150,7 @@ async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[nu
   };
   const alongOf = (end: TrackEndView) =>
     ux * (end.xLdu / STUD_LDU - cx) + uz * (end.zLdu / STUD_LDU - cz);
-  return { layout, draw, alongOf };
+  return { layout, at, draw, alongOf };
 }
 
 it(
@@ -2387,6 +2388,114 @@ it(
 
       expect(branch.view).toMatchObject({ smart: { inserted: [{ kind: "switch", count: 1 }] } });
       expect(branch.layout.endPoses()).toHaveLength(branch.openEnds + 1);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+const CAME_IN_PAST_THE_END_STUDS = [0, 6, 25] as const;
+
+it(
+  "a stroke from open ground that comes round to a line's open end, and stops on it or goes in through it and on along the line, lays a run that joins that end, leaves one new end where the stroke began and lifts nothing, with Smart track on or off, on generated 9V and 6-wide lines, a user's own yard laid piece by piece and an imported custom model",
+  async () => {
+    const lines = [twinLines(STRAIGHT), twinLines(SIX_WIDE_STRAIGHT), usersYardLaid].map(
+      (lay) => async (smart: boolean) => {
+        const layout = drawing(smart);
+        await lay(layout);
+        const [end] = layout
+          .openEnds()
+          .filter((open) => open.headingRadians === Math.PI)
+          .toSorted((a, b) => b.zLdu - a.zLdu);
+        if (!end) throw new Error("the line has an open end to its left");
+        const [endX, endZ] = [end.xLdu / STUD_LDU, end.zLdu / STUD_LDU];
+        return { layout, at: ([x, z]: StudPoint): StudPoint => [endX + x, endZ + z] };
+      },
+    );
+    const models = IMPORTED_APPROACH_MODELS.map((model) => async (smart: boolean) => {
+      const { layout, at } = await importedApproachModel(model, -PLATE_LDU);
+      layout.setSmart(smart);
+      return { layout, at: ([x, z]: StudPoint) => at([x - 8 * model.count, z]) };
+    });
+    for (const [i, line] of [...lines, ...models].entries()) {
+      for (const smart of [true, false]) {
+        for (const past of CAME_IN_PAST_THE_END_STUDS) {
+          const { layout, at } = await line(smart);
+          const open = layout.endPoses().length;
+          const corners: StudPoint[] = [
+            [-121, 30],
+            [-72, 30],
+            [-30, 0],
+            [past, 0],
+          ];
+          const { view, outcome } = stroke(layout, polyline(corners.map(at)));
+          const said = `line ${i}, smart ${smart}, ${past} studs past its end`;
+
+          expect(view, `${said}`).toMatchObject({ closure: "exact", replaces: 0, blocked: null });
+          expect(view?.smart?.inserted ?? [], `${said}`).toEqual([]);
+          expect(outcome.change.lift, `${said}`).toEqual([]);
+          expect(layout.endPoses(), `${said}`).toHaveLength(open);
+          expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a Smart stroke pressed on a laid line and drawn to another line's open end still branches through a switch or lays nothing, and never lays a loose run beside the pressed line",
+  () => {
+    for (const [line, other, corners, branches] of [
+      [
+        12,
+        [64, 16],
+        [
+          [24, 0.4],
+          [64, 16],
+        ],
+        true,
+      ],
+      [
+        12,
+        [80, 16],
+        [
+          [40, 0.4],
+          [80, 16],
+        ],
+        true,
+      ],
+      [
+        12,
+        [80, 32],
+        [
+          [32, 0.4],
+          [48, 32],
+          [80, 32],
+        ],
+        false,
+      ],
+      [
+        6,
+        [136, 8],
+        [
+          [88, 0.4],
+          [96, 0],
+          [116, 8],
+          [136, 8],
+        ],
+        false,
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      layLine(layout, [0, 0], 0, line);
+      layLine(layout, other, 0, 3);
+      const { view, outcome } = stroke(layout, polyline(corners));
+      const said = `from ${corners[0].join()} to ${other.join()}`;
+      const switches = (view?.smart?.inserted ?? []).filter((part) => part.kind === "switch");
+      expect({ laid: outcome.change.lay.length > 0, switches: switches.length }, `${said}`).toEqual(
+        { laid: branches, switches: branches ? 1 : 0 },
+      );
+      expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
     }
   },
   TIMEOUT_MS,
