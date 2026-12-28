@@ -1,8 +1,19 @@
-import type { FetchPriority, IPartBundleLoader, PartMesh } from "@brr/catalog";
+import {
+  assetRemoved,
+  type FetchPriority,
+  type IPartBundleLoader,
+  type PartMesh,
+} from "@brr/catalog";
 import type { BundleLod } from "@brr/schema/bundle";
 import type { ISceneBackend, NeededMeshListener, PaletteLevel, PartMeshUpdate } from "@brr/render";
 import type { MergedParts } from "./merged-parts.ts";
-import type { MeshCounts, MeshProgress, UndrawnPart, UndrawnReason } from "./mesh-progress.ts";
+import type {
+  MeshCounts,
+  MeshProgress,
+  RequestedMeshFailure,
+  UndrawnPart,
+  UndrawnReason,
+} from "./mesh-progress.ts";
 
 const FAR_LOD: BundleLod = "far";
 
@@ -22,7 +33,7 @@ export type MeshReadiness = "ready" | "loading" | "missing";
 
 export type PartMeshProgress = Pick<
   MeshProgress,
-  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts" | "requestedMeshFailed"
+  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts" | "requestedMeshFailure"
 >;
 
 class LevelMeshes {
@@ -77,6 +88,7 @@ export class PartMeshStream implements NeededMeshListener {
   private readonly waitingRequests = new Set<number>();
   private readonly requested = new Set<number>();
   private readonly requestedFailed = new Set<number>();
+  private readonly removed = new Set<number>();
   private resumedListeners: Array<() => void> = [];
 
   constructor(
@@ -117,8 +129,14 @@ export class PartMeshStream implements NeededMeshListener {
       detailedPartMeshes: this.detailed.counts(),
       farPartMeshes: this.far.counts(),
       undrawnParts: this.undrawn,
-      requestedMeshFailed: this.requestedFailed.size > 0,
+      requestedMeshFailure: this.requestedFailure(),
     };
+  }
+
+  private requestedFailure(): RequestedMeshFailure | null {
+    if (this.requestedFailed.size === 0) return null;
+    for (const index of this.requestedFailed) if (this.removed.has(index)) return "removed";
+    return "unanswered";
   }
 
   setWaiting(waiting: boolean): void {
@@ -324,7 +342,11 @@ export class PartMeshStream implements NeededMeshListener {
     let mesh: PartMesh;
     try {
       mesh = await this.loader.loadPartMesh(meshes.lod, file, meshes.priorityOf(index));
-    } catch {
+    } catch (error) {
+      if (meshes === this.detailed) {
+        if (assetRemoved(error)) this.removed.add(index);
+        else this.removed.delete(index);
+      }
       this.fail(meshes, index);
       return;
     }

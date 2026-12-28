@@ -29,6 +29,7 @@ import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
+  assetUnanswered,
   type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
@@ -5769,7 +5770,7 @@ export class Editor implements IEditor, IEditedWorld {
       farPartMeshes: NO_MESHES,
       farModelMeshes: NO_MESHES,
       undrawnParts: [],
-      requestedMeshFailed: false,
+      requestedMeshFailure: null,
     },
     measuring: false,
     measurement: null,
@@ -7841,12 +7842,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async startFarTier(): Promise<void> {
-    try {
-      await this.catalog.startFarTier();
-      for (const model of this.placed.models()) this.requestFarModel(model.placeable);
-      this.update({ farTier: "ready" });
-    } catch (error) {
-      this.update({ farTier: "unavailable", farTierError: errorText(error) });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.catalog.startFarTier();
+        for (const model of this.placed.models()) this.requestFarModel(model.placeable);
+        this.update({ farTier: "ready", farTierError: null });
+        return;
+      } catch (error) {
+        this.update({ farTier: "unavailable", farTierError: errorText(error) });
+        if (!assetUnanswered(error)) return;
+      }
+      await this.startRetry.wait(retryDelayMs(attempt));
     }
   }
 
@@ -8042,7 +8048,7 @@ export class Editor implements IEditor, IEditedWorld {
     const outcome = await this.catalog.addImported(
       file,
       onProgress,
-      announced ? "required" : "optional",
+      announced || notice === "pick" ? "required" : "optional",
     );
     switch (outcome.kind) {
       case "refused": {
@@ -11148,7 +11154,7 @@ export class Editor implements IEditor, IEditedWorld {
       async () => {
         const added = this.orWorthRetrying(
           file.name,
-          await this.session.addModelFile(file, "quiet"),
+          await this.session.addModelFile(file, "pick"),
         );
         if (added.kind === "added" && !this.state.readOnly) {
           this.handOver(claim, added.item, fromKeyboard);

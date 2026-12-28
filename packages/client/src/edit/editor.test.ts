@@ -8,6 +8,7 @@ import {
   FETCH_POOL_POLICY,
   INHERIT_COLOR,
   LIBRARY_PART_CATALOG,
+  AssetResponseError,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
   type BricklinkPartCandidates,
@@ -619,6 +620,7 @@ class InFlightFetcher implements IAssetFetcher {
   constructor(
     private readonly files: IAssetFetcher,
     private readonly failing: (path: string) => boolean = () => false,
+    private readonly failure: (path: string) => Error = () => new TypeError("Failed to fetch"),
   ) {}
 
   private async track<T>(path: string, read: () => Promise<T>): Promise<T> {
@@ -627,7 +629,7 @@ class InFlightFetcher implements IAssetFetcher {
     this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
     try {
       await new Promise((resolve) => setTimeout(resolve, 1));
-      if (this.failing(path)) throw new TypeError("Failed to fetch");
+      if (this.failing(path)) throw this.failure(path);
       return await read();
     } finally {
       this.inFlight--;
@@ -1285,6 +1287,42 @@ it("starts without the far tier when its files cannot be fetched", async () => {
     "the part library can't be reached; check your connection and try again",
   );
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
+}, 120_000);
+
+it("asks for the far tier again after its files didn't answer, and draws from it once they do", async () => {
+  let refusing = true;
+  const fetcher = new InFlightFetcher(
+    new BundleDirectoryFetcher(),
+    (path) => refusing && path.startsWith("far/"),
+  );
+  const { editor } = await startEditor([PLACEABLE_SET], fetcher);
+  const without = await farTierSettled(editor);
+
+  refusing = false;
+  editor.retryStart();
+  const answered = await snapshotWhen(editor, ({ farTier }) => farTier === "ready");
+
+  expect(without.farTier).toBe("unavailable");
+  expect(answered).toMatchObject({ status: "ready", farTierError: null });
+}, 120_000);
+
+it("doesn't ask again for a far tier the parts host no longer has", async () => {
+  const fetcher = new InFlightFetcher(
+    new BundleDirectoryFetcher(),
+    (path) => path.startsWith("far/"),
+    (path) => new AssetResponseError(path, 404),
+  );
+  const { editor } = await startEditor([PLACEABLE_SET], fetcher);
+  await farTierSettled(editor);
+  const askedFar = () => fetcher.paths.filter((path) => path.startsWith("far/")).length;
+  const asked = askedFar();
+
+  editor.retryStart();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(asked).toBeGreaterThan(0);
+  expect(askedFar()).toBe(asked);
+  expect(editor.snapshot().farTier).toBe("unavailable");
 }, 120_000);
 
 it("waits for the layout module's fetch before it opens the world, then opens it with the module loaded", async () => {
@@ -27067,6 +27105,38 @@ it("refuses a chosen model whose custom part's connectors couldn't be fetched an
   });
 }, 120_000);
 
+it("refuses a library part whose connectors couldn't be fetched as worth retrying, and the next pick adds it", async () => {
+  let unread = true;
+  let record: ModelRecord | null = null;
+  const importer = new RefusingModelImporter((fileName) => {
+    if (record === null) throw new Error("the model's record isn't loaded");
+    const baked = importedRecord(fileName, record);
+    const refusedConnectorRecords = unread
+      ? [{ partId: REFUSED_PART, reason: REFUSED_REASON, unread: true as const }]
+      : [];
+    return { ...baked, report: { ...baked.report, refusedConnectorRecords } };
+  });
+  const { editor, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  record = await container.get(PART_BUNDLE_LOADER).loadModelRecord("standard", PLACEABLE_SET);
+  const file = { name: "3755a.ldr", bytes: new TextEncoder().encode("0 3755a\n") };
+
+  const refused = await editor.pickLibraryModel(file);
+  unread = false;
+  const added = await editor.pickLibraryModel(file);
+
+  expect(refused).toMatchObject({
+    kind: "refused",
+    retry: "network",
+    reason: "the part library didn't send what ldraw:3023 needs to snap to other parts. Try again",
+  });
+  expect(added.kind).toBe("added");
+}, 120_000);
+
 async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
   const imported = await editor.importModelFiles([
     { name: file.name, read: () => Promise.resolve(file.bytes) },
@@ -33106,6 +33176,32 @@ it("a part placed while its mesh can't download is told once, retried when picke
   expect(afterPick).toEqual([told]);
   expect(undrawnNotices()).toEqual([]);
   expect(editor.snapshot().meshes.undrawnParts).toEqual([]);
+}, 120_000);
+
+it("a part placed while its mesh is gone from the parts host asks for a reload, not for another try", async () => {
+  const reload = vi.fn<() => void>();
+  vi.stubGlobal("location", { reload });
+  const baseplatePart = BASEPLATE.split("@")[0] ?? "";
+  const mesh = (await partMeshPaths("standard")).get(baseplatePart);
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => path === mesh,
+    (path) => new AssetResponseError(path, 404),
+  );
+  const { editor, backend, container } = await startEditor([], fetcher);
+  const notices = container.get(NOTICES);
+
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().meshes.detailedPartMeshes.failed).toBe(1));
+  const [told] = notices.notices();
+  told?.action?.run(0);
+
+  expect(told).toMatchObject({
+    tone: "warn",
+    text: "Some parts aren't fully drawn because this page is out of date. Reload it to get them.",
+    action: { label: "Reload" },
+  });
+  expect(reload).toHaveBeenCalledOnce();
 }, 120_000);
 
 it("an item that can't be loaded is reported again when its next pick fails the same way, and the report goes once a pick loads it", async () => {
