@@ -19,9 +19,9 @@ use lug_engine::track::{
     BesideCandidate, BesideEnd, BesidePiece, BesideRole, BesideRoute, BesideSite, BranchAim,
     BranchEnd, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart, EndAt, EndRail,
     Entry, Exchange, Frame, InsertionEnd, InsertionPlacement, Insertions, KitFrames, LaidAt,
-    LaidTrackPiece, ModelAt, Outcome, OuterChoice, OuterLoopKit, OuterLoops, OuterRefusal,
-    PieceMove, Placed, RailFit, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery,
-    Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
+    LaidTrackPiece, ModelAt, ModelEnd, Outcome, OuterChoice, OuterLoopKit, OuterLoops,
+    OuterRefusal, PieceMove, Placed, RailFit, SeamFrame, SeamKit, SeamLine, Step, StraightThrough,
+    SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -1129,11 +1129,14 @@ fn insertion_fit(staged: &mut Staged<'_>) -> Option<RailFit> {
 fn insertion_arrangement(staged: &mut Staged<'_>, model: bool) -> Option<Arrangement> {
     let count = staged.word()?;
     let mut ends = Vec::new();
-    let mut fits = Vec::new();
+    let mut model_ends = Vec::new();
     for _ in 0..count {
         ends.push(staged.pose()?);
         if model {
-            fits.push(insertion_fit(staged)?);
+            model_ends.push(ModelEnd {
+                fit: insertion_fit(staged)?,
+                y_plates: staged.word()? as u32 as i32,
+            });
         }
     }
     let pieces = (0..staged.word()?)
@@ -1147,7 +1150,7 @@ fn insertion_arrangement(staged: &mut Staged<'_>, model: bool) -> Option<Arrange
     Some(Arrangement {
         ends,
         pieces,
-        model_fits: model.then_some(fits),
+        model_ends: model.then_some(model_ends),
     })
 }
 

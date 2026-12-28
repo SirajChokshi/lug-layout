@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 155;
+export const LAYOUT_PROTOCOL = 156;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -642,6 +642,7 @@ const INSERTIONS_QUERY = 1;
 const INSERTIONS_STRAIGHT = 2;
 const INSERTIONS_MODEL_QUERY = 3;
 const RAIL_FIT_WORDS = 2;
+export const MODEL_END_WORDS = 3;
 
 export type KernelEndFitOf = (placement: number, connector: number, out: Uint32Array) => void;
 
@@ -663,7 +664,7 @@ export interface KernelLaidEnds {
 export interface KernelHeldBlueprint {
   readonly pieces: ReadonlyArray<{ readonly piece: number; readonly placement: Pose16 }>;
   readonly ends: ReadonlyArray<Pose16>;
-  readonly fits?: ArrayLike<number> | undefined;
+  readonly modelEnds?: ArrayLike<number> | undefined;
 }
 
 export interface KernelCutIn {
@@ -4399,7 +4400,7 @@ export class LayoutKernel {
           fit[0] = placement.fits[k * RAIL_FIT_WORDS] ?? 0;
           fit[1] = placement.fits[k * RAIL_FIT_WORDS + 1] ?? 0;
         }
-        this.pushRailFit(words, fit, 0);
+        words.push(...fit);
       });
     });
     this.trackInsertionsCall(INSERTIONS_PREPARE, 0, 0, words);
@@ -4413,14 +4414,21 @@ export class LayoutKernel {
     const words: number[] = [held.ends.length];
     held.ends.forEach((end, k) => {
       this.pushZetaPose(words, end);
-      if (held.fits) this.pushRailFit(words, held.fits, k);
+      if (held.modelEnds) {
+        const at = k * MODEL_END_WORDS;
+        words.push(
+          held.modelEnds[at] ?? 0,
+          held.modelEnds[at + 1] ?? 0,
+          (held.modelEnds[at + 2] ?? 0) >>> 0,
+        );
+      }
     });
     words.push(held.pieces.length);
     for (const { piece, placement } of held.pieces) {
       words.push(piece);
       this.pushZetaPose(words, placement);
     }
-    const mode = held.fits ? INSERTIONS_MODEL_QUERY : INSERTIONS_QUERY;
+    const mode = held.modelEnds ? INSERTIONS_MODEL_QUERY : INSERTIONS_QUERY;
     const read = this.trackInsertionsCall(mode, through, liftable, words);
     const cuts: KernelCutIn[] = [];
     for (let c = 0; c < read.count; c++) {
@@ -4456,11 +4464,6 @@ export class LayoutKernel {
     const studs = read.float();
     if (kind === STRAIGHT_LEVEL) return { kind: "level", studs };
     return kind === STRAIGHT_RAMP ? { kind: "ramp" } : null;
-  }
-
-  private pushRailFit(words: number[], fits: ArrayLike<number> | undefined, end: number): void {
-    const at = end * RAIL_FIT_WORDS;
-    words.push(fits?.[at] ?? 0, fits?.[at + 1] ?? 0);
   }
 
   private pushZetaPose(words: number[], at: KernelZetaPose): void {
