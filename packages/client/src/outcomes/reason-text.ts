@@ -151,6 +151,17 @@ function standingText(subjects: ReadonlyArray<Subject>): string {
   ].join(" and ");
 }
 
+function stayedText(subjects: ReadonlyArray<Subject>): string {
+  const layer = subjects.find(({ kind }) => kind === SUBJECT.layer);
+  const stayed = subjects.filter(({ kind }) => kind !== SUBJECT.layer);
+  const where = stayed.length === 1 ? "where it was" : "where they were";
+  const lock =
+    layer === undefined
+      ? "because of locked layers"
+      : `because layer "${layer.name ?? SOMETHING}" is locked`;
+  return `${standingText(stayed)} stayed ${where}, ${lock}`;
+}
+
 const LISTED_NAMES = 3;
 
 type NameCount = readonly [name: string, count: number];
@@ -284,6 +295,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftStanding]: ({ subjects }) =>
     `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
+  [REASON.stayedLocked]: ({ subjects }) => stayedText(subjects),
   [REASON.leftOffTables]: ({ subjects }) =>
     subjects.length === 1
       ? `${namesOf(subjects)} no longer stands on a table`
