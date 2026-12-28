@@ -601,6 +601,94 @@ it("copies a train with the track it stands on when the copy comes right after r
   });
 }, 120_000);
 
+const LOW_TUNNEL = [
+  ...[-120, 120].flatMap((z) =>
+    [-24, -48, -72].map((y) => `1 4 0 ${y} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`),
+  ),
+  "1 72 0 -80 0 1 0 0 0 1 0 0 0 1 3027.dat",
+];
+const PLATFORMS = [
+  ...[-120, 120].flatMap((z) =>
+    [-24, -48].map((y) => `1 4 0 ${y} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`),
+  ),
+  "1 4 0 -72 120 -1 0 0 0 1 0 0 0 -1 3039.dat",
+  "1 4 0 -72 -120 1 0 0 0 1 0 0 0 1 3039.dat",
+];
+const INTO_TUNNEL = "10014-1 Caboose would run into my-low-tunnel.ldr";
+
+async function heldTrainBeside(name: string, model: ReadonlyArray<string>): Promise<Started> {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend } = started;
+  await layStraights(started);
+  const placed = await importUsersBricks(editor, name, model);
+  await placeAt(editor, backend, placed, 0, 0);
+  await answered(editor);
+  await placeAt(editor, backend, WAGON, -640, 0);
+  await answered(editor);
+  editor.chooseItem(null);
+  editor.click(0, 0, 0);
+  editor.selectDragStart(0, 0, false);
+  await answered(editor);
+  return started;
+}
+
+it(
+  "moves a dragged train along with the mouse past a model and says it would run into it",
+  async () => {
+    const { editor, backend } = await heldTrainBeside("my-low-tunnel.ldr", LOW_TUNNEL);
+    const scene: ISceneBackend = backend;
+    const ghosts = vi.spyOn(scene, "placeGhost");
+    const dragged = [];
+    for (const x of [-560, -80, 80]) {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+      const ghost = ghosts.mock.lastCall?.[0];
+      await answered(editor);
+      const { gesture } = editor.snapshot();
+      dragged.push({ x, ghost, refusal: gesture?.kind === "train" ? gesture.refusal : undefined });
+    }
+
+    expect(dragged).toEqual([
+      { x: -560, ghost: -560, refusal: null },
+      { x: -80, ghost: -80, refusal: INTO_TUNNEL },
+      { x: 80, ghost: 80, refusal: INTO_TUNNEL },
+    ]);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  {
+    name: "my-low-tunnel.ldr",
+    model: LOW_TUNNEL,
+    at: -640,
+    refusal: `Can't move it there. ${INTO_TUNNEL}`,
+  },
+  { name: "my-platforms.ldr", model: PLATFORMS, at: -80, refusal: null },
+])(
+  "drops a train let go beside $name before the engine answers where the check says it may stand",
+  async ({ name, model, at, refusal }) => {
+    const { editor, backend } = await heldTrainBeside(name, model);
+    backend.aim(-80, 0);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const waiting = editor.layoutWaiting();
+    editor.selectDragEnd(0, 0, 0);
+    await answered(editor);
+    const { gesture, selection, selectionRefusal } = editor.snapshot();
+    const box = selection?.members[0]?.box;
+
+    expect({
+      waiting,
+      gesture,
+      at: box && Math.round((box.minX + box.maxX) / 2),
+      refusal: selectionRefusal,
+    }).toEqual({ waiting: true, gesture: null, at, refusal });
+  },
+  TIMEOUT_MS,
+);
+
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },
   { held: "crossover", item: "track-blueprint:crossover:ldraw:74746@8" },
