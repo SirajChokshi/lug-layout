@@ -1,5 +1,5 @@
 use brick_connect::constants::{axis, cap, free, gender};
-use brick_connect::{EngagedOffsets, Mate, SnapShape};
+use brick_connect::{box_mirrors, box_roll, EngagedOffsets, Mate, SnapShape};
 use brick_math::identify::identifies;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use rustc_hash::FxHashMap;
@@ -644,7 +644,7 @@ impl<'a> Builder<'a> {
             return;
         };
         let (male_shape, female_shape) = (self.frames[m].shape, self.frames[f].shape);
-        if !self.engages(male_shape, female_shape, offset) {
+        if !self.engages(male_shape, female_shape, offset) || !self.rolls_agree(m, f) {
             return;
         }
         let male_length = self.shapes[male_shape].length() * PER_LDU;
@@ -685,8 +685,32 @@ impl<'a> Builder<'a> {
         let shapes = self.shapes;
         self.offsets
             .entry((male, female))
-            .or_insert_with(|| Mate::new(&shapes[male], &shapes[female]).offsets())
+            .or_insert_with(|| Mate::new(&shapes[male], &shapes[female]).offsets_at_any_roll())
             .contains(offset)
+    }
+
+    fn rolls_agree(&self, m: usize, f: usize) -> bool {
+        let roll = |k: usize| box_roll(self.shapes[self.frames[k].shape].sections());
+        let (Some(male), Some(female)) = (roll(m), roll(f)) else {
+            return true;
+        };
+        match (self.turned_roll(m, male), self.turned_roll(f, female)) {
+            (Some(male), Some(female)) => (0..DIMENSIONS).all(|k| identifies(male[k] - female[k])),
+            _ => false,
+        }
+    }
+
+    fn turned_roll(&self, k: usize, roll: u8) -> Option<[f64; DIMENSIONS]> {
+        let frame = &self.frames[k];
+        let t = transform_at(self.instances.matrices, frame.instance as usize);
+        let determinant = t[0] * (t[5] * t[10] - t[6] * t[9]) - t[1] * (t[4] * t[10] - t[6] * t[8])
+            + t[2] * (t[4] * t[9] - t[5] * t[8]);
+        if determinant < 0.0 && !box_mirrors(self.shapes[frame.shape].sections()) {
+            return None;
+        }
+        let roll = roll as i8;
+        let along = sign(roll) as f64;
+        Some([0, 1, 2].map(|row| along * t[row * ROW + dimension(roll)]))
     }
 
     fn free_stretch(&self, k: usize) -> Stretch {
@@ -920,7 +944,7 @@ fn same_sections_over(a: &SnapShape, a_from: f64, b: &SnapShape, b_from: f64, le
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_connect::{FaceSection, ROUND};
+    use brick_connect::{FaceSection, BOX, BOX_COR_Z, ROUND};
 
     const STUD: u32 = 0;
     const RECEPTOR: u32 = 1;
@@ -1073,6 +1097,56 @@ mod tests {
             }]
         );
         assert_eq!(table.mates.len(), 1);
+    }
+
+    #[test]
+    fn a_window_is_filled_by_the_glass_that_lines_up_once_both_parts_are_turned() {
+        let across = |roll: f64| {
+            let section = FaceSection {
+                code: BOX,
+                size: roll,
+                length: 0.0,
+            };
+            SnapShape::new(0, false, Some("window"), &[section]).expect("a box shape")
+        };
+        let right = f64::from(axis::POS_X);
+        let left = f64::from(axis::NEG_X);
+        let shapes = [across(right), across(left), across(left + BOX_COR_Z)];
+        let ahead = axis::POS_Z as i8;
+        let half_turned = [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0];
+        let mirrored = [
+            -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0,
+        ];
+        let filled = |window: u32, glass: u32, turn: Transform| {
+            let faces = [
+                face(window, gender::FEMALE, ahead, 0, 0),
+                face(glass, gender::MALE, ahead, 0, 0),
+            ];
+            let parts = TableParts {
+                faces: &faces,
+                starts: &[0, 1, 2],
+            };
+            let instances = TableInstances {
+                part: &[0, 1],
+                matrices: &[lifted(0.0), turn].concat(),
+                submodels: None,
+            };
+            model_table(&shapes, &parts, &instances)
+                .expect("a table")
+                .exposed
+                .is_empty()
+        };
+        assert_eq!(
+            [
+                filled(0, 1, half_turned),
+                filled(1, 0, half_turned),
+                filled(0, 0, half_turned),
+                filled(1, 1, half_turned),
+                filled(0, 1, mirrored),
+                filled(0, 2, mirrored),
+            ],
+            [true, true, false, false, false, true]
+        );
     }
 
     #[test]
