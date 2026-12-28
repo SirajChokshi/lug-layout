@@ -4,12 +4,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use brick_ldraw::ldraw::{parse, parse_exact, LdrawFile};
+use brick_ldraw::ldcad_path::{holds_path, path_part_names, FlexibleDonors};
+use brick_ldraw::ldraw::{normalize_reference, parse, parse_exact, LdrawFile};
 use brick_ldraw::Library;
+
+const REFERENCE_WORD: usize = 14;
 
 #[derive(Default)]
 pub struct TrackingLibrary {
     key: String,
+    paths_built_from: Option<FlexibleDonors>,
     files: HashMap<String, String>,
     absent: HashSet<String>,
     requested: RefCell<BTreeSet<String>>,
@@ -36,6 +40,7 @@ impl TrackingLibrary {
                 self.temporary.push(path.clone());
             }
             self.files.insert(path, text);
+            self.paths_built_from = None;
         }
         self.absent.extend(absent);
     }
@@ -61,6 +66,7 @@ impl TrackingLibrary {
             self.files.remove(&path);
             self.parsed.get_mut().remove(&path);
             self.parsed_exact.get_mut().remove(&path);
+            self.paths_built_from = None;
         }
     }
 
@@ -74,7 +80,20 @@ impl TrackingLibrary {
         paths
     }
 
-    pub fn rebuild_paths(&mut self, donors: &brick_ldraw::ldcad_path::FlexibleDonors) {
+    pub fn rebuild_paths(&mut self, donors: &FlexibleDonors) {
+        if self.paths_built_from.as_ref() == Some(donors) {
+            return;
+        }
+        self.paths_built_from = Some(donors.clone());
+        let mut pending: Vec<&String> = self
+            .files
+            .iter()
+            .filter(|(_, text)| holds_path(text))
+            .map(|(path, _)| path)
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
         let mut model = String::new();
         let mut names: Vec<(String, String)> = Vec::new();
         let mut by_name: HashMap<String, &String> = HashMap::new();
@@ -87,17 +106,11 @@ impl TrackingLibrary {
             for line in text.lines() {
                 if let Some(inner) = line.trim_start().strip_prefix("0 FILE ") {
                     by_name
-                        .entry(brick_ldraw::ldraw::normalize_reference(inner.trim()))
+                        .entry(normalize_reference(inner.trim()))
                         .or_insert(path);
                 }
             }
         }
-        let mut pending: Vec<&String> = self
-            .files
-            .iter()
-            .filter(|(_, text)| holds_path(text))
-            .map(|(path, _)| path)
-            .collect();
         let mut chosen: BTreeSet<&String> = BTreeSet::new();
         while let Some(path) = pending.pop() {
             if !chosen.insert(path) {
@@ -118,12 +131,9 @@ impl TrackingLibrary {
             model.push_str(&format!("0 FILE {name}\n{text}\n0 NOFILE\n"));
             names.push((path.clone(), name.to_string()));
         }
-        if names.is_empty() {
-            return;
-        }
         let rebuilt = brick_ldraw::model::path_sources(&model, donors);
         for (path, name) in names {
-            if let Some(text) = rebuilt.get(&brick_ldraw::ldraw::normalize_reference(&name)) {
+            if let Some(text) = rebuilt.get(&normalize_reference(&name)) {
                 self.files.insert(path.clone(), text.clone());
                 self.parsed.borrow_mut().remove(&path);
                 self.parsed_exact.borrow_mut().remove(&path);
@@ -148,39 +158,16 @@ fn stored_name(path: &str) -> String {
         .strip_prefix("parts/")
         .or_else(|| path.strip_prefix("p/"))
         .unwrap_or(path);
-    brick_ldraw::ldraw::normalize_reference(name)
-}
-
-fn holds_path(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.trim_start();
-        line.contains("!LDCAD CONTENT") && line.contains("[type=path]")
-    })
+    normalize_reference(name)
 }
 
 fn references(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("1 ") {
-            let words: Vec<&str> = rest.split_whitespace().collect();
-            if words.len() > 13 {
-                found.push(brick_ldraw::ldraw::normalize_reference(
-                    &words[13..].join(" "),
-                ));
-            }
-            continue;
-        }
-        for key in ["[donPart=", "[part="] {
-            if let Some(at) = line.find(key) {
-                let value = &line[at + key.len()..];
-                if let Some(end) = value.find(']') {
-                    found.push(brick_ldraw::ldraw::normalize_reference(value[..end].trim()));
-                }
-            }
-        }
-    }
-    found
+    let placed = text.lines().filter_map(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        (words.first() == Some(&"1") && words.len() > REFERENCE_WORD)
+            .then(|| normalize_reference(&words[REFERENCE_WORD..].join(" ")))
+    });
+    placed.chain(path_part_names(text)).collect()
 }
 
 impl Library for TrackingLibrary {
@@ -250,5 +237,51 @@ mod tests {
             parse_exact(rebuilt).lines
         );
         assert_eq!(library.source(unrelated_key), Some(unrelated));
+    }
+
+    const PATH_KEY: &str = "brr-custom/119ec03314a7/my-ribbon-path.ldr";
+    const SECTION_KEY: &str = "brr-custom/382536394968/my-ribbon.dat";
+    const SECTION: &str = "0 Flat ribbon section\n4 16 -8 0 -1 8 0 -1 8 0 1 -8 0 1\n4 16 -8 6 -1 -8 6 1 8 6 1 8 6 -1\n";
+
+    fn ribbon(content: &str) -> String {
+        format!("0 Ribbon path\n{content} [looped=false]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=-100 0 0 0 -1 0 1 0 0 0 0 1]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1]\n0 !LDCAD PATH_SKIN [donPart={SECTION_KEY}]\n")
+    }
+
+    fn file(path: &str, text: &str) -> (String, String) {
+        (path.to_string(), text.to_string())
+    }
+
+    #[test]
+    fn a_stored_path_is_built_however_its_content_line_is_spaced() {
+        for content in [
+            "0 !LDCAD CONTENT [type=path]",
+            "0\t!LDCAD  content [ type = path ]",
+        ] {
+            let path = ribbon(content);
+            let mut library = TrackingLibrary::default();
+            library.extend("k", [file(PATH_KEY, &path), file(SECTION_KEY, SECTION)], []);
+            library.rebuild_paths(&FlexibleDonors::default());
+            let built = library.source(PATH_KEY).unwrap();
+            assert!(built.contains("\n1 16 "), "{content}");
+        }
+    }
+
+    #[test]
+    fn stored_paths_are_read_again_only_after_a_file_arrives() {
+        let path = ribbon("0 !LDCAD CONTENT [type=path]");
+        let donors = FlexibleDonors::default();
+        let mut library = TrackingLibrary::default();
+        library.extend("k", [file(PATH_KEY, &path), file(SECTION_KEY, SECTION)], []);
+        library.rebuild_paths(&donors);
+        let built = library.files.insert(PATH_KEY.to_string(), path.clone());
+        assert_ne!(built.as_ref(), Some(&path));
+
+        library.extend("k", [], ["parts/absent.dat".to_string()]);
+        library.rebuild_paths(&donors);
+        assert_eq!(library.source(PATH_KEY), Some(path.as_str()));
+
+        library.extend("k", [file("parts/my-plate.dat", "0 Plate\n")], []);
+        library.rebuild_paths(&donors);
+        assert_eq!(library.source(PATH_KEY), built.as_deref());
     }
 }

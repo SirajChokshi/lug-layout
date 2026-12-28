@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
 use crate::rolling::step_json;
-use brick_solid::coaxial::{steeper, BandStep, RadicalSum, RollingSurface};
+use brick_solid::coaxial::{
+    mirror_centres, steeper, BandStep, RadicalSum, RollingSurface, MAX_MIRROR_READINGS,
+};
 
 const HALVES: i64 = 2;
 
@@ -140,24 +142,6 @@ struct SideWheel {
     flange_radius: BandStep,
 }
 
-fn mirror_centres(bands: &[RollingSurface]) -> BTreeSet<i64> {
-    let mut centres = BTreeSet::new();
-    for left in bands {
-        for right in bands {
-            let mirrored = left.to <= right.from
-                && right.to.sub(&right.from) == left.to.sub(&left.from)
-                && right.radii == [left.radii[1].clone(), left.radii[0].clone()];
-            if mirrored {
-                let doubled = left.from.add(&right.to);
-                if let Some(halves) = doubled.grid() {
-                    centres.insert(i64::from(halves));
-                }
-            }
-        }
-    }
-    centres
-}
-
 fn merged(mut spans: Vec<[BandStep; 2]>) -> Vec<[BandStep; 2]> {
     brick_math::sort(&mut spans);
     let mut runs: Vec<[BandStep; 2]> = Vec::with_capacity(spans.len());
@@ -176,16 +160,19 @@ fn tread_of(
     flange_radius: &BandStep,
     axle_radius: &BandStep,
 ) -> Option<SideBand> {
-    let mut outboard: Vec<SideBand> = members
-        .iter()
-        .filter(|band| {
+    let mut outboard: Vec<SideBand> = Vec::new();
+    let mut open: Vec<&SideBand> = Vec::new();
+    for starting in members.chunk_by(|a, b| a.inner == b.inner) {
+        open.retain(|other| other.outer > starting[0].inner);
+        open.extend(starting);
+        let seen = starting.iter().filter(|band| {
             band.inner >= *flange_end
                 && band.widest_radius() < *flange_radius
                 && band.inner_radius.clone().min(band.outer_radius.clone()) > *axle_radius
-                && !members.iter().any(|other| other.covers(band))
-        })
-        .cloned()
-        .collect();
+                && !open.iter().any(|other| other.covers(band))
+        });
+        outboard.extend(seen.cloned());
+    }
     brick_math::sort(&mut outboard);
     let mut chains: Vec<SideBand> = Vec::new();
     for band in outboard {
@@ -301,17 +288,14 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
     let wheels: Vec<SideWheel> = merged(spans)
         .into_iter()
         .filter_map(|[start, end]| {
-            let on_run: Vec<SideBand> = members
-                .iter()
-                .filter(|band| start <= band.inner && band.outer <= end)
-                .cloned()
-                .collect();
+            let first = members.partition_point(|band| band.inner < start);
+            let past = members.partition_point(|band| band.inner < end);
             let axle = if start == zero {
                 axle_radius.clone()
             } else {
                 zero.clone()
             };
-            wheel_on_run(&on_run, &start, axle)
+            wheel_on_run(&members[first..past], &start, axle)
         })
         .collect();
     <[SideWheel; 1]>::try_from(wheels).ok().map(|[wheel]| wheel)
@@ -381,10 +365,11 @@ pub fn wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
             .or_default()
             .push(surface.clone());
     }
+    let mut readings_left = MAX_MIRROR_READINGS;
     lines
         .into_iter()
         .filter_map(|((axis, at), bands)| {
-            let found: Vec<WheelsetProfile> = mirror_centres(&bands)
+            let found: Vec<WheelsetProfile> = mirror_centres(&bands, &mut readings_left)
                 .into_iter()
                 .filter_map(|centre| about(axis, at, &bands, centre))
                 .collect();
@@ -570,5 +555,30 @@ mod tests {
         .concat();
 
         assert_eq!(wheelsets(&rounded_ends), Vec::new());
+    }
+
+    #[test]
+    fn a_ribbed_hose_of_a_thousand_uneven_rings_is_read_without_trying_every_middle() {
+        let ribs: Vec<RollingSurface> = (0..1_000)
+            .map(|rib| 8 * rib * rib)
+            .map(|from| band(from, from + 4, [64, 64]))
+            .collect();
+
+        assert_eq!(wheelsets(&ribs), Vec::new());
+    }
+
+    #[test]
+    fn a_wheelset_whose_axle_is_drawn_as_two_hundred_rings_is_still_read() {
+        let rings = (-96..96).map(|ring| band(7 * ring, 7 * (ring + 1), [40, 40]));
+        let wheels = mirrored(&[
+            band(744, 832, [336, 328]),
+            band(704, 744, [464, 336]),
+            band(672, 704, [464, 464]),
+        ]);
+        let ringed: Vec<RollingSurface> = wheels.iter().cloned().chain(rings).collect();
+        let plain = [wheels, vec![band(-672, 672, [40, 40])]].concat();
+
+        assert_eq!(wheelsets(&plain).len(), 1);
+        assert_eq!(wheelsets(&ringed), wheelsets(&plain));
     }
 }
