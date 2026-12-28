@@ -295,6 +295,8 @@ export interface IPlanService {
   locatedLabel(row: number, planId?: string): string;
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
+  deferRebuild(rebuild: (() => PlanDelta) | null): void;
+  rebuildPending(): boolean;
   setUnsupported(
     track: SupportVerdicts,
     models: ReadonlySet<number>,
@@ -379,6 +381,7 @@ export interface IPlanService {
   onEditsWaiting(listener: () => void): () => void;
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
+  republish(): void;
   open(state: PlanState): void;
   reload(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
@@ -1235,7 +1238,41 @@ export class PlanService implements IPlanService {
     return { plans: this.regions, checks, placements, sandboxPlacements, tableTopY: this.topY };
   }
 
+  private rebuildOwed: (() => PlanDelta) | null = null;
+
+  rebuildPending(): boolean {
+    return this.rebuildOwed !== null;
+  }
+
+  deferRebuild(rebuild: (() => PlanDelta) | null): void {
+    this.rebuildOwed = rebuild;
+  }
+
   apply(delta: PlanDelta): void {
+    const rebuild = this.rebuildOwed;
+    if (rebuild === null) {
+      this.applyDelta(delta);
+      return;
+    }
+    try {
+      const full = delta.cleared ? delta : rebuild();
+      this.rebuildOwed = null;
+      this.applyDelta(full);
+      if (
+        delta.trackRunsWritten &&
+        delta !== full &&
+        delta.removalCount === 0 &&
+        delta.writeCount === 0
+      ) {
+        this.applyDelta(delta);
+      }
+    } catch (error) {
+      if (isLayoutPending(error)) this.rebuildOwed = rebuild;
+      throw error;
+    }
+  }
+
+  private applyDelta(delta: PlanDelta): void {
     const evaluation = this.evaluation;
     const rows = evaluation.rows;
     evaluation.resetChanges();
@@ -1631,8 +1668,15 @@ export class PlanService implements IPlanService {
   }
 
   restore(state: PlanState): void {
-    this.replace(state, true);
-    this.turnedBeforeSquare = new Map(this.turnsAt.get(this.regions));
+    try {
+      this.replace(state, true);
+    } finally {
+      this.turnedBeforeSquare = new Map(this.turnsAt.get(this.regions));
+    }
+  }
+
+  republish(): void {
+    this.afterChange(true);
   }
 
   private replace(state: PlanState, announceFirst = false): PlanRenames | null {

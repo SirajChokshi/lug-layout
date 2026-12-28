@@ -4846,6 +4846,27 @@ interface LoopClosure {
   readonly edit: LoopEdit | null;
 }
 
+interface EditRecovery {
+  readonly drawings: PlacedEdit[];
+  readonly added: PlacedModel[];
+  readonly trackDrawings: Array<() => RebuildReport>;
+  world: boolean;
+  track: boolean;
+  layers: boolean;
+  unloaded: boolean;
+  selection: boolean;
+  publish: boolean;
+  resetNotes: boolean;
+  readonly joins: JoinsBefore[];
+}
+
+interface AwaitedLoop {
+  readonly edits: ReadonlyArray<LoopEdit>;
+  circuitsBefore: number | null;
+  readonly snapshot: (() => number) | null;
+  readonly beforeState: number;
+}
+
 function placedKind(placed: PartCount): Subject["kind"] {
   return isLoosePart(placed) ? SUBJECT.loosePart : SUBJECT.placement;
 }
@@ -9372,8 +9393,22 @@ export class Editor implements IEditor, IEditedWorld {
     if (!offered) return;
     this.offeredItems.delete(item);
     this.removedItems.delete(item);
-    this.showImportedItem(offered.item, offered.credit, null, inOpenWorld);
     this.session.keepModelFile(item, inOpenWorld);
+    try {
+      this.showImportedItem(offered.item, offered.credit, null, inOpenWorld);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.retainEditWork(`imported item ${item}`, () => {
+        if (
+          this.removedItems.has(item) ||
+          this.offeredItems.has(item) ||
+          this.state.catalog.some((view) => view.id === offered.item.id)
+        )
+          return;
+        this.showImportedItem(offered.item, offered.credit, null, inOpenWorld);
+      });
+      this.scheduleEditRecovery();
+    }
   }
 
   private listedFamily(item: string): ReadonlyArray<CatalogItemView> {
@@ -9909,14 +9944,23 @@ export class Editor implements IEditor, IEditedWorld {
     this.partsRevision++;
     this.placedRevision++;
     this.snapTurnTaken = false;
-    if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
-      this.loadTrackSupport();
+    try {
+      if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
+        this.loadTrackSupport();
+      }
+      this.clearanceDirty = true;
+      this.awaitGraphForClearance();
+      this.settleOr("layout checks", this.checkLayoutNow);
+      if (this.deferredWork.has("layout checks"))
+        this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        this.clearanceDirty = true;
+        this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
+        this.noteLayoutWaiting();
+      }
+      throw error;
     }
-    this.clearanceDirty = true;
-    this.awaitGraphForClearance();
-    this.settleOr("layout checks", this.checkLayoutNow);
-    if (this.deferredWork.has("layout checks"))
-      this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
   }
 
   private readonly finishDeferredLayoutChecks = (): void => {
@@ -16110,6 +16154,9 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private runDeferredWork(): void {
+    if (this.roadIndex.hasOwed && !this.deferredWork.has("edit recovery")) {
+      this.scheduleEditRecovery();
+    }
     if (this.deferredWork.size === 0) return;
     const keys = this.deferredKeys;
     const runs = this.deferredRuns;
@@ -16117,11 +16164,32 @@ export class Editor implements IEditor, IEditedWorld {
     runs.length = 0;
     this.deferredWork.forEach(this.collectDeferred);
     this.deferredWork.clear();
+    const recoveryIndex = keys.indexOf("edit recovery");
+    if (recoveryIndex > 0) {
+      const [run] = runs.splice(recoveryIndex, 1);
+      keys.splice(recoveryIndex, 1);
+      if (run !== undefined) {
+        keys.unshift("edit recovery");
+        runs.unshift(run);
+      }
+    }
     for (let k = 0; k < keys.length; k++) {
       const key = keys[k];
       const run = runs[k];
       if (key !== undefined && run !== undefined) {
-        if (
+        if (key === "edit recovery" || key === "edited selection") {
+          const current = this.deferredWork.get(key);
+          if (current !== undefined) continue;
+          const world = this.editWorldSerial;
+          if (
+            !this.unlessLayoutWaits(run) &&
+            world === this.editWorldSerial &&
+            !this.deferredWork.has(key)
+          ) {
+            this.deferredWork.set(key, run);
+            this.noteLayoutWaiting();
+          }
+        } else if (
           this.holdsActionPreview() &&
           (key === "aim" ||
             key === "held ghost" ||
@@ -16133,9 +16201,7 @@ export class Editor implements IEditor, IEditedWorld {
         } else this.settleOr(key, run);
       }
     }
-    const completedEdit = keys.some(
-      (key) => key === "edited selection" || key === "edit state" || key === "edit report",
-    );
+    const completedEdit = keys.some((key) => key === "edited selection" || key === "edit recovery");
     keys.length = 0;
     runs.length = 0;
     if (completedEdit) {
@@ -21447,8 +21513,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.queuedGroup !== null ||
       this.queuedEdits.length > 0 ||
       this.selectionUnpublished ||
-      this.editStateUnpublished ||
-      this.owedEditReport !== null ||
+      this.editRecovery?.publish === true ||
+      this.owedAnnouncements.length > 0 ||
       (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
     );
   }
@@ -21654,7 +21720,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.forgetPick();
     this.holdItem(null);
     this.select([entry.member]);
-    return this.state.selection === null ? `${entry.name} can't be selected.` : null;
+    const unselected = this.selectionUnpublished
+      ? this.selection.members.length === 0
+      : this.state.selection === null;
+    return unselected ? `${entry.name} can't be selected.` : null;
   }
 
   placedCopies(
@@ -22896,11 +22965,13 @@ export class Editor implements IEditor, IEditedWorld {
       : `Stations ${gone.join(", ")} lost their track pieces, so no train stops there.`;
   }
 
-  private reportEdit(edit: AppliedEdit, extra: EditExtra | null): ReportedOutcome | null {
+  private reportEdit(
+    edit: AppliedEdit,
+    extra: EditExtra | null,
+    captured: { readonly summary: EditSummary; readonly serial: number },
+  ): ReportedOutcome | null {
     const undone = edit.step === "undo";
-    const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
-    const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
-    if (summary === null || serial === null) return null;
+    const { summary, serial } = captured;
     const plan =
       edit.plan && summary.kind !== "open-plan"
         ? planEditOutcome(edit.plan, this.planBoxes())
@@ -22911,13 +22982,7 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     if (!changes.some((change) => change.kind !== "skipped")) return null;
     const reasons = [...(extra?.reasons ?? []), ...(plan?.reasons ?? [])];
-    let stranded: string | null;
-    try {
-      stranded = this.strandedStations(edit);
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      stranded = null;
-    }
+    const stranded = this.strandedStations(edit);
     if (stranded !== null) {
       changes.push({ kind: "skipped", count: 1, reason: reasons.length });
       reasons.push(explained(stranded));
@@ -23610,7 +23675,16 @@ export class Editor implements IEditor, IEditedWorld {
 
   private noteUse(edit: AppliedEdit, item: string | null): void {
     if (item === null || edit.step !== "do" || !ITEM_USES.has(edit.kind)) return;
-    this.update({ lastUse: { item, serial: (this.state.lastUse?.serial ?? 0) + 1 } });
+    this.retainedEditWork.delete("edit use");
+    const writes = this.stateWrites;
+    try {
+      this.update({ lastUse: { item, serial: (this.state.lastUse?.serial ?? 0) + 1 } });
+    } catch (error) {
+      if (isLayoutPending(error) && this.stateWrites === writes) {
+        this.retainEditWork("edit use", () => this.noteUse(edit, item));
+      }
+      throw error;
+    }
   }
 
   private show(
@@ -23664,7 +23738,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): ViewUpdate {
     let interrupted = false;
     let interruption: unknown;
-    const applyData = (step: () => void): void => {
+    const applyData = (step: () => void, retain?: () => void): void => {
       try {
         step();
       } catch (error) {
@@ -23672,25 +23746,57 @@ export class Editor implements IEditor, IEditedWorld {
           interrupted = true;
           interruption = error;
         }
+        if (isLayoutPending(error)) retain?.();
       }
     };
     let joins: JoinsBefore | null = null;
     applyData(() => {
       this.dropQueuedGroup();
       this.handSwapAwaitingShapes = null;
-      joins = edit.step === "do" ? this.joinsBefore(edit) : null;
-      if (edit.step !== "do") this.trackJoinSoundBefore = null;
-      this.tracks.edited(edit);
+      try {
+        joins = edit.step === "do" ? this.joinsBefore(edit) : null;
+      } finally {
+        if (edit.step !== "do") this.trackJoinSoundBefore = null;
+        this.tracks.edited(edit);
+      }
     });
     this.hoverStale = true;
     const { notes, event, groups, leftOut, plan, layers } = edit;
-    if (notes) applyData(() => this.annotations.restore(notes.after));
-    if (event) applyData(() => this.events.restore(event.after));
+    if (notes)
+      applyData(() =>
+        this.restoreEditedDocument(
+          "notes",
+          () => this.annotations.notes(),
+          () => this.annotations.restore(notes.after),
+          () => this.annotations.republish(),
+        ),
+      );
+    if (event)
+      applyData(() =>
+        this.restoreEditedDocument(
+          "event",
+          () => this.events.event(),
+          () => this.events.restore(event.after),
+          () => this.events.republish(),
+        ),
+      );
     if (groups) applyData(() => this.regroupShown(groups));
-    if (leftOut) applyData(() => this.setLeftOut(leftOut.after));
+    if (leftOut) {
+      applyData(
+        () => this.setLeftOut(leftOut.after),
+        () =>
+          this.retainEditWork("left out", () => {
+            this.setLeftOut(this.leftOut);
+            this.plans.republish();
+          }),
+      );
+    }
     if (edit.unloaded) {
       const unloaded = edit.unloaded;
-      const beforeTrack = this.trackRecords();
+      let beforeTrack: ReadonlyArray<TrackRecordV2> | null = null;
+      applyData(() => {
+        beforeTrack = this.trackRecords();
+      });
       if (edit.step === "undo") {
         this.unresolved = withoutRecords(this.unresolved, unloaded.placements, canonicalJson);
         this.unresolvedTrack = withoutRecords(this.unresolvedTrack, unloaded.track, (record) =>
@@ -23702,8 +23808,23 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.annotations.unloadedArrived(this.unresolved);
       this.partsRevision++;
-      applyData(() => this.plans.setUnloaded(this.unloadedPoints()));
-      applyData(() => this.session.unloadedRemoved(unloaded.placements, [...beforeTrack]));
+      applyData(
+        () => this.plans.setUnloaded(this.unloadedPoints()),
+        () =>
+          this.retainEditWork("unloaded", () => {
+            this.plans.setUnloaded(this.unloadedPoints());
+            this.plans.republish();
+          }),
+      );
+      const saveUnloaded = (): void => {
+        this.session.unloadedRemoved(
+          unloaded.placements,
+          beforeTrack !== null ? [...beforeTrack] : [...unloaded.track, ...this.trackRecords()],
+        );
+      };
+      applyData(saveUnloaded, () =>
+        this.retainEditWork(this.editWorkKey("unloaded save"), saveUnloaded),
+      );
     }
     if (edit.stations) {
       this.stationList = edit.stations.after;
@@ -23711,116 +23832,197 @@ export class Editor implements IEditor, IEditedWorld {
       if (edit.stations.signalsAfter !== undefined) this.signalList = edit.stations.signalsAfter;
     }
     if (edit.rulers) {
-      this.measure?.restore(edit.rulers.after);
-      this.showGuides();
+      applyData(
+        () => {
+          if (edit.rulers) this.measure?.restore(edit.rulers.after);
+          this.showGuides();
+        },
+        () =>
+          this.retainEditWork("guides", () => {
+            this.measure?.refresh();
+            this.showGuides();
+          }),
+      );
     }
     const trackChanged = changesTrack(edit);
     const documentOnly = changesDocumentOnly(edit);
-    try {
-      this.tellClosedLoop();
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      this.deferRedraw("closed loop", () => this.tellClosedLoop());
-    }
+    applyData(
+      () => this.tellClosedLoop(),
+      () => {
+        this.retainEditWork("previous loop", () => this.tellClosedLoop());
+      },
+    );
     const previousLoop = this.loopAwaited;
     let circuitsBefore: number | null = null;
+    let circuitSnapshot: (() => number) | null = null;
     if (trackChanged || edit.changes.length > 0) {
       try {
-        circuitsBefore = previousLoop?.circuitsBefore ?? this.settledCircuits();
+        circuitsBefore =
+          previousLoop !== null ? this.loopBaseline(previousLoop) : this.settledCircuits();
       } catch (error) {
         if (!isLayoutPending(error)) throw error;
+        circuitsBefore = this.loopCircuits.get(this.history.serialBefore(edit.step)) ?? null;
+        if (circuitsBefore === null) {
+          circuitSnapshot =
+            previousLoop?.snapshot ?? this.trackWorld.drawing()?.circuitSnapshot() ?? null;
+        }
       }
     }
-    applyData(() => this.applyConsists(edit));
+    applyData(
+      () => this.applyConsists(edit),
+      () => this.retainEditWork("trains", this.finishOwedTrains),
+    );
     const placement: { edit: PlacedEdit | null } = { edit: null };
-    let indexed = false;
-    applyData(() => {
-      const applied = this.placed.applyData(edit, (refId) => this.placeableAt(refId));
-      placement.edit = applied;
-      for (const model of applied.removed) this.unsearchable(model);
-      for (const model of applied.added) this.searchable(model);
-      indexed = true;
-    });
+    applyData(
+      () => {
+        const applied = this.placed.applyData(edit, (refId) => this.placeableAt(refId));
+        placement.edit = applied;
+        for (const model of applied.removed) this.unsearchable(model);
+        for (const model of applied.added) this.searchable(model);
+      },
+      () => {
+        const applied = placement.edit;
+        if (applied === null) return;
+        this.retainEditWork(this.editWorkKey("search"), () => {
+          for (const model of applied.removed) {
+            if (!model.handle.live) this.unsearchable(model);
+          }
+          for (const model of applied.added) {
+            if (model.handle.live) this.searchable(model);
+          }
+        });
+      },
+    );
     let drawTrack = nothingToDraw;
     applyData(() => {
       drawTrack = this.trackWorld.applyData(edit.track);
     });
     if (groups !== null && documentOnly) this.partsRevision++;
-    applyData(() => this.relistPlacedAgain());
-    if (plan) applyData(() => this.plans.restore(plan.after));
-    if (layers) applyData(() => this.layers.restore(layers.after));
-    if (interrupted && (!isLayoutPending(interruption) || placement.edit === null))
-      throw interruption;
-    const appliedPlacement = placement.edit;
-    if (appliedPlacement === null) throw new Error("the edit's placements weren't applied");
-    const deferred = this.shownEdits;
-    if (!indexed) {
-      this.deferRedraw(`edit search ${deferred}`, () => {
-        for (const model of appliedPlacement.removed) {
-          if (!model.handle.live) this.unsearchable(model);
-        }
-        for (const model of appliedPlacement.added) {
-          if (model.handle.live) this.searchable(model);
-        }
-      });
+    applyData(
+      () => this.relistPlacedAgain(),
+      () => this.retainEditWork("imported items", () => this.relistPlacedAgain()),
+    );
+    if (plan) {
+      const before = this.plans.plans();
+      const beforeActive = this.plans.activePlanId();
+      applyData(
+        () => {
+          this.plans.restore(plan.after);
+          this.retainedEditWork.delete("plans");
+        },
+        () =>
+          this.retainEditWork("plans", () => {
+            if (
+              this.plans.plans() === before &&
+              this.plans.activePlanId() === beforeActive &&
+              before !== plan.after.regions
+            ) {
+              this.plans.restore(plan.after);
+            }
+            this.plans.republish();
+          }),
+      );
     }
-    let view: ViewUpdate;
+    if (layers)
+      applyData(() =>
+        this.restoreEditedDocument(
+          "layers",
+          () => this.layers.table(),
+          () => this.layers.restore(layers.after),
+          () => this.layers.republish(),
+        ),
+      );
+    const appliedPlacement = placement.edit;
+    const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
+    if (interrupted && (!isLayoutPending(interruption) || appliedPlacement === null)) {
+      if (this.retainedEditWork.size > 0 || this.roadIndex.hasOwed) this.scheduleEditRecovery();
+      throw interruption;
+    }
+    if (appliedPlacement === null) throw new Error("the edit's placements weren't applied");
+
+    let view: ViewUpdate = {
+      added: appliedPlacement.added,
+      removed: appliedPlacement.removed,
+      report: NOTHING_REBUILT,
+    };
+    const hasTrack = this.trackWorld.drawing() !== null;
+    const trackRows = trackChanged && hasTrack;
+    let carriedTrackChanged = false;
+    let selectionChanged = false;
+
+    if (trackChanged && hasTrack) {
+      applyData(() => this.tracks.interruptDrag());
+      const shown = this.shownEdits;
+      applyData(
+        () => this.tracks.clearEnds(),
+        () =>
+          this.retainEditWork("track ends", () => {
+            if (this.shownEdits === shown) this.tracks.clearEnds();
+          }),
+      );
+    }
+    if (!documentOnly) {
+      applyData(() => {
+        carriedTrackChanged = this.syncModelTrackSoon();
+      });
+      if (!GROUP_EDITS.has(edit.kind)) {
+        const dropped = this.selection.dropRemoved();
+        selectionChanged = this.selection.followTrackChange(edit.track) || dropped;
+      }
+    }
+    if (edit.layers && !documentOnly) {
+      const dropped = this.selection.dropRemoved();
+      selectionChanged =
+        this.selection.followTrackChange(edit.track) || dropped || selectionChanged;
+    }
+    if (trackChanged || carriedTrackChanged) applyData(() => this.facts.noteTrackChanged());
+    if (trackRows) {
+      applyData(
+        () => this.noteTrackLaid(edit.track.lay),
+        () =>
+          this.retainEditWork(this.editWorkKey("laid track facts"), () =>
+            this.noteTrackLaid(edit.track.lay),
+          ),
+      );
+    }
+    if (worldChanged) applyData(() => this.facts.noteChanged(view.removed, view.added));
+    if (view.removed.length > 0) this.trackWorld.invalidateObstacles();
+    else if (view.added.length > 0) {
+      applyData(
+        () => this.trackWorld.modelsAdded(view.added),
+        () => this.trackWorld.invalidateObstacles(),
+      );
+    }
+    if (interrupted && !isLayoutPending(interruption)) {
+      this.scheduleEditRecovery();
+      throw interruption;
+    }
+
+    let drawn = false;
+    let meshes = false;
+    let trackDrawn = false;
+    let usageNoted = false;
+    let planApplied = false;
+    let layoutNoted = false;
+    let reporting = false;
+    let joinsChecked = false;
+    let joined = false;
+    let statePublished = false;
+    let stateWritesBefore: number | null = null;
+    let layersHandled = false;
+    let groupsHandled = false;
+
     try {
       view = appliedPlacement.draw();
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      view = {
-        added: appliedPlacement.added,
-        removed: appliedPlacement.removed,
-        report: NOTHING_REBUILT,
-      };
-      this.deferRedraw(`edit drawing ${deferred}`, () => {
-        appliedPlacement.draw();
-      });
-    }
-    try {
-      if (this.state.insideView === "on" && this.placed.upperPartsHidden() === 0) {
-        this.update({ insideView: "off" });
-      }
-      const { added } = view;
-      let studCheckAdded = false;
-      for (let i = 0; i < added.length; i++) {
-        const placeable = added[i]?.placeable;
-        if (!placeable || this.seenEarlier(added, i, placeable)) continue;
-        this.requestMeshes(placeable);
-        this.requestFarModel(placeable);
-        this.prepareRefill(placeable);
-        if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
-          this.studChecks.add(placeable);
-          studCheckAdded = true;
-        }
-      }
-      if (studCheckAdded) this.update({ studChecks: this.studChecks.size });
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      this.deferRedraw(`edit meshes ${deferred}`, () => {
-        for (const model of appliedPlacement.added) {
-          if (!model.handle.live) continue;
-          this.requestMeshes(model.placeable);
-          this.requestFarModel(model.placeable);
-        }
-      });
-    }
-    let track = NOTHING_REBUILT;
-    try {
-      if (trackChanged && this.trackWorld.drawing() !== null) {
-        this.tracks.interruptDrag();
+      drawn = true;
+      this.prepareEditedModels(view.added);
+      meshes = true;
+      let track = NOTHING_REBUILT;
+      if (trackChanged && hasTrack) {
         track = drawTrack();
-        this.tracks.clearEnds();
+        trackDrawn = true;
       }
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      this.deferRedraw(`edit track ${deferred}`, () => {
-        drawTrack();
-      });
-    }
-    const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
-    try {
+      usageNoted = true;
       this.noteUse(edit, used);
       this.tellSession();
       if (sample) {
@@ -23837,156 +24039,60 @@ export class Editor implements IEditor, IEditedWorld {
           },
         });
       }
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-    }
-    let carriedTrackChanged = false;
-    try {
       if (!documentOnly) {
         this.settleOr("roads", () => this.refreshRoads());
-        carriedTrackChanged = this.syncModelTrackSoon();
         if (trackChanged) this.settleOr("rails", () => this.railsChanged());
         this.settleOr("trains", () => this.refreshTrains());
         this.settleOr("ghost", () => this.placeGhost());
-        if (!GROUP_EDITS.has(edit.kind)) {
-          this.settleOr("selection", () => this.followSelection(edit.track));
-        } else if (!this.selectionMidEdit()) {
+        if (selectionChanged) {
+          this.deferredWork.delete("selection");
+          try {
+            this.showSelection();
+          } catch (error) {
+            if (!isLayoutPending(error)) throw error;
+            this.publishCurrentSelectionLater();
+          }
+        } else if (!GROUP_EDITS.has(edit.kind) || !this.selectionMidEdit()) {
           this.settleOr("selection", () => this.refreshPutBack());
         }
       }
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      if (!documentOnly) {
-        if (!this.deferredWork.has("roads")) this.deferRedraw("roads", () => this.refreshRoads());
-        if (trackChanged && !this.deferredWork.has("rails"))
-          this.deferRedraw("rails", () => this.railsChanged());
-        if (!this.deferredWork.has("trains"))
-          this.deferRedraw("trains", () => this.refreshTrains());
-        if (!this.deferredWork.has("ghost")) this.deferRedraw("ghost", () => this.placeGhost());
-      }
-    }
-    let hasTrack = false;
-    let trackRows = false;
-    let planApplying = false;
-    try {
-      if (this.planRebuildOwed) this.rebuildEditedPlan();
-      hasTrack = this.trackWorld.drawing() !== null;
-      trackRows = trackChanged && hasTrack;
-      if (trackChanged || carriedTrackChanged) this.facts.noteTrackChanged();
-      if (trackRows) this.noteTrackLaid(edit.track.lay);
       if (worldChanged || trackRows) {
         const delta = this.planDelta;
         delta.reset();
-        if (worldChanged) this.appendModelView(delta, view);
+        if (worldChanged) {
+          const updated = this.facts.flush(this.factUpdates);
+          appendViewUpdate(delta, view);
+          writeModelUpdates(delta, this.factUpdates, updated);
+        }
         if (trackRows) appendTrackChange(delta, this.trackWorld, edit.track);
         else if (carriedTrackChanged) this.trackWorld.writeIssues(delta);
         if (!worldChanged) {
           if (this.trackGraphSettling()) this.facts.defer();
           else writeModelUpdates(delta, this.factUpdates, this.facts.flush(this.factUpdates));
         }
-        planApplying = true;
         this.plans.apply(delta);
       }
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      this.facts.defer();
-      this.queueFactFlush();
-      try {
-        if (planApplying || this.planRebuildOwed) {
-          this.rebuildEditedPlan();
-        } else {
-          const delta = this.planDelta;
-          delta.reset();
-          if (worldChanged) appendViewUpdate(delta, view);
-          if (trackRows) appendTrackChange(delta, this.trackWorld, edit.track);
-          else if (carriedTrackChanged) this.trackWorld.writeIssues(delta);
-          if (worldChanged || trackRows) this.plans.apply(delta);
-        }
-      } catch (fallback) {
-        if (!isLayoutPending(fallback)) throw fallback;
-        this.planRebuildOwed = true;
-        this.deferRedraw("edit plan", this.rebuildEditedPlan);
-      }
-    }
-    let layoutCalled = false;
-    try {
-      if (view.removed.length > 0) this.trackWorld.invalidateObstacles();
-      else if (view.added.length > 0) this.trackWorld.modelsAdded(view.added);
+      planApplied = true;
       if (!documentOnly) {
         if (hasTrack && this.state.mode === "track") {
           this.settleOr("obstacles", () => this.trackWorld.ensureObstacles());
         }
-        layoutCalled = true;
+        layoutNoted = true;
         this.layoutChanged();
       }
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      if (!documentOnly && !layoutCalled) {
-        layoutCalled = true;
-        try {
-          this.layoutChanged();
-        } catch (again) {
-          if (!isLayoutPending(again)) throw again;
-        }
-      }
-    }
-    let reportFinished = false;
-    const outcomeBefore = this.outcomes.latest()?.serial ?? 0;
-    try {
-      const loopState = this.history.nextUndoSerial() ?? 0;
-      const loopChanged =
-        trackChanged ||
-        carriedTrackChanged ||
-        (!documentOnly && (this.modelTrackOwed || this.deferredWork.has("model track")));
-      const tracksLoop = loopChanged && circuitsBefore !== null;
-      if (tracksLoop && previousLoop === null && circuitsBefore !== null) {
-        this.rememberCircuits(this.history.serialBefore(edit.step), circuitsBefore);
-      }
-      const circuitsAfter = tracksLoop ? this.settledCircuits() : null;
-      const loopEdit: LoopEdit = { state: loopState, reported: null };
-      const loopEdits: ReadonlyArray<LoopEdit> = tracksLoop
-        ? [...(previousLoop?.edits ?? []), loopEdit]
-        : [];
-      const closed =
-        circuitsBefore !== null && circuitsAfter !== null
-          ? this.closedLoop(circuitsBefore, loopEdits, circuitsAfter)
-          : null;
-      const closedCurrent = closed !== null && closed.edit === loopEdit;
-      const reported = this.reportEdit(edit, closedCurrent ? withLoopClosed(extra) : extra);
-      reportFinished = true;
-      loopEdit.reported = reported;
-      if (tracksLoop) {
-        this.loopAwaited =
-          circuitsBefore !== null && circuitsAfter === null
-            ? { circuitsBefore, edits: loopEdits }
-            : null;
-        if (circuitsAfter !== null) this.rememberCircuits(loopState, circuitsAfter);
-        if (closed !== null && !(closedCurrent && reported !== null)) {
-          this.showClosedLoop(closed, loopEdits);
-        }
-      } else if (previousLoop !== null) {
-        this.tellClosedLoop();
-      }
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      if (!reportFinished && (this.outcomes.latest()?.serial ?? 0) === outcomeBefore) {
-        this.owedEditReport = { edit, extra, outcomeBefore, revision: this.history.revision };
-        try {
-          this.finishEditReport();
-        } catch (again) {
-          if (!isLayoutPending(again)) throw again;
-        }
-        if (this.owedEditReport !== null) this.deferRedraw("edit report", this.finishEditReport);
-      }
-    }
-    let joined = false;
-    try {
+      reporting = true;
+      this.announceEdit(
+        edit,
+        extra,
+        trackChanged,
+        carriedTrackChanged,
+        documentOnly,
+        previousLoop,
+        circuitsBefore,
+        circuitSnapshot,
+      );
       joined = joins !== null && this.joinedSince(joins);
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-    }
-    const writesBefore = this.stateWrites;
-    try {
+      joinsChecked = true;
       this.markVersionStale();
       let hovered: EditorSnapshot["hover"];
       try {
@@ -23996,8 +24102,8 @@ export class Editor implements IEditor, IEditedWorld {
         hovered = this.state.hover;
         this.settleOr("hover view", () => this.update({ hover: this.hoverView() }));
       }
-      this.update({
-        joinSerial: joined ? this.state.joinSerial + 1 : this.state.joinSerial,
+      const patch = {
+        joinSerial: this.state.joinSerial + (joined ? 1 : 0),
         ...NO_SELECTION_NOTES,
         placements: this.world.size,
         hover: hovered,
@@ -24006,84 +24112,457 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.trackViewSoon(),
         ...(edit.unloaded ? this.unloadedState() : {}),
         lastFill: null,
-      });
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      if (joined && this.stateWrites === writesBefore) this.owedJoinSerial++;
-      this.editStateUnpublished = true;
-      this.deferRedraw("edit state", this.publishEditedState);
-    }
-    try {
+      };
+      stateWritesBefore = this.stateWrites;
+      this.update(patch);
+      statePublished = true;
       this.settleOr("track preview", this.repaintTrackPreviewNow);
-      if (edit.layers && !documentOnly) this.followSelection(edit.track);
+      layersHandled = true;
       if (edit.layers) this.layersChanged();
+      groupsHandled = true;
       if (edit.groups && documentOnly)
         this.select(this.selection.members, this.selection.rememberedPivot);
     } catch (error) {
-      if (!isLayoutPending(error)) throw error;
+      if (!isLayoutPending(error)) {
+        if (this.retainedEditWork.size > 0 || this.roadIndex.hasOwed) this.scheduleEditRecovery();
+        throw error;
+      }
+      const recovery = this.editRecovery ?? this.newEditRecovery();
+      this.editRecovery = recovery;
+      if (!drawn) recovery.drawings.push(appliedPlacement);
+      if (!meshes) recovery.added.push(...appliedPlacement.added);
+      if (trackChanged && hasTrack && !trackDrawn) recovery.trackDrawings.push(drawTrack);
+      recovery.world ||= !documentOnly;
+      recovery.track ||= trackChanged;
+      recovery.layers ||= edit.layers != null;
+      recovery.unloaded ||= edit.unloaded !== undefined;
+      recovery.selection ||= !documentOnly || edit.layers != null || edit.groups != null;
+
+      if (!usageNoted) applyData(() => this.noteUse(edit, used));
+      applyData(() => this.tellSession());
+      if (!planApplied && (worldChanged || trackRows)) {
+        this.plans.deferRebuild(this.currentPlan);
+        this.facts.defer();
+      }
+      if (!documentOnly && !layoutNoted) applyData(() => this.layoutChanged());
+      if (!reporting) {
+        applyData(() =>
+          this.announceEdit(
+            edit,
+            extra,
+            trackChanged,
+            carriedTrackChanged,
+            documentOnly,
+            previousLoop,
+            circuitsBefore,
+            circuitSnapshot,
+          ),
+        );
+      }
+      if (!joinsChecked && joins !== null) recovery.joins.push(joins);
+      applyData(() => this.markVersionStale());
+      if (!statePublished) {
+        recovery.publish = true;
+        if (stateWritesBefore === null || this.stateWrites === stateWritesBefore) {
+          if (joined) this.owedJoinSerial++;
+          recovery.resetNotes = true;
+        }
+      }
+      if (edit.layers && !layersHandled) applyData(() => this.layersChanged());
+      if (edit.groups && documentOnly && !groupsHandled) {
+        applyData(() => this.select(this.selection.members, this.selection.rememberedPivot));
+      }
+      this.scheduleEditRecovery();
+      if (interrupted && !isLayoutPending(interruption)) throw interruption;
+      return view;
+    }
+
+    if (this.editRecovery !== null && statePublished) {
+      this.editRecovery.resetNotes = false;
+    }
+    if (interrupted || this.retainedEditWork.size > 0 || this.roadIndex.hasOwed) {
+      const recovery = this.editRecovery ?? this.newEditRecovery();
+      this.editRecovery = recovery;
+      recovery.world ||= !documentOnly;
+      recovery.track ||= trackChanged;
+      recovery.layers ||= edit.layers != null;
+      recovery.unloaded ||= edit.unloaded !== undefined;
+      recovery.selection ||= !documentOnly || edit.layers != null || edit.groups != null;
+      recovery.publish = true;
+      if (interrupted && (worldChanged || trackRows)) {
+        this.plans.deferRebuild(this.currentPlan);
+        this.facts.defer();
+      }
+    }
+    if (
+      interrupted ||
+      this.retainedEditWork.size > 0 ||
+      this.roadIndex.hasOwed ||
+      this.owedAnnouncements.length > 0
+    ) {
+      this.scheduleEditRecovery();
     }
     return view;
   }
 
-  private deferRedraw(key: string, run: () => void): void {
-    this.deferredWork.set(key, run);
+  private editWorldSerial = 0;
+  private readonly retainedEditWork = new Map<string, () => void>();
+  private editWorkSerial = 0;
+
+  private editWorkKey(name: string): string {
+    this.editWorkSerial++;
+    return `${name} ${this.editWorkSerial}`;
+  }
+
+  private retainEditWork(key: string, run: () => void): void {
+    this.retainedEditWork.set(key, run);
+  }
+
+  private restoreEditedDocument<T>(
+    key: string,
+    current: () => T,
+    restore: () => void,
+    republish: () => void,
+  ): void {
+    const before = current();
+    try {
+      restore();
+      this.retainedEditWork.delete(key);
+    } catch (error) {
+      if (isLayoutPending(error)) this.retainDocument(key, current, before, restore, republish);
+      throw error;
+    }
+  }
+
+  private retainDocument<T>(
+    key: string,
+    current: () => T,
+    before: T,
+    restore: () => void,
+    republish: () => void,
+  ): void {
+    let stored = current() !== before;
+    this.retainEditWork(key, () => {
+      if (!stored && current() === before) {
+        restore();
+        stored = true;
+        return;
+      }
+      republish();
+    });
+  }
+
+  private editRecovery: EditRecovery | null = null;
+
+  private newEditRecovery(): EditRecovery {
+    return {
+      drawings: [],
+      added: [],
+      trackDrawings: [],
+      world: false,
+      track: false,
+      layers: false,
+      unloaded: false,
+      selection: false,
+      publish: false,
+      resetNotes: false,
+      joins: [],
+    };
+  }
+
+  private scheduleEditRecovery(): void {
+    this.deferredWork.set("edit recovery", this.recoverEditedView);
     this.noteLayoutWaiting();
   }
 
-  private planRebuildOwed = false;
+  private prepareEditedModels(added: ReadonlyArray<PlacedModel>): void {
+    if (this.state.insideView === "on" && this.placed.upperPartsHidden() === 0) {
+      this.update({ insideView: "off" });
+    }
+    let studCheckAdded = false;
+    for (let i = 0; i < added.length; i++) {
+      const placeable = added[i]?.placeable;
+      if (!placeable || this.seenEarlier(added, i, placeable)) continue;
+      this.requestMeshes(placeable);
+      this.requestFarModel(placeable);
+      this.prepareRefill(placeable);
+      if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
+        this.studChecks.add(placeable);
+        studCheckAdded = true;
+      }
+    }
+    if (studCheckAdded) this.update({ studChecks: this.studChecks.size });
+  }
+
+  private followEditedSelection(track: TrackChange): void {
+    const dropped = this.selection.dropRemoved();
+    const followed = this.selection.followTrackChange(track) || dropped;
+    if (followed) {
+      this.deferredWork.delete("selection");
+      try {
+        this.showSelection();
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        this.publishCurrentSelectionLater();
+      }
+    } else {
+      this.settleOr("selection", () => this.refreshPutBack());
+    }
+  }
 
   private readonly rebuildEditedPlan = (): void => {
-    writeFullRebuild(this.planDelta, this.placed.models(), this.trackWorld);
-    this.planRebuildOwed = true;
-    this.plans.apply(this.planDelta);
-    this.planRebuildOwed = false;
-    this.deferredWork.delete("edit plan");
+    if (this.plans.rebuildPending()) this.plans.apply(this.currentPlan());
   };
 
-  private owedEditReport: {
-    readonly edit: AppliedEdit;
-    readonly extra: EditExtra | null;
-    readonly outcomeBefore: number;
-    readonly revision: number;
-  } | null = null;
+  private readonly currentPlan = (): PlanDelta => {
+    if (this.trackGraphSettling()) this.facts.defer();
+    else this.facts.flush(this.factUpdates);
+    const delta = new PlanDelta();
+    writeFullRebuild(delta, this.placed.models(), this.trackWorld);
+    return delta;
+  };
 
-  private readonly finishEditReport = (): void => {
-    const owed = this.owedEditReport;
-    if (owed === null) return;
-    this.owedEditReport = null;
-    this.deferredWork.delete("edit report");
-    if (this.history.revision !== owed.revision) return;
-    try {
-      this.reportEdit(owed.edit, owed.extra);
-    } catch (error) {
-      if (isLayoutPending(error) && (this.outcomes.latest()?.serial ?? 0) === owed.outcomeBefore) {
-        this.owedEditReport = owed;
+  private readonly recoverEditedView = (): void => {
+    let pending = false;
+    let failure: { readonly error: unknown } | null = null;
+    const run = (step: () => void): boolean => {
+      try {
+        step();
+        return true;
+      } catch (error) {
+        if (isLayoutPending(error)) pending = true;
+        else if (failure === null) failure = { error };
+        return false;
       }
-      throw error;
+    };
+
+    const attempted = new Set<string>();
+    for (const [key, work] of this.retainedEditWork) {
+      if (attempted.has(key)) continue;
+      attempted.add(key);
+      if (run(work) && this.retainedEditWork.get(key) === work) {
+        this.retainedEditWork.delete(key);
+      }
     }
+    if (this.roadIndex.hasOwed) {
+      run(() => {
+        this.roadIndex.finishOwed();
+        if (this.roadIndex.hasOwed) throw LAYOUT_PENDING;
+      });
+    }
+    run(() => this.trackWorld.finishDeferredEdits());
+
+    const recovery = this.editRecovery;
+    if (recovery !== null) {
+      while (recovery.drawings.length > 0) {
+        const drawing = recovery.drawings[0];
+        if (drawing === undefined || !run(() => drawing.draw())) break;
+        recovery.drawings.shift();
+      }
+      while (recovery.trackDrawings.length > 0) {
+        const drawing = recovery.trackDrawings[0];
+        if (drawing === undefined || !run(() => drawing())) break;
+        recovery.trackDrawings.shift();
+      }
+      if (recovery.added.length > 0 || this.state.insideView === "on") {
+        run(() => this.prepareEditedModels(recovery.added.filter((model) => model.handle.live)));
+      }
+      if (recovery.layers) run(() => this.layers.republish());
+      if (recovery.world) {
+        run(() => this.refreshRoads());
+        run(() => {
+          this.syncModelTrackSoon();
+        });
+        if (recovery.track) run(() => this.railsChanged());
+        run(() => this.refreshTrains());
+        run(() => this.placeGhost());
+      }
+      if (this.plans.rebuildPending()) run(this.rebuildEditedPlan);
+      if (recovery.world) {
+        if (this.trackWorld.drawing() !== null && this.state.mode === "track") {
+          run(() => this.trackWorld.ensureObstacles());
+        }
+        run(() => this.layoutChanged());
+      }
+      while (recovery.joins.length > 0) {
+        const joins = recovery.joins[0];
+        if (
+          joins === undefined ||
+          !run(() => {
+            if (this.joinedSince(joins)) this.owedJoinSerial++;
+          })
+        )
+          break;
+        recovery.joins.shift();
+      }
+      if (recovery.selection) {
+        run(() => {
+          if (this.selectionUnpublished) this.publishCurrentSelection();
+          else {
+            this.selection.dropRemoved();
+            this.showSelection();
+          }
+        });
+      }
+      if (recovery.publish) {
+        run(() => {
+          const writes = this.stateWrites;
+          try {
+            this.update({
+              joinSerial: this.state.joinSerial + this.owedJoinSerial,
+              ...(recovery.resetNotes ? { ...NO_SELECTION_NOTES, lastFill: null } : {}),
+              placements: this.world.size,
+              hover: this.hoverView(),
+              studs: this.placed.studTotals(),
+              history: this.historyView(),
+              ...this.trackViewSoon(),
+              ...(recovery.unloaded ? this.unloadedState() : {}),
+            });
+            recovery.publish = false;
+            recovery.resetNotes = false;
+          } finally {
+            if (this.stateWrites !== writes) {
+              this.owedJoinSerial = 0;
+              recovery.publish = false;
+              recovery.resetNotes = false;
+            }
+          }
+        });
+      }
+      run(() => this.repaintTrackPreviewNow());
+    } else if (this.plans.rebuildPending()) {
+      run(this.rebuildEditedPlan);
+    }
+
+    run(this.finishAnnouncements);
+    run(() => this.tellClosedLoop());
+
+    if (pending) {
+      this.scheduleEditRecovery();
+    } else {
+      this.editRecovery = null;
+      this.deferredWork.delete("edit recovery");
+    }
+    if (failure !== null) throw (failure as { readonly error: unknown }).error;
   };
 
   private stateWrites = 0;
   private owedJoinSerial = 0;
 
-  private editStateUnpublished = false;
+  private readonly owedAnnouncements: Array<() => void> = [];
 
-  private readonly publishEditedState = (): void => {
-    const writes = this.stateWrites;
-    try {
-      this.update({
-        joinSerial: this.state.joinSerial + this.owedJoinSerial,
-        placements: this.world.size,
-        studs: this.placed.studTotals(),
-        history: this.historyView(),
-        ...this.trackViewSoon(),
-        ...this.unloadedState(),
-      });
-      this.editStateUnpublished = false;
-    } finally {
-      if (this.stateWrites !== writes) this.owedJoinSerial = 0;
+  private readonly finishAnnouncements = (): void => {
+    while (this.owedAnnouncements.length > 0) {
+      const run = this.owedAnnouncements[0];
+      if (run === undefined) return;
+      run();
+      if (this.owedAnnouncements[0] === run) this.owedAnnouncements.shift();
     }
   };
+
+  private announceEdit(
+    edit: AppliedEdit,
+    extra: EditExtra | null,
+    trackChanged: boolean,
+    carriedTrackChanged: boolean,
+    documentOnly: boolean,
+    previousLoop: AwaitedLoop | null,
+    circuitsBefore: number | null,
+    circuitSnapshot: (() => number) | null,
+  ): void {
+    const loopState = this.history.nextUndoSerial() ?? 0;
+    const beforeState = this.history.serialBefore(edit.step);
+    const loopChanged =
+      trackChanged ||
+      carriedTrackChanged ||
+      (!documentOnly && (this.modelTrackOwed || this.deferredWork.has("model track")));
+    const tracksLoop = loopChanged && (circuitsBefore !== null || circuitSnapshot !== null);
+    const loopEdit: LoopEdit = { state: loopState, reported: null };
+    const loopEdits: ReadonlyArray<LoopEdit> = tracksLoop
+      ? [...(previousLoop?.edits ?? []), loopEdit]
+      : [];
+    let circuitsAfter: number | null = null;
+    let closed: LoopClosure | null = null;
+
+    if (tracksLoop) {
+      if (previousLoop === null && circuitsBefore !== null) {
+        this.rememberCircuits(beforeState, circuitsBefore);
+      }
+      try {
+        circuitsAfter = this.settledCircuits();
+        if (circuitsBefore !== null && circuitsAfter !== null) {
+          closed = this.closedLoop(circuitsBefore, loopEdits, circuitsAfter);
+        }
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        circuitsAfter = null;
+        closed = null;
+      }
+      if (circuitsBefore === null) circuitsAfter = null;
+      this.loopAwaited =
+        circuitsAfter === null
+          ? { circuitsBefore, edits: loopEdits, snapshot: circuitSnapshot, beforeState }
+          : null;
+      if (circuitsAfter !== null) this.rememberCircuits(loopState, circuitsAfter);
+    }
+
+    const closedCurrent = closed !== null && closed.edit === loopEdit;
+    const reportExtra = closedCurrent ? withLoopClosed(extra) : extra;
+    const undone = edit.step === "undo";
+    const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
+    const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
+    const closure = closed;
+
+    let reportedDone = false;
+    const report = (): void => {
+      if (reportedDone) return;
+      const before = this.outcomes.latest()?.serial ?? 0;
+      try {
+        loopEdit.reported =
+          summary !== null && serial !== null
+            ? this.reportEdit(edit, reportExtra, { summary, serial })
+            : null;
+        reportedDone = true;
+      } catch (error) {
+        const latest = this.outcomes.latest();
+        if (latest !== null && latest.serial > before) {
+          loopEdit.reported = latest;
+          reportedDone = true;
+        }
+        throw error;
+      }
+    };
+
+    let announced = false;
+    const announce = (): void => {
+      report();
+      if (announced) return;
+      announced = true;
+      if (tracksLoop) {
+        if (closure !== null && !(closedCurrent && loopEdit.reported !== null)) {
+          this.showClosedLoop(closure, loopEdits);
+        }
+      } else if (previousLoop !== null) {
+        try {
+          this.tellClosedLoop();
+        } catch (error) {
+          announced = false;
+          throw error;
+        }
+      }
+    };
+
+    try {
+      this.finishAnnouncements();
+      announce();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      if (!reportedDone || !announced) {
+        this.owedAnnouncements.push(announce);
+        this.scheduleEditRecovery();
+      }
+    }
+  }
 
   private trackJoinSoundBefore: number | null = null;
 
@@ -24122,10 +24601,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private loopAwaited: {
-    readonly edits: ReadonlyArray<LoopEdit>;
-    readonly circuitsBefore: number;
-  } | null = null;
+  private loopAwaited: AwaitedLoop | null = null;
+
+  private loopBaseline(loop: AwaitedLoop): number | null {
+    if (loop.circuitsBefore === null && loop.snapshot !== null) {
+      loop.circuitsBefore = loop.snapshot();
+      this.rememberCircuits(loop.beforeState, loop.circuitsBefore);
+    }
+    return loop.circuitsBefore;
+  }
 
   private readonly loopCircuits = new Map<number, number>();
 
@@ -24186,13 +24670,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private tellClosedLoop(): void {
-    if (this.loopAwaited === null) return;
+    const awaited = this.loopAwaited;
+    if (awaited === null) return;
+    if (this.owedAnnouncements.length > 0) {
+      this.finishAnnouncements();
+      if (this.loopAwaited !== awaited) return;
+    }
     const circuits = this.settledCircuits();
     if (circuits === null) return;
-    const { edits, circuitsBefore } = this.loopAwaited;
-    this.loopAwaited = null;
+    const circuitsBefore = this.loopBaseline(awaited);
+    if (circuitsBefore === null) {
+      this.loopAwaited = null;
+      return;
+    }
+    const { edits } = awaited;
     const closed = this.closedLoop(circuitsBefore, edits, circuits);
     this.rememberCircuits(this.history.nextUndoSerial() ?? 0, circuits);
+    this.loopAwaited = null;
     if (closed !== null) this.showClosedLoop(closed, edits);
   }
 
@@ -24233,9 +24727,25 @@ export class Editor implements IEditor, IEditedWorld {
       if (!track) throw new Error("a group edit retags track pieces with no track drawing");
       track.regroupPieces(change.pieces);
     }
-    this.session.groupsEdited(change);
-    this.paint.follow(this.groupTable.groups);
-    if (this.paint.enabled) this.repaintBuilders();
+    let saved = false;
+    try {
+      this.session.groupsEdited(change);
+      saved = true;
+      this.paint.follow(this.groupTable.groups);
+      if (this.paint.enabled) this.repaintBuilders();
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        this.retainEditWork(this.editWorkKey("groups"), () => {
+          if (!saved) {
+            this.session.groupsEdited(change);
+            saved = true;
+          }
+          this.paint.follow(this.groupTable.groups);
+          if (this.paint.enabled) this.repaintBuilders();
+        });
+      }
+      throw error;
+    }
   }
 
   private seenEarlier(
@@ -24249,20 +24759,29 @@ export class Editor implements IEditor, IEditedWorld {
     return false;
   }
 
+  private readonly owedTrains = new Set<ConsistHandle>();
+
   private applyConsists(edit: AppliedEdit): void {
     if (edit.consists.length > 0) this.query.trainsChanged();
     let renamed = false;
+    let pending = false;
     for (const change of edit.consists) {
       if (change.removed === null && change.added === null && change.from && change.to) {
         renamed = true;
       }
       if (change.removed) {
-        this.railYard.remove(change.removed);
+        this.owedTrains.delete(change.removed);
         this.consistRefs.delete(change.removed);
+        this.railYard.remove(change.removed);
       }
       if (change.added) {
         this.consistRefs.set(change.added, change.consist);
-        this.parkConsist(change.added);
+        try {
+          this.parkConsist(change.added);
+        } catch (error) {
+          if (!isLayoutPending(error)) throw error;
+          pending = true;
+        }
       }
     }
     if (edit.consists.length > 0) this.railYard.arrange(this.consists.consists());
@@ -24273,10 +24792,26 @@ export class Editor implements IEditor, IEditedWorld {
           (member) => member.kind === "train" || member.kind === "vehicle",
         )
       ) {
-        this.showSelection();
+        try {
+          this.showSelection();
+        } catch (error) {
+          if (!isLayoutPending(error)) throw error;
+          this.publishCurrentSelectionLater();
+          pending = true;
+        }
       }
     }
+    if (pending) throw LAYOUT_PENDING;
   }
+
+  private readonly finishOwedTrains = (): void => {
+    for (const handle of this.owedTrains) {
+      if (this.consistRefs.has(handle)) this.parkConsist(handle);
+      this.owedTrains.delete(handle);
+    }
+    this.railYard.arrange(this.consists.consists());
+    this.railYard.finishOwedTrains();
+  };
 
   private couple(
     aim: Extract<RailAim, { readonly kind: "couple" }>,
@@ -24338,7 +24873,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private parkConsist(handle: ConsistHandle): void {
-    const members = this.trainMembers(handle.pose);
+    let members: ReadonlyArray<TrainMember> | null;
+    try {
+      members = this.trainMembers(handle.pose);
+    } catch (error) {
+      if (isLayoutPending(error)) this.owedTrains.add(handle);
+      throw error;
+    }
+    this.owedTrains.delete(handle);
     if (members) this.railYard.add(handle, members);
   }
 
@@ -27832,37 +28374,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private select(chosen: ReadonlyArray<SelectionMember>, pivot: LatticePoint | null = null): void {
     this.deferredWork.delete("edited selection");
-    const pendingSelection = this.selectionUnpublished;
     this.selectionUnpublished = false;
+    this.selectionToFilter = null;
+    let stored = false;
     try {
       this.selection.replace(this.selectableWhole(chosen), pivot);
-      this.showSelection();
-    } catch (error) {
-      if (pendingSelection && isLayoutPending(error)) this.publishCurrentSelectionLater();
-      throw error;
-    }
-  }
-
-  private selectionUnpublished = false;
-
-  private publishCurrentSelectionLater(): void {
-    this.selectionUnpublished = true;
-    this.deferRedraw("edited selection", () => {
-      this.showSelection();
-      this.selectionUnpublished = false;
-    });
-  }
-
-  private selectEdited(
-    chosen: ReadonlyArray<SelectionMember>,
-    pivot: LatticePoint | null = null,
-  ): void {
-    let stored = false;
-    this.deferredWork.delete("edited selection");
-    this.selectionUnpublished = false;
-    try {
-      const whole = this.selectableWhole(chosen);
-      this.selection.replace(whole, pivot);
       stored = true;
       this.showSelection();
     } catch (error) {
@@ -27875,25 +28391,38 @@ export class Editor implements IEditor, IEditedWorld {
           ),
           pivot,
         );
+        this.selectionToFilter = { chosen, pivot, stored: this.selection.members };
       }
-      let members = this.selection.members;
-      let filter = !stored;
-      this.selectionUnpublished = true;
-      this.deferRedraw("edited selection", () => {
-        if (this.selection.members !== members) {
-          this.showSelection();
-          this.selectionUnpublished = false;
-          return;
-        }
-        if (filter) {
-          this.selection.replace(this.selectableWhole(chosen), pivot);
-          members = this.selection.members;
-          filter = false;
-        }
-        this.showSelection();
-        this.selectionUnpublished = false;
-      });
+      this.publishCurrentSelectionLater();
     }
+  }
+
+  private selectionUnpublished = false;
+  private selectionToFilter: {
+    readonly chosen: ReadonlyArray<SelectionMember>;
+    readonly pivot: LatticePoint | null;
+    readonly stored: ReadonlyArray<SelectionMember>;
+  } | null = null;
+
+  private readonly publishCurrentSelection = (): void => {
+    const filter = this.selectionToFilter;
+    if (filter !== null && this.selection.members === filter.stored) {
+      const live = filter.chosen.filter(
+        (member) =>
+          (member.kind !== "model" && member.kind !== "child") || member.model.handle.live,
+      );
+      this.selection.replace(this.selectableWhole(live), filter.pivot);
+    }
+    this.selectionToFilter = null;
+    this.showSelection();
+    this.selectionUnpublished = false;
+    this.deferredWork.delete("edited selection");
+  };
+
+  private publishCurrentSelectionLater(): void {
+    this.selectionUnpublished = true;
+    this.deferredWork.set("edited selection", this.publishCurrentSelection);
+    this.noteLayoutWaiting();
   }
 
   private reselectShown(notes: Partial<typeof NO_SELECTION_NOTES> = NO_SELECTION_NOTES): void {
@@ -28629,7 +29158,7 @@ export class Editor implements IEditor, IEditedWorld {
         undefined,
         leaving,
       );
-      this.selectEdited([]);
+      this.select([]);
     });
   }
 
@@ -29673,7 +30202,7 @@ export class Editor implements IEditor, IEditedWorld {
       const { added } = this.show(this.history.relabel(requests, track, groupChange), eventTimeMs);
       const relabelled = new Map(added.map((model) => [model.placement, model]));
       const kept = models.map((model) => relabelled.get(model.placement) ?? model);
-      this.selectEdited([...restoredMembers(kept, track), ...keptTrack], pivot);
+      this.select([...restoredMembers(kept, track), ...keptTrack], pivot);
     });
   }
 
@@ -33694,13 +34223,13 @@ export class Editor implements IEditor, IEditedWorld {
         : view.added.filter(({ placement: ref }) => !seatedPins.has(ref) && !riding.has(ref));
     const [moved, other] = members;
     if (child && moved?.placeable === child.model.placeable && !other) {
-      this.selectEdited([{ kind: "child", model: moved, node: child.node }], pivot);
+      this.select([{ kind: "child", model: moved, node: child.node }], pivot);
       return;
     }
     const selectedTrains = edit.trains.flatMap(({ ref, selected }) =>
       selected && ref.handle ? [ref.handle] : [],
     );
-    this.selectEdited(restoredMembers(members, change, selectedTrains), pivot);
+    this.select(restoredMembers(members, change, selectedTrains), pivot);
   }
 
   private landedDocument(
@@ -33925,15 +34454,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active) return;
     if (edit.kind === "replace" && before.length > 0 && this.onlyRecoloured(edit)) {
-      this.selectEdited(keptSelection(before, update), pivot);
+      this.select(keptSelection(before, update), pivot);
       return;
     }
     if (!GROUP_EDITS.has(edit.kind)) {
-      if (this.selectionMidEdit()) this.selectEdited(keptSelection(before, update), pivot);
+      if (this.selectionMidEdit()) this.select(keptSelection(before, update), pivot);
       return;
     }
     if (edit.kind === "move-to-layer" && before.length > 0) {
-      this.selectEdited(keptSelection(before, update), pivot);
+      this.select(keptSelection(before, update), pivot);
       return;
     }
     const restored = restoredMembers(
@@ -33945,15 +34474,8 @@ export class Editor implements IEditor, IEditedWorld {
       edit.track,
       addedTrains(edit),
     );
-    if (restored.length > 0) this.selectEdited(restored, pivot);
-    else {
-      try {
-        this.followSelection(edit.track);
-      } catch (error) {
-        if (!isLayoutPending(error)) throw error;
-        this.publishCurrentSelectionLater();
-      }
-    }
+    if (restored.length > 0) this.select(restored, pivot);
+    else this.followEditedSelection(edit.track);
   }
 
   private holdTableTypeAgain(held: ArmedTable): void {
@@ -33962,15 +34484,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.plans.tableTypes().some((type) => type.id === held.typeId)) return;
     tables.arm(held.typeId, held.turn);
     this.showGuides();
-  }
-
-  private followSelection(track: TrackChange): void {
-    const dropped = this.selection.dropRemoved();
-    if (this.selection.followTrackChange(track) || dropped) {
-      this.showSelection();
-      return;
-    }
-    this.refreshPutBack();
   }
 
   private refreshPutBack(): void {
@@ -35242,10 +35755,18 @@ export class Editor implements IEditor, IEditedWorld {
   private searchable(model: PlacedModel): void {
     if (this.searchIds.has(model.id)) return;
     const { x, z, yPlates, rot } = model.handle;
-    const id = this.nextSearchId++;
     const pose = { x, z, yPlates, rot };
-    this.search.add(id, this.connectedOf(model.placeable), pose, restsOnTable(model));
-    this.search.ownerTop(id, topOfLdu(model));
+    const connected = this.connectedOf(model.placeable);
+    const onTable = restsOnTable(model);
+    const top = topOfLdu(model);
+    const id = this.nextSearchId++;
+    this.search.add(id, connected, pose, onTable);
+    try {
+      this.search.ownerTop(id, top);
+    } catch (error) {
+      if (isLayoutPending(error)) this.search.remove(id);
+      throw error;
+    }
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
@@ -36338,11 +36859,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.pointerGesture = null;
     this.noteQueuedEdits();
     this.deferredWork.clear();
+    this.editWorldSerial++;
     this.selectionUnpublished = false;
-    this.planRebuildOwed = false;
-    this.owedEditReport = null;
+    this.selectionToFilter = null;
+    this.plans.deferRebuild(null);
+    this.editRecovery = null;
+    this.retainedEditWork.clear();
+    this.owedTrains.clear();
+    this.owedAnnouncements.length = 0;
     this.owedJoinSerial = 0;
-    this.editStateUnpublished = false;
     this.trackJoinSoundBefore = null;
     this.loopAwaited = null;
     this.loopCircuits.clear();

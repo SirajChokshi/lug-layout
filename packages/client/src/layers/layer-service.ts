@@ -30,6 +30,7 @@ export interface ILayerService extends LayerLocks {
   contentsRefusal(refusal: LayerContents): void;
   onEdit(listener: (change: LayerChange) => void): () => void;
   restore(table: LayerTable): void;
+  republish(): void;
   reset(table: LayerTable): void;
 }
 
@@ -163,6 +164,10 @@ export class LayerService implements ILayerService {
     if (table === this.current) return;
     this.current = table;
     if (onlyPartsLayer(table, this.active)) this.active = BASE_LAYER_ID;
+    this.changed();
+  }
+
+  republish(): void {
     this.changed();
   }
 

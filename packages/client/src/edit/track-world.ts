@@ -69,7 +69,7 @@ import {
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
 import type { ILaidTrack } from "../layout/layout-track-network.ts";
-import type { LayoutLink } from "../layout/layout-link.ts";
+import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
 import {
   ModelTrackFrames,
   modelTrackFrameInput,
@@ -255,6 +255,7 @@ export interface ITrackWorld extends PlanTrackSource {
   requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
   applyData(change: TrackChange): () => RebuildReport;
+  finishDeferredEdits(): void;
   usePaint(paint: BuilderPaint): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
@@ -526,6 +527,8 @@ export class TrackWorld implements ITrackWorld {
   private settleTrackOwners: () => void = () => undefined;
   private visibility: LayerVisibility = LayerTable.base;
   private laidMembers: ReadonlyArray<NetworkMember> = NO_LAID_MEMBERS;
+  private laidSyncOwed = false;
+  private readonly owedTrackChunks = new Set<number>();
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -581,6 +584,8 @@ export class TrackWorld implements ITrackWorld {
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
+    this.laidSyncOwed = false;
+    this.owedTrackChunks.clear();
     this.joinWorldNetwork(this.track);
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
@@ -739,9 +744,36 @@ export class TrackWorld implements ITrackWorld {
   applyData(change: TrackChange): () => RebuildReport {
     const track = this.track;
     if (!track || change.lift.length + change.lay.length === 0) return nothingToDraw;
-    const chunks = track.applyTrack(change);
-    this.syncLaidTrack();
-    return () => this.redraw(track, chunks);
+    const chunks = new Set<number>();
+    try {
+      track.applyTrack(change, chunks);
+      this.syncLaidTrack();
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        this.laidSyncOwed = true;
+        for (const chunk of chunks) this.owedTrackChunks.add(chunk);
+      }
+      throw error;
+    }
+    return () => {
+      try {
+        return this.redraw(track, [...chunks]);
+      } catch (error) {
+        if (isLayoutPending(error) && this.track === track) {
+          for (const chunk of chunks) this.owedTrackChunks.add(chunk);
+        }
+        throw error;
+      }
+    };
+  }
+
+  finishDeferredEdits(): void {
+    if (this.laidSyncOwed) this.syncLaidTrack();
+    const track = this.track;
+    if (track && this.owedTrackChunks.size > 0) {
+      this.redraw(track, [...this.owedTrackChunks]);
+      this.owedTrackChunks.clear();
+    }
   }
 
   usePaint(paint: BuilderPaint): RebuildReport {
@@ -796,8 +828,10 @@ export class TrackWorld implements ITrackWorld {
   }
 
   private syncLaidTrack(): void {
+    this.laidSyncOwed = true;
     this.laidMembers = this.track?.laidMembers() ?? NO_LAID_MEMBERS;
     this.laidTrack.syncLaid(this.laidMembers);
+    this.laidSyncOwed = false;
   }
 
   syncModelTrack(): boolean {
@@ -1773,6 +1807,7 @@ export class TrackWorld implements ITrackWorld {
     this.modelBands.clear();
     for (const key of this.track?.chunkKeys() ?? []) this.backend.deleteChunk(key);
     this.track = track;
+    this.owedTrackChunks.clear();
     if (track) {
       this.joinWorldNetwork(track);
       this.showTrackLabelLayers(track);
