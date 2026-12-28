@@ -16207,6 +16207,7 @@ export class Editor implements IEditor, IEditedWorld {
     return (
       this.pointerGesture !== null ||
       this.queuedFillEnd !== null ||
+      this.dropWaitsForPins() ||
       this.active?.road != null ||
       (this.active === null && this.state.pendingItem === null && !this.tracks.holding()) ||
       this.waitingBehindClick().some((run) => this.toolChanges.has(run))
@@ -19731,7 +19732,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.pinDrop !== null &&
       (this.pinClickIntent !== null
         ? this.pinClickIntent.serial <= cutoff
-        : this.pastePinDrops.has(this.pinDrop));
+        : this.dropWaitsForPins());
     if (waiting.size === 0 && !cancelQueued && group === null && !cancelPinDrop) return false;
     for (const intent of waiting) intent.cancelled = true;
     const pointer = this.pointerGesture;
@@ -19944,8 +19945,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.queuedClick !== null ||
       this.queuedGroup !== null ||
       this.queuedFillEnd !== null ||
-      (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
+      this.dropWaitsForPins()
     );
+  }
+
+  private dropWaitsForPins(): boolean {
+    return this.pinDrop !== null && this.pinDrop !== this.replayDeferredGroup;
   }
 
   private setQueuedGroup(queued: QueuedGroupCommit | null): void {
@@ -21171,11 +21176,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.afterQueuedClick.length > 0) this.settleQueuedClick();
       this.noteQueuedEdits();
     };
-    this.pastePinDrops.add(replay);
     return replay;
   }
-
-  private readonly pastePinDrops = new WeakSet<() => void>();
 
   private clickWith(
     hit: () => boolean,
@@ -22264,7 +22266,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.selectionUnpublished ||
       this.editRecovery?.publish === true ||
       this.owedAnnouncements.length > 0 ||
-      (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
+      this.dropWaitsForPins()
     );
   }
 
@@ -31311,9 +31313,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly selectDragMoves = new WeakMap<() => void, { cancelled: boolean }>();
 
   private waitsForGroup(): boolean {
-    return (
-      this.queuedGroup !== null || (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
-    );
+    return this.queuedGroup !== null || this.dropWaitsForPins();
   }
 
   private queueSelectDrag(drag: { cancelled: boolean }, action: () => void, moving = false): void {
@@ -31419,24 +31419,21 @@ export class Editor implements IEditor, IEditedWorld {
         !this.state.readOnly &&
         this.state.mode === "select" &&
         this.state.pendingItem === null &&
-        (!this.gesture ||
-          (this.gesture.kind === "paste" &&
-            this.pinDrop !== null &&
-            this.pastePinDrops.has(this.pinDrop))) &&
+        (!this.gesture || this.dropWaitsForPins()) &&
         this.waitsForGroup()
       ) {
         const drag = { cancelled: false };
         this.selectDragBehindGroup = drag;
-        const waitingPaste = this.gesture?.kind === "paste";
+        const waitingDrop = this.gesture !== null;
         const shown = this.shownEdits;
         this.queueSelectDrag(drag, () => {
-          if (waitingPaste && (this.shownEdits === shown || this.gesture !== null)) {
+          if (waitingDrop && (this.shownEdits === shown || this.gesture !== null)) {
             drag.cancelled = true;
             return;
           }
           this.selectDragStart(ndcX, ndcY, additive);
         });
-        if (waitingPaste) return "move";
+        if (waitingDrop) return "move";
         const picked = pressed?.picked ?? this.unlessLayoutWaitsFor(() => this.pickAt(ndcX, ndcY));
         return picked !== null &&
           (this.grabsMovable(picked) ||
@@ -31835,6 +31832,7 @@ export class Editor implements IEditor, IEditedWorld {
       placement && !this.state.readOnly ? this.dropPins(gesture, placement) : NO_PIN_OFFERS;
     if (pins.waiting) {
       this.pinDrop = this.dragEndWhenPinsLoad(ndcX, ndcY, eventTimeMs);
+      this.noteQueuedEdits();
       return;
     }
     this.pinDrop = null;
@@ -31857,21 +31855,27 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private dragEndWhenPinsLoad(ndcX: number, ndcY: number, eventTimeMs: number): () => void {
+    this.pinClickIntent = null;
     const input = this.replayingInput ?? this.saveActionInput();
-    return () => {
+    const drop = (): void => {
       const run = (): void => {
+        if (this.pinDrop !== drop) return;
         const gesture = this.gesture;
         const shown = this.shownEdits;
         try {
           this.dropGesture(ndcX, ndcY, eventTimeMs);
         } catch (error) {
           this.keepGestureForRetry(error, gesture, shown);
+          if (this.pinDrop === null && this.gesture?.kind === "move") this.pinDrop = drop;
           throw error;
         }
+        if (this.afterQueuedClick.length > 0) this.settleQueuedClick();
+        this.noteQueuedEdits();
       };
       this.actionInputs.set(run, input);
       this.settleEdit(run);
     };
+    return drop;
   }
 
   private cancelledQueuedDrag = false;

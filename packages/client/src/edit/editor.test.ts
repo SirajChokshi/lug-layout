@@ -37860,6 +37860,115 @@ it("a group drop that waits for a laid track's shape replays with the pins its l
   });
 }, 120_000);
 
+it.each([
+  { how: "dragged", next: "pick" },
+  { how: "dragged", next: "turn" },
+  { how: "pasted", next: "turn" },
+  { how: "dragged", next: "delete" },
+  { how: "dragged", next: "nudge" },
+  { how: "dragged", next: "escape" },
+  { how: "dragged", next: "undo" },
+  { how: "dragged", next: "pick through a pending worker" },
+] as const)(
+  "a $how group dropped while its pins load lands where it was dropped, and a $next pressed meanwhile comes after it",
+  async ({ how, next }) => {
+    const holder: { held: HeldConnectors | null } = { held: null };
+    const { editor, backend, frame, container } = await startPinEditor((loader) => {
+      holder.held = new HeldConnectors(loader, []);
+      return holder.held;
+    });
+    const connectors = holder.held;
+    if (!connectors) throw new Error("the editor didn't take the held connector loader");
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+    const { module, grip } = await groupBesideHoleModule(editor, backend);
+    connectors.hold();
+    const depth = editor.snapshot().history.undoDepth;
+    if (how === "pasted") editor.copySelection();
+    if (how === "pasted") editor.pasteClipboard();
+    backend.aim(2000, 600);
+    if (how === "dragged") editor.selectDragStart(0, 0, false);
+    backend.aim(660, how === "dragged" ? 600 : 160);
+    if (how === "dragged") editor.selectDragMove(0, 0);
+    else editor.pointerMove(0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(shownHint(editor.snapshot()).detail).toContain(
+          `Finding pins to join ${PIN_HOLE_MODULE}`,
+        );
+      },
+      { timeout: 30_000 },
+    );
+    if (how === "dragged") editor.selectDragEnd(0, 0, 0);
+    else editor.click(0, 0, 0);
+    const input = container.get(INPUT_CONTROLLER);
+    const committing = editor as unknown as { commitGroup(...args: unknown[]): void };
+    const pending =
+      next === "pick through a pending worker"
+        ? vi.spyOn(committing, "commitGroup").mockImplementationOnce(() => {
+            throw LAYOUT_PENDING;
+          })
+        : null;
+    const press = {
+      pick: () => editor.chooseItem(BASEPLATE),
+      "pick through a pending worker": () => editor.chooseItem(BASEPLATE),
+      delete: () => pressKey(input, "Delete"),
+      nudge: () => pressKey(input, "ArrowRight"),
+      turn: () => pressKey(input, "r"),
+      escape: () => pressKey(input, "Escape"),
+      undo: () => pressKey(input, "z", LAYOUT_FOCUS, { ctrlKey: true }),
+    };
+    press[next]();
+    await frame();
+    const waiting = posesOf(editor);
+    const saving = editor.clicksWaiting();
+    connectors.release();
+    const steps = depth + (next === "delete" || next === "nudge" ? 2 : next === "undo" ? 0 : 1);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        const { history } = editor.snapshot();
+        expect({ steps: history.undoDepth, redo: history.redo !== null }).toEqual({
+          steps,
+          redo: next === "undo",
+        });
+      },
+      { timeout: 30_000 },
+    );
+    await frame();
+    pending?.mockRestore();
+    const landed = [`${module} 0,0 y0`, `${module} 640,0 y0`, `${grip} 640,600 y0`];
+    const away = [`${module} 2000,0 y0`, `${grip} 2000,600 y0`];
+    const left = {
+      pick: landed,
+      "pick through a pending worker": landed,
+      delete: [`${module} 0,0 y0`],
+      nudge: [`${module} 0,0 y0`, `${module} 660,0 y0`, `${grip} 660,600 y0`],
+      turn: how === "pasted" ? [...landed, ...away] : landed,
+      escape: landed,
+      undo: [`${module} 0,0 y0`, ...away],
+    };
+    const poses = posesOf(editor);
+
+    expect({
+      waiting,
+      saving,
+      saved: !editor.clicksWaiting(),
+      poses: poses.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+      pins: pinsIn(poses, module, grip),
+      held: editor.snapshot().activeItem,
+    }).toEqual({
+      waiting: [`${module} 0,0 y0`, ...away].toSorted(),
+      saving: true,
+      saved: true,
+      poses: left[next].toSorted(),
+      pins: next === "undo" ? 0 : PIN_COLUMNS.length,
+      held: next.startsWith("pick") ? BASEPLATE : null,
+    });
+  },
+  120_000,
+);
+
 it.each(["lands", "fails"] as const)(
   "a moved group keeps finding pins while the bundle's connector reads are held (%s), and the drop adds the pins only when those reads load",
   async (outcome) => {
