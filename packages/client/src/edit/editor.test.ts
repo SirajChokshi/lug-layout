@@ -13875,6 +13875,30 @@ describe("kits", () => {
     }).toEqual({ poses: placed.poses, groups: placed.groups, clicked: ["Brick siding"] });
   }, 240_000);
 
+  it("leaves what is held in hand when a kit is refused while a member's file is being added", async () => {
+    const { editor, backend } = await storingEditor(new IDBFactory());
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    boxSelect(editor, backend, [-400, -400], [400, 400]);
+    const kitFile = await editor.saveKit("Cottage", "club");
+    if (!kitFile) throw new Error(`the kit wasn't saved: ${editor.snapshot().fileError}`);
+    const kit = editor.snapshot().kits[0]?.id ?? "";
+    editor.chooseItem(cottage);
+    const adding = editor.addToWorld({ name: kitFile.fileName, bytes: kitFile.bytes });
+    const refused = await editor.placeKit(kit);
+    const { activeItem, pickCue } = editor.snapshot();
+    expect({ refused, activeItem, pickCue, added: await adding }).toEqual({
+      refused: false,
+      activeItem: cottage,
+      pickCue: null,
+      added: true,
+    });
+  }, 240_000);
+
   it("keeps the name a builder gave a model when the model is saved as a kit, in the kit file and on the copy the kit places, and leaves its builder out of the file, which carries no builders", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     const repository = container.get(WORLD_REPOSITORY);
@@ -36051,16 +36075,22 @@ function holdPinPool(bound: Container, engine: EngineModuleSources, measured: Pr
   });
 }
 
-async function holdingMyModuleWhileTheHoleWorldLoads() {
+async function holdingMyModuleWhileTheHoleWorldLoads(storage?: IDBFactory) {
   const pinPool = Promise.withResolvers<void>();
   const engine = await layoutEngine();
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    holdPinPool(bound, engine, pinPool.promise);
-  });
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      holdPinPool(bound, engine, pinPool.promise);
+      if (storage) bound.rebind(INDEXED_DB).toConstantValue(storage);
+    },
+  );
   const module = await importUserFile(
     editor,
     PIN_HOLE_MODULE,
@@ -36076,7 +36106,7 @@ async function holdingMyModuleWhileTheHoleWorldLoads() {
     pinPool.resolve();
     await queueSettled(editor);
   };
-  return { editor, backend, module, clickAt, holeWorldLoaded };
+  return { editor, backend, container, module, clickAt, holeWorldLoaded };
 }
 
 async function afterQueuedClick(next: (editor: IEditor) => void) {
@@ -36098,6 +36128,50 @@ async function afterQueuedClick(next: (editor: IEditor) => void) {
     after: { activeItem, mode, placementModeOverride },
   };
 }
+
+async function memberWorldOf(
+  container: Container,
+  editor: IEditor,
+  module: string,
+  name: string,
+): Promise<Uint8Array> {
+  const repository = container.get(WORLD_REPOSITORY);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = worldShards([{ ref: module, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const leftOut = [
+    { layout: "my-yard.mpd", name: "lamp.ldr", reason: UNBUILT_YARD_EMPTY, x: 0, z: 0 },
+  ];
+  return repository.packArchive({
+    ...archive.value,
+    manifest: worldManifest({ ...archive.value.manifest, name, leftOut }, shards.map(shardEntry)),
+    shards,
+  });
+}
+
+it("refuses a kit while a member's file waits behind a click, and takes the kit again once that file is in hand or its world was replaced", async () => {
+  const seen: unknown[] = [];
+  for (const replaced of [false, true]) {
+    const { editor, container, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads(new IDBFactory());
+    const bytes = await memberWorldOf(container, editor, module, "Ada's yard");
+    await editor.addKitFiles(oneKitFile(bytes));
+    const kit = editor.snapshot().kits[0]?.id ?? "";
+    clickAt(0, 0);
+    const added = await editor.addToWorld({ name: "ada.brr.zip", bytes });
+    const refused = await editor.placeKit(kit);
+    const moved = replaced ? await editor.newWorld("Next") : true;
+    if (!replaced) await holeWorldLoaded();
+    const held = editor.snapshot().gesture?.kind ?? null;
+    const taken = await editor.placeKit(kit);
+    await holeWorldLoaded();
+    seen.push({ added, refused, moved, held, taken });
+  }
+  expect(seen).toEqual([
+    { added: true, refused: false, moved: true, held: "paste", taken: true },
+    { added: true, refused: false, moved: true, held: null, taken: true },
+  ]);
+}, 120_000);
 
 it("finishes a click on my own module queued while the hole world loads before a part picked from the library or the other placement mode takes over, exactly as a click the builder waited on, and finishes it before the builder switches tools or puts the module down", async () => {
   const waited = await afterQueuedClick(() => undefined);

@@ -28272,6 +28272,12 @@ export class Editor implements IEditor, IEditedWorld {
     return stored.ok ? this.heldWhenAnswered(name, stored.value, builders) : stored.issues;
   }
 
+  private readonly waitingMemberHolds = new WeakSet<() => void>();
+
+  memberHoldWaits(): boolean {
+    return this.afterQueuedClick.some((run) => this.waitingMemberHolds.has(run));
+  }
+
   async holdMemberFile(
     name: string,
     { shards, builders, innerGroups, trains }: CarriedMemberFile,
@@ -28312,6 +28318,7 @@ export class Editor implements IEditor, IEditedWorld {
             innerGroups === undefined ? value : { ...value, innerGroups },
             builders,
             holdsNothingText([unloaded, unloadedTrack]),
+            this.waitingMemberHolds,
           );
           holding = issues.length === 0;
         }
@@ -28656,13 +28663,18 @@ export class Editor implements IEditor, IEditedWorld {
     stored: Omit<Copied, "pivot" | "trains" | "groups">,
     builders: ReadonlyArray<ContributorRecordV2>,
     holdsNothing = HOLDS_NOTHING,
+    waiting?: WeakSet<() => void>,
   ): ReadonlyArray<Issue> {
     const { models, pieces } = stored;
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: holdsNothing }];
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.holdStored(name, stored, builders, holdsNothing));
+      const later = (): void => {
+        this.holdStored(name, stored, builders, holdsNothing, waiting);
+      };
+      waiting?.add(later);
+      this.afterQueuedClick.push(later);
       return [];
     }
     const targets = {
@@ -35540,6 +35552,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   placeKit(id: string): Promise<boolean> {
+    if (this.session.fileOnItsWay()) return this.session.placeKit(id);
     const kit = this.session.view().kits.find((entry) => entry.id === id);
     const pick = this.beginPick(kit?.name ?? id);
     return this.duringPick(

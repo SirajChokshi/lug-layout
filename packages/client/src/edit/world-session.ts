@@ -724,6 +724,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
+  memberHoldWaits?(): boolean;
   holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>>;
   holdMemberFile(
     name: string,
@@ -799,6 +800,7 @@ export interface IWorldFiles {
 }
 
 export interface IWorldSession extends IWorldFiles {
+  fileOnItsWay(): boolean;
   ldrawExportHeader(recapture?: () => void): Promise<LdrawExportHeader>;
   inOpenWorld<T>(read: () => Promise<T>): Promise<T>;
   view(): WorldSessionView;
@@ -1732,6 +1734,7 @@ export class WorldSession implements IWorldSession {
   private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private saveRetryDelayMs = SAVE_RETRY_FIRST_MS;
   private fileQueue: Promise<void> = Promise.resolve();
+  private addingToWorld = false;
   private openingModels: OpeningModels | null = null;
   private libraryModels: OpeningModels | null = null;
   private openedWhenIn: WaitingOpenReport | null = null;
@@ -6031,7 +6034,41 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
+  addToWorld(file: ModelFileInput): Promise<boolean> {
+    return this.oneMemberFileAtATime(() => this.addMemberFile(file));
+  }
+
+  reviewMemberWorld(
+    file: ModelFileInput,
+    review: (review: MemberReview) => Promise<void>,
+  ): Promise<boolean> {
+    return this.oneMemberFileAtATime(() => this.reviewMemberFile(file, review));
+  }
+
+  fileOnItsWay(): boolean {
+    return (
+      this.addingToWorld ||
+      this.state.openingFile !== null ||
+      (this.edited?.memberHoldWaits?.() ?? false)
+    );
+  }
+
+  private async oneMemberFileAtATime(add: () => Promise<boolean>): Promise<boolean> {
+    if (this.fileOnItsWay()) return this.refusedWhileReading("adding to this world");
+    this.addingToWorld = true;
+    try {
+      return await add();
+    } finally {
+      this.addingToWorld = false;
+    }
+  }
+
+  private refusedWhileReading(action: FileActionName): false {
+    reportRefused(this.outcomes, FILE_ACTIONS[action], reasonFor(REASON.importRunning), "document");
+    return false;
+  }
+
+  private addMemberFile({ name, bytes }: ModelFileInput): Promise<boolean> {
     return this.fileAction(
       "adding to this world",
       this.whileReading(name, async () => {
@@ -6061,16 +6098,17 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  async reviewMemberWorld(
+  private async reviewMemberFile(
     { name, bytes }: ModelFileInput,
     review: (review: MemberReview) => Promise<void>,
   ): Promise<boolean> {
     const prepared: { review: MemberReview | null } = { review: null };
     let applied = false;
+    let applying: Promise<boolean> = Promise.resolve(false);
     const opened = this.worldOpenings;
     const read = await this.fileAction(
       "adding to this world",
-      async () => {
+      this.whileReading(name, async () => {
         if (this.state.readOnly) throw new Error(this.readOnlyRefusal());
         const member = await this.memberFile(name, bytes);
         const refusedFiles = new Map<string, string>();
@@ -6113,7 +6151,7 @@ export class WorldSession implements IWorldSession {
             const imports = everything
               ? member.imports
               : member.imports.filter((file) => used.has(file.sha256));
-            const done = await this.fileAction(
+            applying = this.fileAction(
               "adding to this world",
               async () => {
                 if (opened !== this.worldOpenings) {
@@ -6151,18 +6189,22 @@ export class WorldSession implements IWorldSession {
               },
               true,
             );
-            if (done) {
+            if (await applying) {
               applied = true;
               return null;
             }
             return this.state.fileError ?? "The selected contributions couldn't be added.";
           },
         };
-      },
+      }),
       true,
     );
     if (!read || prepared.review === null) return false;
-    await review(prepared.review);
+    try {
+      await review(prepared.review);
+    } finally {
+      await applying.catch(() => false);
+    }
     return applied;
   }
 
@@ -6386,7 +6428,8 @@ export class WorldSession implements IWorldSession {
     return saved;
   }
 
-  placeKit(id: string): Promise<boolean> {
+  async placeKit(id: string): Promise<boolean> {
+    if (this.fileOnItsWay()) return this.refusedWhileReading("placing the kit");
     return this.fileAction(
       "placing the kit",
       async () => {
