@@ -154,7 +154,7 @@ function nextColor(roster: ReadonlyArray<Contributor>): string {
 
 export interface BuilderAdoption {
   readonly ids: ReadonlyMap<number, number>;
-  readonly added: ReadonlyArray<Contributor>;
+  readonly roster: ReadonlyArray<Contributor>;
 }
 
 export function planBuilderAdoption(
@@ -163,8 +163,9 @@ export function planBuilderAdoption(
 ): BuilderAdoption {
   const ids = new Map<number, number>();
   const unmatched = new Set(roster);
+  const brought = new Map<number, StoredInventory>();
   for (const sameColor of [true, false]) {
-    for (const { id, name, color } of arriving) {
+    for (const { id, name, color, inventory } of arriving) {
       if (ids.has(id)) continue;
       const known = [...unmatched].find(
         (builder) => builder.name === name && (!sameColor || builder.color === color),
@@ -172,6 +173,7 @@ export function planBuilderAdoption(
       if (!known) continue;
       unmatched.delete(known);
       ids.set(id, known.id);
+      if (inventory && !known.inventory) brought.set(known.id, inventory);
     }
   }
   const colored = [...roster];
@@ -193,7 +195,12 @@ export function planBuilderAdoption(
     added.push(joined);
     ids.set(builder.id, id);
   }
-  return { ids, added };
+  if (added.length + brought.size === 0) return { ids, roster };
+  const known = roster.map((builder) => {
+    const inventory = brought.get(builder.id);
+    return inventory ? { ...builder, inventory } : builder;
+  });
+  return { ids, roster: [...known, ...added] };
 }
 
 @injectable()
@@ -240,8 +247,8 @@ export class ContributorRoster implements IContributorRoster {
   }
 
   adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number> {
-    const { ids, added } = planBuilderAdoption(this.roster, arriving);
-    if (added.length > 0) this.edit([...this.roster, ...added]);
+    const { ids, roster } = planBuilderAdoption(this.roster, arriving);
+    if (roster !== this.roster) this.edit(roster);
     return ids;
   }
 

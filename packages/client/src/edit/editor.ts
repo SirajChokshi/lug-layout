@@ -28558,13 +28558,12 @@ export class Editor implements IEditor, IEditedWorld {
       const arriving = builders.filter(({ id }) => used.has(id));
       const here = this.roster.contributors();
       const adoption = planBuilderAdoption(here, arriving);
-      const added = new Set(adoption.added.map(({ id }) => id));
       const builderViews = arriving.map((builder) => {
         const id = adoption.ids.get(builder.id);
-        const result = added.has(id ?? -1)
-          ? adoption.added.find((candidate) => candidate.id === id)
-          : here.find((candidate) => candidate.id === id);
-        const existing = id !== undefined && !added.has(id);
+        const before = here.find((candidate) => candidate.id === id);
+        const result = adoption.roster.find((candidate) => candidate.id === id);
+        const existing = before !== undefined;
+        const takesInventory = existing && !before.inventory && result?.inventory !== undefined;
         const repeated = arriving.filter(({ name }) => name === builder.name).length > 1;
         let conflict: string | null = null;
         if (existing && result && result.color !== builder.color) {
@@ -28579,7 +28578,11 @@ export class Editor implements IEditor, IEditedWorld {
           id: builder.id,
           name: builder.name,
           color: result?.color ?? builder.color,
-          status: existing ? "Already in this world" : "New builder",
+          status: takesInventory
+            ? "Already in this world, takes the file's parts inventory"
+            : existing
+              ? "Already in this world"
+              : "New builder",
           conflict,
         };
       });

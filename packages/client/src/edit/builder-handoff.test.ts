@@ -176,6 +176,33 @@ it("returns an unchanged contribution with its shared group, both builders' trai
   expect(merged.manifest.allowThirdParty).toBeUndefined();
 });
 
+function withInventory(world: WorldArchive, name: string): WorldArchive {
+  return {
+    ...world,
+    manifest: {
+      ...world.manifest,
+      contributors: (world.manifest.contributors ?? []).map((builder) => ({
+        ...builder,
+        inventory: { name, csv: "Part,Color,Quantity\n3001,4,3\n" },
+      })),
+    },
+  };
+}
+
+it("takes the returning builder's inventory when the club has none for them, and keeps one the club has", () => {
+  const current = club();
+  const returned = withInventory(builderArchive(current, ADA), "returned.csv");
+  const inventories = (world: WorldArchive) =>
+    returnBuilderArchive(world, returned, ADA).manifest.contributors?.map(
+      (builder) => builder.inventory?.name ?? "none",
+    );
+
+  expect([inventories(current), inventories(withInventory(current, "club.csv"))]).toEqual([
+    ["returned.csv", "none"],
+    ["club.csv", "club.csv"],
+  ]);
+});
+
 it("refuses a return that removes another builder's train support or station stops", () => {
   const current = club();
   const sent = builderArchive(current, ADA);
