@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { pieceRails, RAILS_POWERED, RAILS_UNKNOWN, RAILS_UNPOWERED } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
-import { importedTrack } from "./import-track.ts";
+import { withoutReservedPaths } from "./custom-parts.ts";
+import { importedTrack, trackReport } from "./import-track.ts";
 
 const IMPORT_PIECES = new URL(
   "../../test-fixtures/compiler-wire/track-geometry-import-pieces.json",
@@ -159,6 +160,55 @@ describe("a user's own track through the compiler's import-pieces reply", () => 
       new Map([...candidatesOf(rows), [VENDOR_CURVE, spaced]]),
     );
     expect(pieces.find(({ part }) => part === spaced)?.system).toBe(spaced);
+  });
+
+  it("reports a user's own track by the names of the user's files, in its row, its system, its reasons and the track it places", () => {
+    const hash = "0123456789ab";
+    const identity = ["1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "1", "0"];
+    const path = (file: string) => `brr-custom/${hash}/${file}`;
+    const curve = compilerRows().find(({ part }) => part === VENDOR_CURVE);
+    const rows: ReadonlyArray<Row> = [
+      { ...curve, part: path("my-curve"), system: { own: path("my-curve") } },
+      {
+        part: path("my-buffer"),
+        refusal: `${path("my-buffer")}: no rail pair at the reference end`,
+      },
+      {
+        part: path("my-damaged"),
+        unreadable: `${path("my-damaged")} places a file it doesn't have`,
+      },
+      {
+        part: path("my-assembly"),
+        faceEnds: 0,
+        gate: [],
+        placed: [
+          { part: "3228bc01", matrix: identity },
+          { part: path("my-curve"), matrix: identity },
+        ],
+      },
+      { part: "2865a", refusal: "2865a: no rail pair at the reference end" },
+    ];
+    const candidates = new Map(
+      rows.map(({ part }) => [
+        part,
+        part === "2865a" ? "ldraw:2865a" : customId(`${part.slice("brr-custom/".length)}.dat`),
+      ]),
+    );
+    const report = trackReport(importedTrack(rows, candidates), withoutReservedPaths);
+    expect(
+      report.map(({ name, system, placed, unreadable, refusal }) => [
+        name,
+        system,
+        placed,
+        unreadable ?? refusal,
+      ]),
+    ).toEqual([
+      ["my-curve.dat", "my-curve.dat", [], null],
+      ["my-buffer.dat", null, [], "my-buffer: no rail pair at the reference end"],
+      ["my-damaged.dat", null, [], "my-damaged places a file it doesn't have"],
+      ["my-assembly.dat", null, ["ldraw:3228bc01", "my-curve"], null],
+      ["ldraw:2865a", null, [], "2865a: no rail pair at the reference end"],
+    ]);
   });
 
   it("refuse a reply whose connectors carry no rail colour, which the protocol requires as a colour or null", () => {

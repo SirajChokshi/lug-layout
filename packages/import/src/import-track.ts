@@ -1,4 +1,5 @@
 import {
+  CUSTOM_PART_NAMESPACE,
   TrackPiece,
   type ImportedTrackPart,
   type PlanOutline,
@@ -46,6 +47,7 @@ export type TrackPartOutcome = "derived" | "placed" | "none";
 
 export interface TrackPartReport {
   readonly partId: string;
+  readonly name: string;
   readonly outcome: TrackPartOutcome;
   readonly kind: string | null;
   readonly system: string | null;
@@ -56,6 +58,7 @@ export interface TrackPartReport {
 }
 
 const LDRAW_NAMESPACE = "ldraw:";
+const CUSTOM_ID_PREFIX = new RegExp(`^${CUSTOM_PART_NAMESPACE}[0-9a-f]{12}/`, "u");
 const PART_EXTENSION = ".dat";
 const JOIN_CLASS = "lego-train";
 
@@ -149,6 +152,10 @@ export function importedTrack(
   return { parts, pieces, placed };
 }
 
+function ownFileName(partId: string): string {
+  return partId.replace(CUSTOM_ID_PREFIX, "");
+}
+
 function outcomeOf(row: ImportedTrackRow, track: ImportedTrack): TrackPartOutcome {
   if (track.pieces.some((piece) => piece.part === row.partId)) return "derived";
   return track.placed.some((sub) => sub.partId === row.partId) ? "placed" : "none";
@@ -163,6 +170,7 @@ export function placedLibraryReport(
     .filter(({ part }) => used.has(part))
     .map(({ part, pieces }) => ({
       partId: part,
+      name: part,
       outcome: "placed",
       kind: null,
       system: null,
@@ -173,7 +181,16 @@ export function placedLibraryReport(
     }));
 }
 
-export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport> {
+export function trackReport(
+  track: ImportedTrack,
+  withoutReservedPaths: (text: string) => string,
+): ReadonlyArray<TrackPartReport> {
+  const reason = (text: string | undefined) =>
+    text === undefined ? null : withoutReservedPaths(text);
+  const placedName = (part: string) => {
+    const own = withoutReservedPaths(part);
+    return own === part ? `${LDRAW_NAMESPACE}${part}` : own;
+  };
   return track.parts
     .filter(
       (row) =>
@@ -187,12 +204,13 @@ export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport
       const piece = track.pieces.find((derived) => derived.part === row.partId);
       return {
         partId: row.partId,
+        name: ownFileName(row.partId),
         outcome: outcomeOf(row, track),
         kind: row.piece?.kind ?? null,
-        system: piece?.system ?? null,
-        placed: (row.placed ?? []).map((sub) => `${LDRAW_NAMESPACE}${sub.part}`),
-        unreadable: row.unreadable ?? null,
-        refusal: row.refusal ?? null,
+        system: piece ? ownFileName(piece.system) : null,
+        placed: (row.placed ?? []).map((sub) => placedName(sub.part)),
+        unreadable: reason(row.unreadable),
+        refusal: reason(row.refusal),
         gate: (row.gate ?? []).map((end) => end.reason),
       };
     });
