@@ -56,6 +56,7 @@ import {
   type RuleCoverage,
   type SeamTally,
   type TableTop,
+  type TableTurn,
   type TableType,
   type TablePatch,
   type TableTypeInput,
@@ -624,6 +625,7 @@ const ADD_TABLE_HINT =
   "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).";
 const ADD_TABLE_FLOOR_FULL =
   "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
+const PLACE_NEEDS_PLAN = "This world has no plan yet. Choose New plan here, then Place again.";
 
 function TablesEditor({
   editor,
@@ -780,12 +782,30 @@ function placedText(type: TableType, placed: number | null): string {
 
 type ReportIssues = (issues: Parameters<typeof issuesText>[0]) => void;
 
+function pressedWithoutPointer(click: MouseEvent): boolean {
+  if (click.detail === 0) return true;
+  if ("pointerType" in click && click.pointerType === "") return true;
+  return "sourceCapabilities" in click && click.sourceCapabilities === null;
+}
+
+function focusPlaceOnRemoval(button: HTMLButtonElement | null): (() => void) | undefined {
+  if (button === null) return undefined;
+  return () => {
+    if (document.activeElement !== button) return;
+    button
+      .closest(".plan-item")
+      ?.querySelector<HTMLElement>('[data-action="place-table-type"]')
+      ?.focus();
+  };
+}
+
 function TableTypeRow({
   editor,
   plans,
   type,
   placed,
   armed,
+  addNext,
   report,
   readOnly,
 }: {
@@ -794,6 +814,7 @@ function TableTypeRow({
   readonly type: TableType;
   readonly placed: number | null;
   readonly armed: boolean;
+  readonly addNext: (typeId: number, turn?: TableTurn) => void;
   readonly report: ReportIssues;
   readonly readOnly: boolean;
 }) {
@@ -869,8 +890,11 @@ function TableTypeRow({
         <button
           type="button"
           data-action="place-table-type"
-          aria-pressed={armed}
-          onClick={() => editor.armTableType(armed ? null : type.id)}
+          aria-pressed={armed || undefined}
+          onClick={(event) => {
+            if (!armed && pressedWithoutPointer(event.nativeEvent)) addNext(type.id);
+            else editor.armTableType(armed ? null : type.id);
+          }}
         >
           {armed ? "Placing" : "Place"}
           {armed && <span className="key-hint"> (Esc)</span>}
@@ -885,6 +909,16 @@ function TableTypeRow({
           {editing ? "Done" : "Edit…"}
         </button>
       </div>
+      {armed && placed !== null && (
+        <button
+          ref={focusPlaceOnRemoval}
+          type="button"
+          data-action="add-table-of-type"
+          onClick={() => addNext(type.id, editor.snapshot().armedTable?.turn ?? 0)}
+        >
+          Add one to the plan
+        </button>
+      )}
       {readOnly && !editing && (
         <p className="plan-meta">
           {type.widthMm} × {type.depthMm} mm · {type.heightMm} mm high
@@ -1004,12 +1038,27 @@ function TableLibrary({
   readonly readOnly: boolean;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
+  const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
   const report: ReportIssues = (issues) =>
     setProblem(issues.length === 0 ? null : issuesText(issues));
   const region = plans.plans().find((plan) => plan.id === planId);
+  const addNext = (typeId: number, turn?: TableTurn): void => {
+    setProblem(region ? null : PLACE_NEEDS_PLAN);
+    const added = region ? plans.addNextTable(region.id, typeId, turn) : null;
+    setFullFootprint(region && added === null ? region.footprint : null);
+  };
+  const full = region !== undefined && region.footprint === fullFootprint;
+  const told = problem ?? (full ? ADD_TABLE_FLOOR_FULL : null);
   const counts = region ? placedTableCounts(region) : null;
   return (
-    <section className="plan-section" aria-label="Table library" onChange={() => setProblem(null)}>
+    <section
+      className="plan-section"
+      aria-label="Table library"
+      onChange={() => {
+        setProblem(null);
+        setFullFootprint(null);
+      }}
+    >
       <h3>Table library</h3>
       {plans.tableTypes().map((type) => (
         <TableTypeRow
@@ -1019,6 +1068,7 @@ function TableLibrary({
           type={type}
           placed={counts ? (counts.get(type.id) ?? 0) : null}
           armed={armedType === type.id}
+          addNext={addNext}
           report={report}
           readOnly={readOnly}
         />
@@ -1031,9 +1081,9 @@ function TableLibrary({
           return added.ok;
         }}
       />
-      {problem && (
+      {told && (
         <p className="plan-errors" role="alert">
-          {problem}
+          {told}
         </p>
       )}
     </section>

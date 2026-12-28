@@ -6,7 +6,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { bindTestLayoutLoader, loopbackLayout } from "../layout/layout-module.test-support.ts";
 import { LAYOUT_DRIVE, LAYOUT_LINK, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
 
-it("reports tables and aisles outside the room only after the layout worker checks them, keeping independent errors meanwhile", async () => {
+async function plansOnHeldWorker() {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -38,6 +38,18 @@ it("reports tables and aisles outside the room only after the layout worker chec
   const layout = container.get(LAYOUT_LINK);
   const plans = container.get(PLAN_SERVICE);
   await layout.start();
+  const release = async () => {
+    worker.holding = false;
+    for (let round = 0; round < 200; round++) {
+      for (const deliver of worker.queued.splice(0)) deliver();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { plans, worker, release };
+}
+
+it("reports tables and aisles outside the room only after the layout worker checks them, keeping independent errors meanwhile", async () => {
+  const { plans, worker, release } = await plansOnHeldWorker();
   const planId = plans.createPlan({
     name: "Hall",
     roomWidthMm: 10_000,
@@ -46,13 +58,6 @@ it("reports tables and aisles outside the room only after the layout worker chec
     originChunkZ: 0,
   });
   const messages = () => plans.issues(planId).map((issue) => issue.message);
-  const release = async () => {
-    worker.holding = false;
-    for (let round = 0; round < 200; round++) {
-      for (const deliver of worker.queued.splice(0)) deliver();
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-  };
 
   worker.holding = true;
   plans.addTable(planId, {
@@ -108,4 +113,24 @@ it("reports tables and aisles outside the room only after the layout worker chec
     'Table "Later" is not inside the room.',
     outside[1],
   ]);
+});
+
+it("gives a plan's first table its id while the table waits for the layout worker, so it's never taken for a full floor", async () => {
+  const { plans, worker, release } = await plansOnHeldWorker();
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 10_000,
+    roomDepthMm: 8000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  await release();
+  const tableIds = () => plans.plans()[0]?.footprint.tables.map((table) => table.id);
+  worker.holding = true;
+  const added = plans.addNextTable(planId);
+  const whileHeld = tableIds();
+  await release();
+
+  expect(added).not.toBeNull();
+  expect({ whileHeld, released: tableIds() }).toEqual({ whileHeld: [], released: [added] });
 });
