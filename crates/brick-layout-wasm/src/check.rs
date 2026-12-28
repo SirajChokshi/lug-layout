@@ -26,7 +26,7 @@ const UNSEATABLE_HEADER: usize = 7;
 const UNSEATABLE_PLACED: usize = 7;
 const UNSEATABLE_FLOATS: usize = 11;
 const NO_OWNER: u32 = u32::MAX;
-const TABLE_SEAM: u32 = 8;
+const BOUNDS_MEET_SEAM: u32 = 9;
 const QUERY_WORDS: usize = 27;
 const MATE_WORDS: usize = 3;
 const HAS_PINS: u32 = 1;
@@ -258,9 +258,9 @@ impl State {
         if op == UNSEATABLE {
             return self.unseatable();
         }
-        if op == TABLE_SEAM {
-            return match brick_layout::table_seam::staged_rects_cross_seam(&self.floats, mates) {
-                Some(crosses) => i32::from(crosses),
+        if op == BOUNDS_MEET_SEAM {
+            return match brick_layout::table_seam::staged_bounds_meet_seam(&self.floats, mates) {
+                Some(meets) => i32::from(meets),
                 None => BAD_CHECK_STAGING,
             };
         }

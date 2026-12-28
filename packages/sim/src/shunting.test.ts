@@ -186,7 +186,7 @@ function session(
         edgeCount: directed.length,
         switchCount: switchEnd.length,
         edgePlacement: Int32Array.from(directed, ({ placement }) => placement),
-        edgeRoute: Int32Array.from(directed, ({ route }) => route),
+        edgeFromEnd: Int32Array.from(directed, ({ from }) => from),
         endPlacement: Int32Array.from(ends, ({ placement }) => placement),
         endPartner: Int32Array.from(partner),
         switchEnd: Int32Array.from(switchEnd),

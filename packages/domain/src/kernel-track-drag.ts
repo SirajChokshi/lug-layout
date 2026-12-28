@@ -1,4 +1,10 @@
-import type { KernelDescent, KernelDescentPlan, KernelKit, LayoutKernel } from "./layout-kernel.ts";
+import type {
+  ClosureKernel,
+  KernelDescent,
+  KernelDescentPlan,
+  KernelKit,
+  LayoutKernel,
+} from "./layout-kernel.ts";
 
 export const TRACK_DRAG_FOLLOW = 0;
 export const TRACK_DRAG_STUDLESS = 1;
@@ -10,6 +16,8 @@ export const TRACK_DRAG_RAMP_BAND = 7;
 export const TRACK_DRAG_RAMP_DRAG = 8;
 export const TRACK_DRAG_RAMP_REST = 9;
 export const TRACK_DRAG_RAMP_END = 10;
+export const TRACK_DRAG_SHORT_CROSSING_APPROACH = 11;
+const SHORT_CROSSING_APPROACH_FLOATS = 9;
 export const TRACK_DRAG_GOAL = 1;
 export const TRACK_DRAG_CLEARS = 2;
 export const TRACK_DRAG_BOX = 4;
@@ -42,13 +50,19 @@ export class TrackDrag {
   private readonly kitsReleased: FinalizationRegistry<number>;
   private readonly clearancesReleased: FinalizationRegistry<number>;
 
-  constructor(readonly kernel: LayoutKernel) {
-    this.kitsReleased = new FinalizationRegistry<number>((handle) =>
-      this.kernel.trackKitDrop(handle),
-    );
-    this.clearancesReleased = new FinalizationRegistry<number>((handle) =>
-      this.kernel.clearanceDrop(handle),
-    );
+  constructor(readonly kernel: ClosureKernel | LayoutKernel) {
+    this.kitsReleased = new FinalizationRegistry<number>((handle) => {
+      if (!("answers" in this.kernel) || this.kernel.answers()) this.kernel.trackKitDrop(handle);
+    });
+    this.clearancesReleased = new FinalizationRegistry<number>((handle) => {
+      if (!("answers" in this.kernel) || this.kernel.answers()) this.kernel.clearanceDrop(handle);
+    });
+  }
+
+  private get layout(): LayoutKernel {
+    const kernel = this.kernel;
+    if (!("trackDrag" in kernel)) throw new Error("track drag needs the layout module");
+    return kernel;
   }
 
   clearanceNew(owner: object): number {
@@ -61,8 +75,14 @@ export class TrackDrag {
     this.kernel.clearanceTruncate(handle, count);
   }
 
+  clearanceFill(handle: number, outlines: ReadonlyArray<Float64Array>): void {
+    this.kernel.clearanceAdd(handle, outlines);
+  }
+
   clearanceAdd(handle: number, outline: Float64Array): void {
-    this.kernel.trackClearanceAppend(handle, outline);
+    const kernel = this.kernel;
+    if ("trackClearanceAppend" in kernel) kernel.trackClearanceAppend(handle, outline);
+    else kernel.clearanceAdd(handle, [outline]);
   }
 
   kit(owner: object, kit: () => KernelKit): number {
@@ -112,7 +132,7 @@ export class TrackDrag {
     wordCount: number,
     floatCount: number,
   ): number {
-    return this.kernel.trackDrag(
+    return this.layout.trackDrag(
       op,
       kit,
       clearance,
@@ -135,7 +155,7 @@ export class TrackDrag {
     wordCount: number,
     floatCount: number,
   ): number {
-    return this.kernel.trackDragBlocker(
+    return this.layout.trackDragBlocker(
       clearance,
       joinedIn,
       heading,
@@ -147,11 +167,11 @@ export class TrackDrag {
   }
 
   descent(descent: KernelDescent): KernelDescentPlan | null {
-    return this.kernel.trackDescent(descent);
+    return this.layout.trackDescent(descent);
   }
 
   step(handle: number): number {
-    return this.kernel.trackDragStep(handle);
+    return this.layout.trackDragStep(handle);
   }
 
   drop(handle: number): void {
@@ -166,7 +186,7 @@ export class TrackDrag {
     floatB: number,
     floatCount: number,
   ): number {
-    return this.kernel.trackDragQuery(
+    return this.layout.trackDragQuery(
       op,
       clearance,
       studlessTops,
@@ -190,13 +210,25 @@ export class TrackDrag {
     for (let k = 0; k < 3; k++) out[k] = this.outFloat(2 * k);
   }
 
+  shortCrossingApproach(
+    stroke: { readonly points: number; copyInto(out: Float64Array, at: number): void },
+    crossing: readonly [number, number, number, number, number, number, number, number, number],
+  ): { readonly x: number; readonly z: number } | null {
+    const length = SHORT_CROSSING_APPROACH_FLOATS + 3 * stroke.points;
+    const floats = this.floatSpace(length);
+    floats.set(crossing, 0);
+    stroke.copyInto(floats, SHORT_CROSSING_APPROACH_FLOATS);
+    this.query(TRACK_DRAG_SHORT_CROSSING_APPROACH, 0, 0, crossing[0], crossing[1], length);
+    return this.outFloat(0) === 1 ? { x: this.outFloat(2), z: this.outFloat(4) } : null;
+  }
+
   outWord(at: number): number {
-    return this.kernel.trackDragInts()[this.kernel.trackDragStart() + at] ?? 0;
+    return this.layout.trackDragInts()[this.layout.trackDragStart() + at] ?? 0;
   }
 
   outFloat(at: number): number {
-    const out = this.kernel.trackDragInts();
-    const start = this.kernel.trackDragStart() + at;
+    const out = this.layout.trackDragInts();
+    const start = this.layout.trackDragStart() + at;
     this.pairWords[0] = out[start] ?? 0;
     this.pairWords[1] = out[start + 1] ?? 0;
     return this.pair[0] ?? 0;
@@ -291,8 +323,8 @@ export class TrackDrag {
   private outStart = -1;
 
   out(): Int32Array {
-    const ints = this.kernel.trackDragInts();
-    const start = this.kernel.trackDragStart();
+    const ints = this.layout.trackDragInts();
+    const start = this.layout.trackDragStart();
     if (ints.buffer !== this.outBuffer || start !== this.outStart) {
       this.outBuffer = ints.buffer;
       this.outStart = start;
@@ -369,9 +401,9 @@ export class ClearanceMirror {
   handle(limit = this.outlines.length): number {
     const engine = this.current();
     const end = Math.min(limit, this.outlines.length);
-    for (; this.mirrored < end; this.mirrored++) {
-      const outline = this.outlines[this.mirrored];
-      if (outline) engine.clearanceAdd(this.bound, outline);
+    if (this.mirrored < end) {
+      engine.clearanceFill(this.bound, this.outlines.slice(this.mirrored, end));
+      this.mirrored = end;
     }
     return this.bound;
   }

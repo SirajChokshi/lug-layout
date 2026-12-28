@@ -2,6 +2,7 @@ import {
   LibraryConnectorsPin,
   LibraryEndFaces,
   LibraryMoves,
+  LibraryPins,
   LibrarySeats,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -22,6 +23,7 @@ import {
   extractShadowArchive,
   pinnedShadowArchive,
 } from "../section-vocabulary.ts";
+import { readRecordPackGroups } from "../library-bake/record-packs.ts";
 import {
   reusablePublication,
   runPointerCommand,
@@ -50,6 +52,7 @@ import { phaseRun, selectedPhases, ONLY_FLAG, type CheckPhase } from "./check-ph
 import { readListings, restoreUnchangedRecords } from "./records-cache.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
+import { LIBRARY_PINS, surveyPins } from "./pins-survey.ts";
 import { LIBRARY_SEATS, surveySeats } from "./seats-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 
@@ -148,10 +151,15 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
     JSON.parse(await readFile(join(patches, "manifest.json"), "utf8")),
   );
   const inferred = v.parse(
-    v.object({ cavityProbe: v.string() }),
+    v.object({
+      cavityProbe: v.string(),
+      axleProbe: v.string(),
+      vocabularySnaps: v.array(v.string()),
+    }),
     JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.inferredConnectors), "utf8")),
   );
   const sectionVocabulary = await fileSha256(join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
+  const packs = await readRecordPackGroups(repoRoot);
   const cache = await openCache({
     phase: "records",
     binary: "library-connectors",
@@ -166,9 +174,22 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
       join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary),
       join(patches, "manifest.json"),
     ],
-    extra: { ldraw: lock.source, shadow: shadow.source },
+    extra: { ldraw: lock.source, shadow: shadow.source, packs },
     globalParts: [
       inferred.cavityProbe,
+      inferred.axleProbe,
+      ...inferred.vocabularySnaps,
+      ...v
+        .parse(
+          v.object({
+            primitives: v.array(
+              v.looseObject({ file: v.string(), whereOpen: v.optional(v.unknown()) }),
+            ),
+          }),
+          JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors), "utf8")),
+        )
+        .primitives.filter((primitive) => primitive.whereOpen !== undefined)
+        .map((primitive) => primitive.file),
       ...manifest.patches.flatMap((patch) =>
         patch.feature === "drawnReceptors" && patch.part !== undefined
           ? [`${patch.part}.dat`, `${patch.part}.faces.dat`]
@@ -250,6 +271,7 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
         ldraw: lock.source,
         shadow: shadow.source,
         sectionVocabulary,
+        packs,
       });
       const saved = await readTree(outRoot, "output/");
       saved.set("listings.json", Buffer.from(JSON.stringify(await readListings(build))));
@@ -421,6 +443,35 @@ async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void
   }
 }
 
+async function surveyOrCheckPins(check: boolean): Promise<void> {
+  const cache = await openCache({
+    phase: "pins",
+    binary: "library-pins",
+    roots: [ldrawRoot],
+    files: [],
+    virtualFiles: await connectorRecordInputs(),
+  });
+  let survey: LibraryPins;
+  if (cache.hit && cache.cached !== null) {
+    survey = decodedOrThrow(decode(LibraryPins, jsonResult(cache.cached)), LIBRARY_PINS);
+  } else {
+    survey = await surveyPins({ libraryRoot: ldrawLibraryRoot, connectorsRoot: outRoot });
+    await saveCache(cache, jsonFiles(survey));
+  }
+  const summary = `${survey.joining.length} library parts join two pin holes`;
+  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_PINS), LibraryPins, survey, check);
+  if (outcome === "written") {
+    process.stdout.write(`wrote ${LIBRARY_PINS}: ${summary}\n`);
+  } else if (outcome === "differs") {
+    process.stderr.write(
+      `${LIBRARY_PINS} differs from the library parts this code finds joining two pin holes (${summary}); run library-connectors\n`,
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(`${LIBRARY_PINS} matches: ${summary}\n`);
+  }
+}
+
 const RecordIndex = v.object({
   parts: v.record(v.string(), v.nullable(v.object({ file: v.string() }))),
 });
@@ -485,6 +536,7 @@ const PHASE_CHECKS: Readonly<
   "end-faces": (lock, check) => surveyOrCheckEndFaces(lock, availableParallelism(), check),
   moves: surveyOrCheckMoves,
   seats: surveyOrCheckSeats,
+  pins: (_lock, check) => surveyOrCheckPins(check),
 };
 
 const commands = {

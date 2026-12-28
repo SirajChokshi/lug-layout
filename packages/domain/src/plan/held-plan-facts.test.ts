@@ -235,7 +235,7 @@ it("says what the plan's own issues say about a held box standing on its whole f
       },
       issues,
     );
-    if (!heldPlanFacts(ctx, box, shape, null, false, x, z, scratch, facts)) continue;
+    if (!heldPlanFacts(ctx, box, shape, null, null, x, z, scratch, facts)) continue;
     decided++;
     const expected = factsOfIssues(issues);
     if (JSON.stringify(facts) !== JSON.stringify(expected))

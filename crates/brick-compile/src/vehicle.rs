@@ -1166,13 +1166,8 @@ fn contact_graph(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<Vec<
     let reach: Vec<Option<Bounds>> = (0..instances.len())
         .map(|i| crate::kept_joints::faces_box(&instances[i], face(i)))
         .collect();
-    let bounds: Vec<Bounds> = reach
-        .iter()
-        .map(|bounds| bounds.unwrap_or([[f64::INFINITY; 3]; 2]))
-        .collect();
-    brick_solid::pose::overlapping_graph(&bounds, |i, j| {
-        matches!((reach[i], reach[j]), (Some(a), Some(b)) if crate::kept_joints::overlaps(&a, &b))
-            && parts_join(&instances[i], face(i), &instances[j], face(j))
+    brick_solid::pose::overlapping_graph(&reach, |i, j| {
+        parts_join(&instances[i], face(i), &instances[j], face(j))
     })
 }
 
@@ -1703,7 +1698,7 @@ struct Joint {
 
 fn sorted_parts<'v>(faces: impl Iterator<Item = &'v FaceLine<'v>>) -> Vec<usize> {
     let mut parts: Vec<usize> = faces.map(|face| face.part).collect();
-    parts.sort_unstable();
+    brick_math::sort(&mut parts);
     parts.dedup();
     parts
 }
@@ -2187,7 +2182,7 @@ fn running<L: Library>(
     });
     brick_solid::contact::take_resting(&mut vehicles, &mut loose, &bounds);
     for members in &mut vehicles {
-        (*members).sort_unstable();
+        brick_math::sort(members);
     }
     Ok(Running {
         bounds,
@@ -2289,7 +2284,7 @@ pub fn measured_members<L: Library>(
     }
     let mut measured = coupler_instances(instances, faces);
     measured.extend((0..lines.len()).filter(|&i| !lines[i].is_empty()));
-    measured.sort_unstable();
+    brick_math::sort(&mut measured);
     measured.dedup();
     Ok(measured)
 }
@@ -2448,7 +2443,7 @@ fn lost_parts(
                 return true;
             };
             vehicle.body.extend(group);
-            vehicle.body.sort_unstable();
+            brick_math::sort(&mut vehicle.body);
             group.iter().for_each(|&part| carried[part] = true);
             false
         });
@@ -2474,7 +2469,7 @@ fn lost_parts(
             })
         {
             let mut names: Vec<&str> = group.iter().map(|&i| instances[i].part.as_str()).collect();
-            names.sort_unstable();
+            brick_math::sort(&mut names);
             names.dedup();
             issues.push(format!(
                 "{} left off the car: {}",
@@ -2638,7 +2633,7 @@ fn near_miss(
             }
         }
     }
-    pairs.sort_unstable();
+    brick_math::sort(&mut pairs);
     pairs.dedup();
     for (a, b) in pairs {
         {
@@ -2837,7 +2832,7 @@ impl<'f> Joins<'f> {
                 }
             }
         }
-        reached.sort_unstable();
+        brick_math::sort(&mut reached);
         reached
     }
 }
@@ -2883,7 +2878,7 @@ fn trucks<L: Library>(
                     break;
                 }
                 truck.extend(loose);
-                truck.sort_unstable();
+                brick_math::sort(&mut truck);
             }
         }
         let fixed = joint
@@ -2977,13 +2972,13 @@ fn split_bodies(trucks: &mut [Truck], axles: &[Axle], joins: &Joins) -> Vec<Vec<
         match joined_truck {
             Some(truck) => {
                 truck.members.extend(load);
-                truck.members.sort_unstable();
+                brick_math::sort(&mut truck.members);
             }
             None => bodies[0].extend(load),
         }
     }
     for body in &mut bodies {
-        (*body).sort_unstable();
+        brick_math::sort(body);
     }
     bodies
 }
@@ -3021,7 +3016,7 @@ fn ride_trucks(
         let truck = &mut trucks[carriers[0]];
         truck.joints.retain(|joint| !turns_on(joint));
         truck.members.extend(body.iter().copied());
-        truck.members.sort_unstable();
+        brick_math::sort(&mut truck.members);
     }
     (kept, trucks)
 }
@@ -3106,7 +3101,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
         .into_iter()
         .map(|r| {
             let mut body = std::mem::take(&mut merged[r]);
-            body.sort_unstable();
+            brick_math::sort(&mut body);
             body
         })
         .collect();
@@ -3426,7 +3421,7 @@ fn analyse<L: Library>(
                 drawn.extend(&layout.trucks[t].members);
             }
         }
-        drawn.sort_unstable();
+        brick_math::sort(&mut drawn);
         let bogie_of = |i: usize| {
             under
                 .iter()

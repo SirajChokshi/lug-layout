@@ -7,6 +7,7 @@ import * as v from "valibot";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
 import { download, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { MANIFEST_FILE } from "../publish.ts";
+import { RECORD_PACKS } from "../library-bake/record-packs.ts";
 import {
   pinStarterInputs,
   starterImports,
@@ -15,6 +16,7 @@ import {
   starterOutsideParts,
   STARTER_INPUTS_PIN,
   STARTER_OUTSIDE_PARTS,
+  starterRecordPacks,
   STARTERS_DIRECTORY,
 } from "./starter-inputs.ts";
 
@@ -24,6 +26,7 @@ const pinPath = join(repoRoot, STARTER_INPUTS_PIN);
 const startersRoot = join(repoRoot, STARTERS_DIRECTORY);
 const starterLibraryRoot = join(repoRoot, ".cache", "ldraw-starters");
 const outsidePartsPath = join(repoRoot, STARTER_OUTSIDE_PARTS);
+const recordPacksPath = join(repoRoot, RECORD_PACKS);
 const builtBundleRoot = join(toolRoot, "dist", "bundle", "standard");
 
 async function bundleLock(): Promise<InputLock> {
@@ -92,6 +95,19 @@ async function outsidePartsCommand(): Promise<void> {
   );
 }
 
+async function recordPacksCommand(): Promise<void> {
+  const [lock, pin] = await Promise.all([bundleLock(), readPin()]);
+  const groups = starterRecordPacks(
+    await starterImports(startersRoot),
+    new Set([...Object.keys(lock.files), ...Object.keys(pin.files)]),
+    await builtBundleParts(),
+  );
+  await writeFile(recordPacksPath, `${JSON.stringify(groups, null, 2)}\n`);
+  process.stdout.write(
+    `recorded the parts of ${Object.keys(groups).length} starters in ${RECORD_PACKS}\n`,
+  );
+}
+
 async function verifyCommand(): Promise<void> {
   const lock = await bundleLock();
   const problems = await starterInputProblems(
@@ -123,7 +139,10 @@ switch (command) {
   case "outside-parts":
     await outsidePartsCommand();
     break;
+  case "record-packs":
+    await recordPacksCommand();
+    break;
   default:
-    process.stderr.write("usage: starter-inputs fetch|restore|verify|outside-parts\n");
+    process.stderr.write("usage: starter-inputs fetch|restore|verify|outside-parts|record-packs\n");
     process.exitCode = 2;
 }

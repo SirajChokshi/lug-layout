@@ -68,6 +68,7 @@
       "op": "trackGeometry",
       "query": {
         "connectors": {
+          "axleProbe": "p/axleend.dat",
           "cavityProbe": "p/stud.dat",
           "infer": ["my-brick.dat"],
           "primitives": {

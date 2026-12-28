@@ -1,6 +1,11 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { StagedModelTable } from "@brr/domain";
-import type { PinnedOmrErrataFile, UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  ChosenFileText,
+  PinnedOmrErrataFile,
+  UnreadBandDiagnostic,
+} from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
@@ -16,7 +21,7 @@ import type { LayoutFramePiece, LayoutFrames } from "./layout-frames.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
-import type { PrefetchJob } from "./record-prefetch.ts";
+import type { PartReach, PrefetchJob } from "./record-prefetch.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
 
@@ -67,6 +72,12 @@ export interface ImportWorkerRequest extends ImportSources {
   readonly input: ImportInput;
 }
 
+export interface OpenRecordsRequest extends ImportSources {
+  readonly kind: "openRecords";
+  readonly job: PrefetchJob;
+  readonly reach: PartReach;
+}
+
 export interface PrefetchRecordsRequest extends ImportSources {
   readonly kind: "prefetchRecords";
   readonly job: PrefetchJob;
@@ -88,6 +99,11 @@ export interface LayoutPartsRequest {
   readonly omrErrata?: PinnedOmrErrataFile | null;
   readonly sourceSha256?: string;
   readonly frames?: ReadonlyArray<LayoutFramePiece>;
+}
+
+export interface AssemblePartFilesRequest {
+  readonly kind: "assemblePartFiles";
+  readonly files: ReadonlyArray<ChosenFileText>;
 }
 
 export interface BlueBrickLayoutRequest {
@@ -152,6 +168,7 @@ export interface ThumbnailRequest {
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
+  | { readonly kind: "assemblePartFiles"; readonly files: ReadonlyArray<AssembledFileText> }
   | {
       readonly kind: "layoutParts";
       readonly parts: ReadonlyArray<LayoutPart>;

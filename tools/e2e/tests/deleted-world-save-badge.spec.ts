@@ -69,7 +69,7 @@ test("hides the save badge and Retry and opens the World card with what happened
   const worlds = page.locator(".worlds-dialog");
   await worlds
     .locator(`[data-world-row="${first}"]`)
-    .getByRole("button", { name: "Delete", exact: true })
+    .getByRole("button", { name: "Delete World 1", exact: true })
     .click();
   const confirmation = page.getByRole("alertdialog", { name: `Delete "${firstName}"?` });
   await expect(confirmation).toBeVisible();
@@ -91,4 +91,5 @@ test("hides the save badge and Retry and opens the World card with what happened
   await expect(page.locator(".world-retry")).toHaveCount(0);
   await expect(card.getByText("Not saved", { exact: true })).toHaveCount(0);
   await expect(card.getByRole("button", { name: "Discard unsaved edits" })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("deleted-world.png") });
 });

@@ -25,11 +25,11 @@ export interface LibrarySearchView {
 
 export interface ILibraryPartSearch {
   view(): LibrarySearchView;
-  hasWord(word: string): boolean;
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, excluded: ReadonlySet<string>): void;
   open(): void;
   part(id: string): LibraryPartView | null;
+  loaded(): LibraryPartIndex | null;
 }
 
 const LIBRARY_RESULT_LIMIT = 200;
@@ -69,12 +69,12 @@ export class LibraryPartSearch implements ILibraryPartSearch {
     return () => this.listeners.delete(listener);
   }
 
-  hasWord(word: string): boolean {
-    return (this.index ?? this.source.built())?.hasWord(word) ?? false;
+  part(id: string): LibraryPartView | null {
+    return this.loaded()?.part(id) ?? null;
   }
 
-  part(id: string): LibraryPartView | null {
-    return (this.index ?? this.source.built())?.part(id) ?? null;
+  loaded(): LibraryPartIndex | null {
+    return this.index ?? this.source.built();
   }
 
   open(): void {

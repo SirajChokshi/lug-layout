@@ -7,7 +7,10 @@ use brick_outcome::{Code, Reason, CORE};
 use crate::file_reasons::OFF_GRID;
 use brick_ldraw::colors::ColourTable;
 
-use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
+use crate::compile::{
+    compile_part, studs_only, studs_only_mesh, CompileError, CompileOptions, CompiledPart,
+    RollingMode,
+};
 
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::record::{BakeRecord, RecordError};
@@ -27,6 +30,7 @@ use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
+    MAX_COLUMN_PLATES,
 };
 use brick_solid::lattice::{
     origin_frame, seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError,
@@ -61,6 +65,9 @@ pub enum BakeError {
         cells: CellsTooLarge,
         x: Box<PartSpan>,
         z: Box<PartSpan>,
+    },
+    CoverPlates {
+        y: Box<PartSpan>,
     },
     Record {
         part: String,
@@ -167,6 +174,10 @@ impl std::fmt::Display for BakeError {
                 f,
                 "the drawn parts span {x} along x and {z} along z, and {cells}"
             ),
+            BakeError::CoverPlates { y } => write!(
+                f,
+                "the drawn parts span {y} in height, and a stud cover is at most {MAX_COLUMN_PLATES} plates tall"
+            ),
             BakeError::Record { part, error } => write!(f, "{part}: {error}"),
             BakeError::Recorded { part } => {
                 write!(
@@ -222,7 +233,11 @@ pub struct LatticeShape {
 
 impl LatticeShape {
     pub fn of(part: &CompiledPart) -> Self {
-        LatticeShape::of_parts(&part.mesh, &part.studs)
+        let mut shape = LatticeShape::of_parts(&part.mesh, &part.studs);
+        if let Some(bounds) = part.studs_only_bounds {
+            shape.bounds = bounds.map(|corner| corner.map(f64::from));
+        }
+        shape
     }
 
     fn of_parts(mesh: &Mesh, studs: &[StudReference]) -> Self {
@@ -441,22 +456,27 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         if let Some(&slot) = self.index.get(reference) {
             return Ok(slot);
         }
-        let source = match self.records.and_then(|shelf| shelf.get(reference)) {
+        let (source, solid) = match self.records.and_then(|shelf| shelf.get(reference)) {
             Some(record) => {
                 let solid = record.part_solid().map_err(|error| BakeError::Record {
                     part: reference.to_string(),
                     error,
                 })?;
-                self.solids.push(solid);
-                PartSource::Recorded(Arc::clone(record))
+                (PartSource::Recorded(Arc::clone(record)), solid)
             }
             None => {
                 let compiled = compile_part(self.library, reference, &self.options)?;
-                self.solids
-                    .push(PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds));
-                PartSource::Compiled(Box::new(compiled))
+                let solid = PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds);
+                (PartSource::Compiled(Box::new(compiled)), solid)
             }
         };
+        let expanded = studs_only_mesh(&self.stud_meshes, source.mesh(), source.studs())
+            .map_err(|name| BakeError::StudPrimitiveEmpty { name })?;
+        let solid = match expanded {
+            Some(mesh) => PartSolid::from_mesh(&mesh),
+            None => solid,
+        };
+        self.solids.push(solid);
         self.studs
             .push(source.studs().iter().map(|stud| stud.matrix).collect());
         self.sources.push(source);
@@ -492,7 +512,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn lattice_shape(&mut self, reference: &str) -> Result<LatticeShape, BakeError> {
         let slot = self.slot(reference)?;
         let source = &self.sources[slot];
-        Ok(LatticeShape::of_parts(source.mesh(), source.studs()))
+        let mut shape = LatticeShape::of_parts(source.mesh(), source.studs());
+        if studs_only(source.mesh(), source.studs()) {
+            shape.bounds = self.solids[slot].bounds();
+        }
+        Ok(shape)
     }
 
     pub fn lattice(
@@ -780,10 +804,15 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             self.table_depth,
             &mut self.probes,
         )
-        .map_err(|ModelTooLarge { cells, x, z }| BakeError::Cover {
-            cells,
-            x: PartSpan::of(drawn, x),
-            z: PartSpan::of(drawn, z),
+        .map_err(|refused| match refused {
+            ModelTooLarge::Cells { cells, x, z } => BakeError::Cover {
+                cells,
+                x: PartSpan::of(drawn, x),
+                z: PartSpan::of(drawn, z),
+            },
+            ModelTooLarge::Plates { y } => BakeError::CoverPlates {
+                y: PartSpan::of(drawn, y),
+            },
         })
     }
 

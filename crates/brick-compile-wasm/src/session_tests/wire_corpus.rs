@@ -228,6 +228,7 @@ impl Inputs {
             "primitives": self.table,
             "sectionVocabulary": self.vocabulary,
             "cavityProbe": self.probe,
+            "axleProbe": json_file("tools/asset-pipeline/inferred-connectors.json")["axleProbe"],
             "infer": infer,
             "shadowPatchManifest": self.manifest,
         })
@@ -362,6 +363,10 @@ impl ModelFaces {
                 SectionVocabulary::from_json(&inputs.vocabulary).expect("the vocabulary reads"),
                 &inputs.probe,
             )
+            .and_then(|features| {
+                features
+                    .with_axle_config(&json_file("tools/asset-pipeline/inferred-connectors.json"))
+            })
             .expect("the cavity probe measures"),
         );
         let mut baker = ModelBaker::new(
@@ -782,6 +787,24 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
     let refused = compiler.call(&read_studio, &[(wire::segment::IO, encrypted)], None);
     assert_eq!(refused.status(), "rejected", "{}", refused.header);
     corpus.record("read-studio-rejected", &compiler, &refused);
+}
+
+fn assemble_part_files(corpus: &mut Corpus, inputs: &Inputs) {
+    let mut compiler = inputs.compiler();
+    let assembled = compiler.call(
+        &json!({
+            "op": "assemblePartFiles",
+            "files": [
+                { "name": "hut.ldr", "text": "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n", "part": false },
+                { "name": "plain.ldr", "text": "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", "part": false },
+                { "name": "my-custom.dat", "text": "0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n", "part": true },
+            ],
+        }),
+        &[],
+        None,
+    );
+    assert_eq!(assembled.status(), "assembled", "{}", assembled.header);
+    corpus.record("assemble-part-files", &compiler, &assembled);
 }
 
 fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
@@ -1418,6 +1441,9 @@ fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
         needing.header
     );
     corpus.record("compile-need", &compiler, &needing);
+    compiler.supply(&needing);
+    let supplied = compiler.call(&request, &segments, None);
+    corpus.record("compile-need-supplied", &compiler, &supplied);
     let compiled = compiler.served(&request, &segments, None);
     assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
     corpus.record("compile", &compiler, &compiled);
@@ -2333,6 +2359,7 @@ fn generated() -> Corpus {
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
+    assemble_part_files(&mut corpus, &inputs);
     write_layout(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
     relay_bluebrick(&mut corpus, &inputs);

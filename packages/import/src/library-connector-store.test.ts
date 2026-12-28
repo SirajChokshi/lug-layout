@@ -196,6 +196,27 @@ it("reads a listed part's connectivity and connector records, a part listed with
   expect(again.stats().cached).toBeGreaterThan(0);
 });
 
+it.each(["ldraw:my-custom-hose.ldr", "ldraw:my-custom-building.MPD"])(
+  "reads the user's model file %s as unlisted without downloading the full connector indexes",
+  async (partId) => {
+    const { files, pin } = served();
+    const requests: string[] = [];
+    const source = new LibraryConnectorStore(
+      BASE_URL,
+      pin,
+      serving(files, requests),
+      memoryCache(),
+    ).source(OPTIONS);
+
+    expect(await source.read(partId)).toEqual({ kind: "unlisted" });
+    expect(requests.filter((url) => /\/(connectivity|connector)-index\./.test(url))).toEqual([]);
+    expect(await source.read(OUTSIDE)).toEqual({ kind: "unlisted" });
+    expect(requests.filter((url) => /\/(connectivity|connector)-index\./.test(url))).toHaveLength(
+      2,
+    );
+  },
+);
+
 it("refuses every part, saying why, when the index was computed from another LDraw source or section vocabulary than the import's", async () => {
   const { files, pin } = served();
   const store = () => new LibraryConnectorStore(BASE_URL, pin, serving(files), memoryCache());
@@ -296,4 +317,30 @@ it("takes a part's bundle record whenever the bundle lists or refuses it, and th
     reason: "bundle refusal",
   });
   expect(await layered.read("ldraw:library")).toEqual(loaded(libraryTable));
+});
+
+it("reads a packed part without either package index, and falls back to them when the pack isn't served", async () => {
+  const [tier1, rest] = served().records.get(WITH_BOTH) ?? [];
+  const pack = new TextEncoder().encode(
+    JSON.stringify({ parts: { [WITH_BOTH]: { connectivity: tier1, connectors: rest } } }),
+  );
+  const file = contentAddressedFile("packs/town.json", sha256(pack));
+  const { files, pin, records } = served((index) => ({
+    ...index,
+    packs: [{ file, parts: [WITH_BOTH] }],
+  }));
+  files.set(file, pack);
+  const requests: string[] = [];
+  const read = (failing: (name: string) => boolean) =>
+    new LibraryConnectorStore(BASE_URL, pin, serving(files, requests, failing), memoryCache())
+      .source(OPTIONS)
+      .read(WITH_BOTH);
+  const expected = loaded(partConnectors(records.get(WITH_BOTH) ?? []));
+
+  expect(await read(() => false)).toEqual(expected);
+  expect(requests).toEqual([
+    `${BASE_URL}${contentAddressedFile(pin.file, pin.sha256)}`,
+    `${BASE_URL}${file}`,
+  ]);
+  expect(await read((name) => name === file)).toEqual(expected);
 });

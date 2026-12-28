@@ -1,4 +1,5 @@
 import { useDraftText } from "./use-draft-text.ts";
+import { useTouchPress } from "./use-touch-press.ts";
 import { TrainRename } from "./train-rename.tsx";
 import {
   STUD_LDU,
@@ -35,7 +36,7 @@ import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
-import { commandLabel } from "./command-menus.tsx";
+import { commandLabel, historyCommandEnabled, useQueuedEdits } from "./command-menus.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
@@ -83,10 +84,12 @@ function ToolButton({
 } & Omit<ComponentProps<"button">, "children" | "title" | "type">) {
   const keys = shortcutText(command);
   const tipId = useId();
+  const touchPress = useTouchPress();
   return (
     <button
       type="button"
       className="tool-button"
+      {...touchPress}
       aria-label={label}
       aria-keyshortcuts={keys}
       aria-describedby={tipId}
@@ -95,7 +98,8 @@ function ToolButton({
       <Icon name={icon} />
       <span className={labelled ? "tool-label" : "visually-hidden"}>{label}</span>
       <span id={tipId} className="tool-tip" role="tooltip" aria-hidden="true">
-        {`${label} (${keys})${hint === undefined ? "" : `. ${hint}`}`}
+        {label}
+        <span className="key-hint">{` (${keys})${hint === undefined ? "" : `. ${hint}`}`}</span>
       </span>
     </button>
   );
@@ -162,6 +166,7 @@ export function PlacementToolbar({
   readonly onShellCommand: (id: ShellCommandId) => void;
 }) {
   const { history } = snapshot;
+  useQueuedEdits(editor);
   return (
     <div className="toolbar" role="toolbar" aria-label="Placement tools">
       {editing && (
@@ -222,7 +227,7 @@ export function PlacementToolbar({
             label={commandLabel("undo", history)}
             command="undo"
             data-action="undo"
-            disabled={!commandEnabled("undo", snapshot, play)}
+            disabled={!historyCommandEnabled("undo", snapshot, play, editor)}
             onClick={(event) => editor.undo(event.timeStamp)}
           />
           <ToolButton
@@ -230,7 +235,7 @@ export function PlacementToolbar({
             label={commandLabel("redo", history)}
             command="redo"
             data-action="redo"
-            disabled={!commandEnabled("redo", snapshot, play)}
+            disabled={!historyCommandEnabled("redo", snapshot, play, editor)}
             onClick={(event) => editor.redo(event.timeStamp)}
           />
           <span className="toolbar-divider" />
@@ -699,6 +704,8 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
         roster={roster}
         owner={labels.owner}
         mixed={labels.mixedOwners}
+        fromGroup={labels.fromGroup === true}
+        {...(labels.groupMembers ? { groupMembers: labels.groupMembers } : {})}
         disabled={disabled}
         onChange={(owner, timeStamp) => editor.labelSelection({ owner }, timeStamp)}
       />
@@ -757,6 +764,13 @@ function setLeversText(levers: ReadonlyArray<Lever>): string {
   return `${levers.length - branching} set straight, ${branching} set branching`;
 }
 
+function swapHandTitle(otherHands: ReadonlyArray<string>): string {
+  const [only] = otherHands;
+  return only !== undefined && otherHands.length === 1
+    ? `Swap for ${only}`
+    : "Select one switch to swap its hand";
+}
+
 function throwText(levers: ReadonlyArray<Lever>): string {
   if (levers.length !== 1) return "Throw";
   return levers[0] === "branching" ? "Throw to straight" : "Throw to branching";
@@ -802,6 +816,9 @@ export function SelectionPanel({
     : [];
   const levers = members.flatMap((member) =>
     member.kind === "track" && member.lever !== null ? [member.lever] : [],
+  );
+  const otherHands = members.flatMap((member) =>
+    member.kind === "track" && member.otherHand !== null ? [member.otherHand] : [],
   );
   const takesOut = primary.kind === "child";
   return (
@@ -874,7 +891,7 @@ export function SelectionPanel({
       )}
       {selection.labels && (
         <LabelFields
-          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
           editor={editor}
           roster={roster}
           labels={selection.labels}
@@ -1016,11 +1033,21 @@ export function SelectionPanel({
           </button>
         </div>
       )}
-      {(levers.length > 0 || takesOut) && (
+      {(levers.length > 0 || otherHands.length > 0 || takesOut) && (
         <div className="selection-actions">
           {levers.length > 0 && (
             <button type="button" data-action="throw-switch" {...action("throw-switch")}>
               {throwText(levers)}
+            </button>
+          )}
+          {otherHands.length > 0 && (
+            <button
+              type="button"
+              data-action="flip-switch"
+              title={swapHandTitle(otherHands)}
+              {...action("flip-switch")}
+            >
+              Swap hand
             </button>
           )}
           {takesOut && (

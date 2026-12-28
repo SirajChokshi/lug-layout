@@ -351,9 +351,10 @@ it.each(PINNED_TRAINS_WITH_ERRATA)(
 );
 
 const MALE = 0;
+const tableKernel = await layoutKernelForTests();
 const VERTICAL_AXES = new Set([2, 3]);
 
-async function internalMates(result: ImportResult): Promise<ModelConnectors> {
+function internalMates(result: ImportResult): ModelConnectors {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const shapes = container.get(SNAP_SHAPES);
@@ -370,11 +371,11 @@ async function internalMates(result: ImportResult): Promise<ModelConnectors> {
       matrices: result.partTransforms,
       submodels: result.submodels,
     },
-    { kernel: await layoutKernelForTests(), shapes },
+    { kernel: tableKernel, shapes },
   );
 }
 
-async function couplingsMatedInBeams(result: ImportResult): Promise<ReadonlyArray<boolean>> {
+function couplingsMatedInBeams(result: ImportResult): ReadonlyArray<boolean> {
   const partOf = (instance: number) => result.partIds[result.partIndex[instance] ?? 0];
   const coupling = result.connectors[result.partIds.indexOf("ldraw:2920")];
   const beam = result.connectors[result.partIds.indexOf("ldraw:4022")];
@@ -389,7 +390,7 @@ async function couplingsMatedInBeams(result: ImportResult): Promise<ReadonlyArra
       (f) => beam.slide[f] === 1 && VERTICAL_AXES.has(beam.axis[f] ?? -1),
     ),
   );
-  const { mates } = await internalMates(result);
+  const { mates } = internalMates(result);
   const mated = new Set<number>();
   for (let k = 0; k < mates.count; k++) {
     const male = mates.maleInstance[k] ?? -1;
@@ -414,7 +415,7 @@ it.each(["10001-1", "4558-1"])(
     const file = `${name}.mpd`;
     const text = await pinnedOmr(name);
     const result = await (await libraryImporterFor(file, text)).importText(file, text);
-    const seated = await couplingsMatedInBeams(result);
+    const seated = couplingsMatedInBeams(result);
     expect(seated).toHaveLength(5);
     expect(seated).toEqual(seated.map(() => true));
   },
@@ -440,7 +441,7 @@ it.each([
     const text = beamAndCoupling(couplingX);
     const result = await (await libraryImporterFor(file, text)).importText(file, text);
     expect(result.report.omrErrata).toBeUndefined();
-    expect(await couplingsMatedInBeams(result)).toEqual([mated]);
+    expect(couplingsMatedInBeams(result)).toEqual([mated]);
   },
   IMPORT_TIMEOUT_MS,
 );

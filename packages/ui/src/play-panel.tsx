@@ -2,6 +2,7 @@ import {
   PLAY_CAMERA_MODES,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
+  trainName,
   type IEditor,
   type IRunningGear,
   type ITrainPlay,
@@ -18,9 +19,9 @@ import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { consoleSwitchPointer, usePointedSwitch } from "./pointed-switch.ts";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { TrainRename } from "./train-rename.tsx";
-import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
+import { switchWay } from "./switch-way.ts";
 
 const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
   track: "There's no track yet. Lay some in Build, then set a train on it.",
@@ -46,11 +47,20 @@ function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
+const HELD_BY_ITSELF = "held by its own cars on the track ahead";
+
+function throttleText(lduPerS: number): string {
+  if (lduPerS === 0) return "stopped";
+  return `${studsPerSecond(lduPerS)} studs/s ${lduPerS < 0 ? "backward" : "forward"}`;
+}
+
 function heldText(
-  train: number | null,
+  held: PlayTrainView | undefined,
   label: string | null,
   trains: ReadonlyArray<PlayTrainView>,
 ): string {
+  const train = held?.heldByTrain ?? null;
+  if (train !== null && train === held?.index) return HELD_BY_ITSELF;
   if (train === null) return `held by ${label ?? "a train"}`;
   const holder = trains[train];
   return holder?.named ? `held by ${holder.label}` : `held by train ${train + 1}`;
@@ -72,13 +82,13 @@ function motionText(snapshot: PlaySnapshot): string {
     if (snapshot.autopilot === "turning" || atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
-    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy, snapshot.trains);
+    return heldText(driven, snapshot.heldBy, snapshot.trains);
   }
   const direction = snapshot.direction < 0 ? "backward" : "forward";
   if (driven?.endAhead && !snapshot.derailAtOpenEnds) {
-    return `studs/s ${direction}, braking for the end of the line`;
+    return `${direction}, braking for the end of the line`;
   }
-  return `studs/s ${direction}`;
+  return direction;
 }
 
 function pullAwayText(snapshot: PlaySnapshot): string | null {
@@ -101,11 +111,11 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
   if (atTheEnd(train)) return AT_THE_END;
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
   if (train.signal !== null && train.speedLduPerS === 0) return "stopped at the red signal";
-  if (train.heldBy !== null && train.speedLduPerS === 0) {
-    return heldText(train.heldByTrain, train.heldBy, trains);
+  if (train.speedLduPerS !== 0) return `${studsPerSecond(train.speedLduPerS)} studs/s`;
+  if (train.heldBy !== null && train.targetLduPerS !== 0) {
+    return heldText(train, train.heldBy, trains);
   }
-  if (train.speedLduPerS === 0) return "stopped";
-  return `${studsPerSecond(train.speedLduPerS)} studs/s`;
+  return "stopped";
 }
 
 function routeName(route: PlayRouteView): string {
@@ -121,20 +131,20 @@ function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
 
 function switchState(view: PlaySwitchView): string {
   if (view.lock !== null) return "Locked";
-  return view.diverging ? "Branching" : "Straight";
+  return switchWay(view);
 }
 
 const LEVER_GLYPH_TILT_DEGREES = 30;
 
-function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
+function SwitchLeverGlyph({ branch }: { readonly branch: PlaySwitchView["branch"] }) {
   return (
     <svg
       className="play-switch-lever"
       viewBox="-8 -14 16 18"
       aria-hidden="true"
-      data-lever={diverging ? "branching" : "straight"}
+      data-lever={branch ? "branching" : "straight"}
     >
-      <g transform={`rotate(${diverging ? LEVER_GLYPH_TILT_DEGREES : -LEVER_GLYPH_TILT_DEGREES})`}>
+      <g transform={`rotate(${branch ? LEVER_GLYPH_TILT_DEGREES : -LEVER_GLYPH_TILT_DEGREES})`}>
         <line y2={-9} />
         <circle cy={-9} r={2.5} />
       </g>
@@ -144,7 +154,7 @@ function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
 }
 
 function switchTitle(view: PlaySwitchView): string {
-  const set = view.diverging ? "branching" : "straight";
+  const set = switchWay(view).toLowerCase();
   return view.lock === null
     ? `${view.label}, set ${set}. Click to throw it.`
     : `${view.label}, set ${set}. ${view.lock.why}. ${view.lock.unlock}.`;
@@ -164,7 +174,7 @@ function ConsoleNotice({
         <div className="play-derailed" role="alert">
           <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
           <button type="button" data-action="rerail" onClick={() => play.rerail()}>
-            Rerail ({shortcutText("rerail")})
+            Rerail<span className="key-hint"> ({shortcutText("rerail")})</span>
           </button>
         </div>
       )}
@@ -192,13 +202,16 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
     <div className="play-console" role="group" aria-label="Driving console">
       <ConsoleNotice play={play} snapshot={snapshot} />
       <div className="play-console-row">
-        <p className="play-speedometer" aria-live="polite">
+        <p className="play-speedometer">
           {driven !== undefined &&
             snapshot.trains.filter((train) => train.active !== false).length > 1 && (
               <span className="play-console-train">{trainName(driven)}</span>
             )}
           <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
-          <span className="play-motion">{motionText(snapshot)}</span>
+          <span className="play-motion">
+            {!derailed && snapshot.speedLduPerS !== 0 && "studs/s "}
+            <span aria-live="polite">{motionText(snapshot)}</span>
+          </span>
         </p>
         <div className="play-drive">
           <button
@@ -213,10 +226,11 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           <button
             type="button"
             className="play-stop"
-            disabled={derailed || target === 0}
+            disabled={derailed}
+            aria-disabled={target === 0}
             onClick={() => play.drive(0)}
           >
-            Stop ({shortcutText("stop-train")})
+            Stop<span className="key-hint"> ({shortcutText("stop-train")})</span>
           </button>
           <button
             type="button"
@@ -234,7 +248,8 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
             data-action="throttle-down"
             aria-label="Throttle back"
             title={`Throttle back (${shortcutText("throttle-down")})`}
-            disabled={derailed || target <= -max}
+            disabled={derailed}
+            aria-disabled={target <= -max}
             onClick={() => play.drive(target - PLAY_THROTTLE_STEP_LDU_PER_S)}
           >
             −
@@ -247,6 +262,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
               max={max}
               step={PLAY_THROTTLE_STEP_LDU_PER_S / 2}
               value={target}
+              aria-valuetext={throttleText(target)}
               disabled={derailed}
               onChange={(event) => play.drive(Number(event.target.value))}
             />
@@ -256,7 +272,8 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
             data-action="throttle-up"
             aria-label="Throttle forward"
             title={`Throttle forward (${shortcutText("throttle-up")})`}
-            disabled={derailed || target >= max}
+            disabled={derailed}
+            aria-disabled={target >= max}
             onClick={() => play.drive(target + PLAY_THROTTLE_STEP_LDU_PER_S)}
           >
             +
@@ -273,13 +290,13 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 data-switch={view.index}
                 data-locked={view.lock !== null}
                 data-paired={pointed === view.index}
-                aria-pressed={view.diverging}
+                aria-pressed={view.branch !== null}
                 title={switchTitle(view)}
                 onClick={() => play.throwSwitch(view.index)}
                 {...consoleSwitchPointer(view.index)}
               >
                 <span className="play-switch-number">{view.index + 1}</span>
-                <SwitchLeverGlyph diverging={view.diverging} /> {switchState(view)}
+                <SwitchLeverGlyph branch={view.branch} /> {switchState(view)}
               </button>
             </li>
           ))}
@@ -459,7 +476,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       data-bogies-off={snapshot.bogiesOffTrack}
       data-train-x={snapshot.trainXLdu.toFixed(1)}
       data-train-z={snapshot.trainZLdu.toFixed(1)}
-      data-switches={snapshot.switches.map((s) => (s.diverging ? "d" : "s")).join("")}
+      data-switches={snapshot.switches.map((s) => (s.branch ? "d" : "s")).join("")}
       data-tick={snapshot.tick}
       data-trains={
         running ? snapshot.trains.filter((train) => train.active !== false).length : onRails

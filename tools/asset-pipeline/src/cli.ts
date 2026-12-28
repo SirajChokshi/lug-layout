@@ -4,6 +4,7 @@ import {
   BundleManifest,
   LevelCrossingFacts,
   LibraryEndFaces,
+  LibraryPins,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -21,11 +22,11 @@ import {
   type RealSetInputsFile,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { readLibraryFiles } from "./library-files.ts";
+import { libraryFilesFile, readLibraryPaths } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
@@ -72,6 +73,7 @@ import {
   readInventoryTables,
   readPartCategories,
   readPartGroups,
+  readPartNames,
   readRebrickableParts,
   readSetCatalog,
 } from "./catalog/inputs.ts";
@@ -142,6 +144,7 @@ import {
 import {
   auditClosure,
   bundleClosure,
+  geometryClosure,
   pinnedDirectory,
   RestoredFiles,
   type BundleClosureRoots,
@@ -208,6 +211,7 @@ import {
   attachRollingDiagnostics,
   attachFlexibleDonors,
   attachSectionVocabulary,
+  LIBRARY_FILES_FILE,
   MANIFEST_FILE,
   publishBundle,
   type PublishedBundle,
@@ -225,6 +229,7 @@ import { writeOrCheckPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
+import { servedEncoding, storedEncodingNote } from "./put-if-absent.ts";
 import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
@@ -379,8 +384,7 @@ async function libraryListing(
   catalog: CatalogLock,
   source: InputLock["source"],
 ): Promise<ReadonlySet<string>> {
-  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
-  return new Set(listing.files);
+  return new Set(await readLibraryPaths(ldrawArchivePath(catalog, catalogRoot, source), source));
 }
 
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
@@ -430,6 +434,7 @@ async function closureRoots(
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
         ...RUST_TEST_LIBRARY_PARTS,
+        ...(await joiningParts()).map((part) => `${part}.dat`),
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -1514,6 +1519,12 @@ interface SharedBuild {
   readonly outlines: CatalogOutlines;
 }
 
+async function joiningParts(): Promise<ReadonlyArray<string>> {
+  const path = join(repoRoot, BUNDLE_DATA_FILES.libraryPins);
+  return decodedOrThrow(decode(LibraryPins, JSON.parse(await readFile(path, "utf8"))), path)
+    .joining;
+}
+
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
@@ -1529,6 +1540,8 @@ async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
 ): Promise<PublishedBundle> {
+  const libraryFilesPath = join(out, LIBRARY_FILES_FILE);
+  await writeFile(libraryFilesPath, JSON.stringify(shared.libraryFiles));
   runCargo([
     "run",
     "--release",
@@ -1574,6 +1587,10 @@ async function buildLod(
     join(repoRoot, BUNDLE_DATA_FILES.trackCatalog),
     "--part-roles",
     partRolesPath,
+    "--joining-parts",
+    join(repoRoot, BUNDLE_DATA_FILES.libraryPins),
+    "--library-files",
+    libraryFilesPath,
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),
@@ -1702,6 +1719,7 @@ async function bundleCommand(): Promise<void> {
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
       partGroups: await readPartGroups(catalog, catalogRoot),
+      partNames: await readPartNames(catalog, catalogRoot),
       unseated: await readLibrarySeats(join(repoRoot, BUNDLE_DATA_FILES.librarySeats)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
@@ -1761,11 +1779,28 @@ async function bundleCommand(): Promise<void> {
   process.stdout.write(
     `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
   );
-  const libraryFiles = await readLibraryFiles(
-    ldrawArchivePath(catalog, catalogRoot, lock.source),
-    lock.source,
+  const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
+  const libraryPaths = await readLibraryPaths(libraryArchive, lock.source);
+  const trackGatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
+  const trackGate = decodedOrThrow(
+    decode(TrackGateReport, JSON.parse(await readFile(trackGatePath, "utf8"))),
+    trackGatePath,
   );
-  process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
+  const libraryFiles = libraryFilesFile(
+    lock.source,
+    libraryPaths,
+    await geometryClosure(
+      [
+        ...studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+        basename((await inferredConnectors()).axleProbe),
+        ...trackGate.pool.railway.map((entry) => `${ldrawPartOf(railwayWheelset(entry).part)}.dat`),
+      ],
+      new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
+    ),
+  );
+  process.stdout.write(
+    `library files: ${libraryPaths.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
+  );
   const outlines = await cachedCatalogPlanOutlines();
   const visibilityCache = await visibilityCacheDirectory(repoRoot);
   const shared = {
@@ -1831,6 +1866,15 @@ async function partBundleBucket(): Promise<string> {
   return bucket;
 }
 
+async function partBundlePublicUrl(): Promise<string | undefined> {
+  const fromEnv = process.env["PART_BUNDLE_BASE_URL"];
+  if (fromEnv) return fromEnv;
+  const store = JSON.parse(await readFile(partBundleStorePath, "utf8")) as {
+    readonly public_base_url?: string | null;
+  };
+  return store.public_base_url ?? undefined;
+}
+
 async function partBundleStore(): Promise<R2ObjectStore | undefined> {
   const tokenId = process.env["CLOUDFLARE_API_TOKEN_ID"];
   const token = process.env["CLOUDFLARE_API_TOKEN"];
@@ -1877,11 +1921,14 @@ async function uploadCommand(): Promise<void> {
     throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   }
   const manifestFile = currentManifestFile();
+  const encoding = await servedEncoding(store, await partBundlePublicUrl());
+  process.stdout.write(storedEncodingNote(encoding));
   const { uploaded, present } = await uploadPartBundle(
     store,
     bundleRoot,
     BundleLod.options,
     manifestFile,
+    encoding,
   );
   process.stdout.write(`${manifestFile}: ${uploaded} uploaded, ${present} already present\n`);
 }

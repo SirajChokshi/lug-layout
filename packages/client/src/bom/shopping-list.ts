@@ -8,10 +8,11 @@ import {
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import { partItemId, partTitle, type Placeable } from "../edit/placeable.ts";
+import { partItemId, type Placeable } from "../edit/placeable.ts";
+import { partTitle } from "../outcomes/builder-name.ts";
 import type { PieceElement } from "../edit/track-pieces.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
-import { partName } from "./part-labels.ts";
+import { partDisplayTitle, partName } from "./part-labels.ts";
 
 export type ShoppingSection = PaletteCategory | "models" | "rollingStock" | "parts";
 
@@ -71,8 +72,13 @@ export const TRACK_KIND_LABEL: Readonly<Record<PieceKind, string>> = {
   crossing: "Crossings",
 };
 
+export interface TrackKindCount {
+  readonly kind: PieceKind;
+  readonly quantity: number;
+}
+
 export interface TrackNeeded {
-  readonly kinds: ReadonlyArray<{ readonly kind: PieceKind; readonly quantity: number }>;
+  readonly kinds: ReadonlyArray<TrackKindCount>;
   readonly total: number;
   readonly inModels: number;
   readonly unknown: number;
@@ -86,10 +92,6 @@ export interface ShoppingList {
 }
 
 type SectionLine = readonly [ShoppingSection, ShoppingLine];
-
-const MOVED_TO_TITLE = "~Moved to ";
-const LDRAW_UNLISTED_MARK = "~";
-const LDRAW_NAMESPACE = "ldraw:";
 
 const LABEL_ORDER = new Intl.Collator("en", { numeric: true });
 
@@ -149,7 +151,8 @@ export class ShoppingListBuilder {
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
     this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
-    this.colorName = colorNamer(bundleColors);
+    const ldconfigName = colorNamer(bundleColors);
+    this.colorName = (code) => colors.fileColorName(code) ?? ldconfigName(code);
   }
 
   addPlaced(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {
@@ -247,13 +250,12 @@ export class ShoppingListBuilder {
 
   private lineTitle(element: string, title: string): string {
     if (isCustomPartId(element)) return partName(element, title);
-    if (title.startsWith(MOVED_TO_TITLE)) {
-      const moved = title.slice(MOVED_TO_TITLE.length).trim();
-      const current = this.titleOf(`${LDRAW_NAMESPACE}${moved}`);
-      const named = current === null ? moved : `${moved} ${current}`;
-      return `${named} (was ${element.replace(LDRAW_NAMESPACE, "")})`;
-    }
-    return partTitle(element, title.startsWith(LDRAW_UNLISTED_MARK) ? title.slice(1) : title);
+    return partDisplayTitle(
+      element,
+      title,
+      (id) => this.titleOf(id),
+      (shown) => partTitle(element, shown),
+    );
   }
 
   private part(partIndex: number): PartShapeAsset {

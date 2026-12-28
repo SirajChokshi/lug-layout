@@ -92,8 +92,10 @@ pub struct RestFaces {
     footing_buckets: FxHashMap<(i32, i32), Vec<PlacementId>>,
     footings_dirty: Vec<PlacementId>,
     marked: FxHashSet<PlacementId>,
+    withheld: FxHashSet<PlacementId>,
     corners: Vec<[i64; 2]>,
     hull: Vec<[i64; 2]>,
+    under: Vec<PlacementId>,
 }
 
 fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> Option<(i32, i32)> {
@@ -291,7 +293,15 @@ impl RestFaces {
         Ok(())
     }
 
+    pub fn withhold(&mut self, placements: impl IntoIterator<Item = PlacementId>) {
+        self.withheld.clear();
+        self.withheld.extend(placements);
+    }
+
     pub fn placement(&self, placement: PlacementId) -> Option<(PartKey, LatticePose)> {
+        if self.withheld.contains(&placement) {
+            return None;
+        }
         self.placed.get(&placement).copied()
     }
 
@@ -370,7 +380,7 @@ impl RestFaces {
 
     pub fn standing_on(&mut self, placement: PlacementId, out: &mut Vec<PlacementId>) {
         self.refresh_footings();
-        let Some(&(part, pose)) = self.placed.get(&placement) else {
+        let Some((part, pose)) = self.placement(placement) else {
             return;
         };
         let Some(shape) = self.shapes.get(&part) else {
@@ -403,7 +413,10 @@ impl RestFaces {
                 continue;
             };
             for &other in near {
-                if other == placement || out[start..].contains(&other) {
+                if other == placement
+                    || self.withheld.contains(&other)
+                    || out[start..].contains(&other)
+                {
                     continue;
                 }
                 let Some(bounds) = self.footings.get(&other) else {
@@ -463,10 +476,15 @@ impl RestFaces {
         self.footing_buckets.clear();
         self.footings_dirty.clear();
         self.marked.clear();
+        self.withheld.clear();
         self.shapes.retain(|_, shape| !shape.released);
         for shape in self.shapes.values_mut() {
             shape.placed = 0;
         }
+    }
+
+    pub fn placed(&self, placement: PlacementId) -> Option<(PartKey, LatticePose)> {
+        self.placement(placement)
     }
 
     pub fn rests(
@@ -474,6 +492,43 @@ impl RestFaces {
         part: PartKey,
         pose: LatticePose,
         except: Option<PlacementId>,
+        owners: &mut Vec<PlacementId>,
+    ) -> Result<Rest, RestError> {
+        self.rests_on(part, pose, |owner| Some(owner) != except, owners)
+    }
+
+    pub fn rests_among(
+        &mut self,
+        placement: PlacementId,
+        among: impl Fn(PlacementId) -> bool,
+    ) -> bool {
+        let Some((part, pose)) = self.placement(placement) else {
+            return false;
+        };
+        let mut owners = std::mem::take(&mut self.under);
+        let rest = self.rests_on(
+            part,
+            pose,
+            |owner| owner != placement && among(owner),
+            &mut owners,
+        );
+        self.under = owners;
+        rest == Ok(Rest::Rests)
+    }
+
+    pub fn resting_on(&mut self, owner: PlacementId, out: &mut Vec<PlacementId>) {
+        out.clear();
+        self.standing_on(owner, out);
+        out.retain(|&above| {
+            self.rests_among(above, |_| true) && self.under.binary_search(&owner).is_ok()
+        });
+    }
+
+    fn rests_on(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        carries: impl Fn(PlacementId) -> bool,
         owners: &mut Vec<PlacementId>,
     ) -> Result<Rest, RestError> {
         owners.clear();
@@ -490,7 +545,11 @@ impl RestFaces {
             let before = owners.len();
             owners.extend(
                 tops.iter()
-                    .filter(|top| top.top == bottom && Some(top.owner) != except)
+                    .filter(|top| {
+                        top.top == bottom
+                            && carries(top.owner)
+                            && !self.withheld.contains(&top.owner)
+                    })
                     .map(|top| top.owner),
             );
             if owners.len() == before {
@@ -556,7 +615,9 @@ impl RestFaces {
                 let Some(tops) = self.cells.get(&(x, z)) else {
                     continue;
                 };
-                for top in tops.iter().filter(|top| Some(top.owner) != except) {
+                let standing =
+                    |top: &&Top| Some(top.owner) != except && !self.withheld.contains(&top.owner);
+                for top in tops.iter().filter(standing) {
                     for &bottom in shape.bottoms.iter() {
                         let rise = top.top - bottom;
                         if rise.rem_euclid(PLATE_SIXTEENTHS) != 0 {
@@ -836,6 +897,167 @@ mod tests {
         );
     }
 
+    fn scattered(random: &mut u64, below: i32) -> i32 {
+        *random ^= *random << 13;
+        *random ^= *random >> 7;
+        *random ^= *random << 17;
+        (*random % below as u64) as i32
+    }
+
+    fn sorted(mut ids: Vec<PlacementId>) -> Vec<PlacementId> {
+        ids.sort_unstable();
+        ids
+    }
+
+    fn assert_reads_alike(
+        withheld: &mut RestFaces,
+        taken: &mut RestFaces,
+        random: &mut u64,
+        count: u32,
+    ) -> usize {
+        let mut resting = 0;
+        for id in (0..=count).map(PlacementId) {
+            assert_eq!(withheld.placement(id), taken.placement(id));
+            assert_eq!(withheld.placed(id), taken.placed(id));
+            let [mut left, mut right] = [Vec::new(), Vec::new()];
+            withheld.standing_on(id, &mut left);
+            taken.standing_on(id, &mut right);
+            assert_eq!(sorted(left), sorted(right), "standing on {id:?}");
+            let [mut left, mut right] = [Vec::new(), Vec::new()];
+            withheld.resting_on(id, &mut left);
+            taken.resting_on(id, &mut right);
+            assert_eq!(sorted(left), sorted(right), "resting on {id:?}");
+            assert_eq!(
+                withheld.rests_among(id, |owner| owner.0 % 3 != 0),
+                taken.rests_among(id, |owner| owner.0 % 3 != 0)
+            );
+        }
+        for _ in 0..40 {
+            let part = [TILE, FIGURE, BEAM][scattered(random, 3) as usize];
+            let at = scattered_pose(random);
+            let except = Some(PlacementId(scattered(random, 2 * count as i32) as u32))
+                .filter(|except| except.0 < count);
+            let [mut left, mut right] = [Vec::new(), Vec::new()];
+            let rest = withheld.rests(part, at, except, &mut left);
+            assert_eq!(rest, taken.rests(part, at, except, &mut right));
+            assert_eq!(left, right, "{part:?} at {at:?}");
+            resting += usize::from(rest == Ok(Rest::Rests));
+            let [mut left, mut right] = [Vec::new(), Vec::new()];
+            assert_eq!(
+                withheld.levels(part, at, 2, 6, except, &mut left),
+                taken.levels(part, at, 2, 6, except, &mut right)
+            );
+            assert_eq!(left, right, "levels of {part:?} at {at:?}");
+        }
+        resting
+    }
+
+    fn scattered_pose(random: &mut u64) -> LatticePose {
+        let turn = QuarterTurn::ALL[scattered(random, 4) as usize];
+        let [x, z] = [(); 2].map(|()| 20 * (scattered(random, 13) - 6));
+        pose(x, z, 3 * scattered(random, 4), turn)
+    }
+
+    #[test]
+    fn withholding_placements_reads_like_taking_them_out_until_the_next_group_is_withheld() {
+        let mut random = 0x10_2e_77_u64;
+        let mut resting = 0;
+        for _ in 0..200 {
+            let count = 4 + scattered(&mut random, 30) as u32;
+            let [mut withheld, mut standing] = [platform(), platform()];
+            let mut placed = Vec::new();
+            for id in (0..count).map(PlacementId) {
+                let part = [TILE, TILE, FIGURE, BEAM][scattered(&mut random, 4) as usize];
+                let at = scattered_pose(&mut random);
+                withheld.insert(id, part, at).unwrap();
+                standing.insert(id, part, at).unwrap();
+                placed.push((id, part, at));
+            }
+            for groups in (0..4).rev() {
+                let gone: Vec<_> = placed
+                    .iter()
+                    .copied()
+                    .filter(|_| groups > 0 && scattered(&mut random, 3) == 0)
+                    .collect();
+                for &(id, ..) in &gone {
+                    standing.remove(id).unwrap();
+                }
+                let unplaced = PlacementId(count + 5);
+                withheld.withhold(gone.iter().map(|&(id, ..)| id).chain([unplaced]));
+                resting += assert_reads_alike(&mut withheld, &mut standing, &mut random, count);
+                for (id, part, at) in gone {
+                    standing.insert(id, part, at).unwrap();
+                }
+            }
+        }
+        assert!(resting > 1000, "only {resting} rested");
+    }
+
+    #[test]
+    fn a_withheld_platform_carries_nothing_while_the_ones_beside_it_still_do() {
+        let mut faces = platform();
+        let [floor, deck, figure, beside] = [1, 2, 3, 4].map(PlacementId);
+        let flat = |x, y_plates| pose(x, 0, y_plates, QuarterTurn::R0);
+        faces.insert(floor, TILE, flat(0, 0)).unwrap();
+        faces.insert(deck, TILE, flat(0, 3)).unwrap();
+        faces.insert(figure, FIGURE, flat(0, 6)).unwrap();
+        faces.insert(beside, TILE, flat(200, 0)).unwrap();
+        let mut seen = |withheld: &[PlacementId]| {
+            faces.withhold(withheld.iter().copied());
+            let mut owners = Vec::new();
+            let carried = [(0, 3), (0, 6), (200, 3)].map(|(x, y_plates)| {
+                faces
+                    .rests(FIGURE, flat(x, y_plates), None, &mut owners)
+                    .unwrap()
+                    == Rest::Rests
+            });
+            let mut levels = Vec::new();
+            faces
+                .levels(FIGURE, flat(0, 3), 0, 6, None, &mut levels)
+                .unwrap();
+            let mut on_deck = Vec::new();
+            faces.resting_on(deck, &mut on_deck);
+            (carried, levels, on_deck, faces.rests_among(deck, |_| true))
+        };
+        let all = ([true, true, true], vec![3, 6], vec![figure], true);
+        assert_eq!(seen(&[]), all);
+        assert_eq!(seen(&[deck]), ([true, false, true], vec![3], vec![], false));
+        assert_eq!(
+            seen(&[floor]),
+            ([false, true, true], vec![6], vec![figure], false)
+        );
+        assert_eq!(
+            seen(&[floor, deck]),
+            ([false, false, true], vec![], vec![], false)
+        );
+        assert_eq!(
+            seen(&[deck, figure]),
+            ([true, false, true], vec![3], vec![], false)
+        );
+        assert_eq!(seen(&[]), all);
+    }
+
+    #[test]
+    fn withholding_placements_leaves_their_footings_in_order() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(1), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        faces
+            .insert(PlacementId(2), FIGURE, pose(0, 0, 3, QuarterTurn::R0))
+            .unwrap();
+        let mut standing = Vec::new();
+        faces.standing_on(PlacementId(1), &mut standing);
+        for _ in 0..3 {
+            faces.withhold([PlacementId(2)]);
+            faces.withhold([]);
+        }
+        assert_eq!(
+            (standing, faces.footings_dirty.len()),
+            (vec![PlacementId(2)], 0)
+        );
+    }
+
     #[test]
     fn proposes_every_level_where_a_footing_meets_a_top_in_the_window() {
         let mut faces = platform();
@@ -944,5 +1166,15 @@ mod tests {
         assert_eq!(faces.unload(TILE), Ok(true));
         faces.clear();
         assert_eq!(faces.unload(TILE), Ok(false));
+    }
+
+    #[test]
+    fn clear_forgets_who_was_withheld() {
+        let mut faces = platform();
+        let at = pose(0, 0, 0, QuarterTurn::R0);
+        faces.withhold([PlacementId(1)]);
+        faces.clear();
+        faces.insert(PlacementId(1), TILE, at).unwrap();
+        assert_eq!(faces.placement(PlacementId(1)), Some((TILE, at)));
     }
 }

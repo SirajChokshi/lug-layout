@@ -9,18 +9,25 @@ use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
     Bounds, Matrix, Triangle, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS, TRIANGLE_FLOATS,
 };
+#[cfg(feature = "track")]
+use brick_layout::{units::SIXTEENTHS_PER_LDU, OverQuery};
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacedFace, PlacementId, PluginLoadError, Pose,
     Probes, Proposals, QuarterTurn, RecordFace, Region, ScreenReach, SnapQuery, SolidTable,
     StudSolid, World, WorldError, CANDIDATES,
 };
+#[cfg(feature = "track")]
+use brick_math::zeta16::to_studs;
+#[cfg(feature = "track")]
+use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 88;
+pub const PROTOCOL: u32 = 110;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
 pub const REFUSED: i32 = -3;
+pub const BAD_TRACK_STAGING: i32 = -43;
 pub const BAD_ID: i32 = -4;
 pub const REGISTRY_BROKEN: i32 = -5;
 pub const NO_SUCH_PLUGIN: i32 = -6;
@@ -51,6 +58,7 @@ const UNMET_WORDS: usize = 4;
 pub struct State {
     pub(crate) layout: Option<Layout>,
     pub(crate) words: Vec<u32>,
+    pub(crate) staged_words: usize,
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
@@ -198,11 +206,23 @@ fn write_candidate(candidate: &Candidate, out: &mut [i32]) -> Option<()> {
     Some(())
 }
 
+fn write_candidates(found: &[Candidate], out: &mut [i32]) -> i32 {
+    let mut written = 0;
+    for candidate in found {
+        let at = written * CANDIDATE_WORDS;
+        if write_candidate(candidate, &mut out[at..at + CANDIDATE_WORDS]).is_some() {
+            written += 1;
+        }
+    }
+    written as i32
+}
+
 impl State {
     pub fn new(layout: Option<Layout>) -> Self {
         Self {
             layout,
             words: Vec::new(),
+            staged_words: 0,
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
@@ -478,6 +498,13 @@ impl State {
         }
     }
 
+    pub fn built_studs_up(&self, part: PartKey) -> i32 {
+        match self.world.built_studs_up(part) {
+            Ok(studs_up) => i32::from(studs_up),
+            Err(error) => Self::world_refusal(error),
+        }
+    }
+
     pub fn tip_held(&mut self, part: PartKey, onto: u32, near: Region) -> i32 {
         match self
             .world
@@ -560,6 +587,7 @@ impl State {
     }
 
     pub fn words(&mut self, length: usize) -> usize {
+        self.staged_words = length;
         if self.words.len() < length {
             self.words.resize(length, 0);
         }
@@ -577,6 +605,70 @@ impl State {
         let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
         self.floats = answer;
         count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn curve_outline_crosses_seam(&mut self, _words: usize, _floats: usize) -> i32 {
+        NO_SUCH_PLUGIN
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_stroke_lines(&mut self, length: usize) -> i32 {
+        let Some(answer) = self
+            .floats
+            .get(..length)
+            .and_then(|input| self.tracks.stroke_lines.find(input))
+        else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_held_models(&mut self, op: u32, length: usize) -> i32 {
+        use lug_engine::track::held_models::HeldModelsError;
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let held = &mut self.tracks.held_models;
+        let mut answer = Vec::new();
+        let done = match op {
+            0 => held.set_scene(input),
+            1 => held.set_model(input),
+            2 => held.check(&self.tracks.clearances, input, &mut answer),
+            4 => held.set_piece(input, f64::from(brick_connect::SQUARE)),
+            3 => {
+                held.clear();
+                Ok(())
+            }
+            _ => Err(HeldModelsError::Staging),
+        };
+        match done {
+            Ok(()) => {
+                let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+                if op == 2 {
+                    self.floats = answer;
+                }
+                count
+            }
+            Err(HeldModelsError::UnknownClearance) => crate::track::UNKNOWN_CLEARANCE,
+            Err(HeldModelsError::Clearance(_)) => crate::track::CELL_OUT_OF_RANGE,
+            Err(HeldModelsError::Staging | HeldModelsError::UnknownModel) => {
+                crate::track::BAD_TRACK_STAGING
+            }
+        }
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn track_held_models(&mut self, _op: u32, _length: usize) -> i32 {
+        NO_SUCH_PLUGIN
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn track_stroke_lines(&mut self, _length: usize) -> i32 {
+        NO_SUCH_PLUGIN
     }
 
     #[cfg(not(feature = "track"))]
@@ -775,15 +867,41 @@ impl State {
                 .map(|(placement, target)| (PlacementId(placement), target)),
             screen,
         };
-        let mut written = 0;
-        for candidate in layout.snap(&query) {
-            let at = written * CANDIDATE_WORDS;
-            if write_candidate(candidate, &mut self.candidates[at..at + CANDIDATE_WORDS]).is_some()
-            {
-                written += 1;
-            }
-        }
-        written as i32
+        write_candidates(layout.snap(&query), &mut self.candidates)
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_snap_over(&mut self, aim: &OverAim, outlines: usize, floats: usize) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let body = self
+            .floats
+            .get(..floats)
+            .zip(self.words.get(..outlines))
+            .and_then(|(points, lengths)| Body::new(points, lengths));
+        let Some(body) = body else {
+            return crate::track::BAD_TRACK_STAGING;
+        };
+        let sixteenths = f64::from(SIXTEENTHS_PER_LDU);
+        let reach = layout
+            .held()
+            .iter()
+            .map(|connector| {
+                let at = to_studs(&connector.frame.position());
+                body.radius_around(at.x / sixteenths, at.z / sixteenths)
+            })
+            .fold(0.0, f64::max);
+        let mut position = [0; COEFFICIENTS];
+        position[0] = i64::from(aim.x);
+        position[COEFFICIENTS / 2] = i64::from(aim.z);
+        let query = OverQuery {
+            cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
+            anchor: usize::try_from(aim.anchor).ok(),
+            reach: reach * sixteenths,
+        };
+        let found = layout.snap_over(&query, |[x, z]| body.covers(x / sixteenths, z / sixteenths));
+        write_candidates(found, &mut self.candidates)
     }
 
     pub fn snap_joins(&self, x: i32, z: i32, height: i32, heading: i32) -> i32 {
@@ -826,6 +944,15 @@ impl State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg(feature = "track")]
+pub struct OverAim {
+    pub x: i32,
+    pub z: i32,
+    pub height: i32,
+    pub heading: i32,
+    pub anchor: i32,
+}
+
 pub struct Aim {
     pub x: i32,
     pub z: i32,
@@ -1848,6 +1975,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn withholding_a_placement_hides_its_top_until_another_group_is_withheld() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let at = |y_plates| crate::lattice::At::of(part, 0, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 7, at(0)), 0);
+        assert_eq!(state.rest_query(index, at(1), -1), 1);
+        state.words[0] = 7;
+        assert_eq!(state.rest_withhold(index, 1), 0);
+        assert_eq!(state.rest_query(index, at(1), -1), 0);
+        assert_eq!(state.rest_levels(index, at(1), 1, 4, -1), 0);
+        assert_eq!(state.rest_withhold(index, 0), 0);
+        assert_eq!(state.rest_query(index, at(1), -1), 1);
+        assert_ne!(state.rest_withhold(index + 1, 0), 0);
+        for withheld in [usize::MAX, 1 << 20] {
+            let (status, bytes) = bytes_allocated_by(|| state.rest_withhold(index, withheld));
+            assert_eq!((status, bytes), (crate::lattice::BAD_STAGING, 0));
+        }
+    }
+
+    #[test]
     fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;
@@ -2102,6 +2254,46 @@ pub(crate) mod tests {
             standing_cell(8, usize::MAX),
             brick_layout::volume::NO_OVERLAP
         );
+    }
+
+    #[test]
+    fn answers_whether_a_model_stands_on_the_bare_table() {
+        use crate::{
+            brr_layout_volumes_drop, brr_layout_volumes_load, brr_layout_volumes_new,
+            brr_layout_volumes_standing,
+        };
+        let world = brr_layout_volumes_new() as u32;
+        let stage = |words: &[u32]| {
+            crate::STATE.with_borrow_mut(|state| {
+                state.words(words.len());
+                state.words[..words.len()].copy_from_slice(words);
+            });
+        };
+        let cells = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        stage(&cells);
+        assert_eq!(brr_layout_volumes_load(world, 3, 0, 2, 1, 0, 0, 0), 0);
+
+        let ask = |world: u32, y_plates: i32, rot: u32, input: &[u32]| {
+            stage(input);
+            let status =
+                brr_layout_volumes_standing(world, 3, 0, 0, 0, y_plates, rot, 0, input.len());
+            let answer = (status == 0).then(|| crate::STATE.with_borrow(|state| state.out.clone()));
+            (status, answer)
+        };
+        let bare = [u32::MAX, u32::MAX, 0];
+        assert_eq!(ask(world, 0, 0, &bare), (0, Some(vec![1, 0])));
+        assert_eq!(ask(world, 3, 0, &bare), (0, Some(vec![0, 0])));
+        assert_eq!(ask(world, 0, 4, &bare), (crate::lattice::BAD_POSE, None));
+        assert_eq!(
+            ask(world, 0, 0, &[u32::MAX, u32::MAX]),
+            (crate::state::BAD_TRACK_STAGING, None)
+        );
+        assert_eq!(
+            ask(world + 100, 0, 0, &bare),
+            (crate::volumes::UNKNOWN_VOLUMES_WORLD, None)
+        );
+
+        brr_layout_volumes_drop(world);
     }
 
     const REPEATED_JOINS: u32 = 40;
@@ -2420,6 +2612,10 @@ pub(crate) mod tests {
             frame: 0,
             y_plates: 0,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
         }
     }
 

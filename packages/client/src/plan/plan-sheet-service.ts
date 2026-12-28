@@ -5,6 +5,7 @@ import {
   regionOriginX,
   regionOriginZ,
   rectsOverlap,
+  wallBounds,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
@@ -74,9 +75,20 @@ export interface PlanSheetShapes {
 }
 
 export interface IPlanSheetSource extends IBomSource {
+  settlePlanChecks(): void;
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
+  exportName(): string;
+}
+
+export interface ISheetDownloadSource extends IPlanSheetSource {
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T>;
+}
+
+interface BuiltSheet {
+  readonly sheet: PlanSheet;
+  readonly owner: string;
 }
 
 export type SheetDownload =
@@ -85,9 +97,13 @@ export type SheetDownload =
 
 export interface IPlanSheetService {
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string;
-  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
+  download(
+    source: ISheetDownloadSource,
+    planId: string,
+    request: SheetRequest,
+  ): Promise<SheetDownload>;
   downloadAll(
-    source: IPlanSheetSource,
+    source: ISheetDownloadSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
@@ -198,7 +214,7 @@ function onSheetNames(
 
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
-  numberOf: ReadonlyMap<string, number>,
+  placementOf: ReadonlyMap<string, SheetPlacement>,
   sheetNameOf: ReadonlyMap<string, SheetName>,
   trackNameOf: ReadonlyMap<string, SheetName>,
 ): ReadonlyArray<SheetProblem> {
@@ -207,9 +223,7 @@ function sheetProblems(
     .map((issue) => ({
       severity: issue.severity,
       message: onSheetNames(issue, sheetNameOf, trackNameOf),
-      numbers: [
-        ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
-      ],
+      placements: issue.placements.flatMap((key) => placementOf.get(placementKeyText(key)) ?? []),
     }));
 }
 
@@ -217,7 +231,7 @@ function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<She
   return shortfalls.map((shortfall) => ({
     severity: "warning",
     message: `Tables owned: ${shortfall}`,
-    numbers: [],
+    placements: [],
   }));
 }
 
@@ -303,11 +317,11 @@ export class PlanSheetService implements IPlanSheetService {
   }
 
   async download(
-    source: IPlanSheetSource,
+    source: ISheetDownloadSource,
     planId: string,
     request: SheetRequest,
   ): Promise<SheetDownload> {
-    const sheet = await this.builtSheet(source, planId);
+    const { sheet, owner } = await this.builtSheet(source, planId);
     await this.nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
     await this.nextTask();
@@ -315,17 +329,17 @@ export class PlanSheetService implements IPlanSheetService {
     const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
     if (refused.length > 0) return { ok: false, refused };
     await this.nextTask();
-    const base = sheetFileBase(source.exportName(), sheet.name, request.selection.name, layout);
+    const base = sheetFileBase(owner, sheet.name, request.selection.name, layout);
     return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
   async downloadAll(
-    source: IPlanSheetSource,
+    source: ISheetDownloadSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
   ): Promise<SheetDownload> {
-    const sheet = await this.builtSheet(source, planId);
+    const { sheet, owner } = await this.builtSheet(source, planId);
     const composed: { readonly request: SheetRequest; readonly pages: readonly SheetPage[] }[] = [];
     for (const request of requests) {
       await this.nextTask();
@@ -351,10 +365,7 @@ export class PlanSheetService implements IPlanSheetService {
         })),
       ),
     };
-    const file = await this.writer(format).write(
-      document,
-      sheetSetFileBase(source.exportName(), sheet.name),
-    );
+    const file = await this.writer(format).write(document, sheetSetFileBase(owner, sheet.name));
     return { ok: true, file };
   }
 
@@ -377,11 +388,29 @@ export class PlanSheetService implements IPlanSheetService {
     return !this.plans.issues(planId).some((issue) => issue.rule === "unchecked");
   }
 
-  private async builtSheet(source: IPlanSheetSource, planId: string): Promise<PlanSheet> {
-    const partsList = this.checked(planId)
-      ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
-      : null;
-    return this.sheetOf(source, planId, partsList);
+  private async builtSheet(source: ISheetDownloadSource, planId: string): Promise<BuiltSheet> {
+    let replaced = false;
+    const stop = this.plans.onRenamed((renames) => {
+      replaced ||= renames.opened;
+    });
+    const sameWorld = (): void => {
+      if (replaced) throw new Error("another world was opened, so the sheet wasn't downloaded");
+    };
+    try {
+      return await source.inOpenWorld(async () => {
+        sameWorld();
+        const partsList = this.checked(planId)
+          ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
+          : null;
+        return this.plans.settle(() => {
+          sameWorld();
+          source.settlePlanChecks();
+          return { sheet: this.sheetOf(source, planId, partsList), owner: source.exportName() };
+        });
+      });
+    } finally {
+      stop();
+    }
   }
 
   private sheetOf(
@@ -393,6 +422,7 @@ export class PlanSheetService implements IPlanSheetService {
     const region = plans.plans().find((plan) => plan.id === planId);
     if (!region) throw new Error(`no plan ${planId}`);
     const view = plans.regionView(planId);
+    const walls = wallBounds(region);
     const shapes = source.planSheetShapes();
     const issues = this.issuesToPrint(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
@@ -423,22 +453,22 @@ export class PlanSheetService implements IPlanSheetService {
         };
       }),
     );
-    const numberOf = new Map<string, number>();
+    const placementOf = new Map<string, SheetPlacement>();
     const sheetNameOf = new Map<string, SheetName>();
+    const underRows = plans.tablesUnder(planId, listed);
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       const name = nameOf(shapes, rows, row);
-      numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: plans.locatedLabel(row, planId),
         plain: rows.plainLabelOf(row),
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
-      const tablesUnder = plans.tablesUnder(planId, row);
-      placements.push({
+      const tablesUnder = underRows[i] ?? [];
+      const placement: SheetPlacement = {
         number,
         name,
         label: plans.locatedLabel(row, planId),
@@ -449,7 +479,9 @@ export class PlanSheetService implements IPlanSheetService {
         colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
         ...(tablesUnder.length > 1 ? { acrossTables: tablesUnder } : {}),
-      });
+      };
+      placements.push(placement);
+      placementOf.set(placementKeyText(rows.keyOf(row)), placement);
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
     const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
@@ -466,7 +498,7 @@ export class PlanSheetService implements IPlanSheetService {
       event: sheetEvent(this.events.event()),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
-      room: view.room,
+      room: walls,
       rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
       tables: view.tables.map((table) => this.sheetTable(region, table)),
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
@@ -485,7 +517,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, plans.issues(planId).length - issues.length, [
-        ...sheetProblems(issues, numberOf, sheetNameOf, trackNameOf),
+        ...sheetProblems(issues, placementOf, sheetNameOf, trackNameOf),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,

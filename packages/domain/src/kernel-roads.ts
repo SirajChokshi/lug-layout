@@ -163,7 +163,10 @@ interface KernelRoads {
   readonly worldDrops: FinalizationRegistry<number>;
   readonly surfaceDrops: FinalizationRegistry<number>;
   readonly surfaces: WeakMap<RoadSurface, number>;
-  readonly crossingColumns: WeakMap<RoadSurface, RoadHeldColumns>;
+  readonly crossingColumns: WeakMap<
+    RoadSurface,
+    { readonly columns: RoadHeldColumns; sent: boolean }
+  >;
   nextSurface: number;
 }
 
@@ -173,8 +176,8 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
   let roads = kernelRoads.get(kernel);
   if (roads === undefined) {
     roads = {
-      worldDrops: new FinalizationRegistry((handle) => kernel.roadsDrop(handle)),
-      surfaceDrops: new FinalizationRegistry((key) => kernel.roadsSurfaceUnload(key)),
+      worldDrops: kernel.finalizer<number>((handle) => kernel.roadsDrop(handle)),
+      surfaceDrops: kernel.finalizer<number>((key) => kernel.roadsSurfaceUnload(key)),
       surfaces: new WeakMap(),
       crossingColumns: new WeakMap(),
       nextSurface: FIRST_KEY,
@@ -184,7 +187,81 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
   return roads;
 }
 
-export class KernelRoadWorld {
+export interface RoadWorld {
+  newKey(): number;
+  body(key: number, boxes: ArrayLike<number>, count: number, road: boolean): void;
+  dropBody(key: number): void;
+  place(id: number, body: number, pose: KernelPose, box: RoadPlacedBox): void;
+  unplace(id: number): boolean;
+  unplaceAll(): void;
+  add(placement: RoadPlacement): void;
+  remove(id: number): void;
+  clear(): void;
+  touch(minCellX: number, minCellZ: number, maxCellX: number, maxCellZ: number): void;
+  report(): RoadJoinReport;
+  view(exempt: ArrayLike<number>, count: number, carryLdu: number): number;
+  dropView(view: number): void;
+  fit(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts;
+  cleanFit(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts | null;
+  cleanContact(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts | null;
+  overlap(view: number, held: RoadPlacement, enough: number): number;
+  describe(
+    view: number,
+    candidate: RoadPlacement,
+    surroundings: boolean,
+    into: RoadMeetingRows,
+  ): RoadMeetingRows;
+  snaps(
+    view: number,
+    surface: RoadSurface,
+    turns: RoadTurns,
+    cursorX: number,
+    cursorZ: number,
+    height: RoadHeight,
+    into: RoadSnaps,
+  ): RoadSnaps;
+  crossing(
+    view: number,
+    surface: RoadSurface,
+    columns: RoadHeldColumns,
+    cursor: RoadKernelPose,
+  ): ReadonlyArray<CrossingSnap>;
+  streetSides(surface: RoadSurface): ReadonlyArray<StreetSide>;
+  resting(x: number, z: number, tablePlates: number): number;
+  lift(
+    held: RoadCellVolumes,
+    pose: KernelPose,
+    footprints: Uint32Array,
+    footprintCount: number,
+    steps: Int32Array,
+    stepCount: number,
+    out: Uint8Array,
+  ): void;
+  refill(
+    held: RoadCellVolumes,
+    pose: KernelPose,
+    lifted: Uint32Array,
+    liftedCount: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    steps: Int32Array,
+    stepCount: number,
+    into: RefillTiles,
+  ): number;
+  footprint(
+    volumes: RoadCellVolumes,
+    x: number,
+    z: number,
+    rot: number,
+    out: Uint32Array,
+    at: number,
+  ): void;
+}
+
+export function liftVerdictOf(code: number): LiftVerdict {
+  return VERDICTS[code] ?? "apart";
+}
+
+export class KernelRoadWorld implements RoadWorld {
   readonly handle: number;
   private readonly roads: KernelRoads;
   private readonly cellKeys = new WeakMap<RoadCellVolumes, number>();
@@ -197,12 +274,12 @@ export class KernelRoadWorld {
     this.handle = handle;
     this.roads = roadsOf(kernel);
     this.roads.worldDrops.register(this, handle, this);
-    this.dropCells = new FinalizationRegistry((key) => kernel.roadsCellsUnload(handle, key));
+    this.dropCells = kernel.finalizer<number>((key) => kernel.roadsCellsUnload(handle, key));
   }
 
   dispose(): void {
     this.roads.worldDrops.unregister(this);
-    this.kernel.roadsDrop(this.handle);
+    if (this.kernel.answers()) this.kernel.roadsDrop(this.handle);
   }
 
   surfaceKey(surface: RoadSurface): number {
@@ -462,16 +539,21 @@ export class KernelRoadWorld {
     return into;
   }
 
+  registerCrossing(surface: RoadSurface, columns: RoadHeldColumns): void {
+    this.roads.crossingColumns.set(surface, { columns, sent: false });
+  }
+
   crossing(
     view: number,
     surface: RoadSurface,
-    columns: RoadHeldColumns,
+    columns: RoadHeldColumns | null,
     cursor: RoadKernelPose,
   ): ReadonlyArray<CrossingSnap> {
     const key = this.surfaceKey(surface);
-    const sent = this.roads.crossingColumns.get(surface);
+    const sent = this.roads.crossingColumns.get(surface)?.columns;
     const same =
       sent !== undefined &&
+      columns !== null &&
       sent.minX === columns.minX &&
       sent.minZ === columns.minZ &&
       sent.columns === columns.columns &&
@@ -479,8 +561,17 @@ export class KernelRoadWorld {
       sent.start === columns.start &&
       sent.heights === columns.heights &&
       sent.upSixteenths === columns.upSixteenths;
-    const count = this.kernel.roadsCrossing(this.handle, view, key, cursor, same ? null : columns);
-    if (!same) this.roads.crossingColumns.set(surface, columns);
+    if (columns !== null && !same) this.registerCrossing(surface, columns);
+    const registered = this.roads.crossingColumns.get(surface);
+    if (registered === undefined) throw new RangeError("the held model's cells weren't sent");
+    const count = this.kernel.roadsCrossing(
+      this.handle,
+      view,
+      key,
+      cursor,
+      registered.sent ? null : registered.columns,
+    );
+    registered.sent = true;
     const words = this.kernel.outSignedWords();
     const at = this.kernel.outAt();
     const snaps: CrossingSnap[] = [];
@@ -584,6 +675,6 @@ export class KernelRoadWorld {
   }
 
   static verdictOf(code: number): LiftVerdict {
-    return VERDICTS[code] ?? "apart";
+    return liftVerdictOf(code);
   }
 }

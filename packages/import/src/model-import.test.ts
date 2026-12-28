@@ -153,6 +153,7 @@ interface Manifest {
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
     readonly flexibleDonors?: { readonly file: string; readonly sha256: string };
     readonly cavityProbe: string;
+    readonly axleProbe?: string;
   };
   readonly tablePlane: { readonly depthBelowTopLdu: number };
   readonly models: ReadonlyArray<{
@@ -363,6 +364,9 @@ async function importWith(
     sectionVocabulary,
     flexibleDonors,
     cavityProbe: manifest.compiler.cavityProbe,
+    ...(manifest.compiler.axleProbe !== undefined
+      ? { axleProbe: manifest.compiler.axleProbe }
+      : {}),
     bundlePartIds: partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
     colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
@@ -666,7 +670,7 @@ async function pinnedListing(): Promise<ILibraryListing> {
       .filter((entry) => entry.isFile())
       .map((entry) => `${entry.parentPath}/${entry.name}`.slice(root.length).replaceAll("//", "/")),
   );
-  return { read: async () => ({ source: manifest.source, files }) };
+  return { read: async () => ({ source: manifest.source, files, texts: new Map() }) };
 }
 
 it(
@@ -1351,6 +1355,33 @@ it("identifies a turned sub-model's own stud mate 20,000 LDU from the origin fro
   expect(identified(Float64Array.from(result.matrices))).toEqual([0, 0, 4]);
 });
 
+it("keeps the printed place of a user's own track piece that a turned leg leaves off the whole grid, as it does for official track, and still tidies a brick beside it", async () => {
+  const official = await readFile(new URL("parts/74746.dat", pinnedLibrary), "utf8");
+  const result = await importWith(
+    pinnedMirror,
+    "my-yard.mpd",
+    [
+      "0 FILE my-yard.ldr",
+      "0 My yard",
+      "0 !LDRAW_ORG Model",
+      "1 16 706.146652 0 -0.02 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      "1 16 706.146652 0 799.98 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 40.02 0 1600 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+      "0 FILE my-straight.dat",
+      "0 My straight",
+      "0 Name: my-straight.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Part",
+      ...official.split(/\r?\n/u).filter((line) => /^[1-5] /u.test(line)),
+    ].join("\r\n"),
+    { track: true },
+  );
+  const placesX = Array.from(result.partTransforms).filter((_, at) => at % MATRIX_FLOATS === 3);
+  expect(result.track.pieces).toHaveLength(1);
+  expect(placesX).toEqual([706.146652, 706.146652, 40]);
+});
+
 it("has a bundle record for every palette model", async () => {
   const manifest = await bundleManifest();
   expect(manifest.models.map((model) => model.name).toSorted()).toEqual(
@@ -1692,6 +1723,42 @@ function shadowingSubfile(triangle: string): string {
   );
 }
 
+it("leaves out and reports a custom part or a library file with no faces and no studs, so it takes up no room in the model, and draws one that is only studs", async () => {
+  const result = await importWith(
+    pinnedMirror,
+    "custom-parts.mpd",
+    modelOf(
+      ["3001.dat", "only-stud.dat", "only-line.dat", "only-header.dat", "4-4edge.dat"],
+      [
+        customFile("only-stud.dat", null, ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat"]),
+        customFile("only-line.dat", null, ["2 24 -40 0 0 40 0 0"]),
+        customFile("only-header.dat", null, []),
+      ],
+    ),
+  );
+
+  expect(result.report.parts).toMatchObject([
+    { reference: "3001.dat", kind: "bundle" },
+    { reference: "only-stud.dat", kind: "custom" },
+    { reference: "only-line.dat", kind: "customRefused", gate: "empty" },
+    { reference: "only-header.dat", kind: "customRefused", gate: "empty" },
+    { reference: "4-4edge.dat", kind: "failed", message: "it has no faces and no studs" },
+  ]);
+  expect(result.partIds).toEqual([
+    "ldraw:3001",
+    expect.stringMatching(customIdPattern("only-stud.dat")),
+  ]);
+  expect(result.bake?.studCover.studs).toBe(BRICK_2X4_STUDS + 1);
+  const stud = await readFile(new URL("p/stud.dat", pinnedLibrary), "utf8");
+  const wall = stud
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/))
+    .find((fields) => fields[0] === "1" && fields[14] === "4-4cyli.dat");
+  expect(wall).toBeDefined();
+  const studRadius = Number(wall?.[5]);
+  expect(result.bake?.lattice?.aabbMax[0]).toBe(CUSTOM_SPACING_LDU + studRadius);
+});
+
 it("compiles a custom part from the file's own sub-file over the library file of that name, and names it after every file it reaches", async () => {
   const first = await importWith(pinnedMirror, "custom-parts.mpd", shadowingSubfile(TRIANGLE));
   const second = await importWith(
@@ -1823,6 +1890,63 @@ it("leaves a Studio archive unpatched even when the model read from it matches a
   expect(Array.from(studio.partTransforms)).not.toEqual(Array.from(asText.partTransforms));
 });
 
+const FILE_ORANGE = 500;
+const ORANGE = 0xe8761b;
+const GREEN = 0x22aa22;
+
+function colouredSign(value: number): string {
+  return modelOf(
+    ["sign.dat", "3001.dat"],
+    [
+      customFile("sign.dat", CC_BY_4, [
+        `3 ${FILE_ORANGE} 0 0 0 20 0 0 0 0 20`,
+        `3 ${COLOR_NOT_IN_LDCONFIG} 0 -8 0 20 -8 0 0 -8 20`,
+      ]),
+    ],
+  ).replace(
+    "0 !LDRAW_ORG Model",
+    `0 !COLOUR My_Colour CODE ${FILE_ORANGE} VALUE #${value.toString(16)} EDGE #333333`,
+  );
+}
+
+function faceColors({ compiled }: ImportResult): ReadonlyArray<number> {
+  return compiled.flatMap(({ glb, partId }) =>
+    parseGlb(glb.slice().buffer, partId).document.meshes.flatMap(({ primitives }) =>
+      primitives.map(({ extras }) => extras.ldrawColor),
+    ),
+  );
+}
+
+it("draws the faces of a file's own part in the colour the file defines, draws a face in a colour nobody defines in the part's own colour and names it, and gives the part another id where a file defines the colour differently", async () => {
+  const orange = await importWith(pinnedMirror, "custom-parts.mpd", colouredSign(ORANGE));
+  const green = await importWith(pinnedMirror, "custom-parts.mpd", colouredSign(GREEN));
+
+  expect([orange, green].map((result) => result.instanceCount)).toEqual([2, 2]);
+  expect(faceColors(orange)).toEqual([MAIN_COLOUR, 0x2000000 + ORANGE]);
+  expect(faceColors(green)).toEqual([MAIN_COLOUR, 0x2000000 + GREEN]);
+  expect(drawnCustomParts(orange)).toMatchObject([{ unknownColors: [COLOR_NOT_IN_LDCONFIG] }]);
+  expect(orange.report.fileColors).toMatchObject([
+    { code: FILE_ORANGE, drawnAs: 0x2000000 + ORANGE, instances: 1 },
+  ]);
+  expect(drawnCustomParts(green)[0]?.partId).not.toBe(drawnCustomParts(orange)[0]?.partId);
+});
+
+it("draws a file's own part in the colour the file defines beside a part that refers to itself, which it leaves out and reports as it does in a file that defines no colour", async () => {
+  const loop = customFile("3068b.dat", null, ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat"]).join("\n");
+  const coloured = colouredSign(ORANGE).replace(
+    "sign.dat\n",
+    "sign.dat\n1 4 0 0 200 1 0 0 0 1 0 0 0 1 3068b.dat\n",
+  );
+  const result = await importWith(pinnedMirror, "custom-parts.mpd", `${coloured}\n${loop}`);
+
+  expect(result.report.parts).toMatchObject([
+    { reference: "sign.dat", kind: "custom" },
+    { reference: "3068b.dat", kind: "failed" },
+    { reference: "3001.dat", kind: "bundle" },
+  ]);
+  expect(faceColors(result)).toEqual([MAIN_COLOUR, 0x2000000 + ORANGE]);
+});
+
 const PRINTED_PART = [
   ...customHeader("printed.dat", CC_BY_4),
   "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",
@@ -1872,6 +1996,52 @@ it("gives a custom part one id wherever its section sits in a file, however the 
   expect(first).toEqual([expect.stringMatching(customIdPattern("printed.dat"))]);
   expect(ids).toEqual(ids.map(() => first));
 });
+
+const WAGON_ON_UNEVEN_WHEELS = [
+  "0 FILE my-wagon.ldr",
+  "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+  "1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat",
+  "1 0 -120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat",
+  "0 NOFILE",
+  ...customFile("my-wheelset.dat", CC_BY_4, [
+    "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat",
+    "1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-near-wheel.dat",
+    "1 16 54 0 0 -1 0 0 0 1 0 0 0 -1 my-far-wheel.dat",
+  ]),
+  ...customFile("my-near-wheel.dat", CC_BY_4, [
+    UNOFFICIAL_PART,
+    "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat",
+    "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat",
+  ]),
+  ...customFile("my-far-wheel.dat", CC_BY_4, [
+    UNOFFICIAL_PART,
+    "1 16 2 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat",
+    "1 16 8 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat",
+  ]),
+  "",
+].join("\n");
+
+it(
+  "names a custom part by its own file in the reason a train won't run, in the placement announced before the result and in the report",
+  async () => {
+    const announced: Array<string | null> = [];
+    const result = await importOutsideTheBundle(
+      "my-wagon.mpd",
+      WAGON_ON_UNEVEN_WHEELS,
+      null,
+      (placed) => announced.push(placed.bake.vehicleIssue),
+    );
+
+    const reason =
+      "my-wheelset.dat has a wheelset profile, but its two wheel mouldings are not placed as mirror images about its centre";
+    expect({
+      announced,
+      reported: result.report.vehicleIssue,
+      baked: result.bake?.vehicleIssue,
+    }).toEqual({ announced: [reason], reported: reason, baked: reason });
+  },
+  BAKE_TIMEOUT_MS,
+);
 
 function studioPart(
   name: string,
@@ -2411,10 +2581,42 @@ it("keeps a builder's own right train door and its half-turned glass joined by t
 });
 
 it("reads custom parts' connectors at import in tier order, each stud from the shadow library where it has a snap, else the primitive table, else geometry, all flagged unverified, whatever licence the part names", async () => {
-  const result = await importWith(pinnedMirror, "custom-bricks.mpd", await customBricks(), {
+  const axleHousing = [
+    "0 FILE my-axle-housing.dat",
+    "0 my-axle-housing.dat",
+    "0 Name: my-axle-housing.dat",
+    "0 Author: lug-layout tests",
+    "0 BFC CERTIFY CCW",
+    "1 16 0 0 -18 1 0 0 0 0 -1 0 1 0 peghole.dat",
+    "1 16 0 0 18 1 0 0 0 0 1 0 -1 0 peghole.dat",
+    "1 16 0 0 -16 1 0 0 0 0 -1 0 32 0 axlehole.dat",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  const bricks = (await customBricks()).replace(
+    "0 NOFILE\n",
+    "1 4 0 0 200 1 0 0 0 1 0 0 0 1 my-axle-housing.dat\n0 NOFILE\n",
+  );
+  const result = await importWith(pinnedMirror, "custom-bricks.mpd", bricks + axleHousing, {
     shadowLibrary: await pinnedShadowLibrary(),
   });
-  const [studBrick, ownStuds, mixedStuds, nonCaBrick] = drawnCustomParts(result);
+  const [studBrick, ownStuds, mixedStuds, nonCaBrick, axlePart] = drawnCustomParts(result);
+  const axle = connectorsOf(result, axlePart);
+  expect(
+    Array.from({ length: axle.count }, (_, face) => face)
+      .filter((face) => axle.source[face] === CONNECTOR_SOURCE.inferred)
+      .map((face) => {
+        const start = axle.sectionStart[face] ?? 0;
+        const end = start + (axle.sectionCount[face] ?? 0);
+        return Array.from(axle.sectionCode.slice(start, end));
+      }),
+  ).toEqual(
+    Array.from({ length: 2 }, () => [
+      COMPILER_WIRE.section.round,
+      COMPILER_WIRE.section.axle,
+      COMPILER_WIRE.section.round,
+    ]),
+  );
   const shadow = connectorsOf(result, studBrick);
   const nonCa = connectorsOf(result, nonCaBrick);
   const inferred = connectorsOf(result, ownStuds);
@@ -2431,6 +2633,7 @@ it("reads custom parts' connectors at import in tier order, each stud from the s
     ["own-stud-brick.dat", "custom"],
     ["mixed-stud-brick.dat", "custom"],
     ["nonca-brick.dat", "custom"],
+    ["my-axle-housing.dat", "custom"],
   ]);
   expect(maleSlots(shadow, CONNECTOR_SOURCE.shadow)).toEqual(BRICK_STUDS);
   expect(maleSlots(nonCa, CONNECTOR_SOURCE.shadow)).toEqual(BRICK_STUDS);
@@ -2514,7 +2717,9 @@ it.each<WithoutTables>([
   expect(result.connectors).toEqual([null, null, null, null]);
   expect(result.report.withoutConnectorRecords).toEqual(setup.refused ? [] : CUSTOM_BRICK_IDS);
   expect(result.report.refusedConnectorRecords).toEqual(
-    setup.refused ? CUSTOM_BRICK_IDS.map((partId) => ({ partId, reason: UNREADABLE_REASON })) : [],
+    setup.refused
+      ? CUSTOM_BRICK_IDS.map((partId) => ({ partId, reason: UNREADABLE_REASON, unread: true }))
+      : [],
   );
 });
 

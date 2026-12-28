@@ -76,7 +76,7 @@ export interface PartShapeAsset {
   readonly producedColor: number | undefined;
   readonly producedColors: ProducedColors | undefined;
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint16Array;
+  readonly studColors: Uint32Array;
   readonly studMatrices: Float32Array;
   readonly technic: PartTechnic | null;
   readonly rolling: PartRolling | null;
@@ -307,6 +307,7 @@ export interface ImportContext {
   readonly sectionVocabulary: PinnedSectionVocabulary;
   readonly flexibleDonors: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
+  readonly axleProbe?: string;
   readonly partIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
   readonly compilerColors: ReadonlyArray<CompilerColor>;

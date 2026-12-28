@@ -134,7 +134,7 @@ pub struct SideFlush {
     held_faces: Vec<Face>,
     placed_faces: Vec<Face>,
     planes: FxHashMap<(usize, i32), (u32, u32)>,
-    held_boxes: Vec<((i32, i32), CellBox)>,
+    held_boxes: Vec<CellBox>,
     placed_boxes: Vec<(i32, i32, i32, CellBox)>,
     corner_runs: Vec<(u32, u32)>,
     pub ranked: Vec<FlushPose>,
@@ -193,18 +193,20 @@ impl SideFlush {
         self.held_boxes.clear();
         let mut lowest = i32::MAX;
         for c in occupied(held) {
-            let key = (held.cell_x[c], held.cell_z[c]);
             held.cell_boxes(c, |b| {
                 lowest = lowest.min(b.bottom);
-                self.held_boxes.push((key, b));
+                self.held_boxes.push(b);
             });
         }
-        self.held.extend(
-            self.held_boxes
-                .iter()
-                .filter(|(_, b)| b.bottom == lowest)
-                .map(|&(key, b)| (key, footing(b))),
-        );
+        let mut boxes = self.held_boxes.iter();
+        for c in occupied(held) {
+            let key = (held.cell_x[c], held.cell_z[c]);
+            held.cell_boxes(c, |_| {
+                if let Some(&b) = boxes.next().filter(|b| b.bottom == lowest) {
+                    self.held.push((key, footing(b)));
+                }
+            });
+        }
         self.held.sort_unstable_by_key(|(key, _)| *key);
     }
 
@@ -504,10 +506,10 @@ mod tests {
             parts: Rc::new(CellParts {
                 start,
                 instance: (0..sorted.len() as i32).collect(),
-                surfaces: Rc::default(),
-                owners: Rc::from([]),
                 cell_box: sorted.iter().map(|c| c.2).collect(),
                 height_box: sorted.iter().map(|c| c.3).collect(),
+                surfaces: Rc::default(),
+                owners: Rc::from([]),
             }),
             turn: 0,
             sixteenths_up: 0,

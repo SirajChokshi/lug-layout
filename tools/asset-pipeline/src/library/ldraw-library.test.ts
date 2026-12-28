@@ -133,7 +133,7 @@ async function published(
   const { index, problems } = await extractLibrary(archivePath, lock, out);
   expect(problems).toEqual([]);
   const store = new MemoryStore();
-  await uploadLibrary(store, index, out);
+  await uploadLibrary(store, index, out, "gzip");
   return { store, lock, index, out };
 }
 
@@ -174,7 +174,7 @@ describe("LDraw library publishing", () => {
   it("uploads nothing again once every object is in the bucket", async () => {
     const { store, index, out } = await published(LIBRARY, {});
 
-    expect(await uploadLibrary(store, index, out)).toEqual({
+    expect(await uploadLibrary(store, index, out, "gzip")).toEqual({
       uploaded: 0,
       present: PUBLISHED.length + 1,
     });

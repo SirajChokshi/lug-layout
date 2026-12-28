@@ -349,7 +349,7 @@ fn pair_table(b1: f64, b2: f64, bound: i64) -> Rc<PairTable> {
         .map(|i| fraction(number(first_of(i)) * b1 + number(second_of(i)) * b2))
         .collect();
     let mut order: Vec<i64> = (0..count).collect();
-    order.sort_by(|&a, &b| {
+    crate::sorting::sort_by(&mut order, |&a, &b| {
         let (a, b) = (
             values[usize::try_from(a).unwrap_or(0)],
             values[usize::try_from(b).unwrap_or(0)],
@@ -431,7 +431,7 @@ fn axis_hits(target: f64, basis: [f64; 3], bound: i64, tolerance: f64) -> Vec<Ax
             scan(0.0, wanted + window - 1.0, third, &mut consider);
         }
     }
-    hits.sort_by_key(|hit| (hit.first, hit.second, hit.third));
+    crate::sorting::sort_by_key(&mut hits, |hit| (hit.first, hit.second, hit.third));
     hits
 }
 
@@ -480,7 +480,7 @@ fn by_parity(hits: &[AxisHit]) -> [Vec<&AxisHit>; PARITY_CLASSES] {
 
 fn by_norm<'a>(hits: &[&'a AxisHit]) -> Vec<&'a AxisHit> {
     let mut sorted = hits.to_vec();
-    sorted.sort_by_key(|hit| hit_l1_norm(hit));
+    crate::sorting::sort_by_key(&mut sorted, |hit| hit_l1_norm(hit));
     sorted
 }
 

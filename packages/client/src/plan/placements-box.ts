@@ -4,6 +4,23 @@ import { GUIDE_GRID_STUDS, type WorldBox } from "@brr/render";
 import { BOX_FLOATS } from "../camera/projected-fit.ts";
 import type { PlanPlacementsView } from "./plan-service.ts";
 
+const GUIDE_GRID_LDU = GUIDE_GRID_STUDS * STUD_LDU;
+
+export function guideGridAround(rect: LduRect): LduRect {
+  return {
+    minX: Math.floor(rect.minX / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0,
+    minZ: Math.floor(rect.minZ / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0,
+    maxX: Math.ceil(rect.maxX / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0,
+    maxZ: Math.ceil(rect.maxZ / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0,
+  };
+}
+
+export interface FitPlan {
+  readonly tables: ReadonlyArray<TableTop>;
+  readonly obstacles: ReadonlyArray<LduRect>;
+  readonly rooms: ReadonlyArray<LduRect>;
+}
+
 export function placementsBox(view: PlanPlacementsView): WorldBox | null {
   const first = view.first();
   if (first === NO_ROW) return null;
@@ -46,12 +63,6 @@ export function placementBoxes(
 
 function everyRow(): boolean {
   return true;
-}
-
-export interface FitPlan {
-  readonly tables: ReadonlyArray<TableTop>;
-  readonly obstacles: ReadonlyArray<LduRect>;
-  readonly rooms: ReadonlyArray<LduRect>;
 }
 
 export function encodeTableFits(

@@ -4,8 +4,10 @@ export const STUDIO_REASON = {
   ldrawText: "brick-studio:ldraw-text",
   notStudio: "brick-studio:not-studio",
   damaged: "brick-studio:damaged",
+  unsupportedZip: "brick-studio:unsupported-zip",
   encrypted: "brick-studio:encrypted",
   noModel: "brick-studio:no-model",
+  tooLarge: "brick-studio:too-large",
 } as const;
 
 export type StudioReasonCode = (typeof STUDIO_REASON)[keyof typeof STUDIO_REASON];

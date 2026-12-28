@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   KernelClearClosure,
   KitOutlines,
@@ -32,12 +33,11 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutClosuresForTests } from "../layout/layout-module.test-support.ts";
 
-const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
-const closures = new KernelClearClosure(kernel);
-const onClosures = () => closures;
+const kernel = await layoutClosuresForTests();
+const onKernel = await trackKernelFor();
+const [, onClosures] = onKernel;
 
 const STROKE_SPACING_LDU = 10;
 const OUT_OF_BUDGET: ClosureResult = { kind: "limit" };
@@ -106,7 +106,7 @@ function fixedRun(moves: ReadonlyArray<TrackMove>, progressLdu: Float64Array): F
 
 beforeAll(async () => {
   const bundle = await fixtureBundleLoader().load("standard", (part) => part.role === "track");
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const { kit } = drawing;
   const outlineById = new Map(drawing.kitParts().map((part) => [part.def.id, part.outline]));
   const outlines = new KitOutlines(kit, (piece) => {
@@ -300,7 +300,7 @@ it("asks whether a model clears with the laid placement of every fixture-kit fra
       };
       for (const [f, frame] of outlines.frames.entries()) {
         const goal = endOf(kit, start, runOf(kit, frame.move));
-        const job = closures.begin(kit, start, goal, blocked, {
+        const job = onClosures().begin(kit, start, goal, blocked, {
           run: runOf(kit, frame.move),
           fewestPieces: 1,
           withinTurns: [runOf(kit, frame.move)],
@@ -394,10 +394,13 @@ it("mirrors a clearance into the layout module within the closure's work budget"
   const budgeted = new KernelClearClosure(kernel);
   const clearance = new TrackClearance();
   for (let i = 0; i < 100; i++) clearance.addRect(i * 40, 0, i * 40 + 20, 20);
-  const added = vi.spyOn(budgeted.engine, "clearanceAdd");
+  const added = vi.spyOn(budgeted.engine, "clearanceFill");
   try {
     const ready = budgeted.prepare(clearance, new TrackClearance(), 1);
-    expect({ ready, withinBudget: added.mock.calls.length <= 8 }).toEqual({
+    expect({
+      ready,
+      withinBudget: added.mock.calls.flatMap(([, outlines]) => outlines).length <= 8,
+    }).toEqual({
       ready: false,
       withinBudget: true,
     });

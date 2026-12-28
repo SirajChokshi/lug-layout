@@ -95,8 +95,16 @@ function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
   };
 }
 
+export function roadsMeet(
+  roads: { readonly joinedCells: number; readonly mismatchedCells: number },
+  crossed: { readonly length: number } | undefined,
+): boolean {
+  return roads.joinedCells + roads.mismatchedCells + (crossed?.length ?? 0) > 0;
+}
+
 function edges(source: CanvasKeySource, shellMode: ShellMode): CanvasKeyGroup | null {
   if (!source.showJoins || shellMode === "play") return null;
+  if (!roadsMeet(source.roads, source.track?.crossings)) return null;
   const { joinedCells, flushCells, openCells, mismatchedCells } = source.roads;
   const shown = entries([
     joinedCells > 0 && "edge-joined",

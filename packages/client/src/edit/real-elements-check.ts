@@ -6,6 +6,7 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { ElementExistence, type BundleLod } from "@brr/schema/bundle";
+import { colorDisplayName } from "../catalog/palette-index.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { errorText } from "./error-text.ts";
 import type { Placeable } from "./placeable.ts";
@@ -82,7 +83,9 @@ export class RealElementsCheck {
   }
 
   colorName(code: number): string | null {
-    return this.catalog.colors().nameOfCode(code);
+    const colors = this.catalog.colors();
+    const name = colors.nameOfCode(code);
+    return name === null ? colors.fileColorName(code) : colorDisplayName(name);
   }
 
   private resultOf(placeable: Placeable, tables: CheckTables): RealElements {
@@ -103,7 +106,11 @@ export class RealElementsCheck {
       ...result.unverifiable,
     ]) {
       const name = colors.nameOfCode(ldrawColor);
-      if (name !== null) names[ldrawColor] = name;
+      const shown =
+        name === null
+          ? colors.fileColorName(ldrawColor)
+          : `${colorDisplayName(name)} (${ldrawColor})`;
+      if (shown !== null) names[ldrawColor] = shown;
     }
     return names;
   }

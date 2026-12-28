@@ -1,6 +1,10 @@
 import {
+  EVENT_BUDGET,
   colourLabel,
+  eventBudget,
+  inventoryViews,
   partLabel,
+  type IContributorRoster,
   type BillOfMaterials,
   type IBomService,
   type IOwnedParts,
@@ -13,7 +17,8 @@ import {
   type TableNeeds,
   type UnknownOwnedPart,
 } from "@brr/client";
-import { useEffect, useState } from "react";
+import type { ContributorRecordV2 } from "@brr/schema/world";
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { tablesToGetText } from "./bom-tables.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { useOwnedParts } from "./use-owned-parts.ts";
@@ -22,6 +27,7 @@ const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 interface Comparison {
   readonly bom: BillOfMaterials;
+  readonly context: string;
   readonly owned: OwnedParts;
   readonly report: OwnVsBuyReport | null;
   readonly error: string | null;
@@ -30,6 +36,7 @@ interface Comparison {
 function useComparison(
   service: IBomService,
   bom: BillOfMaterials | null,
+  context: string,
   owned: OwnedParts | null,
 ): Comparison | null {
   const [comparison, setComparison] = useState<Comparison | null>(null);
@@ -37,15 +44,17 @@ function useComparison(
     if (!bom || !owned) return;
     let current = true;
     service.ownVsBuy(bom, owned).then(
-      (report) => current && setComparison({ bom, owned, report, error: null }),
+      (report) => current && setComparison({ bom, context, owned, report, error: null }),
       (error: unknown) =>
-        current && setComparison({ bom, owned, report: null, error: String(error) }),
+        current && setComparison({ bom, context, owned, report: null, error: String(error) }),
     );
     return () => {
       current = false;
     };
-  }, [service, bom, owned]);
-  return comparison?.bom === bom && comparison.owned === owned ? comparison : null;
+  }, [service, bom, context, owned]);
+  return bom !== null && comparison?.context === context && comparison.owned === owned
+    ? comparison
+    : null;
 }
 
 function missingText(row: UnknownOwnedPart): string {
@@ -221,26 +230,78 @@ function rebrickableText({ rebrickable, inOtherMoulds }: OwnBuyLine): string {
   ].join(" · ");
 }
 
-function PerLine({
+const LineRow = memo(function LineRow({
+  part,
+  colour,
+  mapped,
+  need,
+  own,
+  buy,
+}: {
+  readonly part: string;
+  readonly colour: string;
+  readonly mapped: string;
+  readonly need: number;
+  readonly own: number;
+  readonly buy: number;
+}) {
+  return (
+    <tr data-buy={buy}>
+      <td>
+        {part}
+        <span className="bom-meta">{mapped}</span>
+      </td>
+      <td>{colour}</td>
+      <td>{integer.format(need)}</td>
+      <td>{integer.format(own)}</td>
+      <td>{integer.format(buy)}</td>
+    </tr>
+  );
+});
+
+interface KeyedLine extends NamedLine {
+  readonly key: string;
+}
+
+function keyedLines(lines: ReadonlyArray<OwnBuyLine>, names: PartNames): ReadonlyArray<KeyedLine> {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const id = `${line.part} ${line.ldrawColor}`;
+    const nth = seen.get(id) ?? 0;
+    seen.set(id, nth + 1);
+    return {
+      key: `${id} ${nth}`,
+      line,
+      part: partLabel(names, line.part),
+      colour: colourLabel(names, line.ldrawColor),
+    };
+  });
+}
+
+const PerLine = memo(function PerLine({
   lines,
   names,
+  shown,
 }: {
   readonly lines: ReadonlyArray<OwnBuyLine>;
   readonly names: PartNames;
+  readonly shown: boolean;
 }) {
   const [toBuyOnly, setToBuyOnly] = useState(false);
   const [order, setOrder] = useState<LineOrder>("buy");
-  const named = lines.map((line): NamedLine => ({
-    line,
-    part: partLabel(names, line.part),
-    colour: colourLabel(names, line.ldrawColor),
-  }));
-  const shown = named
-    .filter(({ line }) => !toBuyOnly || line.buy > 0)
-    .toSorted(compareLines(order));
+  const [open, setOpen] = useState(false);
+  const rowsShown = shown && open;
+  const named = useMemo(() => keyedLines(lines, names), [lines, names]);
+  const rows = useMemo(
+    () =>
+      rowsShown
+        ? named.filter(({ line }) => !toBuyOnly || line.buy > 0).toSorted(compareLines(order))
+        : [],
+    [rowsShown, named, toBuyOnly, order],
+  );
   return (
-    <details className="own-buy-details">
-      <summary>Per line ({integer.format(lines.length)})</summary>
+    <details className="own-buy-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary onClick={() => setOpen(true)}>Per line ({integer.format(lines.length)})</summary>
       <div className="own-buy-controls">
         <label>
           <input
@@ -281,35 +342,36 @@ function PerLine({
             </tr>
           </thead>
           <tbody>
-            {shown.map(({ line, part, colour }, i) => (
-              <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
-                <td>
-                  {part}
-                  <span className="bom-meta">{rebrickableText(line)}</span>
-                </td>
-                <td>{colour}</td>
-                <td>{integer.format(line.quantity)}</td>
-                <td>{integer.format(line.own)}</td>
-                <td>{integer.format(line.buy)}</td>
-              </tr>
+            {rows.map(({ key, line, part, colour }) => (
+              <LineRow
+                key={key}
+                part={part}
+                colour={colour}
+                mapped={rebrickableText(line)}
+                need={line.quantity}
+                own={line.own}
+                buy={line.buy}
+              />
             ))}
           </tbody>
         </table>
       </div>
     </details>
   );
-}
+});
 
 function Report({
   report,
   tables,
   stem,
   names,
+  shown,
 }: {
   readonly report: OwnVsBuyReport;
   readonly tables: TableNeeds | null;
   readonly stem: string;
   readonly names: PartNames;
+  readonly shown: boolean;
 }) {
   const needed = report.own + report.buy;
   return (
@@ -345,7 +407,7 @@ function Report({
           </ul>
         </details>
       )}
-      <PerLine lines={report.lines} names={names} />
+      <PerLine lines={report.lines} names={names} shown={shown} />
       {report.buy > 0 && (
         <PartsListDownloads title="To buy" files={report.shortfall} stem={`${stem}.to-buy`} />
       )}
@@ -353,25 +415,67 @@ function Report({
   );
 }
 
-export function OwnVsBuy({
+const MINE = "mine";
+const BUDGET = "budget";
+
+function useBudget(roster: IContributorRoster): {
+  readonly builders: ReadonlyArray<ContributorRecordV2>;
+  readonly budget: OwnedParts | null;
+} {
+  const builders = useSyncExternalStore(
+    (listener) => roster.subscribe(listener),
+    () => roster.contributors(),
+  );
+  const budget = useMemo(() => eventBudget(builders), [builders]);
+  return { builders, budget };
+}
+
+function chosenOwned(
+  choice: string,
+  mine: OwnedParts | null,
+  builders: ReadonlyArray<ContributorRecordV2>,
+  budget: OwnedParts | null,
+): OwnedParts | null {
+  if (budget === null) return mine;
+  if (choice === MINE) return mine ?? budget;
+  if (choice === BUDGET) return budget;
+  const builder = builders.find((candidate) => String(candidate.id) === choice);
+  if (!builder?.inventory) return budget;
+  return [...inventoryViews([builder]).values()][0]?.owned ?? budget;
+}
+
+export const OwnVsBuy = memo(function OwnVsBuy({
   service,
   ownedParts,
+  roster,
   bom,
+  context,
   stem,
+  shown,
 }: {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
+  readonly roster: IContributorRoster;
   readonly bom: BillOfMaterials | null;
+  readonly context: string;
   readonly stem: string;
+  readonly shown: boolean;
 }) {
   const view = useOwnedParts(ownedParts);
-  const comparison = useComparison(service, bom, view.owned);
+  const { builders, budget } = useBudget(roster);
+  const [choice, setChoice] = useState(MINE);
+  const owned = useMemo(
+    () => chosenOwned(choice, view.owned, builders, budget),
+    [choice, view.owned, builders, budget],
+  );
+  const comparison = useComparison(service, bom, context, owned);
   const report = comparison?.report ?? null;
   return (
     <div
       className="own-vs-buy"
       data-loaded={view.loaded ? "1" : "0"}
       data-owned={view.owned?.total ?? 0}
+      data-compared={owned?.total ?? 0}
       data-rejected={view.owned?.rejected.length ?? 0}
       data-own={report?.own ?? ""}
       data-buy={report?.buy ?? ""}
@@ -393,11 +497,47 @@ export function OwnVsBuy({
         />
       </label>
       {view.owned && <OwnedSummary owned={view.owned} ownedParts={ownedParts} />}
+      {budget !== null && (
+        <label className="own-vs-buy-choice">
+          Compare with
+          <select
+            value={
+              (choice === MINE && view.owned === null) ||
+              (choice !== MINE &&
+                choice !== BUDGET &&
+                !builders.some(
+                  (builder) => String(builder.id) === choice && builder.inventory !== undefined,
+                ))
+                ? BUDGET
+                : choice
+            }
+            onChange={(event) => setChoice(event.currentTarget.value)}
+          >
+            {view.owned !== null && <option value={MINE}>Parts I own</option>}
+            <option value={BUDGET}>
+              {EVENT_BUDGET} ({integer.format(budget.total)} parts)
+            </option>
+            {builders
+              .filter((builder) => builder.inventory !== undefined)
+              .map((builder) => (
+                <option key={builder.id} value={String(builder.id)}>
+                  {builder.name}'s inventory
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
       {view.problem && <p className="error">{view.problem}</p>}
       {comparison?.error && <p className="error">{comparison.error}</p>}
-      {report && bom && (
-        <Report report={report} tables={bom.tables} stem={stem} names={bom.names} />
+      {comparison && report && (
+        <Report
+          report={report}
+          tables={comparison.bom.tables}
+          stem={stem}
+          names={comparison.bom.names}
+          shown={shown}
+        />
       )}
     </div>
   );
-}
+});

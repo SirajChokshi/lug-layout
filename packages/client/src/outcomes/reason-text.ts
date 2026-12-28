@@ -1,5 +1,6 @@
 import { PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, locatedLabel } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -59,6 +60,9 @@ function unverifiedText(subjects: ReadonlyArray<Subject>, count: number): string
   const owners = part === undefined ? subjects : subjects.slice(0, -1);
   if (part !== undefined) {
     const held = `${namesOf(owners)} ${owners.length === 1 ? "holds" : "hold"} ${count} × ${part.name ?? part.id}`;
+    if (isCustomPartId(part.id)) {
+      return `${held}, a custom part whose joins are only as exact as its file draws them`;
+    }
     return `${held}, whose connector poses haven't been verified, so ${count === 1 ? "its" : "their"} joins can't be checked`;
   }
   const its = owners.length === 1 ? "its" : "their";
@@ -122,10 +126,29 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
+function overlapText([model, piece]: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const other = otherName(model, context);
+  if (piece?.name === undefined) return `overlaps ${other}`;
+  const name = builderName(piece.name);
+  return piece.kind === SUBJECT.held
+    ? `its ${name} overlaps ${other}`
+    : `overlaps the ${name} of ${other}`;
+}
+
 function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   const names = [...new Set(subjects.map((subject) => nameOf(subject)))];
   if (names.length <= 1) return names[0] ?? SOMETHING;
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
+}
+
+function standingText(subjects: ReadonlyArray<Subject>): string {
+  if (subjects.length === 1) return nameOf(subjects[0], "a track piece");
+  const pieces = subjects.filter(({ kind }) => kind === SUBJECT.trackPiece).length;
+  const models = subjects.length - pieces;
+  return [
+    ...(models > 0 ? [counted(models, "model", "models")] : []),
+    ...(pieces > 0 ? [counted(pieces, "track piece", "track pieces")] : []),
+  ].join(" and ");
 }
 
 const LISTED_NAMES = 3;
@@ -175,7 +198,7 @@ function byCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function tallied(entries: ReadonlyArray<string>): string {
+export function tallied(entries: ReadonlyArray<string>): string {
   return countsOf(entries.toSorted(byCodePoint)).map(timesText).join(", ");
 }
 
@@ -243,7 +266,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partSubfileMissing]: ({ subjects, detail }) =>
     `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
   [REASON.partUnofficial]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+    `${namesOf(subjects)} ${subjects.length === 1 ? "is an unofficial LDraw part that isn't" : "are unofficial LDraw parts that aren't"} on the allowlist`,
   [REASON.partRefused]: ({ subjects, detail }) =>
     `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
   [REASON.unknownColour]: ({ subjects }) =>
@@ -251,8 +274,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  [REASON.nothingSnaps]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)}, because no studs, holes or clips were found in ${subjects.length === 1 ? "its shape" : "their shapes"}`,
+  [REASON.connectorsUnread]: ({ subjects }) =>
+    `the part library didn't send what ${namesOf(subjects)} ${subjects.length === 1 ? "needs" : "need"} to snap to other parts`,
+  [REASON.connectorsUnreadHere]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)} yet, because the part library didn't answer when this world opened: reload the page to try again`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
+  [REASON.leftStanding]: ({ subjects }) =>
+    `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
   [REASON.leftOffTables]: ({ subjects }) =>
     subjects.length === 1
       ? `${namesOf(subjects)} no longer stands on a table`
@@ -265,15 +296,24 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+  [REASON.planFileMissingPieces]: ({ detail }) =>
+    `the plan file records missing pieces: ${detail ?? "pieces that couldn't be placed"}`,
+  [REASON.planFileOverlaps]: ({ detail }) => detail ?? "it overlaps what's in this world",
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
-  [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageUnavailable]:
+    "this browser isn't letting the app store worlds; File > Export the world keeps this one",
   [REASON.storageFull]:
-    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and saving is tried again with the next change, and File > Export the world keeps them now",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
+  [REASON.versionsStay]: ({ count }) =>
+    count === undefined
+      ? "any named versions it has stay in this browser"
+      : `its ${count === 1 ? "named version stays" : `${count} named versions stay`} in this browser`,
   [REASON.editorLoading]: "the editor is still loading",
+  [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
   [REASON.otherTabKeptEditing]:
     "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
@@ -295,12 +335,13 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.selectTwo]: "select two or more items to group them",
   [REASON.noGroupSelected]: "no group is selected",
   [REASON.noSwitchSelected]: "no switch is selected",
+  [REASON.severalSwitches]: "select one switch to swap its hand",
   [REASON.notMovable]: "trains on the rails can't be moved, copied or grouped this way yet",
   [REASON.dragging]: "finish the drag first",
   [REASON.notSelecting]: "it works in Select: press Esc first",
   [REASON.nothingToRotate]: "hold a part or select a model to turn it",
   [REASON.nothingHeld]: "nothing is held: pick a part from the library first",
-  [REASON.noHeldSwitch]: "no switch is held",
+  [REASON.noHeldSwitch]: "no switch is held or selected",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
   [REASON.noTrackToExtend]:
@@ -329,9 +370,11 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partMeshUnloaded]: ({ subjects }) =>
     `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
   [REASON.notAModelFile]: ({ subjects }) =>
-    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
+    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
+  [REASON.planFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a plan file: open it with File > Open a plan file (.brrplan.zip)… or add it with File > Add a world or plan file to this world…`,
   [REASON.importRunning]: "an import is still running",
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
@@ -367,8 +410,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
-  [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
-  [CORE_REASON.noSupport]: "nothing here to rest on",
+  [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
+  [CORE_REASON.noSupport]: ({ detail }) => detail ?? "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
   [CORE_REASON.shapeMissing]: ({ subjects }) =>
@@ -487,12 +530,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
   [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.unsupportedZip]: "it's packed as a kind of ZIP this app can't read",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [STUDIO_REASON.tooLarge]: "the Studio file is too big to read once it's unpacked",
   [WORLD_FILE_REASON.empty]: "the file is empty",
   [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
   [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
   [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [WORLD_FILE_REASON.newer]:
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
   [REASON.unsavedEdits]: ({ subjects, detail }) =>
     `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
   [REASON.importsNotStored]: ({ detail }) =>
@@ -543,8 +590,10 @@ function turnText(turn: number | undefined): string {
 
 const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
-  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
+  [CORE_REMEDY.clear]: ({ subjects }) =>
+    `move or delete ${subjects.length === 0 ? "it" : builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [RAIL_REMEDY.layTrack]: () => "lay track first",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
     "open it in a current Studio, save it again, and import the new file",
@@ -560,7 +609,11 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
     "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
+  [REMEDY.openInNewWorld]: () => "open the file in a new world",
+  [REMEDY.addToThisWorld]: () =>
+    "use File > Add a world or plan file to this world to place it elsewhere",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
+  [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 
@@ -620,6 +673,7 @@ const NAMES_ITS_FILE: ReadonlySet<string> = new Set([
   REASON.numberedName,
   REASON.notAModelFile,
   REASON.worldFile,
+  REASON.planFile,
   REASON.importCancelled,
 ]);
 

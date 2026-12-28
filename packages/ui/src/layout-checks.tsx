@@ -1,10 +1,11 @@
 import { BridgeHeadroom } from "./bridge-headroom.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import {
   checksHeldWarning,
   issueTallyText,
   planTally,
-  planVerdict,
   planVerdictText,
+  roadsMeet,
   type IEditor,
   type IEditorCamera,
   type IPlanService,
@@ -13,7 +14,8 @@ import {
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { IssueRows, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
+import { IssueRows, MarksLocked, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
+import { useCanvasReveal } from "./canvas-reveal.ts";
 import { RoadChecks } from "./roads-panel.tsx";
 import { useShellSnapshot } from "./use-editor.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -73,7 +75,8 @@ function glanceText(
 ): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
   const parts: string[] = heldWarning === null ? [] : ["held warning"];
-  if (active) parts.push(`${active.name}: ${shortVerdict(planVerdict(plans, active.id))}`);
+  if (active)
+    parts.push(`${active.name}: ${shortVerdict(plans.displayedCoverage(active.id).verdict)}`);
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
@@ -110,7 +113,7 @@ function OutsideChecks({
       <IssueRows issues={issues} selection={selection} currentRow={currentRow} onShow={onShow} />
       <p className="plan-note">
         Outside a plan these are warnings to look at. Inside a plan they're errors to fix, except a
-        dead-end siding, which stays a warning.
+        dead-end siding and track that's a part of your own, which stay warnings.
       </p>
     </details>
   );
@@ -139,9 +142,10 @@ export function LayoutChecks({
     () => checksHeldWarning(editor.snapshot()),
   );
   const snapshot = useShellSnapshot(editor);
-  const hasRoads = snapshot.roads.placements > 0;
-  const roadIssues = hasRoads ? snapshot.roads.toLookAtCount : 0;
-  const crossings = hasRoads ? (snapshot.track?.crossings.length ?? 0) : 0;
+  const roadIssues = roadsMeet(snapshot.roads, snapshot.track?.crossings)
+    ? snapshot.roads.toLookAtCount
+    : 0;
+  const crossings = snapshot.roads.placements === 0 ? 0 : (snapshot.track?.crossings.length ?? 0);
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outsideHeadroom = plans.headroom(null);
@@ -149,27 +153,28 @@ export function LayoutChecks({
   const placed = plans.placementCount();
   const selected = editor.selectedPlacements();
   const currentRow = useRef<HTMLButtonElement>(null);
+  const revealCanvas = useCanvasReveal();
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const box = editor.placementsBox(placements);
     if (box) camera.focus(box);
+    revealCanvas();
   };
   return (
-    <details
+    <InspectorSection
+      title="Checks"
       className="layout-checks"
-      aria-label="Checks"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>
-        <h2>Checks</h2>
+      glance={
         <span
-          data-sandbox-warnings={outside.length}
           className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
+          data-sandbox-warnings={outside.length}
         >
           {glanceText(plans, outside.length, placed, heldWarning, roadIssues, crossings)}
         </span>
-      </summary>
+      }
+      open={open}
+      onOpenChange={setOpen}
+    >
       {heldWarning === null ? null : (
         <p className="plan-warnings checks-held" data-checks-held={heldWarning}>
           {heldWarning}
@@ -192,8 +197,8 @@ export function LayoutChecks({
       ) : (
         <ul className="layout-checks-plans">
           {regions.map((plan) => {
-            const verdict = planVerdict(plans, plan.id);
-            const tally = planTally(plans, plan.id);
+            const { verdict } = plans.displayedCoverage(plan.id);
+            const tally = verdict.kind === "unchecked" ? planTally(plans, plan.id) : verdict.tally;
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
                 <div className="layout-checks-plan-head">
@@ -210,14 +215,15 @@ export function LayoutChecks({
                     Show
                   </button>
                 </div>
-                <PlanChecks
-                  camera={camera}
-                  editor={editor}
-                  plans={plans}
-                  plan={plan}
-                  readOnly={readOnly}
-                  onShowPlan={onShowPlan}
-                />
+                <MarksLocked value={readOnly}>
+                  <PlanChecks
+                    camera={camera}
+                    editor={editor}
+                    plans={plans}
+                    plan={plan}
+                    onShowPlan={onShowPlan}
+                  />
+                </MarksLocked>
               </li>
             );
           })}
@@ -238,6 +244,6 @@ export function LayoutChecks({
         onShow={show}
       />
       <RoadChecks editor={editor} camera={camera} snapshot={snapshot} />
-    </details>
+    </InspectorSection>
   );
 }

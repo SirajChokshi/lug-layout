@@ -1,6 +1,7 @@
 import {
   MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
+  type IContributorRoster,
   colourLabel,
   partLabel,
   type BillOfMaterials,
@@ -8,7 +9,6 @@ import {
   type CatalogBom,
   type StickerFold,
   type IBomService,
-  type IContributorRoster,
   type IBomSource,
   type IPaletteThumbnails,
   type IPlanService,
@@ -21,9 +21,10 @@ import {
   type UnmappedLine,
   type UnloadedLine,
 } from "@brr/client";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
@@ -43,8 +44,8 @@ const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
-  readonly source: IBomSource;
   readonly roster: IContributorRoster;
+  readonly source: IBomSource;
   readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
@@ -261,6 +262,7 @@ function planScopeKey(planId: string): string {
 
 interface LiveList {
   readonly scopeKey: string;
+  readonly world: number;
   readonly key: string;
   readonly bom: BillOfMaterials | null;
   readonly error: string | null;
@@ -268,6 +270,7 @@ interface LiveList {
 
 interface LiveView {
   readonly bom: BillOfMaterials | null;
+  readonly context: string;
   readonly error: string | null;
   readonly updating: boolean;
 }
@@ -278,6 +281,7 @@ function useLiveList(
   scope: BomScope | string,
   scopeKey: string,
   key: string,
+  world: number,
 ): LiveView {
   const [list, setList] = useState<LiveList | null>(null);
   useEffect(() => {
@@ -288,8 +292,9 @@ function useLiveList(
     const refresh = (): void => {
       if (!current) return;
       service.billOfMaterials(source, scope).then(
-        (bom) => current && setList({ scopeKey, key, bom, error: null }),
-        (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
+        (bom) => current && setList({ scopeKey, world, key, bom, error: null }),
+        (error: unknown) =>
+          current && setList({ scopeKey, world, key, bom: null, error: String(error) }),
       );
     };
     frame = requestAnimationFrame(() => {
@@ -300,10 +305,15 @@ function useLiveList(
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [service, source, scope, scopeKey, key]);
-  if (typeof scope === "string") return { bom: null, error: scope, updating: false };
+  }, [service, source, scope, scopeKey, key, world]);
+  if (typeof scope === "string") return { bom: null, context: "", error: scope, updating: false };
   const shown = list?.scopeKey === scopeKey ? list : null;
-  return { bom: shown?.bom ?? null, error: shown?.error ?? null, updating: shown?.key !== key };
+  return {
+    bom: shown?.bom ?? null,
+    context: shown ? `${shown.world} ${shown.scopeKey}` : "",
+    error: shown?.error ?? null,
+    updating: shown?.key !== key,
+  };
 }
 
 function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
@@ -361,7 +371,7 @@ function unmappedColourLabel(names: PartNames, ldrawColor: number): string {
     : colourLabel(names, ldrawColor);
 }
 
-function UnmappedLines({
+const UnmappedLines = memo(function UnmappedLines({
   catalog,
   name,
   names,
@@ -378,7 +388,10 @@ function UnmappedLines({
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
-          <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+          <li
+            key={`${line.part}-${line.ldrawColor}-${line.expandedFrom ?? ""}`}
+            data-part={line.part}
+          >
             {line.quantity}× {partLabel(names, line.part)},{" "}
             {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
@@ -391,7 +404,7 @@ function UnmappedLines({
       </ul>
     </details>
   );
-}
+});
 
 const MISSING_TEXT: Readonly<Record<UnmappedLine["missing"], string>> = {
   part: "part",
@@ -402,14 +415,17 @@ const MISSING_TEXT: Readonly<Record<UnmappedLine["missing"], string>> = {
 function glanceText(bom: BillOfMaterials | null, error: string | null, updating: boolean): string {
   if (error !== null) return "can't count";
   if (bom === null) return updating ? "counting…" : "";
-  return `${counted(bom.parts, "part", "parts")} · ${counted(bom.placements, "placement", "placements")}`;
+  const parts = counted(bom.parts, "part", "parts");
+  return bom.parts === bom.placements
+    ? parts
+    : `${parts} · ${counted(bom.placements, "piece", "pieces")}`;
 }
 
 export function BomPanel({
   service,
   ownedParts,
-  source,
   roster,
+  source,
   region,
   selectionLabel,
   plans,
@@ -423,7 +439,9 @@ export function BomPanel({
   const offersBuilders = builders.length > 0;
   const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
   const scopeKind =
-    (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
+    (chosenKind === "plan" && !plan) ||
+    (chosenKind === "selection" && selectionLabel === null) ||
+    (chosenKind === "builders" && !offersBuilders)
       ? "world"
       : chosenKind;
   const world = source.bomWorld();
@@ -447,9 +465,25 @@ export function BomPanel({
     () => scopeOf(scopeKind, draft, planId, builder),
     [scopeKind, draft, planId, builder],
   );
-  const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
+  const { bom, context, error, updating } = useLiveList(
+    service,
+    source,
+    scope,
+    scopeKey,
+    key,
+    world,
+  );
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   const open = chosenOpen ?? defaultOpen;
+  const [opening, setOpening] = useState(false);
+  const rowsShown = open || opening;
+  const countedScope = bom?.scope;
+  const showLine = useCallback(
+    (lineKey: string, setsAsParts: boolean): void => {
+      if (countedScope) onShow(countedScope, lineKey, setsAsParts);
+    },
+    [countedScope, onShow],
+  );
 
   return (
     <section
@@ -460,22 +494,24 @@ export function BomPanel({
       data-scope={scopeKey}
       data-members={overview ? "overview" : "none"}
     >
-      <details
+      <InspectorSection
+        title="Parts list"
         className="bom-fold"
-        open={open}
-        onToggle={(event) => {
-          const shown = event.currentTarget.open;
-          if (shown !== open) setChosenOpen(shown);
-        }}
-      >
-        <summary>
-          <h2>Parts list</h2>
+        aria-label={undefined}
+        glance={
           <span className="bom-glance" data-parts-glance={bom?.parts ?? ""}>
             {overview
               ? counted(builders.length, "builder", "builders")
               : glanceText(bom, error, updating)}
           </span>
-        </summary>
+        }
+        open={open}
+        onSummaryClick={() => setOpening(true)}
+        onOpenChange={(shown) => {
+          setOpening(false);
+          if (shown !== open) setChosenOpen(shown);
+        }}
+      >
         <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
           <label>
             <input
@@ -569,7 +605,7 @@ export function BomPanel({
         )}
         {byBuilder && builder === null && (
           <p className="bom-note">
-            Laid track and trains have no owner yet, so they are listed here with every model and
+            Trains have no owner yet, so they are listed here with every model, laid track piece and
             table nobody owns.
           </p>
         )}
@@ -618,7 +654,8 @@ export function BomPanel({
           <ShoppingLines
             list={bom.shopping}
             thumbnails={thumbnails}
-            onShow={(lineKey, setsAsParts) => onShow(bom.scope, lineKey, setsAsParts)}
+            shown={rowsShown}
+            onShow={showLine}
           />
         )}
         <div role="status">
@@ -758,9 +795,17 @@ export function BomPanel({
           </>
         )}
         {!byBuilder && (
-          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+          <OwnVsBuy
+            service={service}
+            ownedParts={ownedParts}
+            roster={roster}
+            bom={bom}
+            context={context}
+            stem={bom?.name ?? ""}
+            shown={rowsShown}
+          />
         )}
-      </details>
+      </InspectorSection>
     </section>
   );
 }

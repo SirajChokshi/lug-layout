@@ -90,6 +90,7 @@ test("selected single parts and a baseplate change to produced colours in place,
   await expect.poll(() => editor.selectionCount()).toBe(2);
   await editor.redo();
   await expect.poll(async () => (await editor.poses()).toSorted(byPosition)).toEqual(recoloured);
+  await expect.poll(() => editor.selectionCount()).toBe(2);
 
   await editor.select({ x: -240, z: -200 });
   await expect(colour.locator("option:checked")).toHaveText("Green");

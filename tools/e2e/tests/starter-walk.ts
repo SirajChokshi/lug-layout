@@ -1,12 +1,13 @@
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   chooseFromFileMenu,
   chooseShellMode,
   editStateText,
+  layoutIdle,
   serveLdrawLibrary,
   waitForEditor,
 } from "./editor-page.ts";
@@ -65,6 +66,7 @@ export async function showStarters(page: Page): Promise<void> {
 }
 
 async function openedWorld(page: Page): Promise<StarterContents> {
+  await layoutIdle(page);
   const state: { world: { placements: { refId: ReadonlyArray<number> } } } = JSON.parse(
     await editStateText(page),
   );
@@ -105,9 +107,12 @@ async function runATrain(page: Page): Promise<PlayOffer> {
   return { ran: true, reason: "" };
 }
 
-export async function walkEveryStarter(page: Page): Promise<void> {
+export async function walkEveryStarter(
+  page: Page,
+  library: (context: BrowserContext) => Promise<unknown> = serveLdrawLibrary,
+): Promise<void> {
   const shipped = await shippedStarters();
-  await serveLdrawLibrary(page.context());
+  await library(page.context());
   await page.goto("/?api=webgl2&state=1&dev=1", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,

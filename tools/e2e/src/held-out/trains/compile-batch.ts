@@ -3,7 +3,7 @@ import type { PinnedLibrary } from "./pinned-library.ts";
 
 export type CompileJob = Pick<
   ImportJob,
-  "lod" | "unofficialAllowlist" | "primitives" | "sectionVocabulary" | "cavityProbe"
+  "lod" | "unofficialAllowlist" | "primitives" | "sectionVocabulary" | "cavityProbe" | "axleProbe"
 >;
 
 const PINNED_LIBRARY_KEY = "held-out-pinned";
@@ -16,6 +16,7 @@ export function compileJobOf(job: CompileJob): CompileJob {
     primitives: job.primitives,
     sectionVocabulary: job.sectionVocabulary,
     cavityProbe: job.cavityProbe,
+    ...(job.axleProbe !== undefined ? { axleProbe: job.axleProbe } : {}),
   };
 }
 
@@ -40,6 +41,7 @@ export async function compileBatch(
           primitives: job.primitives,
           sectionVocabulary: job.sectionVocabulary,
           cavityProbe: job.cavityProbe,
+          ...(job.axleProbe !== undefined ? { axleProbe: job.axleProbe } : {}),
           infer: [],
           shadowPatchManifest: null,
         },

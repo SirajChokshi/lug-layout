@@ -336,6 +336,12 @@
   opacity: 0.5;
 }
 
+.cmdk-divider {
+  padding: var(--space-4) var(--space-4) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-small);
+}
+
 .cmdk-glyph {
   display: grid;
   place-items: center;
@@ -449,16 +455,28 @@
 }
 
 .tool-title {
-  display: block;
+  position: relative;
+  display: flex;
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
   font-weight: var(--weight-strong);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.tool-title:has(~ .tool-hints) {
+  max-inline-size: 50%;
+}
+
+.tool-name,
 .tool-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-detail {
+  flex: none;
+  max-inline-size: 70%;
   margin-inline-start: var(--space-4);
   color: var(--tone);
   font-weight: var(--weight-medium);
@@ -642,8 +660,16 @@
 
 @media (hover: none) {
   .tool-hints,
-  .cmdk-footer {
+  .cmdk-footer,
+  .cmdk-result .command-keys,
+  .hotbar-key,
+  .key-hint,
+  button kbd {
     display: none;
+  }
+
+  .tool-title:has(~ .tool-hints) {
+    max-inline-size: 100%;
   }
 }
 
@@ -679,12 +705,15 @@
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-chrome);
   font-size: var(--text-small);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .tool-outcome {
+  --outcome-lines: 2;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--outcome-lines);
+  line-clamp: var(--outcome-lines);
   --outcome-tone: var(--status-ok);
   border-radius: var(--radius-sm);
   background: var(--surface-panel-solid);
@@ -693,6 +722,9 @@
 }
 
 .editor[data-layout="narrow"] .tool-outcome {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
   white-space: normal;
   text-wrap: balance;
 }
@@ -713,7 +745,6 @@
 }
 
 .tool-outcome-detail {
-  margin-inline-start: var(--space-3);
   color: var(--text-secondary);
 }
 
@@ -735,6 +766,10 @@
   align-items: center;
   gap: var(--space-6);
   min-width: 0;
+}
+
+.tool-title:has(+ .tool-start-failure) {
+  white-space: normal;
 }
 
 .tool-start-failure {
@@ -786,7 +821,7 @@
   display: flex;
   gap: var(--space-3);
   margin: 0;
-  padding: var(--space-5) var(--space-3) var(--space-1) var(--space-4);
+  padding: calc(var(--target-min) + var(--space-3)) var(--space-3) var(--space-1) var(--space-4);
   overflow-x: auto;
   scroll-padding-inline: 8px 4px;
   list-style: none;
@@ -826,7 +861,8 @@
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.2);
 }
 
-.hotbar-sketch {
+.hotbar-sketch,
+.hotbar-slot .palette-thumb {
   width: 40px;
   height: 24px;
   object-fit: contain;
@@ -868,7 +904,7 @@
 
 .hotbar-pin {
   position: absolute;
-  top: calc(-1 * var(--space-4));
+  top: calc(-1 * (var(--target-min) + var(--space-1)));
   right: var(--space-3);
   z-index: 1;
   display: grid;
@@ -887,6 +923,39 @@
 
 .hotbar li[data-pinned="true"] .hotbar-pin {
   color: var(--tone);
+}
+
+@media (hover: hover) {
+  .hotbar li[data-pinned="false"]:not(:hover, :has(:focus-visible)) .hotbar-pin {
+    opacity: 0;
+  }
+}
+
+@media (hover: none) {
+  .hotbar {
+    padding-top: calc(var(--target-min) + var(--space-2));
+  }
+
+  .hotbar-slot {
+    grid-template-rows: 24px 14px 14px;
+    width: 56px;
+    height: 58px;
+  }
+
+  .hotbar-size {
+    font-size: var(--text-small);
+    line-height: 14px;
+  }
+
+  .hotbar-caption {
+    font-size: var(--text-small);
+    line-height: 14px;
+  }
+
+  .hotbar-pin {
+    top: calc(-1 * var(--target-min));
+    right: calc((100% - var(--target-min)) / 2);
+  }
 }
 
 .placement-chip {
@@ -1073,7 +1142,7 @@
 }
 
 .versions-dialog {
-  width: min(560px, 100%);
+  width: min(680px, 100%);
 }
 
 .versions-dialog .world-row {
@@ -1155,4 +1224,19 @@
 .editor[data-layout="narrow"][data-drawer] .version-legend,
 .editor[data-showcase="on"] > section > .version-legend {
   display: none;
+}
+
+@media (pointer: coarse) {
+  .editor.editor
+    :is(
+      select,
+      textarea,
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+    ) {
+    font-size: var(--text-touch-field);
+  }
+
+  .editor .print-sheets .plan-grid {
+    grid-template-columns: minmax(max-content, 1fr);
+  }
 }

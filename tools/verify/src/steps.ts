@@ -25,7 +25,7 @@ interface LaneSetup {
 
 const CLIENT_SECONDS_A_SHARD = 300;
 const MOST_CLIENT_SHARDS = 12;
-const BROWSER_SECONDS_A_SHARD = 80;
+const BROWSER_SECONDS_A_SHARD = 120;
 const MOST_BROWSER_SHARDS = 10;
 const BROWSER_TEST_SPEC = /^[\w.-]+\.spec\.ts/;
 

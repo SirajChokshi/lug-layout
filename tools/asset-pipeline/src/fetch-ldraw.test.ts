@@ -23,6 +23,7 @@ import {
   verifyOmrErrata,
 } from "./fetch-ldraw.ts";
 import { DOWNLOAD_RETRY, type RetryingFetch } from "./fetch-retry.ts";
+import { tarGz } from "./catalog/tar-gz.test-support.ts";
 import { auditClosure, bundleClosure, type LdrawFiles } from "./ldraw-closure.ts";
 
 const SOURCE = {
@@ -326,6 +327,102 @@ describe("restoreFiles", () => {
       restored: MISSING_TEXT,
       unpinnedKept: false,
     });
+  });
+
+  it.each([
+    { content: MISSING_TEXT, accepted: true },
+    { content: "0 Brick 1 x 2\n", accepted: false },
+  ])(
+    "restores from the pinned GitHub archive after raw downloads exhaust their retries only when the file matches its hash (accepted: $accepted)",
+    async ({ content, accepted }) => {
+      const cache = cacheDirectory();
+      const requested: string[] = [];
+      const archiveUrl = `https://codeload.github.com/${SOURCE.repo}/tar.gz/${SOURCE.commit}`;
+      const network: RetryingFetch = {
+        ...serving({}).network,
+        fetch: async (url) => {
+          requested.push(url);
+          if (url === archiveUrl)
+            return new Response(new Uint8Array(tarGz({ [`library-pinned/${MISSING}`]: content })));
+          return new Response(null, { status: 503 });
+        },
+      };
+
+      const outcome = await restoreFiles(SOURCE, LOCK, cache, network).catch((error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+      );
+      expect({
+        outcome,
+        restored: existsSync(join(cache, MISSING))
+          ? readFileSync(join(cache, MISSING), "utf8")
+          : null,
+      }).toEqual(
+        accepted
+          ? { outcome: { present: 1, downloaded: 1, pruned: 1 }, restored: MISSING_TEXT }
+          : { outcome: `hash mismatch ${MISSING} from ${SOURCE.repo}`, restored: null },
+      );
+      expect(requested).toEqual([
+        ...Array.from({ length: DOWNLOAD_RETRY.attempts }, () => rawUrl(MISSING)),
+        archiveUrl,
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      name: "CRLF archive and LF pin",
+      archived: "0 Brick 2 x 2\r\n",
+      pin: MISSING_TEXT,
+      accepted: true,
+    },
+    {
+      name: "LF archive and CRLF pin",
+      archived: MISSING_TEXT,
+      pin: "0 Brick 2 x 2\r\n",
+      accepted: true,
+    },
+    {
+      name: "changed content and CRLF archive",
+      archived: "0 Brick 1 x 2\r\n",
+      pin: MISSING_TEXT,
+      accepted: false,
+    },
+  ])(
+    "restores only the exact pinned bytes from an archive ($name)",
+    async ({ archived, pin, accepted }) => {
+      const cache = cacheDirectory();
+      const archiveUrl = `https://codeload.github.com/${SOURCE.repo}/tar.gz/${SOURCE.commit}`;
+      const network: RetryingFetch = {
+        ...serving({}).network,
+        fetch: async (url) =>
+          url === archiveUrl
+            ? new Response(new Uint8Array(tarGz({ [`library-pinned/${MISSING}`]: archived })))
+            : new Response(null, { status: 503 }),
+      };
+      const lock = { ...LOCK, [MISSING]: sha256(pin) };
+      const outcome = await restoreFiles(SOURCE, lock, cache, network).catch((error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+      );
+      expect({
+        outcome,
+        restored: existsSync(join(cache, MISSING))
+          ? readFileSync(join(cache, MISSING), "utf8")
+          : null,
+      }).toEqual(
+        accepted
+          ? { outcome: { present: 1, downloaded: 1, pruned: 1 }, restored: pin }
+          : { outcome: `hash mismatch ${MISSING} from ${SOURCE.repo}`, restored: null },
+      );
+    },
+  );
+
+  it("rejects a raw download that differs from its pin only in line endings", async () => {
+    const cache = cacheDirectory();
+    const upstream = serving({ [rawUrl(MISSING)]: ["0 Brick 2 x 2\r\n"] });
+    await expect(restoreFiles(SOURCE, LOCK, cache, upstream.network)).rejects.toThrow(
+      `hash mismatch ${MISSING} from ${SOURCE.repo}`,
+    );
+    expect(existsSync(join(cache, MISSING))).toBe(false);
   });
 
   it("prunes the staged download an exited restore left, and keeps a running restore's", async () => {

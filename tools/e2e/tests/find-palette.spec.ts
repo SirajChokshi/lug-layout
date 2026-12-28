@@ -50,3 +50,28 @@ test("picking a library part in Find while the showcase is on leaves the showcas
 
   await expect(editor.root).toHaveAttribute("data-showcase", "off");
 });
+
+test("a search no row matches in full lists the closest matches under their own heading, in the library and in Find, where the arrows move past the heading", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const query = "emerald night steam engine by lego";
+  const palette = page.locator(".palette");
+  await palette.locator(".palette-search").fill(query);
+  const closest = palette.locator("[data-closest-matches]");
+  await expect(closest.getByRole("heading", { name: "Closest matches" })).toBeVisible();
+  await expect(palette.locator("[data-no-results]")).toBeVisible();
+  await expect(closest.locator('li[data-highlighted="true"]')).toContainText("Emerald Night");
+
+  await page.keyboard.press("Control+K");
+  const find = page.getByRole("dialog", { name: "Find" });
+  const input = find.locator(".cmdk-input");
+  await input.fill(query);
+  await expect(find.locator("[data-closest-matches]")).toHaveText("Closest matches");
+  const picked = find.getByRole("option", { selected: true });
+  await expect(picked).toContainText("Emerald Night");
+  await input.press("ArrowDown");
+  await expect(picked).toHaveAttribute("data-index", "1");
+  await input.press("ArrowUp");
+  await expect(picked).toContainText("Emerald Night");
+});

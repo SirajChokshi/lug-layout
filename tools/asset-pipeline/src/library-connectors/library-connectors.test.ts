@@ -115,6 +115,12 @@ async function assembled(
     ldraw,
     shadow,
     sectionVocabulary: VOCABULARY,
+    packs: {
+      town: {
+        parts: ["ldraw:3001", "ldraw:3815c01", "ldraw:gone"],
+        outsideBundle: ["ldraw:3815c01", "ldraw:gone"],
+      },
+    },
   });
   return { out, pin };
 }
@@ -156,7 +162,14 @@ it("leaves one whole set of records when two assemblies into the same directory 
   directories.push(parent);
   const out = join(parent, "library-connectors");
   const assemble = () =>
-    assembleLibraryConnectors({ build, out, ldraw, shadow, sectionVocabulary: VOCABULARY });
+    assembleLibraryConnectors({
+      build,
+      out,
+      ldraw,
+      shadow,
+      sectionVocabulary: VOCABULARY,
+      packs: {},
+    });
 
   const firstRun = assemble();
   const settled = { first: false };
@@ -221,6 +234,25 @@ it("publishes each part's records under their content addresses, whatever licenc
   }
 });
 
+it("packs both records of each listed part a world places outside the bundle, as the files hold them", async () => {
+  const { out } = await assembled();
+  const read = async (file: string) => JSON.parse(await readFile(join(out, file), "utf8"));
+
+  const index = await read(LIBRARY_CONNECTORS_INDEX_FILE);
+
+  const recordOf = async (pkg: "connectivity" | "connectors") =>
+    read((await read(index[pkg].file)).parts["ldraw:3815c01"].file);
+  expect(index.packs).toEqual([{ file: expect.any(String), parts: ["ldraw:3815c01"] }]);
+  expect(await read(index.packs[0].file)).toEqual({
+    parts: {
+      "ldraw:3815c01": {
+        connectivity: await recordOf("connectivity"),
+        connectors: await recordOf("connectors"),
+      },
+    },
+  });
+});
+
 it("assembles a byte-identical index whatever locale the pipeline runs in", async () => {
   const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const build = await mkdtemp(join(tmpdir(), "brr-library-build-"));
@@ -259,6 +291,7 @@ it("assembles a byte-identical index whatever locale the pipeline runs in", asyn
             ldraw,
             shadow,
             sectionVocabulary: VOCABULARY,
+            packs: {},
           }),
         },
       },
@@ -328,7 +361,7 @@ it("publishes every file the assembly wrote as JSON under library-connectors/, w
   const { out, pin } = await assembled();
   const store = new RecordingStore();
 
-  await uploadPublication(libraryConnectorsPublication, store, out, pin);
+  await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
 
   const indexKey = `library-connectors/library-connectors.${pin.index.sha256.slice(0, 16)}.json`;
   expect(publicationIndexKey(libraryConnectorsPublication, pin)).toBe(indexKey);
@@ -349,7 +382,12 @@ it("routes the CLI's served command to the committed pin's index under library-c
   const requested: string[] = [];
   const server = createServer((request, response) => {
     requested.push(`${request.method} ${request.url}`);
-    response.end();
+    response.end(
+      JSON.stringify({
+        connectivity: { file: "connectivity.0000000000000001.json" },
+        connectors: { file: "connectors.0000000000000002.json" },
+      }),
+    );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -367,7 +405,7 @@ it("routes the CLI's served command to the committed pin's index under library-c
       },
     );
     const indexPath = `/library-connectors/library-connectors.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([`HEAD ${indexPath}`]);
+    expect(requested).toEqual([`GET ${indexPath}`]);
     expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -377,7 +415,7 @@ it("routes the CLI's served command to the committed pin's index under library-c
 it("the library-connectors pointer's manifest references the pinned index, both package indexes and every record they list", async () => {
   const { out, pin } = await assembled();
   const store = new MemoryStore();
-  await uploadPublication(libraryConnectorsPublication, store, out, pin);
+  await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
 
   const { indexes, files } = await libraryConnectorsPointer.references(pin.index, store.read);
 
@@ -402,7 +440,7 @@ it("the library-connectors pointer verifies the previous index an earlier releas
   const earlier = await assembled(2);
   const current = await assembled(3);
   for (const { out, pin } of [earlier, current]) {
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+    await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
   }
   const top = v.parse(
     v.looseObject({ connectors: v.looseObject({ file: v.string() }) }),
@@ -454,7 +492,7 @@ it("prune keeps the current and previous indexes and every record they share, de
   const pins: LibraryConnectorsPin[] = [];
   for (const piece of [2, 3, 4]) {
     const { out, pin } = await assembled(piece);
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+    await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
     pins.push(pin);
   }
   const [first, second, third] = pins;
@@ -491,7 +529,7 @@ it("the library-connectors prune keeps the index the bundle the replaced app pin
   const pins: LibraryConnectorsPin[] = [];
   for (const piece of [2, 3, 4, 5]) {
     const { out, pin } = await assembled(piece);
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+    await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
     pins.push(pin);
   }
   const [replacedPin, firstPin, secondPin, thirdPin] = pins;

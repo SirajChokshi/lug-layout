@@ -38,6 +38,7 @@ pub struct UnseatableCheck {
     pairs: Vec<u8>,
     boxed: Vec<Boxed>,
     models: Vec<ModelSpan>,
+    near: Vec<Boxed>,
 }
 
 fn turn(rot: u8, x: f64, z: f64) -> (f64, f64) {
@@ -51,6 +52,29 @@ fn turn(rot: u8, x: f64, z: f64) -> (f64, f64) {
 
 fn gap(a: &Boxed, b: &Boxed, k: usize) -> f64 {
     (a.low[k] - b.high[k]).max(b.low[k] - a.high[k]).max(0.0)
+}
+
+fn apart(a: &Boxed, b: &Boxed) -> bool {
+    gap(a, b, 0) > HALF_STUD_LDU || gap(a, b, 2) > HALF_STUD_LDU || gap(a, b, 1) > HALF_STUD_LDU
+}
+
+fn bounds(boxes: &[Boxed]) -> Boxed {
+    let mut all = Boxed {
+        low: [f64::INFINITY; 3],
+        high: [f64::NEG_INFINITY; 3],
+        ..Boxed::default()
+    };
+    for b in boxes {
+        for k in 0..3 {
+            if b.low[k].is_nan() || b.high[k].is_nan() {
+                all.low[k] = f64::NEG_INFINITY;
+                all.high[k] = f64::INFINITY;
+            }
+            all.low[k] = all.low[k].min(b.low[k]);
+            all.high[k] = all.high[k].max(b.high[k]);
+        }
+    }
+    all
 }
 
 impl UnseatableCheck {
@@ -147,7 +171,7 @@ impl UnseatableCheck {
         }
     }
 
-    fn mates(&mut self, a: Boxed, b: Boxed) -> bool {
+    fn mates(&self, a: Boxed, b: Boxed) -> bool {
         if a.male == b.male {
             return false;
         }
@@ -161,17 +185,25 @@ impl UnseatableCheck {
     }
 
     fn meets(&mut self, one: [usize; 2], other: [usize; 2]) -> bool {
+        let around_one = bounds(&self.boxed[one[0]..one[1]]);
+        let around_other = bounds(&self.boxed[other[0]..other[1]]);
+        if apart(&around_one, &around_other) {
+            return false;
+        }
+        self.near.clear();
+        self.near.extend(
+            self.boxed[other[0]..other[1]]
+                .iter()
+                .filter(|b| !apart(b, &around_one)),
+        );
         for i in one[0]..one[1] {
             let a = self.boxed[i];
-            for j in other[0]..other[1] {
-                let b = self.boxed[j];
+            if apart(&a, &around_other) {
+                continue;
+            }
+            for &b in &self.near {
                 let facing = a.axis[0] * b.axis[0] + a.axis[1] * b.axis[1] + a.axis[2] * b.axis[2];
-                if facing < 0.0
-                    && gap(&a, &b, 0) <= HALF_STUD_LDU
-                    && gap(&a, &b, 2) <= HALF_STUD_LDU
-                    && gap(&a, &b, 1) <= HALF_STUD_LDU
-                    && self.mates(a, b)
-                {
+                if facing < 0.0 && !apart(&a, &b) && self.mates(a, b) {
                     return true;
                 }
             }
@@ -403,5 +435,22 @@ mod tests {
         );
         model(&mut check, 1, ORIGIN, &[], &[site]);
         assert_eq!(check.owner(), None);
+    }
+
+    #[test]
+    fn a_connector_half_a_stud_away_still_names_its_owner_among_far_ones() {
+        let (mut check, peg, hole, _) = shapes();
+        let reach = 8.0 + HALF_STUD_LDU;
+        let far = connector(Gender::Female, [-500.0, 0.0, 0.0], UP, hole);
+        let held = connector(Gender::Female, [0.0; 3], UP, hole);
+        let far_site = connector(Gender::Male, [500.0, 0.0, 0.0], TILT, peg);
+        let down = [0.0, -1.0, 0.0];
+        for (away, owner) in [(reach, Some(4)), (reach + 0.5, None)] {
+            check.clear();
+            model(&mut check, 0, ORIGIN, &[far, held], &[]);
+            let site = connector(Gender::Male, [0.0, away + 8.0, 0.0], down, peg);
+            model(&mut check, 4, ORIGIN, &[], &[far_site, site]);
+            assert_eq!(check.owner(), owner);
+        }
     }
 }

@@ -5,6 +5,7 @@ import {
   startAimedEditor,
   type AimedBackend,
 } from "./aimed-editor.test-support.ts";
+import { ConnectorSites } from "./connector-sites.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 
@@ -15,6 +16,7 @@ const MY_CLIP_STAND = [
   `1 71 0 -176 -30 ${LEANING} 60897.dat`,
 ];
 const MY_FLAGPOLE = [`1 15 0 0 0 ${LEANING} 63965.dat`];
+const MY_BRICK = [`1 4 0 0 0 ${UPRIGHT} 3001.dat`];
 const ON_THE_STAND = [-20, -10] as const;
 const ON_THE_CLIP = [0, 50] as const;
 const ON_THE_FLAGPOLE = [-50, 50] as const;
@@ -73,4 +75,30 @@ it("keeps my clip stand while my flagpole leans in its tilted clip with nothing 
     refusal: null,
     left: 0,
   });
+}, 240_000);
+
+it("lists every connector of my clip stand only once a brick I hold rests on nothing", async () => {
+  const { editor, backend } = await startAimedEditor();
+  const stand = await importUsersBricks(editor, "my-clip-stand.ldr", MY_CLIP_STAND);
+  const brick = await importUsersBricks(editor, "my-brick.ldr", MY_BRICK);
+  await placeAt(editor, backend, "ldraw:3811@2", 600, 600);
+  await placeAt(editor, backend, stand, 0, 0);
+  const listed = vi.spyOn(ConnectorSites.prototype, "model");
+  const evaluated = vi.spyOn(ConnectorSites.prototype, "tilted");
+  await chosen(editor, brick);
+  const holdAt = (x: number, joints: number): Promise<void> =>
+    vi.waitFor(
+      () => {
+        backend.aim(x, 600);
+        editor.pointerMove(0, 0);
+        expect(editor.snapshot().hover?.placement).toMatchObject({ accepted: true, joints });
+      },
+      { timeout: 60_000 },
+    );
+  await holdAt(600, 8);
+  await holdAt(640, 8);
+  expect(evaluated).toHaveBeenCalled();
+  expect(listed).not.toHaveBeenCalled();
+  await holdAt(1600, 0);
+  expect(listed).toHaveBeenCalled();
 }, 240_000);

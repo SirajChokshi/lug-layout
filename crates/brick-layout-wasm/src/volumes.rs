@@ -503,7 +503,7 @@ impl VolumeWorlds {
 }
 
 impl State {
-    fn volume_world(&mut self, handle: u32) -> Option<&mut BodyWorld> {
+    pub(crate) fn volume_world(&mut self, handle: u32) -> Option<&mut BodyWorld> {
         self.volumes
             .worlds
             .get_mut(handle as usize)
@@ -674,6 +674,13 @@ impl State {
         match world.remove(owner) {
             Ok(()) => 0,
             Err(error) => report(&mut self.out, error),
+        }
+    }
+
+    pub fn volumes_footprints_meet(&mut self, handle: u32, a: i32, b: i32) -> i32 {
+        match self.volume_world(handle) {
+            None => UNKNOWN_VOLUMES_WORLD,
+            Some(world) => i32::from(world.footprints_meet(a, b)),
         }
     }
 
@@ -1002,9 +1009,41 @@ impl State {
                 .index
                 .first_overlap(x, z, slab, 0, &mut ignore, &mut hit)
             {
+                self.out.clear();
+                self.out.push(x as u32);
+                self.out.push(z as u32);
                 return c as i32;
             }
         }
         NO_OVERLAP
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub(crate) fn standing_on_table(
+        &mut self,
+        handle: u32,
+        held: Option<Held>,
+        table_ldu: i32,
+        word_count: usize,
+    ) -> i32 {
+        let Some(held) = held else {
+            return BAD_POSE;
+        };
+        let Some(&[standing, clearance, _, ..]) = self.words.get(..word_count) else {
+            return crate::state::BAD_TRACK_STAGING;
+        };
+        let next = self.volumes_standing_cell(handle, Some(held), standing as i32, table_ldu, 0);
+        let stands = if next == NO_OVERLAP {
+            false
+        } else if next < 0 {
+            return next;
+        } else if (clearance as i32) < 0 {
+            true
+        } else {
+            return crate::state::REFUSED;
+        };
+        self.out.clear();
+        self.out.extend_from_slice(&[u32::from(stands), 0]);
+        0
     }
 }

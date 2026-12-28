@@ -76,7 +76,7 @@ test("a copied group of a user's parts, track and model brings its train along a
   await editor.placeAt(part.item, PART_AT);
   await editor.escape();
   await editor.escape();
-  expect(await editor.trainsOnRails()).toBe(1);
+  await expect.poll(() => editor.trainsOnRails()).toBe(1);
   const before = await editor.poses();
   expect(before.map((pose) => pose.item).toSorted()).toEqual([cottage.item, part.item].toSorted());
   const trackBefore = (await editor.laidTrack()).length;
@@ -98,7 +98,7 @@ test("a copied group of a user's parts, track and model brings its train along a
   await page.mouse.click(target.sx, target.sy);
   await expect(editor.root).not.toHaveAttribute("data-gesture", "paste");
 
-  expect(await editor.trainsOnRails()).toBe(2);
+  await expect.poll(() => editor.trainsOnRails()).toBe(2);
   expect(await editor.poses()).toHaveLength(before.length * 2);
   expect(await editor.laidTrack()).toHaveLength(trackBefore * 2);
   await expect(panel).toContainText(/Group "Group 1"/u);
@@ -114,8 +114,8 @@ test("a copied group of a user's parts, track and model brings its train along a
   expect(await editor.selectionCount()).toBe(grouped);
 
   await editor.undo();
-  expect(await editor.trainsOnRails()).toBe(1);
+  await expect.poll(() => editor.trainsOnRails()).toBe(1);
   expect(await editor.poses()).toEqual(before);
   await editor.redo();
-  expect(await editor.trainsOnRails()).toBe(2);
+  await expect.poll(() => editor.trainsOnRails()).toBe(2);
 });

@@ -30,10 +30,10 @@ export interface OmrSetSearchView {
 
 export interface IOmrSetSearch {
   view(): OmrSetSearchView;
-  hasWord(word: string): boolean;
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, inCatalog: ReadonlySet<string>, filter?: OmrSetFilter): void;
   open(): void;
+  loaded(): OmrSetIndex | null;
 }
 
 const OMR_SET_RESULT_LIMIT = 500;
@@ -73,10 +73,6 @@ export class OmrSetSearch implements IOmrSetSearch {
     return this.state;
   }
 
-  hasWord(word: string): boolean {
-    return this.index?.hasWord(word) ?? false;
-  }
-
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -101,6 +97,10 @@ export class OmrSetSearch implements IOmrSetSearch {
       this.set({ ...this.state, query: query.text, status: "loading", hits: [], total: 0 });
       void this.load();
     }
+  }
+
+  loaded(): OmrSetIndex | null {
+    return this.index?.searchable === true ? this.index : null;
   }
 
   open(): void {

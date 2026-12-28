@@ -1,4 +1,12 @@
-import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
+import {
+  newWorldName,
+  unusedVersionName,
+  type FileCommandId,
+  type IConfirmations,
+  type IEditor,
+  type IStarterWorlds,
+  type ReportedWorldExport,
+} from "@brr/client";
 import type { WorldIndexEntry, WorldVersionEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -14,7 +22,12 @@ import {
 import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
-import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
+import {
+  BLUEBRICK_FILE_ACCEPT,
+  blueBrickFile,
+  openBlueBrickFile,
+  openChosenFile,
+} from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -35,22 +48,49 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+function deliverExport(exported: ReportedWorldExport): void {
+  try {
+    const bytes = exported.bytes;
+    const buffer = bytes.buffer;
+    const data =
+      buffer instanceof ArrayBuffer
+        ? new Uint8Array(buffer, bytes.byteOffset, bytes.byteLength)
+        : bytes.slice();
+    downloadBlob(exported.fileName, new Blob([data], { type: "application/zip" }));
+  } catch (error) {
+    exported.undelivered(error);
+    return;
+  }
+  exported.delivered();
+}
+
+export function replacingUnsavedWorld(
+  editor: Pick<IEditor, "snapshot">,
+  confirmations: IConfirmations,
+  replacement: string,
+  replace: () => unknown,
+  cancel: () => void = () => undefined,
+): void {
+  const { storageError, unsavedEdits, world } = editor.snapshot();
+  if (storageError === null || !unsavedEdits) {
+    replace();
+    return;
+  }
+  void confirmations
+    .ask({
+      title: `Replace unsaved "${world?.name ?? ""}"?`,
+      detail: `Its unsaved edits will be lost when ${replacement} opens.`,
+      action: "Replace",
+    })
+    .then((confirmed) => {
+      if (confirmed) return replace();
+      cancel();
+      return undefined;
+    });
+}
+
 export function exportWorldFile(editor: IEditor): void {
-  void editor.exportWorld().then((exported) => {
-    try {
-      const bytes = exported.bytes;
-      const buffer = bytes.buffer;
-      const data =
-        buffer instanceof ArrayBuffer
-          ? new Uint8Array(buffer, bytes.byteOffset, bytes.byteLength)
-          : bytes.slice();
-      downloadBlob(exported.fileName, new Blob([data], { type: "application/zip" }));
-    } catch (error) {
-      exported.undelivered(error);
-      return;
-    }
-    exported.delivered();
-  });
+  void editor.exportWorld().then(deliverExport, () => undefined);
 }
 
 export function exportLdrawFile(editor: IEditor): void {
@@ -84,6 +124,7 @@ function useStoredWorldCheck(editor: IEditor): void {
   useEffect(() => {
     const check = (): void => {
       void editor.keepStoredWorld();
+      void editor.saveAgainIfFailed();
     };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("pagehide", check);
@@ -137,6 +178,9 @@ export function useFileCommands(
         case "import-layout":
           picker.pickLayout();
           return;
+        case "open-club-folder":
+          picker.pickClubFolder();
+          return;
         case "import-bluebrick":
           picker.pickBlueBrick();
           return;
@@ -181,24 +225,18 @@ export function useFileCommands(
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void openChosenFile(editor, file, (added) => editor.addToWorld(added)).finally(() => {
+      input.value = "";
+    });
   };
 
   const onOpenPlan = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void openChosenFile(editor, file, (chosen) => editor.openPlan(chosen)).finally(() => {
+      input.value = "";
+    });
   };
 
   const onImportWorld = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -212,29 +250,20 @@ export function useFileCommands(
       });
       return;
     }
-    const { storageError, placements, world } = editor.snapshot();
-    const replace = (): Promise<unknown> =>
-      file
-        .arrayBuffer()
-        .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
-        .finally(() => {
-          input.value = "";
-        });
-    if (storageError === null || placements === 0) {
-      void replace();
-      return;
-    }
-    void confirmations
-      .ask({
-        title: `Replace unsaved "${world?.name ?? ""}"?`,
-        detail: `Its unsaved edits will be lost when ${file.name} opens.`,
-        action: "Replace",
-      })
-      .then((confirmed) => {
-        if (confirmed) return replace();
+    replacingUnsavedWorld(
+      editor,
+      confirmations,
+      file.name,
+      () =>
+        openChosenFile(editor, file, ({ name, bytes }) => editor.importWorld(bytes, name)).finally(
+          () => {
+            input.value = "";
+          },
+        ),
+      () => {
         input.value = "";
-        return undefined;
-      });
+      },
+    );
   };
 
   const elements = (
@@ -288,9 +317,9 @@ function savedText(savedMs: number, now: number): string {
   return `Saved ${savedDate.format(savedMs)}`;
 }
 
-function contentsText(item: WorldIndexEntry): string {
+export function contentsText(item: Pick<WorldIndexEntry, "placements" | "track">): string {
   if (item.placements === 0 && item.track === 0) return "Empty";
-  const parts = [plural(item.placements, "placement", "placements")];
+  const parts = [plural(item.placements, "piece", "pieces")];
   if (item.track > 0) parts.push(plural(item.track, "track piece", "track pieces"));
   return parts.join(" · ");
 }
@@ -407,6 +436,13 @@ function WorldRename({
   );
 }
 
+function deletePrompt(name: string, versions: number | null): string {
+  if (versions === 0) return `Delete "${name}"?`;
+  if (versions === null) return `Delete "${name}" and any named versions it has?`;
+  const going = versions === 1 ? "named version" : `${versions} named versions`;
+  return `Delete "${name}" and its ${going}?`;
+}
+
 function WorldRow({
   editor,
   item,
@@ -414,6 +450,7 @@ function WorldRow({
   disabled,
   now,
   onOpened,
+  onDeleted,
 }: {
   readonly editor: IEditor;
   readonly item: WorldIndexEntry;
@@ -421,19 +458,27 @@ function WorldRow({
   readonly disabled: boolean;
   readonly now: number;
   readonly onOpened: () => void;
+  readonly onDeleted: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const confirmations = useConfirmations();
-  const onDelete = (): void => {
-    void confirmations
-      .ask({
-        title: `Delete "${item.name}"?`,
-        detail: "This can't be undone.",
+  const deleting = useRef(false);
+  const onDelete = async (): Promise<void> => {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      const versions = await editor.versionCount(item.id);
+      const contents =
+        item.placements === 0 && item.track === 0 ? "It is empty" : `It has ${contentsText(item)}`;
+      const confirmed = await confirmations.ask({
+        title: deletePrompt(item.name, versions),
+        detail: `${contents}. This can't be undone.`,
         action: "Delete",
-      })
-      .then((confirmed) => {
-        if (confirmed) void editor.deleteWorld(item.id);
       });
+      if (confirmed) await editor.deleteWorld(item.id).then(onDeleted);
+    } finally {
+      deleting.current = false;
+    }
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -460,6 +505,7 @@ function WorldRow({
         ) : (
           <button
             type="button"
+            aria-label={`Open ${item.name}`}
             disabled={disabled}
             onClick={() =>
               void editor.openWorld(item.id).then((opened) => {
@@ -478,7 +524,12 @@ function WorldRow({
         >
           Rename
         </button>
-        <button type="button" disabled={disabled} onClick={onDelete}>
+        <button
+          type="button"
+          aria-label={`Delete ${item.name}`}
+          disabled={disabled}
+          onClick={() => void onDelete()}
+        >
           Delete
         </button>
       </span>
@@ -549,6 +600,9 @@ function WorldsDialog({
               disabled={!stored}
               now={openedAt}
               onOpened={onClose}
+              onDeleted={() => {
+                if (document.activeElement === document.body) dialog.current?.focus();
+              }}
             />
           ))}
         </ul>
@@ -587,6 +641,7 @@ function VersionRow({
   comparing,
   writable,
   onCompare,
+  onOpened,
 }: {
   readonly editor: IEditor;
   readonly world: string;
@@ -594,6 +649,7 @@ function VersionRow({
   readonly comparing: boolean;
   readonly writable: boolean;
   readonly onCompare: () => void;
+  readonly onOpened: () => void;
 }) {
   const confirmations = useConfirmations();
   const onDelete = (): void => {
@@ -621,6 +677,17 @@ function VersionRow({
         }
       >
         {comparing ? "Stop comparing" : "Compare"}
+      </button>
+      <button
+        type="button"
+        aria-label={`Open version ${version.name} as a new world`}
+        onClick={() =>
+          void editor.openVersion(version.version).then((opened) => {
+            if (opened) onOpened();
+          })
+        }
+      >
+        Open as new world
       </button>
       <button
         type="button"
@@ -697,7 +764,7 @@ function VersionsDialog({
             type="text"
             value={name}
             maxLength={editor.worldNameMaxLength}
-            placeholder={`Version ${versions.length + 1}`}
+            placeholder={unusedVersionName(versions)}
             aria-invalid={issue !== null}
             disabled={!writable}
             onChange={(event) => setName(event.currentTarget.value)}
@@ -731,6 +798,7 @@ function VersionsDialog({
                 comparing={comparison?.version === version.version}
                 writable={writable}
                 onCompare={onClose}
+                onOpened={onClose}
               />
             ))}
           </ul>

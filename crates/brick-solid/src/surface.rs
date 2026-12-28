@@ -7,6 +7,7 @@ pub type Face = [Vec3; 3];
 const GRID_CELL_LDU: f64 = 4.0;
 const MIN_REFINED_DIAMETER_LDU: f64 = 1e-4;
 const MAX_REFINEMENTS: usize = 4_000_000;
+const MAX_CELLS_PER_FACE: f64 = 65_536.0;
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -44,7 +45,7 @@ pub fn closest_point(p: Vec3, [a, b, c]: &Face) -> Vec3 {
         return *b;
     }
     let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 && d1 > d3 {
         return along(*a, ab, d1 / (d1 - d3));
     }
     let cp = sub(p, *c);
@@ -99,11 +100,13 @@ fn cell_of(p: Vec3) -> [i64; 3] {
 struct FaceGrid<'a> {
     faces: &'a [Face],
     cells: HashMap<[i64; 3], Vec<usize>>,
+    oversized: Vec<usize>,
 }
 
 impl<'a> FaceGrid<'a> {
     fn new(faces: &'a [Face], reach: f64) -> Self {
         let mut cells: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+        let mut oversized = Vec::new();
         for (index, face) in faces.iter().enumerate() {
             let low =
                 cell_of([0, 1, 2].map(|axis| {
@@ -115,6 +118,13 @@ impl<'a> FaceGrid<'a> {
                     .fold(f64::NEG_INFINITY, f64::max)
                     + reach
             }));
+            let spanned: f64 = (0..3)
+                .map(|axis| high[axis] as f64 - low[axis] as f64 + 1.0)
+                .product();
+            if spanned > MAX_CELLS_PER_FACE {
+                oversized.push(index);
+                continue;
+            }
             for x in low[0]..=high[0] {
                 for y in low[1]..=high[1] {
                     for z in low[2]..=high[2] {
@@ -123,7 +133,16 @@ impl<'a> FaceGrid<'a> {
                 }
             }
         }
-        FaceGrid { faces, cells }
+        FaceGrid {
+            faces,
+            cells,
+            oversized,
+        }
+    }
+
+    fn near(&self, p: Vec3) -> impl Iterator<Item = usize> + '_ {
+        let filed = self.cells.get(&cell_of(p)).into_iter().flatten();
+        filed.chain(&self.oversized).copied()
     }
 
     fn distance_squared(&self, p: Vec3, candidates: impl Iterator<Item = usize>) -> f64 {
@@ -133,9 +152,7 @@ impl<'a> FaceGrid<'a> {
     }
 
     fn distance(&self, p: Vec3, reach: f64) -> f64 {
-        let near = self.cells.get(&cell_of(p)).map_or(f64::INFINITY, |cell| {
-            self.distance_squared(p, cell.iter().copied())
-        });
+        let near = self.distance_squared(p, self.near(p));
         if near <= reach * reach {
             return near.sqrt();
         }
@@ -170,13 +187,11 @@ fn diameter([a, b, c]: &Face) -> f64 {
 }
 
 fn covered_by_one(grid: &FaceGrid, piece: &Face, reach: f64) -> bool {
-    grid.cells.get(&cell_of(piece[0])).is_some_and(|cell| {
-        cell.iter().any(|&index| {
-            let face = &grid.faces[index];
-            piece
-                .iter()
-                .all(|p| squared_length(sub(*p, closest_point(*p, face))) <= reach * reach)
-        })
+    grid.near(piece[0]).any(|index| {
+        let face = &grid.faces[index];
+        piece
+            .iter()
+            .all(|p| squared_length(sub(*p, closest_point(*p, face))) <= reach * reach)
     })
 }
 
@@ -263,6 +278,20 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_area_face_whose_first_corners_coincide_is_matched_by_the_same_face() {
+        let (corner, tip) = ([100.0, 0.0, 0.0], [105.0, 0.0, 0.0]);
+        let mut faces = quad(SQUARE, 0).to_vec();
+        faces.push([corner, corner, tip]);
+        let found = surface_match(&faces, &faces, WELD);
+        assert!(found.within);
+        assert_eq!(found.max_measured, 0.0);
+        assert_eq!(
+            closest_point([103.0, 4.0, 0.0], &[corner, corner, tip]),
+            [103.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
     fn a_retessellated_region_is_the_same_surface() {
         let middle = [20.0, 0.0, 0.0];
         let fan = [
@@ -281,6 +310,20 @@ mod tests {
         let shifted = surface_match(&quad(SQUARE, 0), &quad(far, 0), WELD);
         assert!(!shifted.within);
         assert!((shifted.max_measured - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_face_too_wide_for_the_grid_is_matched_without_filling_its_cells() {
+        let wide = rectangle(0.0, 0.0, 8192.0, 4096.0);
+        let small = quad(SQUARE, 0);
+        let faces = [wide[0], wide[1], small[0], small[1]];
+        let grid = FaceGrid::new(&faces, WELD);
+        assert!(grid.cells.len() < 1000, "{} cells", grid.cells.len());
+        assert_eq!(grid.distance([8000.0, 3.0, 4000.0], WELD), 3.0);
+        assert!(surface_match(&faces, &faces, WELD).within);
+        let missing = surface_match(&faces, &small, WELD);
+        assert!(!missing.within);
+        assert!(missing.max_measured > 8000.0);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { availableParallelism } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { argv, execArgv, execPath, exit, stderr, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -67,21 +68,28 @@ async function exitCodeUnderWasi(binary: string): Promise<number> {
   }
 }
 
-function runInItsOwnProcess(binary: string): Promise<number> {
-  const child = spawn(execPath, [...execArgv, fileURLToPath(import.meta.url), ONE, binary], {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const output: Buffer[] = [];
-  child.stdout.on("data", (chunk: Buffer) => output.push(chunk));
-  child.stderr.on("data", (chunk: Buffer) => output.push(chunk));
-  return new Promise((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) => {
+async function runInItsOwnProcess(binary: string): Promise<number> {
+  const directory = mkdtempSync(join(tmpdir(), "wasi-test-"));
+  try {
+    const outputPath = join(directory, "output");
+    const output = openSync(outputPath, "w");
+    try {
+      const code = await new Promise<number>((resolve, reject) => {
+        const child = spawn(execPath, [...execArgv, fileURLToPath(import.meta.url), ONE, binary], {
+          stdio: ["ignore", output, output],
+        });
+        child.on("error", reject);
+        child.on("close", (exitCode) => resolve(exitCode ?? 1));
+      });
       stdout.write(`running ${binary} under WASI\n`);
-      stdout.write(Buffer.concat(output));
-      resolve(code ?? 1);
-    });
-  });
+      stdout.write(await readFile(outputPath));
+      return code;
+    } finally {
+      closeSync(output);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 async function failuresAmong(binaries: ReadonlyArray<string>): Promise<number> {

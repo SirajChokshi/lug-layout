@@ -20,8 +20,12 @@ export interface TurnedFrameHost {
   foldedOf(
     variantShift: readonly [number, number, number],
     folded: readonly [number, number, number],
-  ): { readonly folded: readonly [number, number, number]; readonly moved: boolean } | null;
-  built(variant: string, held: string): void;
+  ): Promise<{
+    readonly folded: readonly [number, number, number];
+    readonly moved: boolean;
+  } | null>;
+  built(variant: string, held: string, sourceRot: number): void;
+  refused(held: string): void;
 }
 
 const BUILDING: TurnedLookup = { kind: "building" };
@@ -68,7 +72,7 @@ export class TurnedFrames {
       if (outcome.kind === "refused") return outcome;
       const own = this.host.fileShiftOf(outcome.item);
       if (own === null) return { kind: "refused", reason: "the turned copy did not load" };
-      const next = this.host.foldedOf(own, compensation);
+      const next = await this.host.foldedOf(own, compensation);
       if (next === null) return { kind: "refused", reason: "the layout engine is not loaded" };
       if (!next.moved) return outcome;
       compensation[0] = next.folded[0];
@@ -87,10 +91,12 @@ export class TurnedFrames {
     this.building.delete(key);
     if (outcome.kind === "refused") {
       this.settled.set(key, { kind: "refused", reason: outcome.reason });
+      this.host.refused(held);
       return;
     }
-    this.families.set(outcome.item, family);
+    const sourceRot = this.families.get(outcome.item)?.sourceRot ?? family.sourceRot;
+    this.families.set(outcome.item, { ...family, sourceRot });
     this.settled.set(key, { kind: "variant", item: outcome.item });
-    this.host.built(outcome.item, held);
+    this.host.built(outcome.item, held, family.sourceRot);
   }
 }

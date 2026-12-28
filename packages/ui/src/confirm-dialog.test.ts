@@ -1,4 +1,5 @@
 import {
+  CLUB_LIBRARY,
   CONFIRMATIONS,
   EDITOR,
   mainThreadModules,
@@ -47,6 +48,7 @@ function services() {
     outcomes: container.get(OUTCOMES),
     starters: container.get(STARTER_WORLDS),
     confirmations: container.get(CONFIRMATIONS),
+    club: container.get(CLUB_LIBRARY),
   };
 }
 
@@ -370,7 +372,7 @@ describe("confirmations the editor asks for", () => {
           id: "placement 0",
           what: "3811",
           label: "3811 at stud 0, 0",
-          at: { x: 0, y: 0, z: 0 },
+          at: { x: 0, y: 0, z: 0, layer: 0 },
         },
       ],
     };
@@ -407,7 +409,7 @@ describe("confirmations the editor asks for", () => {
   });
 
   it("replaces an unsaved world with an opened world file only once the builder confirms", async () => {
-    const { editor, starters, confirmations } = services();
+    const { editor, starters, confirmations, club } = services();
     const imported = vi.spyOn(editor, "importWorld").mockResolvedValue(true);
     const current = editor.snapshot();
     const snapshot: EditorSnapshot = {
@@ -415,11 +417,12 @@ describe("confirmations the editor asks for", () => {
       status: "ready",
       placements: 2,
       storageError: "The world couldn't be saved.",
+      unsavedEdits: true,
       world: worldOf(editor, "failed"),
     };
     vi.spyOn(editor, "snapshot").mockReturnValue(snapshot);
     function Files() {
-      const { picker } = useModelFilePicker(editor);
+      const { picker } = useModelFilePicker(editor, club);
       return useFileCommands(editor, snapshot, starters, picker).elements;
     }
     mount(confirmations, createElement(Files));

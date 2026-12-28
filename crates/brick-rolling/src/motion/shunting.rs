@@ -73,7 +73,7 @@ impl Railway {
             return Vec::new();
         }
         (0..train.trail.count)
-            .map(|i| train.trail.edges[(train.trail.top + PATH_CAPACITY - i) % PATH_CAPACITY])
+            .map(|i| train.trail.back(&self.path, i))
             .collect()
     }
 
@@ -138,7 +138,7 @@ impl Railway {
             edge: train.edge,
             offset: train.offset,
             edges: (0..train.trail.count)
-                .map(|i| train.trail.edges[(train.trail.top + PATH_CAPACITY - i) % PATH_CAPACITY])
+                .map(|i| train.trail.back(&self.path, i))
                 .collect(),
         };
         if train.reversed {
@@ -266,12 +266,7 @@ impl Railway {
     }
 
     fn find_join(&mut self, t: usize, other: usize) -> Option<(Join, Line)> {
-        if t == other
-            || !self.standing(t)
-            || !self.standing(other)
-            || self.trains[t].coupled_length + self.trains[other].coupled_length
-                > self.max_train_length
-        {
+        if t == other || !self.standing(t) || !self.standing(other) {
             return None;
         }
         for other_ahead in [false, true] {
@@ -341,10 +336,10 @@ impl Railway {
         let Some((join, line)) = self.find_join(t, other) else {
             return false;
         };
-        let a = self.trains[t];
-        let b = self.trains[other];
         let mut vehicles = self.picks(join.front, join.front_turned);
         vehicles.extend(self.picks(join.rear, join.rear_turned));
+        let a = self.trains[t];
+        let b = self.trains[other];
         let plan = Plan {
             line,
             vehicles,
@@ -456,6 +451,7 @@ impl Railway {
             })
             .collect();
         let old_trains = self.trains.clone();
+        let old_path = std::mem::take(&mut self.path);
         let old_axles = std::mem::take(&mut self.axles);
         let old_geometry = std::mem::take(&mut self.geometry);
         let old_couplers = std::mem::take(&mut self.coupler_ends);
@@ -493,9 +489,15 @@ impl Railway {
                 train.turn_pending = false;
                 train.blocked_by = NOT_BLOCKED;
                 train.body_length = 0.0;
-                train.trail = Trail::new(train.edge, train.offset);
-                train.trail.edges[0] = train.edge;
-                train.trail.count = 1;
+                train.trail = Trail {
+                    first: self.path.len(),
+                    capacity: 1,
+                    top: 0,
+                    count: 1,
+                    edge: train.edge,
+                    offset: train.offset,
+                };
+                self.path.push(train.edge);
                 self.trains.push(train);
                 continue;
             };
@@ -537,13 +539,22 @@ impl Railway {
             train.active = true;
 
             if changed.contains(&t) {
-                let count = plan.line.edges.len().min(PATH_CAPACITY);
-                let mut trail = Trail::new(plan.line.edge, plan.line.offset);
-                for (i, &edge) in plan.line.edges[..count].iter().rev().enumerate() {
-                    trail.edges[i] = edge;
-                }
-                trail.top = count - 1;
-                trail.count = count;
+                let crossed = self.edges_spanning(plan.speeds[0] * SIM_TICK_SECONDS);
+                let count = plan.line.edges.len();
+                let capacity = count.max(self.edges_spanning(length)) + crossed;
+                let trail = Trail {
+                    first: self.path.len(),
+                    capacity,
+                    top: count - 1,
+                    count,
+                    edge: plan.line.edge,
+                    offset: plan.line.offset,
+                };
+                self.path.extend(plan.line.edges.iter().rev());
+                self.path.resize(trail.first + capacity, 0);
+                self.turned_path
+                    .resize(self.turned_path.len().max(capacity), 0);
+                self.upcoming.reserve(crossed);
                 train.trail = trail;
                 train.edge = plan.line.edge;
                 train.offset = plan.line.offset;
@@ -559,6 +570,10 @@ impl Railway {
                 train.braking = plan.speeds[2];
                 train.solved_tick = NOT_SOLVED;
             } else {
+                let old = train.trail;
+                train.trail.first = self.path.len();
+                self.path
+                    .extend_from_slice(&old_path[old.first..old.first + old.capacity]);
                 train.solved_tick = NOT_SOLVED;
             }
             self.trains.push(train);
@@ -598,7 +613,7 @@ impl Railway {
             }
         }
         for &t in &reverse_after {
-            let _ = self.reverse(t);
+            self.reverse(t);
             self.pose_train(t, false, false);
             self.sync_out(t);
         }

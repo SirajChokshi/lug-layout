@@ -27,6 +27,8 @@ export interface HeadroomSection {
 export interface HeadroomReport {
   readonly train: TallestTrain | null;
   readonly sections: ReadonlyArray<HeadroomSection>;
+  readonly pending?: boolean;
+  readonly pendingOwners?: ReadonlyArray<HeadroomOwner>;
   readonly missing?: ReadonlyArray<HeadroomOwner>;
   readonly unidentified?: ReadonlyArray<HeadroomOwner>;
 }
@@ -129,6 +131,11 @@ export function headroomView(
   place: (owner: HeadroomOwner) => NamedHeadroomPlace | null,
 ): HeadroomView | null {
   const { train } = report;
+  if (report.pending) {
+    return report.pendingOwners?.some((owner) => place(owner)?.inside)
+      ? { summary: "Checking the space under raised track…", notes: [], rows: [] }
+      : null;
+  }
   const labels = (owners: ReadonlyArray<HeadroomOwner> | undefined): string[] =>
     (owners ?? []).flatMap((owner) => {
       const named = place(owner);

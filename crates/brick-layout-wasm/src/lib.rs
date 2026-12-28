@@ -39,8 +39,7 @@ mod walk;
 
 use std::cell::RefCell;
 
-use brick_layout::LayoutPlugins;
-use brick_layout::Region;
+use brick_layout::{LayoutPlugins, Region};
 use lattice::At;
 use state::{lattice_pose, part_key, Aim, State};
 
@@ -240,6 +239,12 @@ pub extern "C" fn brr_layout_count_held(
             },
         )
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_built_studs_up(part_low: u32, part_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.built_studs_up(part_key(part_low, part_high)))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -507,6 +512,12 @@ pub extern "C" fn brr_layout_volumes_remove(handle: u32, owner: i32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_volumes_footprints_meet(handle: u32, a: i32, b: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_footprints_meet(handle, a, b))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_volumes_clear(handle: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_clear(handle))
 }
@@ -551,6 +562,23 @@ pub extern "C" fn brr_layout_volumes_standing_cell(
     STATE.with_borrow_mut(|state| {
         state.volumes_standing_cell(handle, held, standing, table_ldu, from as usize)
     })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_standing(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    table_ldu: i32,
+    word_count: usize,
+) -> i32 {
+    let held = held_at(key_low, key_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.standing_on_table(handle, held, table_ldu, word_count))
 }
 
 #[allow(unsafe_code)]
@@ -605,6 +633,12 @@ pub extern "C" fn brr_layout_rest_insert(
 #[no_mangle]
 pub extern "C" fn brr_layout_rest_remove(handle: u32, placement: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.rest_remove(handle, placement))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_withhold(handle: u32, placements: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.rest_withhold(handle, placements as usize))
 }
 
 #[allow(unsafe_code)]
@@ -842,6 +876,47 @@ pub extern "C" fn brr_layout_solver_votes(
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
+pub extern "C" fn brr_layout_solver_reaching(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_reaching(handle, aim))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_stranded(
+    solver: u32,
+    volumes: u32,
+    rests: u32,
+    count: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_stranded(solver, volumes, rests, count as usize))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_holding(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_holding_mates(handle, aim))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
 pub extern "C" fn brr_layout_solver_mates(
     handle: u32,
     part_low: u32,
@@ -968,6 +1043,12 @@ pub extern "C" fn brr_layout_solver_propose_from(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_curve_outline_crosses_seam(words: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.curve_outline_crosses_seam(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_check(op: u32, mates: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.check(op, mates as usize))
 }
@@ -1006,6 +1087,18 @@ pub extern "C" fn brr_layout_rect_fit(floats: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_run_frame(floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.run_frame(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_stroke_lines(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_stroke_lines(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_held_models(op: u32, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_held_models(op, floats))
 }
 
 #[allow(unsafe_code)]

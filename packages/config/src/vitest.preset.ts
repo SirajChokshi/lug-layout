@@ -6,15 +6,18 @@ import { COLLECTS_ON_THE_MAIN_THREAD, TIERS_UP_WITHIN_THE_WARM_UP } from "./allo
 import { longestFirst } from "./longest-first.ts";
 import {
   testUnits,
+  unitSeconds,
   unitsInShard,
   type TestShard,
   type TestUnit,
   type TestWeights,
+  type UnitSeconds,
 } from "./test-units.ts";
 
 declare module "vitest" {
   interface ProvidedContext {
     testShard: TestShard;
+    testUnitSeconds: UnitSeconds;
   }
 }
 
@@ -52,6 +55,44 @@ export const GENERATED_INPUTS_CHECK = fileURLToPath(
   new URL("../../../tools/asset-pipeline/src/generated-inputs.ts", import.meta.url),
 );
 
+const MATH_IMPORT = /^import\s*\{([^}]*)\}\s*from\s*(["'])@brr\/math\2;?/gm;
+const SCRIPT_FILE = /\.[cm]?[jt]sx?(?:\?.*)?$/;
+const IMPORT_ALIAS = /\s+as\s+/;
+
+const localMathImports = {
+  name: "brr-allocation-local-math-imports",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    const file = id.replaceAll("\\", "/");
+    if (!SCRIPT_FILE.test(file) || file.includes("/node_modules/") || !code.includes("@brr/math")) {
+      return null;
+    }
+    let changed = false;
+    const transformed = code.replace(MATH_IMPORT, (statement: string, body: string) => {
+      const imports: string[] = [];
+      const locals: string[] = [];
+      for (const entry of body.split(",")) {
+        const specifier = entry.trim();
+        if (specifier === "") continue;
+        if (specifier.startsWith("type ")) {
+          imports.push(specifier);
+          continue;
+        }
+        const [name = "", alias] = specifier.split(IMPORT_ALIAS);
+        const local = alias ?? name;
+        const imported = `__brrMath_${local}`;
+        imports.push(`${name} as ${imported}`);
+        locals.push(`const ${local} = ${imported};`);
+      }
+      if (locals.length === 0) return statement;
+      changed = true;
+      const newlines = statement.replace(/[^\n]/g, "");
+      return `import { ${imports.join(", ")} } from "@brr/math"; ${locals.join(" ")}${newlines}`;
+    });
+    return changed ? { code: transformed, map: null } : null;
+  },
+};
+
 export const nodePreset = defineConfig({
   test: {
     environment: "node",
@@ -84,7 +125,14 @@ export function nodeProjectsWithAllocation(
   weights: TestWeights = EVEN,
 ) {
   const units = testUnits(globSync(TESTS).toSorted(), weights.parts);
-  const here = testShard === null ? units : unitsInShard(units, weights.seconds, testShard);
+  const here = testShard === null ? units : unitsInShard(units, weights, testShard);
+  const partName = ({ file, part }: TestUnit): string =>
+    `${name}-${basename(file, ".test.ts")}-${part?.index ?? 0}`;
+  const partSeconds = new Map(
+    here.flatMap((unit) =>
+      unit.part === null ? [] : [[partName(unit), unitSeconds(unit, weights)] as const],
+    ),
+  );
   const whole = here.filter(({ part }) => part === null);
   const node = {
     ...nodePreset.test,
@@ -99,15 +147,16 @@ export function nodeProjectsWithAllocation(
     setupFiles: [...setupFiles],
   };
   const projects = [
-    ...here.flatMap(({ file, part }) => {
+    ...here.flatMap((unit) => {
+      const { file, part } = unit;
       if (part === null) return [];
       const preset = ALLOCATION_TEST.test(file) ? allocation : node;
       return {
         ...preset,
-        name: `${name}-${basename(file, ".test.ts")}-${part.index}`,
+        name: partName(unit),
         include: [file],
         setupFiles: [TEST_SHARD_SETUP, ...preset.setupFiles],
-        provide: { testShard: part },
+        provide: { testShard: part, testUnitSeconds: weights.unitSeconds?.[file] ?? {} },
       };
     }),
     { ...node, name, include: filesOf(whole.filter(({ file }) => !ALLOCATION_TEST.test(file))) },
@@ -120,8 +169,16 @@ export function nodeProjectsWithAllocation(
   return defineConfig({
     test: {
       maxWorkers: "100%",
-      sequence: { sequencer: longestFirst(weights.seconds) },
-      projects: projects.filter(({ include }) => include.length > 0).map((test) => ({ test })),
+      sequence: {
+        sequencer: longestFirst(
+          (project, file) => partSeconds.get(project) ?? weights.seconds[file] ?? 0,
+        ),
+      },
+      projects: projects
+        .filter(({ include }) => include.length > 0)
+        .map((test) =>
+          test.execArgv === ALLOCATION_EXEC_ARGV ? { test, plugins: [localMathImports] } : { test },
+        ),
     },
   });
 }

@@ -268,7 +268,7 @@ test("several files a builder picks at once are each reported by name in one out
   });
   await expect(outcome).toContainText("empty.ldr: the file is empty");
   await expect(outcome).toContainText(
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
   );
   await expect(page.locator(".toast")).toHaveCount(1);
   const menu = page.locator(".world-menu");
@@ -278,18 +278,18 @@ test("several files a builder picks at once are each reported by name in one out
   await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
   await expect(card.locator("span")).toContainText("empty.ldr: the file is empty");
   await expect(card.locator("span")).toContainText(
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
   );
   await page.screenshot({ path: test.info().outputPath("several-files-outcome.png") });
 
   await page.locator("input.model-file-import").setInputFiles([notes]);
   await expect(page.locator('.toast[data-tone="warn"]')).toHaveText(
-    /^Import shopping-list\.txt: it isn't a model file: import LDraw \(\.ldr, \.mpd\) or Studio \(\.io\) files×?$/u,
+    /^Import shopping-list\.txt: it isn't a model file: import LDraw \(\.ldr, \.mpd, \.dat\) or Studio \(\.io\) files×?$/u,
   );
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Import shopping-list.txt");
   await expect(card.locator("span")).toHaveText(
-    "it isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "it isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
   );
 });
 
@@ -305,7 +305,7 @@ test("two model files dropped on the table both come in, neither is dropped wher
 
   await dropFiles(page, files, ["dragover"]);
   await expect(page.locator(".file-drop-hint")).toHaveText(
-    "Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files",
+    "Drop to import LDraw (.ldr, .mpd, .dat), Studio (.io) or BlueBrick (.bbm) files, or a club folder",
   );
   await dropFiles(page, files, ["drop"]);
   const outcome = page.locator('.toast[data-tone="note"]');
@@ -331,7 +331,7 @@ async function dropFromDesktop(page: Page, target: Locator, path: string): Promi
   await session.detach();
 }
 
-test("a model file dropped on the library or the side panel is imported and held, and a dropped folder says to drop the files inside it", async ({
+test("a model file dropped on the library or the side panel is imported and held, and a dropped folder named like a BlueBrick map opens as a club folder, not as a map", async ({
   page,
 }, info) => {
   const editor = await EditorPage.open(page);
@@ -348,10 +348,9 @@ test("a model file dropped on the library or the side panel is imported and held
   expect(await editor.poses()).toEqual([]);
 
   await dropFromDesktop(page, page.locator("canvas.scene"), info.outputPath("My maps.bbm"));
-  await expect(page.locator(".toast").last()).toContainText(
-    "Import My maps.bbm: folders can't be imported",
-    { timeout: 60_000 },
-  );
+  const club = page.locator(".club-library");
+  await expect(club.locator(".club-folder")).toHaveText("My maps.bbm", { timeout: 60_000 });
+  await expect(club.locator('[data-club-path="my-shed.ldr"]')).toHaveCount(1);
 
   const shed = info.outputPath("my-shed-wall.ldr");
   await writeFile(shed, smallWall("my-shed-wall.ldr", 6));
@@ -368,7 +367,7 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   const editor = await EditorPage.open(page);
   await chooseFromFileMenu(page, "show-starters");
   const welcome = page.locator(".welcome");
-  await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd) or Studio (.io) file");
+  await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd, .dat) or Studio (.io) file");
 
   const fromWelcome = await fileChooserOpenedBy(page, () =>
     welcome.locator('[data-action="import-model"]').click(),

@@ -153,6 +153,19 @@ impl State {
         }
     }
 
+    pub fn rest_withhold(&mut self, handle: u32, placements: usize) -> i32 {
+        let Some(staged) = self.words.get(..placements) else {
+            return BAD_STAGING;
+        };
+        match self.rests.index_mut(handle) {
+            None => UNKNOWN_RESTS,
+            Some(index) => {
+                index.withhold(staged.iter().map(|&word| PlacementId(word)));
+                0
+            }
+        }
+    }
+
     pub fn rest_clear(&mut self, handle: u32) -> i32 {
         match self.rests.index_mut(handle) {
             None => UNKNOWN_RESTS,

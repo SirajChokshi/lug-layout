@@ -89,37 +89,6 @@ pub fn world_bounds(matrix: &Affine, local: Bounds) -> Bounds {
     enclose(corners(matrix, local))
 }
 
-pub fn overlapping_graph(
-    bounds: &[Bounds],
-    mut connected: impl FnMut(usize, usize) -> bool,
-) -> Vec<Vec<usize>> {
-    let mut order: Vec<usize> = (0..bounds.len()).collect();
-    order.sort_unstable_by(|&a, &b| bounds[a][0][0].total_cmp(&bounds[b][0][0]).then(a.cmp(&b)));
-    let mut neighbours = vec![Vec::new(); bounds.len()];
-    let mut link = |a: usize, b: usize| {
-        let (own, other) = (&bounds[a], &bounds[b]);
-        let separated =
-            (0..3).any(|axis| own[1][axis] < other[0][axis] || other[1][axis] < own[0][axis]);
-        let (i, j) = (a.min(b), a.max(b));
-        if !separated && connected(i, j) {
-            neighbours[i].push(j);
-            neighbours[j].push(i);
-        }
-    };
-    for (at, &a) in order.iter().enumerate() {
-        for &b in order[at + 1..]
-            .iter()
-            .take_while(|&&b| bounds[b][0][0] <= bounds[a][1][0])
-        {
-            link(a, b);
-        }
-    }
-    for adjacent in &mut neighbours {
-        adjacent.sort_unstable();
-    }
-    neighbours
-}
-
 const PLAN_AXES: [usize; 2] = [0, 2];
 
 pub fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
@@ -199,7 +168,7 @@ pub fn component(
             }
         }
     }
-    members.sort_unstable();
+    brick_math::sort(&mut members);
     members
 }
 
@@ -246,4 +215,35 @@ pub fn guide_frame(front: Vec3, rear: Vec3) -> PlanFrame {
         cos: forward[0] / plan_length,
         sin: forward[2] / plan_length,
     }
+}
+
+pub fn overlapping_graph(
+    bounds: &[Option<Bounds>],
+    mut connected: impl FnMut(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut order: Vec<(usize, &Bounds)> = bounds
+        .iter()
+        .enumerate()
+        .filter_map(|(i, bound)| bound.as_ref().map(|bound| (i, bound)))
+        .collect();
+    order.sort_unstable_by(|(a, x), (b, y)| x[0][0].total_cmp(&y[0][0]).then(a.cmp(b)));
+    let mut neighbours = vec![Vec::new(); bounds.len()];
+    for (at, &(a, own)) in order.iter().enumerate() {
+        for &(b, other) in order[at + 1..]
+            .iter()
+            .take_while(|(_, other)| other[0][0] <= own[1][0])
+        {
+            let (i, j) = (a.min(b), a.max(b));
+            let overlap =
+                (0..3).all(|axis| own[0][axis] <= other[1][axis] && other[0][axis] <= own[1][axis]);
+            if overlap && connected(i, j) {
+                neighbours[i].push(j);
+                neighbours[j].push(i);
+            }
+        }
+    }
+    for adjacent in &mut neighbours {
+        adjacent.sort_unstable();
+    }
+    neighbours
 }

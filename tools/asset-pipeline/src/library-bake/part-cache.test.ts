@@ -126,7 +126,13 @@ it("reuses verified parts, rebuilds changed dependencies and damaged outputs, an
       { encoding: "utf8" },
     );
     if (result.status !== 0) throw new Error(result.stderr);
-    const pin = await assembleLibraryBake({ build, out, source: SOURCE, options: OPTIONS });
+    const pin = await assembleLibraryBake({
+      build,
+      out,
+      source: SOURCE,
+      options: OPTIONS,
+      packs: { town: { parts: ["ldraw:a", "ldraw:b"], outsideBundle: ["ldraw:b"] } },
+    });
     expect(pin.parts).toBe((await readdir(join(lib, "parts"))).length);
     if (!cached) return 0;
     await copyFile(join(build, "part-cache"), manifest);

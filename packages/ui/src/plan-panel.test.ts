@@ -90,6 +90,13 @@ function verdictText(): string | null | undefined {
   return document.querySelector("[data-plan-verdict-text]")?.textContent;
 }
 
+async function focusAfterPressing(button: HTMLElement): Promise<string | null | undefined> {
+  button.focus();
+  fireEvent.click(button);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  return document.activeElement?.textContent;
+}
+
 function renderPanel(
   container: Container,
   held: HeldItemView | null = null,
@@ -194,6 +201,74 @@ it("commits a typed table size on Enter or blur, keeps the typed text while the 
     { edits: 2, widthMm: 640, depthMm: 256, heightMm: 750, fields: ["80", "64", "25.6", "75"] },
     { edits: 2, widthMm: 640, depthMm: 256, heightMm: 750, fields: ["80", "64", "25.6", "75"] },
     { edits: 3, widthMm: 640, depthMm: 256, heightMm: 900, fields: ["80", "64", "25.6", "90"] },
+  ]);
+});
+
+it("shows and takes a table's distance from the left and back walls by the plan's rooms, so a table dropped past the walls and put back reads as it did, a typed distance reads back as typed with no other table moved; a plan with no rooms reads from its own edges", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4096,
+    roomDepthMm: 4096,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const hall = { x: 0, z: 0, width: 4096, depth: 4096 };
+  const roomId = plans.addVenueItem(planId, "rooms", { name: "Room 1", rect: hall });
+  const tableId = plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 64, z: 64, width: 1024, depth: 512 },
+    heightMm: 750,
+  });
+  const beside = plans.addTable(planId, {
+    name: "Table 2",
+    rect: { x: 2048, z: 1024, width: 1024, depth: 512 },
+    heightMm: 750,
+  });
+  renderPanel(container);
+  const from = (wall: string, id = tableId) => namedField(`${id}-${wall}-cm`).value;
+  const read = () => [from("x"), from("z"), from("x", beside), from("z", beside)];
+  const inWorld = () => plans.regionView(planId).tables.map(({ surface }) => surface);
+  const [start, besideStart] = inWorld();
+  if (!start) throw new Error("the plan has no table");
+
+  const seen = { drawn: read(), past: [""], putBack: [""], typed: [""], noRooms: [""] };
+  act(() =>
+    plans.placeTable(planId, tableId, {
+      minX: start.minX - 320,
+      minZ: start.minZ - 320,
+      maxX: start.maxX - 320,
+      maxZ: start.maxZ - 320,
+    }),
+  );
+  seen.past = read();
+  act(() => plans.placeTable(planId, tableId, start));
+  seen.putBack = read();
+  expect(inWorld()).toEqual([start, besideStart]);
+  for (const [name, value] of [
+    [`${tableId}-x-cm`, "100"],
+    [`${tableId}-z-studs`, "25"],
+  ] as const) {
+    fireEvent.change(namedField(name), { target: { value } });
+    fireEvent.keyDown(namedField(name), { key: "Enter" });
+  }
+  seen.typed = read();
+  const [typed, besideTyped] = inWorld();
+  act(() => plans.removeVenueItem(planId, "rooms", roomId));
+  seen.noRooms = read();
+
+  expect(seen).toEqual({
+    drawn: ["6.4", "6.4", "204.8", "102.4"],
+    past: ["-6.4", "-6.4", "204.8", "102.4"],
+    putBack: ["6.4", "6.4", "204.8", "102.4"],
+    typed: ["100", "20", "204.8", "102.4"],
+    noRooms: ["125.6", "45.6", "230.4", "128"],
+  });
+  expect([typed?.minX, typed?.minZ, besideTyped]).toEqual([
+    lduFromMm(1000),
+    lduFromMm(200),
+    besideStart,
   ]);
 });
 
@@ -473,6 +548,10 @@ function addTableHint(): string | null | undefined {
   return document.querySelector("[data-add-table-hint]")?.textContent;
 }
 
+function addTableRefused(): string | null | undefined {
+  return document.querySelector("[data-add-table-hint]")?.getAttribute("data-refused");
+}
+
 it("says the room's floor has no free spot when Add table can't place a table inside its walls, and goes back to its usual line once the plan's tables change", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -539,6 +618,51 @@ it("puts each new obstacle on the first free floor from the back wall, clear of 
       [2304, 0, 400],
     ],
     crowded: [0, 0, 400],
+  });
+});
+
+it("drops the note that the room's floor has no free spot once a room is added, as it asks, or a table is made smaller, though the number of tables is the same", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 512, depth: 256 },
+  });
+  renderPanel(container);
+  const pressedThen = (edit: () => void) => {
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+    const pressed = addTableRefused();
+    act(edit);
+    return {
+      pressed,
+      edited: addTableRefused(),
+      tables: plans.plans()[0]?.footprint.tables.length,
+    };
+  };
+
+  const smallerTable = pressedThen(() =>
+    plans.updateTable(planId, tableId, { rect: { x: 0, z: 0, width: 256, depth: 256 } }),
+  );
+  act(() => plans.updateTable(planId, tableId, { rect: { x: 0, z: 0, width: 512, depth: 256 } }));
+  const roomAdded = pressedThen(() =>
+    plans.addVenueItem(planId, "rooms", {
+      name: "Room 2",
+      rect: { x: 512, z: 0, width: 4000, depth: 3000 },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+
+  expect({
+    smallerTable,
+    roomAdded,
+    hint: addTableHint(),
+    tables: plans.plans()[0]?.footprint.tables.length,
+  }).toEqual({
+    smallerTable: { pressed: "true", edited: "false", tables: 1 },
+    roomAdded: { pressed: "true", edited: "false", tables: 1 },
+    hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+    tables: 2,
   });
 });
 
@@ -775,7 +899,9 @@ it("lists a plan's checks in Checks and not again in the Plan panel, which goes 
     inChecks: document.querySelector("details.layout-checks .plan-checks") !== null,
     inPlan: document.querySelector("details.plan-panel .plan-checks") !== null,
     order: Array.from(
-      document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
+      document.querySelectorAll(
+        "details.plan-panel h3, details.plan-panel .inspector-section-body > .plan-actions button",
+      ),
       (element) => (element.textContent ?? "").split(":")[0],
     ),
   }).toEqual({
@@ -809,6 +935,89 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
     tone: "plan-warnings",
   });
 });
+
+it.each([
+  { action: "add-rooms", list: "rooms", names: ["Room 2", "Room 1"] },
+  { action: "add-obstacles", list: "obstacles", names: ["Obstacle 2", "Obstacle 1"] },
+] as const)(
+  "names a new item in the plan's $list after the lowest number not in use, so removing one never leaves two of one name",
+  ({ action, list, names }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    renderPanel(container);
+    const add = () => {
+      const button = document.querySelector(`[data-action="${action}"]`);
+      if (!button) throw new Error(`no ${action} button`);
+      fireEvent.click(button);
+    };
+    add();
+    add();
+    act(() => plans.removeVenueItem(planId, list, plans.plans()[0]?.footprint[list][0]?.id ?? ""));
+    add();
+
+    expect(plans.plans()[0]?.footprint[list].map((item) => item.name)).toEqual(names);
+  },
+);
+
+function cannotPress(button: HTMLButtonElement): boolean {
+  return button.disabled || button.closest("fieldset")?.disabled === true;
+}
+
+const ON_TABLES = {
+  overhangMm: 0,
+  overhangShownMm: 0,
+  nearestTableMm: 0,
+  entirelyOffTables: false,
+  offTableMm2: 0,
+} as const;
+const OPEN_END: PlanIssue = {
+  ...ON_TABLES,
+  rule: "trackOpenEnd",
+  severity: "error",
+  placements: [{ chunkKey: 0, slot: 0 }],
+  message: "Open track end",
+  end: { x: 100, z: 100 },
+};
+const REVERSING_LOOP: PlanIssue = {
+  ...ON_TABLES,
+  rule: "trackReversing",
+  severity: "warning",
+  placements: [{ chunkKey: 0, slot: 1 }],
+  message: "Reversing loop",
+  loop: { pieces: [[0, 0, 0, 20, 8, 20]], isolated: false },
+};
+
+it.each([{ readOnly: false }, { readOnly: true }])(
+  "lets a plan's track ends and loops be marked and unmarked only when the world can be edited, and its issues always be shown: read-only $readOnly",
+  ({ readOnly }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 0, z: 0 }, "dead-end");
+    vi.spyOn(plans, "issues").mockReturnValue([OPEN_END, REVERSING_LOOP]);
+    vi.spyOn(plans, "isolatedLoops").mockReturnValue([
+      { pieces: [[40, 0, 0, 60, 8, 20]], stale: true },
+    ]);
+    renderPanel(container, null, readOnly);
+
+    const buttons = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".plan-checks .plan-end-actions button, .plan-checks button.plan-issue",
+      ),
+    ];
+    expect(buttons.map((button) => [button.textContent, cannotPress(button)])).toEqual([
+      ["Continues to the next module", readOnly],
+      ["Unmark", readOnly],
+      ["Error Open track end", false],
+      ["Continues to the next module", readOnly],
+      ["Dead end by design", readOnly],
+      ["Unmark", readOnly],
+      ["Warning Reversing loop", false],
+      ["Mark as isolated (insulated section or auto-reverser)", readOnly],
+    ]);
+  },
+);
 
 function PrintRequests({ children }: { readonly children: ReactNode }) {
   const [count, setCount] = useState(0);
@@ -1001,6 +1210,59 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
   }).toEqual({ scrolled: [], focused: find });
 });
 
+function underlayProblemShown(): boolean {
+  return document.querySelector("[data-underlay-problem]") !== null;
+}
+
+it("leaves a refused floor plan's problem behind when another world opens", async () => {
+  const container = clientContainer();
+  const editor = container.get(EDITOR);
+  const atRest = editor.snapshot();
+  const inWorld = (id: string) => () => ({
+    ...atRest,
+    world: {
+      id,
+      name: id,
+      placements: 0,
+      track: 0,
+      shards: 0,
+      save: "saved" as const,
+      pinnedBundleVersion: "test",
+      openMs: 0,
+      newerStations: false,
+    },
+  });
+  const snapshot = vi.spyOn(editor, "snapshot").mockImplementation(inWorld("spring"));
+  const panel = () =>
+    createElement(PlanPanel, {
+      camera: container.get(EDITOR_CAMERA),
+      editor,
+      drawing: false,
+      drawingAisles: false,
+      held: null,
+      fillGridStuds: 8,
+      plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
+      sheets: container.get(PLAN_SHEET_SERVICE),
+      sheetSets: container.get(SHEET_SETS),
+      underlay: container.get(UNDERLAY_SERVICE),
+      ready: true,
+      readOnly: false,
+      armedType: null,
+    });
+  const { rerender } = render(panel());
+  const notes = new File([], "notes.txt");
+  Object.defineProperty(notes, "arrayBuffer", { value: async () => new ArrayBuffer(0) });
+  fireEvent.change(screen.getByLabelText("Choose a PNG or JPEG floor plan"), {
+    target: { files: [notes] },
+  });
+  await waitFor(() => expect(underlayProblemShown()).toBe(true));
+
+  snapshot.mockImplementation(inWorld("autumn"));
+  rerender(panel());
+  expect(underlayProblemShown()).toBe(false);
+});
+
 function tablesOwnedRow(): Element | null {
   return document.querySelector('[data-check="tablesOwned"]');
 }
@@ -1053,10 +1315,11 @@ it("names each plan in its own Checks status", () => {
   plans.activatePlan(annex);
   renderPanel(container);
 
-  expect({ annex: statusOf("Annex"), plan1: statusOf("Plan 1") }).toEqual({
+  const both = {
     annex: "Annex rules: Buildable as planned",
     plan1: "Plan 1 rules: 1 error",
-  });
+  };
+  expect({ annex: statusOf("Annex"), plan1: statusOf("Plan 1") }).toEqual(both);
 });
 
 function offTheTables(slot: number, entirely: boolean): PlanIssue {
@@ -1130,4 +1393,46 @@ it("folds the placements standing entirely off the tables into one row that sele
     ],
     shown: [],
   });
+});
+
+it("moves focus to what is left of the Plan section when a pressed Remove or Delete plan goes, instead of dropping it", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+  const room = await focusAfterPressing(
+    within(screen.getByRole("group", { name: "Room 1" })).getByRole("button", { name: "Remove" }),
+  );
+  const table = await focusAfterPressing(
+    within(screen.getByRole("group", { name: /Table 1$/u })).getByRole("button", {
+      name: "Remove",
+    }),
+  );
+  const plan = await focusAfterPressing(screen.getByRole("button", { name: "Delete plan" }));
+
+  expect({ room, table, plan }).toEqual({
+    room: "Add room",
+    table: "Draw tables (B)",
+    plan: "Plan",
+  });
+});
+
+it("adds an aisle inside the room without drawing it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add aisle" }));
+
+  expect(
+    plans.plans()[0]?.footprint.aisles.map(({ name, side, rect }) => ({ name, side, rect })),
+  ).toEqual([
+    {
+      name: "Aisle 1",
+      side: "crew",
+      rect: { x: 0, z: 2000, width: 4000, depth: 1000 },
+    },
+  ]);
+  expect(screen.getByRole("button", { name: "Draw aisles" })).toBeTruthy();
 });

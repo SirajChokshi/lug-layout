@@ -14,7 +14,7 @@ import { expect, it, vi } from "vitest";
 import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { placeAt } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -45,6 +45,7 @@ const NEW_STUD_DX = [0, 20, 20, 0, -20, -20, -20, 0, 20];
 const NEW_STUD_DZ = [0, 0, 20, 20, 20, 0, -20, -20, -20];
 const NEW_STUD_WINDOWS = 5;
 const NEW_STUD_WARM_WINDOWS = 12;
+const NEW_STUD_SETTLING_WINDOWS = 64;
 const NEW_STUD_WINDOW_MOVES = 450;
 const NEW_STUD_BUDGET_MS = 180_000;
 
@@ -141,7 +142,7 @@ async function startEditor() {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -185,8 +186,26 @@ function unsettled(placement: PlacementHover | null | undefined): boolean {
   return placement?.settled === false || placement?.turnSettled === false;
 }
 
-function medianOf(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+function settledAtEnd(values: ReadonlyArray<number>): boolean {
+  if (values.length < NEW_STUD_WINDOWS) return false;
+  const last = values.length - 1;
+  for (let back = 1; back < NEW_STUD_WINDOWS; back++) {
+    if (values[last - back] !== values[last]) return false;
+  }
+  return true;
+}
+
+type MoveTally = { unsettled: number; liftedPerMove: number };
+
+function distinctTallies(tallies: ReadonlyArray<MoveTally>): MoveTally[] {
+  const distinct: MoveTally[] = [];
+  for (const tally of tallies) {
+    const seen = distinct.some(
+      (kept) => kept.unsettled === tally.unsettled && kept.liftedPerMove === tally.liftedPerMove,
+    );
+    if (!seen) distinct.push(tally);
+  }
+  return distinct;
 }
 
 async function newStudLiftReading() {
@@ -216,8 +235,8 @@ async function newStudLiftReading() {
   };
   const lifting: number[] = [];
   const bare: number[] = [];
-  const liftTallies: Array<{ unsettled: number; liftedPerMove: number }> = [];
-  const bareTallies: Array<{ unsettled: number; liftedPerMove: number }> = [];
+  const liftTallies: MoveTally[] = [];
+  const bareTallies: MoveTally[] = [];
   const tally = (x: number, z: number, bytes: number[], tallies: typeof liftTallies) => {
     counted.moves = 0;
     counted.unsettled = 0;
@@ -238,19 +257,24 @@ async function newStudLiftReading() {
       movesAround(OFF_THE_PLATE_SEAMS_LDU, OFF_THE_PLATE_SEAMS_LDU);
       movesAround(BARE_TABLE_LDU, BARE_TABLE_LDU);
     }
-    for (let window = 0; window < NEW_STUD_WINDOWS; window++) {
+    for (let window = 0; !settledAtEnd(lifting) || !settledAtEnd(bare); window++) {
+      if (window === NEW_STUD_SETTLING_WINDOWS) {
+        throw new Error(
+          `no ${NEW_STUD_WINDOWS} windows in a row read the same over the plates and over the bare table: ${lifting.join(", ")} and ${bare.join(", ")}`,
+        );
+      }
       tally(OFF_THE_PLATE_SEAMS_LDU, OFF_THE_PLATE_SEAMS_LDU, lifting, liftTallies);
       tally(BARE_TABLE_LDU, BARE_TABLE_LDU, bare, bareTallies);
     }
   } finally {
     performance.now = clock;
   }
-  const apart = (medianOf(lifting) - medianOf(bare)) / NEW_STUD_WINDOW_MOVES;
+  const apart = ((lifting.at(-1) ?? 0) - (bare.at(-1) ?? 0)) / NEW_STUD_WINDOW_MOVES;
   return {
     layout: editor.snapshot().engine.layout.state,
     wholeBytesPerMoveOverBareTable: Math.max(0, Math.floor(apart)),
-    overPlates: liftTallies,
-    overBareTable: bareTallies,
+    overPlates: distinctTallies(liftTallies),
+    overBareTable: distinctTallies(bareTallies),
   };
 }
 
@@ -258,14 +282,8 @@ function settledReading() {
   return {
     layout: "loaded",
     wholeBytesPerMoveOverBareTable: 0,
-    overPlates: Array.from({ length: NEW_STUD_WINDOWS }, () => ({
-      unsettled: 0,
-      liftedPerMove: 4,
-    })),
-    overBareTable: Array.from({ length: NEW_STUD_WINDOWS }, () => ({
-      unsettled: 0,
-      liftedPerMove: 0,
-    })),
+    overPlates: [{ unsettled: 0, liftedPerMove: 4 }],
+    overBareTable: [{ unsettled: 0, liftedPerMove: 0 }],
   };
 }
 

@@ -1,0 +1,322 @@
+import { STUD_LDU } from "@brr/math";
+import { INDEXED_DB, WORLD_LOCKS, WORLD_REPOSITORY, type IWorldLocks } from "@brr/storage";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, expect, it, vi } from "vitest";
+import { LAYOUT_PENDING } from "../layout/layout-link.ts";
+import { LAYOUT_LINK, WORLD_SESSION } from "../tokens.ts";
+import { startAimedEditor } from "./aimed-editor.test-support.ts";
+import { chosen } from "./editor-choice.test-support.ts";
+import { Editor } from "./editor.ts";
+import { trackToolId } from "./track-edit-session.ts";
+import { WorldSession } from "./world-session.ts";
+
+const TIMEOUT_MS = 120_000;
+const disposals: Array<() => void> = [];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dispose of disposals.splice(0)) dispose();
+  vi.unstubAllGlobals();
+});
+
+async function turns(): Promise<void> {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function queuedUndo() {
+  const {
+    container,
+    editor: opened,
+    backend,
+  } = await startAimedEditor((bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    const locks = bound.get(WORLD_LOCKS);
+    const transferable: IWorldLocks = {
+      async hold(id) {
+        const lease = await locks.hold(id);
+        return {
+          get exclusive() {
+            return lease.exclusive;
+          },
+          canHandOver: true,
+          get whenExclusive() {
+            return lease.whenExclusive;
+          },
+          get whenLost() {
+            return lease.whenLost;
+          },
+          handBack: () => lease.handBack(),
+          release: () => lease.release(),
+        };
+      },
+    };
+    bound.rebind(WORLD_LOCKS).toConstantValue(transferable);
+  });
+  const session = container.get(WORLD_SESSION);
+  if (!(opened instanceof Editor) || !(session instanceof WorldSession)) {
+    throw new Error("the editor and world session are bound to other classes");
+  }
+  const editor = opened;
+  disposals.push(() => editor.dispose());
+  await chosen(editor, trackToolId("ldraw:74746"));
+  editor.setTrackBuildPiers(false);
+  backend.aim(-48 * STUD_LDU, 0);
+  editor.pointerMove(0, 0);
+  expect(editor.dragStart(0, 0)).toBe(true);
+  backend.aim(48 * STUD_LDU, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  editor.dropTrackEnd();
+  await chosen(editor, null);
+  expect(await session.saveWorld()).toBe(true);
+  if (editor.snapshot().unsavedEdits || editor.snapshot().world?.save !== "saved") {
+    await new Promise<void>((resolve) => {
+      const stop = editor.subscribe(() => {
+        const snapshot = editor.snapshot();
+        if (snapshot.unsavedEdits || snapshot.world?.save !== "saved") return;
+        stop();
+        resolve();
+      });
+    });
+  }
+  const id = editor.snapshot().world?.id ?? "";
+  const repository = container.get(WORLD_REPOSITORY);
+  const storedTrack = async (): Promise<number> => {
+    const stored = await repository.read(id);
+    if (!stored.ok) throw new Error("the world couldn't be read");
+    return stored.value.manifest.track;
+  };
+  const track = await storedTrack();
+  expect(track).toBeGreaterThan(0);
+
+  let held = true;
+  const replay = editor["replay"].bind(editor);
+  vi.spyOn(editor as unknown as { replay: typeof replay }, "replay").mockImplementation(
+    (...args) => {
+      if (held) throw LAYOUT_PENDING;
+      replay(...args);
+    },
+  );
+  editor.undo(0);
+  await turns();
+  const link = container.get(LAYOUT_LINK);
+  return {
+    container,
+    editor,
+    session,
+    repository,
+    id,
+    track,
+    storedTrack,
+    release: () => {
+      held = false;
+      editor["layoutAnswered"]();
+    },
+    fail: () => link["workerFailed"]("the layout engine stopped"),
+  };
+}
+
+function observed<T>(promise: Promise<T>): { done: boolean; result: Promise<T> } {
+  const state = { done: false, result: promise };
+  void promise.then(
+    () => {
+      state.done = true;
+    },
+    () => {
+      state.done = true;
+    },
+  );
+  return state;
+}
+
+it(
+  "keeps a world unsaved while an edit is queued and saves that edit before switching worlds",
+  async () => {
+    const world = await queuedUndo();
+    expect(world.editor.snapshot()).toMatchObject({
+      unsavedEdits: true,
+      world: { save: "saving" },
+    });
+    const switching = observed(world.editor.newWorld("Second"));
+    await turns();
+    expect(switching.done).toBe(false);
+    expect(world.editor.snapshot().world?.id).toBe(world.id);
+
+    world.release();
+    expect(await switching.result).toBe(true);
+    expect(world.editor.snapshot().world?.id).not.toBe(world.id);
+    expect(await world.storedTrack()).toBe(0);
+    expect(await world.editor.openWorld(world.id)).toBe(true);
+    expect(world.editor.snapshot().world?.track).toBe(0);
+  },
+  TIMEOUT_MS,
+);
+
+it.each(["version", "archive", "LDraw", "handoff"] as const)(
+  "waits for a queued edit to apply and save before completing %s",
+  async (action) => {
+    const world = await queuedUndo();
+    const { editor, session, repository, id } = world;
+    const run = async (): Promise<number> => {
+      switch (action) {
+        case "version": {
+          if (!(await session.saveVersion("After undo"))) {
+            throw new Error("the version wasn't saved");
+          }
+          const version = (await repository.versions(id)).at(-1);
+          if (!version) throw new Error("no version was saved");
+          const read = await repository.readVersion(id, version.version);
+          if (!read.ok) throw new Error("the version couldn't be read");
+          return read.value.manifest.track;
+        }
+        case "archive": {
+          const exported = await editor.exportWorld();
+          const read = await repository.readArchive(exported.bytes);
+          if (!read.ok) throw new Error("the export couldn't be read");
+          return read.value.manifest.track;
+        }
+        case "LDraw": {
+          const exported = await editor.exportLdraw();
+          return new TextDecoder()
+            .decode(exported.bytes)
+            .split("\n")
+            .filter((line) => line.startsWith("1 ")).length;
+        }
+        case "handoff": {
+          const lease = session["lease"];
+          if (!lease) throw new Error("the world has no lease");
+          session["heard"](id, lease, "edit-wanted", "another tab");
+          await session["fileQueue"];
+          if (!session.view().readOnly) throw new Error("editing wasn't handed to the other tab");
+          return world.storedTrack();
+        }
+        default: {
+          const unhandled: never = action;
+          throw new Error(`unhandled action ${String(unhandled)}`);
+        }
+      }
+    };
+    const running = observed(run());
+    await turns();
+    expect(running.done).toBe(false);
+    expect(session.view().readOnly).toBe(false);
+    world.release();
+    expect(await running.result).toBe(0);
+    expect(await world.storedTrack()).toBe(0);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "refuses to switch, hand off, save versions, or export queued edits after the layout worker stops",
+  async () => {
+    const world = await queuedUndo();
+    const { editor, session, repository, id } = world;
+    const switching = editor.newWorld("Second");
+    await turns();
+    world.fail();
+
+    expect(await switching).toBe(false);
+    expect(editor.snapshot()).toMatchObject({
+      unsavedEdits: true,
+      world: { id, save: "failed" },
+    });
+    expect(await session.saveVersion("Incomplete")).toBe(false);
+    expect(await repository.versions(id)).toEqual([]);
+    await expect(editor.exportWorld()).rejects.toThrow("the layout engine stopped");
+    await expect(editor.exportLdraw()).rejects.toThrow("the layout engine stopped");
+
+    const lease = session["lease"];
+    if (!lease) throw new Error("the world has no lease");
+    session["heard"](id, lease, "edit-wanted", "another tab");
+    await session["fileQueue"];
+    expect(session.view().readOnly).toBe(false);
+    expect(await world.storedTrack()).toBe(world.track);
+
+    expect(await session.saveWorld()).toBe(false);
+    expect(await editor.newWorld("Third")).toBe(false);
+    expect(session.view().fileError).toContain("reload the page");
+    expect(editor.snapshot()).toMatchObject({
+      unsavedEdits: true,
+      world: { id, save: "failed" },
+    });
+  },
+  TIMEOUT_MS,
+);
+
+async function heldBehindQueuedUndo() {
+  const world = await queuedUndo();
+  const stored = await world.repository.read(world.id);
+  if (!stored.ok) throw new Error("the world couldn't be read");
+  const { shards } = stored.value;
+  expect(shards.length).toBeGreaterThan(0);
+  const holding = observed(world.editor.holdKit("Yard", { shards, builders: [] }));
+  await turns();
+  expect(holding.done).toBe(false);
+  return { ...world, holding };
+}
+
+it(
+  "ends a kit's wait for the layout engine once the engine has stopped for good, whether it was already waiting or asks afterwards",
+  async () => {
+    const world = await heldBehindQueuedUndo();
+    const stored = await world.repository.read(world.id);
+    if (!stored.ok) throw new Error("the world couldn't be read");
+    world.fail();
+    const refused = [
+      {
+        path: "Yard",
+        message: "The layout engine stopped. Reload the page to keep building.",
+      },
+    ];
+    expect(await world.holding.result).toEqual(refused);
+    expect(
+      await world.editor.holdKit("Yard", { shards: stored.value.shards, builders: [] }),
+    ).toEqual(refused);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "ends a kit's wait for the layout engine when the world it was meant for is replaced",
+  async () => {
+    const world = await heldBehindQueuedUndo();
+    expect(await world.editor.discardUnsavedEdits()).toBe(true);
+    const issues = await world.holding.result;
+    expect(issues.map(({ message }) => message)).toEqual([
+      expect.stringContaining("another world was opened"),
+    ]);
+    expect(world.editor.snapshot().world?.track).toBe(world.track);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "drops a queued edit that fails, says so, and still applies the edits queued behind it",
+  async () => {
+    const world = await heldBehindQueuedUndo();
+    const raised: unknown[] = [];
+    const later = globalThis.queueMicrotask;
+    vi.stubGlobal("queueMicrotask", (run: () => void) =>
+      later(() => {
+        try {
+          run();
+        } catch (error) {
+          raised.push(error);
+        }
+      }),
+    );
+    const failure = new Error("the undo failed");
+    vi.spyOn(world.editor as unknown as { replay: () => void }, "replay").mockImplementation(() => {
+      throw failure;
+    });
+    world.release();
+    expect(await world.holding.result).toEqual([]);
+    await turns();
+    expect(raised).toEqual([failure]);
+    expect(world.editor.queuedEditsWaiting()).toBe(false);
+    expect(await world.session.saveWorld()).toBe(true);
+    expect(await world.storedTrack()).toBe(world.track);
+  },
+  TIMEOUT_MS,
+);

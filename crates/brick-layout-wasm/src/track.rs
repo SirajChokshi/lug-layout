@@ -1,14 +1,18 @@
+use brick_geom::cover::{Cover, Rect as CoverRect};
+use brick_layout::carry::{tables_holding, TableSubject};
+use brick_layout::table_seam::Seam;
 use brick_math::zeta16::Pose16;
 use lug_engine::track::branch_side::{
     same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
 };
 use lug_engine::track::plan_room::{laid_room, on_one_table};
 use lug_engine::track::plan_track::{
-    laid_findings, laid_outline_reach, laid_place, laid_reach, laid_seams, Axis as PlanAxis,
-    Edge as PlanEdge, LaidPiece, Outline as PlanOutline, OutlineEdge as PlanOutlineEdge,
-    PlanRegion, Reach as PlanReach, Rect as PlanRect,
+    laid_findings, laid_outline_reach, laid_place, laid_reach, laid_run_moves, laid_seams,
+    Axis as PlanAxis, Edge as PlanEdge, LaidPiece, MoveFinding, Outline as PlanOutline,
+    OutlineEdge as PlanOutlineEdge, PlanRegion, Reach as PlanReach, Rect as PlanRect, RunMoves,
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
+use lug_engine::track::table_drag::{moved_marks, EndPiece};
 use lug_engine::track::{
     beside_sites, branch_end, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
     rests_on_studded_top, run_clear, yard_ladder, Algebraic, ArrangedPiece, Arrangement,
@@ -21,7 +25,7 @@ use lug_engine::track::{
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
-use crate::state::State;
+use crate::state::{OverAim, State};
 use crate::STATE;
 
 pub const AIM_OPEN_GROUND: u32 = 0;
@@ -42,7 +46,7 @@ const CLEARING_ASKED: u32 = 1;
 pub const UNKNOWN_CLEARANCE: i32 = -40;
 pub const UNKNOWN_KIT: i32 = -41;
 pub const UNKNOWN_CLOSURE: i32 = -42;
-pub const BAD_TRACK_STAGING: i32 = -43;
+pub use crate::state::BAD_TRACK_STAGING;
 pub const CELL_OUT_OF_RANGE: i32 = -44;
 pub const NOTHING_ASKED: i32 = -45;
 pub const FRAME_NOT_IN_KIT: i32 = -46;
@@ -90,6 +94,7 @@ pub(crate) struct Job {
     pub(crate) clearance: u32,
     pub(crate) studless_tops: u32,
     pub(crate) work: Work,
+    pub(crate) saved: lug_engine::track::ClearanceTail,
 }
 
 pub(crate) enum Work {
@@ -111,6 +116,8 @@ pub struct Tracks {
     pub(crate) ramp_covering: Vec<i32>,
     pub(crate) insertions: Option<Insertions>,
     pub(crate) outer_loops: OuterLoops,
+    pub(crate) stroke_lines: lug_engine::track::stroke_lines::StrokeLines,
+    pub(crate) held_models: lug_engine::track::held_models::HeldModels,
 }
 
 pub(crate) fn taken<T>(
@@ -492,10 +499,13 @@ const UNMATCHED: u32 = 0;
 const SWAPPED: u32 = 1;
 const SWAP_WORDS: usize = 1 + POSE_WORDS + 2;
 
+const SWAP_MIRRORED: u32 = 1;
+
 struct SwapInput {
     fresh_ends: Vec<WidePose>,
     laid_ends: Vec<WidePose>,
     laid: Vec<LaidAt>,
+    mirrored: bool,
 }
 
 impl Staged<'_> {
@@ -537,10 +547,16 @@ fn swap_input(words: &[u32]) -> Option<SwapInput> {
     let laid = (0..count)
         .map(|_| staged.laid_at())
         .collect::<Option<Vec<LaidAt>>>()?;
-    (staged.at == words.len()).then_some(SwapInput {
+    let mirrored = match words.get(staged.at..)? {
+        [] => false,
+        [SWAP_MIRRORED] => true,
+        _ => return None,
+    };
+    Some(SwapInput {
         fresh_ends,
         laid_ends,
         laid,
+        mirrored,
     })
 }
 
@@ -641,7 +657,12 @@ impl State {
         };
         self.out.clear();
         for laid in &input.laid {
-            match exchange.swap(laid) {
+            let swapped = if input.mirrored {
+                exchange.mirrored(laid)
+            } else {
+                exchange.swap(laid)
+            };
+            match swapped {
                 Some(swapped) => {
                     if push_laid(&mut self.out, &swapped).is_none() {
                         return BAD_TRACK_STAGING;
@@ -717,12 +738,17 @@ const PLAN_SEAMS: usize = 1;
 const PLAN_REACH: usize = 2;
 const PLAN_ONE_TABLE: usize = 3;
 const PLAN_PLACE: usize = 4;
+const PLAN_TABLES: usize = 5;
+const PLAN_MARKS: usize = 6;
+const PLAN_RUN_MOVES: usize = 11;
 
 struct PlanInput {
     asks: usize,
     regions: Vec<PlanRegion>,
     outlines: Vec<PlanOutline>,
     pieces: Vec<LaidPiece>,
+    words_read: usize,
+    floats_read: usize,
 }
 
 fn plan_outline(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanOutline> {
@@ -790,7 +816,177 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
         outlines,
         pieces,
         asks,
+        words_read: words.at,
+        floats_read: floats.at,
     })
+}
+
+fn plan_tables(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let [region] = input.regions.as_slice() else {
+        return None;
+    };
+    let mut words = Staged {
+        words: words.get(input.words_read..)?,
+        at: 0,
+    };
+    let mut floats = Floats {
+        floats: floats.get(input.floats_read..)?,
+        at: 0,
+    };
+    let carrying = match words.word()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let count = words.word()?;
+    let on_track = if input.pieces.is_empty() {
+        Vec::new()
+    } else {
+        lug_engine::track::plan_track::tables_under_pieces(region, &input.outlines, &input.pieces)?
+    };
+    let array = |r: PlanRect| [r.min_x, r.min_z, r.max_x, r.max_z];
+    let mut subjects = Vec::new();
+    for _ in 0..count {
+        let footing_count = words.word()?;
+        let kind = words.word()?;
+        let start = words.word()?;
+        let end = words.word()?;
+        let anchor = [floats.float()?, floats.float()?];
+        let footing = repeated(footing_count, || floats.rect())?
+            .into_iter()
+            .map(array)
+            .collect();
+        let min_x = floats.float()?;
+        floats.float()?;
+        let min_z = floats.float()?;
+        let max_x = floats.float()?;
+        floats.float()?;
+        let max_z = floats.float()?;
+        let fallback = match kind {
+            0 | 3 => Some([min_x, min_z, max_x, max_z]),
+            1 | 2 => None,
+            _ => return None,
+        };
+        if start > end {
+            return None;
+        }
+        let covered_tables = on_track
+            .get(start..end)?
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        subjects.push(TableSubject {
+            anchor,
+            footing,
+            fallback,
+            covered_tables,
+        });
+    }
+    if words.at != words.words.len() || floats.at != floats.floats.len() {
+        return None;
+    }
+    let tables: Vec<_> = region.tables.iter().copied().map(array).collect();
+    Some(tables_holding(
+        &tables,
+        region.overhang_ldu,
+        &subjects,
+        carrying,
+    ))
+}
+
+fn plan_run_moves(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let [region] = input.regions.as_slice() else {
+        return None;
+    };
+    let &[along, nearest_only, rects] = words.get(input.words_read..)? else {
+        return None;
+    };
+    let along = match along {
+        0 => PlanAxis::X,
+        1 => PlanAxis::Z,
+        _ => return None,
+    };
+    let (&slack, tail) = floats.get(input.floats_read..)?.split_first()?;
+    let (footing, moves) = tail.split_at_checked((rects as usize).checked_mul(4)?)?;
+    let footing = footing.as_chunks::<4>().0;
+    let subjects: Vec<CoverRect> = footing
+        .iter()
+        .map(|&[min_x, min_z, max_x, max_z]| CoverRect {
+            min_x,
+            min_z,
+            max_x,
+            max_z,
+        })
+        .collect();
+    let stands_off = |tables: &[PlanRect]| {
+        let tables = tables.iter().map(|table| CoverRect {
+            min_x: table.min_x,
+            min_z: table.min_z,
+            max_x: table.max_x,
+            max_z: table.max_z,
+        });
+        Cover::new(tables.collect()).overhangs(&subjects, region.overhang_ldu)
+    };
+    let off_now = !subjects.is_empty() && stands_off(&region.tables);
+    let judge = |moved: &PlanRegion| {
+        let across = moved.seams.iter().any(|seam| {
+            let axis = f64::from(u8::from(seam.along == PlanAxis::Z));
+            Seam::of_edge([axis, seam.line, seam.from, seam.to]).is_crossed_by(footing, slack)
+        });
+        if across {
+            MoveFinding::CrossesSeam
+        } else if !off_now && !subjects.is_empty() && stands_off(&moved.tables) {
+            MoveFinding::OffTables
+        } else {
+            MoveFinding::Fits
+        }
+    };
+    let asked = RunMoves {
+        along,
+        nearest_only: nearest_only != 0,
+        moves,
+    };
+    laid_run_moves(region, &input.outlines, &input.pieces, asked, judge)
+        .map(|found| found.into_iter().map(|finding| finding as u32).collect())
+}
+
+fn plan_marks(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let mut words = Staged {
+        words: words.get(input.words_read..)?,
+        at: 0,
+    };
+    let mut floats = Floats {
+        floats: floats.get(input.floats_read..)?,
+        at: 0,
+    };
+    let translation = [floats.float()?, floats.float()?];
+    let mark_count = floats.whole()?;
+    let marks = repeated(usize::try_from(mark_count).ok()?, || {
+        Some([floats.float()?, floats.float()?])
+    })?;
+    let count = words.word()?;
+    let mut pieces = Vec::new();
+    for _ in 0..count {
+        let moving = match words.word()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let connectors = words.word()?;
+        let placement = words.pose()?;
+        let connectors = repeated(connectors, || words.pose())?;
+        pieces.push(EndPiece {
+            placement,
+            connectors,
+            frame: [floats.float()?, floats.float()?],
+            moving,
+        });
+    }
+    if words.at != words.words.len() || floats.at != floats.floats.len() {
+        return None;
+    }
+    moved_marks(&marks, translation, &pieces)
 }
 
 fn word_signed(word: usize) -> i32 {
@@ -956,6 +1152,43 @@ fn insertion_arrangement(staged: &mut Staged<'_>, model: bool) -> Option<Arrange
 }
 
 impl State {
+    pub fn track_join_targets(&mut self, selected: u32, words: usize) -> i32 {
+        let Some(rest) = self.words.get(..words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(curve) = position_of(rest) else {
+            return BAD_TRACK_STAGING;
+        };
+        let rest = &rest[POSITION_WORDS..];
+        if !rest.len().is_multiple_of(POSE_WORDS) {
+            return BAD_TRACK_STAGING;
+        }
+        let Some(ends) = rest
+            .as_chunks::<POSE_WORDS>()
+            .0
+            .iter()
+            .map(|block| pose_of(block).map(|pose| WidePose::of(&pose)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let selected = (selected != u32::MAX).then_some(selected as usize);
+        let Some(found) = lug_engine::track::join_targets::join_targets(&ends, &curve, selected)
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        for targets in found {
+            self.out.push(targets.len() as u32);
+            for target in targets {
+                let bits = target.distance_ldu.to_bits();
+                self.out
+                    .extend([target.index as u32, bits as u32, (bits >> 32) as u32]);
+            }
+        }
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
     pub fn track_straight_run(&mut self, words: usize) -> i32 {
         let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
             return BAD_TRACK_STAGING;
@@ -996,6 +1229,9 @@ impl State {
             PLAN_REACH => laid_outline_reach(&input.regions, &input.outlines, &input.pieces),
             PLAN_ONE_TABLE => on_one_table(&input.regions, &input.outlines, &input.pieces),
             PLAN_PLACE => laid_place(&input.regions, &input.outlines, &input.pieces),
+            PLAN_TABLES => plan_tables(&input, words, floats),
+            PLAN_MARKS => plan_marks(&input, words, floats),
+            PLAN_RUN_MOVES => plan_run_moves(&input, words, floats),
             _ => None,
         };
         let Some(found) = found else {
@@ -1004,6 +1240,30 @@ impl State {
         self.out.clear();
         self.out.extend(found);
         self.out.len() as i32
+    }
+
+    pub fn curve_outline_crosses_seam(&mut self, words: usize, floats: usize) -> i32 {
+        let (Some(staged), Some(planes)) = (self.words.get(..words), self.floats.get(..floats))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(input) = plan_input(staged, planes) else {
+            return BAD_TRACK_STAGING;
+        };
+        let [region] = input.regions.as_slice() else {
+            return BAD_TRACK_STAGING;
+        };
+        if region.seams.len() != 1 {
+            return BAD_TRACK_STAGING;
+        }
+        match lug_engine::track::plan_track::curve_outline_crosses_seam(
+            &input.regions,
+            &input.outlines,
+            &input.pieces,
+        ) {
+            Some(crosses) => i32::from(crosses),
+            None => BAD_TRACK_STAGING,
+        }
     }
 
     pub fn track_beside(&mut self, start: u32, words: usize) -> i32 {
@@ -1653,28 +1913,30 @@ impl State {
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
             work: Work::Closure(closure),
+            saved: Default::default(),
         };
         slot(&mut self.tracks.jobs, job)
     }
 
+    pub fn closure_clone(&mut self, handle: u32) -> i32 {
+        let Some(job) = get(&self.tracks.jobs, handle) else {
+            return UNKNOWN_CLOSURE;
+        };
+        let Work::Closure(closure) = &job.work else {
+            return UNKNOWN_CLOSURE;
+        };
+        let copy = Job {
+            kit: job.kit,
+            clearance: job.clearance,
+            studless_tops: job.studless_tops,
+            work: Work::Closure(closure.clone()),
+            saved: Default::default(),
+        };
+        slot(&mut self.tracks.jobs, copy)
+    }
+
     pub fn closure_drop(&mut self, handle: u32) {
-        let Tracks {
-            clearances, jobs, ..
-        } = &mut self.tracks;
-        if let Some(entry) = jobs.get_mut(handle as usize) {
-            if let Some(Job {
-                clearance,
-                work: Work::Drag(drag),
-                ..
-            }) = entry
-            {
-                if let Some(held) = clearances
-                    .get_mut(*clearance as usize)
-                    .and_then(Option::as_mut)
-                {
-                    drag.release(held);
-                }
-            }
+        if let Some(entry) = self.tracks.jobs.get_mut(handle as usize) {
             *entry = None;
         }
     }
@@ -1799,6 +2061,12 @@ pub extern "C" fn brr_layout_track_plan(words: usize, floats: usize) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_track_join_targets(selected: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_join_targets(selected, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_track_straight_run(words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_straight_run(words))
 }
@@ -1873,6 +2141,27 @@ pub extern "C" fn brr_layout_track_descent(
 #[no_mangle]
 pub extern "C" fn brr_layout_track_outer_loop_at(cursor_x: i32, cursor_z: i32) -> i32 {
     STATE.with_borrow(|state| state.track_outer_loop_at(cursor_x, cursor_z))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_snap_over(
+    x: i32,
+    z: i32,
+    height: i32,
+    heading: i32,
+    anchor: i32,
+    outlines: usize,
+    floats: usize,
+) -> i32 {
+    let aim = OverAim {
+        x,
+        z,
+        height,
+        heading,
+        anchor,
+    };
+    STATE.with_borrow_mut(|state| state.track_snap_over(&aim, outlines, floats))
 }
 
 #[allow(unsafe_code)]
@@ -2019,6 +2308,12 @@ pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32, skips: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0, skips))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_clone(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_clone(handle))
 }
 
 #[allow(unsafe_code)]

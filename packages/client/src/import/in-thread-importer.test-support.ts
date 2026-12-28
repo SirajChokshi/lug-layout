@@ -39,7 +39,12 @@ import {
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  BundleLod,
+  ChosenFileText,
+  RecordedIdentification,
+} from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
 import { ImportCancelled } from "./import-cancelled.ts";
@@ -52,8 +57,8 @@ import {
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 import { LearnedPierRequests } from "./learned-pier-requests.ts";
 import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
-import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
-import { inThreadModelTables } from "../layout/model-tables.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import type { ModelTableRunner } from "../layout/model-tables.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -236,7 +241,7 @@ class PinnedLibraryListing implements ILibraryListing {
       const servable = (path: string) => pinned.has(path) || declared.has(path);
       const files = [...listed.files];
       return {
-        served: { source: listed.source, files: new Set(files.filter(servable)) },
+        served: { ...listed, files: new Set(files.filter(servable)) },
         dropped: new Set(files.filter((path) => !servable(path))),
         declared,
       };
@@ -448,6 +453,7 @@ interface ImportedParts {
   readonly bundleParts: ReadonlySet<string>;
   readonly dropped: ReadonlySet<string>;
   readonly declared: (part: string) => boolean;
+  readonly allowUnread: boolean;
 }
 
 function outsidePartIssues({
@@ -456,15 +462,18 @@ function outsidePartIssues({
   bundleParts,
   dropped,
   declared,
+  allowUnread,
 }: ImportedParts): ReadonlyArray<string> {
   const outside = [...new Set(result.partIds)]
     .filter((id) => id.startsWith(LDRAW_NAMESPACE) && !bundleParts.has(id) && !declared(id))
     .map((id) => `${fileName} uses ${id}, which the part bundle doesn't list`);
-  const refused = result.report.refusedConnectorRecords.map(({ partId, reason }) =>
-    declared(partId)
-      ? `${fileName} uses ${partId}, declared, whose pinned connector record was refused: ${reason} (${PINNED_RECORDS_HELP})`
-      : `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
-  );
+  const refused = result.report.refusedConnectorRecords
+    .filter(({ unread }) => !(allowUnread && unread === true))
+    .map(({ partId, reason }) =>
+      declared(partId)
+        ? `${fileName} uses ${partId}, declared, whose pinned connector record was refused: ${reason} (${PINNED_RECORDS_HELP})`
+        : `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
+    );
   const leftOut = result.report.parts
     .flatMap((part) => (part.kind === "notInLibrary" && !part.definedInline ? [part.official] : []))
     .filter((name) =>
@@ -563,6 +572,13 @@ export class InThreadModelImporter implements IModelImporter {
 
   declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
     declare(parts);
+    return this;
+  }
+
+  private allowUnread = false;
+
+  allowingUnreadConnectors(): this {
+    this.allowUnread = true;
     return this;
   }
 
@@ -716,6 +732,7 @@ export class InThreadModelImporter implements IModelImporter {
       result,
       bundleParts,
       dropped,
+      allowUnread: this.allowUnread,
       declared: (part) =>
         pinnedOutside.includes(part) ||
         declared.some(({ file, part: id }) => file === fileName && id === part),
@@ -776,6 +793,7 @@ export class InThreadModelImporter implements IModelImporter {
       sectionVocabulary: context.sectionVocabulary.vocabulary,
       flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
+      ...(context.axleProbe !== undefined ? { axleProbe: context.axleProbe } : {}),
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
       colors: context.compilerColors,
@@ -799,6 +817,12 @@ export class InThreadModelImporter implements IModelImporter {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  async assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return (await this.compiler()).assemblePartFiles(files);
   }
 
   async layoutParts(
@@ -897,12 +921,17 @@ export class RetiringWorkerPool implements IImportWorkerPool {
   retired = 0;
   held: string | null = null;
   readonly known: Array<ReadonlyArray<string>> = [];
-  private readonly modelTables = inThreadModelTables(new TestLayoutKernelLoader());
+  private readonly modelTables: ModelTableRunner = {
+    modelTable: async (staged) => (await this.tableKernel).modelTable(staged),
+  };
+  private readonly tableKernel = layoutKernelForTests();
 
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource,
   ) {}
+
+  openRecords(): void {}
 
   async prefetchRecords(): Promise<void> {}
 
@@ -929,6 +958,15 @@ export class RetiringWorkerPool implements IImportWorkerPool {
     return engineModuleBytes("compiler").then((bytes) =>
       createHash("sha256").update(bytes).digest("hex"),
     );
+  }
+
+  async assemblePartFiles({
+    files,
+  }: {
+    readonly files: ReadonlyArray<ChosenFileText>;
+  }): Promise<ReadonlyArray<AssembledFileText>> {
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    return this.compiler.assemblePartFiles(files);
   }
 
   async writeLayout({ layout }: { readonly layout: LayoutFileInput }): Promise<string> {

@@ -1,4 +1,4 @@
-import type { IAssetFetcher, PartAsset, PartMesh } from "@brr/catalog";
+import { INHERIT_COLOR, type IAssetFetcher, type PartAsset, type PartMesh } from "@brr/catalog";
 import type {
   BackendInfo,
   EdgeMarker,
@@ -11,6 +11,7 @@ import type {
   GhostVerdict,
   GroundSettings,
   ISceneBackend,
+  LdrawColor,
   PaletteColors,
   PartMeshUpdate,
   PartPalette,
@@ -22,6 +23,7 @@ import type {
 import { RAY_NDC_X, RAY_NDC_Y } from "@brr/render";
 import { readFile } from "node:fs/promises";
 import type { ViewCamera } from "../camera/view-camera.ts";
+import { ldrawColorOf } from "../scene/viewer-scene.ts";
 import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { copiedChunk } from "./copied-chunk.test-support.ts";
 
@@ -61,7 +63,9 @@ export class HeadlessBackend implements ISceneBackend {
   readonly chunks = new Map<number, ChunkInstances>();
   readonly farModels = new Map<number, FarModelPlacement>();
   private readonly detailedMeshes: PartMesh[] = [];
+  private readonly detailedFaces: ReadonlyArray<LdrawColor | null>[] = [];
   private colors: PaletteColors | null = null;
+  private ldrawColors: ReadonlyMap<number, LdrawColor> = new Map();
   setPalette(palette: PartPalette): void {
     this.partIds.splice(0, this.partIds.length, ...palette.detailed.parts.map((part) => part.id));
     this.detailedMeshes.splice(
@@ -69,7 +73,20 @@ export class HeadlessBackend implements ISceneBackend {
       this.detailedMeshes.length,
       ...palette.detailed.parts.map((part) => part.mesh),
     );
-    this.setColors(palette.colors);
+    this.setColors(palette.colors, palette.ldrawColors);
+    this.detailedFaces.splice(
+      0,
+      this.detailedFaces.length,
+      ...palette.detailed.parts.map((part) => this.facesOf(part)),
+    );
+  }
+  private facesOf({ mesh }: PartAsset): ReadonlyArray<LdrawColor | null> {
+    return mesh.groups.map(({ ldrawColor }) =>
+      ldrawColor === INHERIT_COLOR ? null : ldrawColorOf(this.ldrawColors, ldrawColor),
+    );
+  }
+  drawnFaces(partIndex: number): ReadonlyArray<LdrawColor | null> {
+    return this.detailedFaces[partIndex] ?? [];
   }
   private drawnColors(): PaletteColors {
     if (this.colors === null) throw new Error("the backend has no colours yet");
@@ -106,6 +123,7 @@ export class HeadlessBackend implements ISceneBackend {
   addParts(parts: ReadonlyArray<PartAsset>): void {
     this.partIds.push(...parts.map((part) => part.id));
     this.detailedMeshes.push(...parts.map((part) => part.mesh));
+    this.detailedFaces.push(...parts.map((part) => this.facesOf(part)));
   }
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void {
     for (const { index, level, part } of updates) {
@@ -118,8 +136,9 @@ export class HeadlessBackend implements ISceneBackend {
   }
   setFarStuds(): void {}
   setFarModelMesh(): void {}
-  setColors(colors: PaletteColors): void {
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
     this.colors = colors;
+    this.ldrawColors = ldrawColors;
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunks.set(key, copiedChunk(chunk));
@@ -128,6 +147,7 @@ export class HeadlessBackend implements ISceneBackend {
     this.chunks.delete(key);
   }
   setNeededMeshListener(): void {}
+  private ghostModel: ChunkInstances | null = null;
   ghostInstances = 0;
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
@@ -145,6 +165,11 @@ export class HeadlessBackend implements ISceneBackend {
     glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
+    if (model !== null && model === this.ghostModel) {
+      if (!glyphs && sides) this.ghostSides = sides;
+      return;
+    }
+    this.ghostModel = model;
     this.ghostInstances = model?.count ?? 0;
     this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
     this.ghostStudColors = model

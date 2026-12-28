@@ -6,7 +6,8 @@ import type { WheelInput } from "../camera/editor-camera.ts";
 import { safeInsets, type ScreenRect } from "../camera/safe-insets.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
-import { EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
+import { EDITOR, EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
+import type { PointerInput } from "./input-controller.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -27,6 +28,8 @@ const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
   { left: 272, top: 812, right: 1_280, bottom: 878 },
   { left: 0, top: 878, right: 1_600, bottom: 900 },
 ];
+const FRAMES_PER_KEY_REPEAT = 2;
+const HELD_KEY_REPEATS = 200;
 const SKIRT_DROP_LDU = 4 * PLATE_LDU;
 const PAST_TABLE_Z = -EMPTY_WORLD_TABLE_HALF_LDU - EMPTY_WORLD_TABLE_HALF_LDU / 4;
 const FAR_SAVED_DISTANCE_LDU = 200_000;
@@ -43,7 +46,10 @@ const CLUB_TABLE_LDU = {
   maxZ: (5 * CHUNK_LDU) / 2,
 };
 
-function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
+function services(
+  viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX },
+  tableTopY: number = TABLE_TOP_Y,
+) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -57,7 +63,7 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
   backend.resize(viewport.widthPx, viewport.heightPx);
   const camera = container.get(EDITOR_CAMERA);
   camera.resize(viewport.widthPx, viewport.heightPx);
-  container.get(TABLE_GROUND).lay({ depthBelowTopLdu: -TABLE_TOP_Y });
+  container.get(TABLE_GROUND).lay({ depthBelowTopLdu: -tableTopY });
   const input = container.get(INPUT_CONTROLLER);
   let nowMs = 0;
   const settle = () => {
@@ -78,6 +84,7 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
       deltaMode: 0,
       ctrlKey: false,
       altKey: false,
+      shiftKey: false,
       eventTimeMs: nowMs,
       ndcX,
       ndcY,
@@ -85,10 +92,20 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
     input.wheel(event);
     settle();
   };
+  const holdKey = (id: "cursor-right", repeats: number, repeated: () => void) => {
+    for (let repeat = 0; repeat < repeats; repeat++) {
+      input.run(id, nowMs);
+      for (let frame = 0; frame < FRAMES_PER_KEY_REPEAT; frame++) camera.frame((nowMs += FRAME_MS));
+      repeated();
+    }
+  };
   return {
     camera,
+    input,
+    editor: container.get(EDITOR),
     ndcOf,
     scroll,
+    holdKey,
     settle,
     plans: container.get(PLAN_SERVICE),
     ground: container.get(TABLE_GROUND),
@@ -98,6 +115,91 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
 function onScreen([ndcX, ndcY]: readonly [number, number]): boolean {
   return Math.abs(ndcX) < 1 && Math.abs(ndcY) < 1;
 }
+
+interface Press {
+  readonly pointerId: number;
+  readonly touch?: boolean;
+  readonly button?: number;
+  readonly shiftKey?: boolean;
+}
+
+function pointerAt([ndcX, ndcY]: readonly [number, number], press: Press): PointerInput {
+  return {
+    touch: false,
+    button: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: WIDTH_PX, bottom: HEIGHT_PX },
+    ...press,
+    clientX: ((ndcX + 1) * WIDTH_PX) / 2,
+    clientY: ((1 - ndcY) * HEIGHT_PX) / 2,
+    ndcX,
+    ndcY,
+  };
+}
+
+describe("panning over a table top standing high above the ground", () => {
+  const RAISED_TOP_Y = 480;
+  const GRABBED = [40, RAISED_TOP_Y, 60] as const;
+  const DRAG_NDC = [0.24, -0.18] as const;
+  const DRAG_STEPS = 6;
+
+  it.each<[string, Press]>([
+    ["Shift-drag", { pointerId: 1, shiftKey: true }],
+    ["middle-drag", { pointerId: 1, button: 1 }],
+    ["Shift and right-drag", { pointerId: 1, button: 2, shiftKey: true }],
+  ])("%s keeps the grabbed point under the cursor", (_, press) => {
+    const { input, ndcOf } = services(undefined, RAISED_TOP_Y);
+    const start = ndcOf(...GRABBED);
+    input.pointerDown(pointerAt(start, press));
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      const share = step / DRAG_STEPS;
+      const at = [start[0] + DRAG_NDC[0] * share, start[1] + DRAG_NDC[1] * share] as const;
+      input.pointerMove(pointerAt(at, press));
+    }
+    const landed = ndcOf(...GRABBED);
+
+    expect(landed[0]).toBeCloseTo(start[0] + DRAG_NDC[0], 5);
+    expect(landed[1]).toBeCloseTo(start[1] + DRAG_NDC[1], 5);
+  });
+
+  it("two fingers keep the point between them there", () => {
+    const { input, ndcOf } = services(undefined, RAISED_TOP_Y);
+    const start = ndcOf(...GRABBED);
+    const fingers = [-0.1, 0.1].map((side, index) => ({
+      side,
+      press: { pointerId: index + 1, touch: true },
+    }));
+    const place = (share: number, send: (pointer: PointerInput) => void): void => {
+      for (const { side, press } of fingers) {
+        const at = [start[0] + side + DRAG_NDC[0] * share, start[1] + DRAG_NDC[1] * share] as const;
+        send(pointerAt(at, press));
+      }
+    };
+    place(0, (pointer) => input.pointerDown(pointer));
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      place(step / DRAG_STEPS, (pointer) => input.pointerMove(pointer));
+    }
+    const landed = ndcOf(...GRABBED);
+
+    expect(landed[0]).toBeCloseTo(start[0] + DRAG_NDC[0], 2);
+    expect(landed[1]).toBeCloseTo(start[1] + DRAG_NDC[1], 2);
+  });
+});
+
+it("keeps the keyboard cursor on screen all the while its arrow key is held", () => {
+  const { editor, ndcOf, holdKey } = services();
+  let shown = 0;
+  holdKey("cursor-right", HELD_KEY_REPEATS, () => {
+    const cursor = editor.snapshot().keyboardCursor;
+    if (cursor !== null && onScreen(ndcOf(cursor.x, TABLE_TOP_Y, cursor.z))) shown++;
+  });
+
+  expect(shown).toBe(HELD_KEY_REPEATS);
+});
 
 describe("the wheel over the display table", () => {
   it.each([

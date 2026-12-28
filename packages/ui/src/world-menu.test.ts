@@ -161,18 +161,6 @@ it("keeps a file's result on the World card however much the builder edits after
   expect(screen.queryByText("Imported my-depot.ldr")).not.toBeNull();
 });
 
-const DELETED_TEST_WORLD = {
-  id: "world-1",
-  name: "World 1",
-  placements: 3,
-  track: 0,
-  shards: 1,
-  save: "deleted",
-  pinnedBundleVersion: "test",
-  openMs: 0,
-  newerStations: false,
-} as const;
-
 it("shows no save badge and no Retry beside a world that was deleted, and both beside one whose save failed", () => {
   const container = new Container();
   container.load(
@@ -189,7 +177,17 @@ it("shows no save badge and no Retry beside a world that was deleted, and both b
       ...editor.snapshot(),
       status: "ready",
       opening: null,
-      world: { ...DELETED_TEST_WORLD, save },
+      world: {
+        id: "world-1",
+        name: "World 1",
+        placements: 3,
+        track: 0,
+        shards: 1,
+        save,
+        pinnedBundleVersion: "test",
+        newerStations: false,
+        openMs: 0,
+      },
     };
     const { container: root, unmount } = render(
       createElement(
@@ -230,7 +228,17 @@ it("opens the World card by itself for a deleted world and shows that it was del
     ...editor.snapshot(),
     status: "ready",
     opening: null,
-    world: DELETED_TEST_WORLD,
+    world: {
+      id: "world-1",
+      name: "World 1",
+      placements: 3,
+      track: 0,
+      shards: 1,
+      save: "deleted",
+      pinnedBundleVersion: "test",
+      newerStations: false,
+      openMs: 0,
+    },
   };
 
   render(worldMenu(services, snapshot));

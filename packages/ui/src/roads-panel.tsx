@@ -1,4 +1,6 @@
 import {
+  LISTED_ROAD_ISSUES,
+  roadsMeet,
   type CanvasCue,
   type IEditor,
   type IEditorCamera,
@@ -7,8 +9,10 @@ import {
 } from "@brr/client";
 import { useSyncExternalStore } from "react";
 import type { ShellSnapshot } from "./use-editor.ts";
+import { useCanvasReveal } from "./canvas-reveal.ts";
 import { CueGlyph } from "./canvas-key.tsx";
 import { CrossingSummary } from "./crossing-summary.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -70,6 +74,39 @@ function issueText(snapshot: ShellSnapshot, issue: RoadIssueView): string {
   return issue.status === "mismatch" ? `Doesn't line up: ${where}` : `Open end: ${where}`;
 }
 
+function RoadIssues({
+  camera,
+  snapshot,
+  issues,
+  label,
+}: {
+  readonly camera: IEditorCamera;
+  readonly snapshot: ShellSnapshot;
+  readonly issues: ReadonlyArray<RoadIssueView>;
+  readonly label: string;
+}) {
+  const revealCanvas = useCanvasReveal();
+  return (
+    <ol className="road-issues" aria-label={label}>
+      {issues.map((issue, index) => (
+        <li key={index} data-status={issue.status}>
+          <CueGlyph cue={EDGE_CUES[issue.status]} />
+          <span>{issueText(snapshot, issue)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              camera.focus(issue.frame);
+              revealCanvas();
+            }}
+          >
+            Show
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 interface RoadsPanelProps {
   readonly editor: IEditor;
   readonly snapshot: ShellSnapshot;
@@ -81,26 +118,27 @@ export function RoadsPanel({ editor, snapshot }: RoadsPanelProps) {
     () => editor.editingRoad,
   );
   const { roads } = snapshot;
-  if (!editingRoad || roads.placements === 0) return null;
+  if (!editingRoad || !roadsMeet(roads, snapshot.track?.crossings)) return null;
   return (
     <section
-      className="inspector roads-panel"
+      className="roads-panel"
       aria-label="Roads"
       data-joined={roads.joinedCells}
       data-flush={roads.flushCells}
       data-open={roads.openCells}
       data-mismatched={roads.mismatchedCells}
     >
-      <h2>Roads</h2>
-      <ul className="road-key" aria-label="Road and sidewalk edges, in studs">
-        {KEY.map(({ kind, label, meaning, cells }) => (
-          <li key={kind} data-kind={kind} title={`${label}: ${meaning}`}>
-            <CueGlyph cue={EDGE_CUES[kind]} />
-            <span>{label}</span>
-            <strong>{integer.format(cells(roads))}</strong>
-          </li>
-        ))}
-      </ul>
+      <InspectorSection title="Roads" className="inspector" aria-label={undefined}>
+        <ul className="road-key" aria-label="Road and sidewalk edges, in studs">
+          {KEY.filter(({ cells }) => cells(roads) > 0).map(({ kind, label, meaning, cells }) => (
+            <li key={kind} data-kind={kind} title={`${label}: ${meaning}`}>
+              <CueGlyph cue={EDGE_CUES[kind]} />
+              <span>{label}</span>
+              <strong>{integer.format(cells(roads))}</strong>
+            </li>
+          ))}
+        </ul>
+      </InspectorSection>
     </section>
   );
 }
@@ -115,23 +153,35 @@ export function RoadChecks({
   readonly snapshot: ShellSnapshot;
 }) {
   const { roads } = snapshot;
+  const revealCanvas = useCanvasReveal();
+  const show = (frame: Parameters<IEditorCamera["focus"]>[0]): void => {
+    camera.focus(frame);
+    revealCanvas();
+  };
   const crossings = snapshot.track?.crossings ?? [];
-  if (roads.placements === 0) return null;
+  if (!roadsMeet(roads, crossings)) return null;
   if (roads.toLookAt.length === 0 && crossings.length === 0) return null;
+  const mismatches = roads.toLookAt.filter((issue) => issue.status === "mismatch");
+  const openEnds = roads.toLookAt.filter((issue) => issue.status === "open");
+  const more = roads.toLookAt.length === LISTED_ROAD_ISSUES ? "+" : "";
   return (
     <div className="road-checks">
-      {roads.toLookAt.length > 0 && (
-        <ol className="road-issues" aria-label="Road edges to look at">
-          {roads.toLookAt.map((issue, index) => (
-            <li key={index} data-status={issue.status}>
-              <CueGlyph cue={EDGE_CUES[issue.status]} />
-              <span>{issueText(snapshot, issue)}</span>
-              <button type="button" onClick={() => camera.focus(issue.frame)}>
-                Show
-              </button>
-            </li>
-          ))}
-        </ol>
+      {mismatches.length > 0 && (
+        <RoadIssues
+          camera={camera}
+          snapshot={snapshot}
+          issues={mismatches}
+          label="Road edges to look at"
+        />
+      )}
+      {openEnds.length > 0 && (
+        <details className="road-open-ends">
+          <summary>
+            {openEnds.length}
+            {more} open {openEnds.length === 1 && more === "" ? "end" : "ends"}
+          </summary>
+          <RoadIssues camera={camera} snapshot={snapshot} issues={openEnds} label="Open ends" />
+        </details>
       )}
       {crossings.length > 0 && (
         <div className="road-crossings">
@@ -154,7 +204,7 @@ export function RoadChecks({
                       {`Place ${integer.format(crossing.suggested)} ${crossing.suggested === 1 ? "ramp" : "ramps"}`}
                     </button>
                   )}
-                  <button type="button" onClick={() => camera.focus(crossing.frame)}>
+                  <button type="button" onClick={() => show(crossing.frame)}>
                     Show
                   </button>
                 </div>

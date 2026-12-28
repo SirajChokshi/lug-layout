@@ -1,4 +1,4 @@
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { allocationWindows } from "@brr/config/allocation";
 import type { PlacementHandle } from "@brr/domain";
 import { expect, it } from "vitest";
@@ -10,7 +10,7 @@ import type { Placeable } from "./placeable.ts";
 import { NO_PART_HIT, PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const WINDOW_PICKS = 200;
 const WARM_WINDOWS = 20;

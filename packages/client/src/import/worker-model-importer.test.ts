@@ -8,7 +8,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { IMPORT_WORKER_POOL, MODEL_IMPORTER } from "../tokens.ts";
-import type { IImportWorkerPool } from "./import-worker-pool.ts";
+import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
 
 const blueBrickFixtures = new URL("../../../test-fixtures/bluebrick/", import.meta.url);
 const BUNDLE_BASE_URL = "https://bundle.test/";
@@ -24,6 +24,7 @@ function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImp
     run: unused,
     rollingDiagnostics: unused,
     layoutParts: unused,
+    assemblePartFiles: unused,
     layoutFrames: unused,
     studioSource: unused,
     blueBrickLayout: (request) => {
@@ -36,6 +37,7 @@ function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImp
     modelTable: unused,
     warmCompiler: unused,
     compilerIdentity: unused,
+    openRecords: unused,
     prefetchRecords: unused,
     cancelImports: unused,
   };
@@ -59,4 +61,38 @@ it("asks the import worker to lay out a BlueBrick map against the bundle's pinne
   expect(asked.map(({ libraryFiles }) => libraryFiles)).toEqual([
     { url: BUNDLE_BASE_URL, pin: context.libraryFiles },
   ]);
+});
+
+it("sends the import worker the bundle's cavity and axle probes with a user's model", async () => {
+  const asked: Array<ImportRun> = [];
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: BUNDLE_BASE_URL, disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
+  container.rebind(IMPORT_WORKER_POOL).toConstantValue({
+    ...recordingPool([]),
+    run: (request) => {
+      asked.push(request);
+      return Promise.reject(new Error("recorded import"));
+    },
+  });
+  const configured = JSON.parse(
+    await readFile(
+      new URL("../../../../tools/asset-pipeline/inferred-connectors.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { readonly cavityProbe: string; readonly axleProbe: string };
+
+  await expect(
+    container
+      .get(MODEL_IMPORTER)
+      .importText("my-model.ldr", "0 My model\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  ).rejects.toThrow("recorded import");
+
+  expect(
+    asked.map(({ input }) => ({
+      cavityProbe: input.job.cavityProbe,
+      axleProbe: input.job.axleProbe,
+    })),
+  ).toEqual([{ cavityProbe: configured.cavityProbe, axleProbe: configured.axleProbe }]);
 });

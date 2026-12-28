@@ -9,7 +9,7 @@ import { AimedBackend, NO_LOOK } from "../edit/aimed-backend.test-support.ts";
 import { Editor } from "../edit/editor.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 
 export async function startEditor() {
@@ -21,7 +21,7 @@ export async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -38,5 +38,5 @@ export async function startEditor() {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend };
+  return { editor, backend, container };
 }

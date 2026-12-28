@@ -76,6 +76,12 @@ pub struct Clearance {
     scratch: RefCell<Scratch>,
 }
 
+#[derive(Default)]
+pub struct ClearanceTail {
+    points: Vec<f64>,
+    lengths: Vec<usize>,
+}
+
 impl Clearance {
     pub fn with_room() -> Self {
         const ROOM: usize = 1 << 8;
@@ -145,6 +151,31 @@ impl Clearance {
         Ok(id)
     }
 
+    pub fn detach_tail(&mut self, count: usize, tail: &mut ClearanceTail) {
+        tail.points.clear();
+        tail.lengths.clear();
+        for id in count..self.boxes.len() {
+            let outline = self.outline(id).points;
+            tail.points.extend_from_slice(outline);
+            tail.lengths.push(outline.len());
+        }
+        self.truncate(count);
+    }
+
+    pub fn attach_tail(
+        &mut self,
+        count: usize,
+        tail: &ClearanceTail,
+    ) -> Result<(), ClearanceError> {
+        self.truncate(count);
+        let mut start = 0;
+        for &length in &tail.lengths {
+            self.add(&tail.points[start..start + length])?;
+            start += length;
+        }
+        Ok(())
+    }
+
     pub fn truncate(&mut self, count: usize) {
         while self.boxes.len() > count {
             let id = self.boxes.len() - 1;
@@ -186,6 +217,52 @@ impl Clearance {
         joined: [i32; 2],
     ) -> Result<i32, ClearanceError> {
         self.first_overlap(placed, joined_in, &joined, &[], false)
+    }
+
+    pub fn overlaps_into(
+        &self,
+        placed: Placed<'_>,
+        out: &mut Vec<i32>,
+    ) -> Result<(), ClearanceError> {
+        out.clear();
+        let Placed {
+            outline,
+            bounds,
+            x,
+            z,
+        } = placed;
+        let range = cell_range(bounds, x, z)?;
+        let mut scratch = self.scratch.borrow_mut();
+        if scratch.visit.len() < self.boxes.len() {
+            scratch.visit.resize(self.boxes.len(), 0);
+        }
+        scratch.generation = scratch.generation.wrapping_add(1);
+        if scratch.generation == u32::MAX {
+            scratch.visit.fill(0);
+            scratch.generation = 1;
+        }
+        let generation = scratch.generation;
+        for cx in range.x0..=range.x1 {
+            for cz in range.z0..=range.z1 {
+                let Some(members) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &member in members {
+                    let id = member as usize;
+                    if scratch.visit[id] == generation {
+                        continue;
+                    }
+                    scratch.visit[id] = generation;
+                    if boxes_overlap(bounds, x, z, &self.boxes[id])
+                        && polygons_overlap(outline, x, z, self.outline(id), 0.0, 0.0)
+                    {
+                        out.push(id as i32);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        Ok(())
     }
 
     pub fn covering(&self, x: f64, z: f64, out: &mut Vec<i32>) -> Result<(), ClearanceError> {

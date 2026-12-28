@@ -1,5 +1,5 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
-import { STUD_LDU, pose16, type Pose16, type Rot90 } from "@brr/math";
+import { pose16, type Pose16, type Rot90 } from "@brr/math";
 import type {
   BlueBrickBrickRef,
   BlueBrickMap,
@@ -15,11 +15,22 @@ import {
   MirrorPartResolver,
   type BlueBrickIdMapping,
 } from "./bluebrick-mapping.ts";
-import { blueBrickCentre, blueBrickNotes, type BlueBrickNotes } from "./bluebrick-notes.ts";
+import {
+  blueBrickAreaBeyondReach,
+  blueBrickAreaInRange,
+  blueBrickCentre,
+  blueBrickDecimalInRange,
+  blueBrickNotes,
+  type BlueBrickNotes,
+} from "./bluebrick-notes.ts";
 import type { BrickCompiler } from "./brick-compiler.ts";
 import type { LdrawMirror, MirrorSource } from "./ldraw-mirror.ts";
 import { bundlePartId } from "./model-import.ts";
 import { BricklinkPartsCrosswalk } from "./studio-mapping.ts";
+
+function blueBrickTooFar(drawnAs: string): string {
+  return `${drawnAs} is drawn too far out to place`;
+}
 
 interface BlueBrickTrackPieces {
   readonly parts: ReadonlyArray<string>;
@@ -60,6 +71,8 @@ export interface BlueBrickSite {
   readonly entry: number;
   readonly x: number;
   readonly z: number;
+  readonly beyondReach: boolean;
+  readonly drawnAs: string;
 }
 
 export interface BlueBrickLayout {
@@ -167,25 +180,24 @@ function sortedBricks(
   map.layers.forEach((layer, layerIndex) => {
     if (layer.kind !== "brick") return;
     layer.bricks.forEach((brick, brickIndex) => {
-      const { x, y, width, height } = brick.area;
-      const finite = [
-        (Number(x) + Number(width)) * STUD_LDU,
-        Number(x) * STUD_LDU,
-        (Number(y) + Number(height)) * STUD_LDU,
-        Number(y) * STUD_LDU,
-        Number(brick.orientation),
-        Number(brick.altitude),
-      ].every(Number.isFinite);
-      if (!finite) {
-        throw new Error(
-          `brick ${brickIndex + 1} on layer "${layer.name}" is drawn too far out to place`,
-        );
+      if (
+        !blueBrickAreaInRange(brick.area) ||
+        !blueBrickDecimalInRange(brick.orientation) ||
+        !blueBrickDecimalInRange(brick.altitude)
+      ) {
+        throw new Error(blueBrickTooFar(`brick ${brickIndex + 1} on layer "${layer.name}"`));
       }
       const entry = entries.get(brick.part);
       const outcome = entry === undefined ? undefined : mapping[entry]?.outcome;
       if (entry === undefined || outcome === undefined) return;
       const at = { layer: layerIndex, brick: brickIndex };
-      sites.push({ brick: at, entry, ...blueBrickCentre(brick.area) });
+      sites.push({
+        brick: at,
+        entry,
+        ...blueBrickCentre(brick.area),
+        beyondReach: blueBrickAreaBeyondReach(brick.area),
+        drawnAs: `brick ${brickIndex + 1} on layer "${layer.name}"`,
+      });
       if (outcome.kind === "model") parts.push({ brick: at, entry });
       if (outcome.kind !== "part") return;
       const piece = trackPiece.get(bundlePartId(outcome.part));

@@ -120,6 +120,20 @@ impl Pins {
         Self::default()
     }
 
+    pub fn joining_parts(&self) -> Vec<PartKey> {
+        self.candidates
+            .iter()
+            .filter(|(_, candidate)| {
+                self.holes.iter().any(|&first| {
+                    self.holes
+                        .iter()
+                        .any(|&second| self.fit(candidate, first, second).is_some())
+                })
+            })
+            .map(|(&part, _)| part)
+            .collect()
+    }
+
     fn learn_hole(&mut self, hole: Snap) {
         if !self.holes.insert(hole) {
             return;
@@ -263,7 +277,9 @@ impl Pins {
     }
 
     fn lined_up(holes: &mut [Hole], with: Option<&HeldView<'_>>) -> Vec<(Hole, Hole)> {
-        holes.sort_by_key(|hole| (hole.face.origin, hole.face.placement, hole.face.connector));
+        brick_math::sort_by_key(holes, |hole| {
+            (hole.face.origin, hole.face.placement, hole.face.connector)
+        });
         let mut pairs = Vec::new();
         let mut claimed: BTreeSet<(PlacementId, ConnectorId)> = BTreeSet::new();
         for (k, first) in holes.iter().enumerate() {

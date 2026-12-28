@@ -2,6 +2,7 @@ import {
   continuingMove,
   runMoves,
   type DrawingKit,
+  type KernelJoinTarget,
   type TrackMove,
   type TrackPieceDef,
   type TrackRun,
@@ -17,7 +18,6 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { joinTargets } from "./join-targets.ts";
 import type { TrackRefusal } from "./track-drag.ts";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
@@ -59,6 +59,10 @@ type TurnChoice = SingleChoice & { readonly kind: ExtensionTurn };
 export interface ExtensionSite {
   readonly kit: DrawingKit;
   endPoses(): ReadonlyArray<Pose16>;
+  joinTargets(
+    ends: ReadonlyArray<Pose16>,
+    from: number | null,
+  ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>>;
   endMayJoin(end: number): boolean;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
@@ -115,7 +119,6 @@ export interface UnjoinedEndView {
 }
 
 const ALONG = 0;
-
 function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
   if (normalizeHeading16(to.heading - from.heading) !== HALF_TURN_16) return null;
   const local = rotateZeta16(subtractZeta16(to.position, from.position), -from.heading);
@@ -178,7 +181,17 @@ function choiceCounts(choice: ExtensionChoice): ChoiceCounts {
   };
 }
 
+function sameChoice(a: ExtensionChoice, b: ExtensionChoice): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "join" && b.kind === "join") return a.joins === b.joins;
+  if (a.kind === "piece" && b.kind === "piece") {
+    return a.moves[0].piece.id === b.moves[0].piece.id && a.moves[0].from === b.moves[0].from;
+  }
+  return true;
+}
+
 export class TrackExtension {
+  private retained: { readonly from: number; readonly choice: ExtensionChoice } | null = null;
   private anchor: Pose16 | null = null;
   private anchorEnd: number | null = null;
   private continuing = false;
@@ -202,20 +215,35 @@ export class TrackExtension {
 
   tablesChanged(): void {
     const focus = this.focus;
+    const choice = focus?.options.choices[focus.index];
+    if (focus && choice) this.retained = { from: focus.from, choice };
     this.options.clear();
     if (focus) this.focusWith(focus.from);
     this.changes++;
   }
 
-  endsChanged(): void {
+  endsChanged(keepChoice = false): void {
+    const focus = this.focus;
+    const choice = focus?.options.choices[focus.index];
+    if (!keepChoice) this.retained = null;
+    else if (focus && choice) this.retained = { from: focus.from, choice };
     this.options.clear();
     this.focus = null;
     const lost = this.anchor;
-    this.anchorEnd = lost === null ? null : this.endIndex(lost);
-    if (this.anchorEnd === null) {
-      this.anchor = null;
-      this.continuing = false;
-      if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
+    const previousEnd = this.anchorEnd;
+    const previousContinuing = this.continuing;
+    try {
+      this.anchorEnd = lost === null ? null : this.endIndex(lost);
+      if (this.anchorEnd === null) {
+        this.anchor = null;
+        this.continuing = false;
+        if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
+      }
+    } catch (error) {
+      this.anchor = lost;
+      this.anchorEnd = previousEnd;
+      this.continuing = previousContinuing;
+      throw error;
     }
     this.changes++;
   }
@@ -236,6 +264,7 @@ export class TrackExtension {
     const ends = this.site.endPoses();
     const order = ends
       .map((pose, index) => ({ index, at: zeta16ToStuds(pose.position) }))
+      .filter(({ index }) => this.site.endMayJoin(index))
       .toSorted((a, b) => a.at.x - b.at.x || a.at.z - b.at.z || a.index - b.index);
     if (order.length === 0) return false;
     const from = order.findIndex(({ index }) => index === this.anchorEnd);
@@ -270,7 +299,7 @@ export class TrackExtension {
     this.site.endPoses().forEach((pose, index) => {
       const at = zeta16ToStuds(pose.position);
       const distance = planeHypot(at.x * STUD_LDU - xLdu, at.z * STUD_LDU - zLdu);
-      if (distance > bestDistance) return;
+      if (distance > bestDistance || !this.site.endMayJoin(index)) return;
       bestDistance = distance;
       best = index;
     });
@@ -286,6 +315,7 @@ export class TrackExtension {
     this.anchorEnd = end === null ? null : this.endIndex(end);
     this.anchor = this.anchorEnd === null ? null : end;
     this.focus = null;
+    this.retained = null;
     this.changes++;
   }
 
@@ -298,6 +328,7 @@ export class TrackExtension {
 
   drop(): boolean {
     const anchored = this.anchor !== null;
+    this.retained = null;
     this.anchor = null;
     this.anchorEnd = null;
     this.continuing = false;
@@ -312,6 +343,7 @@ export class TrackExtension {
     this.changes++;
     if (from === null) {
       this.focus = null;
+      this.retained = null;
       return;
     }
     this.focusWith(from);
@@ -368,6 +400,7 @@ export class TrackExtension {
     if (!focus || index < 0 || index >= focus.options.choices.length) return false;
     if (focus.index !== index) this.changes++;
     focus.index = index;
+    this.retained = null;
     return true;
   }
 
@@ -396,6 +429,7 @@ export class TrackExtension {
   }
 
   private remember(move: TrackMove, from: number): void {
+    this.retained = null;
     this.piece = move;
     this.preferred = "piece";
     this.options.clear();
@@ -405,7 +439,14 @@ export class TrackExtension {
 
   private focusWith(from: number): void {
     const options = this.optionsFrom(from);
-    this.focus = { from, options, index: this.suggested(options.choices, from) };
+    const retained = this.retained;
+    const kept =
+      retained !== null && retained.from === from
+        ? options.choices.findIndex((choice) => sameChoice(choice, retained.choice))
+        : -1;
+    const index = kept >= 0 ? kept : this.suggested(options.choices, from);
+    this.focus = { from, options, index };
+    this.retained = null;
   }
 
   private findChosen(): ExtensionRun | null {
@@ -502,7 +543,7 @@ export class TrackExtension {
       remembered === null
         ? []
         : [{ kind: "piece", moves: [remembered], ...this.site.pieceFit(from, remembered) }];
-    const nearest = joinTargets(this.site.endPoses(), from);
+    const nearest = this.site.joinTargets(this.site.endPoses(), from)[0] ?? [];
     const joins: ExtensionChoice[] = [];
     let unjoined: UnjoinedEndView | null = null;
     nearest.forEach(({ index, distanceLdu }, rank) => {

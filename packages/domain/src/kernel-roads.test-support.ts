@@ -7,6 +7,7 @@ import type { RoadMeeting } from "./road-meeting.ts";
 const kernel = freshLayoutKernel();
 const AT_ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const LIVE_WORLDS = 32;
+const TOP_BOX_FLOATS = 5;
 
 interface CellRect {
   readonly minX: number;
@@ -20,6 +21,7 @@ export class BlockBeside {
     readonly id: number,
     readonly cells: CellRect,
     readonly topLdu: number,
+    readonly standing: { readonly cells: CellRect; readonly topLdu: number } | null = null,
   ) {}
 }
 
@@ -126,18 +128,25 @@ export class RoadNetwork {
   }
 }
 
+function boxOf({ minX, minZ, maxX, maxZ }: CellRect) {
+  return {
+    minX: minX * STUD_LDU,
+    minZ: minZ * STUD_LDU,
+    maxX: (maxX + 1) * STUD_LDU,
+    maxZ: (maxZ + 1) * STUD_LDU,
+  };
+}
+
 function standBlocks(world: KernelRoadWorld, blocks: ReadonlyArray<BlockBeside>): void {
   world.unplaceAll();
   for (const block of blocks) {
-    const { minX, minZ, maxX, maxZ } = block.cells;
-    const box = {
-      minX: minX * STUD_LDU,
-      minZ: minZ * STUD_LDU,
-      maxX: (maxX + 1) * STUD_LDU,
-      maxZ: (maxZ + 1) * STUD_LDU,
-    };
+    const box = boxOf(block.cells);
+    const tops = [block, ...(block.standing ? [block.standing] : [])].flatMap((part) => {
+      const { minX, minZ, maxX, maxZ } = boxOf(part.cells);
+      return [minX, minZ, maxX, maxZ, part.topLdu];
+    });
     const key = world.newKey();
-    world.body(key, [box.minX, box.minZ, box.maxX, box.maxZ, block.topLdu], 1, false);
+    world.body(key, tops, tops.length / TOP_BOX_FLOATS, false);
     world.place(block.id, key, AT_ORIGIN, box);
   }
 }

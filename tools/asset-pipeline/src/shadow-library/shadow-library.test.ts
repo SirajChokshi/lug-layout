@@ -137,7 +137,7 @@ it("publishes every file the assembly wrote under shadow-library/, with the pinn
   const { pin, out } = await assembled();
   const store = new RecordingStore();
 
-  await uploadPublication(shadowLibraryPublication, store, out, pin);
+  await uploadPublication(shadowLibraryPublication, store, out, pin, "gzip");
 
   const pinnedIndex = contentAddressedName(SHADOW_LIBRARY_INDEX_FILE, pin.index.sha256);
   const indexKey = `shadow-library/${pinnedIndex}`;
@@ -163,10 +163,12 @@ it("routes the CLI's served command to the committed pin's index under shadow-li
     decode(ShadowLibraryPin, JSON.parse(await readFile(pinPath, "utf8"))),
     pinPath,
   );
+  const { out } = await assembled();
+  const index = await readFile(join(out, SHADOW_LIBRARY_INDEX_FILE));
   const requested: string[] = [];
   const server = createServer((request, response) => {
     requested.push(`${request.method} ${request.url}`);
-    response.end();
+    response.end(index);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -184,7 +186,7 @@ it("routes the CLI's served command to the committed pin's index under shadow-li
       },
     );
     const indexPath = `/shadow-library/shadow-library.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([`HEAD ${indexPath}`]);
+    expect(requested).toEqual([`GET ${indexPath}`]);
     expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
   } finally {
     await new Promise((resolve) => server.close(resolve));

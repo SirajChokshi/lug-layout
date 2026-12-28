@@ -2,6 +2,7 @@ import {
   SMART_TRACK_DOES,
   TOO_STEEP,
   noExactJoinText,
+  refusedLayerText,
   colorDisplayName,
   commandSpec,
   heightText,
@@ -33,6 +34,7 @@ import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
+import { radioTabIndex, stepRadio } from "./radio-keys.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const LISTED_GAPS = 8;
@@ -212,7 +214,7 @@ function commitText(track: TrackView): string {
     case "refused-changed":
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
-      return "refused: the active layer is locked or hidden";
+      return `refused: ${refusedLayerText(track.lastBlock)}`;
     case "refused-piers":
       return "refused: the run's piers can't be built";
     case "switch-straight":
@@ -466,8 +468,13 @@ function TrackBrushRow({
         snapshot.trackTools.length > 0 && (
           <div className="property-row track-brush-panel">
             <span className="property-label">System</span>
-            <div className="segmented track-brushes" role="radiogroup" aria-label="Draw with">
-              {snapshot.trackTools.map((tool) => {
+            <div
+              className="segmented track-brushes"
+              role="radiogroup"
+              aria-label="Draw with"
+              onKeyDown={stepRadio}
+            >
+              {snapshot.trackTools.map((tool, index) => {
                 const item = snapshot.catalog.find((candidate) => candidate.id === tool.item);
                 return (
                   <button
@@ -477,6 +484,11 @@ function TrackBrushRow({
                     className="track-brush"
                     data-brush={tool.item}
                     aria-checked={tool.active}
+                    tabIndex={radioTabIndex(
+                      tool.active,
+                      snapshot.trackTools.every((other) => !other.active),
+                      index,
+                    )}
                     disabled={snapshot.readOnly}
                     title={item?.label}
                     onClick={() => editor.chooseItem(tool.item)}
@@ -496,8 +508,9 @@ function TrackBrushRow({
             role="radiogroup"
             aria-label="Draw with"
             aria-describedby={undrawable.length > 0 ? noteId : undefined}
+            onKeyDown={stepRadio}
           >
-            {drawable.map((choice) => (
+            {drawable.map((choice, index) => (
               <button
                 key={choice.brush}
                 type="button"
@@ -505,6 +518,11 @@ function TrackBrushRow({
                 className="track-brush"
                 data-brush={choice.brush}
                 aria-checked={active?.brush === choice.brush}
+                tabIndex={radioTabIndex(
+                  active?.brush === choice.brush,
+                  active === undefined,
+                  index,
+                )}
                 disabled={snapshot.status !== "ready"}
                 title={brushTitle(choice)}
                 onClick={() => editor.chooseTrackBrush(choice.brush)}

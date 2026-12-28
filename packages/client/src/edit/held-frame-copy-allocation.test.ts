@@ -12,9 +12,10 @@ import type {
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
+  PartReach,
 } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { AssembledFileText, BundleLod, ChosenFileText } from "@brr/schema/bundle";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -31,7 +32,7 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CANVAS_WIDTH_PX = 64;
@@ -69,8 +70,8 @@ class RestCopyImporter implements IModelImporter {
     private readonly copy: CopyImport,
   ) {}
 
-  warmCompiler(): Promise<void> {
-    return this.inner.warmCompiler();
+  warmCompiler(reach: PartReach): Promise<void> {
+    return this.inner.warmCompiler(reach);
   }
 
   async prefetchRecords(): Promise<void> {}
@@ -141,6 +142,12 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.rollingDiagnostics(partIds, lod);
   }
 
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
+  }
+
   layoutParts(
     fileName: string,
     text: string,
@@ -186,7 +193,7 @@ async function startEditor(copy: CopyImport) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

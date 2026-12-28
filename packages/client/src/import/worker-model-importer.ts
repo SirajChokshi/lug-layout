@@ -4,7 +4,12 @@ import {
   type ImportContext,
   type IPartBundleLoader,
 } from "@brr/catalog";
-import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  BundleLod,
+  ChosenFileText,
+  RecordedIdentification,
+} from "@brr/schema/bundle";
 import { contentSha256 } from "@brr/storage";
 import type {
   BlueBrickBundle,
@@ -23,6 +28,7 @@ import type {
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
+  PartReach,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -74,6 +80,9 @@ export interface IModelImporter {
     partIds: ReadonlyArray<string>,
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>>;
   layoutParts(
     fileName: string,
     text: string,
@@ -87,7 +96,7 @@ export interface IModelImporter {
     bytes: Uint8Array,
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
-  warmCompiler(): Promise<void>;
+  warmCompiler(reach: PartReach): Promise<void>;
   compilerIdentity?(): Promise<string | null>;
   prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
   cancelImports(): void;
@@ -205,6 +214,12 @@ export class WorkerModelImporter implements IModelImporter {
     );
   }
 
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.workers.assemblePartFiles({ files });
+  }
+
   async layoutParts(
     fileName: string,
     text: string,
@@ -269,9 +284,9 @@ export class WorkerModelImporter implements IModelImporter {
     this.workers.cancelImports();
   }
 
-  async warmCompiler(): Promise<void> {
+  async warmCompiler(reach: PartReach): Promise<void> {
     this.workers.warmCompiler();
-    await this.prefetchRecords([]);
+    await this.prefetch([], "standard", reach);
   }
 
   async prefetchRecords(
@@ -279,11 +294,21 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
   ): Promise<void> {
     const readable = files.filter(({ name }) => !STUDIO_FILE.test(name));
-    if (files.length > 0 && readable.length === 0) return;
+    if (readable.length === 0) return;
+    const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
+    await this.prefetch(texts, lod, "packed");
+  }
+
+  private async prefetch(
+    texts: ReadonlyArray<string>,
+    lod: BundleLod,
+    reach: PartReach,
+  ): Promise<void> {
     const context = await this.loader.importContext(lod);
     const { fileName: _, ...job } = await this.job("", lod);
-    const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
-    await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
+    const sources = this.sources(context);
+    this.workers.openRecords({ ...sources, job, reach });
+    await this.workers.prefetchRecords({ ...sources, job, texts });
   }
 
   compilerIdentity(): Promise<string | null> {
@@ -337,6 +362,7 @@ export class WorkerModelImporter implements IModelImporter {
       sectionVocabulary: context.sectionVocabulary.vocabulary,
       flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
+      ...(context.axleProbe !== undefined ? { axleProbe: context.axleProbe } : {}),
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
       colors: context.compilerColors,

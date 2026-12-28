@@ -189,6 +189,7 @@ export async function openBundle(
       sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },
       flexibleDonors,
       cavityProbe: index.compiler.cavityProbe,
+      ...(index.compiler.axleProbe !== undefined ? { axleProbe: index.compiler.axleProbe } : {}),
       bundlePartIds: table.parts.map((part) => part.id),
       ldconfigCodes: index.colors.map((color) => color.code),
       colors: index.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),

@@ -1,5 +1,4 @@
 import {
-  isDirectColor,
   ldrawColorText,
   MAIN_COLOR,
   type ImportReport,
@@ -63,6 +62,7 @@ function refusalText(part: RefusedCustomPart): string {
     case "malformed":
       return `${origin}: refused before drawing: ${part.message}.`;
     case "tooLarge":
+    case "empty":
       return `${origin}: not drawn: ${part.message}.`;
     case "unresolved":
     case "tooDeep":
@@ -318,7 +318,7 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
 const OPAQUE_ALPHA = 255;
 
 function edgeText(color: FileColor): string {
-  return color.edge === null && !isDirectColor(color.drawnAs)
+  return color.edge === null
     ? "; its EDGE isn't given as an #RRGGBB value, so its edges are drawn uncoloured"
     : "";
 }
@@ -348,6 +348,25 @@ function FileColors({ colors }: { readonly colors: ReadonlyArray<FileColor> }) {
             {fileColorText(color)}
           </div>
         ))}
+      </dd>
+    </div>
+  );
+}
+
+function UnknownPartColors({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
+  return (
+    <div data-kind="unknownPartColors">
+      <dt>Unknown colours in custom parts</dt>
+      <dd>
+        {parts.flatMap((part) =>
+          part.unknownColors.map((code) => (
+            <div key={`${part.partId}-${code}`} data-code={code}>
+              <code>{ldrawColorText(code)}</code> in <code>{part.reference}</code> ×
+              {integer.format(part.instances)}: not in LDConfig and not defined in the file, so
+              it&apos;s drawn in the part&apos;s own colour
+            </div>
+          )),
+        )}
       </dd>
     </div>
   );
@@ -520,6 +539,9 @@ export function ImportReportDetails({
           </div>
         )}
         {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
+        {custom.some((part) => part.unknownColors.length > 0) && (
+          <UnknownPartColors parts={custom} />
+        )}
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}

@@ -15,9 +15,11 @@ import {
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
+  type AssemblePartFilesRequest,
   type LayoutPartsRequest,
   type ModelTableRequest,
   type ModelTableResponse,
+  type OpenRecordsRequest,
   type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
@@ -84,6 +86,7 @@ export class ImportWorkerHost {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | AssemblePartFilesRequest
     | WriteLayoutRequest
     | StudioSourceRequest
     | BlueBrickLayoutRequest
@@ -93,6 +96,7 @@ export class ImportWorkerHost {
     | UseLayoutModuleRequest
     | ModelTableRequest
     | FlushBakesRequest
+    | OpenRecordsRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff
   >;
@@ -201,6 +205,15 @@ export class ImportWorkerHost {
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
+        case "assemblePartFiles":
+          this.compilers
+            .load()
+            .then(({ compiler }) => compiler.assemblePartFiles(message.files))
+            .then(
+              (files) => this.endpoint.reply(id, { kind: "assemblePartFiles", files }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
         case "blueBrickLayout":
           this.service.blueBrickLayout(message).then(
             (layout) => this.endpoint.reply(id, { kind: "blueBrickLayout", layout }),
@@ -242,6 +255,9 @@ export class ImportWorkerHost {
           return;
         case "serveBakes":
           serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "openRecords":
+          this.service.openRecords(message).catch(() => undefined);
           return;
         case "prefetchRecords":
           this.service.prefetchRecords(message).catch(() => undefined);

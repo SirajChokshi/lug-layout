@@ -533,7 +533,7 @@ jobs:
           - part: end-faces
             phases: end-faces,moves
           - part: seats
-            phases: seats
+            phases: seats,pins
             glyph-parity: true
     steps:
       - uses: actions/checkout@v4
@@ -565,7 +565,7 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
         id: seats-records
-        name: Restore the pinned records the seats phase reads, which it computes and checks against the pin itself on a miss
+        name: Restore the pinned records the seats and pins phases read, which the run computes and checks against the pin itself on a miss
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors

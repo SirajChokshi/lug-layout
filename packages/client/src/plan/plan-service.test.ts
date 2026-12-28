@@ -9,13 +9,14 @@ import {
 import { lduFromMm } from "@brr/math";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import { Container } from "inversify";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   emptyFacts,
   FACT_FLAGS,
   FACT_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
+  FLAG_UNMEASURED,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -23,11 +24,14 @@ import {
   TRACK_OPEN_END,
   TRACK_REVERSING,
   type PieceBox,
+  type PlacementKey,
+  type PlanShape,
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { serveRunFramesInTests } from "../edit/run-frame-judge.test-support.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
+import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import {
   writeFullRebuild,
   writeModelUpdates,
@@ -38,7 +42,7 @@ import { PLAN_SERVICE } from "../tokens.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
 import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
-import type { IPlanService } from "./plan-service.ts";
+import { PlanService, type IPlanService } from "./plan-service.ts";
 import { describeRealElements, elementCounts } from "./real-elements-text.ts";
 
 class IssueBoxBackend implements ISceneBackend {
@@ -135,6 +139,92 @@ function baseplateWithBox(box: WorldBox): PlanModelSource {
     meetings: NO_MEETINGS,
   };
 }
+
+const HUT_SHAPE: PlanShape = {
+  footing: Float64Array.of(-40, -20, 40, 20),
+  occupancy: Float64Array.of(-60, -40, 60, 40),
+};
+const ON_TYRES_SHAPE: PlanShape = { ...HUT_SHAPE, footing: new Float64Array(0) };
+
+function standingAt(slot: number, x: number, shape: PlanShape): PlanModelSource {
+  return {
+    ...baseplateWithBox({ minX: x - 60, minY: 0, minZ: 280, maxX: x + 60, maxY: 96, maxZ: 360 }),
+    id: slot,
+    order: slot,
+    handle: { chunkKey: 5, slot, x, z: 320, name: null },
+    shape,
+  };
+}
+
+const slotOf = ({ slot }: PlacementKey): number => slot;
+
+it("counts a user's truck on its tyres, which seats on no stud, as standing where its box is: on the one table under it, and on neither alone once the box crosses the seam its footing would keep clear of", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const delta = new PlanDelta();
+  const models = [
+    standingAt(1, 320, HUT_SHAPE),
+    standingAt(2, 640, ON_TYRES_SHAPE),
+    standingAt(3, 1230, HUT_SHAPE),
+    standingAt(4, 1230, ON_TYRES_SHAPE),
+    standingAt(5, 1920, ON_TYRES_SHAPE),
+  ];
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+
+  expect([tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf))).toEqual([
+    [1, 2, 3],
+    [5],
+  ]);
+});
+
+it("counts a user's hut that passes a seam by no more than the plan's allowed overhang as standing on the table it's mostly on, one that passes it further as standing on both, and a lamp post right beside the seam as standing where it is", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const lampPost: PlanShape = { ...HUT_SHAPE, footing: Float64Array.of(-10, -10, 10, 10) };
+  const delta = new PlanDelta();
+  const models = [
+    standingAt(1, 1260, HUT_SHAPE),
+    standingAt(2, 1270, HUT_SHAPE),
+    standingAt(3, 1290, lampPost),
+  ];
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+  const standing = () =>
+    [tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf) ?? null);
+  const noOverhang = standing();
+  plans.updatePlan(planId, { maxOverhangMm: 10 });
+
+  expect({ noOverhang, tenMm: standing() }).toEqual({
+    noOverhang: [[], [3]],
+    tenMm: [[1], [3]],
+  });
+});
+
+it("knows what stands on a table before its models' part numbers are read, and says it can't tell only while a model on that very table hasn't loaded", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const facts = emptyFacts();
+  facts[FACT_FLAGS] = FLAG_UNMEASURED;
+  const delta = new PlanDelta();
+  const models = [standingAt(1, 320, HUT_SHAPE), standingAt(2, 1920, HUT_SHAPE)];
+  writeFullRebuild(
+    delta,
+    models.map((model) => ({ ...model, facts })),
+    null,
+  );
+  plans.apply(delta);
+  const standing = () =>
+    [tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf) ?? null);
+  const unread = standing();
+  plans.setUnloaded([{ x: 640, z: 640, label: "my-hut.ldr" }]);
+
+  expect(plans.unmeasuredCount(planId)).toBe(2);
+  expect({ unread, unloaded: standing() }).toEqual({ unread: [[1], [2]], unloaded: [null, [2]] });
+});
 
 it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
   const { plans, backend } = planService();
@@ -419,6 +509,26 @@ it("names a drawn aisle with the lowest number no aisle has, after the first of 
   expect(plans.plans()[0]?.footprint.aisles.map((aisle) => aisle.name)).toEqual([
     "Aisle 2",
     "Aisle 1",
+  ]);
+});
+
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const { plans } = planService();
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const first = plans.plans().find((plan) => plan.id === planId);
+  if (!first) throw new Error("the plan is gone");
+  const hall = { ...planRecord(first), name: "Club hall" };
+  plans.updatePlan(planId, { name: "Club hall" });
+
+  for (const record of [hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
   ]);
 });
 
@@ -943,6 +1053,74 @@ it("keeps tables that stand flush flush when their type's size is corrected, an 
   expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
 });
 
+it("keeps a block of flush tables against the left and back walls when its type's width and then its depth are corrected, two turned tables filling the long one's width included", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Trestle",
+    widthMm: 1220,
+    depthMm: 610,
+    heightMm: 740,
+    owned: 3,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const room = { x: 0, z: 0, width: 6000, depth: 4000 };
+  plans.addVenueItem(planId, "rooms", { name: "Room 1", rect: room });
+  for (const { x, z, width, depth } of [
+    { x: 0, z: 0, width: 1220, depth: 610 },
+    { x: 610, z: 610, width: 610, depth: 1220 },
+    { x: 0, z: 610, width: 610, depth: 1220 },
+  ]) {
+    plans.drawTable(
+      {
+        minX: lduFromMm(x),
+        minZ: lduFromMm(z),
+        maxX: lduFromMm(x + width),
+        maxZ: lduFromMm(z + depth),
+      },
+      trestle.value,
+    );
+  }
+  const laidOut = () => {
+    const plan = plans.plans().find(({ id }) => id === planId);
+    return {
+      roomWidthMm: plan?.footprint.roomWidthMm,
+      room: plan?.footprint.rooms[0]?.rect,
+      tables: plan?.footprint.tables.map(({ rect }) => rect),
+      issues: plans.issues(planId).map(({ message }) => message),
+    };
+  };
+
+  plans.updateTableType(trestle.value, { widthMm: 1200 });
+  const narrowed = laidOut();
+  plans.updateTableType(trestle.value, { depthMm: 600 });
+
+  const walls = { roomWidthMm: 6000, room, issues: [] };
+  expect(narrowed).toEqual({
+    ...walls,
+    tables: [
+      { x: 20, z: 0, width: 1200, depth: 610 },
+      { x: 610, z: 610, width: 610, depth: 1200 },
+      { x: 0, z: 610, width: 610, depth: 1200 },
+    ],
+  });
+  expect(laidOut()).toEqual({
+    ...walls,
+    tables: [
+      { x: 0, z: 0, width: 1200, depth: 600 },
+      { x: 600, z: 600, width: 600, depth: 1200 },
+      { x: 0, z: 600, width: 600, depth: 1200 },
+    ],
+  });
+});
+
 function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
@@ -1168,6 +1346,56 @@ it("reads a plan as buildable as planned when an official set's own file is draw
       buildable: false,
     },
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function plansWithWaitingEdits() {
+  const { plans } = planService();
+  if (!(plans instanceof PlanService)) throw new Error("the plan service is another class");
+  const engine = { answers: false };
+  const later = (run: () => void): void =>
+    plans["edit"](() => {
+      if (!engine.answers) throw LAYOUT_PENDING;
+      run();
+    });
+  const answer = (): void => {
+    engine.answers = true;
+    plans["resumeEdits"]();
+  };
+  return { plans, later, answer };
+}
+
+it("applies none of a closed world's waiting plan edits to the world opened after it", () => {
+  for (const opening of ["open", "reload"] as const) {
+    const { plans, later, answer } = plansWithWaitingEdits();
+    const empty = plans["planState"]();
+    const applied: string[] = [];
+    later(() => applied.push("closed world"));
+    expect(plans.editsWaiting()).toBe(true);
+    plans[opening](empty);
+    expect(plans.editsWaiting()).toBe(false);
+    answer();
+    expect(applied).toEqual([]);
+  }
+});
+
+it("drops a waiting plan edit that fails, says so, and still applies the ones behind it", () => {
+  const raised: Array<() => void> = [];
+  vi.stubGlobal("queueMicrotask", (run: () => void) => raised.push(run));
+  const { plans, later, answer } = plansWithWaitingEdits();
+  const applied: string[] = [];
+  later(() => {
+    throw new Error("the table is gone");
+  });
+  later(() => applied.push("second"));
+  answer();
+  expect(applied).toEqual(["second"]);
+  expect(plans.editsWaiting()).toBe(false);
+  expect(raised).toHaveLength(1);
+  expect(raised[0]).toThrow("the table is gone");
 });
 
 it("fits a drawn table to a user's module through the plan worker and discards an answer made before the module moved", async () => {

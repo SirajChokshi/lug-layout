@@ -6,7 +6,8 @@ export type QueryTerm =
   | { readonly kind: "number"; readonly number: string; readonly negated: boolean };
 
 const QUERY_TERM = /([+-]?)(?:"([^"]*)"?|#(\S+)|(\S+))/gu;
-const UNFINISHED_SIZE = /(\d+)\s*[x×]\s*$/u;
+const UNFINISHED_SIZE = /(\d+)\s*(?:[x×*]|by)\s*$/u;
+const SLASHED_SIZE = /(?<![\p{L}\d/])(\d)\/(\d{1,2})(?![\p{L}\d/])/gu;
 const EXCLUDE = "-";
 const SPACE = " ";
 const LETTERS = /^\p{L}+$/u;
@@ -19,6 +20,22 @@ export function termWords(term: QueryTerm): ReadonlyArray<string> {
       return term.words;
     case "number":
       return [term.number];
+    default: {
+      const unhandled: never = term;
+      throw new Error(`unhandled query term ${String(unhandled)}`);
+    }
+  }
+}
+
+function termText(term: QueryTerm): string {
+  const sign = term.negated ? EXCLUDE : "";
+  switch (term.kind) {
+    case "word":
+      return `${sign}${term.word}`;
+    case "phrase":
+      return `${sign}"${term.words.join(SPACE)}"`;
+    case "number":
+      return `${sign}#${term.number}`;
     default: {
       const unhandled: never = term;
       throw new Error(`unhandled query term ${String(unhandled)}`);
@@ -49,7 +66,9 @@ function compoundsOf(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<ReadonlyArr
 
 function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   const terms: QueryTerm[] = [];
-  const normalized = normalizedSearchText(text).replace(UNFINISHED_SIZE, "$1x");
+  const normalized = normalizedSearchText(text)
+    .replace(SLASHED_SIZE, "$1x$2")
+    .replace(UNFINISHED_SIZE, "$1x");
   for (const [, sign, phrase, number, plain] of normalized.matchAll(QUERY_TERM)) {
     const negated = sign === EXCLUDE;
     if (phrase !== undefined) {
@@ -64,8 +83,8 @@ function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   return terms;
 }
 
-export interface WordLookupSource {
-  hasWord(word: string): boolean;
+function plainWords(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<string> {
+  return terms.flatMap((term) => (term.kind === "word" && !term.negated ? [term.word] : []));
 }
 
 export class LibraryQuery {
@@ -100,20 +119,31 @@ export class LibraryQuery {
     return new LibraryQuery(trimmed, parsedTerms(trimmed));
   }
 
-  withCatalogWords(sources: ReadonlyArray<WordLookupSource>): LibraryQuery {
-    const hasWord = (word: string): boolean => sources.some((source) => source.hasWord(word));
-    const words = new Set(
-      [this.terms, ...this.compounds].flatMap((terms) =>
-        terms.flatMap((term) => (term.kind === "word" && !term.negated ? [term.word] : [])),
-      ),
-    );
-    if (words.size === 0) return this;
-    return new LibraryQuery(
-      this.text,
-      this.typed,
-      new Set([...words].filter(hasWord)),
-      (word) => LETTERS.test(word) && hasWord(word),
-    );
+  get words(): ReadonlyArray<string> {
+    return plainWords(this.terms);
+  }
+
+  get joinedWords(): ReadonlyArray<ReadonlyArray<string>> {
+    return this.compounds.map(plainWords);
+  }
+
+  withWords(respelt: ReadonlyArray<ReadonlyArray<string>>): LibraryQuery {
+    let nth = 0;
+    const terms = this.typed.flatMap((term): ReadonlyArray<QueryTerm> => {
+      if (term.kind !== "word" || term.negated) return [term];
+      const words = respelt[nth++] ?? [];
+      return words.length === 1 && words[0] === stem(term.word)
+        ? [term]
+        : words.map((word) => ({ ...term, word }));
+    });
+    return new LibraryQuery(terms.map(termText).join(SPACE), terms);
+  }
+
+  withKnownWords(
+    words: ReadonlySet<string>,
+    catalogHasWord: (word: string) => boolean,
+  ): LibraryQuery {
+    return new LibraryQuery(this.text, this.typed, words, catalogHasWord);
   }
 
   get isEmpty(): boolean {

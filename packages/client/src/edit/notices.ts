@@ -24,10 +24,13 @@ export type NoticeTone = "progress" | "note" | "warn" | "error";
 const CAUTIONS: ReadonlySet<string> = new Set([
   REASON.copyCleared,
   REASON.realSetUnread,
+  REASON.nothingSnaps,
+  REASON.connectorsUnreadHere,
   REASON.vehicleWontRun,
 ]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
+  REASON.connectorsUnread,
   REASON.libraryUnanswered,
   REASON.libraryUnserved,
   REASON.libraryBusy,
@@ -51,7 +54,9 @@ type NoticeSource =
   | "world-open"
   | "outcome"
   | "catalog"
+  | "part-meshes"
   | "frame"
+  | "converted-trains"
   | "smart-track";
 
 interface SourcedNotice extends Notice {
@@ -284,7 +289,10 @@ export class NoticeService implements INotices {
   private readOnly = false;
   private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
+  private meshFailed = false;
+  private toldFileError = false;
   private frameRefusal: string | null = null;
+  private convertedTrains: EditorSnapshot["convertedTrains"] = null;
   private toldOutcome = 0;
   private shownOutcome = 0;
   private outcomeOffer: OutcomeOffer | null = null;
@@ -292,12 +300,18 @@ export class NoticeService implements INotices {
   private smartTrack: boolean | null = null;
 
   private readonly cancelImport: NoticeAction;
+  private readonly partsUndrawn: Omit<Notice, "id">;
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
+    this.partsUndrawn = {
+      tone: "warn",
+      text: "Some parts aren't fully drawn because they didn't download. Check your connection and try again.",
+      action: { label: TRY_AGAIN, run: () => editor.retryMeshes() },
+    };
     editor.subscribe(() => this.notice(editor.snapshot()));
     outcomes.subscribe(() => this.outcomeReported());
   }
@@ -333,6 +347,7 @@ export class NoticeService implements INotices {
     }
     this.errorBeforeImport = tone === "error" && this.importUnreported();
     this.shownOutcome = latest.serial;
+    this.toldFileError = tone === "error" && this.editor.snapshot().fileError !== null;
     this.outcomeOffer = outcomeOffer(this.editor.snapshot(), latest.serial);
     this.show("outcome", { tone, text: spokenText(latest.text), ...this.offeredAction() });
     this.changed();
@@ -375,7 +390,7 @@ export class NoticeService implements INotices {
   }
 
   private notice(snapshot: EditorSnapshot): void {
-    const { modelImport, openingFile, catalogError, frameRefusal, track } = snapshot;
+    const { modelImport, openingFile, catalogError, meshes, frameRefusal, track } = snapshot;
     const before = this.shown;
     const smartTrack = track?.smart ?? this.smartTrack;
     if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
@@ -387,11 +402,15 @@ export class NoticeService implements INotices {
         this.errorBeforeImport = false;
         this.show("outcome", null);
       }
+      const sameFile = openingFile !== null && openingFile.file === this.openingFile?.file;
       this.openingFile = openingFile;
-      this.show(
-        "world-open",
-        openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
-      );
+      if (sameFile) this.retext("world-open", openingText(openingFile));
+      else {
+        this.show(
+          "world-open",
+          openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
+        );
+      }
     }
     if (modelImport !== this.modelImport) {
       const shownBefore = this.modelImport;
@@ -420,9 +439,24 @@ export class NoticeService implements INotices {
         );
       }
     }
+    if (this.toldFileError && snapshot.fileError === null) {
+      this.toldFileError = false;
+      this.show("outcome", null);
+    }
     if (catalogError !== this.catalogError) {
       this.catalogError = catalogError;
       this.show("catalog", catalogError === null ? null : { tone: "error", text: catalogError });
+    }
+    if (meshes.requestedMeshFailed !== this.meshFailed) {
+      this.meshFailed = meshes.requestedMeshFailed;
+      this.show("part-meshes", this.meshFailed ? this.partsUndrawn : null);
+    }
+    if (snapshot.convertedTrains !== this.convertedTrains) {
+      this.convertedTrains = snapshot.convertedTrains;
+      this.show(
+        "converted-trains",
+        this.convertedTrains === null ? null : { tone: "warn", text: this.convertedTrains.text },
+      );
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;
@@ -438,6 +472,12 @@ export class NoticeService implements INotices {
     this.moduleUpdate = update;
     this.readOnly = readOnly;
     const { editor } = this;
+    if (
+      update?.replaced?.kept.length === 0 &&
+      this.shownOutcome === editor.snapshot().modelImport?.outcome?.serial
+    ) {
+      this.show("outcome", null);
+    }
     this.show(
       "module-update",
       moduleUpdateShown(update) && !readOnly

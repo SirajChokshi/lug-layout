@@ -14,6 +14,11 @@ const CORNER_OVERLAYS = ".scale-bar, .canvas-key, .version-legend";
 const HOTBAR_DOCK = ".hotbar-dock";
 const HOTBAR_BLOCK = "--hotbar-block";
 
+export function coveredByPanel(clientX: number, clientY: number): boolean {
+  const top = document.elementFromPoint(clientX, clientY);
+  return top !== null && top.closest(OVERLAY_PANELS) !== null;
+}
+
 function framingPanels(root: HTMLElement): string {
   return root.dataset["layout"] === "narrow" ? FRAME_PANELS.join(", ") : OVERLAY_PANELS;
 }

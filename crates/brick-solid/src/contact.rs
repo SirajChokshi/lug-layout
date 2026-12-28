@@ -271,7 +271,7 @@ impl Seating<'_> {
         for pass in 0..2 {
             for found in &candidates {
                 let mut roots: Vec<usize> = found.iter().map(|&(_, b)| groups.root(b)).collect();
-                roots.sort_unstable();
+                brick_math::sort(&mut roots);
                 roots.dedup();
                 if pass == 0 && roots.len() > 1 {
                     continue;

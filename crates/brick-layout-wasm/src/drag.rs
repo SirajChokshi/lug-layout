@@ -6,7 +6,7 @@ use lug_engine::track::stroke::{
     Asked, Entry, Follow, FollowStart, Goal, RampSite, SeamScene, StrokeError, StrokePath,
     StrokeSite, StudlessScan,
 };
-use lug_engine::track::{Clearance, KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
+use lug_engine::track::{KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
 
 use crate::state::State;
 use crate::track::{
@@ -21,6 +21,7 @@ const OP_STUDLESS: u32 = 1;
 const OP_BLOCKER: u32 = 3;
 const OP_COVERING: u32 = 4;
 const OP_PROJECT: u32 = 5;
+const OP_SHORT_CROSSING_APPROACH: u32 = 11;
 const OP_RAMP_KIT: u32 = 6;
 const OP_RAMP_BAND: u32 = 7;
 const OP_RAMP_DRAG: u32 = 8;
@@ -73,10 +74,10 @@ impl QueryScratch {
 }
 
 impl Drag {
-    pub fn release(&self, clearance: &mut Clearance) {
+    fn mark(&self) -> usize {
         match self {
-            Drag::Follow(follow) => follow.release(clearance),
-            Drag::Studless(scan) => scan.release(clearance),
+            Drag::Follow(follow) => follow.mark(),
+            Drag::Studless(scan) => scan.mark(),
         }
     }
 }
@@ -222,6 +223,7 @@ impl State {
             OP_BLOCKER => self.blocker_query(begin),
             OP_COVERING => self.covering_query(begin),
             OP_PROJECT => self.project_query(begin),
+            OP_SHORT_CROSSING_APPROACH => self.short_crossing_approach_query(begin),
             OP_RAMP_KIT => self.ramp_kit(begin),
             OP_RAMP_BAND => self.ramp_band(begin),
             OP_RAMP_DRAG => self.ramp_drag(begin),
@@ -310,6 +312,7 @@ impl State {
                 clearance: begin.clearance,
                 studless_tops: begin.studless_tops,
                 work: Work::Drag(drag),
+                saved: Default::default(),
             },
         )
     }
@@ -421,6 +424,97 @@ impl State {
         }
     }
 
+    pub(crate) fn standing_on_table(
+        &mut self,
+        handle: u32,
+        held: Option<crate::volumes::Held>,
+        table_ldu: i32,
+        word_count: usize,
+    ) -> i32 {
+        let Some(held) = held else {
+            return crate::lattice::BAD_POSE;
+        };
+        let Some(&[standing, clearance, track_count, ref skipped @ ..]) =
+            self.words.get(..word_count)
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let (standing, clearance, track_count) =
+            (standing as i32, clearance as i32, track_count as i32);
+        let mut scratch = std::mem::take(&mut self.tracks.query);
+        scratch.skipped.clear();
+        scratch.skipped.extend(skipped.iter().map(|&id| id as i32));
+        let result = (|| -> Result<(bool, bool), i32> {
+            let mut from = 0;
+            let mut covered = false;
+            loop {
+                let next = self.volumes_standing_cell(
+                    handle,
+                    Some(crate::volumes::Held {
+                        key: held.key,
+                        pose: held.pose,
+                    }),
+                    standing,
+                    table_ldu,
+                    from,
+                );
+                if next == brick_layout::volume::NO_OVERLAP {
+                    return Ok((false, covered));
+                }
+                if next < 0 {
+                    return Err(next);
+                }
+                if clearance < 0 {
+                    return Ok((true, covered));
+                }
+                let x = f64::from(self.out[0] as i32) * f64::from(brick_math::units::STUD_LDU);
+                let z = f64::from(self.out[1] as i32) * f64::from(brick_math::units::STUD_LDU);
+                let max_x =
+                    (f64::from(self.out[0] as i32) + 1.0) * f64::from(brick_math::units::STUD_LDU);
+                let max_z =
+                    (f64::from(self.out[1] as i32) + 1.0) * f64::from(brick_math::units::STUD_LDU);
+                let bounds = [x, z, max_x, max_z];
+                scratch.points.clear();
+                scratch
+                    .points
+                    .extend_from_slice(&[x, z, max_x, z, max_x, max_z, x, max_z]);
+                scratch.normals.clear();
+                edge_normals(&scratch.points, &mut scratch.normals);
+                let placed = Placed {
+                    outline: Polygon {
+                        points: &scratch.points,
+                        normals: &scratch.normals,
+                    },
+                    bounds: &bounds,
+                    x: 0.0,
+                    z: 0.0,
+                };
+                let Some(field) = get(&self.tracks.clearances, clearance as u32) else {
+                    return Err(UNKNOWN_CLEARANCE);
+                };
+                let hit = field
+                    .blocker_except(placed, &[], &scratch.skipped)
+                    .map_err(|_| CELL_OUT_OF_RANGE)?;
+                if hit >= 0 && hit < track_count {
+                    covered = true;
+                } else {
+                    return Ok((true, covered));
+                }
+                from = next as usize + 1;
+            }
+        })();
+        self.tracks.query = scratch;
+        match result {
+            Ok((stands, covered)) => {
+                self.out.clear();
+                self.out
+                    .extend_from_slice(&[u32::from(stands), u32::from(covered)]);
+                0
+            }
+            Err(code) => code,
+        }
+    }
+
     fn covering_query(&mut self, begin: Begin) -> i32 {
         let Tracks {
             clearances, query, ..
@@ -458,6 +552,30 @@ impl State {
             stroke.projection(query[0], query[1], query[2], query[3], query[4]);
         self.out.clear();
         for value in [distance, arc, tangent] {
+            push_float(&mut self.out, value);
+        }
+        0
+    }
+
+    fn short_crossing_approach_query(&mut self, begin: Begin) -> i32 {
+        let floats = self
+            .words
+            .get(..begin.words)
+            .and_then(|words| words.get(2))
+            .and_then(|&count| self.floats.get(..count as usize));
+        let Some((crossing, points)) = floats.and_then(|floats| {
+            floats.split_at_checked(lug_engine::track::stroke::CROSSING_APPROACH_FLOATS)
+        }) else {
+            return BAD_TRACK_STAGING;
+        };
+        let stroke = &mut self.tracks.query.stroke;
+        if !stroke.read(points) {
+            return BAD_TRACK_STAGING;
+        }
+        let shift = stroke.short_crossing_approach(crossing);
+        self.out.clear();
+        let [x, z] = shift.unwrap_or([0.0, 0.0]);
+        for value in [if shift.is_some() { 1.0 } else { 0.0 }, x, z] {
             push_float(&mut self.out, value);
         }
         0
@@ -704,6 +822,8 @@ impl State {
             clearance,
             studless_tops,
             work: Work::Drag(drag),
+            saved,
+            ..
         }) = jobs.get_mut(handle as usize).and_then(Option::as_mut)
         else {
             return UNKNOWN_CLOSURE;
@@ -744,9 +864,13 @@ impl State {
         let out = &mut self.out;
         out.clear();
         let status = 'site: {
-            let asked = match drag {
-                Drag::Follow(follow) => follow.advance(&mut site),
-                Drag::Studless(scan) => scan.advance(&mut site),
+            let resumed = site.clearance.attach_tail(drag.mark(), saved);
+            let asked = match resumed {
+                Err(error) => Err(error.into()),
+                Ok(()) => match drag {
+                    Drag::Follow(follow) => follow.advance(&mut site),
+                    Drag::Studless(scan) => scan.advance(&mut site),
+                },
             };
             match asked {
                 Err(error) => failure(error),
@@ -799,6 +923,7 @@ impl State {
                 }
             }
         };
+        clearance.detach_tail(drag.mark(), saved);
         clearances[clearance_handle as usize] = Some(clearance);
         clearances[tops_handle as usize] = Some(studless_tops);
         status
@@ -823,6 +948,8 @@ impl State {
             clearance,
             studless_tops,
             work: Work::Drag(drag),
+            saved,
+            ..
         }) = jobs.get_mut(handle as usize).and_then(Option::as_mut)
         else {
             return UNKNOWN_CLOSURE;
@@ -841,12 +968,16 @@ impl State {
             seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag),
             ramps: None,
         };
-        let answered = match drag {
-            Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
-            Drag::Studless(scan) => scan
-                .top(&site)
-                .and_then(|top| scan.answer(&mut site, yes, top)),
+        let answered = match site.clearance.attach_tail(drag.mark(), saved) {
+            Err(error) => Err(error.into()),
+            Ok(()) => match drag {
+                Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
+                Drag::Studless(scan) => scan
+                    .top(&site)
+                    .and_then(|top| scan.answer(&mut site, yes, top)),
+            },
         };
+        site.clearance.detach_tail(drag.mark(), saved);
         match answered {
             Ok(true) => 0,
             Ok(false) => NOTHING_ASKED,
