@@ -1344,6 +1344,7 @@ interface MemberFile extends CarriedMemberFile {
   readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
   readonly builders: ReadonlyArray<ContributorRecordV2>;
   readonly notes: number;
+  readonly stationsLeft: ReadonlyArray<string>;
   readonly layers: number;
   readonly plans: ReadonlyArray<CarriedPlan>;
   readonly missing?: PlanMissingPieces;
@@ -1385,6 +1386,17 @@ function alreadyLeftOut(pieces: ReadonlyArray<LeftOutPieceV2>): ReadonlyArray<st
   });
 }
 
+function stationsLeft(file: StoredStations | undefined): ReadonlyArray<string> {
+  if (file === undefined) return [];
+  if (isNewerStations(file)) return ["its stations"];
+  const stations = file.stations.length;
+  const signals = file.signals?.length ?? 0;
+  return [
+    ...(stations === 0 ? [] : [`its ${countedText(stations, "station", "stations")}`]),
+    ...(signals === 0 ? [] : [`its ${countedText(signals, "signal", "signals")}`]),
+  ];
+}
+
 interface MemberTrain {
   readonly label: string;
   readonly loaded: boolean;
@@ -1415,6 +1427,7 @@ function leftBehindText(
           `its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains.map(({ label }) => label))}`,
         ]),
     ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
+    ...member.stationsLeft,
     ...(member.layers === 0 ? [] : [`its ${countedText(member.layers, "layer", "layers")}`]),
     ...member.plans.map(planLeftBehind),
     ...(member.missing ? missingNamed(member.missing) : []),
@@ -1463,7 +1476,7 @@ function expectCarried(
   }
 }
 
-function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
+function memberWorld({ manifest, shards, notes, stations, imports }: WorldFiles): MemberFile {
   const plans = planStateOf(manifest);
   if (!plans.ok) throw new Error(issueText(plans.issues));
   const trains = manifest.consists ?? [];
@@ -1479,6 +1492,7 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
     trains,
     builders: manifest.contributors ?? [],
     notes: worldNotes(notes).length,
+    stationsLeft: stationsLeft(stations),
     layers: addedLayersUsed(shards),
     plans: plans.value.regions.map(({ name, footprint }) => ({
       name,
@@ -6254,6 +6268,7 @@ export class WorldSession implements IWorldSession {
         trains: [],
         builders: [],
         notes: 0,
+        stationsLeft: [],
         layers: 0,
         plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
         ...(manifest.missing ? { missing: manifest.missing } : {}),
