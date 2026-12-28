@@ -5213,11 +5213,24 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
 const ENVELOPE_STEP_LDU = 4;
 const ENVELOPE_LIFT_LDU = 4;
 
+const NO_PARTS: ReadonlySet<number> = new Set();
+
+function sameParts(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const part of a) if (!b.has(part)) return false;
+  return true;
+}
+
 class ClearancePose {
   x = 0;
   z = 0;
   yPlates = 0;
   rot = 0;
+  placeable: Placeable | null = null;
+  carried: ReadonlySet<number> = NO_PARTS;
+  riding: ReadonlySet<number> = NO_PARTS;
+  body = NO_ENVELOPE_BODY;
+  job = 0;
 
   takeFrom(handle: PlacementHandle): void {
     this.x = handle.x;
@@ -5242,6 +5255,12 @@ class ClearanceRecord extends ClearancePose {
   seen = 0;
   verdict: TrainClearance | null = null;
   block: TrainBlock | null = null;
+}
+
+function settleVerdict(record: ClearanceRecord, verdict: TrainClearance): void {
+  if (record.verdict === verdict) return;
+  record.verdict = verdict;
+  record.block = trainBlockOf(verdict);
 }
 
 class BlockList {
@@ -6966,6 +6985,7 @@ export class Editor implements IEditor, IEditedWorld {
     trainsVersion: () => this.railYard.trainsVersion(),
     namesVersion: () => this.railYard.namesVersion(),
     solids: () => this.catalog.partSolids(),
+    answeredJobs: () => this.answeredClearances(),
   });
   private readonly clearanceIds = new IdTable(CLEARANCE_RECORD_SLOTS);
   private readonly clearanceRecords: ClearanceRecord[] = [];
@@ -9621,6 +9641,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.slantedIds.delete(checked.id);
     }
     this.connected.delete(checked.id);
+    if (previous !== undefined) this.clearanceDirty = true;
     this.releaseUnseatable(checked.id);
     view.removed.forEach((model, index) => {
       const replaced = view.added[index];
@@ -9936,12 +9957,11 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const posed = this.clearancePose;
     posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
-    const body = this.connected.get(placeable.id);
     this.obstacles.add(
       posed,
       this.trackWorld.carriedParts(placeable),
       model ? this.railYard.ridingInstances().get(model) : undefined,
-      body ? this.layoutLink.bodyId(body) : NO_ENVELOPE_BODY,
+      this.envelopeBody(placeable),
       x,
       z,
       yPlates,
@@ -10048,17 +10068,18 @@ export class Editor implements IEditor, IEditedWorld {
         if (model === null) continue;
         this.clearanceModel = model;
         const pose = this.clearanceJobPose;
-        pose.takeFrom(model.handle);
+        this.poseClearance(pose, model);
         this.obstacles.reset();
         this.obstacleParts(model.placeable, pose.x, pose.z, pose.yPlates, pose.rot, model);
         verdict = this.clearance.startCheck(
           this.obstacles.take(this.catalog.partSolids().studReach()),
         );
+        pose.job = this.clearance.checkJob();
       } else {
         verdict = this.clearance.continueCheck();
       }
       if (verdict === null) break;
-      this.recordVerdict(model, verdict);
+      this.recordVerdict(model, this.clearanceJobPose, verdict);
       this.clearanceModel = null;
       settled = true;
       if (performance.now() >= deadlineMs) break;
@@ -10074,7 +10095,7 @@ export class Editor implements IEditor, IEditedWorld {
       const model = this.clearanceQueue[this.clearanceNext];
       if (!model) continue;
       const pose = new ClearancePose();
-      pose.takeFrom(model.handle);
+      this.poseClearance(pose, model);
       this.obstacleParts(model.placeable, pose.x, pose.z, pose.yPlates, pose.rot, model);
       batch.push({ model, pose });
     }
@@ -10083,7 +10104,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (first === undefined) return [];
     this.clearanceModel = first.model;
     this.clearanceJobPose.takeFrom(first.model.handle);
-    return this.clearance.startChecks(this.obstacles.take(this.catalog.partSolids().studReach()));
+    const verdicts = this.clearance.startChecks(
+      this.obstacles.take(this.catalog.partSolids().studReach()),
+    );
+    batch.forEach(({ pose }, k) => {
+      pose.job = this.clearance.checkJob(k);
+    });
+    return verdicts;
   }
 
   private recordVerdicts(verdicts: ReadonlyArray<TrainClearance>): void {
@@ -10095,12 +10122,11 @@ export class Editor implements IEditor, IEditedWorld {
       const verdict = verdicts[k];
       if (checked === undefined || verdict === undefined) continue;
       const { model, pose } = checked;
-      if (!pose.standsAt(model.handle) || !this.placed.contains(model)) {
+      if (!this.checkedAs(pose, model) || !this.placed.contains(model)) {
         this.clearanceDirty = true;
         continue;
       }
-      this.clearanceJobPose.takeFrom(model.handle);
-      this.recordVerdict(model, verdict);
+      this.recordVerdict(model, pose, verdict);
     }
     if (next !== undefined) this.clearanceJobPose.takeFrom(next.model.handle);
   }
@@ -10257,6 +10283,7 @@ export class Editor implements IEditor, IEditedWorld {
       held.stale = false;
       verdict = this.clearance.startCheck(
         this.obstacles.take(this.catalog.partSolids().studReach()),
+        true,
       );
       held.running = verdict === null;
     }
@@ -10300,6 +10327,40 @@ export class Editor implements IEditor, IEditedWorld {
     return index === NO_ID ? undefined : this.clearanceRecords[index];
   }
 
+  private answeredClearances(): Uint32Array {
+    return Uint32Array.from(this.clearanceRecords, ({ job }) => job).filter((job) => job !== 0);
+  }
+
+  private envelopeBody(placeable: Placeable): number {
+    const body = this.connected.get(placeable.id);
+    return body ? this.layoutLink.bodyId(body) : NO_ENVELOPE_BODY;
+  }
+
+  private checkedAs(pose: ClearancePose, model: PlacedModel): boolean {
+    return pose.standsAt(model.handle) && pose.body === this.envelopeBody(model.placeable);
+  }
+
+  private ridingIn(model: PlacedModel): ReadonlySet<number> {
+    return this.railYard.ridingInstances().get(model) ?? NO_PARTS;
+  }
+
+  private stillStands(record: ClearanceRecord, model: PlacedModel): boolean {
+    if (
+      record.verdict === null ||
+      !this.checkedAs(record, model) ||
+      record.placeable !== model.placeable ||
+      record.carried !== this.trackWorld.carriedParts(model.placeable) ||
+      !sameParts(record.riding, this.ridingIn(model))
+    ) {
+      return false;
+    }
+    const verdict = this.clearance.standing(record.job, record.verdict);
+    if (verdict === null) return false;
+    record.revision = this.verdictEpoch;
+    settleVerdict(record, verdict);
+    return true;
+  }
+
   private newRecord(model: PlacedModel): ClearanceRecord {
     let index: number;
     if (this.freeClearanceCount > 0) {
@@ -10324,6 +10385,10 @@ export class Editor implements IEditor, IEditedWorld {
       if (!record || record.model === -1 || record.seen === this.clearanceGeneration) continue;
       this.clearanceIds.delete(record.model);
       record.model = -1;
+      record.job = 0;
+      record.placeable = null;
+      record.carried = NO_PARTS;
+      record.riding = NO_PARTS;
       record.verdict = null;
       record.block = null;
       this.freeClearanceRecords[this.freeClearanceCount] = index;
@@ -10331,34 +10396,40 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private recordVerdict(model: PlacedModel, verdict: TrainClearance): void {
+  private poseClearance(pose: ClearancePose, model: PlacedModel): void {
+    pose.takeFrom(model.handle);
+    pose.placeable = model.placeable;
+    pose.carried = this.trackWorld.carriedParts(model.placeable);
+    pose.riding = this.ridingIn(model);
+    pose.body = this.envelopeBody(model.placeable);
+  }
+
+  private recordVerdict(model: PlacedModel, pose: ClearancePose, verdict: TrainClearance): void {
     const record = this.recordOf(model) ?? this.newRecord(model);
-    const pose = this.clearanceJobPose;
     record.x = pose.x;
     record.z = pose.z;
     record.yPlates = pose.yPlates;
     record.rot = pose.rot;
+    record.placeable = pose.placeable;
+    record.carried = pose.carried;
+    record.riding = pose.riding;
+    record.body = pose.body;
+    record.job = pose.job;
     record.revision = this.verdictEpoch;
     record.seen = this.clearanceGeneration;
-    if (record.verdict !== verdict) {
-      record.verdict = verdict;
-      record.block = trainBlockOf(verdict);
-    }
+    settleVerdict(record, verdict);
   }
 
   private renameVerdicts(): void {
     for (const record of this.clearanceRecords) {
       const verdict = record.verdict;
       if (verdict === null || record.revision !== this.verdictEpoch) continue;
-      const renamed = this.clearance.renamed(verdict);
-      if (renamed === verdict) continue;
-      record.verdict = renamed;
-      record.block = trainBlockOf(renamed);
+      settleVerdict(record, this.clearance.renamed(verdict));
     }
   }
 
-  private settledAt(record: ClearanceRecord, handle: PlacementHandle): boolean {
-    return record.revision === this.verdictEpoch && record.standsAt(handle);
+  private settledAt(record: ClearanceRecord, model: PlacedModel): boolean {
+    return record.revision === this.verdictEpoch && this.checkedAs(record, model);
   }
 
   private clearanceBusy(): boolean {
@@ -10383,12 +10454,13 @@ export class Editor implements IEditor, IEditedWorld {
       const record = this.recordOf(model);
       if (record !== undefined) record.seen = this.clearanceGeneration;
       if (!ready) continue;
-      if (record !== undefined && this.settledAt(record, model.handle)) continue;
+      if (record !== undefined && this.settledAt(record, model)) continue;
+      if (record !== undefined && this.stillStands(record, model)) continue;
       if (batched && this.inClearanceBatch(model)) {
         runningLive = true;
         continue;
       }
-      if (!batched && running?.id === model.id && this.clearanceJobPose.standsAt(model.handle)) {
+      if (!batched && running?.id === model.id && this.checkedAs(this.clearanceJobPose, model)) {
         runningLive = true;
         continue;
       }
@@ -10408,7 +10480,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private inClearanceBatch(model: PlacedModel): boolean {
     for (const checked of this.clearanceBatch) {
-      if (checked.model.id === model.id) return checked.pose.standsAt(model.handle);
+      if (checked.model.id === model.id) return this.checkedAs(checked.pose, model);
     }
     return false;
   }
@@ -10431,7 +10503,7 @@ export class Editor implements IEditor, IEditedWorld {
         const model = models[i];
         if (model === undefined) continue;
         const record = state === null ? undefined : this.recordOf(model);
-        if (record === undefined || !this.settledAt(record, model.handle)) {
+        if (record === undefined || !this.settledAt(record, model)) {
           checking = true;
           continue;
         }
@@ -34734,6 +34806,7 @@ export class Editor implements IEditor, IEditedWorld {
         }),
       );
       this.connected.set(placeable.id, connected);
+      this.clearanceDirty = true;
       const rebuild = slantedRebuild(tables.tables, placeable.partTransforms);
       const raw = rebuild();
       const slanted = packedHasSlanted(raw);

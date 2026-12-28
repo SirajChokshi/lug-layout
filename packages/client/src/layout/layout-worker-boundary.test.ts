@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { IEditor, TrainClearanceView } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { LAYOUT_LINK, LAYOUT_MODULE, OUTCOMES, PLAN_SERVICE } from "../tokens.ts";
 import {
@@ -512,6 +512,174 @@ it("answers clearance checks sent together as it answers each one alone", async 
     finished: false,
   });
 }, 120_000);
+
+const STRAIGHT = trackToolId("ldraw:74746");
+const CABOOSE = "omr:10014-1";
+const SIDING_Z = 32 * STUD_LDU;
+const LONELY_TRACK_Z = 64 * STUD_LDU;
+
+function gantryFile(name: string): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}`,
+      `0 Name: ${name}`,
+      "0 Author: A Builder",
+      ...[0, 1, 2, 3].map((k) => `1 4 0 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3005.dat`),
+      "1 4 0 -80 -70 0 0 -1 0 1 0 1 0 0 3460.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function gantriesBesideTwoTracks() {
+  const wires: Wire[] = [];
+  const { editor, backend, container } = await editorOn(wires);
+  const layTrack = (z: number) => {
+    editor.chooseItem(STRAIGHT);
+    backend.aim(-40 * STUD_LDU, z);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    for (let step = 1; step <= 8; step++) {
+      backend.aim((-40 + 10 * step) * STUD_LDU, z);
+      editor.dragMove(0, 0);
+    }
+    editor.dragEnd(0, 0, 0);
+    editor.chooseItem(null);
+  };
+  const place = async (item: string, x: number, z: number) => {
+    await pumped(wires, chosen(editor, item));
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settle(wires);
+    editor.click(0, 0, 0);
+    await settle(wires);
+    editor.chooseItem(null);
+  };
+  const frame = async () => {
+    editor["frameWork"](performance.now());
+    await settle(wires);
+  };
+  const checked = async () => {
+    for (let turn = 0; turn < 400; turn++) {
+      await frame();
+      const session = wires.at(-1)?.session;
+      if (!session) throw new Error("no layout session");
+      for (let k = 0; k < 1000 && session.busy; k++) session.drive(performance.now() + 4);
+      const { state, checking } = editor.snapshot().trainClearance;
+      if (state === "ready" && !checking) break;
+    }
+    return editor.snapshot().trainClearance;
+  };
+  layTrack(0);
+  layTrack(SIDING_Z);
+  await settle(wires);
+  await place(CABOOSE, -24 * STUD_LDU, 0);
+  for (const [name, z] of [
+    ["my-gantry.ldr", 0],
+    ["my-siding-gantry.ldr", SIDING_Z],
+    ["my-far-gantry.ldr", -40 * STUD_LDU],
+  ] as const) {
+    const item = await importedOn(wires, editor, name, gantryFile(name));
+    await place(item, 8 * STUD_LDU, z - 9 * STUD_LDU);
+  }
+  const moveTrainToSiding = async () => {
+    editor.selectPlacements([]);
+    backend.aim(-24 * STUD_LDU, 0);
+    editor.click(0, 0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(-24 * STUD_LDU, SIDING_Z);
+    editor.selectDragMove(0, 0);
+    editor.selectDragEnd(0, 0, 0);
+    await settle(wires);
+    editor.selectPlacements([]);
+  };
+  const askedAgain = async () => {
+    const before = checksSent(wires.at(-1));
+    editor["clearance"].dispose();
+    editor["clearance"]["seenTrains"] = -1;
+    const { blocked } = await checked();
+    return { asked: checksSent(wires.at(-1)) - before, blocked };
+  };
+  return {
+    editor,
+    container,
+    wires,
+    frame,
+    checked,
+    askedAgain,
+    layTrack,
+    moveTrainToSiding,
+    first: await checked(),
+  };
+}
+
+function blockedModels(clearance: TrainClearanceView): ReadonlyArray<string> {
+  return clearance.blocked.map(({ model }) => model);
+}
+
+function checksSent(wire: Wire | undefined): number {
+  return (wire?.sent ?? []).reduce(
+    (asked, request) =>
+      request.kind === "envelopes" && request.call.op === "check"
+        ? asked + request.call.parts.counts.length
+        : asked,
+    0,
+  );
+}
+
+it("checks the gantry on the line a train is moved to while the answers from before the last track change are still being compared", async () => {
+  const yard = await gantriesBesideTwoTracks();
+  const worker = yard.wires[0];
+  if (!worker) throw new Error("no layout worker started");
+  const before = checksSent(worker);
+  worker.noSpareTime = true;
+  yard.layTrack(LONELY_TRACK_Z);
+  await yard.frame();
+  const comparing = yard.editor.snapshot().trainClearance.state;
+  await yard.moveTrainToSiding();
+  await yard.frame();
+  const stillComparing = yard.editor.snapshot().trainClearance.state;
+  worker.noSpareTime = false;
+  const moved = await yard.checked();
+  const asked = checksSent(worker) - before;
+  const full = await yard.askedAgain();
+
+  expect({
+    comparing,
+    stillComparing,
+    asked,
+    owed: yard.container.get(LAYOUT_LINK)["owedReplies"],
+  }).toEqual({ comparing: "building", stillComparing: "building", asked: 2, owed: 0 });
+  expect(blockedModels(yard.first)).toEqual(["my-gantry.ldr"]);
+  expect(blockedModels(moved)).toEqual(["my-siding-gantry.ldr"]);
+  expect(full).toEqual({ asked: 3, blocked: moved.blocked });
+}, 180_000);
+
+it("checks every model again when the layout worker fails while it is comparing answers from before a track change", async () => {
+  const yard = await gantriesBesideTwoTracks();
+  const worker = yard.wires[0];
+  if (!worker) throw new Error("no layout worker started");
+  worker.noSpareTime = true;
+  yard.layTrack(LONELY_TRACK_Z);
+  await yard.frame();
+  const comparing = yard.editor.snapshot().trainClearance.state;
+  worker.fail("the layout worker stopped answering");
+  await settle(yard.wires);
+  const restarted = await yard.checked();
+  const asked = checksSent(yard.wires[1]);
+  const full = await yard.askedAgain();
+
+  expect({
+    comparing,
+    workers: yard.wires.length,
+    asked,
+    state: engineState(yard.container),
+    owed: yard.container.get(LAYOUT_LINK)["owedReplies"],
+  }).toEqual({ comparing: "building", workers: 2, asked: 3, state: "loaded", owed: 0 });
+  expect(restarted).toMatchObject({ state: "ready", checking: false });
+  expect(blockedModels(restarted)).toEqual(["my-gantry.ldr"]);
+  expect(full).toEqual({ asked: 3, blocked: restarted.blocked });
+}, 180_000);
 
 it("moves hover traffic across the worker boundary as transferred buffers", async () => {
   const wires: Wire[] = [];

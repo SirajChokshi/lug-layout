@@ -39,6 +39,7 @@ const COLUMN_WORDS: usize = 8;
 const COLUMN_FRAME_FLOATS: usize = 4;
 const WHOLE_PARTS: u32 = 4;
 const MODEL_WORDS: usize = 7;
+const FORGOTTEN_CHECK: u32 = 0;
 const GUIDE_BOGIE: u32 = 1;
 const SEGMENT_OUT_FLOATS: usize = 4;
 
@@ -744,6 +745,48 @@ impl State {
         handle
     }
 
+    pub fn envelope_follow(&mut self, handle: u32, before: u32, jobs: usize) -> i32 {
+        let Some(jobs) = self.words.get(..jobs).map(<[u32]>::to_vec) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let envelopes = &mut self.envelopes.envelopes;
+        if handle == before || !matches!(envelopes.get(handle as usize), Some(Some(_))) {
+            return UNKNOWN_ENVELOPE;
+        }
+        let Some(earlier) = envelopes.get_mut(before as usize).and_then(Option::take) else {
+            return UNKNOWN_ENVELOPE;
+        };
+        let outlines = &mut self.envelopes.outlines;
+        let drawn = outlines.get_mut(before as usize).and_then(Option::take);
+        if let Some(envelope) = envelopes.get_mut(handle as usize).and_then(Option::as_mut) {
+            if let Some(outline) = envelope.take_over(earlier, jobs, drawn) {
+                if outlines.len() <= handle as usize {
+                    outlines.resize_with(handle as usize + 1, || None);
+                }
+                outlines[handle as usize] = Some(outline);
+            }
+        }
+        self.forget_outline(before);
+        0
+    }
+
+    pub fn envelope_settle(&mut self, handle: u32, units: u32) -> i32 {
+        let Some(envelope) = self
+            .envelopes
+            .envelopes
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+        else {
+            return UNKNOWN_ENVELOPE;
+        };
+        let Some(standing) = envelope.settle(units as usize) else {
+            return WORK_PENDING;
+        };
+        self.out.clear();
+        self.out.extend_from_slice(&standing);
+        standing.len() as i32
+    }
+
     pub fn envelope_drop(&mut self, handle: u32) {
         if let Some(entry) = self.envelopes.envelopes.get_mut(handle as usize) {
             *entry = None;
@@ -787,9 +830,10 @@ impl State {
         if !floats.holds(boxes, BOX_FLOATS) || !words.holds(models, MODEL_WORDS) {
             return BAD_ENVELOPE_STAGING;
         }
-        let (Some(staged), Some(&[stud_reach_ldu]), Some(instances), Some(records)) = (
+        let (Some(staged), Some(&[stud_reach_ldu]), Some(&[job]), Some(instances), Some(records)) = (
             floats.take(boxes * BOX_FLOATS),
             floats.take(1),
+            words.take(1),
             words.take(boxes),
             words.take(models * MODEL_WORDS),
         ) else {
@@ -834,7 +878,11 @@ impl State {
             checks.resize_with(handle as usize + 1, || None);
         }
         checks[handle as usize] = Some(ModelCheck {
-            check: envelope.begin_check(&obstacles, budget),
+            check: if job == FORGOTTEN_CHECK {
+                envelope.begin_check(&obstacles, budget)
+            } else {
+                envelope.begin_check(&obstacles, budget).remembered_as(job)
+            },
             budget,
             parts: Some(parts),
         });
@@ -865,7 +913,7 @@ impl State {
         if !matches!(verdict, Verdict::Clear) {
             let parts = running.parts.take();
             if let Some(columns) = parts.and_then(|parts| parts.columns(&mut self.volumes)) {
-                running.check = envelope.begin_check(&columns, running.budget);
+                running.check = envelope.refine_check(&running.check, &columns, running.budget);
                 return WORK_PENDING;
             }
         }
@@ -918,7 +966,6 @@ impl State {
         out_floats.clear();
         out_routes.clear();
         envelope.outline_segments(outline, out_floats, out_routes);
-        *entry = None;
         (out_floats.len() / SEGMENT_OUT_FLOATS) as i32
     }
 
@@ -1053,6 +1100,18 @@ pub extern "C" fn brr_layout_guideway_drop(handle: u32) {
 #[no_mangle]
 pub extern "C" fn brr_layout_envelope_new(guideway: u32, trains: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.envelope_new(guideway, trains))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_follow(handle: u32, before: u32, jobs: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_follow(handle, before, jobs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_settle(handle: u32, units: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_settle(handle, units))
 }
 
 #[allow(unsafe_code)]

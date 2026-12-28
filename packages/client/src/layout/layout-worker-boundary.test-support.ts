@@ -46,6 +46,7 @@ export interface Wire {
   quiet: boolean;
   readonly hoverReplies: { sent: number; detached: number; copiedBytes: number };
   pauseBackground: boolean;
+  noSpareTime: boolean;
   dropWorker: boolean;
   traffic: number;
 }
@@ -95,6 +96,7 @@ function wire(): Wire {
     quiet: false,
     hoverReplies: { sent: 0, detached: 0, copiedBytes: 0 },
     pauseBackground: false,
+    noSpareTime: false,
     dropWorker: false,
     traffic: 0,
     fail: (reason) => failure?.(reason),
@@ -152,7 +154,7 @@ function wire(): Wire {
   host.listen((request) => {
     if (request.kind === "start") {
       const session = new LayoutSession(layoutKernelOf(request.module), reply, () =>
-        performance.now(),
+        state.noSpareTime ? Infinity : performance.now(),
       );
       session.deferBackground();
       session.transferBuffers();

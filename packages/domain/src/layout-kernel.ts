@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 161;
+export const LAYOUT_PROTOCOL = 162;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -5084,6 +5084,23 @@ export class LayoutKernel {
     return handle;
   }
 
+  envelopeFollow(handle: number, before: number, jobs: Uint32Array): void {
+    this.stageWords(jobs);
+    const status = this.exports.brr_layout_envelope_follow(handle, before, jobs.length);
+    if (status < 0) throw this.failure(status);
+  }
+
+  envelopeSettle(handle: number, units: number): Uint32Array | null {
+    const standing = this.exports.brr_layout_envelope_settle(handle, units);
+    if (standing === WORK_PENDING) return null;
+    if (standing < 0) throw this.failure(standing);
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      standing,
+    ).slice();
+  }
+
   envelopeSize(handle: number): number {
     const size = this.exports.brr_layout_envelope_size(handle);
     if (size < 0) throw this.failure(size);
@@ -5092,6 +5109,7 @@ export class LayoutKernel {
 
   envelopeCheckStart(
     handle: number,
+    job: number,
     parts: EnvelopeParts,
     world: number,
     keys: ReadonlyArray<number>,
@@ -5109,10 +5127,12 @@ export class LayoutKernel {
     if (first + count > instances.length) {
       throw new RangeError(`${first + count} parts don't fit in ${instances.length}`);
     }
-    const wordAt = this.exports.brr_layout_words(count + keys.length * MODEL_WORDS) >>> WORD_SHIFT;
+    const wordAt =
+      this.exports.brr_layout_words(1 + count + keys.length * MODEL_WORDS) >>> WORD_SHIFT;
     const words = this.memoryWords();
-    for (let k = 0; k < count; k++) words[wordAt + k] = instances[first + k] ?? 0;
-    let w = wordAt + count;
+    words[wordAt] = job;
+    let w = wordAt + 1;
+    for (let k = 0; k < count; k++) words[w++] = instances[first + k] ?? 0;
     for (let k = 0; k < keys.length; k++) {
       const key = keys[k] ?? 0;
       words[w++] = counts[model + k] ?? 0;

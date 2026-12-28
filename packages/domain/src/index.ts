@@ -1080,6 +1080,7 @@ export {
   type EnvelopeCall,
   NO_ENVELOPE_BODY,
   type EnvelopeReply,
+  type FollowedEnvelope,
   type EngineCall,
   type EngineReply,
   type EditorAnswer,
