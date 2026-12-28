@@ -5,7 +5,7 @@ use brick_math::identify::{IDENTIFY_ACCEPTED_LDU, IDENTIFY_LDU, JOIN_REPRESENTAT
 use brick_math::trig::{atan2, cos, planar_length, sin};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16::{
-    add, attach_pose16, compose_pose16, direction, find_representation, js_round,
+    add, attach_pose16, compose_pose16, direction, find_representation, inverse_pose16, js_round,
     normalize_heading, step_radians, subtract, to_studs, PlaneStuds, Pose16, Zeta16, COEFFICIENTS,
     HALF_TURN, ORDER, ZERO,
 };
@@ -273,16 +273,31 @@ impl Scene<'_> {
         near(at.x, printed.x) && near(at.z, printed.z)
     }
 
+    fn seat(&self, i: usize) -> Option<Pose16> {
+        let candidate = &self.candidates[i];
+        let origin = [candidate.placement.x, candidate.placement.z];
+        let ends = candidate.ends.iter().map(|&[x, z, ..]| [x, z]);
+        let mut points = std::iter::once(&Pose16::IDENTITY)
+            .chain(self.connectors(i))
+            .zip(std::iter::once(origin).chain(ends));
+        points.find_map(|(point, [x, z])| {
+            let (stud_x, stud_z) = (js_round(x), js_round(z));
+            let heading = candidate.heading + point.heading;
+            let stud = Pose16::new(lattice(stud_x, stud_z), heading);
+            let seated = is_lattice(&stud) && within(x - stud_x, z - stud_z);
+            seated.then(|| compose_pose16(&stud, &inverse_pose16(point)))
+        })
+    }
+
     fn anchor(&self, i: usize) -> Option<(Pose16, bool)> {
+        if let Some(seat) = self.seat(i) {
+            return Some((seat, true));
+        }
         let candidate = &self.candidates[i];
         let (x, z) = (
             js_round(candidate.placement.x),
             js_round(candidate.placement.z),
         );
-        let seat = Pose16::new(lattice(x, z), candidate.heading);
-        if is_lattice(&seat) && within(candidate.placement.x - x, candidate.placement.z - z) {
-            return Some((seat, true));
-        }
         let field = find_representation(
             candidate.placement.x - x,
             candidate.placement.z - z,
@@ -375,11 +390,13 @@ struct Vote {
 }
 
 impl Vote {
-    fn weight(&self) -> (bool, u32) {
-        (
-            self.seated,
-            if self.exact { self.anchors } else { self.spots },
-        )
+    fn settles(&self) -> bool {
+        self.seated && self.exact
+    }
+
+    fn weight(&self) -> (bool, bool, u32) {
+        let votes = if self.exact { self.anchors } else { self.spots };
+        (self.seated, self.settles(), votes)
     }
 }
 
@@ -433,16 +450,16 @@ fn settle(
     let tied = votes
         .get(1)
         .is_some_and(|vote| vote.weight() == votes[0].weight());
-    let settled = votes.first().is_some_and(|vote| vote.seated && vote.exact);
+    let settled = votes.first().is_some_and(Vote::settles);
     let rivals: Vec<Zeta16> = votes
         .iter()
         .skip(1)
-        .filter(|vote| vote.seated || (!settled && vote.exact))
+        .filter(|vote| vote.settles() || (!settled && (vote.seated || vote.exact)))
         .map(|vote| subtract(&vote.shift, &votes[0].shift))
         .collect();
     let winner = votes.first().filter(|vote| {
         vote.seated
-            || (vote.weight().1 >= AGREEING_OFF_LATTICE
+            || (vote.weight().2 >= AGREEING_OFF_LATTICE
                 && rivals.is_empty()
                 && (vote.exact || votes.len() == 1))
     });
