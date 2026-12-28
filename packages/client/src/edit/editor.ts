@@ -27950,6 +27950,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectionToLayer(layer: number, eventTimeMs: number): void {
+    this.settleEdit(() => this.moveSelectionToLayerNow(layer, eventTimeMs));
+  }
+
+  private moveSelectionToLayerNow(layer: number, eventTimeMs: number): void {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
     if (this.refusedForChild("move")) return;
     const target = this.layers.table().layer(layer);
@@ -28007,20 +28011,26 @@ export class Editor implements IEditor, IEditedWorld {
     const movedSet = new Set(moved);
     const table = this.layers.table();
     const partners = new Set<number>();
-    return this.placed.models().flatMap((pin) => {
-      if (movedSet.has(pin.placement) || pin.handle.group !== null || !this.isBridge(pin))
-        return [];
-      if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return [];
+    const models = this.placed.models();
+    const joining: PlacementRef[] = [];
+    this.eachTogether(models.length, (index) => {
+      const pin = models[index];
+      if (!pin || movedSet.has(pin.placement) || pin.handle.group !== null || !this.isBridge(pin))
+        return;
+      if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return;
       const id = this.searchIds.get(pin.id);
-      if (id === undefined) return [];
+      if (id === undefined) return;
       partners.clear();
       this.search.matedPartners(id, partners);
       for (const partner of partners) {
         const mate = this.searchModels.get(partner);
-        if (mate && movedSet.has(mate.placement)) return [pin.placement];
+        if (mate && movedSet.has(mate.placement)) {
+          joining.push(pin.placement);
+          return;
+        }
       }
-      return [];
     });
+    return joining;
   }
 
   private moveToLayerRefusal(
