@@ -114,12 +114,17 @@ const USERS_SIDING = [
   ...[160, 480, 800, 1120].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 53401.dat`),
 ].join("\n");
 const USERS_MAIN_FILE = "my-long-main.ldr";
-const USERS_MAIN = [
-  "0 My long main",
-  `0 Name: ${USERS_MAIN_FILE}`,
-  "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
-  ...Array.from({ length: 12 }, (_v, i) => `1 72 ${160 + 320 * i} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
-].join("\n");
+const usersMain = (xLdu = 0, zLdu = 0): string =>
+  [
+    "0 My long main",
+    `0 Name: ${USERS_MAIN_FILE}`,
+    "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
+    ...Array.from(
+      { length: 12 },
+      (_v, i) => `1 72 ${xLdu + 160 + 320 * i} 0 ${zLdu} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    ),
+  ].join("\n");
+const OFF_GRID_LDU = 7;
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -615,7 +620,7 @@ async function filePieces(name: string, text: string): Promise<ReadonlyArray<Fra
   );
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
-  return heldPieces(track, frame, 0);
+  return [...heldPieces(track, frame, 0), ...heldRuns(track, frame, 0, 1)];
 }
 
 async function placedAsModel(layout: TrackDrawing, name: string, text: string): Promise<void> {
@@ -1614,6 +1619,40 @@ it(
 );
 
 it(
+  "a stroke from laid track to a line in a user's own model beside it lays nothing and says the lines aren't a crossover's spacing apart only when they share a frame and aren't",
+  async () => {
+    const spacing = crossoverSpacingStuds();
+    const cases = [
+      { offGridLdu: 0, apart: spacing + 8, noFit: "spacing" },
+      { offGridLdu: 0, apart: spacing, noFit: "no-exact" },
+      { offGridLdu: OFF_GRID_LDU, apart: spacing, noFit: "no-exact" },
+    ];
+    for (const { offGridLdu, apart, noFit } of cases) {
+      const layout = drawing(true);
+      await placedAsModel(layout, USERS_MAIN_FILE, usersMain(offGridLdu, -STUD_LDU * spacing));
+      layLine(layout, [NEXT_STRAIGHT_STUDS / 2, spacing + apart], 0, LINE_STRAIGHTS);
+      const { view, outcome } = stroke(
+        layout,
+        polyline([
+          [20, spacing + apart - 0.4],
+          [60, spacing + apart / 2],
+          [100, spacing + 0.4],
+        ]),
+      );
+
+      expect({ offGridLdu, apart, shown: view?.noFit, refused: outcome.noFit }).toEqual({
+        offGridLdu,
+        apart,
+        shown: noFit,
+        refused: noFit,
+      });
+      expect(outcome.change).toEqual({ lift: [], lay: [] });
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
   () => {
     const spacing = crossoverSpacingStuds();
@@ -2602,7 +2641,7 @@ it(
         ],
       ],
       [
-        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, usersMain()),
         [
           [24, 0.3],
           [40, -30],
@@ -2611,7 +2650,7 @@ it(
         ],
       ],
       [
-        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, usersMain()),
         [
           [20, -0.3],
           [44, 28],
