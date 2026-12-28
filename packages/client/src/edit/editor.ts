@@ -9485,6 +9485,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.activeTrain =
         this.trackWorld.carriedParts(next).size === 0 ? this.catalog.playModel(next) : null;
       this.holdChecked(next);
+      this.settleOr("ghost", () => this.placeGhost());
     }
     this.requestMeshes(next);
     this.requestFarModel(next);
@@ -13992,15 +13993,12 @@ export class Editor implements IEditor, IEditedWorld {
         { kind: "pointer", aim: this.pick },
         performance.now(),
       );
-      if (this.query.unanswered) {
-        this.backend.placeGhost(
-          this.pick.x,
-          this.query.yPlates * PLATE_LDU,
-          this.pick.z,
-          this.pick.rot,
-        );
-        this.ghostMoved = true;
-      }
+      if (this.query.unanswered) this.ghostAtPick();
+    }
+    if (this.ghostUnposed) {
+      const shown = this.query.placement;
+      if (this.query.unanswered) this.ghostAtPick();
+      else if (shown) this.poseGhost(shown.pose);
     }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
@@ -15760,6 +15758,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private ghostMoved = false;
+  private ghostUnposed = false;
   private checkingShown = false;
   private checkingTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -16110,11 +16109,25 @@ export class Editor implements IEditor, IEditedWorld {
         cells: cellsWithin(this.assistLdu),
         plates: platesWithin(this.assistLdu),
       }),
-      showGhost: (pose) => {
-        this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
-        this.targetHeldJoins(pose);
-      },
+      showGhost: (pose) => this.poseGhost(pose),
     };
+  }
+
+  private poseGhost(pose: LatticePose): void {
+    this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
+    this.targetHeldJoins(pose);
+    this.ghostUnposed = false;
+  }
+
+  private ghostAtPick(): void {
+    this.ghostUnposed = false;
+    this.backend.placeGhost(
+      this.pick.x,
+      this.query.yPlates * PLATE_LDU,
+      this.pick.z,
+      this.pick.rot,
+    );
+    this.ghostMoved = true;
   }
 
   private unsupportedOf(choice: PlacementChoice): Unsupported | null {
@@ -17573,6 +17586,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const ghost = { ...placeable.parts, studs: placeable.studs };
+    this.ghostUnposed = true;
     if (this.unlessLayoutWaits(() => this.showMarkedGhost(placeable, ghost))) return;
     this.setGhost(ghost, this.placed.planSprite(placeable), null, null);
     this.sidesOwed = { placeable, ghost };
