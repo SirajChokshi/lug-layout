@@ -1,6 +1,5 @@
 import type { INotices, Notice, NoticeTone } from "@brr/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { keepFocusNear } from "./use-editor-input.ts";
 
 const NOTE_SHOWN_MS = 8000;
 const ELAPSED_SHOWN_AFTER_S = 3;
@@ -73,10 +72,7 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
         className="toast-dismiss"
         aria-label="Dismiss"
         title="Dismiss"
-        onClick={(event) => {
-          keepFocusNear(event.currentTarget, ".toasts");
-          notices.dismiss(id);
-        }}
+        onClick={() => notices.dismiss(id)}
       >
         ×
       </button>
