@@ -794,7 +794,7 @@ impl BodyWorld {
         pose: VolumePose,
         moving: Option<i32>,
         hints: &[i32],
-    ) -> Result<bool, BodyError> {
+    ) -> Result<Option<OverlapHit>, BodyError> {
         self.pose_held(volumes, pose)?;
         self.exemptions.moving = moving;
         let BodyWorld {
@@ -805,11 +805,12 @@ impl BodyWorld {
         } = self;
         let mut ignore = Ignore::Bystanders(exemptions);
         let mut hit = OverlapHit::default();
-        Ok(hints.iter().any(|&cell| {
+        let found = hints.iter().any(|&cell| {
             usize::try_from(cell).is_ok_and(|cell| {
                 cell < held.count() && world.index.overlaps_at(held, cell, &mut ignore, &mut hit)
             })
-        }))
+        });
+        Ok(found.then_some(hit))
     }
 
     pub fn first_overlap_at(
