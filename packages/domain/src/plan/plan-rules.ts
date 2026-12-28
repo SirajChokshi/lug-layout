@@ -734,7 +734,7 @@ function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: Covera
   let answers = coverBytes(ctx.coverage);
   let from = stagedByteAt(ctx.coverage);
   for (let row = 0; row < capacity; row++) {
-    fits[row] = answers[from + row] === 1 ? FIT_OVERHANGS : FIT_COVERED;
+    fits[row] = answers[from + row] === 0 ? FIT_COVERED : FIT_OVERHANGS;
   }
   const listed = scratch.fitRows;
   let listedCount = 0;
@@ -769,7 +769,7 @@ function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: Covera
       const row = listed[k] ?? 0;
       const span = (rows.shapeOf(row)?.footing.length ?? 0) / RECT_FLOATS;
       fits[row] = FIT_COVERED;
-      for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[row] = FIT_OVERHANGS;
+      for (let i = 0; i < span; i++) if (answers[from + i] !== 0) fits[row] = FIT_OVERHANGS;
       from += span;
     }
   }
