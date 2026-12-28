@@ -1865,6 +1865,7 @@ export class WorldSession implements IWorldSession {
 
   dispose(): void {
     this.disposed = true;
+    this.pictures.dispose();
     for (const release of this.pendingEditWaits) release();
     this.stopHearingEditorEdits();
     this.stopHearingPlanEdits();

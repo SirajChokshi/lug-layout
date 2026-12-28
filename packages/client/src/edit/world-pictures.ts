@@ -10,6 +10,7 @@ export interface IWorldPictures {
   keep(id: string, source: PictureSource, members: PictureMembers): void;
   keepUnlessKept(id: string, source: PictureSource, members: PictureMembers, now?: boolean): void;
   flush(): void;
+  dispose(): void;
   carry(id: string, from: number, to: number): void;
   forget(id: string): void;
   subscribe(listener: (id: string) => void): () => void;
@@ -72,6 +73,7 @@ export class WorldPictures implements IWorldPictures {
   private readonly listeners = new Set<(id: string) => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private disposed = false;
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: Pick<
@@ -104,6 +106,7 @@ export class WorldPictures implements IWorldPictures {
   }
 
   keep(id: string, source: PictureSource, members: PictureMembers): void {
+    if (this.disposed) return;
     const earlier = this.pending.get(id);
     if (earlier) earlier.cancelled = true;
     const started = Promise.withResolvers<void>();
@@ -163,6 +166,18 @@ export class WorldPictures implements IWorldPictures {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     for (const pending of this.pending.values()) pending.start();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    for (const [id, pending] of this.pending) {
+      if (pending.started) continue;
+      pending.cancelled = true;
+      this.pending.delete(id);
+      pending.start();
+    }
   }
 
   carry(id: string, from: number, to: number): void {
