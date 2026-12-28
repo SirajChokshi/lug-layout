@@ -22,7 +22,9 @@ import {
   type PlanPlacement,
   type TrainClearanceGap,
 } from "./plan-rules.ts";
+import { ALONG_X, ALONG_Z } from "./plan-table-edges.ts";
 import type { RealElementsDescription } from "./real-element-issues.ts";
+import { flushSide } from "./seam-move-text.ts";
 import { OutlineEdges, TrackOutline } from "./track-outline.ts";
 
 const layoutKernel = freshLayoutKernel();
@@ -168,6 +170,29 @@ describe("seams between two tables pushed together", () => {
       ['Move it 41 studs toward "Back".'],
     ]);
     expect(checkPlan(backToBack, [at(-1)], null, ON_KERNEL).issues).toEqual([]);
+  });
+
+  it("says when the shortest move takes along what stands flush on the side it goes to, offers the other way only when it's free, and ignores what stands along the seam", () => {
+    const plate = { footing: [0, 0, 32 * STUD_LDU, 32 * STUD_LDU] };
+    const advice = (sides: number) =>
+      seamMoves(sideBySide, { ...placed(0, 992, 200, plate), beside: Float64Array.of(7, sides) });
+    const [onA, onB] = [flushSide(ALONG_Z, -1), flushSide(ALONG_Z, 1)];
+
+    expect({
+      alone: advice(0),
+      onA: advice(onA),
+      onB: advice(onB),
+      onBoth: advice(onA | onB),
+      alongTheSeam: advice(flushSide(ALONG_X, -1) | flushSide(ALONG_X, 1)),
+    }).toEqual({
+      alone: ['Move it 1 stud toward "B" or 31 studs toward "A".'],
+      onA: ['Move it 1 stud toward "B".'],
+      onB: [
+        'Move it 1 stud toward "B", along with what\'s beside it there, or 31 studs toward "A".',
+      ],
+      onBoth: ['Move it 1 stud toward "B", along with what\'s beside it there.'],
+      alongTheSeam: ['Move it 1 stud toward "B" or 31 studs toward "A".'],
+    });
   });
 
   it("names the shortest move to either side that clears the plan under the allowed overhang, from anywhere across the seam", () => {

@@ -27260,7 +27260,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private judgeSelectionAsOneBody(): void {
     const track = this.trackWorld.drawing();
-    if (!track?.selectBody(this.selection.pieces)) return;
+    const models = this.selection.models.map((model) => model.id);
+    if (!track?.selectBody(this.selection.pieces, models)) return;
     const delta = this.selectionBodyDelta;
     delta.reset();
     track.writeRunBodies(delta);

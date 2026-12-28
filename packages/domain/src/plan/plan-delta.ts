@@ -3,6 +3,7 @@ import { BOX_STRIDE } from "./plan-rules.ts";
 import { BOX_READ } from "./plan-rows.ts";
 import type { PlanShape } from "./plan-shape.ts";
 import { NO_MEETINGS } from "./seam-meetings.ts";
+import { NOTHING_BESIDE } from "./seam-move-text.ts";
 import { TrackIssueRows } from "./track-issue-rows.ts";
 import type { TrackOutline } from "./track-outline.ts";
 import type { CarriedTrack } from "./plan-rules.ts";
@@ -35,6 +36,7 @@ export class PlanDelta {
   readonly outline: Array<TrackOutline | null> = [];
   readonly carried: Array<CarriedTrack | null> = [];
   readonly meetings: Float64Array[] = [];
+  readonly beside: Float64Array[] = [];
   readonly ref: string[] = [];
   readonly labelBase: string[] = [];
   readonly original: unknown[] = [];
@@ -45,6 +47,7 @@ export class PlanDelta {
   trackRunCount = 0;
   trackRuns = new Int32Array(INITIAL_ENTRIES);
   trackRunScopes = new Uint8Array(INITIAL_ENTRIES);
+  readonly trackRunModels = new Map<number, number>();
 
   reset(): void {
     this.cleared = false;
@@ -52,12 +55,14 @@ export class PlanDelta {
     this.writeCount = 0;
     this.trackIssuesWritten = false;
     this.trackRunsWritten = false;
+    if (this.trackRunModels.size > 0) this.trackRunModels.clear();
   }
 
   writeTrackRuns(pieces: number): Int32Array {
     this.trackRuns = roomInt32(this.trackRuns, pieces);
     this.trackRunScopes = roomUint8(this.trackRunScopes, pieces);
     this.trackRunScopes.fill(0, 0, pieces);
+    if (this.trackRunModels.size > 0) this.trackRunModels.clear();
     this.trackRunCount = pieces;
     this.trackRunsWritten = true;
     return this.trackRuns;
@@ -105,6 +110,7 @@ export class PlanDelta {
     this.outline[at] = null;
     this.carried[at] = null;
     this.meetings[at] = NO_MEETINGS;
+    this.beside[at] = NOTHING_BESIDE;
     clearFacts(this.facts, at * FACT_STRIDE);
     this.original[at] = undefined;
     this.caught[at] = undefined;
