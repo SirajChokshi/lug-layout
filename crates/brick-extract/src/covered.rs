@@ -211,9 +211,25 @@ fn beyond(distance: f64) -> bool {
     distance > 0.0 && !identifies(distance)
 }
 
+pub(super) fn lies_inside(receptors: &[MatingFace], hole: &Connector) -> bool {
+    let faces = mating_faces(hole).unwrap_or_default();
+    faces.iter().any(|face| {
+        receptors
+            .iter()
+            .any(|receptor| offset_within(receptor, face).is_some())
+    })
+}
+
 fn cover_offset(cover: &MatingFace, face: &MatingFace) -> Option<f64> {
+    if cover.group != face.group {
+        return None;
+    }
+    offset_within(cover, face)
+}
+
+fn offset_within(cover: &MatingFace, face: &MatingFace) -> Option<f64> {
     let direction = face.direction?;
-    if cover.direction? != direction || cover.gender != face.gender || cover.group != face.group {
+    if cover.direction? != direction || cover.gender != face.gender {
         return None;
     }
     let along = usize::from(direction / 2);

@@ -491,6 +491,370 @@ fn a_users_own_housing_seats_a_pin_in_each_side_hole_past_whose_bore_a_relief_op
     );
 }
 
+const PLAIN_BEAM: &str = "0 A user's beam drawn from plain cylinders\n0 BFC CERTIFY CCW\n";
+const LONGER_RAILS: &str = "1 16 0 20 0 20 0 0 0 4 0 0 0 30 box.dat\n\
+                            1 16 0 -20 0 20 0 0 0 4 0 0 0 30 box.dat\n";
+const PIN_ALONG_Z: &str = "0 0 1 0 1 0 -1 0 0";
+
+fn plain_counterbore(mouth: i32, inward: i32) -> String {
+    let (narrow, wide, shoulder) = (-2 * inward, -8 * inward, mouth + 2 * inward);
+    format!(
+        "1 16 0 0 {mouth} 8 0 0 0 0 {wide} 0 {inward} 0 4-4ndis.dat\n\
+         1 16 0 0 {shoulder} 2 0 0 0 0 {narrow} 0 {inward} 0 4-4ring3.dat\n\
+         0 BFC INVERTNEXT\n\
+         1 16 0 0 {mouth} 8 0 0 0 0 {wide} 0 {} 0 4-4cyli.dat\n",
+        2 * inward
+    )
+}
+
+fn plain_mouth(at: i32, inward: i32) -> String {
+    format!(
+        "1 16 0 0 {at} 6 0 0 0 0 {} 0 {inward} 0 4-4ndis.dat\n",
+        -6 * inward
+    )
+}
+
+fn plain_bore(from: i32, to: i32) -> String {
+    format!(
+        "0 BFC INVERTNEXT\n1 16 0 0 {from} 6 0 0 0 0 -6 0 {} 0 4-4cyli.dat\n",
+        to - from
+    )
+}
+
+fn mouth_on_the_axis(z: i64, facing: i64, sections: &[(i64, i64)], caps: u8) -> FaceKey {
+    (
+        [Some(0), Some(0), Some(-16 * z)],
+        [0, 0, -facing],
+        sections.iter().map(|&(r, l)| (16 * r, 16 * l)).collect(),
+        caps,
+    )
+}
+
+#[test]
+fn a_pin_hole_keeps_the_counterbores_drawn_from_plain_cylinders() {
+    let shoulders_both_sides = PLAIN_BEAM.to_string()
+        + &plain_counterbore(-10, 1)
+        + &plain_counterbore(10, -1)
+        + &plain_bore(-8, 8);
+    let one_shoulder = PLAIN_BEAM.to_string() + &plain_counterbore(-10, 1) + &plain_bore(-8, 10);
+    let floor = format!("1 16 0 0 10 {SIX_ALONG_PLUS_Z} 4-4disc.dat\n");
+    let cases = [
+        (
+            "both sides",
+            shoulders_both_sides,
+            vec![
+                mouth_on_the_axis(10, 1, &[(8, 2), (6, 16), (8, 2)], 0),
+                mouth_on_the_axis(-10, -1, &[(8, 2), (6, 16), (8, 2)], 0),
+            ],
+        ),
+        (
+            "one side",
+            one_shoulder.clone() + &plain_mouth(10, -1),
+            vec![
+                mouth_on_the_axis(10, 1, &[(6, 18), (8, 2)], 0),
+                mouth_on_the_axis(-10, -1, &[(8, 2), (6, 18)], 0),
+            ],
+        ),
+        (
+            "closed at the far side",
+            one_shoulder.clone() + &floor,
+            vec![mouth_on_the_axis(-10, -1, &[(8, 2), (6, 18)], 2)],
+        ),
+        (
+            "closed at the far side, between longer rails",
+            one_shoulder + &floor + LONGER_RAILS,
+            vec![mouth_on_the_axis(-10, -1, &[(8, 2), (6, 18)], 2)],
+        ),
+    ];
+    for (name, part, mouths) in cases {
+        assert_eq!(face_keys(&extract(part).connectors), mouths, "{name}");
+    }
+}
+
+#[test]
+fn a_hole_read_without_the_other_tiers_keeps_its_counterbores() {
+    let beam = PLAIN_BEAM.to_string()
+        + &plain_counterbore(-10, 1)
+        + &plain_counterbore(10, -1)
+        + &plain_bore(-8, 8);
+    let mut files = fixture_library().0;
+    files.insert("parts/beam.dat".to_string(), beam);
+    let library = MemoryLibrary(files);
+    let table = PrimitiveTable::from_json(&pipeline_json("primitive-connectors.json"))
+        .expect("the primitive table parses");
+    let alone = inferred(&library)
+        .with_hole_ends(&table)
+        .infer("parts/beam.dat");
+    assert_eq!(
+        face_keys(&alone.connectors),
+        [(10, 1), (-10, -1)].map(|(z, facing)| mouth_on_the_axis(
+            z,
+            facing,
+            &[(8, 2), (6, 16), (8, 2)],
+            0
+        ))
+    );
+}
+
+#[test]
+fn a_pin_pushed_home_between_two_plain_beams_seats_in_both() {
+    let beam = PLAIN_BEAM.to_string()
+        + &plain_counterbore(-10, 1)
+        + &plain_counterbore(10, -1)
+        + &plain_bore(-8, 8);
+    let mut files = fixture_library().0;
+    files.insert("parts/beam.dat".to_string(), beam);
+    let model = format!(
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 beam.dat\n\
+         1 4 0 0 20 1 0 0 0 1 0 0 0 1 beam.dat\n\
+         1 0 0 0 10 {PIN_ALONG_Z} 2780.dat\n"
+    );
+    assert_eq!(
+        seated_pairs_with(MemoryLibrary(files), &model),
+        [(2, 0), (2, 1)].into()
+    );
+}
+
+const EARS: [(i32, i32); 2] = [(-40, -20), (20, 40)];
+
+fn plain_fork(ears: [(i32, i32); 2], between_the_ears: &str) -> String {
+    let ears = ears
+        .map(|(near, far)| plain_mouth(near, 1) + &plain_mouth(far, -1) + &plain_bore(near, far));
+    PLAIN_BEAM.to_string() + &ears.concat() + between_the_ears
+}
+
+#[test]
+fn a_fork_with_plain_holes_reads_a_hole_in_each_ear() {
+    let bridge = "1 16 0 20 0 10 0 0 0 4 0 0 0 40 box.dat\n";
+    let pads_beside_the_inner_mouths = [(12, -18.5), (-12, -18.5), (12, 18.5), (-12, 18.5)]
+        .map(|(y, z)| format!("1 16 0 {y} {z} 6 0 0 0 4 0 0 0 1.5 box.dat\n"))
+        .concat();
+    let ear_holes: Vec<FaceKey> = [(40, 1), (20, -1), (-20, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 20)], 0))
+        .into();
+    for between in [bridge, &pads_beside_the_inner_mouths] {
+        let fork = extract(plain_fork(EARS, between));
+        assert_eq!(face_keys(&fork.connectors), ear_holes, "{between}");
+    }
+}
+
+#[test]
+fn an_ear_whose_hole_the_curated_data_already_covers_gets_no_second_hole() {
+    let curated = |middle: i64, length: i64| {
+        format!(
+            "0 !LDCAD SNAP_CYL [group=hip] [gender=F] [caps=none] [secs=R 6 {length}] \
+             [center=true] [slide=true] [pos=0 0 {middle}] [ori=1 0 0 0 0 -1 0 1 0]\n"
+        )
+    };
+    let ends = |near: i64, far: i64| {
+        [(far, 1), (near, -1)]
+            .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, far - near)], 0))
+    };
+    let mut files = fixture_library().0;
+    files.insert("parts/fork.dat".to_string(), plain_fork(EARS, ""));
+    let library = MemoryLibrary(files);
+    for (snap, holes) in [
+        (curated(0, 84), ends(-42, 42).to_vec()),
+        (curated(31, 26), [ends(18, 44), ends(-40, -20)].concat()),
+    ] {
+        let mut shadow = restored_library("ldcad-shadow-bundle").0;
+        shadow.insert("parts/fork.dat".to_string(), snap.clone());
+        let shadow = MemoryLibrary(shadow);
+        let fork = extractor(&library, &shadow).extract("parts/fork.dat");
+        assert_eq!(face_keys(&fork.connectors), holes, "{snap}");
+    }
+}
+
+#[test]
+fn forks_side_by_side_each_keep_their_own_holes() {
+    let mut files = fixture_library().0;
+    let mut row = PLAIN_BEAM.to_string();
+    let forks = [
+        [(-40, -20), (20, 40)],
+        [(-28, -12), (12, 28)],
+        [(-40, -20), (20, 40)],
+        [(-30, -6), (6, 30)],
+    ];
+    let mut holes = Vec::new();
+    for (index, ears) in (0..).zip(forks) {
+        files.insert(format!("parts/fork-{index}.dat"), plain_fork(ears, ""));
+        let x = 40 * index;
+        row += &format!("1 16 {x} 0 0 1 0 0 0 1 0 0 0 1 fork-{index}.dat\n");
+        let [(outer, near), (far, last)] = ears.map(|(from, to)| (i64::from(from), i64::from(to)));
+        let bores = if far - near > 12 {
+            vec![(outer, near), (far, last)]
+        } else {
+            vec![(outer, last)]
+        };
+        for (from, to) in bores {
+            for (z, facing) in [(from, -1), (to, 1)] {
+                let (mut at, axis, sections, caps) =
+                    mouth_on_the_axis(z, facing, &[(6, to - from)], 0);
+                at[0] = Some(16 * i64::from(x));
+                holes.push((at, axis, sections, caps));
+            }
+        }
+    }
+    files.insert("parts/row.dat".to_string(), row);
+    let library = MemoryLibrary(files);
+    let shadow = restored_library("ldcad-shadow-bundle");
+    let found = extractor(&library, &shadow).extract("parts/row.dat");
+    let sorted = |mut keys: Vec<FaceKey>| {
+        keys.sort();
+        keys
+    };
+    assert_eq!(sorted(face_keys(&found.connectors)), sorted(holes));
+}
+
+fn counterbored_fork() -> String {
+    let ears = EARS.map(|(near, far)| {
+        plain_counterbore(near, 1) + &plain_counterbore(far, -1) + &plain_bore(near + 2, far - 2)
+    });
+    PLAIN_BEAM.to_string() + &ears.concat()
+}
+
+#[test]
+fn a_fork_with_plain_counterbored_holes_reads_a_hole_in_each_ear() {
+    let ear_holes: Vec<FaceKey> = [(40, 1), (20, -1), (-20, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(8, 2), (6, 16), (8, 2)], 0))
+        .into();
+    assert_eq!(
+        face_keys(&extract(counterbored_fork()).connectors),
+        ear_holes
+    );
+}
+
+fn peg_mouth(at: i32, inward: i32) -> String {
+    format!(
+        "1 16 0 0 {at} 1 0 0 0 0 {} 0 {inward} 0 peghole.dat\n\
+         1 16 0 0 {at} 2 0 0 0 0 {} 0 {inward} 0 4-4ring4.dat\n",
+        -inward,
+        -2 * inward
+    )
+}
+
+#[test]
+fn a_fork_with_one_ear_closed_behind_its_hole_reads_a_hole_in_each_ear() {
+    let ear_holes: Vec<FaceKey> = vec![
+        mouth_on_the_axis(20, -1, &[(8, 2), (6, 18)], 2),
+        mouth_on_the_axis(-20, 1, &[(8, 2), (6, 16), (8, 2)], 0),
+        mouth_on_the_axis(-40, -1, &[(8, 2), (6, 16), (8, 2)], 0),
+    ];
+    let floor = format!("1 16 0 0 40 {SIX_ALONG_PLUS_Z} 4-4disc.dat\n");
+    for mouth in [plain_counterbore, peg_mouth] {
+        let fork = PLAIN_BEAM.to_string()
+            + &mouth(-40, 1)
+            + &mouth(-20, -1)
+            + &plain_bore(-38, -22)
+            + &mouth(20, 1)
+            + &plain_bore(22, 40)
+            + &floor;
+        assert_eq!(face_keys(&extract(fork).connectors), ear_holes);
+    }
+    let reversed = PLAIN_BEAM.to_string()
+        + &plain_counterbore(40, -1)
+        + &plain_counterbore(20, 1)
+        + &plain_bore(22, 38)
+        + &plain_counterbore(-20, -1)
+        + &plain_bore(-40, -22)
+        + &format!("1 16 0 0 -40 {SIX_ALONG_MINUS_Z} 4-4disc.dat\n");
+    assert_eq!(
+        face_keys(&extract(reversed.clone()).connectors),
+        vec![
+            mouth_on_the_axis(40, 1, &[(8, 2), (6, 16), (8, 2)], 0),
+            mouth_on_the_axis(20, -1, &[(8, 2), (6, 16), (8, 2)], 0),
+            mouth_on_the_axis(-20, 1, &[(8, 2), (6, 18)], 2),
+        ]
+    );
+    let mut files = fixture_library().0;
+    files.insert("parts/fork.dat".to_string(), reversed);
+    let library = MemoryLibrary(files);
+    let mut shadow = restored_library("ldcad-shadow-bundle").0;
+    shadow.insert(
+        "parts/fork.dat".to_string(),
+        "0 !LDCAD SNAP_FGR [group=door] [genderOfs=M] [seq=2 76 2] [radius=6] [ori=1 0 0 0 0 -1 0 1 0]\n"
+            .to_string(),
+    );
+    let shadow = MemoryLibrary(shadow);
+    let curated = extractor(&library, &shadow).extract("parts/fork.dat");
+    assert_eq!(
+        face_keys(&curated.connectors),
+        [(40, 1), (-40, -1)]
+            .map(|(z, facing)| { mouth_on_the_axis(z, facing, &[(6, 2), (6, 76), (6, 2)], 0) })
+    );
+    let shallow = PLAIN_BEAM.to_string()
+        + &plain_mouth(-40, 1)
+        + &plain_mouth(-20, -1)
+        + &plain_bore(-40, -20)
+        + &plain_mouth(20, 1)
+        + &plain_bore(20, 22)
+        + &format!("1 16 0 0 22 {SIX_ALONG_PLUS_Z} 4-4disc.dat\n");
+    assert_eq!(
+        face_keys(&extract(shallow).connectors),
+        [(-20, 1), (-40, -1)].map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 20)], 0))
+    );
+}
+
+#[test]
+fn a_hole_that_widens_into_a_chamber_inside_a_wall_stays_one_hole() {
+    let chamber = "1 16 0 0 -20 6 0 0 0 0 -6 0 1 0 4-4ring1.dat\n\
+                   1 16 0 0 20 6 0 0 0 0 6 0 -1 0 4-4ring1.dat\n\
+                   0 BFC INVERTNEXT\n1 16 0 0 -20 12 0 0 0 0 -12 0 40 0 4-4cyli.dat\n";
+    let ends: Vec<FaceKey> = [(40, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 80)], 0))
+        .into();
+    assert_eq!(
+        face_keys(&extract(plain_fork(EARS, chamber)).connectors),
+        ends
+    );
+}
+
+#[test]
+fn a_hole_cut_by_a_groove_or_by_a_crossing_hole_no_wider_than_itself_stays_one_hole() {
+    let ends: Vec<FaceKey> = [(40, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 80)], 0))
+        .into();
+    for edge in [2, 6] {
+        let cut = extract(plain_fork([(-40, -edge), (edge, 40)], ""));
+        assert_eq!(face_keys(&cut.connectors), ends, "{edge}");
+    }
+}
+
+#[test]
+fn a_frame_whose_walls_have_no_known_thickness_keeps_the_holes_in_its_outer_faces() {
+    let walls = [(-40.0, 1), (40.0, -1)].map(|(outer, inward)| {
+        let [wide, inner] = [-6.0, 9.6].map(|measure| measure * f64::from(inward));
+        format!(
+            "1 16 0 0 {outer} 6 0 0 0 0 {wide} 0 {inward} 0 4-4ndis.dat\n\
+             1 16 0 0 {} 6 0 0 0 0 {} 0 {} 0 4-4ndis.dat\n\
+             0 BFC INVERTNEXT\n\
+             1 16 0 0 {outer} 6 0 0 0 0 {wide} 0 {inner} 0 4-4cyli.dat\n",
+            outer + inner,
+            -wide,
+            -inward
+        )
+    });
+    let outer_faces: Vec<FaceKey> = [(40, 1), (-40, -1)]
+        .map(|(z, facing)| mouth_on_the_axis(z, facing, &[(6, 80)], 0))
+        .into();
+    let frame = extract(PLAIN_BEAM.to_string() + &walls.concat());
+    assert_eq!(face_keys(&frame.connectors), outer_faces);
+}
+
+#[test]
+fn a_pin_pushed_into_a_forks_ear_from_between_the_ears_seats() {
+    let mut files = fixture_library().0;
+    files.insert("parts/fork.dat".to_string(), counterbored_fork());
+    let model = format!(
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 fork.dat\n\
+         1 0 0 0 20 {PIN_ALONG_Z} 2780.dat\n"
+    );
+    assert_eq!(
+        seated_pairs_with(MemoryLibrary(files), &model),
+        [(1, 0)].into()
+    );
+}
+
 #[test]
 fn a_users_bore_drawn_as_raw_quads_is_a_round_pin_hole() {
     let part = format!(
@@ -519,6 +883,36 @@ fn ends_only() -> String {
          1 16 0 0 -18 {TOWARD_PLUS_Z} peghole.dat\n\
          1 16 0 0 18 {TOWARD_MINUS_Z} peghole.dat\n"
     )
+}
+
+#[test]
+fn a_pin_hole_between_two_lugs_that_stand_proud_opens_only_at_its_own_rim() {
+    let mut part = "0 A user's pin joiner with a lug on each side, between two longer rails\n\
+                    0 BFC CERTIFY CCW\n\
+                    1 16 0 20 0 20 0 0 0 4 0 0 0 30 box.dat\n\
+                    1 16 0 -20 0 20 0 0 0 4 0 0 0 30 box.dat\n"
+        .to_string();
+    for side in [-1, 1] {
+        let (mouth, turned) = (10 * side, -side);
+        part += &format!(
+            "1 16 0 0 {mouth} 1 0 0 0 0 {side} 0 {turned} 0 peghole.dat\n\
+             1 16 0 0 {mouth} 2 0 0 0 0 {} 0 {turned} 0 4-4ring4.dat\n\
+             1 16 {} 0 0 6 0 0 0 10 0 0 0 12 box.dat\n",
+            2 * side,
+            16 * side
+        );
+    }
+    part += "0 BFC INVERTNEXT\n1 16 0 0 -8 6 0 0 0 0 -6 0 16 0 4-4cyli.dat\n\
+         1 16 0 0 -10 10 0 0 0 0 -10 0 20 0 4-4cyli.dat\n";
+    let mouths: Vec<([f64; 3], f64)> = extract(part)
+        .connectors
+        .iter()
+        .filter_map(|connector| mating_faces(connector).ok())
+        .flatten()
+        .filter(|face| face.gender == Gender::Female)
+        .map(|face| (face.origin, face.sections[0].size))
+        .collect();
+    assert_eq!(mouths, [([0.0, 0.0, 10.0], 8.0), ([0.0, 0.0, -10.0], 8.0)]);
 }
 
 #[test]

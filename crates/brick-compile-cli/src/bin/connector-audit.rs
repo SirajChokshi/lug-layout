@@ -347,7 +347,7 @@ fn uninferred_key(reason: &Uninferred) -> &'static str {
             "probe free, blocked along the four lattice axes, touching nothing"
         }
         Uninferred::EntranceInsideCavity => {
-            "gripped entrance inside a column that opens further out (recessed receptor)"
+            "gripped entrance reached through another hole, or away from where its own walls start"
         }
         Uninferred::SleeveOfReceptor => "outward wall that is the sleeve of a stud receptor",
         Uninferred::SlidingCavity => {
@@ -860,8 +860,9 @@ fn run() -> Result<(), String> {
         InferredFeatures::new(&library, vocabulary.clone(), &probe_part)?
             .with_axle_probe(&axle_part)?,
     );
-    let mut tier4_alone =
-        InferredFeatures::new(&library, vocabulary, &probe_part)?.with_axle_probe(&axle_part)?;
+    let mut tier4_alone = InferredFeatures::new(&library, vocabulary, &probe_part)?
+        .with_axle_probe(&axle_part)?
+        .with_hole_ends(&primitive_table);
     if let Some(out) = values.get("--unidentified-tube-receptors") {
         let mut primitives = PrimitiveConnectors::new(&library, primitive_table.clone());
         let mut rows: Vec<Value> = Vec::new();
@@ -1460,6 +1461,7 @@ fn run() -> Result<(), String> {
     let strict_precision =
         oracle.inferred_matching as f64 / (oracle.inferred_matching + disagreeing).max(1) as f64;
     let tier4 = json!({
+        "readAlone": "without the holes tiers 1 and 2 publish, so openings inside those holes count here though the records leave them out",
         "coverageByCategory": coverage.iter().map(|(k, c)| json!({
             "category": k,
             "parts": c.parts,
