@@ -397,6 +397,8 @@ class BaseplateWorld implements IEditedWorld {
     return { ok: false, issues: [{ path: "plan", message: "is not saved in this test" }] };
   }
 
+  async trackSupportLoaded(): Promise<void> {}
+
   async addPlan(): Promise<PlanOpening> {
     return { kind: "refused", issues: [{ path: "plan", message: "is not opened in this test" }] };
   }
