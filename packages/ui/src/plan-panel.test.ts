@@ -20,10 +20,12 @@ import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, createRef, Fragment, useState, type ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { keepFocusOnRemoval } from "./keep-focus.ts";
 import { LayoutChecks } from "./layout-checks.tsx";
 import { IssueRows, PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
+import { focusedByPointer, focusLayout } from "./use-editor-input.ts";
 
 const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
 
@@ -93,7 +95,7 @@ function verdictText(): string | null | undefined {
 async function focusAfterPressing(button: HTMLElement): Promise<string | null | undefined> {
   button.focus();
   fireEvent.click(button);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   return document.activeElement?.textContent;
 }
 
@@ -1462,6 +1464,7 @@ it("folds the placements standing entirely off the tables into one row that sele
 });
 
 it("moves focus to what is left of the Plan section when a pressed Remove or Delete plan goes, instead of dropping it", async () => {
+  onTestFinished(keepFocusOnRemoval(focusedByPointer, focusLayout));
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
   plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -1479,7 +1482,7 @@ it("moves focus to what is left of the Plan section when a pressed Remove or Del
 
   expect({ room, table, plan }).toEqual({
     room: "Add room",
-    table: "Draw tables (B)",
+    table: "Add table",
     plan: "Plan",
   });
 });
