@@ -26,6 +26,8 @@ pub const COVER_EACH: u32 = 8;
 pub const COVER_BOXES: u32 = 9;
 pub const COVER_LOAD_SEAMS: u32 = 10;
 pub const COVER_SEAMS: u32 = 11;
+pub const COVER_CLASSIFY: u32 = 12;
+const CLASSIFY_BEYOND: i32 = 2;
 const BOX_FLOATS: usize = 6;
 
 pub const COVER_UNKNOWN_SET: i32 = -186;
@@ -151,7 +153,14 @@ impl State {
                     max_x: self.floats[from + x_max],
                     max_z: self.floats[from + z_max],
                 };
-                packed |= u64::from(u8::from(cover.overhangs_one(subject, by))) << ((at % 8) * 8);
+                let answer = if !cover.overhangs_one(subject, by) {
+                    0
+                } else if cover.entirely_beyond(&[subject], by) {
+                    CLASSIFY_BEYOND as u8
+                } else {
+                    1
+                };
+                packed |= u64::from(answer) << ((at % 8) * 8);
                 if at % 8 == 7 || at + 1 == count {
                     self.floats[at / 8] = f64::from_bits(packed);
                     packed = 0;
@@ -198,6 +207,15 @@ impl State {
                 None => BAD_STAGING,
             },
             COVER_OVERHANGS => i32::from(cover.overhangs(&subjects, by)),
+            COVER_CLASSIFY => {
+                if !cover.overhangs(&subjects, by) {
+                    0
+                } else if cover.entirely_beyond(&subjects, by) {
+                    CLASSIFY_BEYOND
+                } else {
+                    1
+                }
+            }
             COVER_FITS_EXACTLY => match subjects.first() {
                 Some(&subject) => i32::from(cover.fits_exactly(subject, by)),
                 None => BAD_STAGING,

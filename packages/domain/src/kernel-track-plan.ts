@@ -4,7 +4,9 @@ import {
   CoverageEngineMissing,
   coverageKernelOf,
   coverFloats,
-  coverOverhangs,
+  coverClassify,
+  COVER_BEYOND,
+  COVER_INSIDE,
   stageSubjects,
   type CoverageRemote,
   type RequiredTrackPlan,
@@ -276,8 +278,10 @@ function carriedTrackOffTables(
     floats[at + 2] = outline.maxX + x;
     floats[at + 3] = outline.maxZ + z;
   }
-  if (!coverOverhangs(coverage, count, coverage.reachLdu)) return 0;
+  const classified = coverClassify(coverage, count, coverage.reachLdu);
+  if (classified === COVER_INSIDE) return 0;
   const kernel = trackPlanEngine(coverage);
+  if (classified === COVER_BEYOND) return PLAN_TRACK_OFF_TABLES;
   const batch = carriedBatch(trackAtOrigin);
   const asked = regionOf(tablesMovedBack(coverage, x, z), EMPTY, null);
   kernel.trackPlanOpen(batch.outlines, batch.outlines.length, count, asked, PLAN_ASK_FINDINGS);

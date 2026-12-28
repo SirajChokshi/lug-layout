@@ -36,6 +36,8 @@ const INITIAL_SLOTS = 1024;
 const FEWEST_KEPT_ENTRIES = 1 << 15;
 const NO_TRACK = new Int32Array(1);
 const OVERHANGS = 2;
+const CLASSIFY = 12;
+const BEYOND = 2;
 const EACH = 8;
 const BOXES = 9;
 const BULK_LIMIT = 1 << 18;
@@ -593,9 +595,16 @@ export class LayoutCoverage implements CoverageRemote {
     probe[5] = length;
     for (let i = 0; i < length; i++) probe[6 + i] = subjects[i] ?? Number.NaN;
     let entry = this.find(size);
-    if (entry < 0 && op === OVERHANGS && count > 0 && length === count * 4 && this.bulkCount > 0) {
+    if (
+      entry < 0 &&
+      (op === OVERHANGS || op === CLASSIFY) &&
+      count > 0 &&
+      length === count * 4 &&
+      this.bulkCount > 0
+    ) {
       let known = true;
       let overhangs = false;
+      let beyond = 0;
       for (let k = 0; k < count; k++) {
         this.setBulkKey(set, by, subjects, k * 4, 4);
         const found = this.findBulk();
@@ -603,10 +612,12 @@ export class LayoutCoverage implements CoverageRemote {
           known = false;
           break;
         }
-        if (this.bulkAnswers[found] === 1) overhangs = true;
+        const value = this.bulkAnswers[found] ?? 0;
+        if (value !== 0) overhangs = true;
+        if (value === BEYOND) beyond++;
       }
       if (known) {
-        answer.status = overhangs ? 1 : 0;
+        answer.status = op === CLASSIFY && beyond === count ? BEYOND : overhangs ? 1 : 0;
         answer.pending = false;
         return out;
       }
