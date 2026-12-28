@@ -109,6 +109,7 @@ import {
   type KernelWorldNetwork,
   VEHICLE_POSE_FLOATS,
   ConsistHandle,
+  FOOTPRINT_SEGMENT_FLOATS,
   LayerTable,
   worldPlacements,
   LAYOUT_IMPORTS,
@@ -423,6 +424,7 @@ import {
   type IWorldSession,
   type ModelFileInput,
   type ModelImportNotice,
+  type StoredContents,
 } from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
@@ -9328,6 +9330,9 @@ describe("a reopened world whose own models are still importing", () => {
         models: manifest.models ?? [],
         placed: shards.flatMap((shard) => shard.placements).length,
         files: imports.map((file) => `import:${file.sha256}`).toSorted(),
+        credited: credited(archive.value.credits)
+          .imported.flatMap((line) => /^ {2}\S.* \(sha256 (.+)\)$/u.exec(line)?.[1] ?? [])
+          .map((sha256) => `import:${sha256}`),
       };
     };
     const opened = await editor.openWorld(refusing ?? "");
@@ -9345,9 +9350,10 @@ describe("a reopened world whose own models are still importing", () => {
         models: [cottage, shed].map((id) => id.slice("import:".length)).toSorted(),
         placed: 2,
         files: [cottage, shed].toSorted(),
+        credited: [cottage, shed].toSorted(),
       },
       back: true,
-      after: { world: "Kept", models: [], placed: 1, files: [] },
+      after: { world: "Kept", models: [], placed: 1, files: [], credited: [] },
     });
   }, 240_000);
 
@@ -9568,6 +9574,103 @@ describe("a reopened world whose own models are still importing", () => {
     expect(undoneAfter).toEqual(authored);
     expect(layeredPoses(reopened.editor)).toEqual(withOne);
     expect(reopened.editor.snapshot().catalog.some((item) => item.id === shed)).toBe(true);
+  }, 240_000);
+
+  it("credits a kept model in an export made while it still imports, by the authors and licence its file names, and with its parts once it's in", async () => {
+    const { editor, container, shed, imports, libraryIn } = await worldKeepingShed(
+      new IDBFactory(),
+    );
+    const creditsNow = async () => {
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      return credited(archive.value.credits).imported;
+    };
+    const stillImporting = await creditsNow();
+    imports.resolve();
+    await libraryIn();
+
+    const named = `  my-shed.mpd (sha256 ${shed.slice("import:".length)})`;
+    expect({ stillImporting, in: await creditsNow() }).toEqual({
+      stillImporting: [
+        named,
+        "    Authors: lug-layout test; lug-layout test [James Jessiman]",
+        `    License: ${CC_BY_4}`,
+        "    Parts not listed: this app hadn't loaded it",
+      ],
+      in: [
+        named,
+        "    Authors: lug-layout test",
+        `    License: ${CC_BY_4}`,
+        "    Custom parts, compiled from this file and drawn only on the device that opens it:",
+        `      my-brick.dat: My brick, the user's own part, by lug-layout test [James Jessiman], ${CC_BY_4}`,
+      ],
+    });
+  }, 240_000);
+
+  it("credits a loaded model in full when only a train that isn't loaded carries it and Your models no longer lists it", async () => {
+    const { editor, container, shed, imports, libraryIn } = await worldKeepingShed(
+      new IDBFactory(),
+    );
+    imports.resolve();
+    await libraryIn();
+    const repository = container.get(WORLD_REPOSITORY);
+    const source = await repository.readArchive((await editor.exportWorld()).bytes);
+    if (!source.ok) throw new Error(issueText(source.issues));
+    const train: ConsistRecordV1 = {
+      ref: shed,
+      color: 0,
+      route: 0,
+      reversed: false,
+      offsetLdu: 0,
+      track: {
+        on: "track",
+        ref: "ldraw:74746",
+        heading: 0,
+        position: ["0", "1", "0", "0", "1", "0", "1", "0"],
+        yPlates: 0,
+      },
+    };
+    const manifest = { ...source.value.manifest, name: "Train", consists: [train] };
+    expect(await editor.importWorld(repository.packArchive({ ...source.value, manifest }))).toBe(
+      true,
+    );
+    await modelsIn(editor);
+    editor.removeFromLibrary(shed);
+    const exported = await repository.readArchive((await editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+
+    expect(exported.value.manifest.models).toBeUndefined();
+    expect(exported.value.manifest.consists).toEqual([train]);
+    expect(credited(exported.value.credits).imported).toEqual(
+      credited(source.value.credits).imported,
+    );
+  }, 240_000);
+
+  it("credits a builder's model that can't be loaded in their exported contribution", async () => {
+    const factory = new IDBFactory();
+    const { cottage } = await authoredWorld(factory, "Noor");
+    const { editor, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      () => false,
+      (fileName) => fileName === "my-cottage.mpd",
+    );
+    await modelsIn(editor);
+    const noor = container.get(CONTRIBUTOR_ROSTER).contributors()[0];
+    if (!noor) throw new Error("Noor wasn't kept");
+    const exported = await editor.exportBuilder(noor.id, "world");
+    if (!exported) throw new Error("Noor's contribution wasn't exported");
+    const archive = await container.get(WORLD_REPOSITORY).readArchive(exported.bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+
+    expect(credited(archive.value.credits).imported).toEqual([
+      `  my-cottage.mpd (sha256 ${cottage.slice("import:".length)})`,
+      "    Authors: lug-layout test; lug-layout test [James Jessiman]",
+      `    License: ${CC_BY_4}`,
+      "    Parts not listed: this app hadn't loaded it",
+    ]);
   }, 240_000);
 
   it("neither lists nor saves a kept model that lands after another world opened, and lists it once its own world is open again", async () => {
@@ -13875,6 +13978,30 @@ describe("kits", () => {
     }).toEqual({ poses: placed.poses, groups: placed.groups, clicked: ["Brick siding"] });
   }, 240_000);
 
+  it("leaves what is held in hand when a kit is refused while a member's file is being added", async () => {
+    const { editor, backend } = await storingEditor(new IDBFactory());
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await placer(editor, backend)(cottage, 0, 0);
+    boxSelect(editor, backend, [-400, -400], [400, 400]);
+    const kitFile = await editor.saveKit("Cottage", "club");
+    if (!kitFile) throw new Error(`the kit wasn't saved: ${editor.snapshot().fileError}`);
+    const kit = editor.snapshot().kits[0]?.id ?? "";
+    editor.chooseItem(cottage);
+    const adding = editor.addToWorld({ name: kitFile.fileName, bytes: kitFile.bytes });
+    const refused = await editor.placeKit(kit);
+    const { activeItem, pickCue } = editor.snapshot();
+    expect({ refused, activeItem, pickCue, added: await adding }).toEqual({
+      refused: false,
+      activeItem: cottage,
+      pickCue: null,
+      added: true,
+    });
+  }, 240_000);
+
   it("keeps the name a builder gave a model when the model is saved as a kit, in the kit file and on the copy the kit places, and leaves its builder out of the file, which carries no builders", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     const repository = container.get(WORLD_REPOSITORY);
@@ -13908,9 +14035,14 @@ describe("kits", () => {
     clickGround(editor, backend, pivot.x * STUD + 2000, pivot.z * STUD);
 
     expect({
+      builders: decodedOrThrow(
+        await repository.readArchive(kitFile.bytes),
+        "the kit file can't be read",
+      ).manifest.contributors,
       kit: await cottages(kitFile.bytes),
       world: await cottages((await editor.exportWorld()).bytes),
     }).toEqual({
+      builders: undefined,
       kit: [
         { x: 0, name: "Maria's cottage", owner: undefined },
         { x: 400, name: undefined, owner: undefined },
@@ -15316,6 +15448,47 @@ function framedModule(name: string, author: string, base: number, built: Readonl
 const RED_TOWER = [1, 2].map((k) => `1 4 100 ${-24 * k} 100 1 0 0 0 1 0 0 0 1 3001.dat`);
 const BLUE_SHED = [1, 2].map((k) => `1 1 -100 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
 
+const SHED_SET_FILE = "my-shed-set.mpd";
+
+function shedSet(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${SHED_SET_FILE}`,
+      "0 My shed set",
+      "0 Author: Alice Example",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-shed.ldr",
+      "1 16 0 0 200 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+      "0 FILE my-shed.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE my-wall.ldr",
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function moduleRemovedSinceAVersion(origin: IDBFactory, piece = false) {
+  const { editor, backend, container } = await storingEditor(origin);
+  const module = piece
+    ? shedSet()
+    : membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]);
+  const item = await importUserFile(editor, piece ? SHED_SET_FILE : MODULE_FILE, module);
+  const picked = piece ? await editor.pickSetPiece(item, "my-shed.ldr") : { kind: "added", item };
+  if (picked.kind !== "added") throw new Error("the piece wasn't picked");
+  const saved = () =>
+    vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+  await placer(editor, backend)(picked.item, 0, 0);
+  await saved();
+  expect(await editor.saveVersion("Before the show")).toBe(true);
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  editor.removeFromLibrary(item);
+  await saved();
+  return { editor, container, module, item };
+}
+
 describe("a member's own module in the library", () => {
   it("offers a file with its own name and title as an update only when every part of the placed module is still in it and no two authors are named, not for another module on the same frame", async () => {
     const { editor, backend } = await startModuleEditor();
@@ -15505,7 +15678,7 @@ describe("a member's own module in the library", () => {
   }, 240_000);
 
   it("keeps a model removed from one world in the other worlds that keep it, on this device and in the open session", async () => {
-    const { editor } = await startModuleEditor();
+    const { editor, container } = await startModuleEditor();
     const item = await importUserFile(
       editor,
       MODULE_FILE,
@@ -15520,10 +15693,126 @@ describe("a member's own module in the library", () => {
     editor.chooseItem(null);
     editor.removeFromLibrary(item);
     const inSecond = listed();
+    const second = editor.snapshot().world?.id ?? "";
     expect(await editor.openWorld(first)).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
 
+    const left = await container.get(WORLD_REPOSITORY).read(second);
+
     expect({ inSecond, inFirst: listed() }).toEqual({ inSecond: false, inFirst: true });
+    expect(left.ok && (left.value.manifest.models ?? [])).toEqual([]);
+  }, 240_000);
+
+  it.each(["in the same visit", "after a reload"])(
+    "leaves a member's module removed from Your models out of the library and the world's exports when the world is compared, %s, with a version that places it",
+    async (visit) => {
+      const origin = new IDBFactory();
+      const first = await moduleRemovedSinceAVersion(origin);
+      const { module, item } = first;
+      const { editor, container } =
+        visit === "after a reload" ? await storingEditor(origin) : first;
+
+      const compared = await editor.compareWithVersion(editor.versions[0]?.version ?? null);
+      await vi.waitFor(() => expect(editor.comparison).not.toBeNull());
+      const { comparison } = editor;
+      const inLibrary = () => editor.snapshot().catalog.some(({ id }) => id === item);
+      const listed = inLibrary();
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      await importUserFile(editor, MODULE_FILE, module);
+      const again = saidLast(container.get(OUTCOMES))?.headline;
+
+      expect({ compared, comparison }).toMatchObject({
+        compared: true,
+        comparison: { name: "Before the show", added: 0, removed: 1, moved: 0 },
+      });
+      expect({
+        listed,
+        kept: archive.value.manifest.models ?? [],
+        carried: archive.value.imports.map(({ name }) => name),
+      }).toEqual({ listed: false, kept: [], carried: [] });
+      expect({ again, listed: inLibrary() }).toEqual({
+        again: `${MODULE_FILE} added`,
+        listed: true,
+      });
+    },
+    240_000,
+  );
+
+  it.each(["whole", "as one of its pieces"])(
+    "lists a member's removed module again when undo puts it back %s after a reload, a comparison with a version that places it and a visit to another world",
+    async (placed) => {
+      const origin = new IDBFactory();
+      const { item } = await moduleRemovedSinceAVersion(origin, placed !== "whole");
+      const { editor } = await storingEditor(origin);
+      const world = editor.snapshot().world?.id ?? "";
+      expect(await editor.compareWithVersion(editor.versions[0]?.version ?? null)).toBe(true);
+      expect(await editor.newWorld("Another")).toBe(true);
+      expect(await editor.openWorld(world)).toBe(true);
+      const shown = () => ({
+        placed: editor.snapshot().placements,
+        listed: editor.snapshot().catalog.some(({ id }) => id === item),
+      });
+      const before = shown();
+
+      editor.undo(0);
+
+      expect({ before, undone: shown() }).toEqual({
+        before: { placed: 0, listed: false },
+        undone: { placed: 1, listed: true },
+      });
+    },
+    240_000,
+  );
+
+  it("lists a member's removed module when a kit brings in its seated copy after a reload and a comparison with a version that places it", async () => {
+    const origin = new IDBFactory();
+    const first = await storingEditor(origin);
+    const item = await importUserFile(
+      first.editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const seated = await first.container.get(WORLD_SESSION).addFrameVariant(item, [8, 0, 0], null);
+    if (seated.kind !== "added") throw new Error("the seated copy of the module wasn't made");
+    first.editor.setPlacementMode("precise");
+    await placer(first.editor, first.backend)(seated.item, 0, 0);
+    first.editor.chooseItem(null);
+    expect(await first.editor.saveVersion("Before the show")).toBe(true);
+    selectAt(first.editor, first.backend, 0, 0);
+    expect(await first.editor.saveKit("Seated module", "personal")).not.toBeNull();
+    first.editor.deleteSelection(0);
+    first.editor.removeFromLibrary(item);
+    await vi.waitFor(() =>
+      expect(first.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved" },
+      }),
+    );
+    const { editor, container } = await storingEditor(origin);
+    expect(await editor.compareWithVersion(editor.versions[0]?.version ?? null)).toBe(true);
+    const [kit] = editor.snapshot().kits;
+    if (!kit) throw new Error("the kit wasn't listed");
+
+    expect(await editor.placeKit(kit.id)).toBe(true);
+
+    const archive = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const imported = editor.snapshot().catalog.filter(({ id }) => id.startsWith("import:"));
+    expect({
+      listed: imported.map(({ id, listing }) => ({ id, listing: listing?.kind ?? null })),
+      kept: archive.value.manifest.models ?? [],
+    }).toEqual({
+      listed: [
+        { id: item, listing: null },
+        { id: seated.item, listing: "variant" },
+      ],
+      kept: [importedSha256(item), importedSha256(seated.item)].toSorted(),
+    });
   }, 240_000);
 });
 
@@ -16815,6 +17104,150 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
 }, 240_000);
 
+const COPIED_TREE_PARTS = [
+  [0, 0, 0],
+  [0, -24, 0],
+  [20, -48, 10],
+] as const;
+const COPIED_TREES = [
+  { color: 16, at: [0, 0, 0] },
+  { color: 16, at: [140, 0, -80] },
+  { color: 16, at: [-1000, -96, 240] },
+  { color: 16, at: [300, 0, 400] },
+  { color: 16, at: [510, 0, 0] },
+  { color: 16, at: [670, -8, 100] },
+  { color: 16, at: [800.5, 0, 0] },
+  { color: 16, at: [960.5, 0, -200] },
+  { color: 4, at: [0, 0, 600] },
+  { color: 4, at: [200, 0, 600] },
+] as const;
+const DISTINCT_TREES = 4;
+const LEVEL_TURN = "1 0 0 0 1 0 0 0 1";
+
+it("stores one model file for all the copies of a layout's submodel that share a colour and a place on a stud, and keeps every part of every copy exactly where the file puts it", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+  const layout = [
+    "0 FILE my-trees.mpd",
+    ...COPIED_TREES.flatMap(({ color, at }) => [
+      `1 ${color} ${at.join(" ")} ${LEVEL_TURN} tree.ldr`,
+      "0 STEP",
+    ]),
+    "0 FILE tree.ldr",
+    ...COPIED_TREE_PARTS.map((at) => `1 16 ${at.join(" ")} ${LEVEL_TURN} 3001.dat`),
+  ].join("\n");
+  const authored = COPIED_TREES.flatMap(({ at }) =>
+    COPIED_TREE_PARTS.map((part) => [at[0] + part[0], -at[1] - part[1], -at[2] - part[2]] as const),
+  ).toSorted((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-trees.mpd",
+    bytes: new TextEncoder().encode(layout),
+  });
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(COPIED_TREES.length), {
+    timeout: 60_000,
+  });
+  const reopened = await startImportingEditor(() => repository);
+  const [origin] = authored;
+  const frames = authored.map(
+    (at) => `${LEVEL_TURN} at ${at.map((v, axis) => v - (origin?.[axis] ?? Number.NaN)).join(" ")}`,
+  );
+
+  expect(held).toBe(true);
+  expect(repository.storedModelFiles()).toBe(DISTINCT_TREES);
+  expect(placedPartFrames(saving.editor, saving.catalog)).toEqual(frames);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(frames);
+  saving.editor.undo(0);
+  expect(saving.editor.snapshot().placements).toBe(0);
+}, 240_000);
+
+const MY_LAMPPOSTS = [
+  "0 FILE my-lampposts.mpd",
+  `1 16 0 0 0 ${LEVEL_TURN} my-lamppost.ldr`,
+  `1 16 400 0 -80 ${LEVEL_TURN} my-lamppost.ldr`,
+  "0 FILE my-lamppost.ldr",
+  `1 16 0 0 0 ${LEVEL_TURN} my-post.ldr`,
+  `1 16 0 -24 0 ${LEVEL_TURN} my-lamp.ldr`,
+  "0 FILE my-post.ldr",
+  `1 7 0 0 0 ${LEVEL_TURN} 3003.dat`,
+  "0 FILE my-lamp.ldr",
+  `1 4 0 0 0 ${LEVEL_TURN} my-shade.dat`,
+  `1 14 0 -24 0 ${LEVEL_TURN} 3003.dat`,
+  "0 FILE my-shade.dat",
+  "0 !LDRAW_ORG Unofficial_Part",
+  `1 16 0 0 0 ${LEVEL_TURN} 3003.dat`,
+].join("\n");
+
+it("takes a piece out of one of two imported copies that share a model file and leaves the other copy whole, through undo, redo, a save and a reopening", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog } = await startImportingEditor(() => repository);
+  await editor.importLayoutFile({
+    name: "my-lampposts.mpd",
+    bytes: new TextEncoder().encode(MY_LAMPPOSTS),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  clickGround(editor, backend, OPEN_TABLE_X, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(2), { timeout: 60_000 });
+  editor.chooseItem(null);
+  const together = placedRefs(editor);
+  const authored = placedPartFrames(editor, catalog);
+  const file = together[0]?.ref ?? "";
+  const [changed, kept] = editor.placedCopies(new Set([file]));
+  if (!changed || !kept) throw new Error("the two copies don't share a model file");
+  const lamp = nodeNamed(catalog, await catalog.load(catalog.itemRefId(file) ?? -1), "my-lamp.ldr");
+  editor.selectPlacements([changed.key]);
+  editor.selectInAssembly(lamp);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const apart = placedRefs(editor);
+  const apartParts = placedPartFrames(editor, catalog);
+  editor.undo(0);
+  const undone = placedRefs(editor);
+  editor.redo(0);
+  const redone = placedRefs(editor);
+  await editor.saveWorld();
+  const reopened = await startImportingEditor(() => repository);
+  await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(3), {
+    timeout: 120_000,
+  });
+  const sha256 = importedSha256(file);
+  const upright = { yPlates: together[0]?.yPlates, rot: 0 };
+
+  expect({ tookOut, refusal: editor.snapshot().selectionRefusal }).toEqual({
+    tookOut: true,
+    refusal: null,
+  });
+  expect(together.map(({ ref }) => ref)).toEqual([file, file]);
+  expect(apart).toEqual([
+    { ref: file, x: kept.x, z: kept.z, ...upright },
+    {
+      ref: expect.stringMatching(new RegExp(`^piece:s\\d+\\.${sha256}$`, "u")),
+      x: changed.x,
+      z: changed.z,
+      ...upright,
+    },
+    {
+      ref: expect.stringMatching(new RegExp(`^piece:w-s\\d+\\.${sha256}$`, "u")),
+      x: changed.x,
+      z: changed.z,
+      ...upright,
+    },
+  ]);
+  expect(apartParts).toEqual(authored);
+  expect(undone).toEqual(together);
+  expect(redone).toEqual(apart);
+  expect(placedRefs(reopened.editor)).toEqual(apart);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(authored);
+  expect(repository.storedModelFiles()).toBe(1);
+}, 240_000);
+
 const MY_MIXED_YARD = [
   "0 FILE my-mixed-yard.mpd",
   "0 My mixed yard: a tower turned 45 degrees, a hut half an LDU off it and a crate in line with it",
@@ -18055,6 +18488,31 @@ describe("display stage", () => {
         spoken: `Magnetic, 0°. ${pastStageLine}`,
       },
       stage: { minX: -480, minZ: -480, maxX: 1600, maxZ: 480 },
+    });
+  }, 240_000);
+
+  it("doesn't say the table grows to take a model held past its edge once a plan has tables of its own, which stay the size they were drawn", async () => {
+    const { editor, backend, frame, baseplate, container } = await editorWithUsersBaseplate();
+    await placer(editor, backend)(baseplate, 0, 0);
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -320, minZ: -320, maxX: 320, maxZ: 320 });
+    plans.updatePlan(planId, { roomWidthMm: 1024, roomDepthMm: 1024 });
+    await chosen(editor, baseplate);
+    const heldAt = async (x: number) => {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      return placementFeedback(editor.snapshot())?.lines.map(lineText);
+    };
+    const pastTheTable = await heldAt(660);
+    const pastThePlan = await heldAt(2600);
+    editor.click(0, 0, 0);
+    const tables = plans.plans()[0]?.footprint.tables.map(({ rect }) => [rect.width, rect.depth]);
+
+    expect({ pastTheTable, pastThePlan, tables }).toEqual({
+      pastTheTable: ["would stand off the tables"],
+      pastThePlan: [],
+      tables: [[256, 256]],
     });
   }, 240_000);
 });
@@ -20800,33 +21258,33 @@ function nextMicrotask(): Promise<void> {
   return new Promise<void>((resolve) => queueMicrotask(resolve));
 }
 
+function storedNow(editor: Editor): StoredContents {
+  const contents = editor.contents();
+  return {
+    shards: worldShards(
+      [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+      contents.track,
+    ),
+    consists: contents.consists,
+    models: [],
+    sheets: [],
+    notes: [],
+    stations: [],
+    stationRoutes: [],
+    stationNextId: 0,
+    newerStations: null,
+    document: DEFAULT_WORLD_DOCUMENT,
+    plans: NO_PLANS,
+    groups: contents.groups,
+  };
+}
+
 it("marks a train changed while comparing versions when a wagon is uncoupled from it, and unchanged again once the wagon is coupled back", async () => {
   const { editor, backend } = await coupledTrainEditor();
   if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
-  const contents = editor.contents();
   const coupled = trainLabels(editor);
   expect(coupled).toHaveLength(1);
-  await editor.compareWith({
-    version: 1,
-    name: "Coupled",
-    stored: {
-      shards: worldShards(
-        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
-        contents.track,
-      ),
-      consists: contents.consists,
-      models: [],
-      sheets: [],
-      notes: [],
-      stations: [],
-      stationRoutes: [],
-      stationNextId: 0,
-      newerStations: null,
-      document: DEFAULT_WORLD_DOCUMENT,
-      plans: NO_PLANS,
-      groups: contents.groups,
-    },
-  });
+  await editor.compareWith({ version: 1, name: "Coupled", stored: storedNow(editor) });
   const changes = () => {
     const shown = editor.comparison;
     return shown && [shown.added, shown.removed, shown.moved];
@@ -20845,6 +21303,54 @@ it("marks a train changed while comparing versions when a wagon is uncoupled fro
   expect(trainLabels(editor)).toEqual(coupled);
   expect(changes()).toEqual([0, 0, 0]);
 }, 60_000);
+
+it.each([
+  { facing: "one way", turned: false },
+  { facing: "the other way", turned: true },
+])(
+  "marks a removed train of a builder's own wagons facing $facing where it stood in the compared version, also once the track under it is gone",
+  async ({ turned }) => {
+    const { editor, backend, wagons } = await startTrainEditor([], null);
+    if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
+    const guides = vi.spyOn(backend, "setVersionGuides");
+    editor.chooseItem(TRACK_ITEM_ID);
+    strokeTrack(editor, backend, [
+      [-LONG_STRAIGHT_HALF_LDU, 0],
+      [0, 0],
+      [LONG_STRAIGHT_HALF_LDU, 0],
+    ]);
+    await chosen(editor, wagons);
+    if (turned) editor.rotate(0, 1);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    expect(trainLabels(editor)).toHaveLength(1);
+    const stored = storedNow(editor);
+    const marked = async (version: StoredContents): Promise<ReadonlyArray<string>> => {
+      await editor.compareWith({ version: 1, name: "With a train", stored: version });
+      await nextMicrotask();
+      const [segments = new Float64Array(), count = 0] = guides.mock.lastCall ?? [];
+      return Array.from({ length: count }, (_, k) =>
+        segments
+          .slice(k * FOOTPRINT_SEGMENT_FLOATS + 1, (k + 1) * FOOTPRINT_SEGMENT_FLOATS)
+          .join(" "),
+      );
+    };
+
+    const standing = await marked({ ...stored, consists: [] });
+    editor.undo(0);
+    const onItsTrack = await marked(stored);
+    editor.undo(0);
+    const withoutTrack = await marked(stored);
+
+    expect(editor.dump().laidTrack).toEqual([]);
+    expect(standing.length).toBeGreaterThan(0);
+    expect(onItsTrack).toEqual(standing);
+    expect(standing.filter((side) => !withoutTrack.includes(side))).toEqual([]);
+  },
+  60_000,
+);
 
 it("uncouples a train with a builder's own models in it where it stands, so both parts share a track piece; takes a vehicle out of the middle; couples on contact when one part is dragged into the other; and Play runs both parts and stops one at the other's couplers", async () => {
   const sim = new InThreadSim();
@@ -21919,6 +22425,10 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
       for (const shard of world.shards.values()) count += shard.placements.length;
     }
     return count;
+  }
+
+  storedModelFiles(): number {
+    return this.imports.size;
   }
 
   storedConsists(): number {
@@ -31031,6 +31541,123 @@ it("joins a user's pinless module onto the pins of a user's pinned module that a
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
+const SEAM_ASIDES = new Set(["bomMapping", "realElementsUnverifiable", "trackOpenEnd"]);
+
+async function twoTables(depthMm: number, seamMm: number) {
+  const started = await startConnectingEditor();
+  const plans = started.container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 2 * seamMm + 1600,
+    roomDepthMm: depthMm,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x, width] of [
+    ["A", 0, seamMm],
+    ["B", seamMm, seamMm + 1600],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width, depth: depthMm }, heightMm: 750 });
+  }
+  const seamAdvice = async () => {
+    await queueSettled(started.editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => !SEAM_ASIDES.has(issue.rule))
+      .map((issue) => `${issue.rule}: ${/Move .*?\.(?= If)/u.exec(issue.message)?.[0]}`);
+  };
+  return { ...started, seamAdvice };
+}
+
+it("offers a baseplate across a table seam only moves its neighbours leave room for, or says they go along, as a neighbour is laid on each side of it and taken away again, and not for the one along the seam", async () => {
+  const { editor, backend, seamAdvice } = await twoTables(512, 264);
+  const place = placer(editor, backend);
+
+  await place(BASEPLATE_32, 960, 320);
+  await place(BASEPLATE_32, 1280, 960);
+  const alone = await seamAdvice();
+  await place(BASEPLATE_32, 320, 320);
+  const onA = await seamAdvice();
+  await place(BASEPLATE_32, 1600, 320);
+  const onBoth = await seamAdvice();
+  editor.undo(0);
+  const backToA = await seamAdvice();
+  editor.undo(0);
+  const aloneAgain = await seamAdvice();
+
+  const free = ['seam: Move it 1 stud toward "B" or 31 studs toward "A".'];
+  const awayFromA = ['seam: Move it 1 stud toward "B".'];
+  expect({ alone, onA, onBoth, backToA, aloneAgain }).toEqual({
+    alone: free,
+    onA: awayFromA,
+    onBoth: ['seam: Move it 1 stud toward "B", along with what\'s beside it there.'],
+    backToA: awayFromA,
+    aloneAgain: free,
+  });
+}, 120_000);
+
+it("never sends a laid run off a table seam to where a user's own track module joined to it would hang off the tables, alone, with a second and a third module butted together at its other end, or selected together with another run", async () => {
+  const { editor, backend, seamAdvice } = await twoTables(800, 1600);
+  const place = placer(editor, backend);
+  const module = await importUserFile(
+    editor,
+    "my-track-module.ldr",
+    moduleFile("my-track-module.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  const layRun = async (z: number) => {
+    await chosen(editor, TRACK_ITEM_ID);
+    dragTrack(editor, backend, [640, z], [640 + 12 * 320, z]);
+    editor.chooseItem(null);
+  };
+  await place(module, 320, 800);
+  await layRun(800);
+  const joined = await seamAdvice();
+  selectAt(editor, backend, 320, 1100);
+  editor.deleteSelection(0);
+  const alone = await seamAdvice();
+  editor.undo(0);
+  const joinedAgain = await seamAdvice();
+  await place(module, 640 + 12 * 320 + 320, 800);
+  editor.chooseItem(null);
+  const atBothEnds = await seamAdvice();
+  await place(module, 640 + 12 * 320 + 960, 800);
+  editor.chooseItem(null);
+  const butted = await seamAdvice();
+  await layRun(1600);
+  const besideAnother = await seamAdvice();
+  editor.selectAll();
+  const picked = editor.snapshot().selection?.tally;
+  const selected = await seamAdvice();
+
+  const awayFromTheEdge = 'trackSeam: Move the whole run 8 studs toward "B".';
+  const eitherWay = 'trackSeam: Move the whole run 8 studs toward "A" or 8 toward "B".';
+  const together = 'trackSeam: Move the selected track 8 studs toward "B".';
+  expect({
+    joined,
+    alone,
+    joinedAgain,
+    atBothEnds,
+    butted,
+    besideAnother,
+    picked,
+    selected,
+  }).toEqual({
+    joined: [awayFromTheEdge],
+    alone: [eitherWay],
+    joinedAgain: [awayFromTheEdge],
+    atBothEnds: [awayFromTheEdge],
+    butted: [awayFromTheEdge],
+    besideAnother: [awayFromTheEdge, eitherWay],
+    picked: expect.objectContaining({ models: 3, pieces: 24 }),
+    selected: [together, together],
+  });
+}, 120_000);
+
 it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -35909,16 +36536,22 @@ function holdPinPool(bound: Container, engine: EngineModuleSources, measured: Pr
   });
 }
 
-async function holdingMyModuleWhileTheHoleWorldLoads() {
+async function holdingMyModuleWhileTheHoleWorldLoads(storage?: IDBFactory) {
   const pinPool = Promise.withResolvers<void>();
   const engine = await layoutEngine();
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    holdPinPool(bound, engine, pinPool.promise);
-  });
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      holdPinPool(bound, engine, pinPool.promise);
+      if (storage) bound.rebind(INDEXED_DB).toConstantValue(storage);
+    },
+  );
   const module = await importUserFile(
     editor,
     PIN_HOLE_MODULE,
@@ -35934,7 +36567,7 @@ async function holdingMyModuleWhileTheHoleWorldLoads() {
     pinPool.resolve();
     await queueSettled(editor);
   };
-  return { editor, backend, module, clickAt, holeWorldLoaded };
+  return { editor, backend, container, module, clickAt, holeWorldLoaded };
 }
 
 async function afterQueuedClick(next: (editor: IEditor) => void) {
@@ -35956,6 +36589,130 @@ async function afterQueuedClick(next: (editor: IEditor) => void) {
     after: { activeItem, mode, placementModeOverride },
   };
 }
+
+async function memberWorldOf(
+  container: Container,
+  editor: IEditor,
+  module: string,
+  name: string,
+): Promise<Uint8Array> {
+  const repository = container.get(WORLD_REPOSITORY);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = worldShards([{ ref: module, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const leftOut = [
+    { layout: "my-yard.mpd", name: "lamp.ldr", reason: UNBUILT_YARD_EMPTY, x: 0, z: 0 },
+  ];
+  return repository.packArchive({
+    ...archive.value,
+    manifest: worldManifest({ ...archive.value.manifest, name, leftOut }, shards.map(shardEntry)),
+    shards,
+  });
+}
+
+it("refuses a kit while a member's file waits behind a click, and takes the kit again once that file is in hand or its world was replaced", async () => {
+  const seen: unknown[] = [];
+  for (const replaced of [false, true]) {
+    const { editor, container, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads(new IDBFactory());
+    const bytes = await memberWorldOf(container, editor, module, "Ada's yard");
+    await editor.addKitFiles(oneKitFile(bytes));
+    const kit = editor.snapshot().kits[0]?.id ?? "";
+    clickAt(0, 0);
+    const added = await editor.addToWorld({ name: "ada.brr.zip", bytes });
+    const refused = await editor.placeKit(kit);
+    const moved = replaced ? await editor.newWorld("Next") : true;
+    if (!replaced) await holeWorldLoaded();
+    const held = editor.snapshot().gesture?.kind ?? null;
+    const taken = await editor.placeKit(kit);
+    await holeWorldLoaded();
+    seen.push({ added, refused, moved, held, taken });
+  }
+  expect(seen).toEqual([
+    { added: true, refused: false, moved: true, held: "paste", taken: true },
+    { added: true, refused: false, moved: true, held: null, taken: true },
+  ]);
+}, 120_000);
+
+it("names the pieces a club kit's layout had left out only once the kit is in hand, after the click it waited behind, and never when the world turns read-only before then", async () => {
+  const seen: unknown[] = [];
+  for (const refused of [false, true]) {
+    const { editor, container, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads(new IDBFactory());
+    const outcomes = container.get(OUTCOMES);
+    const bytes = await memberWorldOf(container, editor, module, "Ada's yard");
+    await editor.addKitFiles(oneKitFile(bytes));
+    expect(editor.snapshot().fileError).toBeNull();
+    clickAt(0, 0);
+    const queued = editor.snapshot().queuedPlacement !== null;
+    expect(await editor.placeKit(editor.snapshot().kits[0]?.id ?? "")).toBe(true);
+    const meanwhile = {
+      gesture: editor.snapshot().gesture?.kind ?? null,
+      note: editor.snapshot().fileNote,
+      said: saidLast(outcomes)?.headline,
+    };
+    if (refused) {
+      const session = container.get(WORLD_SESSION);
+      vi.spyOn(session, "view").mockReturnValue({ ...session.view(), readOnly: true });
+      if (!(editor instanceof Editor)) throw new Error("the editor token is bound elsewhere");
+      editor["sessionChanged"]();
+    }
+    await holeWorldLoaded();
+    seen.push({
+      queued,
+      meanwhile,
+      after: {
+        gesture: editor.snapshot().gesture?.kind ?? null,
+        note: editor.snapshot().fileNote,
+      },
+    });
+  }
+  const meanwhile = { gesture: null, note: null, said: `Added kit "Ada's yard" to Club kits` };
+  expect(seen).toEqual([
+    {
+      queued: true,
+      meanwhile,
+      after: {
+        gesture: "paste",
+        note: "Ada's yard is held without 1 piece already left out of my-yard.mpd (lamp.ldr).",
+      },
+    },
+    { queued: true, meanwhile, after: { gesture: null, note: null } },
+  ]);
+}, 120_000);
+
+it("says what a member's file is held without only once that file is in hand, after the kit picked before it while a click waited", async () => {
+  const { editor, container, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads(new IDBFactory());
+  const outcomes = container.get(OUTCOMES);
+  await editor.addKitFiles(oneKitFile(await memberWorldOf(container, editor, module, "Kit")));
+  const bytes = await memberWorldOf(container, editor, module, "Ada's yard");
+  clickAt(0, 0);
+  const kit = await editor.placeKit(editor.snapshot().kits[0]?.id ?? "");
+  const added = await editor.addToWorld({ name: "ada.brr.zip", bytes });
+  const meanwhile = { note: editor.snapshot().fileNote, said: saidLast(outcomes)?.headline };
+  await holeWorldLoaded();
+  const note = "Ada's yard is held without 1 piece already left out of my-yard.mpd (lamp.ldr).";
+  expect({
+    kit,
+    added,
+    meanwhile,
+    after: {
+      gesture: editor.snapshot().gesture?.kind ?? null,
+      note: editor.snapshot().fileNote,
+      said: saidLast(outcomes),
+    },
+  }).toEqual({
+    kit: true,
+    added: true,
+    meanwhile: { note: null, said: `Added kit "Kit" to Club kits` },
+    after: {
+      gesture: "paste",
+      note,
+      said: { status: "applied", headline: `Holding "Ada's yard"`, detail: note },
+    },
+  });
+}, 120_000);
 
 it("finishes a click on my own module queued while the hole world loads before a part picked from the library or the other placement mode takes over, exactly as a click the builder waited on, and finishes it before the builder switches tools or puts the module down", async () => {
   const waited = await afterQueuedClick(() => undefined);
@@ -39570,7 +40327,7 @@ it.each([
   240_000,
 );
 
-it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
+it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, standing on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -39646,10 +40403,6 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
       [
         "realElementsUnverifiable",
         "brick-2x4 (on A, 111 studs from the left and 124 studs from the back) has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
-      ],
-      [
-        "unsupported",
-        "brick-2x4 (on A, 46 studs from the left and 217 studs from the back) isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
       ],
       [
         "realElementsUnverifiable",
@@ -57334,6 +58087,47 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   expect(layoutState(editor)).toEqual(before);
 }, 180_000);
 
+it("counts the piers it builds under track one or two plates up as standing on the bare table, as it does under higher track, once laid and when the world is opened again", async () => {
+  const repository = new MemoryRepository();
+  const opened = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    });
+  const laying = await opened();
+  const plans = laying.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: -40 * STUD,
+    minZ: -20 * STUD,
+    maxX: 40 * STUD,
+    maxZ: 60 * STUD,
+  });
+  laying.editor.chooseItem(TRACK_ITEM_ID);
+  for (const plates of [1, 2, 3]) {
+    laying.editor.raiseTrack(1);
+    const z = (plates - 1) * 16 * STUD;
+    await layRaised(laying.editor, laying.backend, [-24 * STUD, z], [24 * STUD, z]);
+  }
+  const judged = async ({ editor, container }: Awaited<ReturnType<typeof opened>>) => {
+    const shown = container.get(PLAN_SERVICE);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    await vi.waitFor(() => expect(shown.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      piers: placedImports(editor).map(({ yPlates }) => yPlates),
+      unsupported: planVerdict(shown, planId).unsupported,
+    };
+  };
+  const laid = await judged(laying);
+  await vi.waitFor(() => expect(laying.editor.snapshot().world?.save).toBe("saved"));
+  const reopened = await judged(await opened());
+
+  const standing = { piers: Array.from({ length: 9 }, () => 0), unsupported: [] };
+  expect({ laid, reopened }).toEqual({ laid: standing, reopened: standing });
+}, 180_000);
+
 const MY_RAISED_BRIDGE = "my-raised-bridge.ldr";
 const BRIDGE_AT = { x: 0, z: 20 * STUD };
 const STATION_AT = { x: 0, z: 20 * STUD + 12 * STUD };
@@ -65768,8 +66562,8 @@ async function restFacesEditor() {
 }
 
 describe("support from a flat top, through the brick-layout rest faces", () => {
-  it("stands a user's own minifig loose on a user's own tiled platform, refuses a plank whose weighted end hangs past the platform's edge, and won't delete the platform from under the figure", async () => {
-    const { editor, backend, frame } = await restFacesEditor();
+  it("stands a user's own minifig loose on a user's own tiled platform and counts it supported in a plan, refuses a plank whose weighted end hangs past the platform's edge, and won't delete the platform from under the figure", async () => {
+    const { editor, backend, frame, container } = await restFacesEditor();
     await layoutSettled(editor);
     const platform = await importUserFile(
       editor,
@@ -65822,6 +66616,15 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     expect(posesOf(editor)).toContain(
       `${figure} ${PLATFORM_X},${PLATFORM_Z} y${PLATFORM_TOP_PLATES}`,
     );
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    expect({
+      inside: plans.insideCount(planId),
+      holdUnknown: plans.contents(planId)?.holdUnknownModels,
+      unsupported: plans.issues(planId).filter((issue) => issue.rule === "unsupported"),
+    }).toEqual({ inside: 2, holdUnknown: 0, unsupported: [] });
     selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
     editor.deleteSelection(0);
     expect(refusalShown(editor)?.reason).toContain("my-minifig.ldr rests on it");
@@ -66414,6 +67217,62 @@ describe("names and owners", () => {
     expect(seen).toEqual({ world: each, kit: each, paste: each });
   }, 240_000);
 
+  it("brings a reviewed member file's inventory to the builder of that name here only when one of that builder's contributions is chosen", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    const inventory = { name: "parts.csv", csv: "Part,Color,Quantity\n3001,4,3\n" };
+    for (const [owner, name] of ["Ada", "Bob"].entries()) {
+      await place(cottage, owner * 400, 0);
+      expect(roster.add(name).ok).toBe(true);
+      expect(roster.setInventory(owner, inventory)).toEqual([]);
+      selectAt(editor, backend, owner * 400, 0);
+      editor.labelSelection({ owner }, 0);
+    }
+    const member = await editor.exportWorld();
+    expect(await editor.newWorld("show")).toBe(true);
+    for (const name of ["Ada", "Bob"]) expect(roster.add(name).ok).toBe(true);
+
+    const shown: string[][] = [];
+    const added = await editor.reviewMemberWorld(
+      { name: member.fileName, bytes: member.bytes },
+      async (review) => {
+        const adas = review.contributions
+          .filter((item) => item.builder === 0)
+          .map((item) => item.id);
+        const checked = await review.check(adas);
+        shown.push(
+          review.initialCheck.builders.map(({ status }) => status),
+          checked.builders.map(({ status }) => status),
+          roster.contributors().map((builder) => builder.inventory?.name ?? "none"),
+        );
+        expect(await review.apply({ selected: adas, placement: "saved" })).toBeNull();
+      },
+    );
+
+    expect({
+      added,
+      shown,
+      inventories: roster.contributors().map((builder) => builder.inventory?.name ?? "none"),
+    }).toEqual({
+      added: true,
+      shown: [
+        [
+          "Already in this world, takes the file's parts inventory",
+          "Already in this world, takes the file's parts inventory",
+        ],
+        ["Already in this world, takes the file's parts inventory", "No contributions selected"],
+        ["none", "none"],
+      ],
+      inventories: ["parts.csv", "none"],
+    });
+  }, 240_000);
+
   it("credits track that arrives from another world, as a member's file or a pasted copy, to its builder with a colour free here", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     const roster = container.get(CONTRIBUTOR_ROSTER);
@@ -66558,6 +67417,40 @@ describe("names and owners", () => {
       ],
       note: "Street was Maria's. Set the owner again if the models still are.",
     });
+  });
+
+  it("moves the models and the track of a pasted group to the builder the copy is given, except a model with its own owner, and leaves the group it came from alone", async () => {
+    const { editor, backend, container, owner: maria } = await placedCottages();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const tomas = roster.add("Tomas");
+    const lena = roster.add("Lena");
+    if (!tomas.ok || !lena.ok) throw new Error("the builders weren't added");
+    selectAt(editor, backend, 400, 0);
+    editor.labelSelection({ owner: lena.value }, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [0, 400], [320, 400]);
+    editor.chooseItem(null);
+    editor.selectAll();
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Street", owner: maria }, 0);
+    const track = editor.dump().laidTrack.length;
+    const holdings = () =>
+      [maria, tomas.value, lena.value].map((builder) => editor.builderHoldings().get(builder));
+
+    editor.copySelection();
+    editor.pasteClipboard();
+    clickGround(editor, backend, 200, 2_000);
+    editor.cancelGesture();
+    const pasted = holdings();
+    editor.labelSelection({ owner: tomas.value }, 0);
+
+    expect(track).toBeGreaterThan(0);
+    expect(pasted).toEqual([{ models: 2, track: 2 * track }, undefined, { models: 2, track: 0 }]);
+    expect(holdings()).toEqual([
+      { models: 1, track },
+      { models: 1, track },
+      { models: 2, track: 0 },
+    ]);
   });
 
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {

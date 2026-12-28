@@ -87,10 +87,6 @@ function rawSubfileName(tokens: ReadonlyArray<string>): string | null {
   return tokens.slice(SUBFILE_REFERENCE_TOKEN).join(" ");
 }
 
-export function subfileName(line: string): string | null {
-  return rawSubfileName(lineTokens(line));
-}
-
 function subfileReference(tokens: ReadonlyArray<string>): string | null {
   const name = rawSubfileName(tokens);
   return name === null ? null : normalizeReference(name);

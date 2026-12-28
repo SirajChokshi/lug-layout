@@ -1,16 +1,18 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
 use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::{INHERIT_COLOR, MAX_TRIANGLES};
 use crate::ldcad_path::{
-    FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
+    DonorIndex, FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
+    PathRefusal, MAX_FILE_PATH_PIECES,
 };
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
-use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
+use crate::lsynth::{self, LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
+use crate::malformed::unplaceable;
 use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
@@ -554,12 +556,13 @@ struct Section {
     lsynth: LsynthMeta,
     frames_by_origin: bool,
     named_as_part: bool,
-    ldcad_path: Option<LdcadPath>,
+    ldcad_path: Option<Result<LdcadPath, PathRefusal>>,
     generated_master: bool,
     path: Option<PathRebuild>,
-    path_source: Option<String>,
     category_lines: Vec<String>,
     flexible: bool,
+    path_paint: Option<Paint>,
+    path_notice: Option<String>,
 }
 
 impl Section {
@@ -826,7 +829,6 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 ldcad_path,
                 generated_master: crate::ldcad_path::generated_master(body),
                 path: None,
-                path_source: None,
                 category_lines: body
                     .lines()
                     .map(str::trim)
@@ -838,6 +840,8 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                     .map(str::to_owned)
                     .collect(),
                 flexible: false,
+                path_paint: None,
+                path_notice: None,
             }
         })
         .collect();
@@ -847,6 +851,15 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         }
     }
     (names, sections)
+}
+
+pub(crate) fn part_names(source: &str) -> BTreeSet<String> {
+    let (_, sections) = parsed_sections(source);
+    sections
+        .into_iter()
+        .filter(|section| section.is_part() || section.ldcad_path.is_some())
+        .map(|section| section.name)
+        .collect()
 }
 
 pub(crate) fn inferred_models(source: &str) -> BTreeSet<String> {
@@ -965,7 +978,7 @@ struct ExtentCache {
 fn section_extent(
     sections: &[Section],
     index: &HashMap<String, usize>,
-    donors: &FlexibleDonors,
+    donors: &DonorIndex,
     at: usize,
     depth: usize,
     cache: &mut ExtentCache,
@@ -1017,7 +1030,7 @@ fn section_extent(
         }
     }
     let extent = Extent {
-        bounds: (low.is_finite() && high > low).then_some((low, high)),
+        bounds: (unplaceable(&[low, high]).is_none() && high > low).then_some((low, high)),
         height,
     };
     if depth + height <= MAX_SUBMODEL_DEPTH {
@@ -1028,7 +1041,7 @@ fn section_extent(
     extent
 }
 
-fn path_part_text(section: &Section, lines: &[Line]) -> String {
+fn path_part_text(section: &Section) -> String {
     let mut out = String::new();
     out.push_str(&format!("0 {}\n", section.header.title));
     out.push_str(&format!("0 Name: {}\n", section.name));
@@ -1046,22 +1059,26 @@ fn path_part_text(section: &Section, lines: &[Line]) -> String {
     out.push_str(PATH_PART_META);
     out.push('\n');
     out.push_str("0 BFC CERTIFY CCW\n");
-    let direct = |code: u32| {
-        section
-            .colours
-            .iter()
-            .rev()
-            .find(|definition| definition.colour.code == code)
-            .filter(|definition| definition.colour.draws_as_direct_colour())
-            .map_or(code, |definition| definition.colour.direct_code())
-    };
-    for line in lines {
+    let direct: HashMap<u32, u32> = section
+        .colours
+        .iter()
+        .map(|definition| &definition.colour)
+        .map(|colour| {
+            let drawn_as = if colour.draws_as_direct_colour() {
+                colour.direct_code()
+            } else {
+                colour.code
+            };
+            (colour.code, drawn_as)
+        })
+        .collect();
+    for line in &section.lines {
         let mut line = line.clone();
         match &mut line {
             Line::Subfile { color, .. }
             | Line::Triangle { color, .. }
             | Line::Quad { color, .. } => {
-                *color = direct(*color);
+                *color = direct.get(color).copied().unwrap_or(*color);
             }
             Line::Certify(_)
             | Line::NoCertify
@@ -1077,6 +1094,10 @@ fn path_part_text(section: &Section, lines: &[Line]) -> String {
 }
 
 fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDonors) {
+    if sections.iter().all(|section| section.ldcad_path.is_none()) {
+        return;
+    }
+    let donors = &DonorIndex::new(donors);
     let index: HashMap<String, usize> = names
         .iter()
         .enumerate()
@@ -1114,10 +1135,16 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
             .get(&ldraw::normalize_reference(reference))
             .is_some_and(|&at| generated[at] && sections[at].has_geometry())
     };
+    let mut pieces_left = MAX_FILE_PATH_PIECES;
     let mut rebuilds = Vec::new();
     for (at, section) in sections.iter().enumerate() {
-        let Some(path) = &section.ldcad_path else {
-            continue;
+        let path = match &section.ldcad_path {
+            Some(Ok(path)) => path,
+            Some(Err(refusal)) => {
+                rebuilds.push((at, Err(refusal.clone())));
+                continue;
+            }
+            None => continue,
         };
         let from = path.generated_at.unwrap_or(0);
         let loose = section.lines[from..]
@@ -1144,26 +1171,44 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
             })
             .collect();
         let content = PathContent { loose, references };
-        if let Some(rebuild) = path.rebuild(
+        let rebuilt = path.rebuild(
             &content,
             donors,
             &embedded,
             &fallback_section,
             &mesh_section,
-        ) {
-            rebuilds.push((at, rebuild));
+            pieces_left,
+        );
+        if let Some(rebuilt) = rebuilt.transpose() {
+            let taken = rebuilt.as_ref().map_or(0, |path| path.pieces.len());
+            pieces_left = pieces_left.saturating_sub(taken);
+            rebuilds.push((at, rebuilt));
         }
     }
-    for (at, rebuild) in rebuilds {
+    for (at, rebuilt) in rebuilds {
         let section = &mut sections[at];
-        let mut kept = Vec::new();
-        let mut kept_sources = Vec::new();
-        for (i, line) in section.lines.iter().enumerate() {
-            if rebuild.dropped_lines.contains(&i) {
+        let rebuild = match rebuilt {
+            Ok(rebuild) => rebuild,
+            Err(refusal) => {
+                section.path_notice = match section.draws_anything() {
+                    false => Some(format!("left out: {refusal}")),
+                    true if refusal.told_beside_saved_shapes() => {
+                        Some(format!("drawn as saved in the file: {refusal}"))
+                    }
+                    true => None,
+                };
                 continue;
             }
-            kept.push(line.clone());
-            kept_sources.push(section.source_lines.get(i).copied().unwrap_or(i));
+        };
+        let source_lines = std::mem::take(&mut section.source_lines);
+        let mut kept = Vec::with_capacity(section.lines.len() + rebuild.pieces.len());
+        let mut kept_sources = Vec::with_capacity(kept.capacity());
+        for (i, line) in std::mem::take(&mut section.lines).into_iter().enumerate() {
+            if rebuild.dropped_lines.binary_search(&i).is_ok() {
+                continue;
+            }
+            kept.push(line);
+            kept_sources.push(source_lines.get(i).copied().unwrap_or(i));
         }
         let last = kept_sources.last().copied().unwrap_or(0);
         for piece in &rebuild.pieces {
@@ -1172,10 +1217,10 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
                 kept_sources.push(last);
             }
         }
-        section.path_source = Some(path_part_text(section, &kept));
         section.lines = kept;
         section.source_lines = kept_sources;
         section.flexible = true;
+        section.path_paint = path_paint(at, section, &rebuild);
         section.path = Some(rebuild);
     }
     let children: Vec<usize> = sections
@@ -1202,7 +1247,8 @@ pub fn path_sources(source: &str, donors: &FlexibleDonors) -> BTreeMap<String, S
     rebuild_paths(&names, &mut sections, donors);
     sections
         .into_iter()
-        .filter_map(|section| section.path_source.map(|text| (section.name, text)))
+        .filter(|section| section.path.is_some())
+        .map(|section| (section.name.clone(), path_part_text(&section)))
         .collect()
 }
 
@@ -1417,13 +1463,8 @@ fn bake_identified(
     )?;
     let lsynth = lsynth.finish(|name| {
         let section = &sections[*index.get(name)?];
-        (section.is_part() && section.lsynth.keyword).then(|| {
-            section
-                .lsynth
-                .description
-                .clone()
-                .unwrap_or_else(|| name.to_string())
-        })
+        (section.is_part() && section.lsynth.keyword)
+            .then(|| lsynth::label(section.lsynth.description.as_deref().unwrap_or(name)))
     });
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
@@ -1440,7 +1481,9 @@ fn bake_identified(
         sections: sections
             .iter()
             .enumerate()
-            .filter(|(index, _)| reached.contains(index))
+            .filter(|(index, section)| {
+                reached.contains(index) && (*index == main || section.path.is_none())
+            })
             .map(|(_, section)| section.header.with_shown_title(&section.name))
             .collect(),
         instances,
@@ -1860,49 +1903,56 @@ impl Walk<'_> {
     }
 }
 
-fn path_paint(model: &Walk, section: usize, path: &PathRebuild, placement: Paint) -> Paint {
-    let current = &model.sections[section];
-    let defined = |code: u32| {
-        current
-            .colours
-            .iter()
-            .any(|definition| definition.colour.code == code)
-    };
-    let skin = current.ldcad_path.as_ref().and_then(|ldcad| {
-        ldcad
-            .skin_colors()
-            .into_iter()
-            .find(|&code| code != INHERIT_COLOR)
-    });
+fn path_paint(at: usize, section: &Section, path: &PathRebuild) -> Option<Paint> {
+    let skin = section
+        .ldcad_path
+        .iter()
+        .flatten()
+        .flat_map(LdcadPath::skin_colors)
+        .find(|&code| code != INHERIT_COLOR);
     if let Some(code) = skin {
-        if let Some(index) = current
+        let defined_at = section
             .colours
             .iter()
-            .rposition(|definition| definition.colour.code == code)
-        {
-            let colour = &current.colours[index].colour;
-            return Paint {
-                code: if colour.draws_as_direct_colour() {
-                    colour.direct_code()
-                } else {
-                    code
-                },
-                defined_at: Some((section, index)),
-            };
-        }
-        return Paint {
-            code,
-            defined_at: None,
-        };
+            .rposition(|definition| definition.colour.code == code);
+        return Some(match defined_at {
+            Some(index) => {
+                let colour = &section.colours[index].colour;
+                Paint {
+                    code: if colour.draws_as_direct_colour() {
+                        colour.direct_code()
+                    } else {
+                        code
+                    },
+                    defined_at: Some((at, index)),
+                }
+            }
+            None => Paint {
+                code,
+                defined_at: None,
+            },
+        });
     }
+    let defined: HashSet<u32> = section
+        .colours
+        .iter()
+        .map(|definition| definition.colour.code)
+        .collect();
     path.pieces
         .iter()
         .map(|piece| piece.color)
-        .find(|&code| code != INHERIT_COLOR && !defined(code))
-        .map_or(placement, |code| Paint {
+        .find(|code| *code != INHERIT_COLOR && !defined.contains(code))
+        .map(|code| Paint {
             code,
             defined_at: None,
         })
+}
+
+fn note_unbuilt_path(section: &Section, paint: Paint, out: &mut WalkOutput) {
+    if let Some(notice) = &section.path_notice {
+        out.lsynth
+            .unbuilt_path(&section.header.title, paint.code, notice);
+    }
 }
 
 fn place_caps(
@@ -1955,7 +2005,7 @@ fn walk(
     out.reached.insert(section);
     if let Some(path) = &current.path {
         let official = official_reference(&model.names[section]);
-        let paint = path_paint(model, section, path, inherited);
+        let paint = current.path_paint.unwrap_or(inherited);
         out.inline_parts
             .insert(model.names[section].clone(), official.clone());
         out.place(
@@ -1979,6 +2029,7 @@ fn walk(
         place_caps(model, path, matrix, inherited, holder, out);
         return Ok(());
     }
+    note_unbuilt_path(current, inherited, out);
     if current.has_geometry() {
         *out.loose.entry(section).or_default() += 1;
     }
@@ -2034,7 +2085,7 @@ fn walk(
                 kind,
                 line,
                 keeps_pose,
-                section == main_section(model.sections) && current.frames_by_origin,
+                current.frames_by_origin,
             )?,
             None => *line_matrix,
         };
@@ -2050,10 +2101,7 @@ fn walk(
             Some(&child) if model.sections[child].is_part() => {
                 let official = official_reference(&model.names[child]);
                 let placement = paint;
-                let paint = match &model.sections[child].path {
-                    Some(path) => path_paint(model, child, path, paint),
-                    None => paint,
-                };
+                let paint = model.sections[child].path_paint.unwrap_or(paint);
                 out.inline_parts
                     .insert(model.names[child].clone(), official.clone());
                 out.place(
@@ -2068,6 +2116,7 @@ fn walk(
                     },
                 );
                 if let Some(path) = &model.sections[child].path {
+                    out.reached.insert(child);
                     synth.end_run();
                     let element = &model.sections[child];
                     out.lsynth.path_element(
@@ -2079,6 +2128,7 @@ fn walk(
                     );
                     place_caps(model, path, &child_matrix, placement, holder, out);
                 } else {
+                    note_unbuilt_path(&model.sections[child], paint, out);
                     let lsynth_part = model.sections[child].lsynth.keyword;
                     synth.classify(&mut out.lsynth, &part_instance(lsynth_part));
                 }

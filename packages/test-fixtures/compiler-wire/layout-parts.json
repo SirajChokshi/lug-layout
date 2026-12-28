@@ -1,0 +1,36 @@
+{
+  "reply": {
+    "parts": [
+      {"line":null,"moved":[0.0,0.0,0.0],"name":"yard.ldr","text":0},
+      {
+        "line": "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+        "moved": [0.0,0.0,0.0],
+        "name": "Upper.ldr",
+        "text": 1
+      },
+      {
+        "line": "1 16 47.5 -24 20 1 0 0 0 1 0 0 0 1 post.ldr",
+        "moved": [0.0,0.0,0.0],
+        "name": "post.ldr",
+        "text": 2
+      },
+      {
+        "line": "1 16 127.5 8 0 1 0 0 0 1 0 0 0 1 post.ldr",
+        "moved": [80.0,-32.0,20.0],
+        "name": "post.ldr",
+        "text": 2
+      }
+    ],
+    "status": "split",
+    "texts": [
+      "0 FILE yard.ldr\n0 STEP\n0 STEP\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "0 FILE yard.ldr\n0 !BRR FRAME ORIGIN\n1 2 99.8 0 -39.75 0 0 -1 0 1 0 1 0 0 3001.dat\n0 STEP\n0 STEP\n0 FILE Upper.ldr\n0 !BRR FRAME ORIGIN\n1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr\n0 FILE my-frame.ldr\n0 !BRR FRAME ORIGIN\n1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE yard.ldr\n1 16 47.5 -24 20 1 0 0 0 1 0 0 0 1 post.ldr\n0 STEP\n0 STEP\n0 FILE post.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n"
+    ]
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"fileName":"yard.ldr","op":"layoutParts"},
+    "segments": {"source":[0,411]}
+  }
+}

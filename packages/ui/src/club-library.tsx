@@ -62,7 +62,7 @@ function ClubRow({
         className="palette-kit"
         data-club-item={item.kind}
         aria-pressed={item.kind === "model" && snapshot.activeItem === id}
-        disabled={snapshot.readOnly}
+        disabled={snapshot.readOnly || (item.kind === "kit" && snapshot.openingFile !== null)}
         title={item.path}
         onClick={() => void hold()}
       >

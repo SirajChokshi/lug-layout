@@ -1,5 +1,10 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::malformed::unplaceable;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{acos, atan2, cos, sin};
+
+use crate::ldraw::Line;
 
 const META: &str = "!LDCAD";
 const CONTENT: &str = "CONTENT";
@@ -8,6 +13,8 @@ const PATH_SKIN: &str = "PATH_SKIN";
 const PATH_CAP: &str = "PATH_CAP";
 const GENERATED: &str = "GENERATED";
 const TYPE_PATH: &str = "path";
+const DONOR_PART: &str = "donPart";
+const CAP_PART: &str = "part";
 const CIRCLE: &str = "circle";
 const NO_SCALE: &str = "none";
 const PART_CENTRE: &str = "partCen";
@@ -21,9 +28,13 @@ const SAMPLES_PER_SPAN: usize = 32;
 const SKEW_STEPS: usize = 24;
 const CAP_MATCH: f64 = 1e-3;
 const AUTHORED_MESH_PROVENANCE: &str = "drawn as the builder's own mesh";
+const CAPS_AS_SAVED: &str = "only the end caps the file holds shapes for are drawn";
 const SAME_POINT: f64 = 1e-9;
 const DEFAULT_CONTROL: f64 = 25.0;
 const TAU: f64 = std::f64::consts::TAU;
+pub const MAX_PATH_PIECES: usize = 50_000;
+pub const MAX_FILE_PATH_PIECES: usize = 200_000;
+pub const MAX_PATH_CAPS: usize = 1_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DonorPiece {
@@ -57,12 +68,35 @@ pub fn donor_key(reference: &str) -> String {
     }
 }
 
-impl FlexibleDonors {
-    fn find(&self, reference: &str) -> Option<&FlexibleDonor> {
-        let key = donor_key(reference);
-        self.donors
-            .iter()
-            .find(|donor| donor_key(&donor.donor) == key)
+pub struct DonorIndex<'a> {
+    donors: HashMap<String, &'a FlexibleDonor>,
+    fallback_primitives: HashSet<String>,
+    private_donor_prefixes: Vec<String>,
+}
+
+impl<'a> DonorIndex<'a> {
+    pub fn new(table: &'a FlexibleDonors) -> Self {
+        let mut donors = HashMap::new();
+        for donor in &table.donors {
+            donors.entry(donor_key(&donor.donor)).or_insert(donor);
+        }
+        DonorIndex {
+            donors,
+            fallback_primitives: table
+                .fallback_primitives
+                .iter()
+                .map(|primitive| crate::ldraw::normalize_reference(primitive))
+                .collect(),
+            private_donor_prefixes: table
+                .private_donor_prefixes
+                .iter()
+                .map(|prefix| prefix.to_ascii_lowercase())
+                .collect(),
+        }
+    }
+
+    fn find(&self, reference: &str) -> Option<&'a FlexibleDonor> {
+        self.donors.get(&donor_key(reference)).copied()
     }
 
     pub fn extent(&self, reference: &str) -> Option<(f64, f64)> {
@@ -74,15 +108,17 @@ impl FlexibleDonors {
         let key = donor_key(reference);
         self.private_donor_prefixes
             .iter()
-            .any(|prefix| key.starts_with(&prefix.to_ascii_lowercase()))
+            .any(|prefix| key.starts_with(prefix))
     }
 
     pub fn is_fallback_primitive(&self, reference: &str) -> bool {
-        let key = crate::ldraw::normalize_reference(reference);
         self.fallback_primitives
-            .iter()
-            .any(|primitive| crate::ldraw::normalize_reference(primitive) == key)
+            .contains(&crate::ldraw::normalize_reference(reference))
     }
+}
+
+fn resolvable(value: f64) -> Option<f64> {
+    unplaceable(&[value]).is_none().then_some(value)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,13 +155,15 @@ impl Attributes {
             .unwrap_or(default)
     }
 
+    fn distance(&self, key: &str, default: f64) -> Option<f64> {
+        resolvable(self.number(key, default))
+    }
+
     fn numbers(&self, key: &str) -> Option<Vec<f64>> {
-        let values: Option<Vec<f64>> = self
-            .get(key)?
+        self.get(key)?
             .split_whitespace()
-            .map(|token| token.parse::<f64>().ok().filter(|v| v.is_finite()))
-            .collect();
-        values
+            .map(|token| token.parse::<f64>().ok().and_then(resolvable))
+            .collect()
     }
 
     fn frame(&self, key: &str, translation: bool) -> Option<Affine> {
@@ -315,6 +353,54 @@ pub struct PathRebuild {
     pub provenance: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathRefusal {
+    Unreadable,
+    NoSection,
+    UnknownSection { part: String },
+    NoLength,
+    TooManyPieces,
+    TooManyPiecesInFile,
+    TooManyCaps,
+}
+
+impl PathRefusal {
+    pub fn told_beside_saved_shapes(&self) -> bool {
+        match self {
+            PathRefusal::Unreadable
+            | PathRefusal::NoSection
+            | PathRefusal::UnknownSection { .. }
+            | PathRefusal::NoLength => false,
+            PathRefusal::TooManyPieces
+            | PathRefusal::TooManyPiecesInFile
+            | PathRefusal::TooManyCaps => true,
+        }
+    }
+}
+
+impl std::fmt::Display for PathRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PathRefusal::Unreadable => write!(f, "its path lines can't be read"),
+            PathRefusal::NoSection => write!(f, "it names no section to draw along its path"),
+            PathRefusal::UnknownSection { part } => {
+                write!(f, "no shape is known for its section {part}")
+            }
+            PathRefusal::NoLength => write!(f, "its path or its sections have no length"),
+            PathRefusal::TooManyPieces => {
+                write!(f, "its path takes more than {MAX_PATH_PIECES} pieces")
+            }
+            PathRefusal::TooManyPiecesInFile => write!(
+                f,
+                "the file's paths take more than {MAX_FILE_PATH_PIECES} pieces together"
+            ),
+            PathRefusal::TooManyCaps => {
+                write!(f, "its path has more than {MAX_PATH_CAPS} end caps")
+            }
+        }
+    }
+}
+
 fn meta_words(line: &str) -> Option<(&str, &str)> {
     let trimmed = line.trim_start();
     let rest = trimmed.strip_prefix('0')?;
@@ -333,20 +419,14 @@ pub fn generated_master(body: &str) -> bool {
     })
 }
 
-fn length_of(value: Option<&str>) -> f64 {
-    let Some(value) = value else {
-        return 0.0;
-    };
+fn length_of(value: Option<&str>) -> Option<f64> {
+    let value = value.unwrap_or("0");
     let (number, scale) = match value.strip_suffix(MILLIMETRE) {
         Some(number) => (number, LDU_PER_MILLIMETRE),
         None => (value, 1.0),
     };
-    number
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map_or(0.0, |v| v * scale)
+    let length = number.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    resolvable(length.map_or(0.0, |length| length.max(0.0) * scale))
 }
 
 fn color_of(value: Option<&str>) -> u32 {
@@ -355,8 +435,48 @@ fn color_of(value: Option<&str>) -> u32 {
         .unwrap_or(crate::flatten::INHERIT_COLOR)
 }
 
+fn declares_path(body: &str) -> bool {
+    body.lines().filter_map(meta_words).any(|(word, tail)| {
+        word.eq_ignore_ascii_case(CONTENT) && Attributes::parse(tail).get("type") == Some(TYPE_PATH)
+    })
+}
+
+pub fn holds_path(body: &str) -> bool {
+    declares_path(body)
+        && body
+            .lines()
+            .filter_map(meta_words)
+            .any(|(word, _)| word.eq_ignore_ascii_case(PATH_POINT))
+}
+
+pub fn path_part_names(body: &str) -> impl Iterator<Item = String> + '_ {
+    body.lines().filter_map(meta_words).flat_map(|(_, tail)| {
+        let attributes = Attributes::parse(tail);
+        [DONOR_PART, CAP_PART]
+            .into_iter()
+            .filter_map(|key| attributes.get(key).map(crate::ldraw::normalize_reference))
+            .collect::<Vec<_>>()
+    })
+}
+
 impl LdcadPath {
-    pub fn read(body: &str, mut line_index: impl FnMut(usize) -> usize) -> Option<LdcadPath> {
+    pub fn read(
+        body: &str,
+        line_index: impl FnMut(usize) -> usize,
+    ) -> Option<Result<LdcadPath, PathRefusal>> {
+        declares_path(body).then(|| {
+            let path = LdcadPath::parsed(body, line_index).ok_or(PathRefusal::Unreadable)?;
+            if path.skins.is_empty() {
+                return Err(PathRefusal::NoSection);
+            }
+            if path.points.len() < 2 {
+                return Err(PathRefusal::NoLength);
+            }
+            Ok(path)
+        })
+    }
+
+    fn parsed(body: &str, mut line_index: impl FnMut(usize) -> usize) -> Option<LdcadPath> {
         let mut looped = None;
         let mut points = Vec::new();
         let mut skins = Vec::new();
@@ -374,8 +494,9 @@ impl LdcadPath {
                 }
                 PATH_POINT => {
                     let pose = Pose::of(&attributes.frame("posOri", true)?)?;
+                    let radius = attributes.distance("cirR", 0.0)?;
                     let circle = (attributes.get("type") == Some(CIRCLE)).then(|| Circle {
-                        radius: attributes.number("cirR", 0.0).abs(),
+                        radius: radius.abs(),
                         turn: if attributes
                             .get("cirDir")
                             .is_some_and(|dir| dir.ends_with(CLOCKWISE_NAME))
@@ -387,15 +508,15 @@ impl LdcadPath {
                     });
                     points.push(PathPoint {
                         pose,
-                        before: attributes.number("prevCPDist", DEFAULT_CONTROL),
-                        after: attributes.number("nextCPDist", DEFAULT_CONTROL),
-                        roll_before: attributes.number("prevYRoll", 0.0).to_radians(),
-                        roll_after: attributes.number("nextYRoll", 0.0).to_radians(),
+                        before: attributes.distance("prevCPDist", DEFAULT_CONTROL)?,
+                        after: attributes.distance("nextCPDist", DEFAULT_CONTROL)?,
+                        roll_before: attributes.distance("prevYRoll", 0.0)?.to_radians(),
+                        roll_after: attributes.distance("nextYRoll", 0.0)?.to_radians(),
                         circle: circle.filter(|c| c.radius > SAME_POINT),
                     });
                 }
                 PATH_SKIN => {
-                    let part = attributes.get("donPart")?.to_string();
+                    let part = attributes.get(DONOR_PART)?.to_string();
                     skin_sizes.push((
                         attributes.get("donYSize").map(str::to_string),
                         attributes.get("segSize").map(str::to_string),
@@ -407,7 +528,7 @@ impl LdcadPath {
                             .frame("donOri", false)
                             .unwrap_or(Affine::IDENTITY),
                         y_size: 1.0,
-                        centre_offset: attributes.number("donCenYOfs", 0.0),
+                        centre_offset: attributes.distance("donCenYOfs", 0.0)?,
                         pitch: 1.0,
                         count: attributes.number("segsCnt", 0.0).max(0.0) as usize,
                         stretch: attributes.get("donFinScale") != Some(NO_SCALE),
@@ -418,11 +539,11 @@ impl LdcadPath {
                 }
                 PATH_CAP => {
                     caps.push(Cap {
-                        part: attributes.get("part")?.to_string(),
+                        part: attributes.get(CAP_PART)?.to_string(),
                         color: color_of(attributes.get("color")),
                         pose: attributes.frame("posOri", true)?,
                         end: attributes.get("group") == Some(END_GROUP),
-                        extra: length_of(attributes.get("extraLen")),
+                        extra: length_of(attributes.get("extraLen"))?,
                     });
                 }
                 GENERATED => generated_at = Some(line_index(index)),
@@ -430,9 +551,6 @@ impl LdcadPath {
             }
         }
         let looped = looped?;
-        if points.len() < 2 || skins.is_empty() {
-            return None;
-        }
         for (skin, (y_size, seg_size)) in skins.iter_mut().zip(skin_sizes) {
             let sizes = Attributes(vec![
                 (
@@ -851,7 +969,7 @@ fn own_piece(reference: &str) -> Vec<DonorPiece> {
 
 fn resolve_donor(
     reference: &str,
-    donors: &FlexibleDonors,
+    donors: &DonorIndex,
     embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
 ) -> Option<ResolvedDonor> {
     if let Some((from, to)) = embedded(reference) {
@@ -872,21 +990,94 @@ fn resolve_donor(
     })
 }
 
-fn stands_for(placed: &str, donor: &str, found: &ResolvedDonor) -> bool {
-    let key = donor_key(placed);
-    key == donor_key(donor)
-        || found
-            .pieces
-            .iter()
-            .any(|piece| donor_key(&piece.part) == key)
+fn standing_keys<'a>(
+    donor: &str,
+    found: Option<&'a ResolvedDonor>,
+) -> impl Iterator<Item = String> + 'a {
+    let pieces = found.map_or(&[][..], |found| &found.pieces);
+    std::iter::once(donor_key(donor)).chain(pieces.iter().map(|piece| donor_key(&piece.part)))
 }
 
 fn resolve_skin<'a>(
     skin: &'a Skin,
-    donors: &FlexibleDonors,
+    donors: &DonorIndex,
     embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
 ) -> Option<ResolvedSkin<'a>> {
     resolve_donor(&skin.part, donors, embedded).map(|donor| ResolvedSkin { skin, donor })
+}
+
+pub fn placed_part(line: &str) -> Option<std::ops::Range<usize>> {
+    let (word, tail) = meta_words(line)?;
+    let attribute = match word.to_ascii_uppercase().as_str() {
+        PATH_SKIN => DONOR_PART,
+        PATH_CAP => CAP_PART,
+        _ => return None,
+    };
+    let mut from = line.len() - tail.len();
+    while let Some(open) = line[from..].find('[') {
+        let start = from + open + 1;
+        let end = start + line[start..].find(']')?;
+        match line[start..end].split_once('=') {
+            Some((name, value)) if name.trim() == attribute => return Some(end - value.len()..end),
+            _ => from = end + 1,
+        }
+    }
+    None
+}
+
+pub struct CapPlace {
+    pub keys: [String; 2],
+    pub color: u32,
+    pub matrix: Affine,
+}
+
+pub fn same_place(a: &Affine, b: &Affine) -> bool {
+    a.m.iter()
+        .zip(b.m)
+        .all(|(one, other)| (one - other).abs() <= CAP_MATCH)
+}
+
+pub fn cap_places(body: &str) -> Vec<Vec<CapPlace>> {
+    let Some(path) = LdcadPath::read(body, |raw| raw)
+        .and_then(Result::ok)
+        .filter(|path| !path.caps.is_empty() && path.caps.len() <= MAX_PATH_CAPS)
+    else {
+        return Vec::new();
+    };
+    let file = crate::ldraw::parse(body);
+    let generated_at = path.generated_at.unwrap_or(0);
+    path.caps
+        .iter()
+        .map(|cap| {
+            let place = |reference: &str, color: u32, matrix: Affine| CapPlace {
+                keys: [donor_key(&cap.part), donor_key(reference)],
+                color,
+                matrix,
+            };
+            let (named, others): (Vec<CapPlace>, Vec<CapPlace>) = file
+                .lines
+                .iter()
+                .zip(&file.source_lines)
+                .filter(|(_, &at)| at >= generated_at)
+                .filter_map(|(line, _)| match line {
+                    Line::Subfile {
+                        color,
+                        matrix,
+                        reference,
+                        ..
+                    } if length(sub(origin(matrix), origin(&cap.pose))) <= CAP_MATCH => {
+                        Some(place(reference, *color, *matrix))
+                    }
+                    _ => None,
+                })
+                .partition(|place| place.keys[0] == place.keys[1]);
+            named
+                .into_iter()
+                .chain([place(&cap.part, cap.color, cap.pose)])
+                .chain(others)
+                .collect()
+        })
+        .collect()
 }
 
 pub struct PathReference<'a> {
@@ -896,7 +1087,14 @@ pub struct PathReference<'a> {
     pub matrix: Affine,
 }
 
-fn ordinary_cap(reference: &str, donors: &FlexibleDonors) -> bool {
+struct PlacedReference<'a> {
+    reference: &'a PathReference<'a>,
+    key: String,
+    primitive: bool,
+    lifted: bool,
+}
+
+fn ordinary_cap(reference: &str, donors: &DonorIndex) -> bool {
     !donors.is_private_donor(reference) && !donors.is_fallback_primitive(reference)
 }
 
@@ -964,11 +1162,12 @@ impl LdcadPath {
     pub fn rebuild(
         &self,
         content: &PathContent,
-        donors: &FlexibleDonors,
+        donors: &DonorIndex,
         embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
         fallback_section: &dyn Fn(&str) -> bool,
         mesh_section: &dyn Fn(&str) -> bool,
-    ) -> Option<PathRebuild> {
+        pieces_left: usize,
+    ) -> Result<Option<PathRebuild>, PathRefusal> {
         let authored_mesh =
             content.loose || content.references.iter().any(|r| mesh_section(r.reference));
         if authored_mesh {
@@ -977,10 +1176,21 @@ impl LdcadPath {
                 provenance: vec![AUTHORED_MESH_PROVENANCE.to_owned()],
                 ..PathRebuild::default()
             };
-            self.lift_caps(content, donors, embedded, &mut rebuild);
-            return Some(rebuild);
+            if self.caps.len() > MAX_PATH_CAPS {
+                let told = format!("{CAPS_AS_SAVED}: {}", PathRefusal::TooManyCaps);
+                rebuild.note(Some(&told));
+            } else {
+                self.lift_caps(content, donors, embedded, &mut rebuild);
+            }
+            return Ok(Some(rebuild));
         }
-        let mut line = centreline(self)?;
+        if self.caps.len() > MAX_PATH_CAPS {
+            return Err(PathRefusal::TooManyCaps);
+        }
+        if self.points.len().max(self.skins.len()) > MAX_PATH_PIECES {
+            return Err(PathRefusal::TooManyPieces);
+        }
+        let mut line = centreline(self).ok_or(PathRefusal::NoLength)?;
         if !self.looped {
             let before = self
                 .caps
@@ -1002,16 +1212,11 @@ impl LdcadPath {
             .iter()
             .map(|skin| resolve_skin(skin, donors, embedded))
             .collect();
-        let cap_names: Vec<String> = self
-            .caps
-            .iter()
-            .map(|cap| crate::ldraw::normalize_reference(&cap.part))
-            .collect();
+        let cap_keys: HashSet<String> = self.caps.iter().map(|cap| donor_key(&cap.part)).collect();
         let mut dropped = Vec::new();
-        let mut placed: Vec<String> = Vec::new();
+        let mut placed: HashSet<String> = HashSet::new();
         let mut fallback = false;
         for reference in &content.references {
-            let name = crate::ldraw::normalize_reference(reference.reference);
             let body_fallback = fallback_section(reference.reference)
                 || (donors.is_fallback_primitive(reference.reference)
                     && !self.cap_fallback(reference));
@@ -1019,22 +1224,27 @@ impl LdcadPath {
                 dropped.push(reference.index);
                 fallback = true;
             } else {
-                placed.push(name);
+                placed.insert(donor_key(reference.reference));
             }
         }
         let generated = self.generated_at.is_some();
-        let body_placed = placed.iter().any(|name| {
-            !cap_names
-                .iter()
-                .any(|cap| donor_key(cap) == donor_key(name))
-        });
+        let body_placed = placed.iter().any(|key| !cap_keys.contains(key));
         if generated && !fallback && body_placed {
-            return None;
+            return Ok(None);
         }
         let mut rebuild = PathRebuild {
             dropped_lines: dropped,
             ..PathRebuild::default()
         };
+        let standing: Vec<bool> = self
+            .skins
+            .iter()
+            .zip(&resolved)
+            .map(|(skin, found)| {
+                let donor = found.as_ref().map(|found| &found.donor);
+                standing_keys(&skin.part, donor).any(|key| placed.contains(&key))
+            })
+            .collect();
         let nominal: Vec<f64> = self
             .skins
             .iter()
@@ -1055,8 +1265,11 @@ impl LdcadPath {
         let run_pitch = |run: &SkinRun| -> f64 {
             run.members.iter().map(|&m| nominal[m]).sum::<f64>() / run.members.len() as f64
         };
-        let run_count =
-            |run: &SkinRun| -> usize { run.members.iter().map(|&m| self.skins[m].count).sum() };
+        let run_count = |run: &SkinRun| -> usize {
+            run.members
+                .iter()
+                .fold(0, |count, &m| count.saturating_add(self.skins[m].count))
+        };
         let fixed: f64 = runs
             .iter()
             .filter(|run| run_count(run) > 0)
@@ -1079,6 +1292,8 @@ impl LdcadPath {
             .map(run_pitch)
             .sum();
         let mut cursor = 0.0;
+        let mut spans = Vec::with_capacity(runs.len());
+        let mut pieces = 0usize;
         for run in &runs {
             let count_fixed = run_count(run);
             let pitch = run_pitch(run);
@@ -1103,7 +1318,23 @@ impl LdcadPath {
             } else {
                 (span / pitch.max(SAME_POINT)).round().max(1.0) as usize
             };
-            let order: Vec<usize> = if count_fixed > 0 {
+            let most_donor_pieces = run
+                .members
+                .iter()
+                .filter_map(|&m| resolved[m].as_ref())
+                .map(|found| found.donor.pieces.len())
+                .fold(1, usize::max);
+            pieces = pieces.saturating_add(count.saturating_mul(most_donor_pieces));
+            spans.push((run, start, span, count));
+        }
+        if pieces > MAX_PATH_PIECES {
+            return Err(PathRefusal::TooManyPieces);
+        }
+        if pieces > pieces_left {
+            return Err(PathRefusal::TooManyPiecesInFile);
+        }
+        for (run, start, span, count) in spans {
+            let order: Vec<usize> = if run_count(run) > 0 {
                 run.members
                     .iter()
                     .flat_map(|&m| std::iter::repeat_n(m, self.skins[m].count))
@@ -1120,11 +1351,12 @@ impl LdcadPath {
                 let s0 = s;
                 let s1 = s + span * nominal[m] / weights.max(SAME_POINT);
                 s = s1;
-                let found = resolved[m].as_ref()?;
-                if placed
-                    .iter()
-                    .any(|name| stands_for(name, &skin.part, &found.donor))
-                {
+                let found = resolved[m]
+                    .as_ref()
+                    .ok_or_else(|| PathRefusal::UnknownSection {
+                        part: skin.part.clone(),
+                    })?;
+                if standing[m] {
                     continue;
                 }
                 rebuild.unverified |= found.donor.unverified;
@@ -1141,34 +1373,45 @@ impl LdcadPath {
             }
         }
         self.lift_caps(content, donors, embedded, &mut rebuild);
-        (!rebuild.pieces.is_empty() || !rebuild.caps.is_empty()).then_some(rebuild)
+        if rebuild.pieces.is_empty() && rebuild.caps.is_empty() {
+            return Err(PathRefusal::NoLength);
+        }
+        Ok(Some(rebuild))
     }
 
     fn lift_caps(
         &self,
         content: &PathContent,
-        donors: &FlexibleDonors,
+        donors: &DonorIndex,
         embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
         rebuild: &mut PathRebuild,
     ) {
+        let mut placed: Vec<PlacedReference> = content
+            .references
+            .iter()
+            .filter(|r| rebuild.dropped_lines.binary_search(&r.index).is_err())
+            .map(|reference| PlacedReference {
+                reference,
+                key: donor_key(reference.reference),
+                primitive: donors.is_fallback_primitive(reference.reference),
+                lifted: false,
+            })
+            .collect();
         for cap in &self.caps {
             let found = resolve_donor(&cap.part, donors, embedded);
-            let kept: Vec<&PathReference> = content
-                .references
-                .iter()
+            let keys: Vec<String> = standing_keys(&cap.part, found.as_ref()).collect();
+            let at = origin(&cap.pose);
+            let mut kept: Vec<&mut PlacedReference> = placed
+                .iter_mut()
                 .filter(|r| {
-                    !rebuild.dropped_lines.contains(&r.index)
-                        && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
-                        && (donors.is_fallback_primitive(r.reference)
-                            || donor_key(r.reference) == donor_key(&cap.part)
-                            || found
-                                .as_ref()
-                                .is_some_and(|found| stands_for(r.reference, &cap.part, found)))
+                    !r.lifted
+                        && length(sub(origin(&r.reference.matrix), at)) <= CAP_MATCH
+                        && (r.primitive || keys.contains(&r.key))
                 })
                 .collect();
             let own = embedded(&cap.part).is_some() || ordinary_cap(&cap.part, donors);
             if own {
-                let lifted = kept.first().map_or_else(
+                let lifted = kept.first().map(|r| r.reference).map_or_else(
                     || PathPiece {
                         reference: cap.part.clone(),
                         color: cap.color,
@@ -1188,8 +1431,9 @@ impl LdcadPath {
                         inverted: false,
                     },
                 );
-                for r in &kept {
-                    rebuild.dropped_lines.push(r.index);
+                for r in &mut kept {
+                    r.lifted = true;
+                    rebuild.dropped_lines.push(r.reference.index);
                 }
                 rebuild.caps.push(lifted);
                 continue;
@@ -1215,6 +1459,7 @@ impl LdcadPath {
                 }
             }
         }
+        brick_math::sort(&mut rebuild.dropped_lines);
     }
 }
 
@@ -1259,7 +1504,7 @@ fn segment_matrix(line: &Centreline, s0: f64, s1: f64, skin: &ResolvedSkin) -> A
 }
 
 pub fn path_offsets(body: &str, points: &[Vec3]) -> Option<Vec<f64>> {
-    let path = LdcadPath::read(body, |raw| raw)?;
+    let path = LdcadPath::read(body, |raw| raw)?.ok()?;
     let line = centreline(&path)?;
     Some(
         points

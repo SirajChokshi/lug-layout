@@ -1,4 +1,6 @@
-use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
+use brick_ldraw::ldcad_path::{
+    DonorPiece, FlexibleDonor, FlexibleDonors, MAX_FILE_PATH_PIECES, MAX_PATH_CAPS, MAX_PATH_PIECES,
+};
 use brick_ldraw::model::{path_sources, BakeOptions, BakedModel, ModelSource, PATH_PART_META};
 use brick_math::affine::Affine;
 
@@ -334,4 +336,233 @@ fn part_uses_name_the_path_by_its_placement() {
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].part, "my-path.ldr");
     assert_eq!(uses[0].lines, [3]);
+}
+
+#[test]
+fn a_path_with_hundreds_of_caps_drops_thousands_of_fallback_lines_without_rereading_them() {
+    let caps: String = (0..900)
+        .map(|at| {
+            format!("0 !LDCAD PATH_CAP [part=3005.dat] [posOri={at} 90 0 1 0 0 0 1 0 0 0 1]\n")
+        })
+        .collect();
+    let fallback: String = (0..20_000)
+        .map(|at| format!("1 16 {at} 5 0 1 0 0 0 1 0 0 0 1 4-4cyli.dat\n"))
+        .collect();
+    let text = path_model(
+        STRAIGHT,
+        &format!("{caps}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n{fallback}"),
+    );
+    let sources = path_sources(&text, &donors());
+    let hose = pieces(&sources["my-path.ldr"]);
+    assert_eq!(hose.len(), 100);
+    assert!(hose.iter().all(|piece| piece.part == "77.dat"));
+    let model = bake(&text, &donors());
+    let placed = |part: &str| model.instances.iter().filter(|i| i.part == part).count();
+    assert_eq!(placed("3005.dat"), 900);
+    assert_eq!(placed("my-path.ldr"), 1);
+    assert_eq!(model.instances.len(), 901);
+}
+
+const AS_IS: &str = "1 0 0 0 1 0 0 0 1";
+
+fn told(model: &BakedModel) -> Vec<(&str, &str)> {
+    model
+        .lsynth
+        .labels
+        .iter()
+        .zip(&model.lsynth.provenance)
+        .map(|(label, notes)| (label.as_str(), notes[0].as_str()))
+        .collect()
+}
+
+fn beside_a_brick(text: &str) -> String {
+    text.replacen(
+        "0 Yard\n",
+        &format!("0 Yard\n1 4 0 0 0 {AS_IS} 3001.dat\n"),
+        1,
+    )
+}
+
+const SKIN: &str = "[donPart=ldcRigid3mmHoseSeg.dat]";
+
+#[test]
+fn a_path_of_endless_pieces_is_left_as_saved_and_the_report_says_so() {
+    let hose = beside_a_brick(&path_model(STRAIGHT, ""));
+    let second = format!("0 !LDCAD PATH_SKIN {SKIN} [segsGrp=1] [segsCnt=1e19]\n");
+    let too_many = format!("its path takes more than {MAX_PATH_PIECES} pieces");
+    for endless in [
+        hose.replace(SKIN, &format!("{SKIN} [segsCnt=1e9]")),
+        hose.replace(SKIN, &format!("{SKIN} [segsCnt=1e19]")),
+        hose.replace(SKIN, &format!("{SKIN} [segsGrp=1] [segsCnt=1e19]")) + &second,
+        hose.replace(SKIN, &format!("{SKIN} [segSize=0.001]")),
+        hose.replace(SKIN, &format!("{SKIN} [donYSize=0.001]")),
+        hose.replace("posOri=100 0 0", "posOri=60000 0 0"),
+        hose.replace(STRAIGHT, &STRAIGHT.repeat(MAX_PATH_PIECES)),
+    ] {
+        let model = bake(&endless, &donors());
+        assert_eq!(
+            told(&model),
+            [("My path", format!("left out: {too_many}").as_str())]
+        );
+        assert_eq!(model.instances.len(), 1);
+        assert!(path_sources(&endless, &donors()).is_empty());
+
+        let saved = format!(
+            "{endless}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n1 16 0 0 0 {AS_IS} 4-4cyli.dat\n"
+        );
+        let model = bake(&saved, &donors());
+        assert_eq!(
+            told(&model),
+            [(
+                "My path",
+                format!("drawn as saved in the file: {too_many}").as_str()
+            )]
+        );
+        assert_eq!(model.instances[1].part, "4-4cyli.dat");
+    }
+    let longest = hose.replace(SKIN, &format!("{SKIN} [segsCnt={MAX_PATH_PIECES}]"));
+    let sources = path_sources(&longest, &donors());
+    assert_eq!(pieces(&sources["my-path.ldr"]).len(), MAX_PATH_PIECES);
+}
+
+#[test]
+fn a_path_of_more_caps_than_ends_is_left_as_saved_and_the_report_says_so() {
+    let cap = "0 !LDCAD PATH_CAP [part=3005.dat] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]\n";
+    let capped = beside_a_brick(&path_model(STRAIGHT, &cap.repeat(MAX_PATH_CAPS + 1)));
+    let too_many = format!("its path has more than {MAX_PATH_CAPS} end caps");
+    let model = bake(&capped, &donors());
+    assert_eq!(
+        told(&model),
+        [("My path", format!("left out: {too_many}").as_str())]
+    );
+
+    let mesh = "0 !LDCAD GENERATED [generator=LDCad 1.6c]\n4 16 0 -2 0 0 2 0 100 2 0 100 -2 0\n";
+    let model = bake(&format!("{capped}{mesh}"), &donors());
+    assert_eq!(model.instances.len(), 2);
+    assert_eq!(
+        model.lsynth.provenance,
+        [[
+            "drawn as the builder's own mesh".to_string(),
+            format!("only the end caps the file holds shapes for are drawn: {too_many}"),
+        ]]
+    );
+}
+
+#[test]
+fn a_file_of_long_paths_keeps_the_ones_that_fit_its_limit() {
+    let section = |name: &str, count: usize| {
+        path_model(STRAIGHT, "")
+            .split_once("0 FILE my-path.ldr\n0 My path\n")
+            .map(|(_, path)| {
+                let path = path.replace(SKIN, &format!("{SKIN} [segsCnt={count}]"));
+                format!("0 FILE {name}.ldr\n0 {name}\n{path}")
+            })
+            .expect("a path section")
+    };
+    let mut paths = vec![("long", MAX_PATH_PIECES); MAX_FILE_PATH_PIECES / MAX_PATH_PIECES + 1];
+    paths[1] = ("short", 5);
+    paths.push(("short", 5));
+    let names: Vec<String> = (0..)
+        .zip(&paths)
+        .map(|(at, (name, _))| format!("{name}{at}"))
+        .collect();
+    let placed: String = names
+        .iter()
+        .map(|name| format!("1 16 0 0 0 {AS_IS} {name}.ldr\n"))
+        .collect();
+    let sections: String = names
+        .iter()
+        .zip(&paths)
+        .map(|(name, (_, count))| section(name, *count))
+        .collect();
+    let model = bake(
+        &format!("0 FILE yard.ldr\n0 Yard\n{placed}{sections}"),
+        &donors(),
+    );
+    let over =
+        format!("left out: the file's paths take more than {MAX_FILE_PATH_PIECES} pieces together");
+    let left_out: Vec<(&str, &str)> = told(&model)
+        .into_iter()
+        .filter(|(_, note)| note.starts_with("left out"))
+        .collect();
+    let last = format!("long{}", MAX_FILE_PATH_PIECES / MAX_PATH_PIECES);
+    assert_eq!(left_out, [(last.as_str(), over.as_str())]);
+    assert_eq!(model.instances.len(), paths.len() - 1);
+}
+
+#[test]
+fn a_path_that_can_not_be_followed_is_told_where_it_would_leave_nothing_to_draw() {
+    let hose = beside_a_brick(&path_model(STRAIGHT, ""));
+    let unreadable = "left out: its path lines can't be read";
+    let no_length = "left out: its path or its sections have no length";
+    let huge_cap =
+        "0 !LDCAD PATH_CAP [part=3005.dat] [extraLen=1e300] [posOri=0 0 0 1 0 0 0 1 0 0 0 1]\n";
+    let huge_circle = STRAIGHT.replace("type=bezier] ", "type=circle] [cirR=1e300] ");
+    for (text, note) in [
+        (hose.replace("posOri=0 0 0", "posOri=0 zero 0"), unreadable),
+        (hose.replace("posOri=0 0 0", "posOri=1e300 0 0"), unreadable),
+        (
+            hose.replace("nextCPDist=10", "nextCPDist=1e300"),
+            unreadable,
+        ),
+        (hose.replace(STRAIGHT, &huge_circle), unreadable),
+        (hose.clone() + huge_cap, unreadable),
+        (hose.replace(STRAIGHT, ""), no_length),
+        (
+            hose.replace("PATH_SKIN", "PATH_NOTE"),
+            "left out: it names no section to draw along its path",
+        ),
+        (
+            hose.replace(SKIN, "[donPart=my-rope.dat]"),
+            "left out: no shape is known for its section my-rope.dat",
+        ),
+        (
+            hose.replace("posOri=100 0 0", "posOri=0 0 0")
+                .replace("=10", "=0"),
+            no_length,
+        ),
+        (
+            hose.replace(SKIN, &format!("{SKIN} [segSize=1e-300]")),
+            no_length,
+        ),
+    ] {
+        let model = bake(&text, &donors());
+        assert_eq!(told(&model), [("My path", note)], "{text}");
+        assert_eq!(model.instances.len(), 1, "{text}");
+
+        let model = bake(&format!("{text}1 4 0 0 0 {AS_IS} 3005.dat\n"), &donors());
+        assert_eq!(
+            model.instances.last().map(|i| i.part.as_str()),
+            Some("3005.dat")
+        );
+        assert!(
+            told(&model)
+                .iter()
+                .all(|(_, note)| !note.starts_with("left out")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_path_whose_turn_is_not_a_number_is_still_drawn_without_it() {
+    let straight = path_sources(&path_model(STRAIGHT, ""), &donors());
+    let turned = STRAIGHT.replace("[nextCPDist", "[nextYRoll=-nan] [nextCPDist");
+    assert_ne!(turned, STRAIGHT);
+    assert_eq!(path_sources(&path_model(&turned, ""), &donors()), straight);
+}
+
+#[test]
+fn a_line_that_does_not_parse_inside_a_rebuilt_path_is_still_reported() {
+    let damaged = "1 4 0 0 0 1 0 0 0 1 0 0 0 oops 3005.dat\n";
+    let text = beside_a_brick(&path_model(STRAIGHT, damaged));
+    let line = text
+        .lines()
+        .position(|line| line == damaged.trim_end())
+        .map(|at| at + 1);
+    let model = bake(&text, &donors());
+    assert_eq!(model.instances[1].part, "my-path.ldr");
+    assert_eq!(model.damaged_lines.iter().copied().max(), line);
+    assert_eq!(model.damaged_lines.len(), 1);
+    assert_eq!(model.sections.len(), 1);
 }

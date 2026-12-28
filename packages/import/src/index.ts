@@ -79,7 +79,6 @@ export {
   type LibraryFilesSource,
   type ListedFiles,
 } from "./library-listing.ts";
-export { framedLayoutParts } from "./layout-frame-lift.ts";
 export {
   type LayoutFrameMember,
   type LayoutFramePiece,

@@ -7,6 +7,7 @@ pub const NO_ELEMENT: i32 = -1;
 const BEGIN: &str = "BEGIN";
 const END: &str = "END";
 const SYNTHESIZED: &str = "SYNTHESIZED";
+pub const LONGEST_LABEL: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LsynthGroups {
@@ -15,6 +16,13 @@ pub struct LsynthGroups {
     pub unverified: Vec<bool>,
     pub provenance: Vec<Vec<String>>,
     pub instance_element: Vec<i32>,
+}
+
+pub(crate) fn label(text: &str) -> String {
+    match text.char_indices().nth(LONGEST_LABEL) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 struct SynthBlock<'a> {
@@ -31,7 +39,8 @@ impl SynthBlock<'_> {
     }
 
     fn synthesized(&self, at: usize) -> bool {
-        self.regions.iter().any(|&(from, to)| from <= at && at < to)
+        let next = self.regions.partition_point(|&(_, to)| to <= at);
+        self.regions.get(next).is_some_and(|&(from, _)| from <= at)
     }
 
     fn color(&self, inherited: u32, segment: u32) -> u32 {
@@ -93,11 +102,12 @@ pub(crate) struct LsynthWalk {
     provenance: Vec<Vec<String>>,
     uses: Vec<Vec<(String, usize)>>,
     instance_element: Vec<i32>,
+    use_places: HashMap<usize, HashMap<String, usize>>,
 }
 
 impl LsynthWalk {
-    fn element(&mut self, label: &str, color: u32) -> usize {
-        self.labels.push(label.to_string());
+    fn element(&mut self, title: &str, color: u32) -> usize {
+        self.labels.push(label(title));
         self.colors.push(color);
         self.unverified.push(false);
         self.provenance.push(Vec::new());
@@ -108,12 +118,17 @@ impl LsynthWalk {
     fn assign(&mut self, element: usize, reference: &str) {
         self.instance_element
             .push(i32::try_from(element).unwrap_or(NO_ELEMENT));
-        let Some(uses) = self.uses.get_mut(element) else {
+        if !self.labels[element].is_empty() {
             return;
-        };
-        match uses.iter_mut().find(|(name, _)| name == reference) {
-            Some((_, count)) => *count += 1,
-            None => uses.push((reference.to_string(), 1)),
+        }
+        let uses = &mut self.uses[element];
+        let places = self.use_places.entry(element).or_default();
+        match places.get(reference) {
+            Some(&place) => uses[place].1 += 1,
+            None => {
+                places.insert(reference.to_string(), uses.len());
+                uses.push((reference.to_string(), 1));
+            }
         }
     }
 
@@ -133,6 +148,11 @@ impl LsynthWalk {
         self.unverified[element] = unverified;
         self.provenance[element] = provenance.to_vec();
         self.assign(element, reference);
+    }
+
+    pub(crate) fn unbuilt_path(&mut self, title: &str, color: u32, notice: &str) {
+        let element = self.element(title, color);
+        self.provenance[element].push(label(notice));
     }
 
     pub(crate) fn finish(self, description: impl Fn(&str) -> Option<String>) -> LsynthGroups {
@@ -199,7 +219,12 @@ impl<'a> SectionSynth<'a> {
             inherited,
             color,
         } = *instance;
-        let block = self.blocks.iter().position(|block| block.holds(at));
+        let next = self.blocks.partition_point(|block| block.end <= at);
+        let block = self
+            .blocks
+            .get(next)
+            .is_some_and(|block| block.holds(at))
+            .then_some(next);
         match block {
             Some(index) if lsynth_part || self.blocks[index].synthesized(at) => {
                 let element = match self.block_elements.get(&index) {

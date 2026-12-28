@@ -17,6 +17,7 @@ const REPORT = 6;
 const REPORT_UNGROWN = 7;
 const EACH = 8;
 const BOXES = 9;
+const CLASSIFY = 12;
 const BOX_FLOATS = 6;
 const RECT_FLOATS = 4;
 const ROOM_FLOATS = 8;
@@ -368,6 +369,15 @@ export function coverOverhangs(set: CoverSet, count: number, by: number): boolea
   return call(set, OVERHANGS, count, by, false) === 1;
 }
 
+export const COVER_INSIDE = 0;
+export const COVER_BEYOND = 2;
+
+export function coverClassify(set: CoverSet, count: number, by: number): number {
+  const remote = remoteOf(set);
+  if (remote !== null) return remoteCall(remote, set, CLASSIFY, count, by);
+  return call(set, CLASSIFY, count, by, false);
+}
+
 export function coverFitsExactly(set: CoverSet, by: number): boolean | undefined {
   const remote = remoteOf(set);
   if (remote !== null) {
@@ -512,7 +522,7 @@ export function prefetchDeltaFits(
     fits[base + e] =
       outline !== null || carried !== null || (shape !== null && shape.footing.length > 0)
         ? 0
-        : answers[from + e] === 1
+        : answers[from + e] !== COVER_INSIDE
           ? 2
           : 1;
   }
@@ -553,7 +563,7 @@ export function prefetchDeltaFits(
       const span = shape.footing.length / RECT_FLOATS;
       if (span === 0) continue;
       fits[base + e] = 1;
-      for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[base + e] = 2;
+      for (let i = 0; i < span; i++) if (answers[from + i] !== COVER_INSIDE) fits[base + e] = 2;
       from += span;
     }
   }

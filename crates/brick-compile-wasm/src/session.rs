@@ -24,11 +24,12 @@ use brick_extract::TechnicPrimitives;
 use brick_ldraw::authored::Rational;
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
+use brick_ldraw::layout_parts::{layout_parts, LayoutParts};
 use brick_ldraw::ldcad_path::FlexibleDonors;
 use brick_ldraw::library::{resolve_reference, Library};
 use brick_ldraw::model::{
-    mpd_sections, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
-    ModelSource, RecordedIdentification, RecordedRow, UndrawnSections,
+    mpd_sections, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelError,
+    ModelInstance, ModelSource, RecordedIdentification, RecordedRow, UndrawnSections,
 };
 use brick_ldraw::part_files::{assemble_part_files, ChosenFile};
 use brick_ldraw::shape::{model_shape, source_shape};
@@ -61,8 +62,8 @@ use crate::frame::{respond, split, Body, Request};
 use crate::layout_file::layout_file;
 use crate::reply::{
     AssembledFileReply, AuthoredIdentification, BakePhases, Cover, Failure, FileColor,
-    InlineOutcome, InlinePair, Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply,
-    SeatRefusal, Section, Unseatable,
+    InlineOutcome, InlinePair, Lattice, LayoutPartReply, LooseGeometry, LsynthGroup, PartOutcome,
+    Reply, SeatRefusal, Section, Unseatable,
 };
 use crate::request::{
     colour_table, FlexibleDonorsInput, FreeConnector, GlyphInputs, InlineCheck, KeptAuthored,
@@ -247,10 +248,13 @@ impl Session {
                 write_layout(&layout, &self.library.loaded_paths())
                     .map(|text| Reply::LayoutWritten { text })
             }
-            Operation::LiftLayoutFrames {} => {
-                brick_ldraw::export::lift_layout_frames(&request.text(wire::segment::SOURCE)?)
-                    .map(|text| Reply::LayoutWritten { text })
-            }
+            Operation::LayoutParts { file_name } => split_layout(
+                file_name,
+                self.model.read(
+                    request.text(wire::segment::SOURCE)?,
+                    flexible_donors.as_ref(),
+                ),
+            ),
             Operation::AssemblePartFiles { files } => {
                 let files: Vec<ChosenFile> = files.iter().map(ChosenFile::from).collect();
                 Ok(Reply::PartFilesAssembled {
@@ -692,6 +696,25 @@ fn wire_index(index: i64) -> Result<i32, String> {
     i32::try_from(index).map_err(|_| format!("sub-model index {index} does not fit an Int32"))
 }
 
+fn split_layout(file_name: &str, read: &ReadModel) -> Result<Reply, String> {
+    let model = match read.source.bake(BakeOptions::default()) {
+        Ok(model) => model,
+        Err(error) => return Ok(unread_model(&error)),
+    };
+    let LayoutParts { texts, parts } = layout_parts(file_name, &read.text, &model.inline_parts)?;
+    Ok(Reply::LayoutSplit {
+        texts,
+        parts: parts.into_iter().map(LayoutPartReply::from).collect(),
+    })
+}
+
+fn unread_model(error: &ModelError) -> Reply {
+    Reply::Error {
+        message: error.to_string(),
+        reason: model_reason(error),
+    }
+}
+
 fn read_model(read: &ReadModel, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
     let pose_parts = options.authored_pose_parts.clone();
     let rebake = !options.omr_authoring_identification
@@ -700,12 +723,7 @@ fn read_model(read: &ReadModel, options: BakeOptions, body: &mut Body) -> Result
         || options.recorded.is_some();
     let model = match read.source.bake(options) {
         Ok(model) => model,
-        Err(error) => {
-            return Ok(Reply::Error {
-                message: error.to_string(),
-                reason: model_reason(&error),
-            })
-        }
+        Err(error) => return Ok(unread_model(&error)),
     };
     let shape = if rebake {
         source_shape(&read.text, &pose_parts)

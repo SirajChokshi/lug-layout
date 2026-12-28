@@ -439,7 +439,12 @@ export function returnBuilderArchive(
   const incomingNotes = worldNotes(returned.notes);
   const incomingGroups = new Map(there.groups);
 
-  const contributors = [...(current.manifest.contributors ?? [])];
+  const inventory =
+    target.inventory ??
+    returned.manifest.contributors?.find((builder) => builder.id === source)?.inventory;
+  const contributors = (current.manifest.contributors ?? []).map((builder) =>
+    builder.id === builderId && inventory ? { ...builder, inventory } : builder,
+  );
   const foreignGroupOwner = (id: number): number => {
     const arriving = returned.manifest.contributors?.find((builder) => builder.id === id);
     if (!arriving) throw new Error(`the returned file names a missing builder ${id}`);

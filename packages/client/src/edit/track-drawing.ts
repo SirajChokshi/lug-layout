@@ -1282,6 +1282,7 @@ export interface TrackFootprint {
 }
 
 export interface TrackOwner {
+  readonly id: number;
   readonly handle: {
     readonly chunkKey: number;
     readonly slot: number;
@@ -2007,6 +2008,14 @@ function restoredFrame(
   return frame;
 }
 
+function heldFrameOf(held: ReadonlyArray<FramedTrackPiece>, frame: TrackFrame): TrackFrame | null {
+  if (frame.id < RESTORED_FRAME_BASE) return null;
+  const piece = held.find(
+    (candidate) => candidate.frame.xLdu === frame.xLdu && candidate.frame.zLdu === frame.zLdu,
+  );
+  return piece?.frame ?? null;
+}
+
 function framedLdu(pose: Pose16, frame: TrackFrame): { readonly x: number; readonly z: number } {
   const at = poseLdu(pose);
   return { x: at.x + frame.xLdu, z: at.z + frame.zLdu };
@@ -2550,6 +2559,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private lastRoom: TrackRoom | null = null;
   private fitVerdicts = new Uint8Array(0);
   private selectedBody: ReadonlyArray<number> = NO_BODY;
+  private selectedModels: ReadonlyArray<number> = NO_BODY;
   private runScratch = new Int32Array(0);
   private bodyMarks = new Uint8Array(0);
   private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
@@ -3126,10 +3136,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [...this.byDef.values()].filter((part) => this.active.members.has(part.piece.system));
   }
 
-  private mostLaidSystem(): SystemKit {
+  private mostLaidSystem(layout: TrackLayout): SystemKit {
     const counts = new Map<SystemKit, number>();
-    for (let p = 0; p < this.combined.count; p++) {
-      const system = this.pieces[this.combined.piece(p)]?.system;
+    for (let p = 0; p < layout.count; p++) {
+      const system = this.pieces[layout.piece(p)]?.system;
       const kit = system === undefined ? undefined : this.kitOfSystem(system);
       if (kit) counts.set(kit, (counts.get(kit) ?? 0) + 1);
     }
@@ -3140,10 +3150,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   playTrack(): DrawnTrack {
-    const rail = this.mostLaidSystem();
+    return this.playTrackOn(this.combined, this.graph);
+  }
+
+  playTrackLaidAs(
+    laid: ReadonlyArray<TrackPieceAt>,
+    held: ReadonlyArray<FramedTrackPiece>,
+  ): DrawnTrack {
+    const layout = new TrackLayout(this.pieceSpecs);
+    for (const { piece, pose, yPlates, rise, frame } of laid)
+      layout.place(piece, pose, yPlates, rise, frame && (heldFrameOf(held, frame) ?? frame));
+    for (const { catalogIndex, placement, yPlates, frame } of held)
+      layout.place(catalogIndex, placement, yPlates, 0, frame);
+    return this.playTrackOn(layout, TrackGraph.of(layout, this.kernel));
+  }
+
+  private playTrackOn(layout: TrackLayout, graph: TrackGraph): DrawnTrack {
+    const rail = this.mostLaidSystem(layout);
     return {
-      layout: this.combined,
-      graph: this.graph,
+      layout,
+      graph,
       pieces: this.pieces,
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,
@@ -3689,10 +3715,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private adoptHeldFrames(): void {
     for (let p = 0; p < this.layout.count; p++) {
       const frame = this.layout.frame(p);
-      if (frame.id < RESTORED_FRAME_BASE) continue;
-      const held = this.held.find(
-        (piece) => piece.frame.xLdu === frame.xLdu && piece.frame.zLdu === frame.zLdu,
-      );
+      const held = heldFrameOf(this.held, frame);
       if (!held) continue;
       const at = this.laidPiece(p);
       this.layout.remove(p);
@@ -3702,7 +3725,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         at.pose,
         at.yPlates,
         at.rise,
-        held.frame,
+        held,
         at.layer,
         at.group,
         at.color,
@@ -6233,7 +6256,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   tableCover(tablePlates: number, moving: ReadonlySet<number>, out: TableCover): TableCover | null {
-    const field = this.bands.solid(tablePlates, tablePlates);
+    const field = this.bands.lyingAt(tablePlates);
     if (field.clearance.count === 0) return null;
     out.clearance = field.clearance.engineHandle();
     out.tracks = field.tracks;
@@ -10189,7 +10212,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private keepTableField(): void {
-    this.bands.solid(RESTS_ON_TABLE_Y_PLATES, RESTS_ON_TABLE_Y_PLATES);
+    this.bands.lyingAt(RESTS_ON_TABLE_Y_PLATES);
   }
 
   levelRaisedPieces(change: TrackChange): ReadonlyArray<RaisedPiece> {
@@ -10946,15 +10969,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.writeRuns(delta);
   }
 
-  selectBody(pieces: ReadonlyArray<number>): boolean {
+  selectBody(pieces: ReadonlyArray<number>, models: ReadonlyArray<number>): boolean {
     const laid = this.layout.count;
-    if (this.runScratch.length < laid) this.runScratch = new Int32Array(laid * 2);
-    this.rootRuns(this.runScratch, laid);
-    const body = this.spansRuns(this.runScratch, pieces, laid)
-      ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b)
-      : NO_BODY;
-    if (sameNumbers(body, this.selectedBody)) return false;
+    const spans = this.spansRuns(this.rootRuns(laid), pieces, laid);
+    const body = spans ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b) : NO_BODY;
+    const along = spans ? models.toSorted((a, b) => a - b) : NO_BODY;
+    if (sameNumbers(body, this.selectedBody) && sameNumbers(along, this.selectedModels)) {
+      return false;
+    }
     this.selectedBody = body;
+    this.selectedModels = along;
     return true;
   }
 
@@ -10964,26 +10988,38 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private writeRuns(delta: PlanDelta): void {
     const laid = this.layout.count;
+    const roots = this.rootRuns(laid);
     const runs = delta.writeTrackRuns(laid);
-    this.rootRuns(runs, laid);
-    if (!this.spansRuns(runs, this.selectedBody, laid)) return;
-    this.joinBody(runs, laid);
+    const spans = this.spansRuns(roots, this.selectedBody, laid);
+    if (spans) this.joinBody(roots, laid);
+    for (let p = 0; p < laid; p++) runs[p] = roots[p] ?? p;
+    this.carriers.forEach((carrier, c) => {
+      const run = roots[laid + c] ?? laid;
+      if (run < laid) delta.trackRunModels.set(carrier.model.id, run);
+    });
+    if (!spans) return;
     const scopes = delta.trackRunScopes;
     for (const piece of this.selectedBody) if (piece < laid) scopes[piece] = RUN_SELECTED;
+    const body = runs[this.selectedBody[0] ?? 0] ?? 0;
+    for (const model of this.selectedModels) delta.trackRunModels.set(model, body);
   }
 
-  private rootRuns(runs: Int32Array, laid: number): void {
-    for (let p = 0; p < laid; p++) runs[p] = p;
-    const { endStart, endPlacement, endPartner } = this.graph;
-    for (let p = 0; p < laid; p++) {
+  private rootRuns(laid: number): Int32Array {
+    const { endStart, endPlacement, endPartner, placementCount } = this.graph;
+    const nodes = laid + this.carriers.length;
+    if (this.runScratch.length < nodes) this.runScratch = new Int32Array(nodes * 2);
+    const runs = this.runScratch;
+    const nodeOf = (p: number): number => (p < laid ? p : laid + (this.heldCarrier[p - laid] ?? 0));
+    for (let node = 0; node < nodes; node++) runs[node] = node;
+    for (let p = 0; p < placementCount; p++) {
       const last = endStart[p + 1] ?? 0;
       for (let end = endStart[p] ?? 0; end < last; end++) {
         const partner = endPartner[end] ?? NO_END;
-        const other = partner === NO_END ? p : (endPlacement[partner] ?? p);
-        if (other < laid) joinRuns(runs, p, other);
+        if (partner !== NO_END) joinRuns(runs, nodeOf(p), nodeOf(endPlacement[partner] ?? p));
       }
     }
-    for (let p = 0; p < laid; p++) runs[p] = runRoot(runs, p);
+    for (let node = 0; node < nodes; node++) runs[node] = runRoot(runs, node);
+    return runs;
   }
 
   private spansRuns(runs: Int32Array, pieces: ReadonlyArray<number>, laid: number): boolean {
@@ -10998,9 +11034,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private joinBody(runs: Int32Array, laid: number): void {
-    if (this.bodyMarks.length < laid) this.bodyMarks = new Uint8Array(laid * 2);
+    const nodes = laid + this.carriers.length;
+    if (this.bodyMarks.length < nodes) this.bodyMarks = new Uint8Array(nodes * 2);
     const marks = this.bodyMarks;
-    marks.fill(0, 0, laid);
+    marks.fill(0, 0, nodes);
     let body = laid;
     for (const piece of this.selectedBody) {
       if (piece >= laid) continue;
@@ -11008,7 +11045,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       body = Math.min(body, piece);
     }
     let rest = NO_RUN;
-    for (let p = 0; p < laid; p++) {
+    for (let p = 0; p < nodes; p++) {
       if (marks[p] === 1 || runs[p] !== body) continue;
       if (rest === NO_RUN) rest = p;
       runs[p] = rest;

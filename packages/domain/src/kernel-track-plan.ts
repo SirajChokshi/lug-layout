@@ -4,7 +4,9 @@ import {
   CoverageEngineMissing,
   coverageKernelOf,
   coverFloats,
-  coverOverhangs,
+  coverClassify,
+  COVER_BEYOND,
+  COVER_INSIDE,
   stageSubjects,
   type CoverageRemote,
   type RequiredTrackPlan,
@@ -276,8 +278,10 @@ function carriedTrackOffTables(
     floats[at + 2] = outline.maxX + x;
     floats[at + 3] = outline.maxZ + z;
   }
-  if (!coverOverhangs(coverage, count, coverage.reachLdu)) return 0;
+  const classified = coverClassify(coverage, count, coverage.reachLdu);
+  if (classified === COVER_INSIDE) return 0;
   const kernel = trackPlanEngine(coverage);
+  if (classified === COVER_BEYOND) return PLAN_TRACK_OFF_TABLES;
   const batch = carriedBatch(trackAtOrigin);
   const asked = regionOf(tablesMovedBack(coverage, x, z), EMPTY, null);
   kernel.trackPlanOpen(batch.outlines, batch.outlines.length, count, asked, PLAN_ASK_FINDINGS);
@@ -406,7 +410,7 @@ export function outlinesSeamFindings(
 
 export interface BodyOutline {
   readonly outlines: ReadonlyArray<TrackOutline>;
-  readonly footing: Float64Array | null;
+  readonly footings: ReadonlyArray<Float64Array>;
 }
 
 export function bodyMoveFindings(
@@ -418,24 +422,28 @@ export function bodyMoveFindings(
   nearestOnly: boolean,
 ): Int32Array {
   if (moves.length === 0) return NO_SEAM_FINDINGS;
-  const footing = body.footing ?? EMPTY;
+  const { footings } = body;
+  const footingFloats = footings.reduce((sum, footing) => sum + footing.length, 0);
   const kernel = trackPlanEngine(coverage);
   openRun(
     kernel,
     body.outlines,
     regionOf(coverage, edges, null),
     PLAN_ASK_RUN_MOVES,
-    3,
-    1 + footing.length + moves.length,
+    2 + footings.length,
+    1 + footingFloats + moves.length,
   );
   const wordAt = kernel.trackPlanTailWord;
   kernel.trackPlanWords[wordAt] = axis;
   kernel.trackPlanWords[wordAt + 1] = nearestOnly ? 1 : 0;
-  kernel.trackPlanWords[wordAt + 2] = footing.length / 4;
-  const floatAt = kernel.trackPlanTailFloat;
-  kernel.trackPlanFloats[floatAt] = slackLdu;
-  kernel.trackPlanFloats.set(footing, floatAt + 1);
-  kernel.trackPlanFloats.set(moves, floatAt + 1 + footing.length);
+  let floatAt = kernel.trackPlanTailFloat;
+  kernel.trackPlanFloats[floatAt++] = slackLdu;
+  footings.forEach((footing, k) => {
+    kernel.trackPlanWords[wordAt + 2 + k] = footing.length / RECT_FLOATS;
+    kernel.trackPlanFloats.set(footing, floatAt);
+    floatAt += footing.length;
+  });
+  kernel.trackPlanFloats.set(moves, floatAt);
   return kernel.trackPlanRun().slice(0, moves.length);
 }
 

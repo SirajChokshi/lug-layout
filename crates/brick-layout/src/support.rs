@@ -40,13 +40,21 @@ pub struct LooseNode<'a> {
 struct Node {
     anchor: Anchor,
     holders: Vec<u32>,
+    stands_on: Vec<u32>,
     verdict: Option<SupportVerdict>,
+}
+
+impl Node {
+    fn supporters(&self) -> impl Iterator<Item = &u32> {
+        self.holders.iter().chain(&self.stands_on)
+    }
 }
 
 #[derive(Default)]
 pub struct SupportChains {
     nodes: HashMap<u32, Node>,
     holdees: HashMap<u32, Vec<u32>>,
+    standers: HashMap<u32, Vec<u32>>,
     touched: Vec<u32>,
     reach: HashSet<u32>,
     held: HashSet<u32>,
@@ -55,28 +63,28 @@ pub struct SupportChains {
 
 impl SupportChains {
     pub fn set(&mut self, node: u32, anchor: impl Into<Anchor>, holders: &[u32]) {
+        self.set_standing_on(node, anchor, holders, &[]);
+    }
+
+    pub fn set_standing_on(
+        &mut self,
+        node: u32,
+        anchor: impl Into<Anchor>,
+        holders: &[u32],
+        stands_on: &[u32],
+    ) {
         let anchor = anchor.into();
         let record = self.nodes.entry(node).or_default();
         if record.verdict.is_some()
             && record.anchor == anchor
-            && holders
-                .iter()
-                .all(|h| *h == node || record.holders.contains(h))
-            && record.holders.iter().all(|h| holders.contains(h))
+            && same_links(node, &record.holders, holders)
+            && same_links(node, &record.stands_on, stands_on)
         {
             return;
         }
-        for holder in std::mem::take(&mut record.holders) {
-            drop_holdee(&mut self.holdees, holder, node);
-        }
         record.anchor = anchor;
-        for &holder in holders {
-            if holder == node || record.holders.contains(&holder) {
-                continue;
-            }
-            record.holders.push(holder);
-            self.holdees.entry(holder).or_default().push(node);
-        }
+        relink(&mut self.holdees, node, &mut record.holders, holders);
+        relink(&mut self.standers, node, &mut record.stands_on, stands_on);
         self.touched.push(node);
     }
 
@@ -87,18 +95,26 @@ impl SupportChains {
         for holder in record.holders {
             drop_holdee(&mut self.holdees, holder, node);
         }
+        for under in record.stands_on {
+            drop_holdee(&mut self.standers, under, node);
+        }
         self.touched
-            .extend(self.holdees.get(&node).into_iter().flatten());
+            .extend(dependents(&self.holdees, &self.standers, node));
     }
 
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.holdees.clear();
+        self.standers.clear();
         self.touched.clear();
     }
 
-    pub fn holdees(&self, node: u32) -> &[u32] {
+    fn holdees(&self, node: u32) -> &[u32] {
         self.holdees.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn supported_by(&self, node: u32) -> impl Iterator<Item = u32> + '_ {
+        dependents(&self.holdees, &self.standers, node)
     }
 
     pub fn settle(&mut self, out: &mut Vec<u32>) {
@@ -112,12 +128,12 @@ impl SupportChains {
                 continue;
             }
             self.pending
-                .extend(self.holdees.get(&node).into_iter().flatten());
+                .extend(dependents(&self.holdees, &self.standers, node));
         }
         for &node in &self.reach {
             let record = &self.nodes[&node];
             let rooted = record.anchor != Anchor::None
-                || record.holders.iter().any(|holder| {
+                || record.supporters().any(|holder| {
                     !self.reach.contains(holder)
                         && self
                             .nodes
@@ -129,7 +145,7 @@ impl SupportChains {
             }
         }
         while let Some(node) = self.pending.pop() {
-            for &holdee in self.holdees.get(&node).into_iter().flatten() {
+            for holdee in dependents(&self.holdees, &self.standers, node) {
                 if self.reach.contains(&holdee) && self.held.insert(holdee) {
                     self.pending.push(holdee);
                 }
@@ -141,7 +157,7 @@ impl SupportChains {
             };
             let support = if self.held.contains(&node) {
                 SupportVerdict::Held
-            } else if record.holders.is_empty() {
+            } else if record.supporters().next().is_none() {
                 SupportVerdict::NotHeld
             } else {
                 SupportVerdict::HeldByUnheld
@@ -241,6 +257,35 @@ impl SupportChains {
         }
         out.extend(riding);
         out.sort_unstable();
+    }
+}
+
+fn dependents<'a>(
+    holdees: &'a HashMap<u32, Vec<u32>>,
+    standers: &'a HashMap<u32, Vec<u32>>,
+    node: u32,
+) -> impl Iterator<Item = u32> + 'a {
+    [holdees, standers]
+        .into_iter()
+        .filter_map(move |links| links.get(&node))
+        .flatten()
+        .copied()
+}
+
+fn same_links(node: u32, kept: &[u32], asked: &[u32]) -> bool {
+    asked.iter().all(|h| *h == node || kept.contains(h)) && kept.iter().all(|h| asked.contains(h))
+}
+
+fn relink(links: &mut HashMap<u32, Vec<u32>>, node: u32, kept: &mut Vec<u32>, asked: &[u32]) {
+    for holder in std::mem::take(kept) {
+        drop_holdee(links, holder, node);
+    }
+    for &holder in asked {
+        if holder == node || kept.contains(&holder) {
+            continue;
+        }
+        kept.push(holder);
+        links.entry(holder).or_default().push(node);
     }
 }
 
@@ -421,7 +466,8 @@ mod tests {
             } else {
                 let anchored = next(6) == 0;
                 let holders: Vec<u32> = (0..next(3)).map(|_| next(40)).collect();
-                chains.set(node, anchored, &holders);
+                let (clipped, stood_on) = holders.split_at(next(3) as usize % (holders.len() + 1));
+                chains.set_standing_on(node, anchored, clipped, stood_on);
                 let mut unique: Vec<u32> = Vec::new();
                 for h in holders {
                     if h != node && !unique.contains(&h) {
@@ -505,6 +551,7 @@ mod tests {
     fn a_model_resting_on_flat_tops_rides_unless_another_top_still_carries_it() {
         const TILE: PartKey = PartKey(1);
         const BEAM: PartKey = PartKey(2);
+        const PLANK: PartKey = PartKey(3);
         let mut rests = RestFaces::default();
         let block = |cell_x| Block {
             cell_x,
@@ -542,5 +589,40 @@ mod tests {
         rests.insert(PlacementId(3), BEAM, at(1, 1)).unwrap();
         assert_eq!(riders(&chains, &mut rests, &[1], &[], &[]), []);
         assert_eq!(riders(&chains, &mut rests, &[1, 2], &[], &[]), [3]);
+
+        rests
+            .load(PLANK, &[], &[block(0), block(1), block(2)])
+            .unwrap();
+        rests.insert(PlacementId(5), PLANK, at(0, 1)).unwrap();
+        chains.set_standing_on(5, false, &[], &[1, 2]);
+        assert_eq!(riders(&chains, &mut rests, &[1], &[], &[]), [5]);
+        assert_eq!(riders(&chains, &mut rests, &[2], &[], &[]), []);
+    }
+
+    #[test]
+    fn a_model_standing_on_a_flat_top_is_held_while_that_top_is() {
+        let mut chains = SupportChains::default();
+        chains.set(1, true, &[]);
+        chains.set(2, false, &[]);
+        chains.set_standing_on(3, false, &[], &[1]);
+        chains.set_standing_on(4, false, &[], &[2]);
+        assert_eq!(
+            settled(&mut chains),
+            [
+                (1, SupportVerdict::Held),
+                (2, SupportVerdict::NotHeld),
+                (3, SupportVerdict::Held),
+                (4, SupportVerdict::HeldByUnheld)
+            ]
+        );
+        assert_eq!(chains.supported_by(1).collect::<Vec<_>>(), [3]);
+        chains.set(1, false, &[]);
+        assert_eq!(
+            settled(&mut chains),
+            [
+                (1, SupportVerdict::NotHeld),
+                (3, SupportVerdict::HeldByUnheld)
+            ]
+        );
     }
 }

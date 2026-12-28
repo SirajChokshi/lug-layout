@@ -12,6 +12,7 @@ use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::colors::Finish;
 use brick_ldraw::flatten::FlattenError;
+use brick_ldraw::layout_parts::LayoutPart;
 use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::model::{AuthoredColumns, FileColour, RationalText};
@@ -197,6 +198,32 @@ impl From<AssembledFile> for AssembledFileReply {
 }
 
 #[derive(Serialize)]
+pub struct LayoutPartReply {
+    name: String,
+    text: usize,
+    line: Option<String>,
+    moved: [f64; 3],
+}
+
+impl From<LayoutPart> for LayoutPartReply {
+    fn from(
+        LayoutPart {
+            name,
+            text,
+            line,
+            moved,
+        }: LayoutPart,
+    ) -> Self {
+        LayoutPartReply {
+            name,
+            text,
+            line,
+            moved,
+        }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(tag = "status", rename_all_fields = "camelCase")]
 pub enum Reply {
     #[serde(rename = "read")]
@@ -242,6 +269,11 @@ pub enum Reply {
     BlueBrickRejected { kind: &'static str, message: String },
     #[serde(rename = "relayed")]
     BlueBrickRelayed { relay: Relay },
+    #[serde(rename = "split")]
+    LayoutSplit {
+        texts: Vec<String>,
+        parts: Vec<LayoutPartReply>,
+    },
     #[serde(rename = "framed")]
     LayoutFramed { layout: LayoutFrames },
     #[serde(rename = "compiled")]

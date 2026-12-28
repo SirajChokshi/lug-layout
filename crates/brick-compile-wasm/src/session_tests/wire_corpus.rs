@@ -909,25 +909,42 @@ fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("write-layout-error", &compiler, &refused);
-    let piece = [
+    let yard = [
         "0 FILE yard.ldr",
         "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+        "1 16 47.5 -24 20 1 0 0 0 1 0 0 0 1 post.ldr",
+        "0 STEP",
+        "1 16 127.5 8 0 1 0 0 0 1 0 0 0 1 post.ldr",
+        "0 STEP",
+        "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
         "0 FILE Upper.ldr",
         "0 !BRR FRAME ORIGIN",
         "1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr",
         "0 FILE my-frame.ldr",
         "0 !BRR FRAME ORIGIN",
         "1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 FILE post.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
         "",
     ]
     .join("\n");
-    let lifted = compiler.call(
-        &json!({ "op": "liftLayoutFrames" }),
-        &[(wire::segment::SOURCE, piece.into_bytes())],
+    let split = compiler.call(
+        &json!({ "op": "layoutParts", "fileName": "yard.ldr" }),
+        &[(wire::segment::SOURCE, yard.into_bytes())],
         None,
     );
-    assert_eq!(lifted.status(), "written", "{}", lifted.header);
-    corpus.record("lift-layout-frames", &compiler, &lifted);
+    assert_eq!(split.status(), "split", "{}", split.header);
+    corpus.record("layout-parts", &compiler, &split);
+    let refused = compiler.call(
+        &json!({ "op": "layoutParts", "fileName": "loop.ldr" }),
+        &[(
+            wire::segment::SOURCE,
+            b"0 FILE loop.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 loop.ldr\n".to_vec(),
+        )],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record("layout-parts-error", &compiler, &refused);
 }
 
 const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
@@ -1343,6 +1360,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
                 {
                     "name": "base.ldr",
                     "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n",
+                    "moved": [0.0, 0.0, 0.0],
                     "plain": frame(3, [0.0, 8.0, 0.0]),
                     "plainOffLattice": false,
                     "framed": null,
@@ -1350,13 +1368,15 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
                 {
                     "name": "shed.ldr",
                     "text": shed,
-                    "plain": frame(1, [-0.5, 8.0, 0.0]),
+                    "moved": [40.0, 24.0, 0.0],
+                    "plain": frame(1, [39.5, 32.0, 0.0]),
                     "plainOffLattice": false,
-                    "framed": { "frame": frame(1, [0.0, 8.0, 0.0]), "offset": [0.0, 0.0, 0.0] },
+                    "framed": { "frame": frame(1, [40.0, 32.0, 0.0]), "offset": [0.0, 0.0, 0.0] },
                 },
                 {
                     "name": "post.ldr",
                     "text": shed,
+                    "moved": [0.0, 0.0, 0.0],
                     "plain": null,
                     "plainOffLattice": true,
                     "framed": null,
@@ -1364,6 +1384,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
                 {
                     "name": "lamp.ldr",
                     "text": "0 FILE brr-frame-1a-4_0_0.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-1a-4_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+                    "moved": [0.0, 0.0, 0.0],
                     "plain": frame(1, [0.0, 8.0, 0.0]),
                     "plainOffLattice": false,
                     "framed": null,
@@ -1371,6 +1392,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
                 {
                     "name": "sign.ldr",
                     "text": "0 FILE sign.ldr\n",
+                    "moved": [0.0, 0.0, 0.0],
                     "plain": null,
                     "plainOffLattice": false,
                     "framed": null,
