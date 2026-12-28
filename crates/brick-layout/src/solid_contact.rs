@@ -50,6 +50,7 @@ const NOWHERE: Bounds = [
     f64::NEG_INFINITY,
 ];
 const BOX_SLACK_LDU: f64 = 1e-3;
+const TOUCH_LDU: f64 = brick_math::identify::JOIN_REPRESENTATION_EPSILON_LDU;
 const UNPROBED: f64 = f64::INFINITY;
 const CONTACT_DEPTH_LDU: f64 = 1.0 / crate::units::SIXTEENTHS_PER_LDU as f64;
 const VERDICT_SLOTS: usize = 1024;
@@ -797,8 +798,13 @@ fn outside_unit(u: f64) -> bool {
     u < 0.0 || u > 1.0
 }
 
-fn straddles(a: f64, b: f64, c: f64) -> bool {
-    (a > 0.0 || b > 0.0 || c > 0.0) && (a < 0.0 || b < 0.0 || c < 0.0)
+fn touch_of(normal: Point) -> f64 {
+    TOUCH_LDU * brick_math::vec3::norm(normal)
+}
+
+fn straddles([a, b, c]: Point, normal: Point) -> bool {
+    let touch = touch_of(normal);
+    (a > touch || b > touch || c > touch) && (a < -touch || b < -touch || c < -touch)
 }
 
 fn span_edge(span: &mut (f64, f64), ta: f64, da: f64, tb: f64, db: f64) {
@@ -840,7 +846,7 @@ fn triangles_cross(p: &Triangle, q: &Triangle) -> bool {
     let dp0 = nx * (p0x - q0x) + ny * (p0y - q0y) + nz * (p0z - q0z);
     let dp1 = nx * (p1x - q0x) + ny * (p1y - q0y) + nz * (p1z - q0z);
     let dp2 = nx * (p2x - q0x) + ny * (p2y - q0y) + nz * (p2z - q0z);
-    if !straddles(dp0, dp1, dp2) {
+    if !straddles([dp0, dp1, dp2], [nx, ny, nz]) {
         return false;
     }
     let cx = p1x - p0x;
@@ -855,7 +861,7 @@ fn triangles_cross(p: &Triangle, q: &Triangle) -> bool {
     let dq0 = mx * (q0x - p0x) + my * (q0y - p0y) + mz * (q0z - p0z);
     let dq1 = mx * (q1x - p0x) + my * (q1y - p0y) + mz * (q1z - p0z);
     let dq2 = mx * (q2x - p0x) + my * (q2y - p0y) + mz * (q2z - p0z);
-    if !straddles(dq0, dq1, dq2) {
+    if !straddles([dq0, dq1, dq2], [mx, my, mz]) {
         return false;
     }
     let lx = my * nz - mz * ny;
@@ -877,7 +883,7 @@ fn triangles_cross(p: &Triangle, q: &Triangle) -> bool {
         ],
         [dq0, dq1, dq2],
     );
-    js_max(p_lo, q_lo) < js_min(p_hi, q_hi)
+    js_min(p_hi, q_hi) - js_max(p_lo, q_lo) > touch_of([lx, ly, lz])
 }
 
 fn ray_terms(triangle: &Triangle, d: &Point) -> RayTerms {
@@ -930,10 +936,10 @@ fn crossings(terms: impl Iterator<Item = RayTerms>, p: Point, d: &Point) -> i32 
             continue;
         }
         let along = (e2x * qx + e2y * qy + e2z * qz) / det;
-        if along < 0.0 {
+        if along < -TOUCH_LDU {
             continue;
         }
-        if along == 0.0 {
+        if along <= TOUCH_LDU {
             return ON_SURFACE;
         }
         if u == 0.0 || v == 0.0 || u + v == 1.0 {
