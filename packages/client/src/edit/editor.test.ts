@@ -147,6 +147,7 @@ import {
   zeta16ToStuds,
   ZETA16_ZERO,
   type Pose16,
+  zeta16FloorStuds,
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -187,12 +188,15 @@ import {
   isNewerStations,
   type StoredStations,
   type SavedViewV1,
+  type SignalRecordV1,
+  type StationRecordV1,
   type TrackRecordV2,
   type WorldArchive,
   WorldHeader,
   type WorldIndexEntry,
   type WorldManifestV2,
   WorldShardV2,
+  decodeTrackPosition,
 } from "@brr/schema/world";
 import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
@@ -322,6 +326,7 @@ import {
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  UNDERLAY_SERVICE,
   LAYOUT_DRIVE,
   LAYOUT_WORKER,
   MODEL_TABLES,
@@ -69046,6 +69051,249 @@ describe("names and owners", () => {
       one: planLeavesOut("the builder of 1 table"),
       both: planLeavesOut("the builders of 2 tables"),
       none: { status: "applied", detail: null },
+    });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the zones, labels, rulers and legends over its plan or beside every plan, hidden ones too, and the floor plan underlay, but not notes over another plan alone", async () => {
+    const { editor, container } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const elsewhere = plans.createPlan({
+      name: "Other hall",
+      roomWidthMm: 1024,
+      roomDepthMm: 1024,
+      originChunkX: 40,
+      originChunkZ: 0,
+    });
+    const { room } = plans.regionView(elsewhere);
+    const layer = 1;
+    const color = "#202020";
+    const zone = (name: string, x: number, z: number) =>
+      annotations.add({
+        kind: "zone",
+        layer,
+        name,
+        color,
+        outline: [
+          [x, z],
+          [x + 400, z],
+          [x + 400, z + 400],
+          [x, z + 400],
+        ],
+      });
+    const added = [
+      zone("Yard", 1080, 0),
+      zone("Harbour", 400, 0),
+      zone("Bar", room.minX + 400, room.minZ + 400),
+      annotations.add({
+        kind: "text",
+        layer,
+        text: "Power comes in here",
+        x: 0,
+        z: 4000,
+        rot: 0,
+        heightStuds: 3,
+        color,
+      }),
+      annotations.add({
+        kind: "ruler",
+        layer,
+        from: { on: "point", x: -1280, z: 0 },
+        to: { on: "point", x: 1280, z: 0 },
+        color,
+      }),
+      annotations.add({
+        kind: "legend",
+        layer,
+        x: room.minX + 400,
+        z: room.minZ + 1200,
+        entries: [{ color, label: "Bar" }],
+      }),
+    ];
+    expect(added.map(({ ok }) => ok)).toEqual(added.map(() => true));
+
+    const show = await savedPlanSaid({ editor, container }, planId);
+    const other = await savedPlanSaid({ editor, container }, elsewhere);
+    container.get(LAYER_SERVICE).setVisible(layer, false);
+    const hidden = await savedPlanSaid({ editor, container }, planId);
+    const image = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3);
+    const issues = await container
+      .get(UNDERLAY_SERVICE)
+      .edit(
+        { from: [100, 50], to: [600, 50], distanceMm: 4000, x: 0, z: 0 },
+        { name: "hall.png", bytes: image },
+      );
+    expect(issues).toEqual([]);
+    const underlaid = await savedPlanSaid({ editor, container }, planId);
+
+    expect({ show, other, hidden, underlaid }).toEqual({
+      show: planLeavesOut("2 zones, 1 label and 1 ruler"),
+      other: planLeavesOut("1 zone, 1 label and 1 legend"),
+      hidden: planLeavesOut("2 zones, 1 label and 1 ruler"),
+      underlaid: planLeavesOut("2 zones, 1 label, 1 ruler and the floor plan underlay"),
+    });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the builder and layer of its laid track and the station marked on it under an older part number, and not a station marked outside it", async () => {
+    const { editor, backend, container, owner } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 40 * STUD], [24 * STUD, 40 * STUD]);
+    dragTrack(editor, backend, [-24 * STUD, 200 * STUD], [24 * STUD, 200 * STUD]);
+    boxSelect(editor, backend, [-30 * STUD, 30 * STUD], [30 * STUD, 50 * STUD]);
+    editor.labelSelection({ owner }, 0);
+    const scenery = container.get(LAYER_SERVICE).create("Scenery", "parts");
+    if (!scenery.ok) throw new Error("the Scenery layer wasn't made");
+    editor.moveSelectionToLayer(scenery.value, 0);
+    const laid = editor.dump().laidTrack;
+    const pieces = laid.filter((record) => record.layer === scenery.value).length;
+    const station = (id: number, layer: number | undefined): StationRecordV1 => {
+      const piece = laid.find((record) => record.layer === layer);
+      if (!piece) throw new Error(`no track is on layer ${layer}`);
+      const { ref, heading, position, yPlates } = piece;
+      return {
+        id,
+        piece: { on: "track", ref: olderStraight(ref), heading, position, yPlates },
+        route: 0,
+        direction: "forward",
+        offsetSixteenths: 0,
+        stopSide: "both",
+        dwellTicks: 60,
+      };
+    };
+    const marked = station(0, scenery.value);
+    expect(marked.piece.ref).toBe("ldraw:2865");
+    expect(editor.setStations([marked, station(1, undefined)])).toBe(true);
+
+    expect(pieces).toBeGreaterThan(1);
+    expect(await savedPlanSaid({ editor, container }, planId)).toEqual(
+      planLeavesOut(`the builders of ${pieces} track pieces, 1 layer and 1 station`),
+    );
+  }, 240_000);
+
+  it("says a saved plan file leaves out each station and signal on a track piece or a model it keeps across the room's wall, and none on a piece it leaves behind", async () => {
+    const { editor, backend, container } = await placedCottages();
+    await placer(editor, backend)(BASEPLATE, 1440, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-104 * STUD, 40 * STUD], [-24 * STUD, 40 * STUD]);
+    const { planId } = container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const laid = editor.dump().laidTrack;
+    const straightFrom = (stud: number): StationRecordV1["piece"] => {
+      const piece = laid.find(
+        ({ position }) => Number(zeta16FloorStuds(decodeTrackPosition(position)).x) === stud,
+      );
+      if (!piece) throw new Error(`no track starts at stud ${stud}`);
+      const { ref, heading, position, yPlates } = piece;
+      return { on: "track", ref, heading, position, yPlates };
+    };
+    const baseplate: StationRecordV1["piece"] = {
+      on: "model",
+      ref: "ldraw:3811",
+      color: 2,
+      x: 1440,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+      piece: 0,
+    };
+    const saidWith = async (...pieces: ReadonlyArray<StationRecordV1["piece"]>) => {
+      const stations = pieces.map((piece, id) => ({
+        id,
+        piece,
+        route: 0,
+        direction: "forward" as const,
+        offsetSixteenths: 0,
+        stopSide: "both" as const,
+        dwellTicks: 60,
+      }));
+      expect(editor.setStations(stations)).toBe(true);
+      return savedPlanSaid({ editor, container }, planId);
+    };
+
+    expect({
+      acrossTheWall: await saidWith(straightFrom(-72)),
+      modelAcrossTheWall: await saidWith(baseplate),
+      outside: await saidWith(straightFrom(-104)),
+      all: await saidWith(straightFrom(-104), straightFrom(-72), straightFrom(-40), baseplate),
+    }).toEqual({
+      acrossTheWall: planLeavesOut("1 station"),
+      modelAcrossTheWall: planLeavesOut("1 station"),
+      outside: { status: "applied", detail: null },
+      all: planLeavesOut("3 stations"),
+    });
+    const signals = [1440, 9600].map((x): SignalRecordV1 => ({
+      ref: "ldraw:262",
+      color: 2,
+      x,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+      state: "stop",
+    }));
+    expect(editor.setSignals(signals)).toBe(true);
+    expect(await savedPlanSaid({ editor, container }, planId)).toEqual(
+      planLeavesOut("3 stations and 1 signal"),
+    );
+  }, 240_000);
+
+  it("judges which notes a saved plan file leaves out by the floor of an L-shaped room, not by the box around it", async () => {
+    const { editor, container } = await startEditor();
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const hall = (name: string, sizeMm: number, chunk: number) =>
+      plans.createPlan({
+        name,
+        roomWidthMm: sizeMm,
+        roomDepthMm: sizeMm,
+        originChunkX: chunk,
+        originChunkZ: chunk,
+      });
+    const corner = hall("L hall", 8192, 4);
+    plans.addVenueItem(corner, "rooms", {
+      name: "Main",
+      rect: { x: 0, z: 0, width: 8192, depth: 3072 },
+    });
+    plans.addVenueItem(corner, "rooms", {
+      name: "Side",
+      rect: { x: 0, z: 3072, width: 3072, depth: 5120 },
+    });
+    const notch = hall("Notch hall", 1024, 20);
+    const far = hall("Far hall", 1024, 80);
+    const label = (text: string, x: number, z: number) => {
+      const added = annotations.add({
+        kind: "text",
+        layer: 1,
+        text,
+        x,
+        z,
+        rot: 0,
+        heightStuds: 3,
+        color: "#202020",
+      });
+      if (!added.ok) throw new Error(`the label ${text} wasn't added`);
+      return added.value;
+    };
+    const said = async () => ({
+      corner: (await savedPlanSaid({ editor, container }, corner)).detail,
+      notch: (await savedPlanSaid({ editor, container }, notch)).detail,
+      far: (await savedPlanSaid({ editor, container }, far)).detail,
+    });
+    const box = plans.regionView(notch).room;
+    const oneLabel = planLeavesOut("1 label").detail;
+
+    const bar = label("Bar", (box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2);
+    const inTheOtherHall = await said();
+    annotations.remove(bar);
+    label("Car park", box.maxX + 640, box.maxZ + 640);
+    const onNoFloor = await said();
+
+    expect({ inTheOtherHall, onNoFloor }).toEqual({
+      inTheOtherHall: { corner: null, notch: oneLabel, far: null },
+      onNoFloor: { corner: oneLabel, notch: oneLabel, far: oneLabel },
     });
   }, 240_000);
 

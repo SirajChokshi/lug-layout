@@ -586,7 +586,12 @@ export interface KitContents extends MemberRecords {
 export interface MemberLabels {
   readonly names: number;
   readonly builders: number;
+  readonly trackBuilders: number;
   readonly groups: number;
+  readonly layers: number;
+  readonly notes: ReadonlyArray<NoteRecordV2["kind"]>;
+  readonly stations: number;
+  readonly signals: number;
 }
 
 export interface PlanContents extends KitContents {
@@ -1561,11 +1566,30 @@ function labelLeft(what: string, count: number, one: string, many: string): stri
     : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, one, many)}`];
 }
 
-function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
+function itemsLeft(count: number, one: string): string[] {
+  return count === 0 ? [] : [countedText(count, one, `${one}s`)];
+}
+
+const NOTE_NOUNS = {
+  zone: "zone",
+  text: "label",
+  ruler: "ruler",
+  legend: "legend",
+} as const satisfies Record<NoteRecordV2["kind"], string>;
+
+function labelsNamed(labels: MemberLabels): string[] {
+  const { names, builders, trackBuilders, groups, layers, notes, stations, signals } = labels;
   return [
     ...labelLeft("name", names, "model", "models"),
     ...labelLeft("builder", builders, "model", "models"),
-    ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+    ...labelLeft("builder", trackBuilders, "track piece", "track pieces"),
+    ...itemsLeft(groups, "group"),
+    ...itemsLeft(layers, "layer"),
+    ...Object.entries(NOTE_NOUNS).flatMap(([kind, noun]) =>
+      itemsLeft(notes.filter((note) => note === kind).length, noun),
+    ),
+    ...itemsLeft(stations, "station"),
+    ...itemsLeft(signals, "signal"),
   ];
 }
 
@@ -5935,6 +5959,7 @@ export class WorldSession implements IWorldSession {
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
       ...venueBuildersNamed(plan),
       ...labelsNamed(labelsLeft),
+      ...(this.underlay() === null ? [] : ["the floor plan underlay"]),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),
