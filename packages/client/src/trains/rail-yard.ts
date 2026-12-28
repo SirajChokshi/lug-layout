@@ -465,24 +465,27 @@ function stretchOf(
   return stretch;
 }
 
-function stretchesClash(a: Float64Array, b: Float64Array, rails: RailTrack): boolean {
+const WHOLE_HEAD_LDU = 1;
+
+function sharedLdu(a: Float64Array, b: Float64Array, rails: RailTrack): number {
+  let shared = 0;
   for (let i = 0; i < a.length; i += STRETCH_FLOATS) {
     const edge = a[i + STRETCH_EDGE] ?? 0;
     const placement = rails.placementOf(edge);
     for (let j = 0; j < b.length; j += STRETCH_FLOATS) {
       const other = b[j + STRETCH_EDGE] ?? 0;
       if (rails.placementOf(other) !== placement) continue;
-      if (other >> 1 !== edge >> 1) return true;
+      if (other >> 1 !== edge >> 1) return Number.POSITIVE_INFINITY;
       const length = rails.network.edgeLength(edge);
       const lo = b[j + STRETCH_LO] ?? 0;
       const hi = b[j + STRETCH_HI] ?? 0;
       const from = other === edge ? lo : length - hi;
       const to = other === edge ? hi : length - lo;
       const overlap = Math.min(a[i + STRETCH_HI] ?? 0, to) - Math.max(a[i + STRETCH_LO] ?? 0, from);
-      if (overlap > UNROUNDED_TOLERANCE_LDU) return true;
+      shared += Math.max(0, overlap);
     }
   }
-  return false;
+  return shared;
 }
 
 function standsAlike(a: RailSeat, b: RailSeat): boolean {
@@ -1155,8 +1158,7 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: stood };
     }
     if (typeof coupled === "string") return { kind: "refused", reason: coupled, seat: stood };
-    const except = new Set(dragged ? [holder, dragged] : [holder]);
-    const other = this.clashing(coupled, except, rails);
+    const other = this.crowded(coupled, dragged ? [holder, dragged] : [holder], rails);
     if (other) {
       const reason = `${coupledLabel} would reach track that ${trainLabel(other.members)} already stands on.`;
       return { kind: "refused", reason, seat: coupled };
@@ -1569,8 +1571,8 @@ export class RailYard implements IRailYard {
     if (typeof prepared === "string") return prepared;
     const stood = this.stand(label, prepared, rails, head);
     if (typeof stood === "string") return stood;
-    const skipped = new Set(this.parked.filter((parked) => except.has(parked.handle)));
-    const other = this.clashing(stood, skipped, rails);
+    const before = this.parked.filter((parked) => except.has(parked.handle));
+    const other = this.crowded(stood, before, rails);
     if (other) {
       return `${label} would stand on track that ${trainLabel(other.members)} already stands on.`;
     }
@@ -2384,7 +2386,28 @@ export class RailYard implements IRailYard {
   private clashing(seat: RailSeat, except: ReadonlySet<Parked>, rails: RailTrack): Parked | null {
     for (const parked of this.parked) {
       if (!parked.seat || except.has(parked)) continue;
-      if (stretchesClash(seat.stretch, parked.seat.stretch, rails)) return parked;
+      const shared = sharedLdu(seat.stretch, parked.seat.stretch, rails);
+      if (shared > UNROUNDED_TOLERANCE_LDU) return parked;
+    }
+    return null;
+  }
+
+  private crowded(seat: RailSeat, before: ReadonlyArray<Parked>, rails: RailTrack): Parked | null {
+    for (const other of this.parked) {
+      if (!other.seat || before.includes(other)) continue;
+      const { stretch } = other.seat;
+      const shared = sharedLdu(seat.stretch, stretch, rails);
+      if (shared <= UNROUNDED_TOLERANCE_LDU) continue;
+      let kept = 0;
+      for (const train of before) {
+        const already = train.seat ? sharedLdu(train.seat.stretch, stretch, rails) : 0;
+        if (Number.isFinite(already)) kept = Math.max(kept, already);
+      }
+      if (
+        kept <= UNROUNDED_TOLERANCE_LDU ||
+        shared > kept + WHOLE_HEAD_LDU + UNROUNDED_TOLERANCE_LDU
+      )
+        return other;
     }
     return null;
   }

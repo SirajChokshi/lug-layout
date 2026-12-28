@@ -9,7 +9,13 @@ import {
 import { describe, expect, it } from "vitest";
 import { createSimSession } from "./create-sim-session.ts";
 import type { SimSession } from "./sim-session.ts";
-import { SIM_TICK_HZ, type OpenEndRule, type Simulation, type TrainSpec } from "./simulation.ts";
+import {
+  SIM_TICK_HZ,
+  type OpenEndRule,
+  type Simulation,
+  type TrainSpec,
+  type VehicleSpec,
+} from "./simulation.ts";
 
 interface PieceRoute {
   readonly from: number;
@@ -26,6 +32,7 @@ interface StandingTrain {
   readonly cars: number;
   readonly edge: number;
   readonly offsetLdu: number;
+  readonly car?: VehicleSpec;
 }
 
 const ORIGIN: PlanPose = { x: 0, z: 0, heading: 0 };
@@ -37,9 +44,20 @@ const EIGHTH_OF_HALF_TURN = Math.PI / 8;
 const CAR = { lengthLdu: 600, frontBogieLdu: 150, rearBogieLdu: 450 };
 const TOP_SPEED = 400;
 
-function trainOf(cars: number): TrainSpec {
+function bogie(pivotXLdu: number) {
   return {
-    vehicles: Array.from({ length: cars }, () => CAR),
+    pivotXLdu,
+    pivotZLdu: 0,
+    leadAxleXLdu: pivotXLdu + 50,
+    trailAxleXLdu: pivotXLdu - 50,
+    axleZLdu: 0,
+    pivots: true,
+  };
+}
+
+function trainOf(cars: number, car: VehicleSpec): TrainSpec {
+  return {
+    vehicles: Array.from({ length: cars }, () => car),
     maxSpeedLduPerS: TOP_SPEED,
     accelerationLduPerS2: 150,
     brakingLduPerS2: 300,
@@ -141,8 +159,8 @@ function session(
       trains: standing.length,
       vehicles: standing.reduce((sum, { cars }) => sum + cars, 0),
     },
-    trains: standing.map(({ cars, edge, offsetLdu }) => ({
-      spec: trainOf(cars),
+    trains: standing.map(({ cars, edge, offsetLdu, car = CAR }) => ({
+      spec: trainOf(cars, car),
       placement: { edge, offsetLdu },
     })),
     openEnds,
@@ -257,6 +275,54 @@ describe("a train meeting its own cars", () => {
     long.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -TOP_SPEED });
     advance(sim, 2);
     expect(sim.trainSpeed[0]).toBeGreaterThan(0);
+  });
+});
+
+describe("two trains set down coupler to coupler", () => {
+  const FRONT_HEAD_EDGE = 2 * 6;
+  const setDown = (sharedLdu: number, car: VehicleSpec = CAR) => {
+    const behindLdu = (FRONT_HEAD_EDGE / 2) * STRAIGHT_LDU - CAR.lengthLdu + sharedLdu;
+    const edge = 2 * Math.floor(behindLdu / STRAIGHT_LDU);
+    return session(straights(ORIGIN, 12), [
+      { cars: 1, edge: FRONT_HEAD_EDGE, offsetLdu: 0, car },
+      { cars: 1, edge, offsetLdu: behindLdu % STRAIGHT_LDU, car },
+    ]);
+  };
+
+  it("starts them while only their overhangs share rail, and lets each drive off the other", () => {
+    const pair = setDown(5);
+    const sim = pair.simulation;
+    const [front, rear] = [alongStraights(sim, 0), alongStraights(sim, 1)];
+    pair.apply({ kind: "drive", train: 1, signedSpeedLduPerS: 100 });
+    advance(sim, 1);
+    expect(alongStraights(sim, 1)).toBe(rear);
+    pair.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 100 });
+    advance(sim, 3);
+    expect(alongStraights(sim, 0)).toBeGreaterThan(front);
+    expect(alongStraights(sim, 1)).toBeGreaterThan(rear);
+    expect(alongStraights(sim, 0) - alongStraights(sim, 1)).toBeGreaterThanOrEqual(CAR.lengthLdu);
+  });
+
+  it("refuses them when the wheels of one stand among the wheels of the other", () => {
+    const overhangs = CAR.frontBogieLdu + CAR.lengthLdu - CAR.rearBogieLdu;
+    expect(() => setDown(overhangs - 1)).not.toThrow();
+    expect(() => setDown(overhangs + 1)).toThrow("overlaps track held by train 0");
+  });
+
+  it("starts them touching when their outer axles lie outside their coupling faces", () => {
+    const car: VehicleSpec = {
+      lengthLdu: CAR.lengthLdu,
+      frontBogieLdu: 30,
+      rearBogieLdu: CAR.lengthLdu - 30,
+      geometry: {
+        front: bogie(-30),
+        rear: bogie(30 - CAR.lengthLdu),
+        frontCoupler: { xLdu: 0, zLdu: 0, mount: "body" },
+        rearCoupler: { xLdu: -CAR.lengthLdu, zLdu: 0, mount: "body" },
+      },
+    };
+    expect(() => setDown(0, car)).not.toThrow();
+    expect(() => setDown(1, car)).toThrow("overlaps track held by train 0");
   });
 });
 
