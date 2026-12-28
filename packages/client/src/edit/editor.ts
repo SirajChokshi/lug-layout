@@ -29812,6 +29812,7 @@ export class Editor implements IEditor, IEditedWorld {
   private dropTrain(held: HeldTrain, eventTimeMs: number): void {
     this.deferredWork.delete(HELD_TRAIN);
     const aim = this.aimHeldTrain(held);
+    if (aim.kind === "waiting" && !this.state.readOnly) throw LAYOUT_PENDING;
     this.endGesture();
     if (this.state.readOnly || aim.kind === "off") return;
     if (aim.kind === "refused" || aim.kind === "waiting") {
@@ -35008,6 +35009,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.forgetWaitingAim();
     this.rehover();
     this.replayShapesWaits();
+    if (this.gesture?.kind === "train") this.resumeQueuedEdits();
   }
 
   private forgetWaitingAim(): void {
