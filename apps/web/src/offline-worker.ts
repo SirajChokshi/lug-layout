@@ -142,10 +142,16 @@ async function keptFile(cacheName: string, url: string): Promise<Response | unde
 }
 
 const dataWrites = new Map<string, Promise<void>>();
+const superseded = new Map<string, () => void>();
 
 function trackDataWrite(url: string, write: Promise<void>): Promise<void> {
-  const settled = write.finally(() => {
-    if (dataWrites.get(url) === settled) dataWrites.delete(url);
+  superseded.get(url)?.();
+  const replaced = Promise.withResolvers<void>();
+  superseded.set(url, replaced.resolve);
+  const settled = Promise.race([write, replaced.promise]).finally(() => {
+    if (dataWrites.get(url) !== settled) return;
+    dataWrites.delete(url);
+    superseded.delete(url);
   });
   dataWrites.set(url, settled);
   return settled;
@@ -153,16 +159,16 @@ function trackDataWrite(url: string, write: Promise<void>): Promise<void> {
 
 type DataClaim = { readonly kept: Response } | { readonly written: () => void };
 
-async function claimDataWrite(url: string): Promise<DataClaim> {
+async function claimDataWrite(url: string, alongside = false): Promise<DataClaim> {
   for (;;) {
     const pending = dataWrites.get(url);
-    if (pending !== undefined) {
+    if (pending !== undefined && !alongside) {
       await pending;
       continue;
     }
     const kept = await keptFile(DATA_CACHE, url);
     if (kept !== undefined) return { kept };
-    if (!dataWrites.has(url)) {
+    if (alongside || !dataWrites.has(url)) {
       const written = Promise.withResolvers<void>();
       trackDataWrite(url, written.promise);
       return { written: written.resolve };
@@ -192,7 +198,7 @@ async function cacheFirst(
       event.waitUntil(cache.put(request.url, response.clone()).catch(() => undefined));
     return response;
   }
-  const claim = await claimDataWrite(request.url);
+  const claim = await claimDataWrite(request.url, request.cache === "reload");
   if ("kept" in claim) {
     event.waitUntil(noteReads([request.url]));
     event.waitUntil(keepListedPictures(request.url, claim.kept.clone()));

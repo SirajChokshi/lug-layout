@@ -56,6 +56,7 @@ type NoticeSource =
   | "module-update"
   | "model-import"
   | "world-open"
+  | "credits"
   | "outcome"
   | "catalog"
   | "part-meshes"
@@ -136,6 +137,11 @@ function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | 
 function openingText({ file, model }: WorldFileOpeningView): string {
   return model === null ? `Opening ${file}…` : `Opening ${file}: reading ${model}…`;
 }
+
+const CREDITS_AWAITED = {
+  tone: "progress",
+  text: "Getting the part credits for the file…",
+} as const;
 
 function settled(view: ModelImportView): boolean {
   return view.status !== "importing" && view.status !== "checking";
@@ -292,6 +298,7 @@ export class NoticeService implements INotices {
   private moduleUpdate: ModuleUpdateView | null = null;
   private readOnly = false;
   private openingFile: WorldFileOpeningView | null = null;
+  private creditsAwaited = false;
   private catalogError: string | null = null;
   private meshFailure: RequestedMeshFailure | null = null;
   private toldFileError = false;
@@ -425,6 +432,10 @@ export class NoticeService implements INotices {
           openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
         );
       }
+    }
+    if (snapshot.creditsAwaited !== this.creditsAwaited) {
+      this.creditsAwaited = snapshot.creditsAwaited;
+      this.show("credits", this.creditsAwaited ? CREDITS_AWAITED : null);
     }
     if (modelImport !== this.modelImport) {
       const shownBefore = this.modelImport;

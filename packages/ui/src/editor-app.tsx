@@ -141,7 +141,8 @@ type TableTools = Pick<EditorSnapshot, "mode" | "armedTable" | "drawingAisles">;
 
 function armsTables(last: TableTools, next: TableTools): boolean {
   return (
-    (next.mode === "table" && last.mode !== "table") ||
+    (next.mode === "table" &&
+      (last.mode !== "table" || (last.drawingAisles && !next.drawingAisles))) ||
     (next.armedTable !== null && next.armedTable.typeId !== last.armedTable?.typeId) ||
     (next.drawingAisles && !last.drawingAisles)
   );
@@ -1076,7 +1077,7 @@ function EditorShell({
               <deferred.panels.PlanPanel
                 camera={camera}
                 editor={editor}
-                drawing={snapshot.mode === "table"}
+                drawing={snapshot.mode === "table" && !snapshot.drawingAisles}
                 held={heldItem(snapshot)}
                 fillGridStuds={snapshot.fillGridStuds}
                 plans={plans}

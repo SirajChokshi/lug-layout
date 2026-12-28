@@ -203,12 +203,16 @@ export class ViewCamera {
     this.navs++;
   }
 
+  private get settledPose(): Pose {
+    return this.tweening ? this.to : this.pose;
+  }
+
   targetX(): number {
-    return this.pose.targetX;
+    return this.settledPose.targetX;
   }
 
   targetZ(): number {
-    return this.pose.targetZ;
+    return this.settledPose.targetZ;
   }
 
   resize(widthPx: number, heightPx: number): void {
@@ -628,7 +632,7 @@ export class ViewCamera {
   }
 
   capture(): CapturedView {
-    const settled = this.tweening ? this.to : this.pose;
+    const settled = this.settledPose;
     const { targetX, targetY, targetZ, distance, yaw, pitch } = settled;
     const orbit = this.mode === "plan" ? this.orbitAngles : settled;
     return {
@@ -1221,7 +1225,7 @@ export class ViewCamera {
   }
 
   showsGround(x: number, z: number, marginShare: number): boolean {
-    const { pose } = this;
+    const pose = this.settledPose;
     const cosPitch = Math.cos(pose.pitch);
     const sinPitch = Math.sin(pose.pitch);
     const cosYaw = Math.cos(pose.yaw);
@@ -1234,10 +1238,8 @@ export class ViewCamera {
     const across = dx * sinYaw - dz * cosYaw;
     const along = -dx * sinPitch * cosYaw + dy * cosPitch - dz * sinPitch * sinYaw;
     if (!this.orthographic && ahead <= 0) return false;
-    const halfX = this.orthographic
-      ? this.halfHeight * this.aspect
-      : ahead * this.tanHalfFov * this.aspect;
-    const halfY = this.orthographic ? this.halfHeight : ahead * this.tanHalfFov;
+    const halfY = (this.orthographic ? pose.distance : ahead) * this.tanHalfFov;
+    const halfX = this.orthographic ? halfY * this.aspect : ahead * this.tanHalfFov * this.aspect;
     const ndcX = across / halfX;
     const ndcY = along / halfY;
     const left = -1 + (2 * this.safeLeftPx) / this.widthPx + marginShare;

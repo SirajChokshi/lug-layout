@@ -88,6 +88,7 @@ import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
 import { LayoutCoverage } from "./layout-coverage.ts";
+import { compactedJournal } from "./layout-journal.ts";
 import { SentOutlines, sameOutline } from "./sent-outlines.ts";
 
 function journaled(request: LayoutRequest): boolean {
@@ -237,10 +238,28 @@ interface RegisteredDefinition {
   readonly model: number;
   readonly body: number;
   readonly item: string;
-  connectors: ModelConnectors;
-  matrices: Float64Array;
-  source: PlacementBody | null;
+  readonly hash: number;
+  readonly holders: WeakRef<ModelConnectors | PlacementBody>[];
+  pruneAt: number;
 }
+
+interface HeldDefinition {
+  readonly connectors: ModelConnectors;
+  readonly matrices: Float64Array;
+  readonly source: PlacementBody | null;
+}
+
+const NO_FORGOTTEN: ReadonlyArray<number> = [];
+const FEWEST_HOLDERS = 4;
+const NO_SHAPES: ShapeDefinitions = {
+  caps: [],
+  slides: [],
+  sectionCounts: [],
+  codes: [],
+  sizes: [],
+  lengths: [],
+  groups: [],
+};
 
 const NO_SLANTED: PackedSlanted = {
   instances: 0,
@@ -590,6 +609,9 @@ const SCRIPT_TRIES = 4;
 export const LAYOUT_SCRIPT_UNLOADED = "the layout worker's script didn't load";
 export const LAYOUT_WORKER_SILENT = "the layout worker never answered";
 const BATCH_WORDS = 256;
+const FEWEST_JOURNALED_WORDS = 1 << 13;
+const FEWEST_JOURNALED_REQUESTS = 256;
+const NO_JOURNAL_WORDS = new Float64Array(0);
 const MOST_QUEUED_WORDS = 16_384;
 const MAX_SPARE_BATCHES = 32;
 const NO_HOVER = new Float64Array(0);
@@ -1227,6 +1249,7 @@ export class LayoutLink {
   private module: WebAssembly.Module | null = null;
   private workerEpoch = 0;
   private recovering = false;
+  private sendFailed = false;
   private readonly journal: LayoutRequest[] = [];
   private readonly owedEnvelopes = new Map<number, LayoutRequest>();
 
@@ -1261,13 +1284,14 @@ export class LayoutLink {
 
   private watchAlive(): void {
     if (!this.watched) return;
-    this.heardAt = performance.now();
     if (this.owedReplies <= 0) {
       if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
       this.aliveTimer = null;
       return;
     }
-    if (this.aliveTimer === null) this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS);
+    if (this.aliveTimer !== null) return;
+    this.heardAt = performance.now();
+    this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS);
   }
 
   private crashed = false;
@@ -1293,6 +1317,7 @@ export class LayoutLink {
     this.port = null;
     this.endpoint = null;
     this.workerEpoch++;
+    this.sendFailed = false;
     const failed: LayoutReply = { kind: "failed", reason };
     const settle = this.startSettled();
     this.owedReplies = 0;
@@ -1327,6 +1352,15 @@ export class LayoutLink {
     this.failureListener?.(reason);
   };
 
+  private unsent(): void {
+    this.sendFailed = this.asynchronous;
+    queueMicrotask(this.replaceUnsentWorker);
+  }
+
+  private readonly replaceUnsentWorker = (): void => {
+    if (this.sendFailed) this.workerFailed("the layout worker couldn't be sent a message");
+  };
+
   private rejectWaiters(reason: string): void {
     const error = new Error(reason);
     const waiters = this.waiters.splice(0);
@@ -1339,17 +1373,43 @@ export class LayoutLink {
     this.runFrameWaits.clear();
   }
 
+  private replay: {
+    readonly journal: ReadonlyArray<LayoutRequest>;
+    readonly connectors: ReadonlyArray<LayoutRequest>;
+    readonly envelopes: ReadonlyArray<LayoutRequest>;
+  } | null = null;
+
+  private keepReplay(): void {
+    this.rewriteJournal();
+    const connectors = [...this.placedConnectors.values()];
+    if (this.heldConnectors !== null) connectors.push(this.heldConnectors);
+    this.replay = {
+      journal: this.journal.slice(),
+      connectors,
+      envelopes: [...this.owedEnvelopes.values()],
+    };
+  }
+
   private restart(module: WebAssembly.Module, reason: string): void {
     this.recovering = true;
     if (this.editsQueued) this.rememberBatch(this.batchWords.words, this.batchWords.count);
     this.editsQueued = false;
     this.batchWords.reset();
-    this.current = { state: "loading" };
+    this.forgetAnswers();
+    this.keepReplay();
+    for (const entry of this.registeredByModel.values()) {
+      for (const known of entry.holders) {
+        const holder = known.deref();
+        if (holder) this.keptWhileRecovering.push(holder);
+      }
+    }
     this.askToStart(module, (reply) => {
       this.recovering = false;
       if (reply.kind !== "ready") {
         const stopped = reply.kind === "failed" ? reply.reason : reason;
         this.current = { state: "failed", reason: stopped };
+        this.keptWhileRecovering.length = 0;
+        this.replay = null;
         this.batchWords.reset();
         this.abandonCoverage();
         this.rejectWaiters(stopped);
@@ -1360,28 +1420,33 @@ export class LayoutLink {
       this.current = { state: "loaded", protocol: reply.protocol, plugins: reply.plugins };
       const endpoint = this.endpoint;
       if (!endpoint) return;
-      for (const request of this.journal) {
+      this.models.length = 0;
+      this.bodies.length = 0;
+      this.forgotten.length = 0;
+      const pending = this.pendingFacts();
+      if (pending) this.keepFacts(pending);
+      const replay = this.replay;
+      this.replay = null;
+      for (const request of this.journal) if (request.kind === "facts") endpoint.post(request);
+      endpoint.post({ kind: "facts", facts: this.liveDefinitions() });
+      for (const request of replay?.journal ?? []) {
+        if (request.kind === "facts") continue;
         if (replayOwes(request)) this.owedReplies++;
         endpoint.post(this.restaged.get(request)?.() ?? request);
       }
-      for (const request of this.placedConnectors.values()) endpoint.post(request);
-      if (this.heldConnectors !== null) endpoint.post(this.heldConnectors);
-      this.backgroundJobs.clear();
-      for (const request of this.owedEnvelopes.values()) {
+      for (const request of replay?.connectors ?? []) endpoint.post(request);
+      for (const request of replay?.envelopes ?? []) {
         this.owedReplies++;
         endpoint.post(request);
       }
       this.watchAlive();
       const runFrames = new Map(this.runFrameWaits);
       this.runFrameWaits.clear();
-      this.forgetAnswers();
       this.holdBatch();
       const held = this.heldPosts.splice(0);
       this.flushFacts(endpoint);
       for (const request of held) {
-        if (request.kind === "batch") this.rememberBatch(request.words, request.count);
-        if (!journaled(request)) endpoint.post(request);
-        else if (replayOwes(request)) this.owedReplies--;
+        if (request.kind !== "facts") endpoint.post(request);
       }
       for (const [ticket, waiting] of runFrames) {
         if (waiting.retried) {
@@ -1402,16 +1467,17 @@ export class LayoutLink {
           waiting.settle(null);
         }
       }
+      this.keptWhileRecovering.length = 0;
       this.flush();
       this.coverage.settle();
       this.arriveNow();
     });
+    if (this.endpoint === null) return;
+    if (this.supportChanged) this.requestSupportSettle();
+    this.coverage.forget();
   }
 
   private forgetAnswers(): void {
-    this.coverage.forget();
-    for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
-    this.runFrameWaits.clear();
     this.answers.forgetUnanswered();
     if (!this.aimSlot.answered) this.aimSlot.kept = false;
     this.flightIds.fill(NO_FLIGHT);
@@ -1426,6 +1492,7 @@ export class LayoutLink {
     this.editorPruneAt = EDITOR_TICKETS;
     this.editorEpoch++;
     this.engineAnswers.clear();
+    if (this.supportOwed) this.supportChanged = true;
     this.supportAnswer = null;
     this.supportSettling = false;
     this.worldA ^= 1;
@@ -1446,6 +1513,7 @@ export class LayoutLink {
   }
 
   private readonly receive = (reply: LayoutReply): void => {
+    if (this.watched) this.heardAt = performance.now();
     this.heard(reply);
     if (reply.kind !== "failed") this.watchAlive();
   };
@@ -1605,6 +1673,7 @@ export class LayoutLink {
   private asynchronous = false;
 
   hold(): void {
+    this.replaceUnsentWorker();
     this.holding = this.asynchronous;
   }
 
@@ -1616,6 +1685,9 @@ export class LayoutLink {
       this.sending++;
       try {
         for (const request of this.heldPosts) endpoint.post(request);
+      } catch (error) {
+        this.unsent();
+        throw error;
       } finally {
         this.sending--;
         this.heldPosts.length = 0;
@@ -1623,6 +1695,9 @@ export class LayoutLink {
       this.watchAlive();
     }
     this.flush();
+    if (endpoint && this.forgotten.length > 0 && this.current.state === "loaded") {
+      this.flushFacts(endpoint);
+    }
   }
 
   askEach(count: number, ask: (index: number) => void): void {
@@ -1694,10 +1769,14 @@ export class LayoutLink {
 
   flush(): void {
     const endpoint = this.endpoint;
-    if (!endpoint || this.current.state !== "loaded" || this.batchWords.count === 0) return;
+    if (!endpoint || this.recovering || this.current.state !== "loaded") return;
+    if (this.batchWords.count === 0) return;
     this.sending++;
     try {
       this.sendBatch(endpoint);
+    } catch (error) {
+      this.unsent();
+      throw error;
     } finally {
       this.sending--;
     }
@@ -1742,14 +1821,23 @@ export class LayoutLink {
   private editsQueued = false;
   private journalEdits: { readonly kind: "batch"; words: Float64Array; count: number } = {
     kind: "batch",
-    words: new Float64Array(BATCH_WORDS),
+    words: NO_JOURNAL_WORDS,
     count: 0,
   };
 
   private rememberBatch(words: Float64Array, count: number): void {
     const journal = this.journalEdits;
-    if (journal.words.length < journal.count + count) {
-      const grown = new Float64Array((journal.count + count) * 2);
+    let wanted = journal.count;
+    for (let at = 0; at < count;) {
+      const asking = words[at] === LAYOUT_BATCH.ask ? 1 : 0;
+      const head = 3 + asking;
+      const length = (head + (words[at + head - 1] ?? 0)) | 0;
+      if (asking === 0 && !UNJOURNALED_EDITS.has(words[at + 1] ?? 0)) wanted += length;
+      at += length;
+    }
+    if (wanted === journal.count) return;
+    if (journal.words.length < wanted) {
+      const grown = new Float64Array(Math.max(wanted, journal.count * 2));
       grown.set(journal.words.subarray(0, journal.count));
       journal.words = grown;
     }
@@ -1764,8 +1852,37 @@ export class LayoutLink {
       }
       at += length;
     }
+    this.journaledWords += to - journal.count;
     journal.count = to;
     if (this.journal[this.journal.length - 1] !== journal) this.journal.push(journal);
+    this.compactJournal();
+  }
+
+  private journaledWords = 0;
+  private journalWordLimit = FEWEST_JOURNALED_WORDS;
+  private journalRequestLimit = FEWEST_JOURNALED_REQUESTS;
+
+  private compactJournal(): void {
+    if (this.recovering) return;
+    if (
+      this.journaledWords < this.journalWordLimit &&
+      this.journal.length < this.journalRequestLimit
+    )
+      return;
+    this.rewriteJournal();
+  }
+
+  private rewriteJournal(): void {
+    const compacted = compactedJournal(this.journal, retainedRoadRequests(this.journal));
+    this.journal.length = 0;
+    this.journaledWords = 0;
+    for (const request of compacted) {
+      this.journal.push(request);
+      if (request.kind === "batch") this.journaledWords += request.count;
+    }
+    this.journalEdits = { kind: "batch", words: NO_JOURNAL_WORDS, count: 0 };
+    this.journalWordLimit = Math.max(FEWEST_JOURNALED_WORDS, this.journaledWords * 2);
+    this.journalRequestLimit = Math.max(FEWEST_JOURNALED_REQUESTS, this.journal.length * 2);
   }
 
   resetJournal(): void {
@@ -1781,16 +1898,31 @@ export class LayoutLink {
     );
     this.journal.length = 0;
     for (const request of kept) this.journal.push(request);
-    this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
+    this.journalEdits = { kind: "batch", words: NO_JOURNAL_WORDS, count: 0 };
+    this.journaledWords = 0;
+    this.journalWordLimit = FEWEST_JOURNALED_WORDS;
+    this.journalRequestLimit = Math.max(FEWEST_JOURNALED_REQUESTS, this.journal.length * 2);
     this.owedEnvelopes.clear();
+    if (!this.recovering) return;
+    this.heldPosts.length = 0;
+    this.batchWords.reset();
+    this.editsQueued = false;
+    this.backgroundJobs.clear();
+    this.owedReplies = 0;
+    for (const waiting of this.runFrameWaits.values()) if (waiting.unsent) this.owedReplies++;
+    this.forgetAnswers();
+    this.droppedRecoveries++;
+    this.keepReplay();
+    if (this.supportChanged) this.requestSupportSettle();
   }
 
   private remember(request: LayoutRequest): void {
     const last = this.journal[this.journal.length - 1];
     this.journalRequest(request);
     if (last === this.journalEdits && this.journal[this.journal.length - 1] !== last) {
-      this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
+      this.journalEdits = { kind: "batch", words: NO_JOURNAL_WORDS, count: 0 };
     }
+    this.compactJournal();
   }
 
   private readonly placedConnectors = new Map<number, LayoutRequest>();
@@ -1812,36 +1944,42 @@ export class LayoutLink {
     this.journal.push(stub);
   }
 
-  private keepFacts({ firstShape, shapes, models, bodies, primitives, solids }: LayoutFacts): void {
+  private keepFacts({ firstShape, shapes, primitives, solids }: LayoutFacts): void {
+    if (shapes.caps.length === 0 && solids.length === 0 && primitives === null) return;
     const kept = structuredClone({ firstShape, shapes, primitives, solids });
-    const stub: LayoutRequest = { kind: "facts", facts: { ...kept, models: [], bodies: [] } };
-    if (models.length === 0 && bodies.length === 0) {
-      this.journal.push(stub);
-      return;
-    }
-    this.keepRestaged(
-      stub,
-      this.factsRebuild(
-        kept,
-        models.map(({ model }) => model),
-        bodies.map(({ model }) => model),
-      ),
-    );
+    this.journal.push({
+      kind: "facts",
+      facts: { ...kept, models: [], bodies: [], forgotten: NO_FORGOTTEN },
+    });
   }
 
-  private factsRebuild(
-    kept: Omit<LayoutFacts, "models" | "bodies">,
-    modelIds: ReadonlyArray<number>,
-    bodyIds: ReadonlyArray<number>,
-  ): () => LayoutRequest {
-    return () => ({
-      kind: "facts",
-      facts: {
-        ...kept,
-        models: modelIds.map((id) => this.modelDefinition(id)),
-        bodies: bodyIds.map((id) => this.bodyDefinition(id)),
-      },
-    });
+  private liveDefinitions(): LayoutFacts {
+    const models: ModelDefinition[] = [];
+    const bodies: BodyDefinition[] = [];
+    for (const entry of this.registeredByModel.values()) {
+      const held = this.heldDefinition(entry);
+      if (!held) continue;
+      const staged = stagedModel(held.connectors, held.matrices);
+      if (held.source === null) models.push({ model: entry.model, staged });
+      else {
+        bodies.push({
+          body: entry.body,
+          model: entry.model,
+          item: entry.item,
+          staged: stagedBody(held.source),
+          stagedModel: staged,
+        });
+      }
+    }
+    return {
+      firstShape: 0,
+      shapes: NO_SHAPES,
+      models,
+      bodies,
+      forgotten: NO_FORGOTTEN,
+      primitives: null,
+      solids: [],
+    };
   }
 
   private keepRoad(request: RoadRequest): void {
@@ -1866,9 +2004,12 @@ export class LayoutLink {
       case "roads":
         this.keepRoad(request);
         return;
-      case "laid":
+      case "laid": {
+        const before = this.journal.findIndex((kept) => kept.kind === "laid");
+        if (before >= 0) this.journal.splice(before, 1);
         this.journal.push(structuredClone(request));
         return;
+      }
       case "connectors":
         this.keepConnectors(request);
         return;
@@ -2056,28 +2197,20 @@ export class LayoutLink {
     const matrices = facts.instances.matrices;
     const modelData = stagedModel(body.model, matrices);
     const hash = stagedHash(modelData, stagedHash(staged, stagedHash(item, 2166136261)));
-    const known = this.registeredBodies.get(hash);
-    for (const entry of known ?? []) {
+    for (const entry of this.registeredBodies.get(hash) ?? []) {
+      if (entry.item !== item) continue;
+      const held = this.liveHolder(entry);
       if (
-        entry.item === item &&
-        entry.source !== null &&
-        sameStaged(stagedBody(entry.source), staged) &&
-        sameStaged(stagedModel(entry.connectors, entry.matrices), modelData)
+        held?.source &&
+        sameStaged(stagedBody(held.source), staged) &&
+        sameStaged(stagedModel(held.connectors, held.matrices), modelData)
       ) {
-        entry.source = body;
-        entry.connectors = body.model;
-        entry.matrices = matrices;
-        this.bodyIds.set(body, entry.body);
-        this.volumesIds.set(body.volumes, entry.body);
-        this.modelIds.set(body.model, entry.model);
+        this.holdBody(entry, body, matrices);
         return;
       }
     }
     const id = this.nextId++;
     const model = this.nextId++;
-    this.bodyIds.set(body, id);
-    this.volumesIds.set(body.volumes, id);
-    this.modelIds.set(body.model, model);
     this.bodies.push({
       body: id,
       model,
@@ -2085,73 +2218,141 @@ export class LayoutLink {
       staged,
       stagedModel: modelData,
     });
-    const entry: RegisteredDefinition = {
-      model,
-      body: id,
-      item,
-      connectors: body.model,
+    this.holdBody(
+      this.register(this.registeredBodies, { model, body: id, item, hash }),
+      body,
       matrices,
-      source: body,
-    };
-    if (known) known.push(entry);
-    else this.registeredBodies.set(hash, [entry]);
-    this.registeredByModel.set(model, entry);
+    );
   }
 
   registerModel(model: ModelConnectors, matrices: Float64Array): void {
     const staged = stagedModel(model, matrices);
     const hash = stagedHash(staged);
-    const known = this.registeredModels.get(hash);
-    for (const entry of known ?? []) {
-      if (sameStaged(stagedModel(entry.connectors, entry.matrices), staged)) {
-        entry.connectors = model;
-        entry.matrices = matrices;
-        this.modelIds.set(model, entry.model);
+    for (const entry of this.registeredModels.get(hash) ?? []) {
+      const held = this.liveHolder(entry);
+      if (held && sameStaged(stagedModel(held.connectors, held.matrices), staged)) {
+        this.holdModel(entry, model, matrices);
         return;
       }
     }
     const id = this.nextId++;
-    this.modelIds.set(model, id);
     this.models.push({ model: id, staged });
-    const entry: RegisteredDefinition = {
-      model: id,
-      body: -1,
-      item: "",
-      connectors: model,
+    this.holdModel(
+      this.register(this.registeredModels, { model: id, body: -1, item: "", hash }),
+      model,
       matrices,
-      source: null,
-    };
-    if (known) known.push(entry);
-    else this.registeredModels.set(hash, [entry]);
-    this.registeredByModel.set(id, entry);
+    );
   }
 
-  private registered(model: number): RegisteredDefinition {
-    const entry = this.registeredByModel.get(model);
-    if (!entry) throw new RangeError(`layout model ${model} was never registered`);
+  private register(
+    into: Map<number, RegisteredDefinition[]>,
+    definition: Omit<RegisteredDefinition, "holders" | "pruneAt">,
+  ): RegisteredDefinition {
+    const entry: RegisteredDefinition = { ...definition, holders: [], pruneAt: FEWEST_HOLDERS };
+    const known = into.get(entry.hash);
+    if (known) known.push(entry);
+    else into.set(entry.hash, [entry]);
+    this.registeredByModel.set(entry.model, entry);
     return entry;
   }
 
-  private modelDefinition(model: number): ModelDefinition {
-    const entry = this.registered(model);
-    return { model, staged: stagedModel(entry.connectors, entry.matrices) };
+  private holdModel(
+    entry: RegisteredDefinition,
+    model: ModelConnectors,
+    matrices: Float64Array,
+  ): void {
+    if (this.modelIds.get(model) === entry.model) return;
+    this.modelIds.set(model, entry.model);
+    this.heldMatrices.set(model, matrices);
+    this.holdDefinition(entry, model);
   }
 
-  private bodyDefinition(model: number): BodyDefinition {
-    const entry = this.registered(model);
-    if (entry.source === null) throw new RangeError(`layout model ${model} has no body`);
-    return {
-      body: entry.body,
-      model,
-      item: entry.item,
-      staged: stagedBody(entry.source),
-      stagedModel: stagedModel(entry.connectors, entry.matrices),
-    };
+  private holdBody(entry: RegisteredDefinition, body: PlacementBody, matrices: Float64Array): void {
+    if (this.bodyIds.get(body) === entry.body) return;
+    this.bodyIds.set(body, entry.body);
+    this.volumesIds.set(body.volumes, entry.body);
+    this.modelIds.set(body.model, entry.model);
+    this.heldMatrices.set(body.model, matrices);
+    this.bodyOfPart.set(body.volumes, body);
+    this.bodyOfPart.set(body.model, body);
+    this.holdDefinition(entry, body);
+  }
+
+  private holdDefinition(
+    entry: RegisteredDefinition,
+    holder: ModelConnectors | PlacementBody,
+  ): void {
+    const { holders } = entry;
+    if (holders.length >= entry.pruneAt) {
+      let to = 0;
+      for (const known of holders) if (known.deref() !== undefined) holders[to++] = known;
+      holders.length = to;
+      entry.pruneAt = Math.max(FEWEST_HOLDERS, to * 2);
+    }
+    holders.push(new WeakRef(holder));
+    if (this.recovering) this.keptWhileRecovering.push(holder);
+    this.released.register(holder, entry);
+  }
+
+  private liveHolder(entry: RegisteredDefinition): HeldDefinition | null {
+    const { holders } = entry;
+    while (holders.length > 0) {
+      const holder = holders[holders.length - 1]?.deref();
+      if (holder === undefined) {
+        holders.pop();
+        continue;
+      }
+      const source = entry.body < 0 ? null : (holder as PlacementBody);
+      const connectors = source ? source.model : (holder as ModelConnectors);
+      const matrices = this.heldMatrices.get(connectors);
+      if (matrices) return { connectors, matrices, source };
+      holders.pop();
+    }
+    return null;
+  }
+
+  private heldDefinition(entry: RegisteredDefinition): HeldDefinition | null {
+    const held = this.liveHolder(entry);
+    if (!held) this.forgetDefinition(entry);
+    return held;
+  }
+
+  private readonly released = new FinalizationRegistry<RegisteredDefinition>((entry) => {
+    this.heldDefinition(entry);
+  });
+
+  private forgetDefinition(entry: RegisteredDefinition): void {
+    if (!this.registeredByModel.delete(entry.model)) return;
+    const from = entry.body < 0 ? this.registeredModels : this.registeredBodies;
+    const known = from.get(entry.hash);
+    if (known) {
+      known.splice(known.indexOf(entry), 1);
+      if (known.length === 0) from.delete(entry.hash);
+    }
+    this.forgotten.push(entry.model);
+    if (entry.body < 0) return;
+    this.forgotten.push(entry.body);
+    let to = 0;
+    for (const kept of this.journal) {
+      if (
+        kept.kind === "engine" &&
+        (kept.call.op === "slantedHold" || kept.call.op === "slantedParts") &&
+        kept.call.body === entry.body
+      ) {
+        continue;
+      }
+      this.journal[to++] = kept;
+    }
+    this.journal.length = to;
   }
 
   private readonly registeredBodies = new Map<number, RegisteredDefinition[]>();
   private readonly registeredModels = new Map<number, RegisteredDefinition[]>();
   private readonly registeredByModel = new Map<number, RegisteredDefinition>();
+  private readonly heldMatrices = new WeakMap<ModelConnectors, Float64Array>();
+  private readonly bodyOfPart = new WeakMap<object, PlacementBody>();
+  private readonly forgotten: number[] = [];
+  private readonly keptWhileRecovering: Array<ModelConnectors | PlacementBody> = [];
 
   private sendSolid(part: number, solid: PartSolid): void {
     if (solid.primitives !== this.primitivesSent) {
@@ -2207,15 +2408,16 @@ export class LayoutLink {
     return id;
   }
 
-  private flushFacts(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
+  private pendingFacts(): LayoutFacts | null {
     const shapes = this.shapes;
     if (
       this.bodies.length === 0 &&
       this.models.length === 0 &&
+      (this.forgotten.length === 0 || this.holding) &&
       this.solidFacts.length === 0 &&
       shapes.count === this.shapesSent
     ) {
-      return;
+      return null;
     }
     const first = this.shapesSent;
     const definitions: {
@@ -2261,13 +2463,25 @@ export class LayoutLink {
     this.shapesSent = shapes.count;
     const models = this.models.splice(0);
     const bodies = this.bodies.splice(0);
+    const forgotten =
+      this.forgotten.length === 0 || this.holding ? NO_FORGOTTEN : this.forgotten.splice(0);
     const solids = this.solidFacts.splice(0);
     const primitives = this.primitivesPending;
     this.primitivesPending = null;
-    this.post(endpoint, {
-      kind: "facts",
-      facts: { firstShape: first, shapes: definitions, models, bodies, primitives, solids },
-    });
+    return {
+      firstShape: first,
+      shapes: definitions,
+      models,
+      bodies,
+      forgotten,
+      primitives,
+      solids,
+    };
+  }
+
+  private flushFacts(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
+    const facts = this.pendingFacts();
+    if (facts) this.post(endpoint, { kind: "facts", facts });
   }
 
   private post(
@@ -2286,8 +2500,8 @@ export class LayoutLink {
       this.rememberBatch(this.batchWords.words, this.batchWords.count);
       this.editsQueued = false;
     }
-    this.remember(request);
     if (this.recovering) this.holdBatch();
+    this.remember(request);
     if (this.recovering || this.holding) {
       this.heldPosts.push(
         request.kind === "closure" ? { kind: "closure", call: request.call } : request,
@@ -2298,6 +2512,9 @@ export class LayoutLink {
     try {
       this.sendBatch(endpoint);
       endpoint.post(request);
+    } catch (error) {
+      this.unsent();
+      throw error;
     } finally {
       this.sending--;
     }
@@ -2307,6 +2524,8 @@ export class LayoutLink {
   private holdBatch(): void {
     const { words, count } = this.batchWords;
     if (count === 0) return;
+    if (this.editsQueued) this.rememberBatch(words, count);
+    this.editsQueued = false;
     this.heldPosts.push({ kind: "batch", words: words.slice(0, count), count });
     this.batchWords.reset();
   }
@@ -2478,7 +2697,7 @@ export class LayoutLink {
     slanted: boolean,
   ): EngineCall {
     const entry = model === undefined ? undefined : this.registeredByModel.get(model);
-    const registered = entry?.body === id ? entry.matrices : undefined;
+    const registered = entry?.body === id ? this.heldDefinition(entry)?.matrices : undefined;
     const length = raw.instances * SLANTED_MATRIX_FLOATS;
     const shared =
       raw.matrices !== null &&
@@ -3489,8 +3708,10 @@ export class LayoutLink {
 
   private trackEngineOf: LayoutTrackEngine | null = null;
 
+  private droppedRecoveries = 0;
+
   get restarts(): number {
-    return this.workerEpoch;
+    return this.workerEpoch + this.droppedRecoveries;
   }
 
   trackEngine(): LayoutTrackEngine {
@@ -3679,7 +3900,7 @@ export class LayoutLink {
   };
 
   get waiting(): boolean {
-    return this.owedReplies > 0;
+    return this.recovering || this.owedReplies > 0;
   }
 
   get owed(): number {

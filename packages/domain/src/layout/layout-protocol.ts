@@ -596,6 +596,7 @@ export interface LayoutFacts {
   readonly shapes: ShapeDefinitions;
   readonly models: ReadonlyArray<ModelDefinition>;
   readonly bodies: ReadonlyArray<BodyDefinition>;
+  readonly forgotten: ReadonlyArray<number>;
   readonly primitives: ReadonlyArray<StudSolid> | null;
   readonly solids: ReadonlyArray<{ readonly part: number; readonly solid: SolidFacts }>;
 }

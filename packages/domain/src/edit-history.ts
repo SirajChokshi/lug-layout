@@ -598,6 +598,7 @@ export function isStoredHistory(value: unknown): value is StoredHistory {
 export class EditHistory {
   private readonly done: Edit[] = [];
   private changes = 0;
+  private applied = 0;
   private readonly undone: Edit[] = [];
   private readonly serials = new WeakMap<Edit, number>();
   private recorded = 0;
@@ -937,6 +938,10 @@ export class EditHistory {
     return this.changes;
   }
 
+  get appliedEdits(): number {
+    return this.applied;
+  }
+
   private record(edit: Edit): AppliedEdit {
     this.changing();
     if (edit.changes.length > 0 && !edit.stations && this.signalFollower) {
@@ -945,6 +950,7 @@ export class EditHistory {
     }
     const applied = this.apply(edit, "do");
     if (isKept(edit) || this.undone.some(isKept)) this.changes += 1;
+    if (isKept(edit)) this.applied += 1;
     this.recorded += 1;
     this.serials.set(edit, this.recorded);
     this.done.push(edit);
@@ -1209,6 +1215,7 @@ export class EditHistory {
     const edit = this.done.pop();
     if (!edit) return null;
     if (isKept(edit)) this.changes += 1;
+    if (isKept(edit)) this.applied += 1;
     this.undone.push(edit);
     return this.apply(edit, "undo");
   }
@@ -1218,6 +1225,7 @@ export class EditHistory {
     const edit = this.undone.pop();
     if (!edit) return null;
     if (isKept(edit)) this.changes += 1;
+    if (isKept(edit)) this.applied += 1;
     this.done.push(edit);
     return this.apply(edit, "redo");
   }

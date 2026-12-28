@@ -911,6 +911,7 @@ import {
 } from "../notes/note-tool.ts";
 import { planLayerAdded } from "../plan/plan-document.ts";
 import {
+  HeldPlan,
   NO_MARK_MOVES,
   type IPlanService,
   type MarkMoves,
@@ -1124,6 +1125,11 @@ export interface LatencySample {
 
 export type SelectDragKind = "box" | "move";
 
+export interface HeldPlanIds {
+  readonly id: string;
+  item(id: string): string;
+}
+
 export interface DeferredPointerGesture {
   kind(): "click" | "tool" | "box" | "move";
   move(ndcX: number, ndcY: number, crossing: boolean, additive: boolean): void;
@@ -1138,6 +1144,7 @@ export type GestureView =
       readonly kind: "move" | "paste";
       readonly dx: number;
       readonly dz: number;
+      readonly aim?: LatticeCell & { readonly rot: number };
       readonly refusal: string | null;
       readonly cause: Reason | null;
       readonly opensJoins: number;
@@ -1899,7 +1906,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   copySelection(): void;
   dismissSelectionNotes(): void;
   placeMoreLikeSelection(eventTimeMs: number): void;
-  pasteClipboard(aimOffLayout?: () => void): void;
+  pasteClipboard(aimPaste?: () => void): void;
   afterWaitingPaste(run: () => void, drops: boolean): boolean;
   groupSelection(eventTimeMs: number): void;
   ungroupSelection(eventTimeMs: number): void;
@@ -1975,6 +1982,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   setTableTool(on: boolean): void;
   armTableType(typeId: number | null): void;
   armAisles(on: boolean): void;
+  editTables(planId: string, edit: (plan: HeldPlanIds) => void): void;
   checkLayout(): void;
   setNoteTool(tool: NoteToolKind | null): void;
   finishNote(): void;
@@ -5730,6 +5738,7 @@ export class Editor implements IEditor, IEditedWorld {
     importRetry: null,
     importRetryOutcome: null,
     openingFile: null,
+    creditsAwaited: false,
     worldRetry: null,
     ghostRot: 0,
     hover: null,
@@ -7718,7 +7727,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.canvas = canvas;
       this.guideY = -index.tablePlane.depthBelowTopLdu;
       this.measure = new MeasureTool(this.guideY);
-      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
+      this.tables = new TableTool(
+        this.plans,
+        -index.tablePlane.depthBelowTopLdu,
+        this.moveTable,
+        () => this.showGuides(),
+      );
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
       const startFiles = await this.reachLibrary(async (attempt) => {
@@ -12364,6 +12378,8 @@ export class Editor implements IEditor, IEditedWorld {
     };
     this.pointerGesture = gesture;
     const initialMode = this.state.mode;
+    const activePlan = initialMode === "table" ? this.plans.activePlanId() : null;
+    const tablePlan = activePlan === null ? null : new HeldPlan(this.plans, activePlan);
 
     const enqueue = (
       run: () => void,
@@ -12420,6 +12436,14 @@ export class Editor implements IEditor, IEditedWorld {
         this.placeHeldGhost();
       }
       gesture.started = true;
+      if (tablePlan !== null) {
+        const planId = tablePlan.id;
+        tablePlan.release();
+        if (this.state.mode === "table" && planId !== this.plans.activePlanId()) {
+          gesture.cancelled = true;
+          return;
+        }
+      }
       gesture.kind = this.dragStart(ndcX, ndcY) ? "tool" : "click";
     }, "start");
 
@@ -12485,10 +12509,16 @@ export class Editor implements IEditor, IEditedWorld {
       end: (x, y, eventTimeMs, moved, offCanvas) => {
         finish();
         if (gesture.cancelled) return;
+        const takesLayout = this.plans.tablesTakeLayout();
         const end = (): void => {
           switch (gesture.kind) {
             case "tool":
-              this.dragEnd(x, y, eventTimeMs);
+              this.takesLayoutAtRelease = takesLayout;
+              try {
+                this.dragEnd(x, y, eventTimeMs);
+              } finally {
+                this.takesLayoutAtRelease = null;
+              }
               return;
             case "move":
               if (offCanvas) {
@@ -12687,7 +12717,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refuseLay(layerReason: LayerReason, sample: EditSample | null): void {
     this.tracks.refuseOnLayer(layerReason);
     const at = sample ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
-    const item = sample?.item ?? this.activeTrackTool() ?? "";
+    const item = sample?.item ?? this.tracks.activeTool() ?? "";
     this.refuse(this.refusedFor(item, at, layerReason), null, LAY_TRACK);
   }
 
@@ -12744,10 +12774,15 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.tables;
       if (tables?.dragging) {
         if (this.groundHit(ndcX, ndcY)) tables.move(this.hitX, this.hitZ);
+        let drop: (() => void) | null = tables.release(this.takesLayoutAtRelease ?? undefined);
         this.settleOr("table end", () => {
-          if (tables.dragging) tables.end();
+          if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+          const run = drop;
+          drop = null;
+          run?.();
           this.showGuides();
         });
+        this.showGuides();
         return;
       }
       this.showGuides();
@@ -12858,8 +12893,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layOnPiers(prepared, layer, change, lay, eventTimeMs, used);
       return;
     }
-    const depth = this.history.undoDepth;
-    const redo = this.history.redoDepth;
+    const { appliedEdits } = this.history;
     this.tracks.setPiering(true);
     this.catalogRecovered("piers");
     this.update(this.tracks.view());
@@ -12875,9 +12909,7 @@ export class Editor implements IEditor, IEditedWorld {
         return this.whenLayoutAnswers(() => {
           this.tracks.setPiering(false);
           const unchanged =
-            this.trackWorld.drawing() === track &&
-            this.history.undoDepth === depth &&
-            this.history.redoDepth === redo;
+            this.trackWorld.drawing() === track && this.history.appliedEdits === appliedEdits;
           if (!unchanged) {
             this.tracks.abandonLay();
             this.update(this.tracks.view());
@@ -12965,10 +12997,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private activeTrackTool(): string | null {
-    return this.tracks.view().trackTools.find((tool) => tool.active)?.item ?? null;
-  }
-
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
     this.settleEdit(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
@@ -12990,12 +13018,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (
       this.replayingInput === null &&
       !this.deferredWork.has("track preview") &&
+      !this.deferredWork.has("track choice") &&
       !this.deferredWork.has("aim") &&
       !this.layoutLink.waiting
     ) {
       return false;
     }
     this.refreshTrackPreview();
+    if (this.deferredWork.has("track choice")) {
+      this.paintTrackPreviewNow();
+      this.deferredWork.delete("track choice");
+    }
     return true;
   }
 
@@ -13116,8 +13149,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       if (this.state.mode !== "track") return;
       this.catchUpTrackPreview();
-      const view = this.tracks.selectChoice(index);
-      if (view) this.update(view);
+      if (this.tracks.selectChoice(index)) this.paintTrackPreview();
     });
   }
 
@@ -13136,10 +13168,23 @@ export class Editor implements IEditor, IEditedWorld {
   previewTrackLoop(key: string | null): void {
     this.settleEdit(() => {
       if (this.state.mode !== "track") return;
-      const view = this.tracks.previewLoop(key);
-      if (view) this.update(view);
+      if (this.tracks.previewLoop(key)) this.paintTrackPreview();
     });
   }
+
+  private paintTrackPreview(): void {
+    this.settleOr("track choice", this.paintTrackPreviewNow);
+  }
+
+  private readonly paintTrackPreviewNow = (): void => {
+    if (this.state.mode !== "track") return;
+    const view = this.tracks.holding()
+      ? (this.heldPieceView() ?? this.tracks.view())
+      : this.tracks.dragging()
+        ? this.tracks.refreshDragPreview(true)
+        : this.tracks.paintPreview();
+    if (view) this.update(view);
+  };
 
   closeTrackLoop(key: string | null, eventTimeMs: number): void {
     this.settleEdit(() => {
@@ -13349,13 +13394,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.queueClick(null);
     this.cancelGestureNow(!this.state.readOnly && this.queuedGroup !== null);
     if (id !== null && this.appendTrackPiece(id)) return;
-    const toolBefore = this.activeTrackTool();
+    const toolBefore = this.tracks.activeTool();
     if (id !== null && this.tracks.pick(id)) {
       this.active = null;
       this.select([]);
       const entering = this.state.mode !== "track";
       if (entering) this.trackWorld.setObstacles();
-      if (entering || this.activeTrackTool() !== toolBefore) {
+      if (entering || this.tracks.activeTool() !== toolBefore) {
         this.tracks.armNear(this.hitX, this.hitZ);
       }
       this.update({
@@ -13375,7 +13420,7 @@ export class Editor implements IEditor, IEditedWorld {
         mode: "select",
         activeItem: null,
         heldVehicleIssue: null,
-        ...this.tracks.view(),
+        ...this.droppedTrackView(),
       });
       if (id === null) return;
     }
@@ -22816,14 +22861,30 @@ export class Editor implements IEditor, IEditedWorld {
     this.select([]);
   }
 
-  private readonly moveTable: TableMove = (planId, tableId, from, to) => {
-    this.settleEdit(() => this.moveTableNow(planId, tableId, from, to));
+  private readonly moveTable: TableMove = (plan, tableId, to, takesLayout, settled) => {
+    this.settleEdit(() => {
+      if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+      const planId = plan.id;
+      const placed =
+        planId !== null && this.moveTableNow(planId, plan.item(tableId), to, takesLayout, settled);
+      plan.release();
+      if (!placed) settled();
+    });
   };
 
-  private moveTableNow(planId: string, tableId: string, from: LduRect, to: LduRect): void {
-    const dx = nearestStud(to.minX - from.minX);
-    const dz = nearestStud(to.minZ - from.minZ);
-    const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
+  private moveTableNow(
+    planId: string,
+    tableId: string,
+    to: LduRect,
+    takesLayout: boolean,
+    settled: () => void,
+  ): boolean {
+    const table = this.plans.regionView(planId).tables.find(({ id }) => id === tableId);
+    if (!table) return false;
+    const { minX, minZ, maxX, maxZ } = table.surface;
+    const dx = nearestStud(to.minX - minX);
+    const dz = nearestStud(to.minZ - minZ);
+    const taken = takesLayout && (dx !== 0 || dz !== 0);
     const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
     const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
     const { owed } = this.layoutLink;
@@ -22835,23 +22896,23 @@ export class Editor implements IEditor, IEditedWorld {
       throw error;
     }
     const left = standing.length - carried.length;
-    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): void => {
-      this.plans.placeTable(planId, tableId, to, marks, (notify) => {
+    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): true => {
+      const landed = { ...to, maxX: to.minX + maxX - minX, maxZ: to.minZ + maxZ - minZ };
+      this.plans.placeTable(planId, tableId, landed, marks, (notify) => {
         this.tableLayout = layout;
         try {
           notify();
         } finally {
           this.tableLayout = null;
         }
+        settled();
       });
+      return true;
     };
     const kept = new Set(carried);
     const heldBack =
       left > 0 ? [explained(leavesHeldBack(standing.filter((member) => !kept.has(member))))] : [];
-    if (keys !== null && carried.length === 0) {
-      place({ carried: null, reasons: heldBack });
-      return;
-    }
+    if (keys !== null && carried.length === 0) return place({ carried: null, reasons: heldBack });
     const locked = this.lockedStanding(carried);
     let edit: GroupEdit | null = null;
     let placement: GroupPlacement | null = null;
@@ -22882,7 +22943,7 @@ export class Editor implements IEditor, IEditedWorld {
         MOVE_TABLE_AND_LAYOUT,
         settleOutcome([], [why, explained(TABLE_ALONE)], "refused"),
       );
-      return;
+      return false;
     }
     const reasons = [
       ...heldBack,
@@ -22893,8 +22954,10 @@ export class Editor implements IEditor, IEditedWorld {
         ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
         : []),
     ];
-    place({ carried: { edit, placement }, reasons }, marks);
+    return place({ carried: { edit, placement }, reasons }, marks);
   }
+
+  private takesLayoutAtRelease: boolean | null = null;
 
   private tableAhead = false;
 
@@ -24309,6 +24372,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.queueAction(() => this.setTableTool(on));
       return;
     }
+    if (on && this.tables?.drawingAisles) {
+      this.tables.armAisles(false);
+      this.showGuides();
+      return;
+    }
     if (on === (this.state.mode === "table")) return;
     if (!on) {
       this.tables?.arm(null);
@@ -24368,6 +24436,22 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "table") return;
     tables.armAisles(true);
     this.showGuides();
+  }
+
+  editTables(planId: string, edit: (plan: HeldPlanIds) => void): void {
+    let held: HeldPlan | null = new HeldPlan(this.plans, planId);
+    const run = (): void => {
+      if (held === null) return;
+      if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+      const plan = held;
+      held = null;
+      const id = plan.id;
+      plan.release();
+      if (id !== null) edit({ id, item: (item) => plan.item(item) });
+    };
+    if (this.editing === 0 && (this.queuedEdits.length > 0 || this.plans.editsWaiting())) {
+      this.queueAction(run);
+    } else run();
   }
 
   checkLayout(): void {
@@ -28534,7 +28618,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  pasteClipboard(aimOffLayout?: () => void): void {
+  pasteClipboard(aimPaste?: () => void): void {
     if (this.copied) this.forgetPick();
     this.settleEdit(() => {
       const copied = this.copied;
@@ -28542,8 +28626,11 @@ export class Editor implements IEditor, IEditedWorld {
       const hold = (): void => {
         if (this.gesture !== null) return;
         this.holdCopied(copied, null);
-        const aimed = this.liveActionInput?.hovering ?? this.hovering;
-        if (this.gesture !== null && !aimed) aimOffLayout?.();
+        const live = this.liveActionInput;
+        const aimed = live?.hovering ?? this.hovering;
+        const cursor = this.state.keyboardCursor;
+        const aims = cursor === null ? !aimed : live === null || live.keyboardCursor === cursor;
+        if (this.gesture !== null && aims) aimPaste?.();
       };
       if (this.clickQueued()) {
         const input = this.replayingInput ?? this.saveActionInput();
@@ -31140,6 +31227,9 @@ export class Editor implements IEditor, IEditedWorld {
       ...(carried > 0 && { riders: carried }),
       trains: held.trains.length + held.copiedTrains.length,
       ...this.heldShift(held, placement, cursor),
+      ...(held.kind === "paste" &&
+        placement !== null &&
+        this.heldJudged() && { aim: { x: this.hoverX, z: this.hoverZ, rot: held.frame.rot } }),
       refusal: placement?.refusal?.reason ?? null,
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
@@ -31154,6 +31244,11 @@ export class Editor implements IEditor, IEditedWorld {
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private heldJudged(): boolean {
+    if (this.deferredHover || this.deferredWork.has("aim")) return false;
+    return this.queried === null || !this.query.unpublished;
   }
 
   private groupPlacementView(
@@ -33358,6 +33453,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replay(eventTimeMs: number, direction: ReplayDirection): void {
     const heldTable = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
+    const drawingAisles = this.tables?.drawingAisles ?? false;
     this.cancelGestureNow();
     this.followHistorySwap(direction);
     const edit = direction === "undo" ? this.history.undo() : this.history.redo();
@@ -33367,6 +33463,7 @@ export class Editor implements IEditor, IEditedWorld {
     const update = this.show(edit, eventTimeMs);
     const { added } = update;
     if (heldTable) this.holdTableTypeAgain(heldTable);
+    if (drawingAisles && this.plans.activePlanId() !== null) this.armAisles(true);
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active) return;
     if (edit.kind === "replace" && before.length > 0 && this.onlyRecoloured(edit)) {
@@ -34888,6 +34985,26 @@ export class Editor implements IEditor, IEditedWorld {
     return changed && !this.modelTrackOwed;
   }
 
+  private droppedTrackView(): Partial<TrackEditView> {
+    const view = this.trackViewSoon();
+    const shown = this.state.track;
+    if (view.track !== undefined || shown === null) return view;
+    return {
+      track: {
+        ...shown,
+        held: null,
+        drag: null,
+        extend: null,
+        extendMixedRails: [],
+        lastMismatched: [],
+        overhangs: 0,
+        seams: 0,
+        room: null,
+        preview: null,
+      },
+    };
+  }
+
   private trackViewSoon(): Partial<ReturnType<ITrackEditSession["view"]>> {
     try {
       const view = this.tracks.view();
@@ -35693,7 +35810,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.notes.resetWorld();
     for (const listener of this.worldClosedListeners) listener();
     if (this.state.mode === "track") {
-      if (this.tracks.holding()) this.chooseItem(this.activeTrackTool());
+      if (this.tracks.holding()) this.chooseItem(this.tracks.activeTool());
     } else if (opening !== "reloaded" || !this.keepsToolOnReload()) {
       this.chooseItem(null);
     }
@@ -35738,6 +35855,7 @@ export class Editor implements IEditor, IEditedWorld {
       }),
     );
     this.queuedEdits.length = 0;
+    this.tables?.forgetDropped();
     this.dropWaits(ANOTHER_WORLD_OPENED);
     this.tableFillLoad = null;
     this.fillLoadWait = null;

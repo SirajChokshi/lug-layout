@@ -372,6 +372,7 @@ export interface ITrackEditSession {
   itemInstances(id: string): ChunkInstances | null;
   itemLaidInstances(id: string): ChunkInstances | null;
   drop(): void;
+  activeTool(): string | null;
   holding(): boolean;
   dragging(): boolean;
   showHeld(
@@ -411,13 +412,14 @@ export interface ITrackEditSession {
   appendPiece(id: string): ExtensionAttempt;
   nextPreviewEnd(): boolean;
   cycleChoice(step: 1 | -1): boolean;
-  selectChoice(index: number): TrackEditView | null;
+  selectChoice(index: number): boolean;
+  paintPreview(): TrackEditView | null;
   selectDescent(): boolean;
   dropExtension(): boolean;
   armNear(xLdu: number, zLdu: number): boolean;
   scanLoops(deadlineMs: number): TrackEditView | null;
   advanceLoops(deadlineMs: number): void;
-  previewLoop(key: string | null): TrackEditView | null;
+  previewLoop(key: string | null): boolean;
   closeLoop(key: string | null): TrackLayRequest | null;
   placeHeld(latticeX: number, latticeZ: number): HeldPlacement;
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
@@ -1029,6 +1031,10 @@ export class TrackEditSession implements ITrackEditSession {
     };
     this.lastEditView = view;
     return view;
+  }
+
+  activeTool(): string | null {
+    return this.toolViews().find((tool) => tool.active)?.item ?? null;
   }
 
   private toolViews(): ReadonlyArray<TrackToolView> {
@@ -1720,6 +1726,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track?.isDragging()) return { kind: "idle" };
     const stayed = (track.dragView()?.pieces ?? 0) === 0;
     const unmoved = press !== null && press.x === latticeX && press.z === latticeZ;
+    const pulledIn = stayed && track.dragLaidAny();
     const outcome = track.endDrag();
     try {
       this.showGhost(null);
@@ -1728,7 +1735,7 @@ export class TrackEditSession implements ITrackEditSession {
       if (!isLayoutPending(error)) throw error;
     }
     const clicked = unmoved || (outcome.refusal === null && outcome.withheld === null);
-    if (hit && stayed && clicked) return { kind: "click" };
+    if (hit && stayed && clicked && !pulledIn) return { kind: "click" };
     if (outcome.refusal) {
       this.lastCommit = `refused-${outcome.refusal}`;
     } else if (outcome.change.lay.length > 0) {
@@ -1826,12 +1833,16 @@ export class TrackEditSession implements ITrackEditSession {
     return true;
   }
 
-  selectChoice(index: number): TrackEditView | null {
+  selectChoice(index: number): boolean {
     const track = this.trackWorld.drawing();
-    if (!track || this.held || track.isDragging()) return null;
-    if (!track.extension.select(index)) return null;
+    if (!track || this.held || track.isDragging() || !track.extension.select(index)) return false;
     this.clearLayOutcome();
-    return this.paint(track) ?? this.view();
+    return true;
+  }
+
+  paintPreview(): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    return track ? (this.paint(track) ?? this.view()) : null;
   }
 
   selectDescent(): boolean {
@@ -1881,16 +1892,11 @@ export class TrackEditSession implements ITrackEditSession {
     return view;
   }
 
-  previewLoop(key: string | null): TrackEditView | null {
+  previewLoop(key: string | null): boolean {
     const track = this.trackWorld.drawing();
-    if (!track) return null;
-    if (this.held || track.isDragging()) {
-      if (key !== null) return null;
-      track.closer.preview(null);
-      return this.view();
-    }
+    if (!track || (key !== null && (this.held || track.isDragging()))) return false;
     track.closer.preview(key);
-    return this.paint(track);
+    return true;
   }
 
   closeLoop(key: string | null): TrackLayRequest | null {

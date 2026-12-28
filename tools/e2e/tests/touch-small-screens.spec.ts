@@ -89,6 +89,11 @@ test.describe("a phone", () => {
     await page.locator('[data-action="draw-table"]').first().tap();
     await expect(editor).toHaveAttribute("data-mode", "table");
     await expect.soft(editor).not.toHaveAttribute("data-drawer");
+    for (const tool of ["draw-aisles", "draw-table"]) {
+      await showDrawer(page, "toggle-side-drawer");
+      await page.locator(`[data-action="${tool}"]`).first().tap();
+      await expect.soft(editor, `after ${tool}`).not.toHaveAttribute("data-drawer");
+    }
   });
 
   test("a held tool shows its name without its key until the finger lifts", async ({ page }) => {

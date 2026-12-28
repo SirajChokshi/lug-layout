@@ -1,5 +1,5 @@
 import { BridgeHeadroom } from "./bridge-headroom.tsx";
-import { InspectorSection } from "./inspector-section.tsx";
+import { InspectorSection, NamedGlance } from "./inspector-section.tsx";
 import {
   checksHeldWarning,
   issueTallyText,
@@ -13,7 +13,7 @@ import {
   type PlanIssue,
   type PlanVerdict,
 } from "@brr/client";
-import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { IssueRows, MarksLocked, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
 import { useCanvasReveal } from "./canvas-reveal.ts";
 import { RoadChecks } from "./roads-panel.tsx";
@@ -65,18 +65,17 @@ function shortVerdict(verdict: PlanVerdict): string {
   }
 }
 
-function glanceText(
+function glance(
   plans: IPlanService,
   outside: number,
   placed: number,
   heldWarning: string | null,
   roadIssues: number,
   crossings: number,
-): string {
+): ReactNode {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
-  const parts: string[] = heldWarning === null ? [] : ["held warning"];
-  if (active)
-    parts.push(`${active.name}: ${shortVerdict(plans.displayedCoverage(active.id).verdict)}`);
+  const held = heldWarning === null ? [] : ["held warning"];
+  const parts: string[] = [];
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
@@ -85,7 +84,15 @@ function glanceText(
   }
   if (roadIssues > 0) parts.push(`${counted(roadIssues, "road edge", "road edges")} to look at`);
   if (crossings > 0) parts.push(counted(crossings, "level crossing", "level crossings"));
-  return parts.join(" · ");
+  if (!active) return [...held, ...parts].join(" · ");
+  const verdict = shortVerdict(plans.displayedCoverage(active.id).verdict);
+  return (
+    <NamedGlance
+      before={held.map((text) => `${text} · `).join("")}
+      name={active.name}
+      after={`: ${[verdict, ...parts].join(" · ")}`}
+    />
+  );
 }
 
 function OutsideChecks({
@@ -169,7 +176,7 @@ export function LayoutChecks({
           className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
           data-sandbox-warnings={outside.length}
         >
-          {glanceText(plans, outside.length, placed, heldWarning, roadIssues, crossings)}
+          {glance(plans, outside.length, placed, heldWarning, roadIssues, crossings)}
         </span>
       }
       open={open}

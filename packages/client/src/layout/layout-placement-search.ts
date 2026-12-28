@@ -154,6 +154,11 @@ type PlacementCountAsk =
   | typeof LAYOUT_ASK.connections
   | typeof LAYOUT_ASK.overlapOf;
 
+interface Fixed {
+  readonly model: ModelConnectors;
+  readonly words: Float64Array;
+}
+
 interface Placed {
   readonly body: PlacementBody;
   readonly words: Float64Array;
@@ -171,10 +176,12 @@ function strandedAt(placement: number): Stranding {
 @injectable()
 export class LayoutPlacementSearch implements IPlacementSearch {
   private readonly placed = new Map<number, Placed>();
-  private readonly fixed = new Map<number, Float64Array>();
+  private readonly fixed = new Map<number, Fixed>();
+  private pinned: ReadonlySet<ModelConnectors> = new Set();
   private edits = 0;
   private walk = SETTLED_AT_ONCE;
   private walkRevision = 0;
+  private walkWorker = 0;
   private walkOut: PlacementChoice | null = null;
   private aimWords = new Float64Array(AIM_WORDS);
   private aimCount = 0;
@@ -301,17 +308,17 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     words.push(owner);
     words.push(this.modelId(model));
     const fixedWords = Float64Array.of(FIXED_TAG, owner, this.modelId(model));
-    this.fixed.set(owner, fixedWords);
+    this.fixed.set(owner, { model, words: fixedWords });
     this.link.changeWorld(fixedWords, fixedWords.length);
     this.edits++;
     this.link.edit(LAYOUT_EDIT.insertFixed);
   }
 
   removeFixed(owner: number): void {
-    const fixedWords = this.fixed.get(owner);
-    if (!fixedWords) throw new RangeError(`fixed connectors ${owner} aren't in`);
+    const fixed = this.fixed.get(owner);
+    if (!fixed) throw new RangeError(`fixed connectors ${owner} aren't in`);
     this.fixed.delete(owner);
-    this.link.changeWorld(fixedWords, fixedWords.length);
+    this.link.changeWorld(fixed.words, fixed.words.length);
     this.edits++;
     this.link.editWords().push(owner);
     this.link.edit(LAYOUT_EDIT.removeFixed);
@@ -320,7 +327,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   clear(): void {
     if (this.placed.size > 0 || this.fixed.size > 0) {
       for (const { words } of this.placed.values()) this.link.changeWorld(words, words.length);
-      for (const words of this.fixed.values()) this.link.changeWorld(words, words.length);
+      for (const { words } of this.fixed.values()) this.link.changeWorld(words, words.length);
       this.placed.clear();
       this.fixed.clear();
       this.edits++;
@@ -372,6 +379,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     if (this.walk !== walk) this.link.walkRunning(walk);
     this.walk = walk;
     this.walkRevision = this.edits;
+    this.walkWorker = this.link.restarts;
     this.walkOut = out;
     return walk;
   }
@@ -486,7 +494,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private stepWalk(ticket: number, deadlineMs: number, budget: number): SearchStep {
     const out = this.walkOut;
     if (ticket !== this.walk || ticket === SETTLED_AT_ONCE || out === null) return "stale";
-    if (this.walkRevision !== this.edits) {
+    if (this.walkRevision !== this.edits || this.walkWorker !== this.link.restarts) {
       this.cancel();
       return "stale";
     }
@@ -504,6 +512,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.link.walkCancelled(this.walk);
     this.walk = SETTLED_AT_ONCE;
     this.walkOut = null;
+    if (this.walkWorker !== this.link.restarts) return;
     this.link.editWords();
     this.link.edit(LAYOUT_EDIT.cancelWalk);
   }
@@ -606,6 +615,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.pinned = models;
     const words = this.link.editWords();
     words.push(models.size);
     for (const model of models) words.push(this.modelId(model));

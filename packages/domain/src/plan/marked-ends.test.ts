@@ -79,6 +79,10 @@ function state(evaluation: PlanEvaluation) {
   };
 }
 
+function outside(evaluation: PlanEvaluation) {
+  return evaluation.sandboxIssues().map(({ severity, message }) => [severity, message]);
+}
+
 const LAID: ReadonlyArray<End> = [
   { kind: TRACK_OPEN_END, ...MODULE_END },
   { kind: TRACK_SIDING_END, ...SIDING_END },
@@ -116,6 +120,26 @@ describe("track ends marked as continuing to the next module or as dead ends by 
         "Open end of Train Track 9V Straight #3 on Table 1, 95 studs from the left and 20 studs from the back",
       ],
     ]);
+  });
+
+  it("lists an end marked inside a plan as outside no plan, and one the plan leaves behind as outside every plan again", () => {
+    const marked = withEndMarked(plan(), MODULE_END, "continues");
+    const evaluation = evaluated(marked, LAID.slice(0, 1));
+    const inside = outside(evaluation);
+    evaluation.removeRegion(0);
+    const planGone = outside(evaluation);
+    evaluation.addRegion(marked);
+
+    expect({ inside, planGone, planBack: outside(evaluation) }).toEqual({
+      inside: [],
+      planGone: [
+        [
+          "warning",
+          "Open end of Train Track 9V Straight #1, 64 studs right and 48 studs forward from the layout's starting point",
+        ],
+      ],
+      planBack: [],
+    });
   });
 
   it("reports the end again once the track moves and its end point no longer matches the mark exactly, and drops it from the counts", () => {

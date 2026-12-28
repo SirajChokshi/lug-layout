@@ -99,6 +99,7 @@ async function setup() {
   const caches = new MemoryCaches();
   const files = new Map<string, string>();
   const requests: string[] = [];
+  const cacheModes: RequestCache[] = [];
   const assets = new Map<string, Uint8Array<ArrayBuffer>>();
   const add = (path: string, body: string): string => {
     const url = new URL(path, ORIGIN).href;
@@ -259,6 +260,7 @@ async function setup() {
   ): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     requests.push(url);
+    cacheModes.push(init?.cache ?? (input instanceof Request ? input.cache : "default"));
     const signal = init?.signal ?? new AbortController().signal;
     await control.onFetch?.(url, signal);
     signal.throwIfAborted();
@@ -335,6 +337,7 @@ async function setup() {
     data,
     files,
     requests,
+    cacheModes,
     assets,
     parts: parts.map((file) => `${ORIGIN}/bundle/standard/${file}`),
     partFiles: parts,
@@ -346,10 +349,19 @@ async function setup() {
         data: { keepPendingAssets: [{ url, bytes: encoder.encode(body) }] },
         ports: [],
       }),
-    fetchOffline: async (url: string): Promise<Response | undefined> => {
+    settleWrites: (): Promise<void> => {
+      const channel = new MessageChannel();
+      const settled = new Promise<void>((resolve) => {
+        channel.port1.addEventListener("message", () => resolve(), { once: true });
+        channel.port1.start();
+      });
+      void dispatch("message", { data: [], ports: [channel.port2] });
+      return settled;
+    },
+    fetchOffline: async (url: string, init?: RequestInit): Promise<Response | undefined> => {
       let response: Promise<Response> | undefined;
       await dispatch("fetch", {
-        request: new Request(url),
+        request: new Request(url, init),
         respondWith: (value: Promise<Response>) => {
           response = value;
         },
@@ -410,6 +422,34 @@ describe("offline preparation", () => {
     expect(await served?.text()).toBe("handed off");
     await s.preparation.check();
     expect(s.report().ready).toBe(true);
+  });
+
+  it("shares a pending download with ordinary requests and lets a restarted one fetch its own copy", async () => {
+    const s = await setup();
+    s.control.onFetch = () => new Promise(() => undefined);
+    void s.fetchOffline(s.incidental);
+    await vi.waitFor(() => expect(s.requests).toEqual([s.incidental]));
+    const waiting = s.fetchOffline(s.incidental);
+    const answer = Promise.withResolvers<void>();
+    s.control.onFetch = () => answer.promise;
+    const restarted = s.fetchOffline(s.incidental, { cache: "reload" });
+    await vi.waitFor(() => expect(s.cacheModes).toEqual(["default", "reload"]));
+
+    let settled = false;
+    const settling = s.settleWrites().then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const settledEarly = settled;
+    answer.resolve();
+    await settling;
+
+    expect(settledEarly).toBe(false);
+    expect(await (await s.data.match(s.incidental))?.text()).toBe("incidental");
+    expect(await (await restarted)?.text()).toBe("incidental");
+    expect(await (await waiting)?.text()).toBe("incidental");
+    expect(await (await s.fetchOffline(s.incidental))?.text()).toBe("incidental");
+    expect(s.cacheModes).toEqual(["default", "reload"]);
   });
 
   it("isn't ready when the browser fails to record retention, and can retry", async () => {

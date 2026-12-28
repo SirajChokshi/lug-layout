@@ -125,6 +125,20 @@ const usersMain = (xLdu = 0, zLdu = 0): string =>
     ),
   ].join("\n");
 const OFF_GRID_LDU = 7;
+const USERS_MAIN = usersMain();
+const USERS_WIDE_YARD_FILE = "my-wide-yard.ldr";
+const USERS_WIDE_YARD_LINES_STUDS = [0, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352];
+const USERS_WIDE_YARD = [
+  "0 My wide yard",
+  `0 Name: ${USERS_WIDE_YARD_FILE}`,
+  "0 Author: Brick Railroad tests, a user's own yard of eleven 9V lines side by side",
+  ...USERS_WIDE_YARD_LINES_STUDS.flatMap((line) =>
+    Array.from(
+      { length: 20 },
+      (_v, i) => `1 72 ${320 * i - 3040} 0 ${-20 * line} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    ),
+  ),
+].join("\n");
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -632,7 +646,11 @@ async function placedAsModel(layout: TrackDrawing, name: string, text: string): 
 }
 
 async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Promise<void> {
-  for (const piece of await filePieces(name, text)) {
+  layPieces(layout, await filePieces(name, text));
+}
+
+function layPieces(layout: TrackDrawing, pieces: ReadonlyArray<FramedTrackPiece>): void {
+  for (const piece of pieces) {
     layout.applyTrack(
       layout.arrangementChange(layout.arrangementOfPiece(piece.catalogIndex), piece.placement, 0),
     );
@@ -1653,6 +1671,30 @@ it(
 );
 
 it(
+  "a stroke that leaves one line of a user's own wide yard, crosses seven more and stops on the next lays nothing when no branch reaches it, and never a switch far from the press",
+  async () => {
+    const layout = drawing(true);
+    await laidAsTrack(layout, USERS_WIDE_YARD_FILE, USERS_WIDE_YARD);
+    const { view, lifted, laid } = stroke(
+      layout,
+      polyline([
+        [-10, 0.4],
+        [32, 10.2],
+        [60, 40],
+        [60, 288.4],
+      ]),
+    );
+
+    expect({ closure: view?.closure, lifted, laid }).toEqual({
+      closure: "blocked",
+      lifted: [],
+      laid: [],
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
   () => {
     const spacing = crossoverSpacingStuds();
@@ -2381,7 +2423,7 @@ it("a stroke moved onto a crossing follows small pointer movements to its end, i
     path.pointAt(path.length, out);
     return [...out];
   };
-  for (const z of [700, 696, 692, 600, 597, 603]) {
+  for (const z of [700, 696, 692, 600, 597, 594, 660]) {
     layout.moveDrag(800, z);
     expect(endOf(drag["strokeMovedBy"](40, 0))).toEqual([840, z]);
     expect(endOf(drag["framedStrokeMovedBy"](40, 0))).toEqual([740, z - 200]);
@@ -2476,6 +2518,186 @@ it(
           expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
         }
       }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+const ROUND_CORNER_STUDS = 42;
+
+function standing(layout: TrackDrawing): ReadonlyArray<StudPoint> {
+  return allPieces(layout).map((piece): StudPoint => {
+    const { xLdu, zLdu } = layout.laidPieceView(piece);
+    return [xLdu / STUD_LDU, zLdu / STUD_LDU];
+  });
+}
+
+function roundedCorners(corners: ReadonlyArray<StudPoint>): StudPoint[] {
+  const path: StudPoint[] = [];
+  let from = corners[0];
+  for (let i = 1; i < corners.length; i++) {
+    const [before, corner, after] = [corners[i - 1], corners[i], corners[i + 1]];
+    if (!from || !before || !corner) throw new Error("a path runs from corner to corner");
+    if (!after) {
+      path.push(...linePoints(from, corner));
+      break;
+    }
+    const inX = Math.sign(corner[0] - before[0]);
+    const inZ = Math.sign(corner[1] - before[1]);
+    const outX = Math.sign(after[0] - corner[0]);
+    const outZ = Math.sign(after[1] - corner[1]);
+    const centreX = corner[0] + ROUND_CORNER_STUDS * (outX - inX);
+    const centreZ = corner[1] + ROUND_CORNER_STUDS * (outZ - inZ);
+    const bend = Array.from({ length: 16 }, (_v, k): StudPoint => {
+      const turned = ((k + 1) * Math.PI) / 32;
+      const [across, along] = [Math.cos(turned), Math.sin(turned)];
+      return [
+        centreX + ROUND_CORNER_STUDS * (inX * along - outX * across),
+        centreZ + ROUND_CORNER_STUDS * (inZ * along - outZ * across),
+      ];
+    });
+    path.push(
+      ...linePoints(from, [
+        corner[0] - inX * ROUND_CORNER_STUDS,
+        corner[1] - inZ * ROUND_CORNER_STUDS,
+      ]),
+      ...bend,
+    );
+    from = bend.at(-1);
+  }
+  return path;
+}
+
+it(
+  "a stroke drawn from a line's end round and back over that line, round and over another line, or round to just short of the line's other end keeps every piece within one straight of the drawing: it crosses where it was drawn across and lays no crossing where it wasn't, on generated 9V and 6-wide lines and a user's own long main",
+  async () => {
+    const lines = [
+      (layout: TrackDrawing) => layLine(layout, [0, 0], 0, 5, 0, STRAIGHT),
+      (layout: TrackDrawing) => layLine(layout, [0, 0], 0, 5, 0, SIX_WIDE_STRAIGHT),
+      (layout: TrackDrawing) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+    ];
+    for (const [i, line] of lines.entries()) {
+      for (const side of [-1, 1]) {
+        for (const drawn of ["over its line", "over another line", "short of its other end"]) {
+          const layout = drawing(true);
+          await line(layout);
+          const ends = layout.openEnds().map((end) => end.xLdu / STUD_LDU);
+          const [west, east] = [Math.min(...ends), Math.max(...ends)];
+          if (drawn === "over another line") layLine(layout, [east - 160, side * 160], 0, 12);
+          const round: StudPoint[] = [
+            [east, 0],
+            [east + 80, 0],
+            [east + 80, side * 104],
+          ];
+          const rest: Record<string, StudPoint[]> = {
+            "over its line": [
+              [east - 40, side * 104],
+              [east - 40, side * -60],
+            ],
+            "over another line": [
+              [east - 40, side * 104],
+              [east - 40, side * 220],
+            ],
+            "short of its other end": [
+              [west - 70, side * 104],
+              [west - 70, 0],
+              [west - 6, 0],
+            ],
+          };
+          const lineAt = new Set(standing(layout).map(([x, z]) => `${x},${z}`));
+          const points = roundedCorners([...round, ...(rest[drawn] ?? [])]);
+          const { view, laid, lifted } = stroke(layout, points);
+          const furthest = Math.max(
+            ...standing(layout)
+              .filter(([x, z]) => !lineAt.has(`${x},${z}`))
+              .map(([x, z]) =>
+                Math.min(...points.map((point) => planeHypot(point[0] - x, point[1] - z))),
+              ),
+          );
+          const said = `line ${i}, side ${side}, ${drawn}`;
+          const crossings = drawn === "short of its other end" ? 0 : 1;
+
+          expect(view, `${said}`).toMatchObject({ noFit: null, fromOpenEnd: true });
+          expect(laid.filter(isCrossing), `${said}`).toHaveLength(crossings);
+          expect(lifted, `${said}`).toHaveLength(crossings);
+          expect(furthest, `${said}`).toBeLessThanOrEqual(NEXT_STRAIGHT_STUDS);
+          expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke that crosses or leaves a line and later turns back toward its end from far away still crosses or leaves that line",
+  () => {
+    for (const [from, straights, corners, kind] of [
+      [
+        0,
+        5,
+        [
+          [72, -80],
+          [72, 100],
+          [300, 100],
+          [300, 0],
+          [200, 0],
+        ],
+        "crossing",
+      ],
+      [
+        -160,
+        11,
+        [
+          [8, 0.4],
+          [8, 100],
+          [240, 100],
+          [240, 0],
+          [120, 0],
+        ],
+        "switch",
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      layLine(layout, [from, 0], 0, straights);
+      const { view, laid } = stroke(layout, roundedCorners(corners));
+      expect(view, `${kind}`).toMatchObject({
+        noFit: null,
+        smart: { inserted: [{ kind, count: 1 }] },
+      });
+      expect(laid.length, `${kind}`).toBeGreaterThan(30);
+      expect(endsJoinedOrOpen(layout, allPieces(layout)), `${kind}`).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke between two long lines too far apart for a crossover lays nothing, however many switches along the line Smart track tries",
+  () => {
+    for (const corners of [
+      [
+        [25, 0.4],
+        [83.5, 33.6],
+        [220, 111.9],
+        [248.8, 111.9],
+      ],
+      [
+        [42, 0.4],
+        [84, 33.6],
+        [182, 110.2],
+        [224.5, 110.2],
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      layLine(layout, [-160, 0], 0, 30);
+      layLine(layout, [-160, 112], 0, 30);
+      const { laid, lifted, outcome } = stroke(layout, polyline(corners));
+      expect({ laid, lifted, noFit: outcome.noFit }, `${corners[0].join()}`).toEqual({
+        laid: [],
+        lifted: [],
+        noFit: "spacing",
+      });
     }
   },
   TIMEOUT_MS,
@@ -3298,7 +3520,7 @@ it(
 );
 
 it(
-  "draws every corpus stroke exactly as main did while smart track is off, after it was on",
+  "draws every corpus stroke exactly as recorded while smart track is off, after it was on",
   async () => {
     const golden: unknown = JSON.parse(await readFile(SMART_OFF_GOLDEN, "utf8"));
     const observed = CORPUS_STROKES.map((corpus) => {
@@ -3654,6 +3876,275 @@ it(
       expect(observed[part]).toHaveLength(recordedAnswers[part].length);
     }
     expect(text).toBe(recorded);
+  },
+  TIMEOUT_MS,
+);
+
+function pointsUpTo(points: ReadonlyArray<StudPoint>, studs: number): StudPoint[] {
+  const kept: StudPoint[] = [];
+  let run = 0;
+  for (const point of points) {
+    const last = kept.at(-1);
+    run += last ? planeHypot(point[0] - last[0], point[1] - last[1]) : 0;
+    if (run > studs) break;
+    kept.push(point);
+  }
+  return kept;
+}
+
+it(
+  "a stroke pulled back along itself, straight back or drifting aside, lays what a stroke that stopped there lays, goes on from there the way it's drawn next, and lays nothing once it's pulled back to where it was pressed, on open ground, from a generated line's end and across a user's own long main",
+  async () => {
+    const corners: ReadonlyArray<StudPoint> = [
+      [0, 100],
+      [96, 100],
+      [96, -120],
+    ];
+    const main = await filePieces(USERS_MAIN_FILE, USERS_MAIN);
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => void> = [
+      () => undefined,
+      (layout) => layLine(layout, [-48, 100], 0, 3),
+      (layout) => layPieces(layout, main),
+    ];
+    for (const [i, lay] of layouts.entries()) {
+      for (const smart of i === 0 ? [false, true] : [true]) {
+        const label = `layout ${i}, smart ${smart}`;
+        const drawn = (points: ReadonlyArray<StudPoint>) => {
+          const layout = drawing(smart);
+          lay(layout);
+          return stroke(layout, points).outcome.change;
+        };
+        const points = roundedCorners(corners).filter((_point, k) => k % 3 === 0);
+        const stops: ReadonlyArray<readonly [number, StudPoint]> = [
+          [40, [0, 3]],
+          [90, [0, 0]],
+          [150, [3, 0]],
+          [250, [-3, 0]],
+        ];
+        for (const [studs, [asideX, asideZ]] of stops) {
+          const kept = pointsUpTo(points, studs);
+          const stopped = drawn(kept);
+          const back = points
+            .slice(kept.length - 1)
+            .toReversed()
+            .map(([x, z]): StudPoint => [x + asideX, z + asideZ]);
+          expect(drawn([...points, ...back]), `${label}, ${studs} studs`).toEqual(stopped);
+        }
+        const kept = pointsUpTo(points, 90);
+        const [x, z] = kept.at(-1) ?? [0, 0];
+        const onward = polyline([
+          [x, z],
+          [x + 40, z],
+        ]);
+        expect(
+          drawn([...points, ...points.slice(kept.length - 1).toReversed(), ...onward]),
+          `${label}, drawn on`,
+        ).toEqual(drawn([...kept, ...onward]));
+        const [press = [0, 0]] = points;
+        const wayBack = points.toReversed();
+        const otherWay: StudPoint = [press[0] - 40, press[1]];
+        expect(drawn([...points, ...wayBack]).lay, `${label}, all back`).toEqual([]);
+        expect(drawn([...points, ...wayBack, otherWay]), `${label}, back past the press`).toEqual(
+          drawn([press, otherWay]),
+        );
+        const near = pointsUpTo(points, 30);
+        expect(drawn([...near, otherWay]), `${label}, past the press in one move`).toEqual(
+          drawn([press, otherWay]),
+        );
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it("a loop closed by one long move back to where it was pressed keeps its whole stroke, on open ground", () => {
+  const half = Array.from({ length: 91 }, (_v, k): StudPoint => {
+    const turned = (k * Math.PI) / 90;
+    return [40 - 40 * Math.cos(turned), -40 * Math.sin(turned)];
+  });
+  for (const smart of [false, true]) {
+    const layout = drawing(smart);
+    const { laid } = stroke(layout, [...half, [0, 0]]);
+    expect(laid, `smart ${smart}`).toHaveLength(16);
+    expect(layout.openEnds(), `smart ${smart}`).toHaveLength(0);
+  }
+});
+
+it(
+  "a pointer resting at the end of a stroke with a hand's tremor keeps the track it had, also after it's pulled back beside its stroke, on open ground and from a generated line's end and a user's own long main's",
+  async () => {
+    const random = seeded(7);
+    const main = await filePieces(USERS_MAIN_FILE, USERS_MAIN);
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => void> = [
+      () => undefined,
+      (layout) => layLine(layout, [-80, 0], 0, 5),
+      (layout) => layPieces(layout, main),
+    ];
+    for (const [i, lay] of layouts.entries()) {
+      const drawn = (rest: ReadonlyArray<StudPoint>, east: number) => {
+        const layout = drawing(true);
+        lay(layout);
+        const points = polyline([
+          [east, 0],
+          [east + 100, 0],
+        ]);
+        return stroke(layout, [...points, ...rest]).outcome.change.lay;
+      };
+      const east = i === 2 ? 192 : 0;
+      for (const [backStuds, aside] of [
+        [0, 0],
+        [40, 3],
+        [40, 7],
+      ] as const) {
+        const back = polyline([
+          [east + 100, aside],
+          [east + 100 - backStuds, aside],
+        ]).slice(1);
+        const still = drawn(back, east);
+        for (const tremor of [0.3, 0.6]) {
+          let [x, z] = [0, 0];
+          const rest = Array.from({ length: 120 }, (): StudPoint => {
+            x = 0.75 * x + (random() - 0.5) * tremor;
+            z = 0.75 * z + (random() - 0.5) * tremor;
+            return [east + 100 - backStuds + x, aside + z];
+          });
+          expect(
+            drawn([...back, ...rest], east),
+            `layout ${i}, ${backStuds} back, ${aside} aside, tremor of ${tremor} studs`,
+          ).toEqual(still);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+function halfCircle(x: number, z: number, from: number): StudPoint[] {
+  return Array.from({ length: 91 }, (_v, k): StudPoint => {
+    const turned = from + (k * Math.PI) / 90;
+    return [x + 40 * Math.sin(turned), z + 40 * Math.cos(turned)];
+  });
+}
+
+it(
+  "a loop that has joined stays joined while the pointer slips up to a stud past the reach that caught the end, on open ground and round a line",
+  () => {
+    const loops: ReadonlyArray<readonly [string, number, StudPoint[]]> = [
+      ["open ground", 0, [...halfCircle(0, -40, 0), ...halfCircle(0, -40, Math.PI).slice(0, -9)]],
+      [
+        "round a line",
+        48,
+        [...halfCircle(0, -40, 0), ...halfCircle(-48, -40, Math.PI).slice(0, -9)],
+      ],
+    ];
+    for (const [name, line, points] of loops) {
+      const drawn = (rest: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        if (line > 0) layLine(layout, [-line, 0], 0, line / 16);
+        const { laid } = stroke(layout, [
+          ...points,
+          ...rest.map(([x, z]): StudPoint => [x - line, z]),
+        ]);
+        return { laid, openEnds: layout.openEnds().length };
+      };
+      for (const [near, slipped] of [
+        [
+          [-2.9, 0],
+          [-3.7, 0],
+        ],
+        [
+          [-2, 2],
+          [-2.2, 2.9],
+        ],
+      ] satisfies ReadonlyArray<readonly [StudPoint, StudPoint]>) {
+        const joined = drawn([near]);
+        expect(joined.openEnds, `${name}, joined`).toBe(0);
+        expect(drawn([near, slipped]), `${name}, slipped`).toEqual(joined);
+        expect(drawn([slipped]).openEnds, `${name}, never within reach`).toBe(2);
+        expect(drawn([near, [-12, 0]]).openEnds, `${name}, pulled away`).toBe(2);
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+function turnedAbout(points: ReadonlyArray<StudPoint>, turn: number): StudPoint[] {
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  return points.map(([x, z]): StudPoint => [x * cos - z * sin, x * sin + z * cos]);
+}
+
+it(
+  "a turn too tight for the track is followed round by its tightest curve and back to the pointer, on open ground and from a line's end, and so is a stroke drawn back from that end",
+  () => {
+    const strokes = [20, 32, 44, 56].map((width): readonly [string, StudPoint[]] => {
+      const half = width / 2;
+      const round = Array.from({ length: 13 }, (_v, k): StudPoint => {
+        const turned = (k * Math.PI) / 12;
+        return [96 + half * Math.sin(turned), half - half * Math.cos(turned)];
+      });
+      return [`${width} wide`, polyline([[0, 0], ...round, [0, width]])];
+    });
+    for (const line of [0, 3]) {
+      const back = polyline([
+        [0, 0],
+        [-140, 30],
+      ]);
+      const drawn = line === 0 ? strokes : [...strokes, ["back", back] as const];
+      for (const [name, points] of drawn) {
+        for (const smart of [false, true]) {
+          const layout = drawing(smart);
+          if (line > 0) layLine(layout, [-16 * line, 0], 0, line);
+          const { view, laid } = stroke(layout, points);
+          expect(view?.missStuds, `${name}, line of ${line}, smart ${smart}`).toBeLessThan(10);
+          expect(laid.length, `${name}, line of ${line}, smart ${smart}`).toBeLessThan(26);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a ring drawn too small for the track closes as the smallest one that fits, whichever way it sets off",
+  () => {
+    for (const smart of [false, true]) {
+      for (const radius of [12, 20, 30]) {
+        for (let k = 0; k < 6; k++) {
+          const ring = Array.from({ length: 73 }, (_v, i): StudPoint => {
+            const turned = (i * Math.PI) / 36;
+            return [radius * Math.sin(turned), radius - radius * Math.cos(turned)];
+          });
+          const layout = drawing(smart);
+          const { laid } = stroke(layout, turnedAbout(ring, (k * Math.PI) / 3 + 0.1));
+          const loop = { openEnds: layout.openEnds().length, small: laid.length <= 20 };
+          expect(loop, `radius ${radius}, turned ${k}, smart ${smart}`).toEqual({
+            openEnds: 0,
+            small: true,
+          });
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a narrow loop that can't close is shown as the same run while the pointer rests",
+  () => {
+    const layout = drawing(false);
+    layout.beginDrag(0, 0, 0, 0);
+    for (let k = 1; k <= 72; k++) {
+      const turned = (k * Math.PI) / 36;
+      const [x, z] = [100 * Math.cos(turned) - 100, 10 * Math.sin(turned)];
+      layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
+    }
+    const [view, ghost] = [layout.dragView(), layout.ghost()];
+    layout.moveDrag(0, 0);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(view?.closure).not.toBe("exact");
+    expect(layout.dragView()).toBe(view);
+    expect(layout.ghost()).toBe(ghost);
+    layout.endDrag();
   },
   TIMEOUT_MS,
 );

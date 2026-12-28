@@ -1294,7 +1294,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
   if (id === "measure") return snapshot.mode === "measure";
-  if (id === "draw-tables") return snapshot.mode === "table";
+  if (id === "draw-tables") return snapshot.mode === "table" && !snapshot.drawingAisles;
   if (id === "zone-tool") return snapshot.mode === "zone";
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
@@ -1986,6 +1986,12 @@ export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void
   if (editor.snapshot().keyboardCursor === null) moveCursor(editor, camera, "cursor-forward");
 }
 
+function aimPasteInView(editor: IEditor, camera: IEditorCamera): void {
+  const cursor = editor.snapshot().keyboardCursor;
+  if (cursor !== null && !camera.showsGround(cursor.x, cursor.z)) editor.releaseKeyboard();
+  showKeyboardCursor(editor, camera);
+}
+
 function followSelection(editor: IEditor, camera: IEditorCamera): void {
   const box = editor.snapshot().selection?.box;
   if (box) follow(camera, (box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2);
@@ -2109,7 +2115,7 @@ export function runEditorAction(
       editor.copySelection();
       return;
     case "paste":
-      editor.pasteClipboard(() => showKeyboardCursor(editor, camera));
+      editor.pasteClipboard(() => aimPasteInView(editor, camera));
       return;
     case "group":
       editor.groupSelection(eventTimeMs);
@@ -2226,7 +2232,7 @@ export function runEditorAction(
       editor.setMeasuring(editor.snapshot().mode !== "measure");
       return;
     case "draw-tables":
-      editor.setTableTool(editor.snapshot().mode !== "table");
+      editor.setTableTool(!commandActive("draw-tables", editor.snapshot()));
       return;
     case "zone-tool":
       editor.setNoteTool(editor.snapshot().mode === "zone" ? null : "zone");

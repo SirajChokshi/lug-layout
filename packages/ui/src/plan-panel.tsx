@@ -59,13 +59,14 @@ import {
   type TableTurn,
   type TableType,
   type TablePatch,
+  type WallGap,
   type TableTypeInput,
   type VenueInput,
   type VenueItems,
   type VenueList,
 } from "@brr/client";
 import { UnderlaySection } from "./underlay-section.tsx";
-import { InspectorSection } from "./inspector-section.tsx";
+import { InspectorSection, NamedGlance } from "./inspector-section.tsx";
 import {
   createContext,
   memo,
@@ -276,12 +277,14 @@ function TableFields({
   backWallMm,
   typed,
   onChange,
+  onWallGap,
 }: {
   readonly table: PlanTable;
   readonly leftWallMm: number;
   readonly backWallMm: number;
   readonly typed: boolean;
   readonly onChange: (patch: TablePatch) => void;
+  readonly onWallGap: (gapMm: WallGap) => void;
 }) {
   const { rect } = table;
   return (
@@ -304,13 +307,13 @@ function TableFields({
         label="From left wall"
         name={`${table.id}-x`}
         mm={rect.x - leftWallMm}
-        onCommit={(mm) => onChange({ rect: { x: leftWallMm + mm } })}
+        onCommit={(left) => onWallGap({ left })}
       />
       <StudCmFields
         label="From back wall"
         name={`${table.id}-z`}
         mm={rect.z - backWallMm}
-        onCommit={(mm) => onChange({ rect: { z: backWallMm + mm } })}
+        onCommit={(back) => onWallGap({ back })}
       />
       <fieldset className="plan-edits" disabled={typed}>
         <div className="stud-cm">
@@ -421,9 +424,10 @@ function PlanItems({
   );
 }
 
-function planGlance(active: PlanRegion | null, plans: IPlanService): string | null {
+function planGlance(active: PlanRegion | null, plans: IPlanService): ReactNode {
   if (!active) return null;
-  return `${active.name} · ${planVerdictText(plans.displayedCoverage(active.id).verdict)}`;
+  const verdict = planVerdictText(plans.displayedCoverage(active.id).verdict);
+  return <NamedGlance name={active.name} after={` · ${verdict}`} />;
 }
 
 const STAGE_NOTE =
@@ -542,6 +546,7 @@ const TableRow = memo(function TableRow({
   type,
   studs,
   fittable,
+  editor,
   plans,
   roster,
 }: {
@@ -552,6 +557,7 @@ const TableRow = memo(function TableRow({
   readonly type: TableType | undefined;
   readonly studs: string;
   readonly fittable: boolean;
+  readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
@@ -573,11 +579,22 @@ const TableRow = memo(function TableRow({
           type="button"
           data-action="turn-table"
           title="Turn 90°"
-          onClick={() => plans.turnTable(planId, table.id)}
+          onClick={() =>
+            editor.editTables(planId, (followed) =>
+              plans.turnTable(followed.id, followed.item(table.id)),
+            )
+          }
         >
           Turn
         </button>
-        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
+        <button
+          type="button"
+          onClick={() =>
+            editor.editTables(planId, (followed) =>
+              plans.removeTable(followed.id, followed.item(table.id)),
+            )
+          }
+        >
           Remove
         </button>
       </div>
@@ -586,7 +603,16 @@ const TableRow = memo(function TableRow({
         leftWallMm={leftWallMm}
         backWallMm={backWallMm}
         typed={type !== undefined}
-        onChange={(patch) => plans.updateTable(planId, table.id, patch)}
+        onChange={(patch) =>
+          editor.editTables(planId, (followed) =>
+            plans.updateTable(followed.id, followed.item(table.id), patch),
+          )
+        }
+        onWallGap={(gapMm) =>
+          editor.editTables(planId, (followed) =>
+            plans.placeFromWalls(followed.id, followed.item(table.id), gapMm),
+          )
+        }
       />
       <OwnerField
         roster={roster}
@@ -642,10 +668,12 @@ function TablesEditor({
   useTableFitVersion(plans);
   const walls = mmRectFromWorld(plan, wallBounds(plan));
   const refused = fullFootprint === plan.footprint;
-  const addTable = () => {
-    const added = plans.addNextTable(plan.id);
-    setFullFootprint(added === null ? plan.footprint : null);
-  };
+  const addTable = () =>
+    editor.editTables(plan.id, (followed) => {
+      const added = plans.addNextTable(followed.id);
+      const now = plans.plans().find(({ id }) => id === followed.id);
+      setFullFootprint(added === null ? (now?.footprint ?? null) : null);
+    });
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -683,6 +711,7 @@ function TablesEditor({
               type={plans.tableTypes().find((t) => t.id === table.typeId)}
               studs={latticeText(tops, table.id)}
               fittable={table.typeId === undefined && plans.fittedTable(plan.id, table.id) !== null}
+              editor={editor}
               plans={plans}
               roster={roster}
             />
@@ -843,7 +872,13 @@ function TableTypeRow({
         close(true);
       }}
     >
-      <div className="plan-item-head">
+      <div
+        className={
+          editing || armed
+            ? "plan-item-head table-type-head wrapping"
+            : "plan-item-head table-type-head"
+        }
+      >
         {editing ? (
           <>
             <input
@@ -1036,8 +1071,15 @@ function TableLibrary({
   const region = plans.plans().find((plan) => plan.id === planId);
   const addNext = (typeId: number, turn?: TableTurn): void => {
     setProblem(region ? null : PLACE_NEEDS_PLAN);
-    const added = region ? plans.addNextTable(region.id, typeId, turn) : null;
-    setFullFootprint(region && added === null ? region.footprint : null);
+    if (!region) {
+      setFullFootprint(null);
+      return;
+    }
+    editor.editTables(region.id, (followed) => {
+      const added = plans.addNextTable(followed.id, typeId, turn);
+      const now = plans.plans().find(({ id }) => id === followed.id);
+      setFullFootprint(added === null ? (now?.footprint ?? null) : null);
+    });
   };
   const full = region !== undefined && region.footprint === fullFootprint;
   const told = problem ?? (full ? ADD_TABLE_FLOOR_FULL : null);
@@ -1210,9 +1252,17 @@ function VenueSection<L extends VenueList, T extends string>({
   );
 }
 
-function newAisleRect(roomWidthMm: number, roomDepthMm: number): MmRect {
-  const depth = Math.min(roomDepthMm, DEFAULT_AISLE_DEPTH_MM);
-  return { x: 0, z: roomDepthMm - depth, width: roomWidthMm, depth };
+function floorArea({ width, depth }: MmRect): number {
+  return width * depth;
+}
+
+function newAisleRect({ rooms, roomWidthMm, roomDepthMm }: PlanRegion["footprint"]): MmRect {
+  const [first, ...rest] = rooms.map(({ rect }) => rect);
+  const hall = first
+    ? rest.reduce((largest, rect) => (floorArea(rect) > floorArea(largest) ? rect : largest), first)
+    : { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm };
+  const depth = Math.min(hall.depth, DEFAULT_AISLE_DEPTH_MM);
+  return { x: hall.x, z: hall.z + hall.depth - depth, width: hall.width, depth };
 }
 
 function VenueEditors({
@@ -1279,7 +1329,7 @@ function VenueEditors({
         nouns="aisles"
         newItem={(name): VenueInput<"aisles"> => ({
           name,
-          rect: newAisleRect(roomWidthMm, roomDepthMm),
+          rect: newAisleRect(plan.footprint),
           side: "crew",
         })}
         action={
@@ -2204,7 +2254,11 @@ function ActivePlan({
         <button type="button" data-action="print-sheets" onClick={printRequest.request}>
           Print sheets
         </button>
-        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
+        <button
+          type="button"
+          disabled={readOnly}
+          onClick={() => editor.editTables(plan.id, (followed) => plans.removePlan(followed.id))}
+        >
           Delete plan
         </button>
       </div>

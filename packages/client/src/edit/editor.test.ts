@@ -5596,6 +5596,38 @@ describe("notes", () => {
     240_000,
   );
 
+  it("says what an export waits for on a slow link, writes it with the credits it can reach when the rest fail, and asks for those again at the next export", async () => {
+    const { editor, container } = await storingEditor(new IDBFactory());
+    const repository = container.get(WORLD_REPOSITORY);
+    const notices = container.get(NOTICES);
+    const loader = container.get(PART_BUNDLE_LOADER);
+    const loadIndex = loader.loadIndex.bind(loader);
+    const link = Promise.withResolvers<never>();
+    let answering = false;
+    const asked = vi
+      .spyOn(loader, "loadIndex")
+      .mockImplementation((lod) => (lod === "low" && !answering ? link.promise : loadIndex(lod)));
+    const waiting = () => notices.notices().map(({ text }) => text);
+    const waited = "Getting the part credits for the file…";
+
+    const exporting = editor.exportWorld();
+    await vi.waitFor(() => expect(waiting()).toContain(waited), { timeout: 5_000 });
+    link.reject(new TypeError("Failed to fetch"));
+    const first = await exporting;
+    const after = waiting();
+    answering = true;
+    const second = await editor.exportWorld();
+    const asks = asked.mock.calls.length;
+    const third = await editor.exportWorld();
+
+    expect(
+      await Promise.all([first, second, third].map(({ bytes }) => creditsIncomplete(bytes))),
+    ).toEqual([true, false, false]);
+    expect((await repository.readArchive(first.bytes)).ok).toBe(true);
+    expect(after).not.toContain(waited);
+    expect(asked.mock.calls.length).toBe(asks);
+  }, 240_000);
+
   it("opens a world whose stations file is of a newer version read-only, says so in one message naming that file, and leaves the file untouched", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     drawOval(editor, backend);
@@ -8151,6 +8183,12 @@ describe("groups", () => {
     });
   }, 240_000);
 });
+
+async function creditsIncomplete(world: Uint8Array): Promise<boolean> {
+  const zip = await readZip(world);
+  if (!zip.ok) throw new Error(issueText(zip.issues));
+  return new TextDecoder().decode(zip.value.get(CREDITS_FILE)).includes("Incomplete: ");
+}
 
 function storingEditor(factory: IDBFactory, rebind: (bound: Container) => void = () => undefined) {
   return startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
@@ -20611,7 +20649,7 @@ it("says what each table tool gesture did to its own table: a move from inside i
     tool.hoverAt(...from, near);
     tool.begin(...from, near);
     tool.move(...to);
-    tool.end();
+    tool.release()();
     return outcome();
   };
 
@@ -24370,6 +24408,379 @@ it("drops a pasted copy previewed by touch where the touch controls moved it whe
   });
 }, 120_000);
 
+it("aims and drops a paste from the keyboard alone, though the layout worker answers later: Ctrl+V, the arrows and R say where the copies are, which way they face and whether they fit, Enter keeps them held where they overlap and places them where they fit, and a paste made after the view left the cursor, by key or from the menu, starts in view", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const camera = container.get(EDITOR_CAMERA);
+    camera.setReducedMotion(true);
+    const misjudged: string[] = [];
+    const said = async (key: string, modifiers: Parameters<typeof pressKey>[3] = {}) => {
+      pressKey(input, key, LAYOUT_FOCUS, modifiers);
+      const early = toolHints(editor.snapshot()).speech?.verdict ?? null;
+      await workerAnswers(started);
+      const { speech } = toolHints(editor.snapshot());
+      if (early !== null && speech && early !== speech.verdict) misjudged.push(early);
+      return speech;
+    };
+    editor.setPlacementMode("assist");
+    await placeAt(BASEPLATE, 0, 0);
+    await placeAt(BASEPLATE, 32 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    await said("a", { ctrlKey: true });
+    await said("c", { ctrlKey: true });
+    const pasted = await said("v", { ctrlKey: true });
+    const refused = await said("Enter");
+    const kept = layoutState(editor).poses;
+    for (let i = 0; i < 5; i++) await said("ArrowDown", { shiftKey: true });
+    const moved = await said("ArrowDown");
+    const turned = await said("r");
+    await said("Enter");
+    const { poses } = layoutState(editor);
+    const pastedOutOfView = async (paste: () => Promise<unknown>) => {
+      await said("Escape");
+      await said("Escape");
+      for (let i = 0; i < 40; i++) await said("ArrowRight", { shiftKey: true });
+      const left = editor.snapshot().keyboardCursor;
+      await said("]");
+      await said("c", { ctrlKey: true });
+      const leftInView = left && camera.showsGround(left.x, left.z);
+      await paste();
+      const cursor = editor.snapshot().keyboardCursor;
+      return { leftInView, inView: cursor && camera.showsGround(cursor.x, cursor.z) };
+    };
+    const byKey = await pastedOutOfView(() => said("v", { ctrlKey: true }));
+    const fromMenu = await pastedOutOfView(async () => {
+      input.run("paste", 0);
+      await workerAnswers(started);
+    });
+    return { pasted, refused, kept, moved, turned, misjudged, poses, byKey, fromMenu };
+  });
+
+  const turn = "Pasting 2 parts";
+  const overlaps = {
+    verdict:
+      "Cursor at 0, 8 studs. Magnetic, 0°. Refused: 3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green (at the layout's starting point)",
+    turn,
+  };
+  const laid = [`${BASEPLATE} 0 0 0 0`, `${BASEPLATE} 640 0 0 0`];
+  const dropped = [...laid, `${BASEPLATE} 0 660 0 1`, `${BASEPLATE} 0 1300 0 1`].toSorted();
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    pasted: overlaps,
+    refused: overlaps,
+    kept: laid,
+    moved: { verdict: "Cursor at 0, 49 studs. Magnetic, 0°. Fits here", turn },
+    turned: { verdict: "Cursor at 0, 49 studs. Magnetic, 90°. Fits here", turn },
+    misjudged: [],
+    poses: dropped,
+    byKey: { leftInView: false, inView: true },
+    fromMenu: { leftInView: false, inView: true },
+  });
+}, 120_000);
+
+it("starts a paste in the view the camera is gliding to, aimed and spoken at its cursor, also when the paste waits behind a turn and a copy", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, container, placeAt, backend } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const camera = container.get(EDITOR_CAMERA);
+    const cameraFrame = camera.frame.bind(camera);
+    const view = orbitCameraAt(0, 0, 0);
+    backend.camera = view;
+    let nowMs = 0;
+    const drawCamera = () => {
+      cameraFrame(nowMs);
+      view.place(camera.savedView());
+    };
+    vi.spyOn(camera, "frame").mockImplementation(drawCamera);
+    const glide = (ms: number) => {
+      drawCamera();
+      nowMs += ms;
+      drawCamera();
+    };
+    const press = (key: string, modifiers: Parameters<typeof pressKey>[3] = {}) =>
+      pressKey(input, key, LAYOUT_FOCUS, modifiers);
+    const land = async () => {
+      await workerAnswers(started);
+      glide(GLIDE_FRAMES * GLIDE_FRAME_MS);
+      await workerAnswers(started);
+    };
+    await placeAt(BASEPLATE, 0, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    const pastedWhileGliding = async (keepsCursor: boolean, queued: boolean, ms: number) => {
+      for (let i = 0; i < 2; i++) {
+        press("Escape");
+        await land();
+      }
+      for (let i = 0; i < 40; i++) press("ArrowRight", { shiftKey: true });
+      await land();
+      const left = editor.snapshot().keyboardCursor;
+      if (!keepsCursor) {
+        press("Escape");
+        await land();
+      }
+      press("]");
+      if (queued) press("r");
+      press("c", { ctrlKey: true });
+      glide(ms);
+      const gliding = !camera.glideSettled();
+      press("v", { ctrlKey: true });
+      glide(GLIDE_FRAME_MS);
+      await land();
+      const { keyboardCursor: cursor, gesture } = editor.snapshot();
+      const aim = gesture?.kind === "paste" ? gesture.aim : undefined;
+      const { busy, speech } = toolHints(editor.snapshot());
+      return {
+        gliding,
+        leftInView: left && camera.showsGround(left.x, left.z),
+        inView: cursor && camera.showsGround(cursor.x, cursor.z),
+        aimed: cursor !== null && aim?.x === cursor.x && aim.z === cursor.z,
+        spoken: !busy && speech?.verdict != null,
+      };
+    };
+    return [
+      await pastedWhileGliding(true, false, 0),
+      await pastedWhileGliding(true, false, 200),
+      await pastedWhileGliding(true, true, 100),
+      await pastedWhileGliding(false, true, 100),
+    ];
+  });
+
+  const shown = { gliding: true, leftInView: false, inView: true, aimed: true, spoken: true };
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual([shown, shown, shown, shown]);
+}, 120_000);
+
+it("leaves a queued paste to the mouse that moved onto the layout while it waited, though the keyboard cursor had been left out of view", async () => {
+  const pastedBehindMouse = async (leaves: boolean) => {
+    const started = await editorAnsweredByMessage();
+    const { editor, backend, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    container.get(EDITOR_CAMERA).setReducedMotion(true);
+    const press = (key: string, modifiers: Parameters<typeof pressKey>[3] = {}) =>
+      pressKey(input, key, LAYOUT_FOCUS, modifiers);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, 0, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    for (let i = 0; i < 40; i++) press("ArrowRight", { shiftKey: true });
+    await workerAnswers(started);
+    press("]");
+    press("c", { ctrlKey: true });
+    await workerAnswers(started);
+    press("r");
+    press("v", { ctrlKey: true });
+    const waited = editor.queuedEditsWaiting?.();
+    backend.aim(10 * STUD, 10 * STUD);
+    input.hover(0, 0);
+    if (leaves) input.pointerLeave();
+    await workerAnswers(started);
+    const { keyboardCursor, gesture } = editor.snapshot();
+    press("Enter");
+    await workerAnswers(started);
+    const poses = posesOf(editor).map((pose) => pose.replace(brick, "brick"));
+    disposeStarted(editor);
+    return { waited, keyboardCursor, held: gesture?.kind, poses };
+  };
+
+  const held = { waited: true, keyboardCursor: null, held: "paste" };
+  expect([await pastedBehindMouse(false), await pastedBehindMouse(true)]).toEqual([
+    { ...held, poses: ["brick 0,0 y0", `brick ${10 * STUD},${10 * STUD} y0`] },
+    { ...held, poses: ["brick 0,0 y0"] },
+  ]);
+}, 120_000);
+
+it("keeps a table and what stands on it together, whatever is done to the table before the layout worker has let its last drop land: dragged back, dragged on, resized from an edge, turned or typed elsewhere, with a drag held while the answers arrive", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const plans = container.get(PLAN_SERVICE);
+    await placeAt(BASEPLATE, 640, 640);
+    editor.chooseItem(null);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+    await workerAnswers(started);
+    editor.setTableTool(true);
+    const press = (x: number, z: number, toX: number, toZ: number): void => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(toX, toZ);
+      editor.dragMove(0, 0);
+    };
+    const drag = (x: number, z: number, toX: number, toZ: number): void => {
+      press(x, z, toX, toZ);
+      editor.dragEnd(0, 0, 0);
+    };
+    const tableId = () => plans.regionView(planId).tables[0]?.id ?? "";
+    const seen = async (what: string) => {
+      const answered = await workerAnswers(started);
+      const { minX, minZ, maxX, maxZ } = plans.regionView(planId).tables[0]?.surface ?? {};
+      const at = `${what}: ${minX} ${minZ} to ${maxX} ${maxZ}, ${posesOf(editor).join(" ")}`;
+      return answered ? at : `${at}, never answered`;
+    };
+    const log: string[] = [];
+
+    drag(300, 300, 940, 300);
+    drag(940, 300, 300, 300);
+    log.push(await seen("dragged there and back"));
+    drag(300, 300, 940, 300);
+    drag(1600, 300, 2240, 300);
+    drag(2240, 300, 960, 300);
+    drag(640, 1280, 640, 1600);
+    log.push(await seen("dragged on, back past there, then its front edge pulled out"));
+    drag(300, 300, 940, 300);
+    editor.editTables(planId, (held) =>
+      plans.updateTable(held.id, tableId(), { rect: { x: 0, z: 0 } }),
+    );
+    log.push(await seen("dragged, then typed to the corner"));
+    editor.undo(0);
+    drag(940, 300, 300, 300);
+    editor.editTables(planId, (held) => plans.turnTable(held.id, tableId()));
+    log.push(await seen("dragged back, then turned"));
+    await placeAt(BASEPLATE, 640, 2560);
+    editor.setTableTool(true);
+    press(300, 300, 940, 300);
+    const heldAnswered = await workerAnswers(started);
+    editor.dragEnd(0, 0, 0);
+    log.push(await seen(`held while the worker answered (${heldAnswered})`));
+    return log;
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual([
+    `dragged there and back: 0 0 to 1280 1280, ${BASEPLATE} 640,640 y0`,
+    `dragged on, back past there, then its front edge pulled out: 0 0 to 1280 1600, ${BASEPLATE} 640,640 y0`,
+    `dragged, then typed to the corner: 0 0 to 1280 1600, ${BASEPLATE} 1280,640 y0`,
+    `dragged back, then turned: 0 0 to 1600 1280, ${BASEPLATE} 640,640 y0`,
+    `held while the worker answered (true): 640 0 to 2240 1280, ${BASEPLATE} 1280,640 y0 ${BASEPLATE} 640,2560 y0`,
+  ]);
+}, 240_000);
+
+async function tablesAnsweringLater(names: ReadonlyArray<string>) {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend, container, placeAt } = started;
+  const plans = container.get(PLAN_SERVICE);
+  const input = container.get(INPUT_CONTROLLER);
+  await placeAt(BASEPLATE, 640, 640);
+  editor.chooseItem(null);
+  const ids: string[] = [];
+  for (const [index, name] of names.entries()) {
+    const originChunkX = index * 20;
+    ids.push(
+      plans.createPlan({
+        name,
+        roomWidthMm: 4096,
+        roomDepthMm: 4096,
+        originChunkX,
+        originChunkZ: 0,
+      }),
+    );
+    await workerAnswers(started);
+    const left = originChunkX * 640;
+    plans.drawTable({ minX: left, minZ: 0, maxX: left + 1280, maxZ: 1920 });
+    await workerAnswers(started);
+  }
+  plans.activatePlan(ids[0] ?? null);
+  await workerAnswers(started);
+  editor.setTableTool(true);
+  const drag = (x: number, z: number, toX: number, toZ: number): void => {
+    backend.aim(x, z);
+    input.pointerMove(tablePointer(0));
+    input.pointerDown(tablePointer(0));
+    backend.aim(toX, toZ);
+    input.pointerMove(tablePointer(40));
+    input.pointerUp(tablePointer(40), false);
+  };
+  const deletePlan = (planId: string): void =>
+    editor.editTables(planId, (held) => plans.removePlan(held.id));
+  const turn = (planId: string): void => {
+    const tableId = plans.regionView(planId).tables[0]?.id ?? "";
+    editor.editTables(planId, (held) => plans.turnTable(held.id, held.item(tableId)));
+  };
+  const landed = async () => {
+    const held = editor.queuedEditsWaiting?.() === true;
+    await workerAnswers(started);
+    const left = plans.plans().map(({ name, footprint }) => {
+      const rect = footprint.tables[0]?.rect;
+      return `${name} ${rect?.x},${rect?.z} ${rect?.width}x${rect?.depth}`;
+    });
+    return { held, left };
+  };
+  return { ...started, plans, ids, drag, deletePlan, turn, landed };
+}
+
+it.each([
+  ["Delete plan again", ["First", "Second"], "delete", ["Second 0,0 512x768"]],
+  ["Turn on its table", ["First", "Second"], "turn", ["Second 0,0 512x768"]],
+  ["a drag of its table", ["First", "Second"], "drag", ["Second 0,0 512x768"]],
+  ["Delete plan again on the only plan", ["First"], "delete", []],
+] as const)(
+  "drops %s held behind Delete plan while a table drop waits",
+  async (_what, names, next, left) => {
+    const { ids, drag, deletePlan, turn, landed } = await tablesAnsweringLater(names);
+    const first = ids[0] ?? "";
+    drag(300, 300, 940, 300);
+    deletePlan(first);
+    if (next === "delete") deletePlan(first);
+    else if (next === "turn") turn(first);
+    else drag(940, 300, 1580, 300);
+
+    expect(await landed()).toEqual({ held: true, left });
+  },
+  240_000,
+);
+
+it("follows a plan moved up a place by an earlier held Delete plan", async () => {
+  const { ids, drag, deletePlan, turn, landed } = await tablesAnsweringLater(["First", "Second"]);
+  drag(300, 300, 940, 300);
+  deletePlan(ids[0] ?? "");
+  turn(ids[1] ?? "");
+
+  expect(await landed()).toEqual({ held: true, left: ["Second 0,0 768x512"] });
+}, 240_000);
+
+it("says at once whether a held Add table found room, once the table edits ahead of it have landed", async () => {
+  const { editor, plans, ids, drag, landed } = await tablesAnsweringLater(["First"]);
+  const planId = ids[0] ?? "";
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room",
+    rect: { x: 0, z: 0, width: 1024, depth: 768 },
+  });
+  await landed();
+  drag(300, 300, 1580, 300);
+  const said: Array<string | null> = [];
+  const add = (): void =>
+    editor.editTables(planId, (held) => said.push(plans.addNextTable(held.id)));
+  add();
+  add();
+  const early = said.length;
+  const { held } = await landed();
+
+  expect({ held, early, said: said.map((id) => id !== null) }).toEqual({
+    held: true,
+    early: 0,
+    said: [true, false],
+  });
+}, 240_000);
+
+it("takes a table's layout along on a drag made while an earlier drop waits, though that setting is turned off before it runs", async () => {
+  const { editor, plans, drag, landed } = await tablesAnsweringLater(["First"]);
+  drag(300, 300, 940, 300);
+  drag(940, 300, 1580, 300);
+  plans.takeLayoutWithTables(false);
+
+  expect({ ...(await landed()), poses: posesOf(editor) }).toEqual({
+    held: true,
+    left: ["First 512,0 512x768"],
+    poses: [`${BASEPLATE} 1920,640 y0`],
+  });
+}, 240_000);
+
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend } = started;
@@ -27283,6 +27694,28 @@ it("selects nothing on a laid piece clicked in the track tool, leaves the tool o
   expect(escaped).toEqual({ mode: "select", selection: null });
   expect(editor.dump().laidTrack).toHaveLength(laidBefore + 1);
   expect(editor.snapshot().history.undoLabel).toBe("lay 1 piece");
+}, 120_000);
+
+it("lays nothing when a track drag is pulled back to the open end it began on and let go there, while a click there lays the offered piece", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const laid = editor.dump().laidTrack.length;
+  const pressed = (reaches: ReadonlyArray<number>) => {
+    backend.aim(16 * STUD, 0);
+    editor.pointerMove(0, 0);
+    expect(editor.dragStart(0, 0)).toBe(true);
+    const shown = reaches.map((reach) => {
+      backend.aim(reach * STUD, 0);
+      editor.dragMove(0, 0);
+      return editor.snapshot().track?.drag?.pieces ?? 0;
+    });
+    editor.dragEnd(0, 0, 0);
+    return { shown, laid: editor.dump().laidTrack.length };
+  };
+
+  expect(pressed([48, 80, 60, 30, 16])).toEqual({ shown: [2, 4, 3, 1, 0], laid });
+  expect(pressed([])).toEqual({ shown: [], laid: laid + 1 });
 }, 120_000);
 
 it("lays a piece onto a road plate's roadway, reports it unsupported, and says why", async () => {
@@ -40890,6 +41323,61 @@ it("keeps the held table type, still turned, through undo and redo of a table it
     afterRedo: { tables: 2, ...holding },
     placedAgain: { tables: 2, ...holding },
     typeGone: { types: 0, type: null, turn: null, mode: "table" },
+  });
+}, 240_000);
+
+it("keeps drawing aisles through undo and redo of an aisle, draws tables again once asked, and puts the aisles down only when undo takes the plan away", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher(), []);
+  const plans = container.get(PLAN_SERVICE);
+  const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const state = () => {
+    const footprint = plans.plans()[0]?.footprint;
+    const { mode, drawingAisles } = editor.snapshot();
+    return [footprint?.tables.length ?? 0, footprint?.aisles.length ?? 0, mode, drawingAisles];
+  };
+
+  editor.setTableTool(true);
+  drag([320, 320], [2880, 1600]);
+  editor.armAisles(true);
+  drag([320, 1700], [2880, 2600]);
+  const drawn = state();
+  editor.undo(0);
+  const undone = state();
+  editor.redo(0);
+  const redone = state();
+  editor.setTableTool(true);
+  const tablesAgain = state();
+  drag([3200, 320], [5760, 1600]);
+  const secondTable = state();
+  editor.armAisles(true);
+  editor.undo(0);
+  editor.undo(0);
+  const beforePlanGoes = state();
+  editor.undo(0);
+
+  expect({
+    drawn,
+    undone,
+    redone,
+    tablesAgain,
+    secondTable,
+    beforePlanGoes,
+    planGone: state(),
+  }).toEqual({
+    drawn: [1, 1, "table", true],
+    undone: [1, 0, "table", true],
+    redone: [1, 1, "table", true],
+    tablesAgain: [1, 1, "table", false],
+    secondTable: [2, 1, "table", false],
+    beforePlanGoes: [1, 0, "table", true],
+    planGone: [0, 0, "select", false],
   });
 }, 240_000);
 

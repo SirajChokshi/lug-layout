@@ -78,7 +78,7 @@ const entryDigits = new Float64Array(ZETA16_COEFFICIENT_COUNT);
 export class StrokeRouter {
   readonly startReachLdu: number;
   private entryBuffer = new Float64Array(0);
-  private lastMoves: ReadonlyArray<TrackMove> = NO_MOVES;
+  private readonly keptMoves = [NO_MOVES, NO_MOVES];
   private readonly joinLimits = new Int32Array(JOIN_BACKOFF_PIECES + 1);
   private lastJoin: StrokeJoin | null = null;
   private lastJoinStart: Pose16 | null = null;
@@ -142,7 +142,6 @@ export class StrokeRouter {
     const clearance = site.clearance.engineHandle();
     const tops = site.support.studlessTops.engineHandle();
     const frames = this.outlines.frames;
-    const mark = site.clearance.count;
     const fixed = 2 * ZETA16_COEFFICIENT_COUNT + 1 + this.entryBuffer.length;
     const floats = engine.floatSpace(fixed + 3 * stroke.points);
     floats.set(engine.poseNumbers(start.position), 0);
@@ -168,11 +167,11 @@ export class StrokeRouter {
       start.heading,
       goal ? normalizeHeading16(goal.pose.heading + HALF_TURN_16) : 0,
       site.startOwner,
-      goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE,
+      goal ? goalOwnerIn(goal, site.clearance.count) : NO_OBSTACLE,
       3,
       fixed + 3 * stroke.points,
     );
-    const status = this.settled(engine, handle, start, site);
+    const status = this.settled(engine, handle, start, site.support);
     const out = engine.out();
     const done = engine.followed(status, out);
     const run = engine.followedRun<TrackMove>();
@@ -184,9 +183,8 @@ export class StrokeRouter {
     return run;
   }
 
-  private settled(engine: TrackDrag, handle: number, start: Pose16, site: StrokeSite): number {
+  private settled(engine: TrackDrag, handle: number, start: Pose16, support: SupportSite): number {
     const { frames } = this.outlines;
-    const { support } = site;
     try {
       for (;;) {
         const status = engine.stepPastClears(handle, frames, support.clears, this.retrySkips);
@@ -217,16 +215,18 @@ export class StrokeRouter {
 
   private chosenMoves(out: Int32Array, count: number, op: number): ReadonlyArray<TrackMove> {
     const { frames } = this.outlines;
-    const last = this.lastMoves;
-    let same = last.length === count;
-    for (let i = 0; same && i < count; i++) same = last[i] === frames[out[4 + i] ?? 0]?.move;
-    if (same) return last;
+    for (let kept = 0; kept < this.keptMoves.length; kept++) {
+      const last = this.keptMoves[kept] ?? NO_MOVES;
+      let same = last.length === count;
+      for (let i = 0; same && i < count; i++) same = last[i] === frames[out[4 + i] ?? 0]?.move;
+      if (same) return last;
+    }
     const moves: TrackMove[] = [];
     for (let i = 0; i < count; i++) {
       const frame = frames[out[4 + i] ?? 0];
       if (frame) moves.push(frame.move);
     }
-    if (op === TRACK_DRAG_FOLLOW) this.lastMoves = moves;
+    if (op === TRACK_DRAG_FOLLOW) this.keptMoves.copyWithin(1, 0)[0] = moves;
     return moves;
   }
 
@@ -429,7 +429,7 @@ export class StrokeRouter {
       wordCount,
       ZETA16_COEFFICIENT_COUNT,
     );
-    return engine.scanned(this.settled(engine, handle, start, site), engine.out());
+    return engine.scanned(this.settled(engine, handle, start, site.support), engine.out());
   }
 }
 
