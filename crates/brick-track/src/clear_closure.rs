@@ -8,8 +8,7 @@ use crate::clearance::{
 use crate::kit::{add_rotated, normalize_heading, KitFrames, Placement, COEFFICIENTS, HEADINGS};
 use crate::polygon::{boxes_overlap, plane_hypot, polygons_overlap};
 
-const TABLE_DEPTH: u32 = 7;
-const SEARCH_NODES: u32 = 4096;
+const SEARCH_NODES: u32 = 8192;
 const SUPPORT_QUESTION_WORK: usize = 1;
 const DETOUR_PIECES: f64 = 3.0 * HEADINGS as f64;
 const BOUND_SLACK: f64 = 1e-9;
@@ -27,11 +26,6 @@ fn key_of(coefficients: &Coefficients, heading: usize) -> Key {
         *slot = c as i64 as i32;
     }
     key
-}
-
-fn heading_steps(a: usize, b: usize) -> usize {
-    let d = normalize_heading(a as i32 - b as i32);
-    d.min(HEADINGS - d)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -465,7 +459,6 @@ struct Link {
 
 #[derive(Clone)]
 struct Search {
-    table: FxHashMap<Key, u32>,
     nodes: Vec<Node>,
     links: Vec<Link>,
     open: NodeHeap,
@@ -479,7 +472,6 @@ struct Search {
     current: Option<u32>,
     next_frame: usize,
     saw_blocked_join: bool,
-    one_per_spot: bool,
 }
 
 enum SearchEnd {
@@ -492,7 +484,6 @@ impl Search {
     fn new(site: &Site<'_>, lower_bound: f64, ceiling: f64) -> Self {
         let (final_x, final_z) = site.world_of(&site.ends.final_coefficients);
         let mut search = Search {
-            table: FxHashMap::default(),
             nodes: Vec::new(),
             links: Vec::new(),
             open: NodeHeap::default(),
@@ -506,13 +497,10 @@ impl Search {
             current: None,
             next_frame: 0,
             saw_blocked_join: false,
-            one_per_spot: false,
         };
-        search.build_table(site);
         let root_key = key_of(&ORIGIN, site.ends.start_heading);
         let root = search.node(
             site,
-            &root_key,
             Child {
                 coefficients: ORIGIN,
                 heading: site.ends.start_heading,
@@ -534,55 +522,26 @@ impl Search {
         search
     }
 
-    fn build_table(&mut self, site: &Site<'_>) {
-        let ends = site.ends;
-        let mut frontier = vec![(ends.final_coefficients, ends.final_heading)];
-        self.table
-            .insert(key_of(&ends.final_coefficients, ends.final_heading), 0);
-        for depth in 1..=TABLE_DEPTH {
-            let mut next = Vec::new();
-            for (coefficients, heading) in &frontier {
-                for piece in &site.kit.frames {
-                    let before = normalize_heading(*heading as i32 - piece.turn);
-                    let mut previous = *coefficients;
-                    add_rotated(&piece.delta, before as i32, &mut previous, -1.0);
-                    let key = key_of(&previous, before);
-                    if self.table.contains_key(&key) {
-                        continue;
-                    }
-                    self.table.insert(key, depth);
-                    next.push((previous, before));
-                }
-            }
-            frontier = next;
-        }
-    }
-
-    fn remaining(
-        &self,
-        site: &Site<'_>,
-        key: &Key,
-        heading: usize,
-        (x, z): (f64, f64),
-        pieces: u32,
-    ) -> f64 {
-        let bound = match self.table.get(key) {
-            Some(&depth) => f64::from(depth),
+    fn remaining(&self, site: &Site<'_>, child: &Child, (x, z): (f64, f64)) -> f64 {
+        let pieces_left = site.kit.pieces_left();
+        let from = (&child.coefficients, child.heading);
+        let goal = (&site.ends.final_coefficients, site.ends.final_heading);
+        let bound = match pieces_left.between(from, goal) {
+            Some(pieces) => f64::from(pieces),
             None => {
-                let steps = heading_steps(heading, site.ends.final_heading) as f64;
                 let reach = (plane_hypot(self.final_x - x, self.final_z - z)
                     / site.kit.max_step_ldu
                     - BOUND_SLACK)
                     .ceil();
-                f64::from(TABLE_DEPTH + 1).max(steps).max(reach)
+                f64::from(pieces_left.most() + 1).max(reach)
             }
         };
-        bound.max(self.lower_bound - f64::from(pieces))
+        bound.max(self.lower_bound - f64::from(child.pieces))
     }
 
-    fn node(&self, site: &Site<'_>, key: &Key, child: Child) -> Node {
+    fn node(&self, site: &Site<'_>, child: Child) -> Node {
         let (x, z) = site.world_of(&child.coefficients);
-        let left = self.remaining(site, key, child.heading, (x, z), child.pieces);
+        let left = self.remaining(site, &child, (x, z));
         Node {
             coefficients: child.coefficients,
             heading: child.heading,
@@ -702,7 +661,7 @@ impl Search {
     fn outranked(&self, key: &Key, frame: Option<u8>, cost: f64, ties: bool) -> bool {
         self.best.get(key).is_some_and(|reached| {
             reached.iter().any(|&(ending, seen)| {
-                if self.one_per_spot || ending == frame {
+                if ending == frame {
                     seen < cost || (ties && seen == cost)
                 } else {
                     seen + SEGMENT_COST <= cost
@@ -713,7 +672,7 @@ impl Search {
 
     fn reached(&mut self, key: Key, frame: Option<u8>, cost: f64) {
         let reached = self.best.entry(key).or_default();
-        reached.retain(|&(ending, _)| !self.one_per_spot && ending != frame);
+        reached.retain(|&(ending, _)| ending != frame);
         reached.push((frame, cost));
     }
 
@@ -749,7 +708,6 @@ impl Search {
             }
             let child = self.node(
                 site,
-                &key,
                 Child {
                     coefficients,
                     heading,
@@ -834,7 +792,6 @@ pub struct ClearClosure {
     clears: Option<FxHashMap<ClearQuery, bool>>,
     asked: Option<Asked>,
     phase: Phase,
-    expanded: u32,
 }
 
 impl ClearClosure {
@@ -853,14 +810,6 @@ impl ClearClosure {
                 next: 0,
                 incumbent: None,
             })),
-            expanded: 0,
-        }
-    }
-
-    pub fn expanded(&self) -> u32 {
-        match &self.phase {
-            Phase::Searching(_, search) => search.expanded,
-            _ => self.expanded,
         }
     }
 
@@ -947,13 +896,11 @@ impl ClearClosure {
                             .map_or(f64::INFINITY, |incumbent| incumbent.cost);
                         let search =
                             Box::new(Search::new(&site, self.algebraic.fewest_pieces, ceiling));
-                        search_step(&site, prepared, search, budget, &mut self.expanded)
+                        search_step(&site, prepared, search, budget)
                     }
                 }
             }
-            Phase::Searching(prepared, search) => {
-                search_step(&site, prepared, search, budget, &mut self.expanded)
-            }
+            Phase::Searching(prepared, search) => search_step(&site, prepared, search, budget),
         };
         self.asked = match step {
             Step::NeedSupport(query) => Some(Asked::Support(query)),
@@ -973,11 +920,8 @@ fn search_step(
     prepared: Prepared,
     mut search: Box<Search>,
     budget: &mut u32,
-    expanded: &mut u32,
 ) -> (Phase, Step) {
-    let advanced = search.advance(site, budget);
-    *expanded = search.expanded;
-    match advanced {
+    match search.advance(site, budget) {
         Err(Halt::Need(query)) => (Phase::Searching(prepared, search), Step::NeedSupport(query)),
         Err(Halt::Clear(query)) => (
             Phase::Searching(prepared, search),
@@ -988,11 +932,6 @@ fn search_step(
             (Phase::Done(outcome.clone()), Step::Done(outcome))
         }
         Ok(None) => (Phase::Searching(prepared, search), Step::Pending),
-        Ok(Some(SearchEnd::Limit)) if !search.one_per_spot => {
-            let mut fallback = Box::new(Search::new(site, search.lower_bound, search.ceiling));
-            fallback.one_per_spot = true;
-            search_step(site, prepared, fallback, budget, expanded)
-        }
         Ok(Some(end)) => {
             let outcome = finish(prepared, search.saw_blocked_join, end);
             (Phase::Done(outcome.clone()), Step::Done(outcome))
@@ -1140,6 +1079,7 @@ mod tests {
             min_length_ldu: STRAIGHT_LDU,
             basis_x,
             basis_z,
+            pieces_left: Default::default(),
         }
     }
 
