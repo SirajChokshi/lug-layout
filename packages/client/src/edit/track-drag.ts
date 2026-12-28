@@ -196,12 +196,12 @@ export interface EnteredEnd {
 }
 
 export interface DragEnds {
-  near(xLdu: number, zLdu: number, except: number | null): number | null;
+  near(xLdu: number, zLdu: number, except: number | null, joined: number | null): number | null;
   entered(stroke: StrokePath, except: number | null): EnteredEnd | null;
   retraced(stroke: StrokePath, start: Pose16, reachLdu: number): boolean;
   level(end: number): boolean;
   onTrack(xLdu: number, zLdu: number): boolean;
-  catches(end: Pose16, xLdu: number, zLdu: number): boolean;
+  catches(end: Pose16, xLdu: number, zLdu: number, joined: boolean): boolean;
   pose(end: number): Pose16;
   placement(end: number): number | undefined;
 }
@@ -789,7 +789,8 @@ export class TrackDrag {
       this.layNothing();
       return;
     }
-    const near = this.ends.near(hitX, hitZ, this.fromEnd);
+    const joined = this.closure === "exact" ? this.target : null;
+    const near = this.ends.near(hitX, hitZ, this.fromEnd, joined);
     const entered = this.ends.entered(this.stroke, this.fromEnd);
     const target = entered?.end ?? near;
     this.strokeEndLdu = entered && entered.end !== near ? entered.arcLdu : null;
@@ -940,9 +941,14 @@ export class TrackDrag {
     if (this.stroke.length < LOOP_BACK_PIECES * 2 * this.router.startReachLdu) return null;
     const pose = pose16(start.position, start.heading + HALF_TURN_16);
     const piece = 2 * this.router.startReachLdu;
-    if (!this.ends.catches(pose, hitX, hitZ) && !this.ends.retraced(this.stroke, pose, piece))
-      return null;
     const last = this.lastGoal;
+    const joined = this.closure === "exact" && last?.closesRun === true;
+    if (
+      !this.ends.catches(pose, hitX, hitZ, joined) &&
+      !this.ends.retraced(this.stroke, pose, piece)
+    ) {
+      return null;
+    }
     if (last?.closesRun && pose16Equals(last.pose, pose)) return last;
     const goal: StrokeGoal = { pose, owner: NO_OBSTACLE, closesRun: true };
     this.lastGoal = goal;
